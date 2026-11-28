@@ -1152,6 +1152,35 @@ impl Workspace {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
     }
 
+    /// The parameters of the overload the call of `name` at `line`, `col`
+    /// (1-based, codepoints) of file `id` calls (extended JASS's: the one
+    /// its arguments fit, as a build chooses it), with what the files it
+    /// sees declare; `None` when it calls no overload there.
+    pub fn called_overload(&self, id: &str, name: &str, line: usize, col: usize) -> Option<Vec<String>> {
+        let e = self.files.get(id).filter(|e| e.doc.language == Language::Jass)?;
+        let program = jass_rs::parse_with(&e.doc.text, analysis::jass_dialect(&e.doc, e.settings.as_deref())).ok()?;
+        let env: Vec<&jass_rs::names::Declarations> = self.scope(id).filter(|(f, _, _)| *f != id).filter_map(|(f, _, _)| self.files[f].declarations.as_deref()).collect();
+        jass_rs::names::resolve_calls(&program, &env)
+            .into_iter()
+            .find(|(s, n, _)| n == name && s.start_line == line && (s.start_col == 0 || (s.start_col..=s.end_col).contains(&col)))
+            .map(|(_, _, p)| p)
+    }
+
+    /// The parameters' types of the function `name` declared at `line` of
+    /// file `id`.
+    pub fn declared_params(&self, id: &str, name: &str, line: usize) -> Option<Vec<String>> {
+        let e = self.files.get(id).filter(|e| e.doc.language == Language::Jass)?;
+        let program = jass_rs::parse_with(&e.doc.text, analysis::jass_dialect(&e.doc, e.settings.as_deref())).ok()?;
+        fn find(items: &[jass_rs::ast::TopLevel], name: &str, line: usize) -> Option<Vec<String>> {
+            items.iter().find_map(|i| match i {
+                jass_rs::ast::TopLevel::Function(f) if f.sig.name == name && f.sig.line == line => Some(f.sig.params.iter().map(|p| p.type_name.clone()).collect()),
+                jass_rs::ast::TopLevel::Library(l) => find(&l.items, name, line),
+                _ => None,
+            })
+        }
+        find(&program.items, name, line)
+    }
+
     /// A vJASS file read through its textmacros: the text they make and
     /// where each piece of it is written (`analysis::Expanded`).
     pub fn expansion(&self, id: &str) -> Option<&analysis::Expanded> {

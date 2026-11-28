@@ -506,6 +506,18 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             if kind != QueryKind::References {
                 found.retain(|(_, _, o)| o.declaration);
             }
+            // A call of an overloaded function (extended JASS): the overload
+            // its arguments fit, as a build chooses it.
+            if kind != QueryKind::References
+                && found.len() > 1
+                && !target.declaration
+                && let Some(params) = ws.called_overload(id, &target.name, target.line, target.col)
+            {
+                let chosen: Vec<_> = found.iter().filter(|(fid, _, o)| ws.declared_params(fid, &o.name, o.line).as_ref() == Some(&params)).cloned().collect();
+                if !chosen.is_empty() {
+                    found = chosen;
+                }
+            }
             if kind == QueryKind::Hover {
                 return Answer { locations: Vec::new(), text: hover(target, &found) };
             }

@@ -1338,3 +1338,28 @@ fn cjass_includes_are_units() {
     let c: Vec<String> = of("src/c.j").iter().chain(of("src/d.j").iter()).map(|d| d.message.clone()).collect();
     assert!(c.iter().any(|m| m.starts_with("include cycle:")), "{c:?}");
 }
+
+/// A call of an overloaded function (extended JASS): definition and hover
+/// go to the overload its arguments fit, wherever it's declared.
+#[test]
+fn a_call_goes_to_its_overload() {
+    use crate::document::Position;
+    use crate::index::{answer, QueryKind};
+    let tmp = project("ws-overload", &[
+        ("wc3.bni", "[code]\nsources=src\n"),
+        ("src/log.j", "function Log takes string s returns nothing\nendfunction\nfunction Log takes integer i returns nothing\nendfunction\n"),
+        ("src/more.j", "function Log takes real r returns real\n    return r\nendfunction\n"),
+        ("src/use.j", "function Use takes nothing returns nothing\n    call Log(\"a\")\n    call Log(1)\n    set x = Log(1.5)\nendfunction\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    reports(&mut ws);
+    let id = |f: &str| path_id(&tmp.0.join(f));
+    let def = |line: u32, character: u32| -> Vec<(String, u32)> {
+        answer(&ws, QueryKind::Definition, &id("src/use.j"), Position::new(line, character), "").locations.into_iter().map(|l| (l.id, l.range.start.line)).collect()
+    };
+    assert_eq!(def(1, 10), [(id("src/log.j"), 0)]);
+    assert_eq!(def(2, 10), [(id("src/log.j"), 2)]);
+    assert_eq!(def(3, 13), [(id("src/more.j"), 0)]);
+    let hover = answer(&ws, QueryKind::Hover, &id("src/use.j"), Position::new(2, 10), "").text;
+    assert!(hover.contains("takes integer i") && !hover.contains("takes string s"), "{hover}");
+}
