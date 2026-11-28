@@ -553,8 +553,12 @@ settings, a file's language and dialect, `enable` (an editor's; a build
 still builds), strict JASS and its program of `file=`
 (`parser_rs::settings`, `Project::file_settings`, `jass_rs::Dialect::of`),
 the settings tokenized (`settings::highlight`, `settings::stray`), lint
-in comments (`settings::suppressions`, `analysis::suppress`).
-**Next**, in this order: includes and macros, cJass's features.
+in comments (`settings::suppressions`, `analysis::suppress`), the
+expansion engine with every piece's source (`parser_rs::expand`), which
+the build's JassHelper preprocessor runs on (`wc3-build`'s `preprocess`:
+`Expanded::map`). **Next**, in this order: the editor reading through
+the engine (diagnostics of expanded code where they're caused, hover and
+Expand Macro, units and the graph of includes), cJass's features.
 
 ### Sections
 
