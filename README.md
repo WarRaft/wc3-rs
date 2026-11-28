@@ -778,7 +778,7 @@ used while off is an error naming it, with a quick fix that turns it on
 | `conditional` | 4.2 | `#if`, `#elseif`, `#else`, `#endif` |
 | `error` | 4.3 | `#error "message"` |
 | `enum` | 5.1 | `enum { }`, `enum (name) { }`, `enum ... endenum` |
-| `stdlib` | 6 | cJass's library found by `include` (`cj_types`, `cj_order`, `cj_antibj_base`, `cj_print`) |
+| `stdlib` | 6 | cJass's library found by `include` (`cj_types`, `cj_typesEX`, `cj_order`, `cj_print`; not `cj_antibj_base`) |
 
 Each feature says which bases it applies to and what it can't stand
 with (Zinc's braces are its own; `include` and `//! import` are two
@@ -791,16 +791,18 @@ over every combination of switches.
 file of the name first, else the library (feature `stdlib`):
 AdicHelper's own files, as it ships them in its `lib` (`wc3-build`'s
 `src/cjass_lib/`: `cj_types`, `cj_types_priv`, `cj_typesEX`,
-`cj_typesEX_priv`, `cj_order`, `cj_antibj_base`, `cj_print`), read by
-the preprocessor as any file. They are the reference for what the
+`cj_typesEX_priv`, `cj_order`, `cj_print`), read by the preprocessor as
+any file. `cj_antibj_base.j` is left out, and including it is an error
+saying why: its replacements of `Blizzard.j`'s names are written in, not
+read from the code, so a project's own `Blizzard.j` makes them wrong (a
+project may still have the file of its own). They are the reference for what the
 preprocessor reads: each of them goes through it without a problem
 (`every_library_file_reads_clean`), and what it took is AdicHelper's:
 
 - comments and empty lines in a `define { }` block; a space before a
   macro's parameters (`F (a) = ...`); `<text>(a, b) = ...`, overloaded by
   the number of arguments as a name's; a value going on past `\`, a `//`
-  comment after it; the two `<A> (a, b)> = ...` of `cj_antibj_base.j`
-  (a `>` too many) read as without it;
+  comment after it;
 - `define private` in a `library`, `scope`, `struct`, `module` or
   `interface` (closed by its `end...` or its `}`): the name's macros
   outside it hidden there, back after it (3.6);
