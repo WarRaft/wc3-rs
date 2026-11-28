@@ -277,27 +277,8 @@ pub fn cjass(me: &str, text: &str, settings: &parser_rs::settings::Settings, pro
     };
     let (date, time) = wc3_build::cjass::now();
     let feature = |f: &str| settings.cjass_feature(f);
-    // The game's scripts, for cJass's library files made of them: read
-    // once a library file asks.
-    let game = |n: &str| project.and_then(|p| game_script(p, n));
-    let o = wc3_build::cjass::Options { feature: &feature, include: &include, game: &game, debug: false, date, time };
+    let o = wc3_build::cjass::Options { feature: &feature, include: &include, debug: false, date, time };
     wc3_build::cjass::preprocess(me, text, &o)
-}
-
-/// The game's script `name` (`Scripts\\common.j`) as `project`'s layers
-/// give it, read once for the project.
-fn game_script(project: &Project, name: &str) -> Option<String> {
-    thread_local! {
-        static READ: std::cell::RefCell<std::collections::HashMap<(std::path::PathBuf, String), Option<String>>> = Default::default();
-    }
-    let key = (project.root.clone(), name.to_string());
-    if let Some(t) = READ.with(|r| r.borrow().get(&key).cloned()) {
-        return t;
-    }
-    let (game, _) = crate::game::Lookup::of(project).open();
-    let text = game.read(name).map(|(b, _)| crate::document::decode(b));
-    READ.with(|r| r.borrow_mut().insert(key, text.clone()));
-    text
 }
 
 /// `doc` (a JASS file, `me` its id) read through its preprocessors, as a

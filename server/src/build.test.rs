@@ -340,21 +340,23 @@ fn overloads_are_built_apart() {
     assert!(script.contains("call Log__string(I2S(i))") && script.contains("call Log__string(\"a\")") && script.contains("call Log__integer(2)"), "{script}");
 }
 
-/// cJass's library (no such files in the project): its macros and formats
-/// built into strict JASS with no problem of its own.
+/// cJass's library (no such files in the project): AdicHelper's own files,
+/// `cj_print.j`'s formats and a user's kind, built into strict JASS with no
+/// problem of its own.
 #[test]
 fn cjass_standard_library_built() {
     let tmp = crate::project::tests::TempDir::new("build-cjass-lib");
     let root = &tmp.0;
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("wc3.bni"), "[code]\nsources=src\n[cjass]\nenable=1\n[build]\n").unwrap();
+    let natives = "type player extends handle\nnative I2S takes integer i returns string\nnative Player takes integer n returns player\nnative GetPlayerId takes player p returns integer\nnative GetLocalPlayer takes nothing returns player\nnative DisplayTimedTextToPlayer takes player p, real x, real y, real t, string s returns nothing\nnative GetPlayerName takes player p returns string\nnative ExecuteFunc takes string f returns nothing\n";
     std::fs::write(
         root.join("src/main.j"),
-        "include \"cj_types.j\"\ninclude \"cj_order.j\"\ninclude \"cj_print.j\"\ntype player extends handle\ntype playercolor extends handle\nnative I2S takes integer i returns string\nnative GetLocalPlayer takes nothing returns player\nnative DisplayTimedTextToPlayer takes player p, real x, real y, real t, string s returns nothing\nnative GetPlayerName takes player p returns string\nnative GetPlayerColor takes player p returns playercolor\nnative GetHandleId takes handle h returns integer\nnative SubString takes string s, integer a, integer b returns string\nvoid main() {\n    int o = order_smart\n    printf(\"order %i, %b\", o, true)\n}\nvoid config() {\n}\n",
+        format!("{natives}include \"cj_types.j\"\ninclude \"cj_order.j\"\ninclude \"cj_print.j\"\nsetdef cj_sprintf_argTyp_User = \"^n^=<GetPlayerName(Player($))>\"\nvoid main() {{\n    int o = order_smart\n    printf(\"order %i, %b, %n\", o, true, 0)\n}}\nvoid config() {{\n}}\n"),
     )
     .unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let script = std::fs::read_to_string(&b.out).unwrap();
-    assert!(script.contains("851971") && script.contains("call DisplayTimedTextToPlayer(GetLocalPlayer(), 0, 0, 10, \"order \" + I2S(o) + \", \" + cj_print_b(true))"), "{script}");
+    assert!(script.contains("851971") && script.contains("call DisplayTimedTextToPlayer(GetLocalPlayer(), 0., 0., 60., \"order \" + I2S(o) + \", \" + cj_sprintf_b2s(true) + \", \" + GetPlayerName(Player(0)))"), "{script}");
 }

@@ -1388,3 +1388,25 @@ fn a_call_goes_to_its_overload_through_cjass_and_textmacros() {
     // A textmacro run before it: the lines made aren't the lines written.
     assert_eq!(def("src/tm.j", 3, 10), [(id("src/log.j"), 2)]);
 }
+
+/// cJass's library in the editor: a file using it has no problem, and a
+/// format's wrong type is said at the call.
+#[test]
+fn cjass_library_in_the_editor() {
+    let natives = "type player extends handle\nnative I2S takes integer i returns string\nnative Player takes integer n returns player\nnative GetPlayerId takes player p returns integer\nnative GetLocalPlayer takes nothing returns player\nnative DisplayTimedTextToPlayer takes player p, real x, real y, real t, string s returns nothing\nnative GetPlayerName takes player p returns string\n";
+    let main = format!("{natives}include \"cj_print.j\"\nvoid f(int i) {{\n    printf(\"%i\", i)\n    printf(\"%q\", i)\n}}\n");
+    let tmp = project("ws-cjass-lib", &[("wc3.bni", "[code]\nsources=src\n[cjass]\nenable=1\n"), ("src/main.j", &main)]);
+    let mut ws = init(&tmp.0);
+    let id = path_id(&tmp.0.join("src/main.j"));
+    let mut found: Vec<(u32, String)> = Vec::new();
+    for msg in ws.take_reports() {
+        if let ServerMsg::File { id: f, diagnostics, .. } = msg
+            && f == id
+        {
+            found = diagnostics.iter().filter(|d| d.level == Level::Error).map(|d| (d.range.start.line, d.message.clone())).collect();
+        }
+    }
+    // Line 11 alone (0-based 10): the type said, and what the game would
+    // say of the `(***unknown type***)` AdicHelper writes in its place.
+    assert!(found.iter().all(|(l, _)| *l == 10) && found.iter().any(|(_, m)| m.contains("an unknown type in the format: %q")), "{found:?}");
+}

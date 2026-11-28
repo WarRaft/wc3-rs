@@ -788,30 +788,46 @@ over every combination of switches.
 ### cJass's library
 
 `include "cj_types.j"` and the rest of section 6 find the project's own
-file of the name first (AdicHelper's `lib`, put in the project), else
-the library (`wc3-build`'s `cjass_lib`, feature `stdlib`). AdicHelper's
-files aren't to be had, so the library is made from what the manual
-says they do, and what's the game's is made from the project's own
-`common.j` and `Blizzard.j`, never written in:
+file of the name first, else the library (feature `stdlib`):
+AdicHelper's own files, as it ships them in its `lib` (`wc3-build`'s
+`src/cjass_lib/`: `cj_types`, `cj_types_priv`, `cj_typesEX`,
+`cj_typesEX_priv`, `cj_order`, `cj_antibj_base`, `cj_print`), read by
+the preprocessor as any file. They are the reference for what the
+preprocessor reads: each of them goes through it without a problem
+(`every_library_file_reads_clean`), and what it took is AdicHelper's:
 
-| file | what |
-|------|------|
-| `cj_types.j` | `int`, `bool`, `void`, `float` |
-| `cj_typesEx.j` | `new <type>`: each type a native of `common.j` makes taking nothing (`new timer` is `CreateTimer()`, `new dialog` `DialogCreate()`) |
-| `cj_types_priv.j`, `cj_typesEx_priv.j` | the same, each macro `private` |
-| `cj_order.j` | `order_<name>` each order's id, `OrderId("<name>")` its id (`cjass_orders.txt`, from [WarRaft/Order](https://github.com/WarRaft/Order); an order no string names has `order_` only) |
-| `cj_antibj_base.j` | `Blizzard.j`'s constants of a literal value that value; its functions only calling a native with their parameters in order that native (`DestroyEffectBJ` is `DestroyEffect`) |
-| `cj_print.j` | `sprintf`, `printf` and the `s<Native>` functions (6.3.1), each format made into strings joined at the build (`sprintf("%i of %i", a, b)` is `(I2S(a) + " of " + I2S(b))`), and the two functions `%b` and `%pc` call |
+- comments and empty lines in a `define { }` block; a space before a
+  macro's parameters (`F (a) = ...`); `<text>(a, b) = ...`, overloaded by
+  the number of arguments as a name's; a value going on past `\`, a `//`
+  comment after it; the two `<A> (a, b)> = ...` of `cj_antibj_base.j`
+  (a `>` too many) read as without it;
+- `define private` in a `library`, `scope`, `struct`, `module` or
+  `interface` (closed by its `end...` or its `}`): the name's macros
+  outside it hidden there, back after it (3.6);
+- `type array a, b`: both arrays;
+- `/* */` comments' lines left as they are, by the preprocessor and by
+  the translation of cJass's syntax;
+- AdicHelper's string formatter, which `cj_print.j`'s macros make the
+  text for: `!@@s"format"!@@a"types"..."@arg@arg... !@@e`, as
+  `AdicHelper.asm` reads it. Each `%` or `^` of the format is the first
+  type its name starts with, of `^name^=template` (the library's, then
+  `cj_sprintf_argTyp_User`'s, then the error types, whose empty name
+  fits any); `\%` and `\^` the character itself; a template's `<` and
+  `>` a string's end and start, each `$` the next argument. What it
+  makes is read for macros again (AdicHelper's `#s` mark). Literals
+  joined are then one (`"a" + "b"` is `"ab"`, an empty one left out:
+  the manual's "an immediate value glues to its source"). An unknown
+  type, or an argument missing, is an error at the call, with the text
+  AdicHelper leaves in the code (`(***unknown type***)`).
 
-The formats' kinds are 6.3.2's: `%p %pc %i %igold %ilumb %ip %ipc %b %r
-%s %v %h`, `^` starting one as `%` does, `\%` and `\^` the character
-itself; a string literal given to `%s` is glued into the text. What the
-manual leaves unsaid is ours: `printf` shows its text 10 seconds,
-`%igold` is coloured `ffcc00` and `%ilumb` `00c850`, `%pc` takes the
-game's 24 player colours. A user's kinds (`setdef cj_sprintf_argTyp_User`)
-aren't read: the manual shows their syntax only as a picture. A format
-that isn't a string literal, or arguments too few or too many, is an
-error at the call.
+A user's kinds are the manual's 6.3.2, the picture's syntax being the
+library's own (`cj_sprintf_artTyp_Const`):
+
+```jass
+setdef cj_sprintf_argTyp_User = "^u^=<GetUnitName($)>^xy^=(<R2S(GetUnitX($))>, <R2S(GetUnitY($))>)"
+s = sprintf("%u at %xy", a, b, b)   // GetUnitName(a) + " at (" + R2S(GetUnitX(b)) + ", " + R2S(GetUnitY(b)) + ")"
+setdef cj_sprintf_argTyp_User =
+```
 
 ### No compatibility kept
 
