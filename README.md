@@ -34,6 +34,12 @@ item's details are in its section below):
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
+- **Languages as sections** (see [Languages](#languages)): `[jass]`,
+  `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]` with `enable`, a
+  file's header (`// @jass.strict=1`) in place of `// @dialect`, lint in
+  comments, includes anywhere as text put in place, one engine for
+  macros and includes with every token's source (`parser-rs`), and
+  cJass's features each switched by name. Designed, not built: next.
 - **Extended declarations of functions, with `native-rs`** (a project
   to come). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.
@@ -535,6 +541,194 @@ Problems panel shows the whole project's errors without opening anything.
   apply to all files.
 - **Cost.** Files are analyzed in parallel: 25 MB of JASS (60 copies of
   `Blizzard.j`) loads in about 0.2 s.
+
+## Languages
+
+**Planned: the design below replaces `[jass] dialect=` and `// @dialect`,
+which still work today (see [Projects](#projects)).** One rule for every
+language: a section of `wc3.bni` per language, its keys set for the
+project there and for one file in its header, and nothing else to learn.
+
+### Sections
+
+`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`. Each has
+`enable=1/0`; any of them can be off, all of them too (a project that
+relies on a build while moving to another language turns its old one
+off). Off, a language isn't read: its files are left out of the model
+(said once, as a note), a block of it inside another (`//! zinc`) is an
+error. vJASS, Zinc and cJass are built on JASS: with `[jass] enable=0`
+they're off too, and an `enable=1` of theirs is an error.
+
+`[jass] enable=0` turns off the project's JASS *sources*, never the
+game's: `common.j` and `Blizzard.j` still declare the natives Lua and
+AngelScript call, and a map's `war3map.j` is still the game's file
+(read strictly when it's read at all, never a source to turn back on).
+
+| section   | key | scope | default | meaning |
+|-----------|-----|-------|---------|---------|
+| any       | `enable` | file, project | `1`; `[cjass]` `0` | the language is read |
+| `[jass]`  | `strict` | file, project | `0` | strict JASS: exactly the game's (see the [`jass-rs` README](../jass-rs/README.md#strict-and-extended-jass)); off, extended JASS |
+| `[jass]`  | `file` | project | — | with `strict=1`, one per line: the files of the one program the game runs, glued in this order (`jass_rs::strict::check`); `strict=1` without any is an error, and so is `[vjass]`, `[zinc]` or `[cjass]` on with it |
+| `[jass]`  | `string_limit`, `concat_limit` | file, project | 1023, 4092 | as today |
+| `[cjass]` | a feature's name (below) | file, project | `enable`'s value | that feature on or off |
+| `[lint]`  | a rule or group id | file, project | the rule's | as today, and per file (below) |
+
+A key has a **scope**: `file` keys can be set in a file's header too,
+`project` keys only in `wc3.bni` (`[jass] file=`, `[map] root=`,
+`[build]`, `game=` mean nothing for one file: in a header, an error that
+says so). As `mypy` keeps some options global.
+
+### A file's language
+
+The extension says the language: `.j` JASS's family, `.zn` Zinc, `.lua`
+Lua, `.as` AngelScript (the game's `.ai` and `.pld` are JASS too). No
+extension of vJASS's own: vJASS is written in `.j`, as everywhere
+(JassHelper, JNGP, World Editor's custom script). A `.j` file is read in
+the richest JASS enabled for it: strict JASS when `[jass] strict=1`;
+else vJASS when `[vjass] enable=1` (the default: vJASS is the standard,
+and Reforged's World Editor has JassHelper built in);
+else extended JASS. A project whose plain JASS names something
+`library` or `scope` turns vJASS off (`[vjass] enable=0`), for all its
+files or, in a header, for one. Zinc is on by default too
+(`[zinc] enable=1`, JassHelper's): `.zn` files and `//! zinc` blocks.
+cJass's features apply over JASS, vJASS and Zinc alike when on. Code
+the game runs as it is (a map's `war3map.j`, `Scripts\war3map.j`,
+`.ai`, `.pld`, a build's output) is strict JASS by its path, whatever
+any setting or header says: the game knows none.
+
+### Headers
+
+A file's settings are the defaults, under its project's `wc3.bni` (the
+nearest above it; a nested `wc3.bni` is how a folder differs), under its
+own **header**: the comments at its top, before its first line of code,
+one setting a line, `@section.key=value`, in the file's own comment
+(`// @vjass.enable=0`, `-- @lua.enable=0`); the values as `wc3.bni`'s
+(`1`/`0`, its strings). They're known **before the file is parsed** and
+don't change while it is: the comment's form comes from the extension,
+so the language is known first; files are parsed in parallel and in any
+order, so nothing one file says can change how another reads; and a
+setting in the middle of a file would change the meaning of what's
+above it. Code that needs other settings goes in a file of its own.
+
+- `// @jass.enable=0` in a header leaves that file out (as TypeScript's
+  `@ts-nocheck`); `// @vjass.enable=1` lets one file of a project
+  without vJASS be vJASS.
+- An unknown section or key, a bad value, a project key, or a key set
+  twice in one header is an error at its line.
+- One function gives a file's settings, and the server, the build and
+  MCP all ask it: they never read a file differently.
+- The header's settings are **tokenized**: `@jass.enable=1` in a header
+  is shown as a setting (its section, key and value), checked as above.
+  The same text below the first line of code is a comment, shown as one,
+  with a hint that it sets nothing. JASS's own directives (`//! import`,
+  `//! zinc`, `#include`) stay the language's tokens, not settings.
+
+### Lint in comments
+
+Settings change how a file is read, so they live in its header.
+Turning a diagnostic off changes nothing about reading: it filters what
+the analysis found, and may stand anywhere, as in grown-up languages
+(ESLint's `eslint-disable-next-line`, Python's `# noqa`, clang-tidy's
+`NOLINT`):
+
+- in a header, `// @lint.unused-local=off`: the file's;
+- `// @lint-ignore rule[,rule]` at the end of a line: that line's;
+  alone on a line: the next line's;
+- a suppression that suppresses nothing (no such diagnostic there) is a
+  warning, as ESLint's `--report-unused-disable-directives`, so they
+  don't pile up.
+
+They're tokenized wherever they stand, since they act wherever they stand.
+
+### Includes
+
+`//! import` (vJASS) and `include` (cJass) work anywhere in the code,
+inside a function too: many projects rely on it, so the text is put in
+where it's named, as C's `#include` does, not linked by name.
+
+- **A unit** is a file that nothing includes: it's read with its
+  includes in place, and a diagnostic in an included part is said at
+  that file's own line. A file included in two places is read in both,
+  as clangd reads a header in its includer's flags; their diagnostics
+  are said once each.
+- An included file is read in its includer's settings. Its own header's
+  reading settings (`*.enable`, `jass.strict`, cJass's features) must
+  agree with them, else an error at the include ("says `vjass.enable=0`,
+  included in vJASS"); its lint settings stand for its own lines.
+- Includes make a graph: an included file changed, every unit that
+  includes it is read again; a cycle is an error; cJass's `#guard` and
+  `include` once follow their rules.
+- What an included file declares (functions, globals, cJass's
+  `define`s) is seen after the include, as its text would be.
+
+### Macros
+
+cJass's `define` (`setdef`, `undef`, arguments, overloads, `` `x` ``,
+`##`, the predefined `COUNTER` ...) and vJASS's `//! textmacro` /
+`//! runtextmacro` expand before parsing; includes are the same text
+put in place. **One engine** does all of it, in `parser-rs`, for the
+editor and the build (`wc3-build`) alike: the lint reads exactly what
+the build writes.
+
+- **Every token knows where it's from**: where its text is written (a
+  `define`'s body, or an argument where the macro is used) and the
+  chain of expansions that made it, as clang's spelling and expansion
+  locations, rust-analyzer's token maps.
+- **A diagnostic in expanded code is said where it's caused**: all its
+  tokens from a macro's body (it doesn't depend on the arguments): once,
+  at the `define`, with where it's used as related information, not a
+  hundred times; any token from an argument: where the macro is used,
+  with "in the expansion of `FOOTMAN`, defined at file:line" as related
+  information (VS Code's `DiagnosticRelatedInformation`).
+- **A macro is checked as written**: its `define`'s syntax and body as
+  tokens, parameters it doesn't use, a use of no macro, a redefinition
+  and an ambiguous overload, recursion, and cJass's scoping (`private`
+  in a library or a scope, `setdef`/`undef`, `#if` blocks).
+- **In the editor**: a `define`'s body highlighted; hover on a use shows
+  its expansion; Expand Macro shows the code expanded; definition,
+  references and rename of a macro.
+- Limits on nesting and on expanded size: a diagnostic, not a hang.
+
+### cJass's features
+
+cJass ([`CJASS.md`](CJASS.md), its manual) puts itself into every
+dialect, so `[cjass] enable=0` by default; on, every feature below is on
+unless its own key turns it off (a feature's key wins over `enable`, as
+a lint rule over its group). What extended JASS already reads has no
+key: keywords left out (`call`, `set`, `local`), locals anywhere, `!`,
+`&&`, `||`, `+=`, `-=` (2.1, 2.2, 2.3.2's first two, 2.3.3). A feature
+used while off is an error naming it, with a quick fix that turns it on
+(as rustc's feature gates).
+
+| key | manual | what |
+|-----|--------|------|
+| `declarations` | 2.2 | several variables in one declaration (`integer i = 7, j, k`) |
+| `increment` | 2.3.1 | `++`, `--`, prefix and postfix |
+| `assignment` | 2.3.2 | `*=`, `/=` |
+| `blocks` | 2.4 | `{ }` for `loop`, `if` (no `then`), `else`, `elseif` and vJASS's blocks |
+| `whilenot` | 2.5 | `whilenot`, `do { } whilenot`, `do` for `loop` |
+| `functions` | 2.6 | `type name(args) { }` functions and methods |
+| `line_end` | 2.7 | `;` between statements, `\` joining a line to the next |
+| `macros` | 3.1–3.6, 3.8 | `define` (its block forms, `<names>`), `private`, `setdef`, `undef`, arguments, overloads, `` ` `` and `##` |
+| `predefined` | 3.7 | `DATE`, `TIME`, `COUNTER`, `DEBUG`, `FUNCNAME`, `WAR3VER` |
+| `include` | 4.1 | `include "file"`, `#guard` |
+| `conditional` | 4.2 | `#if`, `#elseif`, `#else`, `#endif` |
+| `error` | 4.3 | `#error "message"` |
+| `enum` | 5.1 | `enum { }`, `enum (name) { }`, `enum ... endenum` |
+| `stdlib` | 6 | cJass's library found by `include` (`cj_types`, `cj_order`, `cj_antibj_base`, `cj_print`) |
+
+Each feature says which bases it applies to and what it can't stand
+with (Zinc's braces are its own; `include` and `//! import` are two
+ways to the same); each is tested over each base it applies to, not
+over every combination of switches.
+
+### No compatibility kept
+
+The extension is at version 0: the project's own settings keep no
+compatibility while one view of the work is being formed. `[jass]
+dialect=` and `// @dialect` go away with this design, not deprecated:
+after it they're unknown keys like any other (an error and a
+`// @dialect` line a plain comment).
 
 ## Building a map
 
