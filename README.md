@@ -1003,7 +1003,10 @@ a map needs it. Zinc's parser is complete; it goes into the same IR.
    natives' signatures from `common.j` and `Blizzard.j`); Zinc's arrays
    of several dimensions (one array). In the editor a textmacro's body
    and `novjass` are a comment. `//! inject`, `dovjassinit`,
-   `loaddata` are built; `external` runs its tool on the map built
+   `loaddata` are built (`loaddata` as JassHelper's `loadStructs`: each
+   value as its field's type takes it, `wc3-build`'s `loaddata`; an
+   `//! import` its file's text in place, JassHelper's `doImport`);
+   `external` runs its tool on the map built
    (`[external]` in Projects above).
 4. **Their objects in JASS**: structs as arrays and an allocator,
    interfaces through `TriggerEvaluate`, libraries in the order of
