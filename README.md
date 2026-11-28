@@ -566,8 +566,12 @@ problem the macro's body alone causes (every character of it the body's,
 none an argument) said once at the body, "(in what textmacro X makes)",
 with each place it's used as related information (the protocol's
 `related`, VS Code's `DiagnosticRelatedInformation`).
-**Next**, in this order: hover and Expand Macro, units and the graph of
-includes (`//! import`, `include`), cJass's features.
+Hover on a `//! runtextmacro`: the macro, where it's defined, the lines
+it makes; WC3: Expand Macros (the button over a JASS file): the file as
+its textmacros make it, beside it, read-only, following its edits
+(`wc3expanded:`, `QUERY.CONTENT` "expanded").
+**Next**, in this order: units and the graph of includes (`//! import`,
+`include`), cJass's features.
 
 ### Sections
 

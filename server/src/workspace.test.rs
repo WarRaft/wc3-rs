@@ -1260,4 +1260,11 @@ fn code_a_textmacro_makes_is_code() {
     assert_eq!((d.range.start.line, d.range.start.character), (2, 4));
     assert!(d.message.contains("Undefined") && d.message.contains("textmacro Getter"), "{}", d.message);
     assert_eq!(d.related.iter().map(|r| (r.id.clone(), r.range.start.line)).collect::<Vec<_>>(), [(path_id(&tmp.0.join("src/gold.j")), 3)]);
+    // Hover on the runtextmacro: what it makes; Expand Macro: the file made.
+    use crate::index::{answer, QueryKind};
+    let gold = path_id(&tmp.0.join("src/gold.j"));
+    let hover = answer(&ws, QueryKind::Hover, &gold, crate::document::Position::new(3, 6), "").text;
+    assert!(hover.starts_with("textmacro **Getter** (macros.j:1) makes:") && hover.contains("function GetGold takes nothing returns integer\n    call Undefined()\n    return NopeGold\nendfunction"), "{hover}");
+    let made = answer(&ws, QueryKind::Content, &gold, crate::document::Position::new(0, 0), "expanded").text;
+    assert!(made.starts_with("globals\n    integer Gold = 0\nendglobals\nfunction GetGold"), "{made}");
 }

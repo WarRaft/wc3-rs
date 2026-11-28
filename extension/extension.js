@@ -171,6 +171,8 @@ const SHOWN = [
     {id: 'lua', scheme: 'wc3lua', ext: 'lua', query: 'TRIGGER_LUA', command: 'wc3.trg.showLua', name: 'Lua', icon: 'lua.svg'},
     {id: 'angelscript', scheme: 'wc3as', ext: 'as', query: 'TRIGGER_ANGELSCRIPT', command: 'wc3.trg.showAngelScript', name: 'AngelScript', icon: 'as.svg'},
 ]
+/** A JASS file as its textmacros make it, read-only (`registerExpand`). */
+const EXPANDED_SCHEME = 'wc3expanded'
 /** A piece of a map's custom script, as a document of its own (`registerPieces`). */
 const PIECE_SCHEME = 'wc3code'
 
@@ -2466,6 +2468,47 @@ function languageIcon(name) {
  *
  * @param {import('vscode').ExtensionContext} context
  */
+/**
+ * Expand Macros (`wc3.expandMacros`): a JASS file as its textmacros make
+ * it, beside it, read-only, the server's (`QUERY.CONTENT`, "expanded":
+ * the text the build's engine makes, the editor reads). It follows the
+ * file as it's edited.
+ *
+ * @param {import('vscode').ExtensionContext} context
+ */
+function registerExpand(context) {
+    const changed = new EventEmitter()
+    const shown = src => Uri.from({scheme: EXPANDED_SCHEME, path: src.path.replace(/\.j$/i, '') + '.expanded.j', query: src.toString()})
+    /** @type {Map<string, NodeJS.Timeout>} */
+    const timers = new Map()
+    context.subscriptions.push(
+        changed,
+        workspace.registerTextDocumentContentProvider(EXPANDED_SCHEME, {
+            onDidChange: changed.event,
+            async provideTextDocumentContent(uri) {
+                const src = Uri.parse(uri.query)
+                const doc = workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
+                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'expanded')
+                return answer ? answer.text : '// The language server did not answer.\n'
+            },
+        }),
+        commands.registerCommand('wc3.expandMacros', async uri => {
+            const src = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
+            if (!src) return window.showWarningMessage('WC3: open a JASS file first.')
+            const doc = await workspace.openTextDocument(shown(src))
+            await languages.setTextDocumentLanguage(doc, 'jass')
+            await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: true, preserveFocus: true})
+        }),
+        // After the server has the change (the text is sent as it changes).
+        workspace.onDidChangeTextDocument(e => {
+            const uri = shown(e.document.uri)
+            if (!workspace.textDocuments.some(d => d.uri.toString() === uri.toString())) return
+            clearTimeout(timers.get(uri.toString()))
+            timers.set(uri.toString(), setTimeout(() => changed.fire(uri), 300))
+        }),
+    )
+}
+
 function registerTriggerJass(context) {
     const changed = new EventEmitter()
     /** @param {typeof SHOWN[number]} shown @param {import('vscode').Uri} trg */
@@ -2897,6 +2940,7 @@ module.exports = {
         registerPieces(context)
         registerTriggerExtract(context)
         registerTriggerJass(context)
+        registerExpand(context)
         registerBuild(context, command)
         registerTxt2Preview(context)
         registerGenerated(context)

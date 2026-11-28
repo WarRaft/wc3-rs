@@ -1076,6 +1076,12 @@ impl Workspace {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
     }
 
+    /// A vJASS file read through its textmacros: the text they make and
+    /// where each piece of it is written (`analysis::Expanded`).
+    pub fn expansion(&self, id: &str) -> Option<&analysis::Expanded> {
+        self.files.get(id).and_then(|e| e.expansion.as_deref())
+    }
+
     /// The settings `id` was last analyzed with: its project's.
     pub fn settings(&self, id: &str) -> Option<&Project> {
         self.files.get(id)?.settings.as_deref()

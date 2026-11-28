@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['server-status']
+const CURRENT = ['expand-macros']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,19 +83,30 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'server-status', run: async () => {
-            log("What the server is busy with: loading the project at the start (the map's triggers, World Editor's names, analysis) shown in the status bar while it lasts, logged with how long it took, gone when it's done")
-            const status = api.serverStatus
-            check(!!status, 'the status of the server')
-            const busy = await until(() => status.seen.find(steps => steps.length), 'the server says it is busy', 60000)
-            check(busy.some(s => s.startsWith('Reading') || s.startsWith('Analyzing') || s.startsWith('Loading')), `its steps: ${busy.join(' › ')}`)
-            if (status.steps().length) {
-                check(status.item.text.startsWith('$(loading~spin) WC3: '), `the status bar: ${status.item.text}`)
-                await shot('server-status')
-            }
-            await until(() => status.steps().length === 0, 'done', 240000)
-            // The work logged as it started (a step a second or more also as it ends).
-            check(status.logged.includes(busy[0]), `logged: ${status.logged.slice(-3).join(' | ')}`)
+        {name: 'expand-macros', run: async () => {
+            log("A vJASS file read through its textmacros: Expand Macros shows what they make; hover on a runtextmacro shows its lines; what a macro declares is seen")
+            const dir = path.join(root, 'src')
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
+            fs.writeFileSync(path.join(dir, 'macros.j'), '//! textmacro Getter takes NAME\nfunction Get$NAME$ takes nothing returns integer\n    return 7\nendfunction\n//! endtextmacro\n')
+            const gold = path.join(dir, 'gold.j')
+            fs.writeFileSync(gold, '//! runtextmacro Getter("Gold")\nfunction Use takes nothing returns integer\n    return GetGold()\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(gold)
+            await vscode.window.showTextDocument(doc)
+            // GetGold, declared by the macro, is known.
+            await until(() => vscode.languages.getDiagnostics(doc.uri).length === 0 && api.serverStatus.steps().length === 0, 'no problems in gold.j', 60000)
+            check(true, 'GetGold is known: no problems')
+            const hovers = await until(async () => {
+                const h = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(0, 6))
+                return h && h.length && h
+            }, 'a hover on the runtextmacro', 30000)
+            const text = hovers.flatMap(h => h.contents.map(c => c.value ?? String(c))).join('\n')
+            check(text.includes('textmacro **Getter**') && text.includes('function GetGold takes nothing returns integer'), `the hover: ${text.split('\n')[0]}`)
+            await vscode.commands.executeCommand('wc3.expandMacros', doc.uri)
+            const shown = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3expanded'), 'the expanded file')
+            check(shown.getText().startsWith('function GetGold takes nothing returns integer'), `expanded: ${shown.getText().split('\n')[0]}`)
+            await shot('expand-macros')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

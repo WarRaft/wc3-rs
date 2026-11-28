@@ -293,6 +293,30 @@ const MAX_SEARCH: usize = 1000;
 /// The most declarations a hover shows.
 const MAX_HOVER: usize = 5;
 
+/// The hover of a `//! runtextmacro` line of a file read through its
+/// textmacros: the macro, where it's defined, and the lines it makes.
+fn macro_hover(ws: &Workspace, id: &str, pos: Position) -> Option<String> {
+    let e = ws.expansion(id)?;
+    let (doc, _) = ws.file(id)?;
+    let line = pos.line as usize + 1;
+    let text = parser_rs::lines::line(&doc.text, line)?;
+    if !text.trim_start().strip_prefix("//!")?.trim_start().starts_with("runtextmacro") {
+        return None;
+    }
+    // The expansions used on this line (the outermost: its own).
+    let used: Vec<usize> = e.map.expansions.iter().enumerate().filter(|(_, x)| x.parent.is_none() && x.used.file == e.me && x.used.line == line).map(|(k, _)| k).collect();
+    let k = *used.first()?;
+    let x = &e.map.expansions[k];
+    // The lines it makes: those whose pieces it (or one inside it) put there.
+    let made: Vec<&str> = parser_rs::lines::lines(&e.map.text)
+        .enumerate()
+        .filter(|(i, _)| e.map.pieces.iter().filter(|p| p.line == i + 1).any(|p| e.map.chain(p.expansion).last().is_some_and(|o| std::ptr::eq(*o, x))))
+        .map(|(_, l)| l)
+        .collect();
+    let file = std::path::Path::new(&x.defined.file).file_name().map_or(x.defined.file.clone(), |n| n.to_string_lossy().into_owned());
+    Some(format!("textmacro **{}** ({file}:{}) makes:\n\n```jass\n{}\n```", x.name, x.defined.line, made.join("\n")))
+}
+
 pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &str) -> Answer {
     // A `TRIGSTR_<n>`, in any file: its text from the map's string table.
     if kind == QueryKind::Hover
@@ -304,6 +328,15 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
     match kind {
         QueryKind::PrepareRename => return crate::rename::prepare(ws, id, pos),
         QueryKind::Rename => return crate::rename::rename(ws, id, pos, query),
+        // Expand Macro: the file as its textmacros make it.
+        QueryKind::Content if query == "expanded" => {
+            let text = match (ws.expansion(id), ws.file(id)) {
+                (Some(e), _) => e.map.text.clone(),
+                (None, Some((doc, _))) => doc.text.clone(),
+                (None, None) => String::new(),
+            };
+            return Answer { locations: Vec::new(), text };
+        }
         QueryKind::Content => {
             let text = match ws.file(id) {
                 Some((doc, _)) => doc.text.clone(),
@@ -454,6 +487,10 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 None => "[]".into(),
             };
             return Answer { locations: Vec::new(), text };
+        }
+        // A `//! runtextmacro`: what it makes.
+        QueryKind::Hover if macro_hover(ws, id, pos).is_some() => {
+            return Answer { locations: Vec::new(), text: macro_hover(ws, id, pos).unwrap_or_default() };
         }
         QueryKind::Hover if ws.object_text(id).is_some() => {
             let (doc, meta) = ws.object_text(id).expect("just checked");

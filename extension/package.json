@@ -170,6 +170,12 @@
         "title": "Refresh",
         "category": "WC3",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "wc3.expandMacros",
+        "title": "Expand Macros",
+        "category": "WC3",
+        "icon": "$(unfold)"
       }
     ],
     "customEditors": [
@@ -372,6 +378,10 @@
         {
           "command": "wc3.editors.refresh",
           "when": "false"
+        },
+        {
+          "command": "wc3.expandMacros",
+          "when": "editorLangId == jass"
         }
       ],
       "view/title": [
@@ -523,6 +533,11 @@
         {
           "command": "wc3.trg.showAngelScript",
           "when": "editorLangId == trg || activeCustomEditorId == wc3.trigger || activeCustomEditorId == wc3.wtgTriggers",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.expandMacros",
+          "when": "editorLangId == jass && resourceScheme != wc3expanded",
           "group": "navigation"
         }
       ]
