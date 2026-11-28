@@ -141,7 +141,10 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         // AngelScript's: common.j's names in Jass::, what's used of Blizzard.j.
         let (common_j, blizzard_j) = if b.script == wc3_build::jass::Script::AngelScript { (text("Scripts\\common.j"), text("Scripts\\Blizzard.j")) } else { Default::default() };
         let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j };
-        let module = wc3_build::from_jass::module_with(&sources, &import).map_err(said)?;
+        // The game's declarations: an overload's arguments' types by them.
+        let game_declared = game_declarations(&read, false);
+        let env: Vec<&jass_rs::names::Declarations> = game_declared.iter().collect();
+        let module = wc3_build::from_jass::module_with_env(&sources, &import, &env).map_err(said)?;
         if let Some(e) = module.externals.first() {
             return Err(vec![format!("{}:{}: `//! external {}` runs a tool on the map, and code alone makes no map: give the project a [map] root=", e.origin.file, e.origin.line, e.tool)]);
         }

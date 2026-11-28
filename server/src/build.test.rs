@@ -319,3 +319,23 @@ nothing main() {\n    show(pow(2, 5))\n}\nnothing config() {}\n",
     assert!(script.contains("function pow takes integer num,integer p returns integer") || script.contains("function pow takes integer num, integer p returns integer"), "{script}");
     assert!(script.contains("exitwhen"), "{script}");
 }
+
+/// Extended JASS's overloads: each named apart for the game, each call the
+/// overload its arguments fit; strict JASS with no problem of its own.
+#[test]
+fn overloads_are_built_apart() {
+    let tmp = crate::project::tests::TempDir::new("build-overloads");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("wc3.bni"), "[code]\nsources=src\n[build]\n").unwrap();
+    std::fs::write(
+        root.join("src/main.j"),
+        "native I2S takes integer i returns string\nfunction Log takes string s returns nothing\nendfunction\nfunction Log takes integer i returns nothing\n    call Log(I2S(i))\nendfunction\nfunction main takes nothing returns nothing\n    call Log(\"a\")\n    call Log(2)\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n",
+    )
+    .unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    let script = std::fs::read_to_string(&b.out).unwrap();
+    assert!(script.contains("function Log__string takes string s returns nothing"), "{script}");
+    assert!(script.contains("call Log__string(I2S(i))") && script.contains("call Log__string(\"a\")") && script.contains("call Log__integer(2)"), "{script}");
+}
