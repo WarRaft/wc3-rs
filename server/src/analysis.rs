@@ -74,9 +74,7 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
         // stay file-absolute; Zinc lint is included).
         Language::Jass => {
             let dialect = jass_dialect(doc, project);
-            // Strict JASS reads a lone carriage return as a line break: the
-            // lint counts the source's lines as the parser did.
-            let options = jass_rs::lint::Options { strict: dialect == jass_rs::Dialect::Strict, ..Project::jass_lint_options(project, Some(text)) };
+            let options = Project::jass_lint_options(project, Some(text));
             jass_rs::parse_with(text, dialect).map(|p| rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options)))
         }
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
@@ -137,7 +135,7 @@ fn rawcodes_from_disk(doc: &Document, mut lint: Vec<parser_rs::Diagnostic>) -> V
         let first = lines.line(&doc.text, span.start_line - 1);
         let written: String = first.chars().skip(span.start_col).collect();
         let shown = String::from_utf8_lossy(&raw);
-        if !written.starts_with(shown.lines().next().unwrap_or_default()) || !matches!(raw.len(), 1 | 4) {
+        if !written.starts_with(parser_rs::lines::lines(&shown).next().unwrap_or_default()) || !matches!(raw.len(), 1 | 4) {
             continue;
         }
         let hex = jass_rs::lint::hex_rawcode(&raw);

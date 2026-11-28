@@ -155,7 +155,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
             std::fs::create_dir_all(dir).map_err(|e| vec![format!("{}: {e}", dir.display())])?;
         }
         std::fs::write(&out, &built.script).map_err(|e| vec![format!("{}: {e}", out.display())])?;
-        return Ok(Built { name: b.name, out, base: None, files: 1, script: format!("war3map.{}", b.script.extension()), script_lines: built.script.lines().count(), triggers, notes, errors });
+        return Ok(Built { name: b.name, out, base: None, files: 1, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&built.script).count(), triggers, notes, errors });
     }
 
     let (files, base) = map_files(project, &out)?;
@@ -175,7 +175,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         // Written as it is, under its name (a build's own made else).
         let kept = [(name.clone(), bytes.clone())];
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
-        let lines = String::from_utf8_lossy(bytes).lines().count();
+        let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
         return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors: Vec::new() });
     }
     if triggers == "none"
@@ -209,7 +209,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
     run_externals(project, &script.externals, &out, &mut notes)?;
-    Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: script.text.lines().count(), triggers, notes, errors })
+    Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&script.text).count(), triggers, notes, errors })
 }
 
 /// `args` split as a command line: by spaces, a `"..."` one argument
@@ -383,7 +383,7 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
         }
         let from_map = take(&t.name);
         let code = if let Ok(text) = std::fs::read(path.with_extension("j")).map(crate::document::decode) {
-            let code = extracted_code(&text, t.enabled == 0).replace("\r\n", "\n");
+            let code = parser_rs::lines::normalize(&extracted_code(&text, t.enabled == 0)).into_owned();
             let code = if crlf { code.replace('\n', "\r\n") } else { code };
             wct_rs::Code::new(code.as_bytes())
         } else if let Some(code) = from_map {
@@ -416,8 +416,8 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
 /// and the line break after it that isn't the code's (Extract cuts it out
 /// of `war3map.wct`'s text form, which ends each piece with one).
 fn extracted_code(text: &str, off: bool) -> String {
-    let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
-    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(parser_rs::lines::is_break)).unwrap_or(text);
+    let mut lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
     if lines.first().is_some_and(|l| l.trim_start().starts_with("// @dialect")) {
         lines.remove(0);
     }

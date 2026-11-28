@@ -580,7 +580,7 @@ document.addEventListener('paste', e => {
     // A block from a spreadsheet: tab-separated columns, one row per line.
     const list = allRows()
     const start = Math.max(list.indexOf(state.row), 0)
-    text.split(/\r?\n/).forEach((line, i) => {
+    text.split(/\r\n|\r|\n/).forEach((line, i) => {
         const r = list[start + i]
         if (r !== undefined) line.split('\t').forEach((value, j) => write(r, state.col + j, value))
     })

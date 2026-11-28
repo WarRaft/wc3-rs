@@ -637,7 +637,7 @@ function jassString(s) {
 function triggerNames(text) {
     const out = []
     let inTrigger = false
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of text.split(/\r\n|\r|\n/)) {
         const t = line.trim()
         if (t.startsWith('[')) {
             inTrigger = t === '[trigger]'
@@ -653,7 +653,7 @@ function triggerNames(text) {
  * none; `null` when it isn't there (a trigger renamed or deleted).
  */
 function pieceLines(uri, script) {
-    const lines = script.getText().split('\n')
+    const lines = script.getText().split(/\r\n|\r|\n/)
     const markers = []
     lines.forEach((l, i) => {
         const m = /^\s*(?:\/\/|--)\s*@wct\s+(\S+)(?:\s+(\S+))?/.exec(l)
@@ -677,7 +677,7 @@ function pieceLines(uri, script) {
 function pieceText(uri, script) {
     const at = pieceLines(uri, script)
     if (!at) return null
-    return script.getText().split('\n').slice(at.from, at.to).join('\n').replace(/\n$/, '')
+    return script.getText().split(/\r\n|\r|\n/).slice(at.from, at.to).join('\n').replace(/\n$/, '')
 }
 
 /** Open pieces: URI → the custom script's `wc3obj:` URI. */
@@ -746,7 +746,7 @@ function registerPieces(context) {
         const script = await scriptOf(uri)
         const at = pieceLines(uri, script)
         if (!at) throw FileSystemError.FileNotFound(uri)
-        const now = script.getText().split('\n').slice(at.from, at.to).join('\n').replace(/\n$/, '')
+        const now = script.getText().split(/\r\n|\r|\n/).slice(at.from, at.to).join('\n').replace(/\n$/, '')
         const body = text.replace(/\r\n/g, '\n').replace(/\n$/, '')
         if (now === body) return script
         const edit = new WorkspaceEdit()
@@ -1917,7 +1917,7 @@ async function usesOf(document, name) {
     // The wtg's lines naming it, by trigger (its place, from 1).
     const found = []
     let nth = 0
-    for (const [i, line] of document.getText().split('\n').entries()) {
+    for (const [i, line] of document.getText().split(/\r\n|\r|\n/).entries()) {
         if (/^\[trigger\]/.test(line)) nth++
         else if (nth && inWtg.test(line)) found.push({nth, line: i + 1, raw: line.slice(line.indexOf('=') + 1).trim()})
     }
@@ -1951,7 +1951,7 @@ async function usesOf(document, name) {
         const map = await viewOf(1)
         const code = map?.wct?.code ?? []
         const header = map?.wct?.header
-        for (const [j, line] of wct.getText().split('\n').entries()) {
+        for (const [j, line] of wct.getText().split(/\r\n|\r|\n/).entries()) {
             if (!inCode.test(line)) continue
             const k = code.findIndex(c => c && c[0] < j && j < c[1])
             if (k >= 0) uses.push({nth: k + 1, trigger: map.triggers[k]?.name ?? '', line: j + 1, text: line.trim(), custom: true})
@@ -2631,7 +2631,7 @@ function registerTxt2Preview(context) {
 function manifestBuilds(text) {
     const out = []
     let current = null
-    text.split(/\r?\n/).forEach((raw, line) => {
+    text.split(/\r\n|\r|\n/).forEach((raw, line) => {
         const t = raw.replace(/\/\/.*$/, '').trim()
         const section = /^\[([^\]]*)\]/.exec(t)
         if (section) {

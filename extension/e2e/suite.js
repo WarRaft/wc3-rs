@@ -94,7 +94,8 @@ async function steps(only) {
                 await shot('server-status')
             }
             await until(() => status.steps().length === 0, 'done', 240000)
-            check(status.logged.some(l => l.startsWith('done in ')), `logged: ${status.logged.slice(-3).join(' | ')}`)
+            // The work logged as it started (a step a second or more also as it ends).
+            check(status.logged.includes(busy[0]), `logged: ${status.logged.slice(-3).join(' | ')}`)
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

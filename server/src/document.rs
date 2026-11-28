@@ -250,9 +250,9 @@ pub struct LineIndex {
 
 impl LineIndex {
     pub fn new(text: &str) -> LineIndex {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        LineIndex { starts }
+        // Every line break, as the editor and the parsers count them:
+        // `\r\n`, `\n`, a lone `\r` (`parser_rs::lines`).
+        LineIndex { starts: parser_rs::lines::line_starts(text) }
     }
 
     /// The text of 0-based `line`, without its line break. Empty past the
@@ -261,8 +261,10 @@ impl LineIndex {
         let Some(&start) = self.starts.get(line) else {
             return "";
         };
-        let end = self.starts.get(line + 1).map_or(text.len(), |&next| next - 1);
-        text[start..end].strip_suffix('\r').unwrap_or(&text[start..end])
+        let end = self.starts.get(line + 1).copied().unwrap_or(text.len());
+        let text = &text[start..end];
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        text.strip_suffix('\r').unwrap_or(text)
     }
 
     /// The byte offset of an editor position. A character past the line's

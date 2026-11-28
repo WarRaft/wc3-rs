@@ -80,7 +80,7 @@ pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document, text: &str) -> V
     }
     let mut errors: Vec<parser_rs::ParseError> = wtg_rs::text::from_bni(doc, text, None).errors.into_iter().filter(|e| !bni.contains(e)).collect();
     for i in script_lines(text) {
-        let width = text.lines().nth(i).map_or(1, |l| l.chars().count());
+        let width = parser_rs::lines::lines(&text).nth(i).map_or(1, |l| l.chars().count());
         errors.push(parser_rs::ParseError { message: ONE_LINE.into(), line: i + 1, col: 1, end_col: width + 1 });
     }
     errors
@@ -94,7 +94,7 @@ const ONE_LINE: &str = "custom script in a map's triggers (war3map.wtg) is one l
 /// string): a trigger file of its own (`.trg`) has them, World Editor's
 /// triggers don't.
 fn script_lines(text: &str) -> Vec<usize> {
-    text.lines()
+    parser_rs::lines::lines(&text)
         .enumerate()
         .filter(|(_, l)| eca_line(l).is_some_and(|(_, n)| n == "CustomScriptCode"))
         .filter(|(_, l)| {
@@ -143,7 +143,7 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     let Some(wct) = wct else { return Ok(made) };
     let comments: Vec<bool> = f.triggers.iter().map(|t| t.is_comment != 0).collect();
     let pieces = crate::customtext::pieces(wct).of_triggers(&comments)?;
-    let lines: Vec<&str> = wct.split_inclusive('\n').collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&wct).collect();
     let code = |from: usize, to: usize| lines[from..to].concat();
     let head = "// @dialect vjass\n";
     let mut out = Vec::new();
@@ -159,7 +159,7 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
         let body = if t.enabled != 0 {
             body
         } else {
-            format!("// The trigger is off: its code is left out of the map's script.\n{}", body.lines().map(|l| format!("// {l}\n")).collect::<String>())
+            format!("// The trigger is off: its code is left out of the map's script.\n{}", parser_rs::lines::lines(&body).map(|l| format!("// {l}\n")).collect::<String>())
         };
         out.push((path, format!("{head}{body}")));
     }
@@ -220,7 +220,7 @@ pub fn view(text: &str, names: &crate::names::Names, visible: &[Declared], trigg
     // Named as another: World Editor's name of it may mean either.
     let alike = triggers.named_alike(&triggers.me);
     if !alike.is_empty() {
-        let line = text.lines().position(|l| l.trim_start().starts_with("name=")).map_or(1, |i| i + 1);
+        let line = parser_rs::lines::lines(&text).position(|l| l.trim_start().starts_with("name=")).map_or(1, |i| i + 1);
         let files: Vec<String> = alike.iter().map(|f| file_name(f)).collect();
         errors.push((line, format!(
             "the map's script would name {} gg_trg_{} too: rename one",
@@ -427,7 +427,7 @@ pub fn script_code(t: &wtg_rs::Trigger, lines: &[usize], own: &[Declared], visib
             if e.name == "CustomScriptCode"
                 && let Some(p) = e.params.first_mut()
             {
-                let source: Vec<String> = p.value.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+                let source: Vec<String> = parser_rs::lines::split(&p.value).map(String::from).collect();
                 p.value = source.iter().enumerate().map(|(k, l)| if l.trim().is_empty() { l.clone() } else { format!("{l} {SCRIPT_MARK}{line} {k}") }).collect::<Vec<_>>().join("\n");
                 code.push((line, source));
             }
@@ -446,7 +446,7 @@ pub fn script_code(t: &wtg_rs::Trigger, lines: &[usize], own: &[Declared], visib
     let mut places: HashMap<usize, (usize, usize, usize)> = HashMap::new();
     let mut jass = String::new();
     let source = |line: usize, k: usize| code.iter().find(|(l, _)| *l == line).and_then(|(_, s)| s.get(k));
-    for (i, l) in built.lines().enumerate() {
+    for (i, l) in parser_rs::lines::lines(&built).enumerate() {
         let found = l.rfind(SCRIPT_MARK).and_then(|at| {
             let mut words = l[at + SCRIPT_MARK.len()..].split_whitespace().map(|w| w.parse::<usize>().ok());
             let (line, k) = (words.next()??, words.next()??);
@@ -678,7 +678,7 @@ impl Place {
 
 impl Doc {
     fn new(text: &str) -> Doc {
-        let lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+        let lines: Vec<String> = parser_rs::lines::split_inclusive(&text).map(String::from).collect();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let header = |l: &String| l.trim_start().starts_with('[');
         let found = lines.iter().position(|l| l.trim().strip_prefix('[').is_some_and(|r| r.starts_with("trigger]")));
@@ -695,7 +695,7 @@ impl Doc {
             return;
         }
         if let Some(last) = self.lines.last_mut()
-            && !last.ends_with('\n')
+            && !last.ends_with(parser_rs::lines::is_break)
         {
             last.push_str(self.eol);
         }
@@ -855,7 +855,7 @@ impl Doc {
     fn insert(&mut self, at: usize, lines: &[String], depth: usize, group: Option<u32>) {
         if at == self.lines.len()
             && let Some(last) = self.lines.last_mut()
-            && !last.ends_with('\n')
+            && !last.ends_with(parser_rs::lines::is_break)
         {
             last.push_str(self.eol);
         }
@@ -884,7 +884,7 @@ impl Doc {
         }
         match (self.field(key), line) {
             (Some(i), Some(l)) => {
-                let keep_eol = self.lines[i].ends_with('\n');
+                let keep_eol = self.lines[i].ends_with(parser_rs::lines::is_break);
                 self.lines[i] = if keep_eol { l } else { l.trim_end().to_string() };
             }
             (Some(i), None) => {
@@ -899,7 +899,7 @@ impl Doc {
                 };
                 if at == self.lines.len()
                     && let Some(last) = self.lines.last_mut()
-                    && !last.ends_with('\n')
+                    && !last.ends_with(parser_rs::lines::is_break)
                 {
                     last.push_str(self.eol);
                 }
@@ -919,7 +919,7 @@ impl Doc {
 /// of `kind`? Their kinds, or why not.
 fn pasted(text: &str) -> Result<Vec<u32>, String> {
     let p = wtg_rs::text::trigger_from_text(&format!("[trigger]\n{text}"), None);
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = parser_rs::lines::lines(&text).collect();
     if let Some(e) = p.errors.first() {
         return Err(format!("not events, conditions or actions: line {}: {}", e.line.saturating_sub(1), e.message));
     }
@@ -968,7 +968,7 @@ pub struct Project<'a> {
 pub fn edit_in(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, project: &Project) -> String {
     let js = crate::objects::json_string;
     let edit_of = |text: &str, new: &[String]| {
-        let old: Vec<&str> = text.split_inclusive('\n').collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
         diff(text, &old, new).map(|(r, t)| format!("{},{},{},{},{}", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match apply(text, op, line, arg, ui, project) {
@@ -979,7 +979,7 @@ pub fn edit_in(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui,
             let files: Vec<String> = files
                 .iter()
                 .filter_map(|(id, old, new)| {
-                    let lines: Vec<String> = new.split_inclusive('\n').map(String::from).collect();
+                    let lines: Vec<String> = parser_rs::lines::split_inclusive(&new).map(String::from).collect();
                     edit_of(old, &lines).map(|e| format!("[{},{e}]", js(id)))
                 })
                 .collect();
@@ -1023,7 +1023,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
         }
         op::COPY => {
             let mut out: String = doc.selection(line, arg)?.into_iter().map(|(i, end)| doc.lift(i, end).concat()).collect();
-            if !out.ends_with('\n') {
+            if !out.ends_with(parser_rs::lines::is_break) {
                 out.push_str(doc.eol);
             }
             return Ok(Done::Text(out));
@@ -1061,7 +1061,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
             let kinds = pasted(body)?;
             let (at, depth, group, kind) = doc.place(Place::parse(place)?)?;
             fits(&kinds, kind)?;
-            let lines: Vec<String> = body.split_inclusive('\n').map(String::from).collect();
+            let lines: Vec<String> = parser_rs::lines::split_inclusive(&body).map(String::from).collect();
             doc.insert(at, &lines, depth, group);
             shown = (at..doc.lines.len()).find(|&i| doc.eca(i).is_some());
         }
@@ -1141,7 +1141,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
                 doc.ensure_trigger();
             }
             let eol = doc.eol;
-            let section: Vec<String> = wtg_rs::text::declared_to_text(&[d])?.lines().map(|l| format!("{l}{eol}")).collect();
+            let section: Vec<String> = parser_rs::lines::lines(&wtg_rs::text::declared_to_text(&[d])?).map(|l| format!("{l}{eol}")).collect();
             // After the last variable, else before the trigger, else at
             // the end; a blank line between sections.
             let headers: Vec<usize> = (0..doc.lines.len()).filter(|&i| doc.variable_at(i + 1).is_some()).collect();
@@ -1156,7 +1156,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
             };
             if at == doc.lines.len()
                 && let Some(last) = doc.lines.last_mut()
-                && !last.ends_with('\n')
+                && !last.ends_with(parser_rs::lines::is_break)
             {
                 last.push_str(eol);
             }
@@ -1216,8 +1216,8 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
             // Its own lines: not the blank ones before the next section.
             let end = range.clone().rev().find(|&i| !doc.lines[i].trim().is_empty()).map_or(range.end, |i| i + 1);
             let eol = doc.eol;
-            let mut section: Vec<String> = wtg_rs::text::declared_to_text(&[d])?.lines().map(|l| format!("{l}{eol}")).collect();
-            if end == doc.lines.len() && !doc.lines[end - 1].ends_with('\n') {
+            let mut section: Vec<String> = parser_rs::lines::lines(&wtg_rs::text::declared_to_text(&[d])?).map(|l| format!("{l}{eol}")).collect();
+            if end == doc.lines.len() && !doc.lines[end - 1].ends_with(parser_rs::lines::is_break) {
                 // The file ended without a line break: so does it still.
                 if let Some(last) = section.last_mut() {
                     *last = last.trim_end().to_string();
@@ -1373,7 +1373,7 @@ fn uses_in(
 fn rename_on_lines(text: &str, lines: &[usize], old: &str, new: &str) -> String {
     let tokens = wtg_rs::text::trigger_from_text(text, None).tokens;
     let wanted = format!("${old}");
-    text.split_inclusive('\n')
+    parser_rs::lines::split_inclusive(&text)
         .enumerate()
         .map(|(i, line)| {
             if !lines.contains(&(i + 1)) {
@@ -1813,7 +1813,7 @@ impl Triggers {
 fn retarget_trg(text: &str, before: &Triggers, after: &Triggers) -> String {
     use parser_rs::SemanticType;
     let tokens = wtg_rs::text::trigger_from_text(text, None).tokens;
-    text.split_inclusive('\n')
+    parser_rs::lines::split_inclusive(&text)
         .enumerate()
         .map(|(i, line)| {
             let mut chars: Vec<char> = line.chars().collect();
@@ -1859,7 +1859,7 @@ fn retarget_jass(code: &str, before: &Triggers, after: &Triggers) -> Option<Stri
 /// `text` with each `(line, col, end_col, new)` (from 1, in characters)
 /// replaced.
 fn replace_at(text: &str, at: &[(usize, usize, usize, String)]) -> String {
-    text.split_inclusive('\n')
+    parser_rs::lines::split_inclusive(&text)
         .enumerate()
         .map(|(i, line)| {
             let mut chars: Vec<char> = line.chars().collect();
@@ -2033,7 +2033,7 @@ impl Slice {
     /// The section's lines in `lines` become `new`, line for line (a
     /// rename: lines change, none come or go).
     fn put_lines(&self, lines: &mut [String], new: &str) {
-        for (k, l) in new.split_inclusive('\n').enumerate() {
+        for (k, l) in parser_rs::lines::split_inclusive(&new).enumerate() {
             lines[self.line(k + 1) - 1] = l.to_string();
         }
     }
@@ -2066,7 +2066,7 @@ fn field_in<'a>(lines: &'a [String], range: std::ops::Range<usize>, key: &str) -
 
 impl Map {
     fn of(text: &str) -> Map {
-        let lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+        let lines: Vec<String> = parser_rs::lines::split_inclusive(&text).map(String::from).collect();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let starts: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].trim_start().starts_with('[')).collect();
         let sections: Vec<(String, std::ops::Range<usize>)> = starts
@@ -2138,7 +2138,7 @@ impl Map {
                 text.push_str(&self.lines[i]);
                 at.push(i + 1);
             }
-            if !text.ends_with('\n') {
+            if !text.ends_with(parser_rs::lines::is_break) {
                 text.push_str(self.eol);
             }
         }
@@ -2150,7 +2150,7 @@ impl Map {
     fn insert(&mut self, at: usize, section: &str) {
         let eol = self.eol;
         if let Some(last) = at.checked_sub(1).map(|i| &mut self.lines[i])
-            && !last.ends_with('\n')
+            && !last.ends_with(parser_rs::lines::is_break)
         {
             last.push_str(eol);
         }
@@ -2158,7 +2158,7 @@ impl Map {
         if at > 0 && !self.lines[at - 1].trim().is_empty() {
             block.push(eol.to_string());
         }
-        block.extend(section.lines().map(|l| format!("{l}{eol}")));
+        block.extend(parser_rs::lines::lines(&section).map(|l| format!("{l}{eol}")));
         if at < self.lines.len() {
             block.push(eol.to_string());
         }
@@ -2236,7 +2236,7 @@ fn field_key(line: &str) -> Option<&str> {
 /// The variables of the text of a `.wtg` (`doc` read from `text`), each
 /// with the line (from 1) of its `[variable]`: the file's globals.
 fn wtg_variables(text: &str, doc: &bni_rs::ast::Document) -> Vec<(usize, Declared)> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
     let headers: Vec<usize> = doc.sections.iter().map(|s| s.line).collect();
     let mut out = Vec::new();
     for s in doc.sections.iter().filter(|s| s.name.text == wtg_rs::text::VARIABLE) {
@@ -2327,7 +2327,7 @@ pub fn wtg_view(text: &str, nth: usize, names: &crate::names::Names, wct: Option
         0 => (String::new(), "null".into()),
         n => {
             let slice = &map.triggers[n - 1];
-            let count = slice.text.split_inclusive('\n').count();
+            let count = parser_rs::lines::split_inclusive(&slice.text).count();
             let at: Vec<String> = (1..=count).map(|k| slice.line(k).to_string()).collect();
             (at.join(","), view(&slice.text, names, &visible, &wtg_triggers(&doc, n)))
         }
@@ -2452,7 +2452,7 @@ pub fn custom_text_code(t: &wtg_rs::Trigger, stem: &str, own: &[Declared], visib
         f.body.insert(0, wc3_build::ir::Stmt::set(trig.clone(), create.clone()));
     }
     // Its heading, as World Editor's: the comment lines before its code.
-    let heading: String = jass.lines().take_while(|l| l.starts_with("//")).map(|l| format!("{l}\n")).collect();
+    let heading: String = parser_rs::lines::lines(&jass).take_while(|l| l.starts_with("//")).map(|l| format!("{l}\n")).collect();
     Ok(format!("{heading}{}", wc3_build::jass::print_code(&m)))
 }
 
@@ -2490,7 +2490,7 @@ pub fn convert_trg(text: &str, path: &str, visible: &[Declared], ui: &wtg_rs::ui
     })();
     match made {
         Ok((new, code_path, code)) => {
-            let end = text.split_inclusive('\n').count();
+            let end = parser_rs::lines::split_inclusive(&text).count();
             format!("{{\"edits\":[[0,0,{end},0,{}]],\"line\":0,\"create\":[{},{}]}}", js(&new), js(&code_path), js(&code))
         }
         Err(e) => format!("{{\"error\":{}}}", js(&format!("Can't convert to custom text: {e}"))),
@@ -2524,7 +2524,7 @@ pub fn convert_wtg(text: &str, nth: usize, ui: &wtg_rs::ui::Ui, wct: Option<&str
         }
         t.is_custom = 1;
         t.ecas.clear();
-        let mut new: Vec<String> = wtg_rs::text::trigger_to_text(&t)?.split_inclusive('\n').map(String::from).collect();
+        let mut new: Vec<String> = parser_rs::lines::split_inclusive(&wtg_rs::text::trigger_to_text(&t)?).map(String::from).collect();
         // The blank line after its section, as it had.
         if slice.text.ends_with("\n\n") || slice.text.ends_with("\n\r\n") {
             new.push("\n".into());
@@ -2533,13 +2533,13 @@ pub fn convert_wtg(text: &str, nth: usize, ui: &wtg_rs::ui::Ui, wct: Option<&str
         slice.put(&mut lines, new, None);
         // Its piece of the custom script: the code.
         let (marker, end, _) = each[nth - 1].ok_or("a comment has no code")?;
-        let mut code_lines: Vec<String> = wct.split_inclusive('\n').map(String::from).collect();
-        let piece = format!("{} @wct trigger\n{}\n", pieces.comment, code.trim_end_matches('\n'));
-        code_lines.splice(marker..end, piece.split_inclusive('\n').map(String::from));
+        let mut code_lines: Vec<String> = parser_rs::lines::split_inclusive(&wct).map(String::from).collect();
+        let piece = format!("{} @wct trigger\n{}\n", pieces.comment, code.trim_end_matches(['\n', '\r']));
+        code_lines.splice(marker..end, parser_rs::lines::split_inclusive(&piece).map(String::from));
         Ok((lines, wct.to_string(), code_lines, nth))
     })();
     let edit = |text: &str, new: &[String]| {
-        let old: Vec<&str> = text.split_inclusive('\n').collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
         diff(text, &old, new).map_or("[]".into(), |(r, t)| format!("[[{},{},{},{},{}]]", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match made {
@@ -2584,7 +2584,7 @@ pub fn wtg_edit(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui
         _ => wtg_trigger(map, op, nth, line, arg, ui),
     };
     let edit = |text: &str, new: &[String]| {
-        let old: Vec<&str> = text.split_inclusive('\n').collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
         diff(text, &old, new).map_or("[]".into(), |(r, t)| format!("[[{},{},{},{},{}]]", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match answer {
@@ -2597,7 +2597,7 @@ pub fn wtg_edit(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui
                 (Some(order), Some(w)) => match wct_problem(&crate::customtext::pieces(w), &comments) {
                     Some(problem) => format!(",\"warning\":{}", js(&format!("{problem}; war3map.wct is left as it was"))),
                     None => match crate::customtext::reorder(w, &crate::customtext::pieces(w).order(&order, &comments)) {
-                        Some(new) => format!(",\"wct\":{}", edit(w, &new.split_inclusive('\n').map(String::from).collect::<Vec<_>>())),
+                        Some(new) => format!(",\"wct\":{}", edit(w, &parser_rs::lines::split_inclusive(&new).map(String::from).collect::<Vec<_>>())),
                         None => String::new(),
                     },
                 },
@@ -2607,7 +2607,7 @@ pub fn wtg_edit(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui
                 (None, Some(w)) => match renamed.as_ref().filter(|(old, new)| old != new) {
                     Some((old, new)) => {
                         let changed = rename_trigger_in_code(w, old, new);
-                        if changed == w { String::new() } else { format!(",\"wct\":{}", edit(w, &changed.split_inclusive('\n').map(String::from).collect::<Vec<_>>())) }
+                        if changed == w { String::new() } else { format!(",\"wct\":{}", edit(w, &parser_rs::lines::split_inclusive(&changed).map(String::from).collect::<Vec<_>>())) }
                     }
                     None => String::new(),
                 },
@@ -2707,7 +2707,7 @@ fn wtg_variable(map: Map, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui) 
     let v4 = map.sections.first().filter(|(n, _)| n == "wtg").and_then(|(_, r)| field_in(&map.lines, r.clone(), "version")).is_some_and(|(_, v)| v == "4");
     let section = |d: &Declared| -> Result<String, String> {
         let text = wtg_rs::text::declared_to_text(std::slice::from_ref(d))?;
-        Ok(if v4 { text.lines().filter(|l| field_key(l) != Some("size")).map(|l| format!("{l}\n")).collect() } else { text })
+        Ok(if v4 { parser_rs::lines::lines(&text).filter(|l| field_key(l) != Some("size")).map(|l| format!("{l}\n")).collect() } else { text })
     };
     let mut lines = map.lines.clone();
     match op {
@@ -2740,7 +2740,7 @@ fn wtg_variable(map: Map, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui) 
                     // Its own lines: not the blank ones before the next section.
                     let end = range.clone().rev().find(|&i| !lines[i].trim().is_empty()).map_or(range.end, |i| i + 1);
                     let eol = map.eol;
-                    lines.splice(range.start..end, section(&d)?.lines().map(|l| format!("{l}{eol}")));
+                    lines.splice(range.start..end, parser_rs::lines::lines(&section(&d)?).map(|l| format!("{l}{eol}")));
                 }
                 None => {
                     let mut m = Map { lines, ..map };
@@ -2856,7 +2856,7 @@ fn wtg_tree(mut map: Map, op: u32, nth: usize, arg: &str) -> Result<(Answer, Opt
                 None => section.insert(1, category),
             }
             if let Some(last) = section.last_mut()
-                && !last.ends_with('\n')
+                && !last.ends_with(parser_rs::lines::is_break)
             {
                 last.push_str(eol);
             }
@@ -2952,7 +2952,7 @@ fn diff(text: &str, old: &[&str], new: &[String]) -> Option<(crate::document::Ra
         }
         match old.last() {
             None => Position::new(0, 0),
-            Some(l) if l.ends_with('\n') => Position::new(old.len() as u32, 0),
+            Some(l) if l.ends_with(parser_rs::lines::is_break) => Position::new(old.len() as u32, 0),
             Some(_) => {
                 let last = old.len() - 1;
                 Position::new(last as u32, index.line(text, last).encode_utf16().count() as u32)

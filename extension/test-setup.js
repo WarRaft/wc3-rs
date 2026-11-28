@@ -92,7 +92,7 @@ function projectGames(manifest) {
     const text = fs.readFileSync(manifest, 'utf8')
     const out = []
     let section = ''
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of text.split(/\r\n|\r|\n/)) {
         const head = /^\s*\[([^\]]*)\]/.exec(line)
         if (head) section = head[1].trim()
         const m = /^\s*game\s*=\s*(.+?)\s*$/.exec(line)
@@ -121,7 +121,7 @@ function testSection(w) {
 
 /** `text` with its `[test]` sections out and `section` at the end. */
 function withTest(text, section) {
-    const lines = text.split(/\r?\n/)
+    const lines = text.split(/\r\n|\r|\n/)
     const out = []
     let inTest = false
     for (const line of lines) {

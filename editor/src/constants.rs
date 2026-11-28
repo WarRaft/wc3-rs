@@ -129,7 +129,7 @@ impl Constants {
                 // The frames' strings: every frame file the game's list
                 // names (`GlobalStrings.fdf`, `InfoPanelStrings.fdf` ...).
                 let toc = text("UI\\FrameDef\\FrameDef.toc").unwrap_or_default();
-                for file in toc.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                for file in parser_rs::lines::lines(&toc).map(str::trim).filter(|l| !l.is_empty()) {
                     for (key, value) in string_list(&text(file).unwrap_or_default()) {
                         values.insert(("framedef".to_string(), key.to_ascii_lowercase()), value);
                     }
@@ -192,7 +192,7 @@ pub fn string_list(text: &str) -> Vec<(String, String)> {
 pub fn entries(text: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut section = String::new();
-    for line in text.lines() {
+    for line in parser_rs::lines::lines(&text) {
         let line = line.trim();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name.trim().to_string();
@@ -217,7 +217,7 @@ pub fn get(text: &str, section: &str, key: &str) -> Option<String> {
 /// (`\r\n` as World Editor writes them, for a text without any).
 pub fn set(text: &str, section: &str, key: &str, value: Option<&str>) -> String {
     let eol = if text.contains("\r\n") || !text.contains('\n') { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut lines: Vec<String> = parser_rs::lines::lines(&text).map(str::to_string).collect();
     let header = |l: &str| l.trim().strip_prefix('[').and_then(|l| l.strip_suffix(']')).map(|n| n.trim().to_string());
     let is_key = |l: &str| l.trim().split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key)) && !l.trim().starts_with("//");
     // Where the section is: its header and the line after its last.

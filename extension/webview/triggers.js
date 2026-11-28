@@ -753,7 +753,7 @@ function drawSpans(into, spans, code) {
  * @param {HTMLElement} into @param {string} text @param {Code} code
  */
 function drawCode(into, text, code) {
-    text.split('\n').forEach((line, k) => {
+    text.split(/\r\n|\r|\n/).forEach((line, k) => {
         if (k > 0) into.appendChild(document.createTextNode('\n'))
         const chars = [...line]
         const errors = code.errors.filter(e => e[0] === k).map(e => e[1])

@@ -116,3 +116,14 @@ fn decoded_without_a_bom() {
     assert_eq!(decode(b"\xEF\xBB\xBFSTRING 1".to_vec()), "STRING 1");
     assert_eq!(decode(b"a\xFFb".to_vec()), "a\u{FFFD}b");
 }
+
+#[test]
+fn a_lone_carriage_return_is_a_line_break_as_the_editor_counts() {
+    // VS Code's lines: `\r\n`, `\n`, a lone `\r` each end one.
+    let mut d = doc("a\rbb\r\ncc\ndd");
+    let lines = LineIndex::new(&d.text);
+    assert_eq!([0, 1, 2, 3].map(|l| lines.line(&d.text, l)), ["a", "bb", "cc", "dd"]);
+    d.apply(range(1, 1, 1, 2), "X");
+    d.apply(range(3, 0, 3, 1), "Y");
+    assert_eq!(d.text, "a\rbX\r\ncc\nYd");
+}

@@ -960,11 +960,11 @@ impl Workspace {
         if pieces.triggers.len() != triggers.len() {
             return None;
         }
-        let mut lines: Vec<String> = doc.text.split_inclusive('\n').map(String::from).collect();
+        let mut lines: Vec<String> = parser_rs::lines::split_inclusive(&doc.text).map(String::from).collect();
         for ((marker, end, _), t) in pieces.triggers.iter().zip(triggers) {
             if t.enabled == 0 || t.is_comment != 0 {
                 for line in &mut lines[marker + 1..*end] {
-                    *line = if line.ends_with('\n') { "\n".into() } else { String::new() };
+                    *line = if line.ends_with(parser_rs::lines::is_break) { "\n".into() } else { String::new() };
                 }
             }
         }

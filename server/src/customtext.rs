@@ -96,7 +96,7 @@ pub fn diagnostics(path: Option<&Path>, text: &str) -> Vec<parser_rs::ParseError
     errors
         .into_iter()
         .map(|e| {
-            let len = text.lines().nth(e.line - 1).map_or(1, |l| l.chars().count().max(1));
+            let len = parser_rs::lines::lines(&text).nth(e.line - 1).map_or(1, |l| l.chars().count().max(1));
             parser_rs::ParseError { message: e.message, line: e.line, col: 1, end_col: len + 1 }
         })
         .collect()
@@ -109,7 +109,7 @@ pub fn diagnostics(path: Option<&Path>, text: &str) -> Vec<parser_rs::ParseError
 pub fn hints(text: &str, first: u32, last: u32) -> String {
     let mut out = Vec::new();
     let mut n = 0;
-    for (i, line) in text.lines().enumerate() {
+    for (i, line) in parser_rs::lines::lines(&text).enumerate() {
         let trigger = wct_rs::text::is_marker(line) && line.split_whitespace().nth(2) == Some("trigger");
         if !trigger {
             continue;
@@ -179,7 +179,7 @@ impl Pieces {
 
 /// The pieces of the text form `text`.
 pub fn pieces(text: &str) -> Pieces {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
     let markers: Vec<(usize, Vec<&str>)> = lines
         .iter()
         .enumerate()
@@ -206,10 +206,10 @@ pub fn pieces(text: &str) -> Pieces {
 /// has no piece for some trigger `order` names.
 pub fn reorder(text: &str, order: &[Option<usize>]) -> Option<String> {
     let p = pieces(text);
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
     let start = p.triggers.first().map_or(lines.len(), |t| t.0);
     let mut out: String = lines[..start].concat();
-    if !out.is_empty() && !out.ends_with('\n') {
+    if !out.is_empty() && !out.ends_with(parser_rs::lines::is_break) {
         out.push('\n');
     }
     for o in order {
@@ -218,7 +218,7 @@ pub fn reorder(text: &str, order: &[Option<usize>]) -> Option<String> {
                 let (from, to, _) = *p.triggers.get(*k)?;
                 let piece = lines[from..to].concat();
                 out.push_str(&piece);
-                if !piece.ends_with('\n') {
+                if !piece.ends_with(parser_rs::lines::is_break) {
                     out.push('\n');
                 }
             }
@@ -226,7 +226,7 @@ pub fn reorder(text: &str, order: &[Option<usize>]) -> Option<String> {
         }
     }
     // The text's own end: no line break added where it had none.
-    if !text.ends_with('\n') && out.ends_with('\n') {
+    if !text.ends_with(parser_rs::lines::is_break) && out.ends_with(parser_rs::lines::is_break) {
         out.pop();
     }
     Some(out)
