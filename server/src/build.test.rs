@@ -280,3 +280,19 @@ fn code_in_a_root_is_a_source_not_a_file_of_the_map() {
     // The hero's code is in the script; the old war3map.j isn't code.
     assert!(script.contains("function HeroInit") && !script.contains("Old()"), "{script}");
 }
+
+/// cJass on (`[cjass] enable=1`): what its preprocessor makes is built, an
+/// included file put in its place once (not built alone too).
+#[test]
+fn cjass_code_is_built_as_its_preprocessor_makes_it() {
+    let tmp = crate::project::tests::TempDir::new("build-cjass");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("wc3.bni"), "[code]\nsources=src\n[cjass]\nenable=1\n[build]\n").unwrap();
+    std::fs::write(root.join("src/main.j"), "include \"lib.j\"\ndefine SECONDS = 2.5\nfunction main takes nothing returns nothing\n    call Wait(SECONDS)\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n").unwrap();
+    std::fs::write(root.join("src/lib.j"), "#guard lib_j\nfunction Wait takes real s returns nothing\nendfunction\n").unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let script = std::fs::read_to_string(&b.out).unwrap();
+    assert_eq!(script.matches("function Wait takes real s returns nothing").count(), 1, "{script}");
+    assert!(script.contains("call Wait(2.5)"), "{script}");
+}

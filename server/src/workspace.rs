@@ -153,6 +153,10 @@ pub struct Workspace {
     /// Files a project's JASS imports (`//! import`), wherever they are:
     /// the project's files too, by its manifest.
     imported: HashMap<PathBuf, PathBuf>,
+    /// Files cJass's `include` puts into others: parts of the units that
+    /// include them, not read on their own (their problems come through
+    /// the units, said in them; what they declare is the units').
+    included: HashSet<String>,
     /// The maps in the model, and the ids of all their source files,
     /// those the project excludes too: a manifest change re-checks them
     /// without reading the map again.
@@ -468,7 +472,12 @@ impl Workspace {
         let mut expansions: HashMap<String, Arc<analysis::Expanded>> = HashMap::new();
         for (id, entry, project, _) in &jobs {
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            if entry.game || doc.language != Language::Jass || !doc.text.contains("runtextmacro") || analysis::jass_dialect(doc, project.as_deref()) != jass_rs::Dialect::VJass {
+            if entry.game || doc.language != Language::Jass || analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::Strict {
+                continue;
+            }
+            let cjass = Project::file_settings(project.as_deref(), &doc.text, doc.language).0.cjass_on();
+            let textmacros = doc.text.contains("runtextmacro") && analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::VJass;
+            if !cjass && !textmacros {
                 continue;
             }
             let root = project.as_ref().map(|p| p.root.clone());
@@ -486,7 +495,7 @@ impl Workspace {
                     .map(|(fid, e)| (fid.clone(), e.doc.text.clone()))
                     .collect()
             });
-            if let Some(e) = analysis::textmacro_expansion(doc, id, files) {
+            if let Some(e) = analysis::read_through(doc, id, files, project.as_deref()) {
                 expansions.insert((*id).clone(), Arc::new(e));
             }
         }
@@ -518,13 +527,13 @@ impl Workspace {
                 entry.strict = !entry.game
                     && entry.doc.language == Language::Jass
                     && analysis::jass_dialect(&entry.doc, entry.settings.as_deref()) == jass_rs::Dialect::Strict;
-                if entry.game || quiet.contains(&id) {
+                if entry.game || quiet.contains(&id) || self.included.contains(&id) {
                     a.diagnostics.clear();
                 }
                 changed |= entry.declarations != a.declarations;
                 entry.program = a.program;
                 entry.expansion = expansions.remove(&id);
-                entry.declarations = a.declarations;
+                entry.declarations = if self.included.contains(&id) { None } else { a.declarations };
                 entry.own = a.diagnostics;
                 macro_files.extend(entry.macro_own.iter().chain(&a.macro_found).map(|m| m.file.clone()));
                 entry.macro_own = a.macro_found;
@@ -532,6 +541,48 @@ impl Workspace {
                 analyzed.push(id);
             }
         }
+        // cJass's includes: the files put into others aren't read alone. A
+        // file in an include cycle is a unit of its own (none of them is
+        // put into a file outside it): each says the cycle.
+        let edges: HashMap<String, HashSet<String>> = self
+            .files
+            .iter()
+            .filter_map(|(id, e)| Some((id.clone(), e.expansion.as_ref()?)))
+            .map(|(id, x)| (id, x.map.expansions.iter().filter(|e| e.name.starts_with("include ")).map(|e| e.defined.file.clone()).collect()))
+            .collect();
+        let reaches = |from: &str, to: &str| {
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut stack = vec![from];
+            while let Some(f) = stack.pop() {
+                if f == to {
+                    return true;
+                }
+                if seen.insert(f) {
+                    stack.extend(edges.get(f).into_iter().flatten().map(String::as_str));
+                }
+            }
+            false
+        };
+        let included: HashSet<String> = edges
+            .iter()
+            .flat_map(|(by, to)| to.iter().filter(move |f| *f != by).map(move |f| (by, f)))
+            .filter(|(by, f)| !reaches(f, by))
+            .map(|(_, f)| f.clone())
+            .collect();
+        for id in included.iter().filter(|id| !self.included.contains(*id)) {
+            if let Some(e) = self.files.get_mut(id) {
+                e.own.clear();
+                e.named.clear();
+                e.declarations = None;
+                e.program = None;
+                changed = true;
+                analyzed.push(id.clone());
+            }
+        }
+        for id in self.included.iter().filter(|id| !included.contains(*id)) {
+            self.dirty.insert(id.clone());
+        }
+        self.included = included;
         let recheck: Vec<String> = if changed {
             self.files.iter().filter(|(_, e)| e.program.is_some()).map(|(id, _)| id.clone()).collect()
         } else {
@@ -611,8 +662,8 @@ impl Workspace {
             for m in e.macro_own.iter().chain(&e.macro_named).filter(|m| m.file == id) {
                 let range = lines.range(&me.doc.text, m.line, m.col, m.end_col);
                 let used = user_lines.range(&e.doc.text, m.used.line, m.used.col, m.used.col + m.macro_name.chars().count());
-                let place = analysis::Related { id: uid.clone(), range: used, message: format!("textmacro {} used here", m.macro_name) };
-                let message = format!("{} (in what textmacro {} makes)", m.message, m.macro_name);
+                let place = analysis::Related { id: uid.clone(), range: used, message: format!("{} used here", analysis::what(&m.macro_name)) };
+                let message = format!("{} (in what {} makes)", m.message, analysis::what(&m.macro_name));
                 match out.iter_mut().find(|d| d.range == range && d.message == message) {
                     Some(d) => {
                         if !d.related.contains(&place) {
@@ -636,7 +687,7 @@ impl Workspace {
         let jobs: Vec<(&String, &Entry)> = ids.iter().filter_map(|id| self.files.get(id).map(|e| (id, e))).collect();
         parallel_map(&jobs, |(id, e)| {
             let _busy = crate::status::busy(id.as_str());
-            let Some(program) = e.program.as_deref().filter(|_| !e.game && !self.is_map_script(id)) else {
+            let Some(program) = e.program.as_deref().filter(|_| !e.game && !self.is_map_script(id) && !self.included.contains(*id)) else {
                 return ((*id).clone(), Vec::new(), Vec::new());
             };
             let mut env = Vec::new();

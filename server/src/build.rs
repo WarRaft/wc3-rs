@@ -560,6 +560,20 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
     // header's over them), as the editor reads it. A language off isn't
     // analyzed, but a build still builds its code.
     let dialect_of = |text: &str| Dialect::of(&Project::file_settings(Some(project), text, crate::document::Language::Jass).0).unwrap_or(Dialect::VJass);
+    // A file with cJass on: what its preprocessor makes is built, as the
+    // editor reads it (its errors the build's).
+    // The files it puts into others (cJass's `include`): not built alone.
+    let mut included: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut cjass_of = |name: &str, text: String, errors: &mut Vec<String>| -> String {
+        let settings = Project::file_settings(Some(project), &text, crate::document::Language::Jass).0;
+        if !settings.cjass_on() {
+            return text;
+        }
+        let made = crate::analysis::cjass(name, &text, &settings, Some(project));
+        errors.extend(made.errors.iter().map(|(at, m)| format!("{}:{}: {m}", at.file, at.line)));
+        included.extend(made.map.expansions.iter().filter(|e| e.name.starts_with("include ")).map(|e| e.defined.file.clone()));
+        made.map.text
+    };
     let mut code = Vec::new();
     let mut errors = Vec::new();
     let read_text = |p: &Path| std::fs::read(p).map(crate::document::decode).map_err(|e| format!("{}: {e}", p.display()));
@@ -655,10 +669,17 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
     // The project's code.
     for p in code_files(project, &["j", "zn"]) {
         match read_text(&p) {
-            Ok(text) => code.push(Code { name: p.to_string_lossy().into_owned(), dialect: dialect_of(&text), text }),
+            Ok(text) => {
+                let name = p.to_string_lossy().into_owned();
+                let dialect = dialect_of(&text);
+                let text = cjass_of(&name, text, &mut errors);
+                code.push(Code { name, dialect, text })
+            }
             Err(e) => errors.push(e),
         }
     }
+    drop(cjass_of);
+    code.retain(|c| !included.contains(&c.name));
     if errors.is_empty() { Ok((code, variables, initialization, from)) } else { Err(errors) }
 }
 

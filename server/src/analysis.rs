@@ -55,6 +55,14 @@ pub struct Expanded {
     pub map: parser_rs::expand::Mapped,
     /// The file's own id, as the map names it.
     pub me: String,
+    /// What cJass's preprocessor found wrong, each where.
+    pub errors: Vec<(parser_rs::expand::Spelling, String)>,
+}
+
+/// An expansion as a message says it: a textmacro's by its name
+/// (`textmacro Getter`), cJass's as named (`macro msg`, `include "b.j"`).
+pub fn what(name: &str) -> String {
+    if name.contains(' ') { name.to_string() } else { format!("textmacro {name}") }
 }
 
 impl Expanded {
@@ -76,7 +84,7 @@ impl Expanded {
             Some(outer) => {
                 let inner = chain[0];
                 let file = Path::new(&inner.defined.file).file_name().map_or(inner.defined.file.clone(), |n| n.to_string_lossy().into_owned());
-                (outer.used.line, outer.used.col, Some(format!("in the expansion of textmacro {} ({file}:{})", inner.name, inner.defined.line)))
+                (outer.used.line, outer.used.col, Some(format!("in the expansion of {} ({file}:{})", what(&inner.name), inner.defined.line)))
             }
         }
     }
@@ -237,18 +245,51 @@ pub enum Back {
     Macro(MacroFound),
 }
 
-/// `doc` (a vJASS file, `me` its id) read through its textmacros, when it
-/// runs any: with the textmacros of `macro_files` (its project's files
-/// that declare some: their ids and texts). `None` when it runs none.
-pub fn textmacro_expansion(doc: &Document, me: &str, macro_files: &[(String, String)]) -> Option<Expanded> {
-    if !doc.text.contains("runtextmacro") {
-        return None;
+/// `text` (the file `me`) through cJass's preprocessor with `settings`
+/// (its features): its includes found beside it, else at the project's
+/// root (an absolute path as it is). The editor and the build both.
+pub fn cjass(me: &str, text: &str, settings: &parser_rs::settings::Settings, project: Option<&Project>) -> wc3_build::cjass::Made {
+    let root = project.map(|p| p.root.as_path());
+    let include = |from: &str, path: &str| -> Option<(String, String)> {
+        let target = import_target(Path::new(from), path, root).or_else(|| Some(std::path::PathBuf::from(path)).filter(|p| p.is_absolute() && p.is_file()))?;
+        let text = std::fs::read(&target).ok().map(crate::document::decode)?;
+        Some((target.to_string_lossy().into_owned(), text))
+    };
+    let (date, time) = wc3_build::cjass::now();
+    let feature = |f: &str| settings.cjass_feature(f);
+    let o = wc3_build::cjass::Options { feature: &feature, include: &include, debug: false, date, time };
+    wc3_build::cjass::preprocess(me, text, &o)
+}
+
+/// `doc` (a JASS file, `me` its id) read through its preprocessors, as a
+/// build reads it: cJass's when its settings turn cJass on (its includes
+/// found beside it, else at `root`), then JassHelper's textmacros (with
+/// those of `macro_files`: its project's files that declare some, their
+/// ids and texts) when it runs any; the two maps seen as one. `None` when
+/// neither has anything to do.
+pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], project: Option<&Project>) -> Option<Expanded> {
+    let (settings, _) = Project::file_settings(project, &doc.text, doc.language);
+    let mut base: Option<(parser_rs::expand::Mapped, Vec<(parser_rs::expand::Spelling, String)>)> = None;
+    if settings.cjass_on() {
+        let made = cjass(me, &doc.text, &settings, project);
+        base = Some((made.map, made.errors));
     }
-    let mut files: Vec<(&str, &str)> = vec![(me, doc.text.as_str())];
+    let text = base.as_ref().map_or(doc.text.as_str(), |(m, _)| m.text.as_str());
+    if !text.contains("runtextmacro") {
+        let (map, errors) = base?;
+        return Some(Expanded { map, me: me.to_string(), errors });
+    }
+    // The text cJass made, named apart from the file as written.
+    let inner_name = format!("{me}\u{0}cjass");
+    let name = if base.is_some() { inner_name.as_str() } else { me };
+    let mut files: Vec<(&str, &str)> = vec![(name, text)];
     files.extend(macro_files.iter().filter(|(id, _)| id != me).map(|(id, t)| (id.as_str(), t.as_str())));
     let (made, _) = wc3_build::preprocess::expand_lenient(&files, &|_, _| None);
-    let mine = made.into_iter().find(|e| e.name == me)?;
-    Some(Expanded { map: mine.map, me: me.to_string() })
+    let mine = made.into_iter().find(|e| e.name == name)?;
+    Some(match base {
+        Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors },
+        None => Expanded { map: mine.map, me: me.to_string(), errors: Vec::new() },
+    })
 }
 
 /// The dialect a JASS document is read in: strict JASS for code the game
@@ -399,8 +440,23 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     let mut zinc_off = Vec::new();
     let mut found = Vec::new();
     // `//! import`s that lead nowhere (a build looks in the game's files
-    // too: a warning).
+    // too: a warning); cJass's preprocessor's errors in this file.
     let mut lost = Vec::new();
+    if let Some(e) = expansion {
+        for (at, message) in &e.errors {
+            // In a file it includes: said at the include that leads there.
+            let (place, message) = if at.file == e.me {
+                (at.clone(), message.clone())
+            } else {
+                let by = e.map.expansions.iter().position(|x| x.defined.file == at.file && x.name.starts_with("include "));
+                let Some(outer) = e.map.chain(by).last().map(|o| o.used.clone()) else { continue };
+                let file = Path::new(&at.file).file_name().map_or(at.file.clone(), |n| n.to_string_lossy().into_owned());
+                (outer, format!("{message} ({file}:{})", at.line))
+            };
+            let len = parser_rs::lines::line(text, place.line).map_or(1, |l| l.trim_end().chars().count().max(1));
+            lost.push(out.make(lines.range(text, place.line, place.col, len + 1), Level::Error, message, ""));
+        }
+    }
     if doc.language == Language::Jass
         && let Some(path) = doc.path.as_deref()
     {

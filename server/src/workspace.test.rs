@@ -1297,3 +1297,44 @@ fn imported_files_are_the_project_s() {
     // The imported file is read, as the project's.
     assert!(msgs.iter().any(|(id, _)| *id == path_id(&tmp.0.join("lib/Timers.j"))));
 }
+
+/// cJass (`[cjass] enable=1`): a file read through its preprocessor, its
+/// includes put in place (units); what an included file declares is the
+/// unit's, its problems said in it with where it's included; an include
+/// cycle is an error.
+#[test]
+fn cjass_includes_are_units() {
+    const COMMON: &str = "type timer extends handle\nnative CreateTimer takes nothing returns timer\n";
+    let tmp = project("ws-cjass", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n[cjass]\nenable=1\n"),
+        ("src/a.j", "include \"lib.j\"\ndefine TIMER = NewTimer()\nfunction Main takes nothing returns timer\n    return TIMER\nendfunction\n"),
+        ("src/lib.j", "#guard lib_j\nfunction NewTimer takes nothing returns timer\n    call Missing()\n    return CreateTimer()\nendfunction\n"),
+        ("src/c.j", "include \"d.j\"\n"),
+        ("src/d.j", "include \"c.j\"\n"),
+    ]);
+    let patch = tmp.0.join("game/War3Patch.mpq");
+    crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
+    let mut ws = init(&tmp.0);
+    let mut all: HashMap<String, Vec<crate::analysis::Diagnostic>> = HashMap::new();
+    // Twice: the first round finds which files are included.
+    for _ in 0..2 {
+        for m in ws.take_reports() {
+            if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
+                all.insert(id, diagnostics);
+            }
+        }
+    }
+    let of = |f: &str| all.get(&path_id(&tmp.0.join(f))).cloned().unwrap_or_default();
+    // a.j: NewTimer known, TIMER expanded: nothing wrong.
+    assert!(of("src/a.j").is_empty(), "{:?}", of("src/a.j"));
+    // lib.j: `Missing` said in it, where it's written, with where it's included.
+    let lib = of("src/lib.j");
+    assert_eq!(lib.len(), 1, "{lib:?}");
+    assert_eq!(lib[0].range.start.line, 2);
+    assert!(lib[0].message.contains("Missing") && lib[0].message.contains("include"), "{}", lib[0].message);
+    assert_eq!(lib[0].related.iter().map(|r| (r.id.clone(), r.range.start.line)).collect::<Vec<_>>(), [(path_id(&tmp.0.join("src/a.j")), 0)]);
+    // The cycle: said.
+    let c: Vec<String> = of("src/c.j").iter().chain(of("src/d.j").iter()).map(|d| d.message.clone()).collect();
+    assert!(c.iter().any(|m| m.starts_with("include cycle:")), "{c:?}");
+}

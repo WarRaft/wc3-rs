@@ -576,8 +576,21 @@ file of the project wherever it is: read, what it declares seen, its
 textmacros run, its folder watched, what it imports followed; a new
 import (typed or on disk) grows the model; one that leads nowhere is a
 warning (a build looks in the game's files too).
-**Next**, in this order: cJass's `include` (text put in place: units, a
-graph of includes), cJass's features.
+cJass's preprocessor (`wc3-build`'s `cjass`, each construct its
+feature's) runs first when cJass is on for a file, then JassHelper's
+textmacros, the two maps seen as one (`Mapped::compose`), in the editor
+and the build alike: `include` puts a file's text in place (a **unit** is
+a file nothing includes; an included file isn't read alone: its problems
+are said in it, with where it's included, and what it declares is the
+unit's; the build leaves it out alone), `#guard` puts one in once, an
+**include cycle** is an error naming it (`c.j → d.j → c.j`), each file
+of it a unit of its own saying it; `define`, `setdef`, `undef`
+(arguments, overloads, `<names>`, blocks, `` `a` ``, `##`), the
+predefined macros, `#if`/`#elseif`/`#else`/`#endif`, `#error`, `enum`.
+For now `define private` is the file's, not its library's alone.
+**Next**, in this order: cJass's syntax in the parser (`++`, `--`, `*=`,
+`/=`, `{ }` blocks, `whilenot`, `do`, `type name(args) { }` functions,
+several variables in one declaration, `;`, `\`), and in the build.
 
 ### Sections
 
