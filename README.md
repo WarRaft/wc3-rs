@@ -37,8 +37,8 @@ item's details are in its section below):
 - **Languages as sections** (see [Languages](#languages)). Built: the
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
   `enable`, `[jass] strict` and `file=`), a file's header settings
-  (`// @jass.strict=1`), a file's language and dialect by them. Next, in
-  order: the settings tokenized in the editor, lint in comments, includes
+  (`// @jass.strict=1`), a file's language and dialect by them, the
+  settings tokenized in the editor. Next, in order: lint in comments, includes
   anywhere as text put in place and one engine for macros and includes
   with every token's source (`parser-rs`), cJass's features each switched
   by name.
@@ -551,9 +551,10 @@ keys set for the project there and for one file in its header, and
 nothing else to learn. **Built**: the sections and their keys, headers'
 settings, a file's language and dialect, `enable` (an editor's; a build
 still builds), strict JASS and its program of `file=`
-(`parser_rs::settings`, `Project::file_settings`, `jass_rs::Dialect::of`).
-**Next**, in this order: settings tokenized in the editor, lint in
-comments, includes and macros, cJass's features.
+(`parser_rs::settings`, `Project::file_settings`, `jass_rs::Dialect::of`),
+the settings tokenized (`settings::highlight`, `settings::stray`).
+**Next**, in this order: lint in comments, includes and macros, cJass's
+features.
 
 ### Sections
 
@@ -624,9 +625,11 @@ above it. Code that needs other settings goes in a file of its own.
 - One function gives a file's settings, and the server, the build and
   MCP all ask it: they never read a file differently.
 - The header's settings are **tokenized**: `@jass.enable=1` in a header
-  is shown as a setting (its section, key and value), checked as above.
-  The same text below the first line of code is a comment, shown as one,
-  with a hint that it sets nothing. JASS's own directives (`//! import`,
+  is shown as a setting (`@section` a decorator, the key a property, `.`
+  and `=` operators, the value a number or an enum member), checked as
+  above. The same text below the first line of code is a comment, shown
+  as one, with an inlay hint that it sets nothing. A setting's value is
+  one word; a comment may follow it. JASS's own directives (`//! import`,
   `//! zinc`, `#include`) stay the language's tokens, not settings.
 
 ### Lint in comments

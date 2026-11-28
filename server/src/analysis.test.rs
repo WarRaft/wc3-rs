@@ -343,3 +343,18 @@ fn a_rawcodes_lost_bytes_come_from_the_file() {
     let fixes: Vec<String> = d.iter().filter(|d| d.rule == "unsafe-rawcode").filter_map(|d| d.fix.as_ref()).flat_map(|f| f.edits.iter().map(|(_, t)| t.clone())).collect();
     assert_eq!(fixes, ["0x61956295", "0x61620163"], "{d:?}");
 }
+
+#[test]
+fn a_header_s_settings_are_highlighted_and_a_stray_one_said_to_set_nothing() {
+    let src = "// @vjass.enable=0\nfunction F takes nothing returns nothing\n    // @jass.strict=1\nendfunction\n";
+    let t = tokens(Language::Jass, src);
+    // Line 0: `//` a comment, then `@vjass` a decorator.
+    let decorator = parser_rs::SemanticType::Decorator.index();
+    assert_eq!(t.chunks(5).find(|t| t[3] == decorator).map(|t| (t[0], t[1], t[2])), Some((0, 3, 6)));
+    // Only the header's: the one in the function is a comment.
+    assert_eq!(t.chunks(5).filter(|t| t[3] == decorator).count(), 1);
+    assert_eq!(stray_settings(&doc(Language::Jass, src, None), 0, 10), r#"[[2,21,"sets nothing: settings are read in the header alone"]]"#);
+    // Lua's comment.
+    let t = tokens(Language::Lua, "-- @lua.enable=1\nlocal x = 1\n");
+    assert!(t.chunks(5).any(|t| t[3] == decorator));
+}

@@ -1589,6 +1589,8 @@ h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForegrou
     context.subscriptions.push(
         changed,
         languages.registerInlayHintsProvider(selector, hints),
+        // Code: a setting below a file's header sets nothing, and says so.
+        languages.registerInlayHintsProvider(['jass', 'zinc', 'lua', 'angelscript'].map(language => ({language})), hints),
         languages.registerColorProvider(['w3r', 'mmp'].map(language => ({language, scheme: OBJECTS_SCHEME})), colors),
         workspace.registerFileSystemProvider(OBJECTS_SCHEME, provider, {isCaseSensitive: process.platform === 'linux'}),
         window.registerCustomEditorProvider('wc3.objects', editor, {supportsMultipleEditorsPerDocument: true}),

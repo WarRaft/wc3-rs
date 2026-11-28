@@ -64,8 +64,38 @@ pub fn enabled(doc: &Document, settings: &parser_rs::settings::Settings) -> bool
 }
 
 /// Is `language` one whose files have settings in their header?
-fn has_settings(language: Language) -> bool {
+pub fn has_settings(language: Language) -> bool {
     matches!(language, Language::Jass | Language::Zinc | Language::Lua | Language::AngelScript)
+}
+
+/// The line comment of a language whose files have settings.
+fn line_comment(language: Language) -> &'static str {
+    if language == Language::Lua { "--" } else { "//" }
+}
+
+/// The inlay hints of lines `first..=last` (0-based) of a code file: after
+/// each setting below its header, that it sets nothing (it's a comment
+/// there), as JSON `[[line, character, "label"], ...]`.
+pub fn stray_settings(doc: &Document, first: u32, last: u32) -> String {
+    let comment = line_comment(doc.language);
+    let header = parser_rs::settings::header(&doc.text, comment);
+    let lines = LineIndex::new(&doc.text);
+    let out: Vec<String> = parser_rs::settings::stray(&doc.text, comment, &header)
+        .iter()
+        .filter(|s| (first as usize + 1..=last as usize + 1).contains(&s.line))
+        .map(|s| {
+            let at = lines.range(&doc.text, s.line, s.end, s.end).start;
+            format!("[{},{},\"sets nothing: settings are read in the header alone\"]", at.line, at.character)
+        })
+        .collect();
+    format!("[{}]", out.join(","))
+}
+
+/// `tokens` with the header's settings of `text` shown as settings
+/// (`parser_rs::settings::highlight`), encoded.
+fn with_settings(mut tokens: Vec<parser_rs::SemanticToken>, text: &str, language: Language) -> Vec<u32> {
+    parser_rs::settings::highlight(&parser_rs::settings::header(text, line_comment(language)), &mut tokens);
+    parser_rs::semantic::encode(tokens, text)
 }
 
 /// Parse errors and lint warnings of `doc`, read with the settings of its
@@ -392,24 +422,24 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
             program = jass_rs::parse_with(text, dialect).ok().map(Arc::new);
             if highlight {
                 let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols(text, dialect);
-                (parser_rs::semantic::encode(tokens, text), symbols)
+                (with_settings(tokens, text, doc.language), symbols)
             } else {
                 (Vec::new(), jass_rs::symbols(text, dialect))
             }
         }
         Language::Zinc => {
             let (tokens, symbols, _) = zinc_rs::semantic_tokens_and_symbols_at(text, 1, 1);
-            let tokens = if highlight { parser_rs::semantic::encode(tokens, text) } else { Vec::new() };
+            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::Lua => {
             let (tokens, symbols) = lua_rs::semantic_tokens_and_symbols(text);
-            let tokens = if highlight { parser_rs::semantic::encode(tokens, text) } else { Vec::new() };
+            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::AngelScript => {
             let (tokens, symbols) = as_rs::semantic_tokens_and_symbols(text);
-            let tokens = if highlight { parser_rs::semantic::encode(tokens, text) } else { Vec::new() };
+            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::Fdf => {
@@ -431,10 +461,10 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
 pub fn semantic_tokens(doc: &Document, project: Option<&Project>) -> Vec<u32> {
     let text = doc.text.as_str();
     match doc.language {
-        Language::Jass => jass_rs::encoded_semantic_tokens(text, jass_dialect(doc, project)),
-        Language::Zinc => zinc_rs::encoded_semantic_tokens(text),
-        Language::Lua => lua_rs::encoded_semantic_tokens(text),
-        Language::AngelScript => as_rs::encoded_semantic_tokens(text),
+        Language::Jass => with_settings(jass_rs::semantic_tokens_and_symbols(text, jass_dialect(doc, project)).0, text, doc.language),
+        Language::Zinc => with_settings(zinc_rs::semantic_tokens_and_symbols_at(text, 1, 1).0, text, doc.language),
+        Language::Lua => with_settings(lua_rs::semantic_tokens_and_symbols(text).0, text, doc.language),
+        Language::AngelScript => with_settings(as_rs::semantic_tokens_and_symbols(text).0, text, doc.language),
         Language::Bni if doc.path.as_deref().is_some_and(crate::triggers::is_trigger_file) => {
             wtg_rs::text::encoded_semantic_tokens(text)
         }
