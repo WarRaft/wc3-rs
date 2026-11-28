@@ -34,6 +34,15 @@ item's details are in its section below):
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
+- **Random objects' rawcodes in placed units** (`war3mapUnits.doo`,
+  `doo-rs`): a unit's type can be a random one's, read and written as a
+  rawcode but not yet said what it means. `Y` first; then the type, `Y`
+  any (an item's class: `i` permanent, `j` charged, `k` power-up, `l`
+  artifact, `m` purchasable, `n` campaign, `o` miscellaneous); then `U`
+  a unit, `B` a building, `I` an item; last the level, `/` any, `0` to
+  `:` levels 1 to 10 (`YYU:` a random unit of level 10, `YYB/` a random
+  building, `YkI:` a random power-up of level 10). To be shown as a hint
+  in the text form and as a name, and drawn by the World Editor.
 - **Extended declarations of functions, with `native-rs`** (a project
   to come). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.
@@ -1650,7 +1659,7 @@ many).
 
 ## txt2
 
-XGM's markup (`.txt2`, articles like `w3-file-format.txt2`) is
+XGM's markup (`.txt2`, the site's articles) is
 highlighted by the server with [`txt2-rs`](../txt2-rs/README.md): bold
 as bold, accents in their colors, headings, links, code, block tags.
 Unclosed blocks (`((cut` or `((кат` without `))`, `>>` without `<<`) are
