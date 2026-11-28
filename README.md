@@ -117,7 +117,10 @@ item's details are in its section below):
   in hand has steps in `extension/e2e/suite.js`; a step goes when its
   work is done.
 - **Data**: the real maps tested are in `../maps` (Diablo III beta, The
-  Castle, CruiserCommand, LastGuards, three-corridors, Edemium; Castle
+  Castle, CruiserCommand, LastGuards, three-corridors, Edemium; NewKa, a
+  cJass map saved by an AdicHelper newer than 1.4.1.5, built clean into
+  strict JASS; LiA, protected like LastGuards, its `war3map.j` alone of its
+  code; Castle
   Revival and Diablo Reforged, Reforged 2.0 maps: `w3i` 39, `doo` 13,
   `w3r` 7, `w3c` 3, read; their files over 90 MB not in the repository: GitHub's
   limit), each a project of its own (`wc3.bni`). Edemium's dummy units
