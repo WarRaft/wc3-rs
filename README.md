@@ -570,8 +570,14 @@ Hover on a `//! runtextmacro`: the macro, where it's defined, the lines
 it makes; WC3: Expand Macros (the button over a JASS file): the file as
 its textmacros make it, beside it, read-only, following its edits
 (`wc3expanded:`, `QUERY.CONTENT` "expanded").
-**Next**, in this order: units and the graph of includes (`//! import`,
-`include`), cJass's features.
+What a project's JASS imports (JassHelper's `//! import "path"`, found
+as a build finds it: beside the file, else at the project's root) is a
+file of the project wherever it is: read, what it declares seen, its
+textmacros run, its folder watched, what it imports followed; a new
+import (typed or on disk) grows the model; one that leads nowhere is a
+warning (a build looks in the game's files too).
+**Next**, in this order: cJass's `include` (text put in place: units, a
+graph of includes), cJass's features.
 
 ### Sections
 

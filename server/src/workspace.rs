@@ -150,6 +150,9 @@ pub struct Workspace {
     projects: Projects,
     /// Manifests of the projects loaded so far.
     manifests: HashSet<PathBuf>,
+    /// Files a project's JASS imports (`//! import`), wherever they are:
+    /// the project's files too, by its manifest.
+    imported: HashMap<PathBuf, PathBuf>,
     /// The maps in the model, and the ids of all their source files,
     /// those the project excludes too: a manifest change re-checks them
     /// without reading the map again.
@@ -255,6 +258,18 @@ impl Workspace {
             entry.doc.version = version;
             self.dirty.insert(id.to_string());
         }
+        // A new `//! import`: what it leads to joins the model.
+        if self.imports_unloaded(id) {
+            self.sync_disk();
+        }
+    }
+
+    /// Does file `id` import (`//! import`) a file the model hasn't?
+    fn imports_unloaded(&self, id: &str) -> bool {
+        let Some(e) = self.files.get(id).filter(|e| e.doc.language == Language::Jass && !e.game) else { return false };
+        let Some(path) = e.doc.path.as_deref() else { return false };
+        let root = e.project.as_deref();
+        analysis::imports(&e.doc.text).iter().any(|(_, i)| analysis::import_target(path, i, root).is_some_and(|t| !self.files.contains_key(&path_id(&t))))
     }
 
     /// The editor switched the document's language; `None` means one the
@@ -338,6 +353,7 @@ impl Workspace {
             self.dirty.extend(self.files.keys().cloned());
             return;
         }
+
         // A game folder's archive or script changed: the game files of
         // every set of folders with it in are read again.
         let mut game_changed = false;
@@ -375,6 +391,10 @@ impl Workspace {
                     }
                 }
             }
+        }
+        // A file that now imports what the model hasn't: the model grows.
+        if paths.iter().any(|p| self.imports_unloaded(&path_id(p))) {
+            self.sync_disk();
         }
     }
 
@@ -456,8 +476,13 @@ impl Workspace {
                 self.files
                     .iter()
                     .filter(|(_, e)| !e.game && e.doc.language == Language::Jass && e.doc.text.contains("//! textmacro"))
-                    // Of the same project: the nearest manifest above it.
-                    .filter(|(_, e)| e.doc.path.as_deref().and_then(project::find_manifest).and_then(|m| m.parent().map(Path::to_path_buf)) == root)
+                    // Of the same project: the nearest manifest above it, or
+                    // the project that imports it.
+                    .filter(|(_, e)| {
+                        let path = e.doc.path.as_deref();
+                        let manifest = path.and_then(|p| self.imported.get(p).cloned()).or_else(|| path.and_then(project::find_manifest));
+                        manifest.and_then(|m| m.parent().map(Path::to_path_buf)) == root
+                    })
                     .map(|(fid, e)| (fid.clone(), e.doc.text.clone()))
                     .collect()
             });
@@ -1163,6 +1188,11 @@ impl Workspace {
     /// it is: its nearest project, or a loaded project that lists it from
     /// outside its own root. A file in a map belongs where the map does.
     fn owner(&mut self, path: &Path) -> Option<Arc<Project>> {
+        if let Some(manifest) = self.imported.get(path).cloned()
+            && let Some(project) = self.projects.for_file(&manifest)
+        {
+            return Some(project);
+        }
         if let Some(project) = self.projects.for_file(path)
             && project.contains(path)
         {
@@ -1259,6 +1289,8 @@ impl Workspace {
                 paths.extend(project.game.iter().filter(|g| g.is_dir()).cloned());
             }
         }
+        // Imported files outside the projects' folders: their folders.
+        paths.extend(self.imported.keys().filter_map(|f| f.parent().map(Path::to_path_buf)));
         paths.sort();
         paths.dedup();
         let mut out: Vec<PathBuf> = Vec::new();
@@ -1292,10 +1324,12 @@ impl Workspace {
 
         let mut wanted: HashMap<String, PathBuf> = HashMap::new();
         let mut maps: Vec<(PathBuf, Arc<Project>)> = Vec::new();
+        let mut imported: HashMap<PathBuf, PathBuf> = HashMap::new();
         for manifest in &manifests {
             let Some(project) = self.projects.for_file(manifest) else {
                 continue;
             };
+            let before: HashSet<String> = wanted.keys().cloned().collect();
             wanted.insert(path_id(manifest), manifest.clone());
             for scope in project.scopes() {
                 let _busy = crate::status::busy(format!("Listing {}", scope.display()));
@@ -1312,8 +1346,30 @@ impl Workspace {
                     }
                 });
             }
+            // What its JASS imports (`//! import`), wherever it is: the
+            // project's too, and what that imports.
+            let mut queue: Vec<PathBuf> = wanted.iter().filter(|(id, _)| !before.contains(*id)).map(|(_, p)| p.clone()).filter(|p| Language::from_path(p) == Some(Language::Jass)).collect();
+            while let Some(file) = queue.pop() {
+                let text = match self.files.get(&path_id(&file)) {
+                    Some(e) => e.doc.text.clone(),
+                    None => match std::fs::read(&file) {
+                        Ok(b) => crate::document::decode(b),
+                        Err(_) => continue,
+                    },
+                };
+                for (_, import) in analysis::imports(&text) {
+                    let Some(target) = analysis::import_target(&file, &import, Some(&project.root)) else { continue };
+                    if Language::from_path(&target).is_none() || wanted.contains_key(&path_id(&target)) {
+                        continue;
+                    }
+                    wanted.insert(path_id(&target), target.clone());
+                    imported.insert(target.clone(), manifest.clone());
+                    queue.push(target);
+                }
+            }
         }
         self.manifests = manifests;
+        self.imported = imported;
 
         // A map already in the model isn't read again: its files are known,
         // and the ones the project (still) wants are loaded below if they

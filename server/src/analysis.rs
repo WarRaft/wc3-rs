@@ -168,6 +168,50 @@ impl Expanded {
     }
 }
 
+/// The files a JASS text imports (JassHelper's `//! import [vjass|zinc]
+/// "path"`; `comment` imports nothing): each its line (1-based) and path
+/// as written.
+pub fn imports(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, line) in parser_rs::lines::lines(text).enumerate() {
+        let Some(rest) = line.trim_start().strip_prefix("//!").map(str::trim_start).and_then(|d| d.strip_prefix("import")) else { continue };
+        if !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let rest = rest.trim();
+        let path = match rest.split_once(char::is_whitespace) {
+            Some(("comment", _)) => continue,
+            Some(("vjass" | "zinc", p)) => p.trim(),
+            _ => rest,
+        };
+        if let Some(path) = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+            out.push((i + 1, path.to_string()));
+        }
+    }
+    out
+}
+
+/// Where `//! import "path"` in the file `from` leads, as a build finds it:
+/// beside `from`, else at the project's `root`.
+pub fn import_target(from: &Path, path: &str, root: Option<&Path>) -> Option<std::path::PathBuf> {
+    let rel = path.replace('\\', "/");
+    // `..` folded away, so a file has one id however it's reached.
+    let tidy = |p: std::path::PathBuf| {
+        let mut out = std::path::PathBuf::new();
+        for c in p.components() {
+            match c {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    [from.parent().map(|d| d.join(&rel)), root.map(|r| r.join(&rel))].into_iter().flatten().map(tidy).find(|p| p.is_file())
+}
+
 /// A problem a macro's body alone causes (none of it an argument): said
 /// once at the macro, where its body is written, with each place the
 /// macro is used.
@@ -354,6 +398,21 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     }
     let mut zinc_off = Vec::new();
     let mut found = Vec::new();
+    // `//! import`s that lead nowhere (a build looks in the game's files
+    // too: a warning).
+    let mut lost = Vec::new();
+    if doc.language == Language::Jass
+        && let Some(path) = doc.path.as_deref()
+    {
+        for (line, import) in imports(text) {
+            if import_target(path, &import, project.map(|p| p.root.as_path())).is_none() {
+                let at = parser_rs::lines::line(text, line).unwrap_or("");
+                let col = at.find('"').map_or(1, |b| at[..b].chars().count() + 1);
+                let range = lines.range(text, line, col, col + import.chars().count() + 2);
+                lost.push(out.make(range, Level::Warning, format!("`//! import`: no file \"{import}\" beside this one or at the project's root (a build looks in the game's files too)"), ""));
+            }
+        }
+    }
     let result = match doc.language {
         // In a vJASS file, `//! zinc` blocks are handed to zinc-rs (lines
         // stay file-absolute; Zinc lint is included).
@@ -437,6 +496,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     let markers = crate::customtext::diagnostics(doc.path.as_deref(), text);
     diags.extend(markers.iter().map(|e| out.error(e)));
     diags.extend(zinc_off.iter().map(|e| out.error(e)));
+    diags.extend(lost);
     let mut all = header;
     all.extend(diags);
     (all, found)

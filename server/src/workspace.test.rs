@@ -1268,3 +1268,32 @@ fn code_a_textmacro_makes_is_code() {
     let made = answer(&ws, QueryKind::Content, &gold, crate::document::Position::new(0, 0), "expanded").text;
     assert!(made.starts_with("globals\n    integer Gold = 0\nendglobals\nfunction GetGold"), "{made}");
 }
+
+/// What a project's JASS imports (`//! import "path"`, JassHelper's) is a
+/// file of the project wherever it is: read, and what it declares seen;
+/// an import that leads nowhere is said.
+#[test]
+fn imported_files_are_the_project_s() {
+    const COMMON: &str = "type timer extends handle\nnative CreateTimer takes nothing returns timer\n";
+    let tmp = project("ws-import", &[
+        ("game/README", ""),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=src\n"),
+        ("p/src/main.j", "//! import \"../../lib/Timers.j\"\n//! import \"nowhere.j\"\nfunction Main takes nothing returns timer\n    return NewTimer()\nendfunction\n"),
+        ("lib/Timers.j", "function NewTimer takes nothing returns timer\n    return CreateTimer()\nendfunction\n"),
+    ]);
+    let patch = tmp.0.join("game/War3Patch.mpq");
+    crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
+    let mut ws = init(&tmp.0.join("p"));
+    let msgs: Vec<_> = ws.take_reports().into_iter().filter_map(|m| match m {
+        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, diagnostics)),
+        _ => None,
+    }).collect();
+    let main = path_id(&tmp.0.join("p/src/main.j"));
+    let d: Vec<_> = msgs.iter().filter(|(id, _)| *id == main).flat_map(|(_, d)| d.iter().map(|d| (d.range.start.line, d.message.clone()))).collect();
+    // NewTimer is known (the imported file's); nowhere.j is said.
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, 1);
+    assert!(d[0].1.contains("no file \"nowhere.j\""), "{d:?}");
+    // The imported file is read, as the project's.
+    assert!(msgs.iter().any(|(id, _)| *id == path_id(&tmp.0.join("lib/Timers.j"))));
+}
