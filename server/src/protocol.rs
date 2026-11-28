@@ -208,6 +208,10 @@ pub enum ServerMsg {
     /// error (empty if it converted), then the result (the text as UTF-8,
     /// or the file's bytes).
     Objects { request: u32, error: String, data: Vec<u8> },
+    /// Kind 134. What the server is busy with (`status`): its steps, the
+    /// outermost first (a list of strings); empty when it's done. Sent
+    /// when it changes, and only for work that lasts.
+    Status { steps: Vec<String> },
 }
 
 fn kind_code(kind: Kind) -> u8 {
@@ -288,6 +292,7 @@ mod kind {
     pub const FS_ANSWER: u8 = 131;
     pub const TEXTURE_ANSWER: u8 = 132;
     pub const OBJECTS_ANSWER: u8 = 133;
+    pub const STATUS: u8 = 134;
 }
 
 /// Reads one frame: `Ok(None)` at a clean end of input (between frames).
@@ -554,6 +559,10 @@ impl ServerMsg {
                 w.bytes(data);
                 kind::OBJECTS_ANSWER
             }
+            ServerMsg::Status { steps } => {
+                w.list(steps, |w, s| w.string(s));
+                kind::STATUS
+            }
         };
         w.frame(kind)
     }
@@ -638,6 +647,7 @@ impl ServerMsg {
                 },
             },
             kind::OBJECTS_ANSWER => ServerMsg::Objects { request: r.u32()?, error: r.string()?, data: r.bytes()? },
+            kind::STATUS => ServerMsg::Status { steps: r.list(|r| r.string())? },
             _ => return Ok(None),
         };
         Ok(Some(msg))

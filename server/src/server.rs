@@ -11,10 +11,12 @@ use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 use crate::document::{Language, Position};
 use crate::index::{self, QueryKind};
 use crate::project;
+use crate::status::{self, busy};
 use crate::protocol::{read_frame, ClientMsg, ServerMsg};
 use crate::workspace::Workspace;
 
@@ -36,10 +38,47 @@ pub fn run_stdio() {
     let (events, inbox) = std::sync::mpsc::channel();
     let reader = events.clone();
     std::thread::spawn(move || read_events(std::io::stdin().lock(), &reader));
-    let out = std::io::BufWriter::new(std::io::stdout().lock());
+    let out = SharedOut(Arc::new(Mutex::new(std::io::BufWriter::new(std::io::stdout()))));
+    let status = out.clone();
+    std::thread::spawn(move || send_status(status));
     if let Err(err) = Server::new(out, Some(events)).run(inbox) {
         // Most likely the editor stopped reading: nothing left to do.
         eprintln!("wc3 server: {err}");
+    }
+}
+
+/// The output, shared by the loop and the status thread. Each write is
+/// a whole frame (`write_all` of an encoded message), written under the
+/// lock, so frames never interleave.
+#[derive(Clone)]
+struct SharedOut(Arc<Mutex<std::io::BufWriter<std::io::Stdout>>>);
+
+impl Write for SharedOut {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
+    }
+}
+
+/// Sends what the loop is busy with (`status`) whenever it changes,
+/// looking a few times a second: the loop itself can't while it works.
+fn send_status(mut out: SharedOut) {
+    let mut last: Vec<String> = Vec::new();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let steps = crate::status::current();
+        if steps == last {
+            continue;
+        }
+        let frame = ServerMsg::Status { steps: steps.clone() }.encode();
+        if out.write_all(&frame).and_then(|()| out.flush()).is_err() {
+            return;
+        }
+        last = steps;
     }
 }
 
@@ -135,10 +174,17 @@ impl<W: Write> Server<W> {
     fn handle(&mut self, event: Event) -> bool {
         match event {
             Event::Client(msg) => self.on_client(msg),
-            Event::Disk(paths) => self.workspace.disk_changed(&paths),
+            Event::Disk(paths) => {
+                let _busy = busy(match paths.as_slice() {
+                    [one] => format!("Reading {} (changed on disk)", status::name(one)),
+                    many => format!("Reading {} files changed on disk", many.len()),
+                });
+                self.workspace.disk_changed(&paths)
+            }
             Event::Exit => return false,
         }
         // Loading a project may have brought folders to watch.
+        let _busy = busy("Watching the projects' folders");
         self.update_watch();
         true
     }
@@ -146,8 +192,12 @@ impl<W: Write> Server<W> {
     fn on_client(&mut self, msg: ClientMsg) {
         let ws = &mut self.workspace;
         match msg {
-            ClientMsg::Init { roots } => ws.set_roots(roots.into_iter().map(PathBuf::from).collect()),
+            ClientMsg::Init { roots } => {
+                let _busy = busy("Loading the workspace's projects");
+                ws.set_roots(roots.into_iter().map(PathBuf::from).collect())
+            }
             ClientMsg::Open { id, path, lang, version, text } => {
+                let _busy = busy(format!("Opening {}", status::name(Path::new(&id))));
                 if let Some(language) = Language::from_id(&lang) {
                     let path = (!path.is_empty()).then(|| PathBuf::from(path));
                     ws.open(id, path, language, version, text);
@@ -161,6 +211,10 @@ impl<W: Write> Server<W> {
             }
             ClientMsg::Fs { request, op, path, to, flags, data } => {
                 let path = PathBuf::from(path);
+                let _busy = busy(match op {
+                    Some(op) => format!("Map file system: {op:?} {}", path.display()),
+                    None => format!("Map file system: {}", path.display()),
+                });
                 let answer = crate::mapfs::answer(&mut self.mapfs, op, &path, std::path::Path::new(&to), flags, data);
                 // A change to a map is a change to the model's files in it,
                 // right away rather than when the watcher notices.
@@ -182,9 +236,11 @@ impl<W: Write> Server<W> {
                 });
             }
             ClientMsg::Texture { request, name, data } => {
+                let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));
                 self.answers.push(ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) });
             }
             ClientMsg::Objects { request, op, name, data } => {
+                let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));
                 let converted = if crate::cameras::is_camera_file(Path::new(&name)) {
                     crate::cameras::convert(op, &name, &data)
                 } else if crate::terrain::is_terrain_file(Path::new(&name)) {
@@ -289,10 +345,18 @@ impl<W: Write> Server<W> {
         for msg in std::mem::take(&mut self.answers) {
             self.out.write_all(&msg.encode())?;
         }
-        for msg in self.workspace.take_reports() {
+        let reports = {
+            let _busy = busy("Analyzing");
+            self.workspace.take_reports()
+        };
+        for msg in reports {
             self.out.write_all(&msg.encode())?;
         }
         for q in std::mem::take(&mut self.queries) {
+            let _busy = busy(match q.kind {
+                Some(kind) => format!("Answering {kind:?} in {}", status::name(Path::new(&q.id))),
+                None => "Answering".to_string(),
+            });
             let answer = match q.kind {
                 Some(kind) => index::answer(&self.workspace, kind, &q.id, q.pos, &q.text),
                 None => index::Answer::default(),

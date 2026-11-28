@@ -64,6 +64,7 @@ pub mod protocol;
 pub mod rename;
 pub mod server;
 pub mod sheet;
+pub mod status;
 pub mod test_map;
 pub mod texture;
 pub mod trigstr;

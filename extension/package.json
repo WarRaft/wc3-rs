@@ -36,6 +36,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "wc3.showServerLog",
+        "title": "Show Server Log",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.revealFolder",
         "title": "WC3: Reveal Folder"
       },

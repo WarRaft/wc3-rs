@@ -393,6 +393,7 @@ impl Workspace {
         ids.extend(scripts);
         ids.sort();
         ids.dedup();
+        let busy = crate::status::busy("Reading the projects' settings and the game's data");
         let settings: Vec<Settings> = ids
             .iter()
             .map(|id| {
@@ -411,6 +412,7 @@ impl Workspace {
                 (self.settings_for(&path), objects)
             })
             .collect();
+        drop(busy);
         let mut jobs: Vec<Job> = Vec::new();
         for (id, (project, objects)) in ids.iter().zip(settings) {
             if let Some(entry) = self.files.get(id) {
@@ -418,8 +420,13 @@ impl Workspace {
             }
         }
         // A custom script, its code that isn't code left out (see `custom_script_read`).
+        let _busy = crate::status::busy(match jobs.as_slice() {
+            [(id, ..)] => format!("Analyzing {}", crate::status::name(Path::new(id.as_str()))),
+            jobs => format!("Analyzing {} files", jobs.len()),
+        });
         let read: HashMap<String, Document> = jobs.iter().filter_map(|(id, _, _, _)| Some(((*id).clone(), self.custom_script_read(id)?))).collect();
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
+            let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
             let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref());
             ((*id).clone(), entry.doc.version, a)
@@ -460,7 +467,10 @@ impl Workspace {
         } else {
             analyzed.iter().filter(|id| self.files.get(*id).is_some_and(|e| e.program.is_some())).cloned().collect()
         };
+        drop(_busy);
+        let _busy = crate::status::busy(format!("Checking names in {} files", recheck.len()));
         let mut named = self.check_names(&recheck);
+        drop(_busy);
         // Code's strings that name a frame or a key: again for the code
         // analyzed, and for all of it when what's declared may have
         // changed (a frame file analyzed, or files left).
@@ -471,7 +481,9 @@ impl Workspace {
             .filter(|(id, e)| !e.game && (!e.literals.is_empty() || e.symbols.len() > e.own_symbols) && (frames_changed || analyzed.contains(*id)))
             .map(|(id, _)| id.clone())
             .collect();
+        let _busy = crate::status::busy(format!("Linking strings in {} files", relink.len()));
         self.link_strings(&relink);
+        drop(_busy);
         // A frame file analyzed (what it declares may have changed), or
         // files left: every frame file's inherited frames are checked again.
         let frame_file = |e: &Entry| matches!(e.doc.language, Language::Fdf | Language::Toc);
@@ -480,7 +492,9 @@ impl Workspace {
         } else {
             Vec::new()
         };
+        let _busy = crate::status::busy(format!("Checking frames in {} files", frames.len()));
         named.extend(self.check_frames(&frames));
+        drop(_busy);
         let analyzed: HashSet<String> = analyzed.into_iter().collect();
         let mut ids: Vec<String> = analyzed.iter().cloned().collect();
         for (id, diags) in named {
@@ -512,6 +526,7 @@ impl Workspace {
     fn check_names(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
         let jobs: Vec<(&String, &Entry)> = ids.iter().filter_map(|id| self.files.get(id).map(|e| (id, e))).collect();
         parallel_map(&jobs, |(id, e)| {
+            let _busy = crate::status::busy(id.as_str());
             let Some(program) = e.program.as_deref().filter(|_| !e.game && !self.is_map_script(id)) else {
                 return ((*id).clone(), Vec::new());
             };
@@ -675,8 +690,12 @@ impl Workspace {
             if self.beside.get(&dir).is_some_and(|(s, _)| *s == stamp) {
                 continue;
             }
+            let _busy = crate::status::busy(format!("Reading the triggers of {}", wtg.display()));
             let bytes = if wtg.is_file() { std::fs::read(&wtg).ok() } else { crate::map::bytes(&wtg) };
-            let names = self.names(&path);
+            let names = {
+                let _busy = crate::status::busy("Reading World Editor's names (TriggerData)");
+                self.names(&path)
+            };
             let triggers = bytes.and_then(|b| {
                 if names.triggers.is_empty() {
                     return None;
@@ -985,6 +1004,7 @@ impl Workspace {
         let old = self.maps.remove(path).unwrap_or_default();
         let mut all = Vec::new();
         let mut kept = Vec::new();
+        let _busy = crate::status::busy(format!("Reading map {}", path.display()));
         if map::is_map(path)
             && let Some(project) = self.member(path)
         {
@@ -1151,6 +1171,7 @@ impl Workspace {
         let mut manifests: HashSet<PathBuf> =
             self.manifests.iter().filter(|m| m.is_file()).cloned().collect();
         for root in &self.roots {
+            let _busy = crate::status::busy(format!("Looking for projects in {}", root.display()));
             walk(root, &mut |p| {
                 if project::is_manifest(p) {
                     manifests.insert(p.to_path_buf());
@@ -1171,6 +1192,7 @@ impl Workspace {
             };
             wanted.insert(path_id(manifest), manifest.clone());
             for scope in project.scopes() {
+                let _busy = crate::status::busy(format!("Listing {}", scope.display()));
                 walk(&scope, &mut |p| {
                     let owned = !p.starts_with(&project.root)
                         || project::find_manifest(p).as_deref() == Some(manifest.as_path());
@@ -1196,6 +1218,7 @@ impl Workspace {
             let ids = match self.maps.remove(&path) {
                 Some(ids) => ids,
                 None => {
+                    let _busy = crate::status::busy(format!("Reading map {}", path.display()));
                     let mut ids = Vec::new();
                     for (inner, doc) in map::files(&path) {
                         let id = path_id(&inner);
@@ -1231,7 +1254,10 @@ impl Workspace {
             }
             let ids: Vec<String> = match games.get(&lookup).or_else(|| self.games.get(&lookup)) {
                 Some(ids) => ids.clone(),
-                None => crate::game::scripts(&lookup)
+                None => {
+                    let _busy = crate::status::busy(format!("Reading the game's scripts for {}", crate::status::name(&project.root)));
+                    crate::game::scripts(&lookup)
+                }
                     .into_iter()
                     .map(|(path, doc)| {
                         let id = path_id(&path);
@@ -1261,6 +1287,7 @@ impl Workspace {
             }
         }
 
+        let _busy = crate::status::busy(format!("Loading the projects' files ({})", wanted.len()));
         for (id, path) in &wanted {
             if self.files.contains_key(id) || self.is_shadowed(id) {
                 continue;

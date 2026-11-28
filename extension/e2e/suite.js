@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['script-code']
+const CURRENT = ['server-status']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,34 +83,18 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'script-code', run: async () => {
-            log("Custom script in the trigger editor read as the trigger's code: an if in one action, its endif in another, an action between; tokens of the phrases' values and of code colored one way, the theme's colors")
-            const file = path.join(root, 'triggers', 'Script.trg')
-            fs.writeFileSync(file, '[variable]\nname="hero"\ntype="unit"\nsize=1\n\n[trigger]\nname="Script"\naction=CustomScriptCode("local integer i = 1")\naction=CustomScriptCode("if i > 0 then")\naction=DoNothing()\naction=CustomScriptCode("    call KillUnit(udg_hero)")\naction=CustomScriptCode("endif")\n')
-            await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'wc3.trigger')
-            const editor = await until(() => api.triggerEditors.get(vscode.Uri.file(file).toString()), 'the trigger editor')
-            // (The server reads the project's game files first.)
-            // (A file just made: the editor asks till the server has it.)
-            const view = await until(() => editor.state().view, 'the view', 60000)
-            const lines = new Map()
-            const walk = nodes => nodes.forEach(n => {
-                lines.set(n.line, n)
-                n.blocks.forEach(b => walk(b.nodes))
-            })
-            walk(view.actions)
-            const code = line => lines.get(line)?.code
-            check([8, 9, 11, 12].every(l => code(l)), 'each custom script action has its code read')
-            check([8, 9, 11, 12].every(l => !code(l).errors.length), 'no errors: the if and its endif are one construct')
-            check(code(12).tokens.some(t => t[3] === 'keyword' && t[1] === 0 && t[2] === 5), 'endif a keyword')
-            check(code(9).tokens.some(t => t[3] === 'variable' && t[1] === 3), "if's i the local")
-            check(code(11).tokens.some(t => t[3] === 'variable' && t[1] === 18), 'udg_hero a variable, as a variable of the phrases')
-            const css = api.themeTokenCss()
-            check(/\.tok\.tok-keyword \{ color: #/.test(css) && /\.tok\.tok-variable \{/.test(css), `the theme's colors of tokens:\n${css.split('\n').slice(0, 6).join('\n')}`)
-            await shot('script-code')
-            fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('action=CustomScriptCode("endif")\n', ''))
-            await until(() => editor.state().view?.actions?.some(n => n.code?.errors?.length), 'without its endif: an error', 60000)
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file)
+        {name: 'server-status', run: async () => {
+            log("What the server is busy with: loading the project at the start (the map's triggers, World Editor's names, analysis) shown in the status bar while it lasts, logged with how long it took, gone when it's done")
+            const status = api.serverStatus
+            check(!!status, 'the status of the server')
+            const busy = await until(() => status.seen.find(steps => steps.length), 'the server says it is busy', 60000)
+            check(busy.some(s => s.startsWith('Reading') || s.startsWith('Analyzing') || s.startsWith('Loading')), `its steps: ${busy.join(' › ')}`)
+            if (status.steps().length) {
+                check(status.item.text.startsWith('$(loading~spin) WC3: '), `the status bar: ${status.item.text}`)
+                await shot('server-status')
+            }
+            await until(() => status.steps().length === 0, 'done', 240000)
+            check(status.logged.some(l => l.startsWith('done in ')), `logged: ${status.logged.slice(-3).join(' | ')}`)
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

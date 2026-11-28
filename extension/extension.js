@@ -147,6 +147,7 @@ const {
 } = require('vscode')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
 const {registerWorldEditor} = require('./world-editor.js')
+const {createServerStatus} = require('./server-status.js')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 
 /** The scheme of files inside maps. */
@@ -187,6 +188,8 @@ const TOKENS_WAIT_MS = 1000
 
 /** @type {import('child_process').ChildProcess | null} */
 let server = null
+/** The status bar's item of what the server is busy with (`server-status.js`). */
+let serverStatus = null
 
 /** @type {import('vscode').DiagnosticCollection} */
 let diagnostics
@@ -1673,6 +1676,8 @@ function registerTokens(msg, context) {
  * @param {import('vscode').ExtensionContext} context
  */
 function startServer(command, context) {
+    const status = serverStatus = createServerStatus(context, () => pendingQueries.size)
+    status.log(`Starting ${command} server`)
     server = spawn(command, ['server'], {stdio: ['pipe', 'pipe', 'pipe']})
     server.on('error', e => {
         window.showErrorMessage(
@@ -1682,10 +1687,18 @@ function startServer(command, context) {
         server = null
     })
     server.on('exit', code => {
-        if (server) console.error(`[wc3] server exited with code ${code}`)
+        if (server) {
+            console.error(`[wc3] server exited with code ${code}`)
+            status.log(`The server exited with code ${code}`)
+        }
+        status.update([])
         server = null
     })
-    server.stderr.on('data', chunk => console.error(`[wc3 server] ${chunk.toString().trimEnd()}`))
+    server.stderr.on('data', chunk => {
+        const text = chunk.toString().trimEnd()
+        console.error(`[wc3 server] ${text}`)
+        status.output.appendLine(text)
+    })
 
     const frames = new FrameReader()
     server.stdout.on('data', chunk => {
@@ -1698,6 +1711,7 @@ function startServer(command, context) {
                 pendingQueries.delete(msg.request)
                 if (done) done(msg)
             } else if (msg.kind === 'legend') registerTokens(msg, context)
+            else if (msg.kind === 'status') status.update(msg.steps)
         }
     })
 }
@@ -2886,7 +2900,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, generated, themeTokenCss, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {triggerEditors, worldEditors, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

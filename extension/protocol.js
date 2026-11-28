@@ -33,6 +33,7 @@ const KIND = {
     FS_ANSWER: 131,
     TEXTURE_ANSWER: 132,
     OBJECTS_ANSWER: 133,
+    STATUS: 134,
 }
 
 /** What `encode.objects` asks for (`objects::TO_TEXT` / `TO_BYTES`). */
@@ -377,7 +378,8 @@ class Reader {
  *         | {kind: 'answer', request: number, text: string, locations: WireLocation[]}
  *         | {kind: 'fs', request: number, error: string | null, message: string, stat: FsStat | null, entries: [string, 'file' | 'dir'][], data: Uint8Array}
  *         | {kind: 'texture', request: number, texture: Texture}
- *         | {kind: 'objects', request: number, error: string, data: Uint8Array}} ServerMessage
+ *         | {kind: 'objects', request: number, error: string, data: Uint8Array}
+ *         | {kind: 'status', steps: string[]}} ServerMessage
  * @typedef {{error: string, version: string, encoding: string, alphaBits: number, width: number, height: number, mips: TextureMip[], cells: Uint8Array, flags: {bit: number, name: string}[]}} Texture
  * @typedef {{width: number, height: number, error: string, rgba: Uint8Array}} TextureMip
  * @typedef {{type: 'file' | 'dir', size: number, mtime: number, readonly: boolean, note: string}} FsStat
@@ -449,6 +451,8 @@ function decode(kind, body) {
         }
         case KIND.OBJECTS_ANSWER:
             return {kind: 'objects', request: r.u32(), error: r.string(), data: r.bytes()}
+        case KIND.STATUS:
+            return {kind: 'status', steps: r.strings()}
         default:
             return null
     }

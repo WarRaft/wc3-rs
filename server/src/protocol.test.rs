@@ -183,3 +183,12 @@ fn objects_answers_round_trip() {
     let (kind, body) = read_frame(&mut &frame[..]).unwrap().unwrap();
     assert_eq!(ServerMsg::decode(kind, &body).unwrap(), Some(msg));
 }
+
+#[test]
+fn status_round_trips() {
+    let msg = ServerMsg::Status { steps: vec!["Loading the workspace".into(), "Reading map A.w3x".into()] };
+    let frame = msg.encode();
+    assert_eq!(frame[4], 134);
+    let (kind, body) = read_frame(&mut &frame[..]).unwrap().unwrap();
+    assert_eq!(ServerMsg::decode(kind, &body).unwrap(), Some(msg));
+}

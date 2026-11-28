@@ -180,6 +180,7 @@ impl Project {
             source,
             string_limit: project.and_then(|p| p.string_limit).unwrap_or(vanilla.string_limit),
             concat_limit: project.and_then(|p| p.concat_limit).unwrap_or(vanilla.concat_limit),
+            strict: false,
         }
     }
 

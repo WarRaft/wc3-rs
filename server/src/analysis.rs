@@ -73,8 +73,11 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
         // In a vJASS file, `//! zinc` blocks are handed to zinc-rs (lines
         // stay file-absolute; Zinc lint is included).
         Language::Jass => {
-            let options = Project::jass_lint_options(project, Some(text));
-            jass_rs::parse_with(text, jass_dialect(doc, project)).map(|p| rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options)))
+            let dialect = jass_dialect(doc, project);
+            // Strict JASS reads a lone carriage return as a line break: the
+            // lint counts the source's lines as the parser did.
+            let options = jass_rs::lint::Options { strict: dialect == jass_rs::Dialect::Strict, ..Project::jass_lint_options(project, Some(text)) };
+            jass_rs::parse_with(text, dialect).map(|p| rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options)))
         }
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
         Language::Lua => lua_rs::parse(text).map(|c| lua_rs::lint(&c)),

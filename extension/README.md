@@ -224,6 +224,16 @@ dependencies besides the VS Code API.
   `answer`): definition, references, hover, document and workspace
   symbols, rename, answered from the server's symbol index after every earlier
   change is analyzed.
+- **What the server is busy with.** The server is one thread, so while it
+  loads projects, reads maps or analyzes files every request waits (a
+  map's folder in the Explorer too). Work that may take long holds a step
+  (`server/src/status.rs`: a guard, the steps nest); a thread of the
+  server sends the steps (`status`, kind 134) when they change, only for
+  work that has lasted 300 ms. The status bar shows the innermost step
+  and how long the work has gone on, its tooltip every step and how many
+  requests wait (`server-status.js`); the output **WC3 Server** (WC3:
+  Show Server Log, or a click on the item) logs each piece of work and
+  each step that took a second or more, with the server's stderr.
 - `extension.js` applies diagnostics as they arrive and serves
   highlighting from the last tokens received. If VS Code asks for a
   version the server hasn't answered yet, it waits for that answer (up to
