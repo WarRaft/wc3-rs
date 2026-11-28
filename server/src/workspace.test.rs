@@ -1363,3 +1363,28 @@ fn a_call_goes_to_its_overload() {
     let hover = answer(&ws, QueryKind::Hover, &id("src/use.j"), Position::new(2, 10), "").text;
     assert!(hover.contains("takes integer i") && !hover.contains("takes string s"), "{hover}");
 }
+
+/// The overload of a call in a file read through cJass or textmacros: as
+/// they make it, its places back where they're written.
+#[test]
+fn a_call_goes_to_its_overload_through_cjass_and_textmacros() {
+    use crate::document::Position;
+    use crate::index::{answer, QueryKind};
+    let tmp = project("ws-overload-cjass", &[
+        ("wc3.bni", "[code]\nsources=src\n[cjass]\nenable=1\n"),
+        ("src/log.j", "nothing Log(string s) {\n}\nnothing Log(integer i) {\n}\nnothing Use() {\n    Log(\"a\"); Log(1)\n}\n"),
+        ("src/macros.j", "// @cjass.enable=0\n//! textmacro Empty\n//! endtextmacro\n"),
+        ("src/tm.j", "// @cjass.enable=0\n//! runtextmacro Empty()\nfunction T takes nothing returns nothing\n    call Log(1)\nendfunction\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    reports(&mut ws);
+    let id = |f: &str| path_id(&tmp.0.join(f));
+    let def = |file: &str, line: u32, character: u32| -> Vec<(String, u32)> {
+        answer(&ws, QueryKind::Definition, &id(file), Position::new(line, character), "").locations.into_iter().map(|l| (l.id, l.range.start.line)).collect()
+    };
+    // cJass: two calls on a line (`;`), each its overload.
+    assert_eq!(def("src/log.j", 5, 5), [(id("src/log.j"), 0)]);
+    assert_eq!(def("src/log.j", 5, 15), [(id("src/log.j"), 2)]);
+    // A textmacro run before it: the lines made aren't the lines written.
+    assert_eq!(def("src/tm.j", 3, 10), [(id("src/log.j"), 2)]);
+}

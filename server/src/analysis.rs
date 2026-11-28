@@ -220,6 +220,26 @@ pub fn import_target(from: &Path, path: &str, root: Option<&Path>) -> Option<std
     [from.parent().map(|d| d.join(&rel)), root.map(|r| r.join(&rel))].into_iter().flatten().map(tidy).find(|p| p.is_file())
 }
 
+/// The names of the text an expansion made, each where it's written in
+/// the file (`e.me`); those written elsewhere (a macro's body, an
+/// included file) left out.
+fn written_symbols(e: &Expanded, made: Vec<Occurrence>) -> Vec<Occurrence> {
+    made.into_iter()
+        .filter_map(|mut o| {
+            let (first, _) = e.map.origin(o.line, o.col)?;
+            let (last, _) = e.map.origin(o.line, o.end_col.saturating_sub(1).max(o.col))?;
+            if first.file != e.me || last.file != e.me || last.line != first.line {
+                return None;
+            }
+            let len = o.end_col - o.col;
+            o.line = first.line;
+            o.col = first.col;
+            o.end_col = first.col + len;
+            Some(o)
+        })
+        .collect()
+}
+
 /// A problem a macro's body alone causes (none of it an argument): said
 /// once at the macro, where its body is written, with each place the
 /// macro is used.
@@ -817,12 +837,20 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
             // what they declare); highlighting and navigation the text as
             // written.
             program = jass_rs::parse_with(expansion.map_or(text, |e| e.map.text.as_str()), dialect).ok().map(Arc::new);
-            if highlight {
+            let (tokens, symbols) = if highlight {
                 let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols(text, dialect);
                 (with_settings(tokens, text, doc.language), symbols)
             } else {
                 (Vec::new(), jass_rs::symbols(text, dialect))
-            }
+            };
+            // Read through its preprocessors: its names as they make them
+            // (cJass's `nothing F() { }` declares `F`), each where it's
+            // written in this file; a macro's body's are the macro's.
+            let symbols = match expansion {
+                Some(e) => written_symbols(e, jass_rs::symbols(&e.map.text, dialect)),
+                None => symbols,
+            };
+            (tokens, symbols)
         }
         Language::Zinc => {
             let (tokens, symbols, _) = zinc_rs::semantic_tokens_and_symbols_at(text, 1, 1);

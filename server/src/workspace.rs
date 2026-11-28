@@ -1152,33 +1152,78 @@ impl Workspace {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
     }
 
+    /// File `id`'s program as a build reads it: through its preprocessors
+    /// when it has any (cJass's, textmacros: its expansion), with where its
+    /// pieces are written; else its text.
+    fn read_program(&self, id: &str) -> Option<(jass_rs::ast::Program, Option<&analysis::Expanded>)> {
+        let e = self.files.get(id).filter(|e| e.doc.language == Language::Jass)?;
+        let dialect = analysis::jass_dialect(&e.doc, e.settings.as_deref());
+        let expansion = e.expansion.as_deref();
+        let text = expansion.map_or(e.doc.text.as_str(), |x| x.map.text.as_str());
+        Some((jass_rs::parse_with(text, dialect).ok()?, expansion))
+    }
+
+    /// Where `name` at `line` (1-based) of the text read (its column found
+    /// by the name when `col` is 0) is written in file `id`: its line and
+    /// column there; `None` when it's written elsewhere (another file, a
+    /// macro's body).
+    fn written_at(text: &str, expansion: Option<&analysis::Expanded>, name: &str, line: usize, col: usize) -> Option<(usize, usize)> {
+        let col = if col > 0 {
+            col
+        } else {
+            let l = parser_rs::lines::line(text, line)?;
+            let b = l.match_indices(name).map(|(b, _)| b).find(|b| !l[b + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))?;
+            l[..b].chars().count() + 1
+        };
+        match expansion {
+            None => Some((line, col)),
+            Some(x) => {
+                let (spelled, _) = x.map.origin(line, col)?;
+                (spelled.file == x.me).then_some((spelled.line, spelled.col))
+            }
+        }
+    }
+
     /// The parameters of the overload the call of `name` at `line`, `col`
     /// (1-based, codepoints) of file `id` calls (extended JASS's: the one
     /// its arguments fit, as a build chooses it), with what the files it
-    /// sees declare; `None` when it calls no overload there.
+    /// sees declare; `None` when it calls no overload there. A file read
+    /// through cJass or textmacros: as they make it.
     pub fn called_overload(&self, id: &str, name: &str, line: usize, col: usize) -> Option<Vec<String>> {
-        let e = self.files.get(id).filter(|e| e.doc.language == Language::Jass)?;
-        let program = jass_rs::parse_with(&e.doc.text, analysis::jass_dialect(&e.doc, e.settings.as_deref())).ok()?;
+        let (program, expansion) = self.read_program(id)?;
+        let text = expansion.map_or(self.files[id].doc.text.as_str(), |x| x.map.text.as_str());
         let env: Vec<&jass_rs::names::Declarations> = self.scope(id).filter(|(f, _, _)| *f != id).filter_map(|(f, _, _)| self.files[f].declarations.as_deref()).collect();
         jass_rs::names::resolve_calls(&program, &env)
             .into_iter()
-            .find(|(s, n, _)| n == name && s.start_line == line && (s.start_col == 0 || (s.start_col..=s.end_col).contains(&col)))
+            .filter(|(_, n, _)| n == name)
+            .find(|(s, _, _)| {
+                Workspace::written_at(text, expansion, name, s.start_line, s.start_col)
+                    .is_some_and(|(l, c)| l == line && (c..=c + name.chars().count()).contains(&col))
+            })
             .map(|(_, _, p)| p)
     }
 
     /// The parameters' types of the function `name` declared at `line` of
-    /// file `id`.
+    /// file `id` (its line as written: one cJass or a textmacro makes,
+    /// where its name is written).
     pub fn declared_params(&self, id: &str, name: &str, line: usize) -> Option<Vec<String>> {
-        let e = self.files.get(id).filter(|e| e.doc.language == Language::Jass)?;
-        let program = jass_rs::parse_with(&e.doc.text, analysis::jass_dialect(&e.doc, e.settings.as_deref())).ok()?;
-        fn find(items: &[jass_rs::ast::TopLevel], name: &str, line: usize) -> Option<Vec<String>> {
-            items.iter().find_map(|i| match i {
-                jass_rs::ast::TopLevel::Function(f) if f.sig.name == name && f.sig.line == line => Some(f.sig.params.iter().map(|p| p.type_name.clone()).collect()),
-                jass_rs::ast::TopLevel::Library(l) => find(&l.items, name, line),
-                _ => None,
-            })
+        let (program, expansion) = self.read_program(id)?;
+        let text = expansion.map_or(self.files[id].doc.text.as_str(), |x| x.map.text.as_str());
+        fn all<'p>(items: &'p [jass_rs::ast::TopLevel], out: &mut Vec<&'p jass_rs::ast::FunctionSig>) {
+            for i in items {
+                match i {
+                    jass_rs::ast::TopLevel::Function(f) => out.push(&f.sig),
+                    jass_rs::ast::TopLevel::Library(l) => all(&l.items, out),
+                    _ => {}
+                }
+            }
         }
-        find(&program.items, name, line)
+        let mut sigs = Vec::new();
+        all(&program.items, &mut sigs);
+        sigs.into_iter()
+            .filter(|s| s.name == name)
+            .find(|s| Workspace::written_at(text, expansion, name, s.line, 0).is_some_and(|(l, _)| l == line))
+            .map(|s| s.params.iter().map(|p| p.type_name.clone()).collect())
     }
 
     /// A vJASS file read through its textmacros: the text they make and

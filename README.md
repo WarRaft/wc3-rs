@@ -597,7 +597,11 @@ feature's): `;` and `\`, `{ }` blocks (`if` without `then`, `else`,
 `++`/`--` (set before a statement or after it), `*=`/`/=`, several
 variables in one declaration; a `//! zinc` block left as it is. The
 parser and the build read what it makes, every piece where it's written:
-a problem is said there.
+a problem is said there. A file read through cJass or textmacros has its
+names as they make them, each where it's written (`written_symbols`:
+cJass's `nothing F() { }` declares `F`), so navigation, rename and a
+call's overload (`Workspace::called_overload`, `declared_params`) work
+through them; a macro's body's names are the macro's.
 
 ### Sections
 
