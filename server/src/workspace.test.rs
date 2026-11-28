@@ -1220,3 +1220,35 @@ fn a_strict_program_s_files_see_those_before_them() {
     assert_eq!(definition("second.j", 1), vec![id("lib/first.j")]);
     assert!(definition("lib/first.j", 1).is_empty());
 }
+
+/// Code a textmacro makes is code (the editor reads through the build's
+/// engine, `parser_rs::expand`): what it declares is seen by its
+/// neighbours, and a problem in it is said where the macro is used, or at
+/// the macro when its body alone causes it.
+#[test]
+fn code_a_textmacro_makes_is_code() {
+    const COMMON: &str = "native CreateTimer takes nothing returns timer\n";
+    let tmp = project("ws-textmacro", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n"),
+        ("src/macros.j", "//! textmacro Getter takes NAME, TYPE\nfunction Get$NAME$ takes nothing returns $TYPE$\n    return Nope$NAME$\nendfunction\n//! endtextmacro\n"),
+        ("src/gold.j", "globals\n    integer Gold = 0\nendglobals\n//! runtextmacro Getter(\"Gold\", \"integer\")\n"),
+        ("src/use.j", "function Use takes nothing returns integer\n    return GetGold()\nendfunction\n"),
+    ]);
+    let patch = tmp.0.join("game/War3Patch.mpq");
+    crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
+    let mut ws = init(&tmp.0);
+    let msgs: Vec<_> = ws.take_reports().into_iter().filter_map(|m| match m {
+        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, diagnostics)),
+        _ => None,
+    }).collect();
+    let of = |f: &str| msgs.iter().find(|(id, _)| *id == path_id(&tmp.0.join(f))).map(|(_, d)| d.iter().map(|d| (d.range.start.line, d.message.clone())).collect::<Vec<_>>()).unwrap_or_default();
+    // GetGold is declared by the macro: its user sees it.
+    assert!(of("src/use.j").is_empty(), "{:?}", of("src/use.j"));
+    // `NopeGold` is declared nowhere: the body's `Nope` with the argument
+    // `Gold`, so it's said where the macro is used, naming the macro.
+    let gold = of("src/gold.j");
+    assert_eq!(gold.len(), 1, "{gold:?}");
+    assert_eq!(gold[0].0, 3);
+    assert!(gold[0].1.contains("NopeGold") && gold[0].1.contains("textmacro Getter"), "{gold:?}");
+}

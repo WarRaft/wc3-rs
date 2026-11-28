@@ -35,6 +35,88 @@ pub struct Fix {
     pub edits: Vec<(Range, String)>,
 }
 
+/// A vJASS file read through its textmacros (`//! runtextmacro`): the
+/// text they make (`parser_rs::expand`, the build's engine), and where
+/// each piece of it is said in the file as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expanded {
+    pub map: parser_rs::expand::Mapped,
+    /// The file's own id, as the map names it.
+    pub me: String,
+}
+
+impl Expanded {
+    /// Where position `line`, `col` (1-based) of the text made is said in
+    /// the file: where it's written when it's the file's own (an argument
+    /// given included); else where the outermost macro that made it is
+    /// used, with a note naming the macro and where it's defined.
+    pub fn back(&self, line: usize, col: usize) -> (usize, usize, Option<String>) {
+        let origin = self.map.origin(line, col).or_else(|| {
+            // Past a line's last piece (its end): the line's first.
+            let first = self.map.pieces.iter().find(|p| p.line == line)?;
+            Some((first.from.clone(), first.expansion))
+        });
+        let Some((spelled, expansion)) = origin else { return (line, col, None) };
+        let chain = self.map.chain(expansion);
+        match chain.last() {
+            None if spelled.file == self.me => (spelled.line, spelled.col, None),
+            None => (line, col, None),
+            Some(outer) => {
+                let inner = chain[0];
+                let file = Path::new(&inner.defined.file).file_name().map_or(inner.defined.file.clone(), |n| n.to_string_lossy().into_owned());
+                (outer.used.line, outer.used.col, Some(format!("in the expansion of textmacro {} ({file}:{})", inner.name, inner.defined.line)))
+            }
+        }
+    }
+
+    /// A lint diagnostic of the text made, said back in the file (its fix
+    /// kept only when it's the file's own text).
+    pub fn back_diagnostic(&self, mut d: parser_rs::Diagnostic) -> parser_rs::Diagnostic {
+        let start = d.span.map_or((d.line, 1), |s| (s.start_line, s.start_col));
+        let (line, col, note) = self.back(start.0, start.1);
+        d.line = line;
+        match note {
+            None => {
+                if let Some(s) = d.span.as_mut() {
+                    let (end_line, end_col) = if s.end_line == s.start_line { (line, col + s.end_col.saturating_sub(s.start_col)) } else { let (l, c, _) = self.back(s.end_line, s.end_col); (l, c) };
+                    *s = parser_rs::Span::new(line, col, end_line, end_col);
+                }
+                if let Some(fix) = d.fix.as_mut() {
+                    for e in &mut fix.edits {
+                        let (l, c, n) = self.back(e.span.start_line, e.span.start_col);
+                        let (el, ec, en) = self.back(e.span.end_line, e.span.end_col);
+                        if n.is_some() || en.is_some() {
+                            d.fix = None;
+                            break;
+                        }
+                        e.span = parser_rs::Span::new(l, c, el, ec);
+                    }
+                }
+            }
+            Some(note) => {
+                d.message = format!("{} ({note})", d.message);
+                d.span = Some(parser_rs::Span::new(line, col, line, col + 1));
+                d.fix = None;
+            }
+        }
+        d
+    }
+}
+
+/// `doc` (a vJASS file, `me` its id) read through its textmacros, when it
+/// runs any: with the textmacros of `macro_files` (its project's files
+/// that declare some: their ids and texts). `None` when it runs none.
+pub fn textmacro_expansion(doc: &Document, me: &str, macro_files: &[(String, String)]) -> Option<Expanded> {
+    if !doc.text.contains("runtextmacro") {
+        return None;
+    }
+    let mut files: Vec<(&str, &str)> = vec![(me, doc.text.as_str())];
+    files.extend(macro_files.iter().filter(|(id, _)| id != me).map(|(id, t)| (id.as_str(), t.as_str())));
+    let (made, _) = wc3_build::preprocess::expand_lenient(&files, &|_, _| None);
+    let mine = made.into_iter().find(|e| e.name == me)?;
+    Some(Expanded { map: mine.map, me: me.to_string() })
+}
+
 /// The dialect a JASS document is read in: strict JASS for code the game
 /// runs as it is (`Project::is_compiled`: a map's `war3map.j`, an earlier
 /// build's, its `.ai` and `.pld` files), whatever any setting says, the
@@ -158,12 +240,12 @@ pub fn suppress(doc: &Document, project: Option<&Project>, diagnostics: Vec<Diag
 /// sorted by line. Pure, so documents can be analyzed in parallel.
 #[cfg(test)]
 pub fn diagnostics(doc: &Document, project: Option<&Project>) -> Vec<Diagnostic> {
-    diagnostics_with(doc, project, None)
+    diagnostics_with(doc, project, None, None)
 }
 
 /// `diagnostics`, with `objects`, the game's metadata when `doc` is the
 /// text form of object data, to check its fields against.
-pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>) -> Vec<Diagnostic> {
+pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Vec<Diagnostic> {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
@@ -180,8 +262,22 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
         // stay file-absolute; Zinc lint is included).
         Language::Jass => {
             let dialect = jass_dialect(doc, project);
-            let options = Project::jass_lint_options(&settings, Some(text));
-            jass_rs::parse_with(text, dialect).map(|p| {
+            // Read through its textmacros (`textmacro_expansion`): what it
+            // makes is said back where it's caused.
+            let source = expansion.map_or(text, |e| e.map.text.as_str());
+            let options = Project::jass_lint_options(&settings, Some(source));
+            let back = |p: (usize, usize)| expansion.map_or((p.0, p.1, None), |e| e.back(p.0, p.1));
+            jass_rs::parse_with(source, dialect).map_err(|mut err| {
+                let (line, col, note) = back((err.line, err.col));
+                let width = err.end_col.saturating_sub(err.col).max(1);
+                err.line = line;
+                err.col = col;
+                err.end_col = col + width;
+                if let Some(note) = note {
+                    err.message = format!("{} ({note})", err.message);
+                }
+                err
+            }).map(|p| {
                 // Zinc off: its blocks aren't read.
                 if !settings.zinc_on() {
                     for item in &p.items {
@@ -191,7 +287,12 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
                         }
                     }
                 }
-                rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options))
+                let lint = jass_rs::lint_with(&p, &options);
+                let lint = match expansion {
+                    Some(e) => lint.into_iter().map(|d| e.back_diagnostic(d)).collect(),
+                    None => lint,
+                };
+                rawcodes_from_disk(doc, lint)
             })
         }
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
@@ -424,11 +525,14 @@ fn declarations(program: Option<&jass_rs::Program>, symbols: &[Occurrence]) -> D
 /// the rest of its project and the game's scripts declare) has, and each
 /// call of the wrong arity (`jass_rs::names`), with `project`'s `[lint]`
 /// settings.
-pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations]) -> Vec<Diagnostic> {
+pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations], expansion: Option<&Expanded>) -> Vec<Diagnostic> {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
-    let found = jass_rs::names::check(program, env);
+    let mut found = jass_rs::names::check(program, env);
+    if let Some(e) = expansion {
+        found = found.into_iter().map(|d| e.back_diagnostic(d)).collect();
+    }
     let (settings, _) = Project::file_settings(project, text, doc.language);
     project::apply_lint(found, project, &settings.lint).into_iter().map(|d| out.lint(d)).collect()
 }
@@ -468,14 +572,17 @@ pub fn literals(doc: &Document, project: Option<&Project>) -> Vec<parser_rs::Lit
 /// Analyzes `doc` with the settings of its `project`. Pure, so documents
 /// can be analyzed in parallel. Tokens and symbols come from one
 /// classification pass where the language supports it.
-pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>) -> Analysis {
-    let diagnostics = diagnostics_with(doc, project, objects);
+pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Analysis {
+    let diagnostics = diagnostics_with(doc, project, objects, expansion);
     let text = doc.text.as_str();
     let mut program = None;
     let (tokens, symbols) = match doc.language {
         Language::Jass => {
             let dialect = jass_dialect(doc, project);
-            program = jass_rs::parse_with(text, dialect).ok().map(Arc::new);
+            // The program is what the textmacros make (its neighbours see
+            // what they declare); highlighting and navigation the text as
+            // written.
+            program = jass_rs::parse_with(expansion.map_or(text, |e| e.map.text.as_str()), dialect).ok().map(Arc::new);
             if highlight {
                 let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols(text, dialect);
                 (with_settings(tokens, text, doc.language), symbols)

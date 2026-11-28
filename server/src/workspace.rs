@@ -75,8 +75,12 @@ struct Entry {
     /// For the text form of terrain, what its file's points say (how many
     /// use each texture), read from the file as it is on disk.
     usage: Option<Arc<w3e_rs::text::Usage>>,
-    /// A JASS file that parses: its program, to check its names.
+    /// A JASS file that parses: its program, to check its names (what its
+    /// textmacros make, when it runs any: `expansion`).
     program: Option<Arc<jass_rs::Program>>,
+    /// A vJASS file that runs textmacros: the text they make, and where
+    /// each piece of it is said back in the file (`analysis::Expanded`).
+    expansion: Option<Arc<analysis::Expanded>>,
     /// What a file of code declares for the rest of its project.
     declarations: Option<Arc<jass_rs::names::Declarations>>,
     /// Its own diagnostics (parse errors, lint), from its last analysis.
@@ -111,6 +115,7 @@ impl Entry {
             names: None,
             usage: None,
             program: None,
+            expansion: None,
             declarations: None,
             own: Vec::new(),
             named: Vec::new(),
@@ -391,6 +396,12 @@ impl Workspace {
         // code of a trigger turned off isn't code).
         let scripts: Vec<String> = ids.iter().filter_map(|id| self.custom_script_id_beside(id)).collect();
         ids.extend(scripts);
+        // A file that declares textmacros changed: the files that run
+        // textmacros are read again (what they make may have changed).
+        if ids.iter().any(|id| self.files.get(id).is_some_and(|e| e.doc.text.contains("//! textmacro"))) {
+            let users: Vec<String> = self.files.iter().filter(|(_, e)| !e.game && e.doc.text.contains("runtextmacro")).map(|(id, _)| id.clone()).collect();
+            ids.extend(users);
+        }
         ids.sort();
         ids.dedup();
         let busy = crate::status::busy("Reading the projects' settings and the game's data");
@@ -425,10 +436,33 @@ impl Workspace {
             jobs => format!("Analyzing {} files", jobs.len()),
         });
         let read: HashMap<String, Document> = jobs.iter().filter_map(|(id, _, _, _)| Some(((*id).clone(), self.custom_script_read(id)?))).collect();
+        // vJASS files that run textmacros: read through them, with the
+        // textmacros of their project's files (the build's engine).
+        let mut macro_files: HashMap<Option<PathBuf>, Vec<(String, String)>> = HashMap::new();
+        let mut expansions: HashMap<String, Arc<analysis::Expanded>> = HashMap::new();
+        for (id, entry, project, _) in &jobs {
+            let doc = read.get(*id).unwrap_or(&entry.doc);
+            if entry.game || doc.language != Language::Jass || !doc.text.contains("runtextmacro") || analysis::jass_dialect(doc, project.as_deref()) != jass_rs::Dialect::VJass {
+                continue;
+            }
+            let root = project.as_ref().map(|p| p.root.clone());
+            let files = macro_files.entry(root.clone()).or_insert_with(|| {
+                self.files
+                    .iter()
+                    .filter(|(_, e)| !e.game && e.doc.language == Language::Jass && e.doc.text.contains("//! textmacro"))
+                    // Of the same project: the nearest manifest above it.
+                    .filter(|(_, e)| e.doc.path.as_deref().and_then(project::find_manifest).and_then(|m| m.parent().map(Path::to_path_buf)) == root)
+                    .map(|(fid, e)| (fid.clone(), e.doc.text.clone()))
+                    .collect()
+            });
+            if let Some(e) = analysis::textmacro_expansion(doc, id, files) {
+                expansions.insert((*id).clone(), Arc::new(e));
+            }
+        }
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref());
+            let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()));
             ((*id).clone(), entry.doc.version, a)
         });
         let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
@@ -456,6 +490,7 @@ impl Workspace {
                 }
                 changed |= entry.declarations != a.declarations;
                 entry.program = a.program;
+                entry.expansion = expansions.remove(&id);
                 entry.declarations = a.declarations;
                 entry.own = a.diagnostics;
                 entry.tokens = a.tokens;
@@ -549,7 +584,7 @@ impl Workspace {
             if let Some(d) = &map {
                 env.push(d);
             }
-            ((*id).clone(), analysis::names(&e.doc, e.settings.as_deref(), program, &env))
+            ((*id).clone(), analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref()))
         })
     }
 
