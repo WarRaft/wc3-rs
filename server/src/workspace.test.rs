@@ -170,7 +170,7 @@ fn the_editor_text_wins_over_the_disk_while_open() {
 #[test]
 fn a_manifest_change_reloads_projects_and_re_analyzes_everything() {
     let tmp = project("ws-manifest", &[
-        ("wc3.bni", "[code]\nsources=.\n"),
+        ("wc3.bni", "[code]\nsources=.\n[vjass]\nenable=0\n"),
         ("src/a.j", "globals\n    integer library = 1\nendglobals"),
         ("tools/b.j", OK),
     ]);
@@ -181,7 +181,7 @@ fn a_manifest_change_reloads_projects_and_re_analyzes_everything() {
 
     // Narrow the sources and switch to vJASS.
     let manifest = tmp.0.join("wc3.bni");
-    std::fs::write(&manifest, "[code]\nsources=src\n[jass]\ndialect=vjass\n").unwrap();
+    std::fs::write(&manifest, "[code]\nsources=src\n").unwrap();
     ws.disk_changed(&[manifest]);
     let r = reports(&mut ws);
     // tools/b.j left (cleared, reported first); src/a.j is now an error.
@@ -476,7 +476,7 @@ fn an_ai_script_runs_on_its_own() {
 }
 
 /// Strict JASS (compiled code: the `war3map.j` a build made, a
-/// `// @dialect strict` file) is a whole program, with nothing to import: it sees the game's
+/// `// @jass.strict=1` file) is a whole program, with nothing to import: it sees the game's
 /// files only, not its project's, and no file of the project sees it.
 #[test]
 fn a_strict_file_sees_only_the_game() {
@@ -488,7 +488,7 @@ fn a_strict_file_sees_only_the_game() {
         ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src,build\n"),
         ("src/lib.j", "function Shared takes nothing returns nothing\n    call Built()\nendfunction\n"),
         ("build/war3map.j", "function Built takes nothing returns nothing\n    call CreateTimer()\n    call Shared()\nendfunction\n"),
-        ("src/check.j", "// @dialect strict\nfunction Own takes nothing returns nothing\n    call Shared()\nendfunction\n"),
+        ("src/check.j", "// @jass.strict=1\nfunction Own takes nothing returns nothing\n    call Shared()\nendfunction\n"),
     ]);
     let patch = tmp.0.join("game/War3Patch.mpq");
     crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
@@ -1069,7 +1069,7 @@ fn code_strings_name_frames_by_their_text() {
         ("game/README", ""),
         ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
         ("p/UI/FrameDef/My.fdf", MINE),
-        ("p/main.j", &format!("// @dialect vjass\n{MAIN}")),
+        ("p/main.j", &format!("// vJASS\n{MAIN}")),
         ("p/z.zn", "library Z { function H() { Make(\"MyBack\"); } }\n"),
         ("p/a.lua", "local f = Make('ACCEPT', \"MyBack\")\n"),
         ("p/b.as", "void H() { Make(\"ButtonTemplate\"); }\n"),
@@ -1192,4 +1192,31 @@ fn a_custom_scripts_world_editor_names_from_the_maps_triggers() {
     // trigger's); the code of the trigger that's off isn't code; a name
     // the map has nowhere is unknown.
     assert_eq!(errors, ["the variable 'udg_typo' is declared nowhere"]);
+}
+
+/// A project's strict program (`[jass] strict=1`, `file=` lines): its
+/// files are one glued in their order, each seeing those before it (the
+/// game knows a function from its declaration down), wherever they are.
+#[test]
+fn a_strict_program_s_files_see_those_before_them() {
+    use crate::document::Position;
+    use crate::index::{answer, QueryKind};
+    const COMMON: &str = "native CreateTimer takes nothing returns timer\n";
+    let tmp = project("ws-strict-program", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[jass]\nstrict=1\nfile=lib/first.j\nfile=second.j\n"),
+        ("lib/first.j", "function First takes nothing returns nothing\n    call Second()\nendfunction\n"),
+        ("second.j", "function Second takes nothing returns nothing\n    call First()\nendfunction\n"),
+    ]);
+    let patch = tmp.0.join("game/War3Patch.mpq");
+    crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
+    let mut ws = init(&tmp.0);
+    reports(&mut ws);
+    let id = |f: &str| path_id(&tmp.0.join(f));
+    let definition = |file: &str, line: u32| -> Vec<String> {
+        answer(&ws, QueryKind::Definition, &id(file), Position::new(line, 10), "").locations.into_iter().map(|l| l.id).collect()
+    };
+    // The second sees the first; the first doesn't see the second.
+    assert_eq!(definition("second.j", 1), vec![id("lib/first.j")]);
+    assert!(definition("lib/first.j", 1).is_empty());
 }

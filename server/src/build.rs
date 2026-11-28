@@ -149,7 +149,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         notes.extend(built.notes);
         let mut errors = said(built.problems);
         if b.script == wc3_build::jass::Script::Jass {
-            errors.extend(strict_check(&built.script, &read, &Project::jass_lint_options(Some(project), None)));
+            errors.extend(strict_check(&built.script, &read, &Project::jass_lint_options(&project.settings, None)));
         }
         if let Some(dir) = out.parent() {
             std::fs::create_dir_all(dir).map_err(|e| vec![format!("{}: {e}", dir.display())])?;
@@ -188,7 +188,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     notes.extend(script.notes);
     let mut errors = said(script.problems.clone());
     if b.script == wc3_build::jass::Script::Jass {
-        errors.extend(strict_check(&script.text, &read, &Project::jass_lint_options(Some(project), None)));
+        errors.extend(strict_check(&script.text, &read, &Project::jass_lint_options(&project.settings, None)));
     }
     let mut made = vec![(format!("war3map.{}", b.script.extension()), script.text.clone().into_bytes())];
     // Triggers of `.trg` files: World Editor's files of them too, so the
@@ -299,7 +299,7 @@ fn run_externals(project: &Project, externals: &[wc3_build::ir::External], map: 
 /// `war3map.wct` (`wtg_rs::text::from_files`, Extract's way back), for the
 /// map built: its triggers as the files have them, in their order; the
 /// custom script's header the map's; a trigger of custom text's code its
-/// `X.j` beside it (as Extract wrote it: its `// @dialect` line and, for
+/// `X.j` beside it (as Extract wrote it: its `// @vjass.enable=1` line and, for
 /// one that's off, the comment around it taken off), else the map's by its
 /// name. None without `.trg` files. What World Editor's files can't hold
 /// (a private or local variable, a trigger outside a category ...) leaves
@@ -411,14 +411,14 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
 }
 
 /// A trigger's code as Extract wrote it beside its `.trg` (`X.j`), as
-/// `war3map.wct` holds it: its `// @dialect` line left out, (`off`, a
+/// `war3map.wct` holds it: its `// @vjass.enable=1` line left out, (`off`, a
 /// trigger that's off) the `// ` before each line of the comment it's in,
 /// and the line break after it that isn't the code's (Extract cuts it out
 /// of `war3map.wct`'s text form, which ends each piece with one).
 fn extracted_code(text: &str, off: bool) -> String {
     let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(parser_rs::lines::is_break)).unwrap_or(text);
     let mut lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
-    if lines.first().is_some_and(|l| l.trim_start().starts_with("// @dialect")) {
+    if lines.first().is_some_and(|l| l.trim() == "// @vjass.enable=1") {
         lines.remove(0);
     }
     if off && lines.first().is_some_and(|l| l.starts_with("// The trigger is off")) {
@@ -556,10 +556,10 @@ type Made = (Vec<Code>, Vec<wtg_rs::jass::MapVariable>, Vec<String>, String);
 /// project's code; the triggers' variables, the triggers run at map
 /// initialization, and where the triggers came from.
 fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool) -> Result<Made, Vec<String>> {
-    let fallback = project.jass_dialect.unwrap_or(Dialect::Jass);
-    // The map's custom script is JassHelper's (vJASS) unless the project
-    // says it's plain JASS.
-    let script_dialect = project.jass_dialect.unwrap_or(Dialect::VJass);
+    // Each piece's dialect as its settings give it (its project's, its
+    // header's over them), as the editor reads it. A language off isn't
+    // analyzed, but a build still builds its code.
+    let dialect_of = |text: &str| Dialect::of(&Project::file_settings(Some(project), text, crate::document::Language::Jass).0).unwrap_or(Dialect::VJass);
     let mut code = Vec::new();
     let mut errors = Vec::new();
     let read_text = |p: &Path| std::fs::read(p).map(crate::document::decode).map_err(|e| format!("{}: {e}", p.display()));
@@ -607,7 +607,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
                 && !path.with_extension("j").is_file()
             {
                 match custom.get(&wtg_rs::jass::ident(&t.name)) {
-                    Some(c) => code.push(Code { name: format!("{me} (custom text)"), text: c.clone(), dialect: script_dialect }),
+                    Some(c) => code.push(Code { name: format!("{me} (custom text)"), dialect: dialect_of(c), text: c.clone() }),
                     None => errors.push(format!(
                         "{}: trigger '{}' is custom text, and its code is neither beside it ({}) nor in the map's war3map.wct",
                         path.display(),
@@ -633,7 +633,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
                 && t.is_comment == 0
                 && let Some(c) = custom.get(&wtg_rs::jass::ident(&t.name))
             {
-                code.push(Code { name: format!("{name} (custom text)"), text: c.clone(), dialect: script_dialect });
+                code.push(Code { name: format!("{name} (custom text)"), dialect: dialect_of(c), text: c.clone() });
             }
         }
         let variables = file.variables.iter().map(|v| wtg_rs::jass::map_variable(&Declared { variable: v.clone(), scope: Scope::Global }, &names.trigger_ui)).collect();
@@ -648,13 +648,14 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
         let header = crate::document::decode(wct.header.text().to_vec());
         if !header.trim().is_empty() {
             let at = code.iter().position(|c| c.name.ends_with("(custom text)")).unwrap_or(code.len());
-            code.insert(at, Code { name: "war3map.wct".into(), text: header, dialect: script_dialect });
+            let dialect = dialect_of(&header);
+            code.insert(at, Code { name: "war3map.wct".into(), text: header, dialect });
         }
     }
     // The project's code.
-    for p in code_files(project, &["j", "vj", "zn"]) {
+    for p in code_files(project, &["j", "zn"]) {
         match read_text(&p) {
-            Ok(text) => code.push(Code { name: p.to_string_lossy().into_owned(), text, dialect: fallback }),
+            Ok(text) => code.push(Code { name: p.to_string_lossy().into_owned(), dialect: dialect_of(&text), text }),
             Err(e) => errors.push(e),
         }
     }

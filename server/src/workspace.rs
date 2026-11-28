@@ -830,13 +830,17 @@ impl Workspace {
         let sees = move |fid: &str| Script::of(Path::new(fid)).is_none_or(|s| viewer.sees(s));
         // Among non-game files: an AI script only itself, anything else
         // anything but AI scripts. Strict JASS (compiled code) only
-        // itself, and no other file it.
+        // itself, and no other file it; but the files of a project's
+        // strict program (`[jass] file=`) are one file glued in their
+        // order: each sees itself and those before it.
         let me_id = id.to_string();
         let me_strict = me.is_some_and(|e| e.strict);
+        let me_rank = self.strict_rank(id);
         let shares = move |fid: &str| {
             let strict = self.files.get(fid).is_some_and(|e| e.strict);
             if me_strict || strict {
-                return fid == me_id;
+                return fid == me_id
+                    || matches!((&me_rank, self.strict_rank(fid)), (Some((p, mine)), Some((q, theirs))) if *p == q && theirs <= *mine);
             }
             match viewer {
                 Script::Ai => fid == me_id,
@@ -886,6 +890,17 @@ impl Workspace {
             };
             visible.then_some((fid.as_str(), &e.doc, e.symbols.as_slice()))
         })
+    }
+
+    /// Where `id` is in its project's strict program (`[jass] strict=1`,
+    /// `file=` lines): the project's root and its place, `None` for a file
+    /// that isn't one of them.
+    fn strict_rank(&self, id: &str) -> Option<(PathBuf, usize)> {
+        let e = self.files.get(id)?;
+        let project = e.settings.as_deref().filter(|p| p.settings.strict)?;
+        let path = e.doc.path.as_deref()?;
+        let at = project.strict_files.iter().position(|f| f == path)?;
+        Some((project.root.clone(), at))
     }
 
     /// The map `id` is inside, if any.

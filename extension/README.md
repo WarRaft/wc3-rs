@@ -17,8 +17,7 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
-- JASS syntax highlighting (`.j`, `.pld`, `.ai`; `.vj` is vJASS, with its
-  own icon): comments, string/rawcode
+- JASS syntax highlighting (`.j`, `.pld`, `.ai`): comments, string/rawcode
   literals, bracket matching, indent-on-keyword rules for
   `function`/`if`/`loop`/`globals` blocks.
 - Zinc syntax highlighting (`.zn`): keywords, declarations, line/block
@@ -35,11 +34,12 @@ imports in their editors, and every file of it as text too.
   literals, operators and comments. It works on half-typed code too,
   because classification runs on an error-tolerant token stream rather
   than the AST.
-- Per-file dialects. A `.j` file is plain JASS unless its header says
-  `// @dialect vjass`. A vJASS file gets vJASS keywords, `/* */`
-  comments, and `//! zinc` … `//! endzinc` blocks, which are parsed,
-  linted and highlighted as Zinc with file-accurate positions. One project
-  can mix both.
+- Per-file dialects. A `.j` file is vJASS unless its settings turn it
+  off: the project's `[vjass] enable=0`, or a header's `// @vjass.enable=0`
+  (see the repository README, "Languages"). A vJASS file gets vJASS
+  keywords, `/* */` comments, and `//! zinc` … `//! endzinc` blocks,
+  which are parsed, linted and highlighted as Zinc with file-accurate
+  positions. One project can mix both.
 - BNI (`.bni`, including `wc3.bni`; the game's BNI `.txt` files by name,
   `HumanUnitFunc.txt`, `WorldEditStrings.txt`, `TriggerData.txt` ...; a
   map's `war3map*.txt`) via [`bni-rs`](https://github.com/WarRaft/bni-rs):

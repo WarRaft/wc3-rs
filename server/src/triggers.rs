@@ -113,8 +113,9 @@ fn script_lines(text: &str) -> Vec<usize> {
 ///
 /// With the map's custom script beside it (`wct`, its text form), each
 /// trigger of custom text's code goes with it, as code of the project:
-/// beside its `.trg` (`Spawn.j`), read as vJASS (a `// @dialect` line
-/// first), standing for its piece of `war3map.wct` in a build; a trigger
+/// beside its `.trg` (`Spawn.j`), read as vJASS (a `// @vjass.enable=1`
+/// header first: World Editor's custom text is JassHelper's, whatever the
+/// project's `.j` files are), standing for its piece of `war3map.wct` in a build; a trigger
 /// that's off keeps its code commented out, as World Editor leaves it out
 /// of the map's script (it's often no code). The map's own custom script
 /// stays the map's, `war3map.wct` (a build reads it, wherever the
@@ -145,7 +146,7 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     let pieces = crate::customtext::pieces(wct).of_triggers(&comments)?;
     let lines: Vec<&str> = parser_rs::lines::split_inclusive(&wct).collect();
     let code = |from: usize, to: usize| lines[from..to].concat();
-    let head = "// @dialect vjass\n";
+    let head = "// @vjass.enable=1\n";
     let mut out = Vec::new();
     // The triggers' files follow the variables', in their order.
     let first = made.files.len() - f.triggers.len();
@@ -2486,7 +2487,7 @@ pub fn convert_trg(text: &str, path: &str, visible: &[Declared], ui: &wtg_rs::ui
         let globals: Vec<Declared> = p.variables.iter().filter(|d| d.scope == Scope::Global).cloned().collect();
         let head = if globals.is_empty() { String::new() } else { wtg_rs::text::declared_to_text(&globals)? + "\n" };
         let new = head + &wtg_rs::text::trigger_to_text(&t)?;
-        Ok((new, code_path.to_string_lossy().into_owned(), format!("// @dialect vjass\n{code}")))
+        Ok((new, code_path.to_string_lossy().into_owned(), format!("// @vjass.enable=1\n{code}")))
     })();
     match made {
         Ok((new, code_path, code)) => {

@@ -999,7 +999,7 @@ fn convert_to_custom_text() {
     // A .trg: its code as the file beside it (`create`).
     let trg = "[variable]\nname=\"n\"\ntype=\"integer\"\nscope=local\n\n[trigger]\nname=\"T\"\nevent=MapInitializationEvent()\naction=SetVariable($n, \"3\")\n";
     let a = convert_trg(trg, "/nowhere/T.trg", &[], &ui);
-    assert!(a.contains("\"create\":[\"/nowhere/T.j\",\"// @dialect vjass\\u000a//==="), "{a}");
+    assert!(a.contains("\"create\":[\"/nowhere/T.j\",\"// @vjass.enable=1\\u000a//==="), "{a}");
     assert!(a.contains("function Trig_T_Actions takes nothing returns nothing\\u000a    local integer n\\u000a    set n = 3\\u000aendfunction"), "{a}");
     // The local's declaration gone with the actions: the code has it.
     assert!(a.starts_with("{\"edits\":[[0,0,9,0,\"[trigger]\\u000aname=\\\"T\\\"\\u000adescription=\\\"\\\"\\u000acustom_text=1\\u000arun_on_init=1\\u000a\"]]"), "{a}");

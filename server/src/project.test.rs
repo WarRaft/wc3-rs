@@ -24,14 +24,16 @@ impl Drop for TempDir {
 }
 
 #[test]
-fn reads_dialect_and_sources() {
+fn reads_the_language_sections_and_sources() {
     let tmp = TempDir::new("reads");
     std::fs::create_dir(tmp.0.join("src")).unwrap();
-    let src = "[code]\nsources=src\n[jass]\ndialect=vJASS // case-insensitive\n";
+    let src = "[code]\nsources=src\n[vjass]\nenable=0\n[cjass]\nenable=1\nmacros=0\n[jass]\nstring_limit=4095\n";
     let (project, issues) = load(&tmp.0, src);
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(project.root, tmp.0);
-    assert_eq!(project.jass_dialect, Some(Dialect::VJass));
+    assert_eq!(Dialect::of(&project.settings), Some(Dialect::Jass));
+    assert!(project.settings.cjass_on() && !project.settings.cjass_feature("macros"));
+    assert_eq!(project.settings.string_limit, Some(4095));
     assert_eq!(project.scopes(), vec![tmp.0.join("src")]);
 }
 
@@ -39,48 +41,70 @@ fn reads_dialect_and_sources() {
 fn empty_manifest_is_a_project_with_defaults() {
     let (project, issues) = load(Path::new("/p"), "");
     assert!(issues.is_empty());
-    assert_eq!(project.jass_dialect, None);
+    assert_eq!(project.settings, parser_rs::settings::Settings::default());
+    assert_eq!(Dialect::of(&project.settings), Some(Dialect::VJass));
     assert!(project.sources.is_empty());
 }
 
 #[test]
-fn unknown_dialect_is_an_error_at_the_value() {
-    let (project, issues) = load(Path::new("/p"), "[jass]\ndialect=cjass\n");
-    assert_eq!(project.jass_dialect, None);
-    assert_eq!(issues.len(), 1);
-    let i = &issues[0];
-    assert_eq!(i.level, Level::Error);
-    assert_eq!((i.line, i.col, i.end_col), (2, 9, 14));
-    assert!(i.message.contains("unknown JASS dialect 'cjass'"));
+fn a_bad_value_is_an_error_an_unknown_key_a_warning() {
+    let (project, issues) = load(Path::new("/p"), "[jass]\nstrict=yes\ndialect=vjass\nenable=\n[zinc]\nenable=1,0\n");
+    assert_eq!(project.settings, parser_rs::settings::Settings::default());
+    let m: Vec<_> = issues.iter().map(|i| (i.level, i.line, i.col, i.message.as_str())).collect();
+    assert_eq!(
+        m,
+        [
+            (Level::Error, 2, 1, "'strict' is 1 or 0"),
+            (Level::Warning, 3, 1, "unknown setting 'dialect' in [jass] (expected 'enable', 'strict', 'file', 'string_limit' or 'concat_limit')"),
+            (Level::Error, 4, 1, "'enable' needs a value"),
+            (Level::Error, 6, 1, "'enable' takes a single value"),
+        ]
+    );
 }
 
 #[test]
-fn dialect_needs_exactly_one_value() {
-    let (_, issues) = load(Path::new("/p"), "[jass]\ndialect=\n");
-    assert!(issues[0].message.contains("needs a value"));
-    let (_, issues) = load(Path::new("/p"), "[jass]\ndialect=jass,vjass\n");
-    assert!(issues[0].message.contains("single value"));
+fn what_the_sections_say_together() {
+    let (_, issues) = load(Path::new("/p"), "[jass]\nenable=0\n[zinc]\nenable=1\n");
+    let m: Vec<_> = issues.iter().map(|i| (i.line, i.message.as_str())).collect();
+    assert_eq!(m, [(3, "'zinc.enable=1' with 'jass.enable=0': zinc is built on JASS")]);
+    let (_, issues) = load(Path::new("/p"), "[jass]\nstrict=1\n");
+    let m: Vec<_> = issues.iter().map(|i| (i.line, i.message.as_str())).collect();
+    assert_eq!(m, [(1, "'strict=1' needs the program's files: 'file=' lines, in the order the game reads them")]);
 }
 
 #[test]
-fn first_dialect_wins_and_repeats_are_reported() {
-    let (project, issues) = load(Path::new("/p"), "[jass]\ndialect=vjass\ndialect=jass\n");
-    assert_eq!(project.jass_dialect, Some(Dialect::VJass));
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].line, 3);
-    assert!(issues[0].message.contains("already set at line 2"));
+fn strict_files_in_order() {
+    let tmp = TempDir::new("strict-files");
+    std::fs::write(tmp.0.join("b.j"), "").unwrap();
+    let (project, issues) = load(&tmp.0, "[jass]\nstrict=1\nfile=b.j\nfile=a.j\n");
+    assert_eq!(project.strict_files, [tmp.0.join("b.j"), tmp.0.join("a.j")]);
+    let m: Vec<_> = issues.iter().map(|i| (i.level, i.line, i.message.as_str())).collect();
+    assert_eq!(m, [(Level::Warning, 4, "file 'a.j' does not exist")]);
+}
+
+#[test]
+fn a_file_s_settings_are_its_project_s_under_its_header() {
+    let (project, _) = load(Path::new("/p"), "[vjass]\nenable=0\n");
+    let (s, errors) = Project::file_settings(Some(&project), "// @vjass.enable=1\n// @zinc.enable=nope\n", crate::document::Language::Jass);
+    assert!(s.vjass_on());
+    assert_eq!(errors.iter().map(|e| (e.line, e.message.as_str())).collect::<Vec<_>>(), [(2, "'enable' is 1 or 0")]);
+    // Lua's comment.
+    let (s, errors) = Project::file_settings(None, "-- @lua.enable=0\n", crate::document::Language::Lua);
+    assert!(!s.lua && errors.is_empty());
+    // A header that contradicts: said at its first setting.
+    let (_, errors) = Project::file_settings(None, "// @jass.enable=0\n// @vjass.enable=1\n", crate::document::Language::Jass);
+    assert_eq!(errors.iter().map(|e| (e.line, e.message.as_str())).collect::<Vec<_>>(), [(1, "'vjass.enable=1' with 'jass.enable=0': vjass is built on JASS")]);
 }
 
 #[test]
 fn unknown_sections_and_keys_are_warnings() {
     let src = "[jas]\ndialect=vjass\n[project]\nsource=src\n=x\n";
-    let (project, issues) = load(Path::new("/p"), src);
-    assert_eq!(project.jass_dialect, None);
+    let (_, issues) = load(Path::new("/p"), src);
     let messages: Vec<_> = issues.iter().map(|i| (i.line, i.message.as_str())).collect();
     assert_eq!(
         messages,
         vec![
-            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [lint], [external] or [test])"),
+            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external] or [test])"),
             (4, "unknown setting 'source' in [project] (expected 'game', 'hd', 'de' or 'locale')"),
             (5, "setting without a name"),
         ]
@@ -127,12 +151,12 @@ fn projects_reload_a_changed_manifest() {
     let mut projects = Projects::default();
     assert_eq!(projects.for_file(&file), None);
 
-    std::fs::write(&manifest, "[jass]\ndialect=vjass\n").unwrap();
-    assert_eq!(projects.for_file(&file).unwrap().jass_dialect, Some(Dialect::VJass));
+    std::fs::write(&manifest, "[vjass]\nenable=0\n").unwrap();
+    assert_eq!(Dialect::of(&projects.for_file(&file).unwrap().settings), Some(Dialect::Jass));
 
     // A different size is a new stamp even within the same mtime tick.
     std::fs::write(&manifest, "[jass]\n").unwrap();
-    assert_eq!(projects.for_file(&file).unwrap().jass_dialect, None);
+    assert_eq!(Dialect::of(&projects.for_file(&file).unwrap().settings), Some(Dialect::VJass));
 
     std::fs::remove_file(&manifest).unwrap();
     assert_eq!(projects.for_file(&file), None);

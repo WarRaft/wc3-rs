@@ -49,16 +49,13 @@ pub const MANIFEST: &str = "wc3.bni";
 pub struct Project {
     /// The folder that holds `wc3.bni`.
     pub root: PathBuf,
-    /// `[jass] dialect=`: the dialect of `.j` files whose header declares
-    /// none. A header always wins.
-    pub jass_dialect: Option<jass_rs::Dialect>,
-    /// `[jass] string_limit=`: a string literal's bytes at most
-    /// (`long-string`; vanilla 1023 without it, 0 none): UjAPI's,
-    /// Reforged's.
-    pub string_limit: Option<usize>,
-    /// `[jass] concat_limit=`: a concatenation of literals' bytes at most
-    /// (vanilla 4092 without it, 0 none).
-    pub concat_limit: Option<usize>,
+    /// The language sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`,
+    /// `[lua]`, `[as]`): every file's settings before its header's
+    /// (`parser_rs::settings`; see [`Project::file_settings`]).
+    pub settings: parser_rs::settings::Settings,
+    /// `[jass] file=` (with `strict=1`): the files of the one program the
+    /// game runs, glued in this order, resolved against `root`.
+    pub strict_files: Vec<PathBuf>,
     /// `[code] sources=`: the project's code, as masks resolved against
     /// `root`, in the order written. A plain path is a mask without
     /// wildcards. A file is code when a mask matches it or a folder (or
@@ -174,13 +171,33 @@ impl Build {
 impl Project {
     /// The lint's options for JASS `source` of `project` (or none): its
     /// string limits, vanilla's without them.
-    pub fn jass_lint_options<'a>(project: Option<&Project>, source: Option<&'a str>) -> jass_rs::lint::Options<'a> {
+    pub fn jass_lint_options<'a>(settings: &parser_rs::settings::Settings, source: Option<&'a str>) -> jass_rs::lint::Options<'a> {
         let vanilla = jass_rs::lint::Options::default();
         jass_rs::lint::Options {
             source,
-            string_limit: project.and_then(|p| p.string_limit).unwrap_or(vanilla.string_limit),
-            concat_limit: project.and_then(|p| p.concat_limit).unwrap_or(vanilla.concat_limit),
+            string_limit: settings.string_limit.unwrap_or(vanilla.string_limit),
+            concat_limit: settings.concat_limit.unwrap_or(vanilla.concat_limit),
         }
+    }
+
+    /// A file's settings: `project`'s language sections (the defaults
+    /// without one), `text`'s header over them, read in the comment of its
+    /// `language` (`//`, Lua's `--`); with what's wrong in the header.
+    /// Read before the file is parsed; the server, the build and MCP all
+    /// ask this, so none reads a file otherwise.
+    pub fn file_settings(project: Option<&Project>, text: &str, language: crate::document::Language) -> (parser_rs::settings::Settings, Vec<parser_rs::ParseError>) {
+        let mut settings = project.map(|p| p.settings.clone()).unwrap_or_default();
+        let comment = if language == crate::document::Language::Lua { "--" } else { "//" };
+        let header = parser_rs::settings::header(text, comment);
+        let mut errors = settings.apply(&header);
+        // What the header makes contradictory: said at its first setting.
+        if let Some(first) = header.settings.first() {
+            let had = project.map(|p| p.settings.conflicts()).unwrap_or_default();
+            for message in settings.conflicts().into_iter().filter(|m| !had.contains(m)) {
+                errors.push(parser_rs::ParseError { message, line: first.line, col: first.start, end_col: first.end });
+            }
+        }
+        (settings, errors)
     }
 
     /// The build asked for by `name`: that one; without a name, the
@@ -288,6 +305,12 @@ impl Project {
                 scopes.push(mask.base.clone());
             }
         }
+        // The strict program's files: the project's code wherever they are.
+        for file in &self.strict_files {
+            if !scopes.iter().any(|s| file.starts_with(s)) {
+                scopes.push(file.clone());
+            }
+        }
         scopes
     }
 
@@ -297,7 +320,7 @@ impl Project {
     /// inside a hidden (`.name`) folder below it, and not excluded.
     /// Doesn't check which project is nearest; see [`find_manifest`].
     pub fn contains(&self, path: &Path) -> bool {
-        if path == self.manifest() {
+        if path == self.manifest() || self.strict_files.iter().any(|f| f == path) {
             return true;
         }
         // No hidden folder below the mask's base; `matches` has checked
@@ -363,7 +386,8 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
         ..Project::default()
     };
     let mut issues = Vec::new();
-    let mut dialect_line: Option<usize> = None;
+    // Where each language's `enable` was written, for a contradiction.
+    let mut enables: Vec<(&str, Name)> = Vec::new();
     let mut map_line: Option<usize> = None;
 
     for section in &doc.sections {
@@ -431,36 +455,30 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                 }
             }
             "build" => read_build(section, &mut project, &mut issues, &mut build_places),
-            "jass" => {
+            language @ ("jass" | "vjass" | "zinc" | "cjass" | "lua" | "as") => {
                 for item in items {
-                    match key_of(item, &mut issues) {
-                        Some("dialect") => {
-                            if let Some(first) = dialect_line {
-                                issues.push(at_name(
-                                    item.key.as_ref().unwrap(),
-                                    Level::Warning,
-                                    format!("'dialect' is already set at line {first}; this one is ignored"),
-                                ));
-                                continue;
-                            }
-                            dialect_line = Some(item.line);
-                            project.jass_dialect = read_dialect(item, &mut issues);
+                    let Some(key) = key_of(item, &mut issues) else { continue };
+                    let name = item.key.as_ref().expect("key_of returned a key");
+                    if (language, key) == ("jass", "file") {
+                        read_strict_file(root, item, &mut project, &mut issues);
+                        continue;
+                    }
+                    let value = match item.fields.as_slice() {
+                        [field] => field.text().trim().to_string(),
+                        [] => {
+                            issues.push(at_name(name, Level::Error, format!("'{key}' needs a value")));
+                            continue;
                         }
-                        Some(key @ ("string_limit" | "concat_limit")) => {
-                            let text = item.fields.first().map(|f| f.text().trim().to_string()).unwrap_or_default();
-                            match text.parse::<usize>() {
-                                Ok(n) if item.fields.len() == 1 => {
-                                    if key == "string_limit" {
-                                        project.string_limit = Some(n);
-                                    } else {
-                                        project.concat_limit = Some(n);
-                                    }
-                                }
-                                _ => issues.push(at_name(item.key.as_ref().unwrap(), Level::Error, format!("'{key}' takes a number of bytes (0: no limit)"))),
-                            }
+                        _ => {
+                            issues.push(at_name(name, Level::Error, format!("'{key}' takes a single value")));
+                            continue;
                         }
-                        Some(_) => unknown_key(item, "jass", &mut issues),
-                        None => {}
+                    };
+                    if let Err(message) = project.settings.set(language, key, &value, parser_rs::settings::Scope::Project) {
+                        let level = if parser_rs::settings::Settings::scope(language, key).is_none() { Level::Warning } else { Level::Error };
+                        issues.push(at_name(name, level, message));
+                    } else if key == "enable" {
+                        enables.push((language, section.name.clone()));
                     }
                 }
             }
@@ -522,8 +540,20 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [lint], [external] or [test])"),
+                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external] or [test])"),
             )),
+        }
+    }
+    // The language sections together: what none says alone.
+    for message in project.settings.conflicts() {
+        let language = message.trim_start_matches('\'').split('.').next().unwrap_or("");
+        if let Some((_, name)) = enables.iter().rev().find(|(l, _)| *l == language) {
+            issues.push(at_name(name, Level::Error, message));
+        }
+    }
+    if project.settings.strict && project.strict_files.is_empty() {
+        if let Some(name) = doc.sections.iter().find(|s| s.name.text == "jass").map(|s| &s.name) {
+            issues.push(at_name(name, Level::Error, "'strict=1' needs the program's files: 'file=' lines, in the order the game reads them".into()));
         }
     }
     // Where each build writes its map, once the roots and the code are known.
@@ -560,7 +590,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "map" => "root",
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window' or 'command",
-        _ => "dialect', 'string_limit' or 'concat_limit",
+        _ => "?",
     };
     issues.push(at_name(
         key,
@@ -601,26 +631,26 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
     }
 }
 
-fn read_dialect(item: &Item, issues: &mut Vec<Issue>) -> Option<jass_rs::Dialect> {
+/// `[jass] file=<path>`: one file of the strict program, absolute or
+/// relative to the project root, in the order written. One that doesn't
+/// exist is a warning: the setting is kept.
+fn read_strict_file(root: &Path, item: &Item, project: &mut Project, issues: &mut Vec<Issue>) {
+    let key = item.key.as_ref().expect("key_of returned a key");
     let [field] = item.fields.as_slice() else {
-        let message = if item.fields.is_empty() {
-            "'dialect' needs a value: jass, strict or vjass"
-        } else {
-            "'dialect' takes a single value: jass, strict or vjass"
-        };
-        issues.push(at_name(item.key.as_ref().unwrap(), Level::Error, message.into()));
-        return None;
+        issues.push(at_name(key, Level::Error, "'file' takes one path (another 'file=' line for another file)".into()));
+        return;
     };
-    let name = field.text();
-    let dialect = jass_rs::Dialect::from_name(name.trim());
-    if dialect.is_none() {
-        issues.push(at_field(
-            field,
-            Level::Error,
-            format!("unknown JASS dialect '{name}' (expected jass, strict or vjass)"),
-        ));
+    let text = field.text();
+    let text = text.trim();
+    if text.is_empty() {
+        issues.push(at_field(field, Level::Error, "'file' needs a path".into()));
+        return;
     }
-    dialect
+    let path = resolve(root, text);
+    if !path.is_file() {
+        issues.push(at_field(field, Level::Warning, format!("file '{text}' does not exist")));
+    }
+    project.strict_files.push(path);
 }
 
 /// `game=<folder>`: one path, absolute or relative to the project root;
@@ -746,7 +776,7 @@ impl Project {
     }
 
     /// Is `path` code the game runs as it is, read as strict JASS whatever
-    /// its header says (the game knows no `// @dialect`, a comment to it):
+    /// its settings say (the game knows no header, a comment to it):
     /// a generated script ([`Project::is_generated`]), or a map's AI script
     /// (`.ai`) or preload file (`.pld`).
     pub fn is_compiled(project: Option<&Project>, path: &Path) -> bool {

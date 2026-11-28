@@ -166,7 +166,7 @@ fn jasshelpers_externals_run_on_the_map_built() {
     // A tool: what it's given, and its input, into a file beside the project.
     std::fs::create_dir_all(root.join("tools")).unwrap();
     std::fs::write(root.join("tools/tool.sh"), "printf '%s|' \"$@\" > \"$(dirname \"$0\")/args.txt\"\ncat > \"$(dirname \"$0\")/input.txt\"\ncase \"$3\" in fail) echo broke >&2; exit 3;; esac\n[ -f \"$4\" ] && cp \"$4\" \"$(dirname \"$0\")/file.txt\"\necho done\n").unwrap();
-    let code = |text: &str| std::fs::write(root.join("src/main.j"), format!("// @dialect vjass\n{text}\nfunction main takes nothing returns nothing\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n")).unwrap();
+    let code = |text: &str| std::fs::write(root.join("src/main.j"), format!("// vJASS\n{text}\nfunction main takes nothing returns nothing\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n")).unwrap();
     std::fs::write(root.join("wc3.bni"), "[map]\nroot=map\n[code]\nsources=src\n[build]\n[external]\nTOOL=\"/bin/sh\",\"tools/tool.sh\"\n").unwrap();
     let read = |f: &str| std::fs::read_to_string(root.join("tools").join(f)).unwrap_or_default();
 

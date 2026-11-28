@@ -204,7 +204,7 @@ fn zinc_outline_lists_libraries_types_and_members() {
 
 #[test]
 fn zinc_inside_vjass_is_indexed() {
-    let vjass = format!("// @dialect vjass\n//! zinc\n{ZINC}//! endzinc\n");
+    let vjass = format!("// vJASS\n//! zinc\n{ZINC}//! endzinc\n");
     let (tmp, ws) = workspace("index-zinc-embedded", &[("map.j", &vjass), ("go.j", USES_ZINC)]);
     let a = ask_in(&ws, &tmp, "go.j", QueryKind::Definition, 1, 10);
     assert_eq!(places(&a), vec![("map.j".into(), 3, 20)]);

@@ -10,17 +10,17 @@ fn apply(text: &str, edits: &[Edit]) -> String {
 
 #[test]
 fn formats_jass_in_its_dialect() {
-    // `.vj`: vJASS, so `library` is a block.
-    let d = doc(Language::Jass, "/p/a.vj", "library L\nfunction F takes nothing returns nothing\ncall X()\nendfunction\nendlibrary\n");
+    // vJASS by default, so `library` is a block.
+    let d = doc(Language::Jass, "/p/a.j", "library L\nfunction F takes nothing returns nothing\ncall X()\nendfunction\nendlibrary\n");
     assert_eq!(
         apply(&d.text, &edits(&d, None, "\t", 1..=usize::MAX)),
         "library L\n\tfunction F takes nothing returns nothing\n\t\tcall X()\n\tendfunction\nendlibrary\n"
     );
-    // `.j`: plain JASS, where `library` is a name.
-    let d = doc(Language::Jass, "/p/a.j", &d.text);
+    // vJASS off: plain JASS, where `library` is a name.
+    let d = doc(Language::Jass, "/p/a.j", &format!("// @vjass.enable=0\n{}", d.text));
     assert_eq!(
         apply(&d.text, &edits(&d, None, "\t", 1..=usize::MAX)),
-        "library L\nfunction F takes nothing returns nothing\n\tcall X()\nendfunction\nendlibrary\n"
+        "// @vjass.enable=0\nlibrary L\nfunction F takes nothing returns nothing\n\tcall X()\nendfunction\nendlibrary\n"
     );
 }
 

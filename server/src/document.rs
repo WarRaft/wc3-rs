@@ -56,8 +56,7 @@ pub enum Language {
 impl Language {
     pub fn from_id(id: &str) -> Option<Language> {
         Some(match id {
-            // `.vj` files: JASS read as vJASS (see `analysis::jass_dialect`).
-            "jass" | "vjass" => Language::Jass,
+            "jass" => Language::Jass,
             "zinc" => Language::Zinc,
             "lua" => Language::Lua,
             "angelscript" => Language::AngelScript,
@@ -114,7 +113,7 @@ impl Language {
         }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
-            "j" | "vj" | "pld" | "ai" => Language::Jass,
+            "j" | "pld" | "ai" => Language::Jass,
             // A map's custom script, in its text form (see `customtext`):
             // Lua in a Lua map, which `customtext::document` sees to.
             "wct" => Language::Jass,

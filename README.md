@@ -34,12 +34,14 @@ item's details are in its section below):
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
-- **Languages as sections** (see [Languages](#languages)): `[jass]`,
-  `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]` with `enable`, a
-  file's header (`// @jass.strict=1`) in place of `// @dialect`, lint in
-  comments, includes anywhere as text put in place, one engine for
-  macros and includes with every token's source (`parser-rs`), and
-  cJass's features each switched by name. Designed, not built: next.
+- **Languages as sections** (see [Languages](#languages)). Built: the
+  sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
+  `enable`, `[jass] strict` and `file=`), a file's header settings
+  (`// @jass.strict=1`), a file's language and dialect by them. Next, in
+  order: the settings tokenized in the editor, lint in comments, includes
+  anywhere as text put in place and one engine for macros and includes
+  with every token's source (`parser-rs`), cJass's features each switched
+  by name.
 - **Extended declarations of functions, with `native-rs`** (a project
   to come). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.
@@ -177,8 +179,8 @@ name=release
 out=release/map.w3x
 uglify=1
 
-[jass]
-dialect=vjass
+[vjass]
+enable=0
 ```
 
 | section     | key       | value                                    | meaning                                                                 |
@@ -193,7 +195,7 @@ dialect=vjass
 | `[build]`   | `inline`  | `1` or `0`                               | one-line functions' calls inlined, as JassHelper does (see "What a build does to the script" below); `0` without it |
 | `[build]`   | `dead_code` | `1` or `0`                             | the functions and globals nothing reachable uses left out; `0` without it |
 | `[build]`   | `string_hash` | `1` or `0`                           | `StringHash("text")` of a literal worked out as the game does; `0` without it |
-| `[jass]`    | `dialect` | `jass`, `strict` or `vjass` (case-insensitive) | the dialect of `.j` files that don't declare one in a `// @dialect` header |
+| `[jass]` `[vjass]` `[zinc]` `[cjass]` `[lua]` `[as]` | `enable`, `strict`, `file`, cJass's features | see [Languages](#languages) | the languages read, strict JASS and its program, cJass's features; a file's header sets the same keys |
 | `[jass]`    | `string_limit` | a number of bytes, 0 for none | `long-string`'s limit of a string literal: 1023 without it (vanilla; UjAPI and Reforged keep more) |
 | `[jass]`    | `concat_limit` | a number of bytes, 0 for none | `long-string`'s limit of a concatenation of literals: 4092 without it |
 | `[lint]`    | a rule or group id | `off`, `warning` or `error`     | turn a lint rule (or every rule of a group) off or on, at that level (see [Lint](#lint)) |
@@ -240,11 +242,11 @@ dialect=vjass
   `window=1`: the game's own DirectX, which the wrapper's Wine turns
   into the Mac's) and Test Map run. On Linux a window says no
   way has been found yet, and what to write by hand.
-- **`dialect`.** A file's own header always wins over the project, so a
-  project can still mix dialects. Without either, a file is (extended)
-  JASS. A `.vj` file is vJASS unless its header says otherwise.
-  **Code the game runs as it is is strict JASS, whatever its header
-  says** (the game knows no `// @dialect`: to it, a comment), read with
+- **Languages.** A file's language and dialect come from the language
+  sections, its header's settings over them (see [Languages](#languages)):
+  a `.j` file is vJASS by default. **Code the game runs as it is is
+  strict JASS, whatever any setting says** (the game knows no header:
+  to it, a comment), read with
   the game's files only (no neighbour sees it, it sees none: the game has
   no imports): a map's script, `war3map.j` and `Scripts\war3map.j` at
   the top of any map (a root, however deep the project keeps it:
@@ -256,8 +258,7 @@ dialect=vjass
   the next build makes it anew. The editor says so in a lens over its
   first line and a mark (⚙) in the explorer; it can still be edited (a
   hotfix), the change lost on the next build. A rename in it changes it
-  alone, and one elsewhere never reaches it. The order is compiled code, then header, then
-  `.vj`, then project, then JASS. Strict and extended JASS
+  alone, and one elsewhere never reaches it. Strict and extended JASS
   are in the [`jass-rs` README](../jass-rs/README.md#strict-and-extended-jass).
 - **`[code]` and `[map]`: code and the map.** The two say different
   things, and it's worth keeping them apart:
@@ -328,7 +329,7 @@ dialect=vjass
   is needed only for files outside the map (scripts the build compiles).
   Code may live in a root beside what it goes with (a package: a hero's
   model, textures and code; a library with its textures), the root also
-  among `sources`: a build doesn't put code (`.j`, `.vj`, `.zn`, `.lua`,
+  among `sources`: a build doesn't put code (`.j`, `.zn`, `.lua`,
   `.as`) from a root into the map, the script is made of it. Only what
   the game reads from a map as it is goes in: `.ai`, `.pld`, the map's
   own `Scripts\common.j` and `Scripts\Blizzard.j`. A map's script in a
@@ -427,7 +428,8 @@ Problems panel shows the whole project's errors without opening anything.
   the workspace folders).
 - **Which files.** What the project's `[code] sources` match, less what
   `exclude` matches, everything in its `[map]` roots, plus
-  `wc3.bni` itself. Only known extensions count (`.j`, `.vj`, `.pld`,
+  `wc3.bni` itself, and the strict program's files (`[jass] file=`).
+  Only known extensions count (`.j`, `.pld`,
   `.ai`, `.zn`, `.lua`, `.as`, `.angelscript`, `.bni`, `.slk`, `.wts`, `.trg`),
   and the `.txt`
   files that are BNI: a map's `war3map*.txt` (`war3mapSkin.txt`,
@@ -544,19 +546,23 @@ Problems panel shows the whole project's errors without opening anything.
 
 ## Languages
 
-**Planned: the design below replaces `[jass] dialect=` and `// @dialect`,
-which still work today (see [Projects](#projects)).** One rule for every
-language: a section of `wc3.bni` per language, its keys set for the
-project there and for one file in its header, and nothing else to learn.
+One rule for every language: a section of `wc3.bni` per language, its
+keys set for the project there and for one file in its header, and
+nothing else to learn. **Built**: the sections and their keys, headers'
+settings, a file's language and dialect, `enable` (an editor's; a build
+still builds), strict JASS and its program of `file=`
+(`parser_rs::settings`, `Project::file_settings`, `jass_rs::Dialect::of`).
+**Next**, in this order: settings tokenized in the editor, lint in
+comments, includes and macros, cJass's features.
 
 ### Sections
 
 `[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`. Each has
 `enable=1/0`; any of them can be off, all of them too (a project that
 relies on a build while moving to another language turns its old one
-off). Off, a language isn't read: its files are left out of the model
-(said once, as a note), a block of it inside another (`//! zinc`) is an
-error. vJASS, Zinc and cJass are built on JASS: with `[jass] enable=0`
+off). Off, a language isn't analyzed: its files say nothing but their
+header's problems, a block of it inside another (`//! zinc`) is an
+error; a build still builds its code (that's relying on the build). vJASS, Zinc and cJass are built on JASS: with `[jass] enable=0`
 they're off too, and an `enable=1` of theirs is an error.
 
 `[jass] enable=0` turns off the project's JASS *sources*, never the
@@ -937,8 +943,9 @@ a map needs it. Zinc's parser is complete; it goes into the same IR.
      file's private ones by the file), else the roots' `war3map.wtg`; the
      map's custom script (`war3map.wct`: its header, and a custom text
      trigger's code found by the trigger's name in the roots'
-     `war3map.wtg`), vJASS unless `[jass] dialect=jass`; the project's
-     code (`.j`, `.vj`, `.zn`) in the project's dialect;
+     `war3map.wtg`), and the project's code (`.j`, `.zn`), each in the
+     dialect its settings give, as the editor reads it (a language off
+     isn't analyzed, but a build still builds its code);
    - **the archive**: when the first root is a map, a copy of it with the
      rest written in, so the files of a protected map nobody knows the
      names of stay; else a new one, behind a map's header (`HM3W`: its
@@ -1456,7 +1463,8 @@ when it's worth it, and no step is one that can't be taken back.
   per category, and each trigger of custom text's code beside it, in a
   `.j` of its name (one that's off: commented out, as World Editor
   leaves it out of the script; it's often no code), read as vJASS
-  (`// @dialect vjass` first): the project's code, standing for that
+  (`// @vjass.enable=1` first: World Editor's custom text is JassHelper's,
+  whatever the project's `.j` files are): the project's code, standing for that
   trigger's piece of the map's `war3map.wct` (the project's file over
   the map's, as everywhere). The map's own custom script stays in
   `war3map.wct`, which a build reads while the map has it, whatever the
@@ -1544,7 +1552,7 @@ the code stays JASS, with everything the editor does for JASS):
 - **Saved together**: saving one saves the other, so the files on disk
   never put code to the wrong trigger.
 - **Read as code as World Editor builds it**: the custom script is vJASS
-  unless the project says `[jass] dialect=jass`; the code of a trigger
+  unless its settings turn vJASS off (`[vjass] enable=0`); the code of a trigger
   that's off, or a comment, isn't code (often it's a readme), and its
   lines are read as empty; and it sees what World Editor's script
   declares for it, the triggers' `gg_trg_` and the variables' `udg_`,

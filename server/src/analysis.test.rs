@@ -55,7 +55,7 @@ fn zinc_errors_use_utf16_columns() {
 
 #[test]
 fn vjass_documents_hand_zinc_blocks_to_zinc() {
-    let src = "// @dialect vjass\n//! zinc\nlibrary L {\n    function F() {\n        integer unused;\n    }\n}\n//! endzinc\nfunction G takes nothing returns nothing\nendfunction";
+    let src = "// a vJASS file\n//! zinc\nlibrary L {\n    function F() {\n        integer unused;\n    }\n}\n//! endzinc\nfunction G takes nothing returns nothing\nendfunction";
     let d = diags(Language::Jass, src);
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].range.start.line, 4);
@@ -66,30 +66,44 @@ fn vjass_documents_hand_zinc_blocks_to_zinc() {
 }
 
 #[test]
-fn jass_is_plain_unless_the_file_opts_in() {
+fn jass_is_vjass_unless_its_settings_turn_it_off() {
+    // `library` is a vJASS keyword: vJASS by default.
     let src = "globals\n    integer library = 1\nendglobals";
-    assert!(diags(Language::Jass, src).is_empty());
-    let d = diags(Language::Jass, &format!("// @dialect vjass\n{src}"));
-    assert_eq!(d[0].level, Level::Error);
+    assert_eq!(diags(Language::Jass, src)[0].level, Level::Error);
+    assert!(diags(Language::Jass, &format!("// @vjass.enable=0\n{src}")).is_empty());
 }
 
 #[test]
-fn jass_takes_the_project_dialect_unless_its_header_says_otherwise() {
+fn jass_takes_the_project_s_settings_under_its_header() {
     let tmp = TempDir::new("analysis-dialect");
-    std::fs::write(tmp.0.join(project::MANIFEST), "[jass]\ndialect=vjass\n").unwrap();
+    std::fs::write(tmp.0.join(project::MANIFEST), "[vjass]\nenable=0\n").unwrap();
     let path = tmp.0.join("src").join("x.j");
     let project = crate::project::Projects::default().for_file(&path);
     let project = project.as_deref();
 
-    // `library` is a keyword in the project's vJASS, so this fails to parse.
+    // `library` is a name in the project's plain JASS.
     let src = "globals\n    integer library = 1\nendglobals";
-    let d = diagnostics(&doc(Language::Jass, src, Some(&path)), project);
-    assert_eq!(d.len(), 1);
-    assert_eq!(d[0].level, Level::Error);
+    assert!(diagnostics(&doc(Language::Jass, src, Some(&path)), project).is_empty());
 
     // A header still wins over the project.
-    let plain = format!("// @dialect jass\n{src}");
-    assert!(diagnostics(&doc(Language::Jass, &plain, Some(&path)), project).is_empty());
+    let vjass = format!("// @vjass.enable=1\n{src}");
+    let d = diagnostics(&doc(Language::Jass, &vjass, Some(&path)), project);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].level, Level::Error);
+}
+
+#[test]
+fn a_header_s_problems_and_a_language_off() {
+    // A bad setting: said at its line, the file still read.
+    let d = diags(Language::Jass, "// @jass.strict=maybe\nfunction F takes nothing returns nothing\nendfunction\n");
+    assert_eq!(d.iter().map(|d| (d.range.start.line, d.message.as_str())).collect::<Vec<_>>(), [(0, "'strict' is 1 or 0")]);
+    // JASS off for the file: nothing else is said.
+    assert!(diags(Language::Jass, "// @jass.enable=0\nthis isn't JASS\n").is_empty());
+    assert!(diags(Language::Lua, "-- @lua.enable=0\nbreak\n").is_empty());
+    // Zinc off: its blocks aren't read.
+    let src = "// @zinc.enable=0\n//! zinc\nlibrary L {}\n//! endzinc\n";
+    let d = diags(Language::Jass, src);
+    assert!(d.iter().any(|d| d.range.start.line == 1 && d.message == "Zinc is off (zinc.enable=0): this block isn't read"), "{d:?}");
 }
 
 #[test]
@@ -114,11 +128,11 @@ fn bni_reports_syntax_errors_and_lint() {
 
 #[test]
 fn manifest_settings_are_checked_from_the_edited_text() {
-    let src = "[jass]\ndialect=cjass\n";
+    let src = "[jass]\nstrict=maybe\n";
     let manifest = doc(Language::Bni, src, Some(Path::new("/nowhere/wc3.bni")));
     let d = diagnostics(&manifest, None);
     assert_eq!(d.len(), 1);
-    assert_eq!(d[0].range, Range::new(Position::new(1, 8), Position::new(1, 13)));
+    assert_eq!(d[0].range, Range::new(Position::new(1, 0), Position::new(1, 6)));
     assert_eq!(d[0].level, Level::Error);
 
     // Any other BNI file is just data: no settings to check.
@@ -183,7 +197,7 @@ strict=error
     assert_eq!(rules, vec!["global-outside-globals", "declaration-after-function"]);
 }
 
-/// Strict JASS (a map's `war3map.j`, a `// @dialect strict` file): the
+/// Strict JASS (a map's `war3map.j`, a `// @jass.strict=1` file): the
 /// group `strict`'s rules are errors, whatever the project says.
 #[test]
 fn strict_dialect_reports_the_strict_group_as_errors() {
@@ -192,7 +206,7 @@ fn strict_dialect_reports_the_strict_group_as_errors() {
     let src = "function main\n    x = 1\nendfunction\n";
     // A build's war3map.j (code alone: build/war3map.j), and a file that
     // says it's strict.
-    for (name, text) in [("build/war3map.j", src.to_string()), ("a.j", format!("// @dialect strict\n{src}"))] {
+    for (name, text) in [("build/war3map.j", src.to_string()), ("a.j", format!("// @jass.strict=1\n{src}"))] {
         let path = tmp.0.join(name);
         let project = crate::project::Projects::default().for_file(&path);
         let d = diagnostics(&doc(Language::Jass, &text, Some(&path)), project.as_deref());
@@ -217,34 +231,31 @@ fn bni_lint_follows_the_project_too() {
 }
 
 #[test]
-fn a_vj_file_is_vjass_unless_its_header_says_otherwise() {
+fn a_file_s_dialect_by_its_settings_and_its_path() {
     let file = |name: &str, text: &str| doc(Language::Jass, text, Some(Path::new(name)));
-    assert_eq!(jass_dialect(&file("/p/a.vj", ""), None), jass_rs::Dialect::VJass);
-    assert_eq!(jass_dialect(&file("/p/A.VJ", ""), None), jass_rs::Dialect::VJass);
-    assert_eq!(jass_dialect(&file("/p/a.vj", "// @dialect jass\n"), None), jass_rs::Dialect::Jass);
-    assert_eq!(jass_dialect(&file("/p/a.j", ""), None), jass_rs::Dialect::Jass);
-    // Compiled code: strict, what the game reads.
+    assert_eq!(jass_dialect(&file("/p/a.j", ""), None), jass_rs::Dialect::VJass);
+    assert_eq!(jass_dialect(&file("/p/a.j", "// @vjass.enable=0\n"), None), jass_rs::Dialect::Jass);
+    assert_eq!(jass_dialect(&file("/p/a.j", "// @jass.strict=1\n"), None), jass_rs::Dialect::Strict);
+    // The old header is a comment.
+    assert_eq!(jass_dialect(&file("/p/a.j", "// @dialect jass\n"), None), jass_rs::Dialect::VJass);
     // A war3map.j that's in no map nor a project's build: code like any.
-    assert_eq!(jass_dialect(&file("/p/map/war3map.j", ""), None), jass_rs::Dialect::Jass);
+    assert_eq!(jass_dialect(&file("/p/map/war3map.j", ""), None), jass_rs::Dialect::VJass);
     // A file named as a game's script needn't be the game's: the game's
     // own see only the game anyway.
-    assert_eq!(jass_dialect(&file("/p/Blizzard.j", ""), None), jass_rs::Dialect::Jass);
-    // A map's script is strict whatever its header says: the game knows
-    // no `// @dialect`.
+    assert_eq!(jass_dialect(&file("/p/Blizzard.j", ""), None), jass_rs::Dialect::VJass);
+    // A map's script is strict whatever its settings say: the game knows
+    // none.
     let tmp = TempDir::new("analysis-map-script");
     std::fs::create_dir_all(tmp.0.join("A/Models")).unwrap();
     std::fs::write(tmp.0.join(project::MANIFEST), "[map]\nroot=A/Models\n").unwrap();
     let path = tmp.0.join("A/Models/war3map.j");
     let project = crate::project::Projects::default().for_file(&path);
-    assert_eq!(jass_dialect(&file(path.to_str().unwrap(), "// @dialect vjass\n"), project.as_deref()), jass_rs::Dialect::Strict);
+    assert_eq!(jass_dialect(&file(path.to_str().unwrap(), "// @vjass.enable=1\n"), project.as_deref()), jass_rs::Dialect::Strict);
     let ai = tmp.0.join("A/Models/elf.ai");
     assert_eq!(jass_dialect(&file(ai.to_str().unwrap(), ""), project.as_deref()), jass_rs::Dialect::Strict);
-    assert_eq!(Language::from_path(Path::new("/p/a.vj")), Some(Language::Jass));
-    assert_eq!(Language::from_id("vjass"), Some(Language::Jass));
-    // `library` is a vJASS keyword: an error only in plain JASS.
-    let src = "globals\n    integer library = 1\nendglobals\n";
-    assert!(!diagnostics(&file("/p/a.vj", src), None).is_empty());
-    assert!(diagnostics(&file("/p/a.j", src), None).is_empty());
+    // No `.vj`: vJASS is written in `.j`.
+    assert_eq!(Language::from_path(Path::new("/p/a.vj")), None);
+    assert_eq!(Language::from_id("vjass"), None);
 }
 
 #[test]

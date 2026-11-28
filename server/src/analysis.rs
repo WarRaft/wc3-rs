@@ -37,22 +37,35 @@ pub struct Fix {
 
 /// The dialect a JASS document is read in: strict JASS for code the game
 /// runs as it is (`Project::is_compiled`: a map's `war3map.j`, an earlier
-/// build's, its `.ai` and `.pld` files), whatever its header says, the
-/// game knowing no `// @dialect`; else whatever its own header declares
-/// (`// @dialect vjass`), else vJASS for a `.vj` file, else its project's
-/// default (`[jass] dialect=` in `wc3.bni`), else (extended) JASS, but for
-/// a map's custom script (`.wct`): vJASS, as JassHelper's maps have it (and
-/// as a build reads it). The header wins over the rest, so a project can
-/// still mix dialects.
+/// build's, its `.ai` and `.pld` files), whatever any setting says, the
+/// game knowing none; else what its settings give (`jass_rs::Dialect::of`:
+/// its project's language sections, its header over them), vJASS by
+/// default. A file whose JASS is off is still given one (its tokens);
+/// [`enabled`] says it isn't read.
 pub fn jass_dialect(doc: &Document, project: Option<&Project>) -> jass_rs::Dialect {
-    let ext = |x: &str| doc.path.as_deref().and_then(|p| p.extension()).and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(x));
     if doc.path.as_deref().is_some_and(|p| Project::is_compiled(project, p)) {
         return jass_rs::Dialect::Strict;
     }
-    jass_rs::Dialect::declared(&doc.text)
-        .or(ext("vj").then_some(jass_rs::Dialect::VJass))
-        .or_else(|| project.and_then(|p| p.jass_dialect))
-        .unwrap_or(if ext("wct") { jass_rs::Dialect::VJass } else { jass_rs::Dialect::Jass })
+    let (settings, _) = Project::file_settings(project, &doc.text, doc.language);
+    jass_rs::Dialect::of(&settings).unwrap_or(jass_rs::Dialect::VJass)
+}
+
+/// Is `doc`'s language on for it (`[jass] enable`, `[zinc] enable`,
+/// `[lua] enable`, `[as] enable`, its header's over them)? Off, it isn't
+/// read: its header's problems alone are said.
+pub fn enabled(doc: &Document, settings: &parser_rs::settings::Settings) -> bool {
+    match doc.language {
+        Language::Jass => settings.jass,
+        Language::Zinc => settings.zinc_on(),
+        Language::Lua => settings.lua,
+        Language::AngelScript => settings.angelscript,
+        _ => true,
+    }
+}
+
+/// Is `language` one whose files have settings in their header?
+fn has_settings(language: Language) -> bool {
+    matches!(language, Language::Jass | Language::Zinc | Language::Lua | Language::AngelScript)
 }
 
 /// Parse errors and lint warnings of `doc`, read with the settings of its
@@ -69,13 +82,32 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
+    // The file's settings, its header's problems first; its language off,
+    // nothing else is said.
+    let (settings, header_errors) = Project::file_settings(project, text, doc.language);
+    let header: Vec<Diagnostic> = if has_settings(doc.language) { header_errors.iter().map(|e| out.error(e)).collect() } else { Vec::new() };
+    if !enabled(doc, &settings) {
+        return header;
+    }
+    let mut zinc_off = Vec::new();
     let result = match doc.language {
         // In a vJASS file, `//! zinc` blocks are handed to zinc-rs (lines
         // stay file-absolute; Zinc lint is included).
         Language::Jass => {
             let dialect = jass_dialect(doc, project);
-            let options = Project::jass_lint_options(project, Some(text));
-            jass_rs::parse_with(text, dialect).map(|p| rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options)))
+            let options = Project::jass_lint_options(&settings, Some(text));
+            jass_rs::parse_with(text, dialect).map(|p| {
+                // Zinc off: its blocks aren't read.
+                if !settings.zinc_on() {
+                    for item in &p.items {
+                        if let jass_rs::ast::TopLevel::Zinc(block) = item {
+                            let o = block.open;
+                            zinc_off.push(parser_rs::ParseError { message: "Zinc is off (zinc.enable=0): this block isn't read".into(), line: o.start_line, col: o.start_col, end_col: o.end_col });
+                        }
+                    }
+                }
+                rawcodes_from_disk(doc, jass_rs::lint_with(&p, &options))
+            })
         }
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
         Language::Lua => lua_rs::parse(text).map(|c| lua_rs::lint(&c)),
@@ -112,7 +144,10 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
     // wouldn't save.
     let markers = crate::customtext::diagnostics(doc.path.as_deref(), text);
     diags.extend(markers.iter().map(|e| out.error(e)));
-    diags
+    diags.extend(zinc_off.iter().map(|e| out.error(e)));
+    let mut all = header;
+    all.extend(diags);
+    all
 }
 
 /// `unsafe-rawcode`s whose bytes the text lost (a file that isn't UTF-8,

@@ -181,7 +181,7 @@ const PIECE_SCHEME = 'wc3code'
 const OBJECT_LANGUAGES = new Set(['w3a', 'w3b', 'w3d', 'w3h', 'w3q', 'w3t', 'w3u', 'w3c', 'w3e', 'w3i', 'w3r', 'w3s', 'wct', 'imp', 'mmp', 'doo', 'wc3-units', 'wtg', 'w3o'])
 
 /** Language ids the server analyzes (its `Language::from_id`). */
-const LANGUAGES = new Set(['jass', 'vjass', 'zinc', 'lua', 'angelscript', 'bni', 'slk', 'wts', 'txt2', 'fdf', 'wc3-toc', 'trg', ...OBJECT_LANGUAGES])
+const LANGUAGES = new Set(['jass', 'zinc', 'lua', 'angelscript', 'bni', 'slk', 'wts', 'txt2', 'fdf', 'wc3-toc', 'trg', ...OBJECT_LANGUAGES])
 
 /** How long highlighting waits for the server to analyze a new version. */
 const TOKENS_WAIT_MS = 1000
@@ -940,11 +940,11 @@ function registerQueries(context) {
         // in code's strings too (they link by their text alone), asked for
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
-        languages.registerCompletionItemProvider(['jass', 'vjass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames),
+        languages.registerCompletionItemProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames),
         // A path to a file the project sees opens it: a frame file's
         // strings (`IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf"`), a
         // list's lines (`.toc`), code's strings (`BlzLoadTOCFile("...toc")`).
-        languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'vjass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
+        languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
             provideDocumentLinks: async doc => {
                 const answer = await query(QUERY.PATH_LINKS, idOf(doc), {line: 0, character: 0})
                 return (answer?.locations ?? []).map(l => {
@@ -971,7 +971,7 @@ function registerQueries(context) {
  * @param {import('vscode').ExtensionContext} context
  */
 function registerFormatting(context) {
-    const selector = ['jass', 'vjass', 'wct', 'zinc', 'angelscript'].map(language => ({language}))
+    const selector = ['jass', 'wct', 'zinc', 'angelscript'].map(language => ({language}))
     /**
      * @param {import('vscode').TextDocument} doc
      * @param {number} first  0-based
@@ -2840,7 +2840,7 @@ function registerGenerated(context) {
             marks.fire(uri)
         }),
         commands.registerCommand('wc3.generatedInfo', () => window.showInformationMessage(GENERATED_NOTE)),
-        languages.registerCodeLensProvider([{language: 'jass'}, {language: 'vjass'}], {
+        languages.registerCodeLensProvider([{language: 'jass'}], {
             onDidChangeCodeLenses: lenses.event,
             provideCodeLenses(doc) {
                 if (!generated.has(idOf(doc))) return []
