@@ -785,6 +785,34 @@ with (Zinc's braces are its own; `include` and `//! import` are two
 ways to the same); each is tested over each base it applies to, not
 over every combination of switches.
 
+### cJass's library
+
+`include "cj_types.j"` and the rest of section 6 find the project's own
+file of the name first (AdicHelper's `lib`, put in the project), else
+the library (`wc3-build`'s `cjass_lib`, feature `stdlib`). AdicHelper's
+files aren't to be had, so the library is made from what the manual
+says they do, and what's the game's is made from the project's own
+`common.j` and `Blizzard.j`, never written in:
+
+| file | what |
+|------|------|
+| `cj_types.j` | `int`, `bool`, `void`, `float` |
+| `cj_typesEx.j` | `new <type>`: each type a native of `common.j` makes taking nothing (`new timer` is `CreateTimer()`, `new dialog` `DialogCreate()`) |
+| `cj_types_priv.j`, `cj_typesEx_priv.j` | the same, each macro `private` |
+| `cj_order.j` | `order_<name>` each order's id, `OrderId("<name>")` its id (`cjass_orders.txt`, from [WarRaft/Order](https://github.com/WarRaft/Order); an order no string names has `order_` only) |
+| `cj_antibj_base.j` | `Blizzard.j`'s constants of a literal value that value; its functions only calling a native with their parameters in order that native (`DestroyEffectBJ` is `DestroyEffect`) |
+| `cj_print.j` | `sprintf`, `printf` and the `s<Native>` functions (6.3.1), each format made into strings joined at the build (`sprintf("%i of %i", a, b)` is `(I2S(a) + " of " + I2S(b))`), and the two functions `%b` and `%pc` call |
+
+The formats' kinds are 6.3.2's: `%p %pc %i %igold %ilumb %ip %ipc %b %r
+%s %v %h`, `^` starting one as `%` does, `\%` and `\^` the character
+itself; a string literal given to `%s` is glued into the text. What the
+manual leaves unsaid is ours: `printf` shows its text 10 seconds,
+`%igold` is coloured `ffcc00` and `%ilumb` `00c850`, `%pc` takes the
+game's 24 player colours. A user's kinds (`setdef cj_sprintf_argTyp_User`)
+aren't read: the manual shows their syntax only as a picture. A format
+that isn't a string literal, or arguments too few or too many, is an
+error at the call.
+
 ### No compatibility kept
 
 The extension is at version 0: the project's own settings keep no
