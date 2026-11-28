@@ -3574,7 +3574,7 @@ impl Session {
         match at {
             Some((i, p)) => {
                 let kind = if file == 0 { w3abdhqtu_rs::Kind::Destructable } else if name.starts_with("gg_item_") { w3abdhqtu_rs::Kind::Item } else { w3abdhqtu_rs::Kind::Unit };
-                let said = self.names.objects.get(kind, &id.to_string()).map(|n| wc3_server::names::plain(&n.shown())).unwrap_or_else(|| id.to_string());
+                let said = self.names.objects.get(kind, &id.to_string()).map(|n| wc3_server::names::plain(&n.shown())).or_else(|| self.names.random(&id.to_string())).unwrap_or_else(|| id.to_string());
                 found(1, file, i, [p.x, p.y, p.z], said)
             }
             None => none(format!("The map has no {name}: nothing of type {id} numbered {number}.")),
@@ -3620,7 +3620,7 @@ impl Session {
                     self.placed.units.as_ref().and_then(|u| u.units.get(t.index)).map(|u| u.number)
                 };
                 let short = if is == "destructable" { "dest" } else { is };
-                let name = self.names.objects.get(t.kind, &t.id.to_string()).map(|n| wc3_server::names::plain(&n.shown())).unwrap_or_else(|| t.id.to_string());
+                let name = self.names.objects.get(t.kind, &t.id.to_string()).map(|n| wc3_server::names::plain(&n.shown())).or_else(|| self.names.random(&t.id.to_string())).unwrap_or_else(|| t.id.to_string());
                 match number {
                     Some(n) => answer(format!("gg_{short}_{}_{n:04}", t.id), name),
                     None => answer(String::new(), format!("No {kind} there: click one.")),
@@ -3650,7 +3650,8 @@ impl Session {
             // World Editor's name for it.
             wc3_server::names::plain(&self.names.resolve("WESTRING_STARTLOCATION"))
         } else {
-            self.names.objects.get(t.kind, &id).map(|n| wc3_server::names::plain(&n.shown())).unwrap_or_else(|| id.clone())
+            // A random object: what it is ("Random Unit, Level 10").
+            self.names.objects.get(t.kind, &id).map(|n| wc3_server::names::plain(&n.shown())).or_else(|| self.names.random(&id)).unwrap_or_else(|| id.clone())
         };
         let what = match t.kind {
             w3abdhqtu_rs::Kind::Doodad => "doodad".to_string(),

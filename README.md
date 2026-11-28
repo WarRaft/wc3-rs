@@ -34,15 +34,6 @@ item's details are in its section below):
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
-- **Random objects' rawcodes in placed units** (`war3mapUnits.doo`,
-  `doo-rs`): a unit's type can be a random one's, read and written as a
-  rawcode but not yet said what it means. `Y` first; then the type, `Y`
-  any (an item's class: `i` permanent, `j` charged, `k` power-up, `l`
-  artifact, `m` purchasable, `n` campaign, `o` miscellaneous); then `U`
-  a unit, `B` a building, `I` an item; last the level, `/` any, `0` to
-  `:` levels 1 to 10 (`YYU:` a random unit of level 10, `YYB/` a random
-  building, `YkI:` a random power-up of level 10). To be shown as a hint
-  in the text form and as a name, and drawn by the World Editor.
 - **Extended declarations of functions, with `native-rs`** (a project
   to come). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.
@@ -1171,6 +1162,17 @@ position, angle, scale, owner, hit points, items, abilities, item drops
 and how it's random. Since 1.32 everything placed has a skin: the
 `war3map.w3i` beside the file says which layout it is (without one, the
 layout the file reads in).
+
+A thing's `id=` has its name as a hint (`server/src/hints.rs`,
+`Names::placed`): its object's, or what a random object is
+(`doo_rs::RandomType`: `YYU:` "Random Unit, Level 10", `YkI/` "Random
+Item, Power Up, Any Level", `YYB/`, `uDNR`, `bDNR`, `iDNR`), in World
+Editor's words (`WESTRING_RANDOM_UNIT`, `WESTRING_ITEMCLASS_*`,
+`WESTRING_LEVEL`, `WESTRING_ANYLEVEL`). The World Editor names it so
+and draws it as World Editor does: `[WorldEditArt]`'s
+`RandomUnitModel` (a question mark) scaled by `[WorldEditMisc]`'s
+`RandomUnitScale`, `RandomBuildingScale`, `RandomItemScale`
+(`placed::random_art`); MCP's `doo_list` gives that name and model.
 
 ## Triggers
 

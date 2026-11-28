@@ -118,6 +118,19 @@ pub struct Names {
     pub types: Option<wc3_build::objects::Objects>,
 }
 
+/// The item classes in a random item's type, as `doo_rs::Random::Any`
+/// numbers them (0 any): World Editor's strings and their English.
+const RANDOM_ITEM_CLASSES: [(&str, &str); 8] = [
+    ("WESTRING_ITEMCLASS_ANY", "Any Class"),
+    ("WESTRING_ITEMCLASS_PERMANENT", "Permanent"),
+    ("WESTRING_ITEMCLASS_CHARGED", "Charged"),
+    ("WESTRING_ITEMCLASS_POWERUP", "Power Up"),
+    ("WESTRING_ITEMCLASS_ARTIFACT", "Artifact"),
+    ("WESTRING_ITEMCLASS_PURCHASABLE", "Purchasable"),
+    ("WESTRING_ITEMCLASS_CAMPAIGN", "Campaign"),
+    ("WESTRING_ITEMCLASS_MISCELLANEOUS", "Miscellaneous"),
+];
+
 /// The trigger editor's types whose values are objects, and the kinds of
 /// objects they are, as World Editor offers them: a hero's skill is an
 /// ability heroes learn; a tech one is a unit or an upgrade.
@@ -345,6 +358,42 @@ impl Names {
     /// The name of sound channel `n`.
     pub fn channel(&self, n: i32) -> Option<&str> {
         self.channels.get(&n).map(String::as_str)
+    }
+
+    /// What a random object's type (`doo_rs::RandomType`: `YYU:`,
+    /// `YkI/`, `uDNR` ...) is, in World Editor's words: "Random Unit,
+    /// Level 10", "Random Item, Power Up, Any Level", "Random Building".
+    pub fn random(&self, id: &str) -> Option<String> {
+        let r = doo_rs::RandomType::parse(parser_rs::bin::Rawcode::parse(id)?)?;
+        let mut parts = vec![match r.kind {
+            doo_rs::RandomKind::Unit => self.say("WESTRING_RANDOM_UNIT", "Random Unit"),
+            doo_rs::RandomKind::Building => self.say("WESTRING_RANDOM_BUILDING", "Random Building"),
+            doo_rs::RandomKind::Item => self.say("WESTRING_RANDOM_ITEM", "Random Item"),
+        }];
+        // A building's is always `YYB/`: neither class nor level said.
+        if r.listed || r.kind == doo_rs::RandomKind::Building {
+            return Some(parts.remove(0));
+        }
+        if r.kind == doo_rs::RandomKind::Item {
+            parts.push(match RANDOM_ITEM_CLASSES.get(r.class as usize) {
+                Some((key, english)) => self.say(key, english),
+                None => self.say("WESTRING_ITEMCLASS_UNKNOWN", "Unknown"),
+            });
+        }
+        parts.push(match r.level {
+            Some(l) => format!("{} {l}", self.say("WESTRING_LEVEL", "Level")),
+            None => self.say("WESTRING_ANYLEVEL", "Any Level"),
+        });
+        Some(parts.join(", "))
+    }
+
+    /// A placed thing's name (`war3map.doo`, `war3mapUnits.doo`): a random
+    /// object's ([`Names::random`]), else its object's, of any kind placed.
+    pub fn placed(&self, id: &str) -> Option<String> {
+        use w3abdhqtu_rs::Kind;
+        self.random(id).or_else(|| {
+            [Kind::Unit, Kind::Item, Kind::Destructable, Kind::Doodad].into_iter().find_map(|k| self.objects.get(k, id)).map(|n| plain(&n.shown()))
+        })
     }
 
     /// The name of tileset `letter`, in any case.

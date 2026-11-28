@@ -141,6 +141,8 @@ pub struct Objects {
     /// A start location's model (`UI\WorldEditData.txt` `[WorldEditArt]`
     /// `StartLocation`), once read.
     start_location: Option<Option<String>>,
+    /// How a random object is drawn ([`random_art`]), once read.
+    random: Option<RandomArt>,
 }
 
 /// A start location's type id in `war3mapUnits.doo`.
@@ -153,6 +155,45 @@ pub fn world_edit_art(game: &Game, key: &str) -> Option<String> {
     let item = doc.section("WorldEditArt")?.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case(key)))?;
     let path = item.value_text().trim().trim_matches('"').to_string();
     (!path.is_empty()).then(|| model_path(&path))
+}
+
+/// How World Editor draws a random object (`doo_rs::RandomType`: `YYU:`,
+/// `YkI/`, `uDNR` ...): its model (`[WorldEditArt]` `RandomUnitModel`,
+/// a question mark) scaled by its kind (`[WorldEditMisc]`
+/// `RandomUnitScale`, `RandomBuildingScale`, `RandomItemScale`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RandomArt {
+    pub model: Option<String>,
+    /// A unit's, a building's, an item's.
+    pub scales: [f32; 3],
+}
+
+impl RandomArt {
+    /// The scale of a random object of `kind`.
+    pub fn scale(&self, kind: doo_rs::RandomKind) -> f32 {
+        self.scales[match kind {
+            doo_rs::RandomKind::Unit => 0,
+            doo_rs::RandomKind::Building => 1,
+            doo_rs::RandomKind::Item => 2,
+        }]
+    }
+}
+
+/// [`RandomArt`] as the game's `UI\WorldEditData.txt` says (World
+/// Editor's own numbers without it: 2.5, 5, 1.5).
+pub fn random_art(game: &Game) -> RandomArt {
+    let doc = game.read_patched("UI\\WorldEditData.txt").map(|t| bni_rs::parse(&t));
+    let misc = |key: &str, default: f32| {
+        doc.as_ref()
+            .and_then(|d| d.section("WorldEditMisc"))
+            .and_then(|s| s.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case(key))))
+            .and_then(|i| i.value_text().trim().parse().ok())
+            .unwrap_or(default)
+    };
+    RandomArt {
+        model: world_edit_art(game, "RandomUnitModel"),
+        scales: [misc("RandomUnitScale", 2.5), misc("RandomBuildingScale", 5.0), misc("RandomItemScale", 1.5)],
+    }
 }
 
 /// `path` as the game reads a model: `.mdl` as `.mdx`, `.mdx` added to a
@@ -449,6 +490,30 @@ impl Objects {
                     scale: [1.0; 3],
                     tint: [1.0; 3],
                     player: Some(u.player),
+                });
+                continue;
+            }
+            // A random object (`YYU:`, `YkI/`, `uDNR` ...): World Editor's
+            // question mark, scaled by its kind.
+            if let Some(r) = doo_rs::RandomType::parse(p.id) {
+                let art = self.random.get_or_insert_with(|| random_art(game)).clone();
+                let Some(path) = art.model.clone() else {
+                    *unknown.entry(id).or_default() += 1;
+                    continue;
+                };
+                let item = r.kind == doo_rs::RandomKind::Item;
+                places.push(Place {
+                    kind: if item { Kind::Item } else { Kind::Unit },
+                    id: p.id,
+                    index,
+                    paths: vec![path],
+                    replaceable: None,
+                    world: [p.x, p.y, p.z],
+                    on_ground: true,
+                    angle: p.angle,
+                    scale: [art.scale(r.kind); 3],
+                    tint: [1.0; 3],
+                    player: (!item).then_some(u.player),
                 });
                 continue;
             }

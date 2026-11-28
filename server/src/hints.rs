@@ -32,7 +32,7 @@ use crate::document::LineIndex;
 use crate::names::Names;
 
 /// The file types whose text forms have hints, by extension.
-const TYPES: [&str; 8] = ["w3r", "w3s", "w3e", "w3i", "imp", "mmp", "wtg", "trg"];
+const TYPES: [&str; 9] = ["w3r", "w3s", "w3e", "w3i", "imp", "mmp", "wtg", "trg", "doo"];
 
 /// The file types whose text forms have colors for a picker, by
 /// extension: regions' and minimap icons' `color=`.
@@ -246,7 +246,10 @@ pub fn hints(
         return triggers(text, &lines, range);
     }
     let doc = bni_rs::parse(text);
-    if doc.sections.first().is_none_or(|h| h.name.text != ext) {
+    // What's placed (`war3map.doo`, `war3mapUnits.doo`): its header is
+    // `[doodads]` or `[units]`.
+    let placed = ext == "doo" && doc.sections.first().is_some_and(|h| matches!(h.name.text.as_str(), "doodads" | "units"));
+    if !placed && doc.sections.first().is_none_or(|h| h.name.text != ext) {
         return "[]".into();
     }
     let mut out = Vec::new();
@@ -279,6 +282,9 @@ pub fn hints(
                     }
                 },
                 ("w3i", _) => map_info(&section.name.text, key, &v, names),
+                // A thing's type: its object's name, or what a random
+                // object is ("Random Unit, Level 10").
+                ("doo", 1..) if key == "id" => names.placed(&v),
                 _ => None,
             };
             let Some(label) = label else { continue };

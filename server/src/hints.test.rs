@@ -118,3 +118,18 @@ fn trigger_categories_by_index() {
     // Only the lines asked for.
     assert_eq!(hints(text, path, &Names::default(), None, 10, 20), r#"[[11,10,"no category 5"]]"#);
 }
+
+#[test]
+fn placed_random_objects_said_what_they_are() {
+    let mut n = names();
+    n.strings.insert("WESTRING_RANDOM_UNIT".into(), "Random Unit".into());
+    n.strings.insert("WESTRING_RANDOM_ITEM".into(), "Random Item".into());
+    n.strings.insert("WESTRING_ITEMCLASS_POWERUP".into(), "Power Up".into());
+    n.strings.insert("WESTRING_LEVEL".into(), "Level".into());
+    n.strings.insert("WESTRING_ANYLEVEL".into(), "Any Level".into());
+    let text = "[units]\nversion=8\n[unit]\nid=YYU:\n[unit]\nid=YkI/\n[unit]\nid=YYB/\n[unit]\nid=uDNR\n[unit]\nid=hfoo\n";
+    assert_eq!(
+        hints(text, Path::new("war3mapUnits.doo"), &n, None, 0, 20),
+        r#"[[3,7,"Random Unit, Level 10"],[5,7,"Random Item, Power Up, Any Level"],[7,7,"Random Building"],[9,7,"Random Unit"]]"#
+    );
+}

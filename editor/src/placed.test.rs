@@ -174,3 +174,17 @@ fn a_reforged_models_closest_level_of_detail_alone() {
     let m = load_model("a.mdx", &bytes, None, &game, &mut textures, &mut texture_of);
     assert_eq!((m.error.as_str(), m.geosets.len()), ("", 1), "LOD 0 alone");
 }
+
+#[test]
+fn a_random_object_is_world_editors_question_mark() {
+    let dir = crate::testdir::TestDir::new("placed-random-art");
+    dir.write("UI/WorldEditData.txt", b"[WorldEditMisc]\nRandomUnitScale=2.5\nRandomBuildingScale=5.0\nRandomItemScale=1.5\n\n[WorldEditArt]\nRandomUnitModel=Objects\\RandomObject\\RandomObject.mdl\n");
+    let (game, _) = Game::open(&[dir.path().to_path_buf()]);
+    let art = random_art(&game);
+    assert_eq!(art.model.as_deref(), Some("Objects\\RandomObject\\RandomObject.mdx"));
+    assert_eq!(art.scales, [2.5, 5.0, 1.5]);
+    assert_eq!(art.scale(doo_rs::RandomKind::Item), 1.5);
+    // Without the file, World Editor's own numbers.
+    let (none, _) = Game::open(&[]);
+    assert_eq!(random_art(&none), RandomArt { model: None, scales: [2.5, 5.0, 1.5] });
+}
