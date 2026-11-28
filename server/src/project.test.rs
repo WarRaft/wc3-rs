@@ -221,11 +221,11 @@ fn lint_defaults_and_project_settings_apply() {
         ]
     };
     // No project: only the default-off rule goes.
-    let rules: Vec<_> = apply_lint(diags(), None).iter().map(|d| d.rule).collect();
+    let rules: Vec<_> = apply_lint(diags(), None, &[]).iter().map(|d| d.rule).collect();
     assert_eq!(rules, vec![rule::UNUSED_LOCAL, rule::EMPTY_BRANCH]);
     // A project turns it on, another rule off, and re-levels a third.
     let (project, _) = load(Path::new("/p"), "[lint]\ninfinite-loop=warning\nunused-local=off\nempty-branch=error\n");
-    let got: Vec<_> = apply_lint(diags(), Some(&project)).iter().map(|d| (d.rule, d.level)).collect();
+    let got: Vec<_> = apply_lint(diags(), Some(&project), &[]).iter().map(|d| (d.rule, d.level)).collect();
     assert_eq!(got, vec![(rule::INFINITE_LOOP, Level::Warning), (rule::EMPTY_BRANCH, Level::Error)]);
 }
 
@@ -239,7 +239,7 @@ fn a_group_switches_its_rules_and_a_rule_setting_wins() {
         ]
     };
     // Off by default.
-    let rules: Vec<_> = apply_lint(diags(), None).iter().map(|d| d.rule).collect();
+    let rules: Vec<_> = apply_lint(diags(), None, &[]).iter().map(|d| d.rule).collect();
     assert_eq!(rules, vec![rule::UNUSED_LOCAL]);
 
     let (project, issues) = load(Path::new("/p"), "[lint]
@@ -248,7 +248,7 @@ strict=warning
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(project.lint_groups.get("strict"), Some(&LintSetting::On(Level::Warning)));
     assert!(project.lint.is_empty());
-    let got: Vec<_> = apply_lint(diags(), Some(&project)).iter().map(|d| (d.rule, d.level)).collect();
+    let got: Vec<_> = apply_lint(diags(), Some(&project), &[]).iter().map(|d| (d.rule, d.level)).collect();
     assert_eq!(got, vec![(rule::IMPLICIT_SIGNATURE, Level::Warning), (rule::UNUSED_LOCAL, Level::Warning)]);
 
     // The rule's own setting wins, before or after the group.
@@ -260,7 +260,7 @@ strict=error
 implicit-signature=off
 "] {
         let (project, _) = load(Path::new("/p"), src);
-        let rules: Vec<_> = apply_lint(diags(), Some(&project)).iter().map(|d| d.rule).collect();
+        let rules: Vec<_> = apply_lint(diags(), Some(&project), &[]).iter().map(|d| d.rule).collect();
         assert_eq!(rules, vec![rule::UNUSED_LOCAL], "{src}");
     }
 }

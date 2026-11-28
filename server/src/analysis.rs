@@ -91,11 +91,66 @@ pub fn stray_settings(doc: &Document, first: u32, last: u32) -> String {
     format!("[{}]", out.join(","))
 }
 
-/// `tokens` with the header's settings of `text` shown as settings
-/// (`parser_rs::settings::highlight`), encoded.
+/// `tokens` with the header's settings of `text` and its `@lint-ignore`s
+/// shown as what they are (`parser_rs::settings::highlight`), encoded.
 fn with_settings(mut tokens: Vec<parser_rs::SemanticToken>, text: &str, language: Language) -> Vec<u32> {
-    parser_rs::settings::highlight(&parser_rs::settings::header(text, line_comment(language)), &mut tokens);
+    let comment = line_comment(language);
+    parser_rs::settings::highlight(&parser_rs::settings::header(text, comment), &mut tokens);
+    parser_rs::settings::highlight_suppressions(&parser_rs::settings::suppressions(text, comment), &mut tokens);
     parser_rs::semantic::encode(tokens, text)
+}
+
+/// A code file's diagnostics (its own and what its neighbours tell) less
+/// what its `@lint-ignore` comments suppress: a problem of a rule (or of a
+/// rule of a group) one names, on the line it acts on. A parse error isn't
+/// suppressed. A rule named that suppresses nothing there is
+/// `unused-lint-ignore`'s (a warning, under the file's lint settings); a
+/// name that's no rule or group, a warning.
+pub fn suppress(doc: &Document, project: Option<&Project>, diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    if !has_settings(doc.language) {
+        return diagnostics;
+    }
+    let found = parser_rs::settings::suppressions(&doc.text, line_comment(doc.language));
+    if found.is_empty() {
+        return diagnostics;
+    }
+    let mut used = vec![Vec::new(); found.len()];
+    let named = |name: &str, rule: &str| name == rule || parser_rs::find_rule(rule).is_some_and(|r| r.groups.contains(&name));
+    let mut out: Vec<Diagnostic> = diagnostics
+        .into_iter()
+        .filter(|d| {
+            if d.rule.is_empty() {
+                return true;
+            }
+            let line = d.range.start.line as usize + 1;
+            let mut kept = true;
+            for (k, s) in found.iter().enumerate().filter(|(_, s)| s.target == line) {
+                for (name, _) in s.rules.iter().filter(|(n, _)| named(n, d.rule)) {
+                    used[k].push(name.clone());
+                    kept = false;
+                }
+            }
+            kept
+        })
+        .collect();
+    let text = doc.text.as_str();
+    let lines = LineIndex::new(text);
+    let o = Out { text, lines: &lines };
+    let (settings, _) = Project::file_settings(project, text, doc.language);
+    let mut unused = Vec::new();
+    for (k, s) in found.iter().enumerate() {
+        for (name, (from, to)) in &s.rules {
+            let span = parser_rs::Span::new(s.line, *from, s.line, *to);
+            if parser_rs::find_rule(name).is_none() && parser_rs::find_group(name).is_none() {
+                out.push(o.make(lines.span(text, span), Level::Warning, format!("unknown lint rule or group '{name}' (they are listed in the wc3-rs README)"), ""));
+            } else if !used[k].contains(name) {
+                let at = if s.target == s.line { "on its line" } else { "on the next line" };
+                unused.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNUSED_LINT_IGNORE, format!("'{name}' suppresses nothing: no such problem {at}"), s.line).at(span));
+            }
+        }
+    }
+    out.extend(project::apply_lint(unused, project, &settings.lint).into_iter().map(|d| o.lint(d)));
+    out
 }
 
 /// Parse errors and lint warnings of `doc`, read with the settings of its
@@ -147,7 +202,7 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
         Language::Wts => return wts(project, &out),
         Language::Fdf => return fdf_rs::parse(text).errors.iter().map(|e| out.error(e)).collect(),
         Language::Toc => {
-            let lint = project::apply_lint(fdf_rs::toc::lint(&fdf_rs::toc::parse(text)), project);
+            let lint = project::apply_lint(fdf_rs::toc::lint(&fdf_rs::toc::parse(text)), project, &[]);
             return lint.into_iter().map(|d| out.lint(d)).collect();
         }
         Language::Txt2 => {
@@ -167,7 +222,7 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
                 d.level = parser_rs::Level::Error;
                 d
             });
-            forced.chain(project::apply_lint(rest, project)).map(|d| out.lint(d)).collect()
+            forced.chain(project::apply_lint(rest, project, &settings.lint)).map(|d| out.lint(d)).collect()
         }
     };
     // A map's custom script (`.wct`) in its text form: markers that
@@ -266,7 +321,7 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     lint.extend(bni_rs::lint(&parsed).into_iter().filter(|d| {
         !(d.rule == parser_rs::rule::DUPLICATE_SECTION && (text_form || (manifest && d.message.starts_with("duplicate section [build]"))))
     }));
-    let lint = project::apply_lint(lint, project);
+    let lint = project::apply_lint(lint, project, &[]);
     diags.extend(lint.into_iter().map(|d| out.lint(d)));
     if let Some(path) = doc.path.as_deref().filter(|p| project::is_manifest(p)) {
         let root = path.parent().unwrap_or(Path::new(""));
@@ -283,7 +338,7 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
 fn slk(project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
     let parsed = slk_rs::parse(out.text);
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
-    let lint = project::apply_lint(slk_rs::lint(&parsed), project);
+    let lint = project::apply_lint(slk_rs::lint(&parsed), project, &[]);
     diags.extend(lint.into_iter().map(|d| out.lint(d)));
     diags.sort_by_key(|d| d.range.start.line);
     diags
@@ -294,7 +349,7 @@ fn slk(project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
 fn wts(project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
     let parsed = wts_rs::parse(out.text);
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
-    let lint = project::apply_lint(wts_rs::lint(&parsed), project);
+    let lint = project::apply_lint(wts_rs::lint(&parsed), project, &[]);
     diags.extend(lint.into_iter().map(|d| out.lint(d)));
     diags.sort_by_key(|d| d.range.start.line);
     diags
@@ -374,7 +429,8 @@ pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Progr
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
     let found = jass_rs::names::check(program, env);
-    project::apply_lint(found, project).into_iter().map(|d| out.lint(d)).collect()
+    let (settings, _) = Project::file_settings(project, text, doc.language);
+    project::apply_lint(found, project, &settings.lint).into_iter().map(|d| out.lint(d)).collect()
 }
 
 /// `found` (lint of `doc` its project's other files tell: an FDF file's
@@ -383,7 +439,7 @@ pub fn lint_found(doc: &Document, project: Option<&Project>, found: Vec<parser_r
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
-    project::apply_lint(found, project).into_iter().map(|d| out.lint(d)).collect()
+    project::apply_lint(found, project, &[]).into_iter().map(|d| out.lint(d)).collect()
 }
 
 /// The string literals of a file of code (`vJASS`'s Zinc blocks' too), for

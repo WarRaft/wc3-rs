@@ -511,6 +511,8 @@ impl Workspace {
             let e = &self.files[&id];
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
+            // What its `@lint-ignore`s suppress, of both.
+            let mut diagnostics = analysis::suppress(&e.doc, e.settings.as_deref(), diagnostics);
             diagnostics.sort_by_key(|d| (d.range.start.line, d.range.start.character));
             out.push(ServerMsg::File { id: id.clone(), version: e.doc.version, diagnostics, tokens: e.tokens.clone(), generated: e.generated });
         }

@@ -253,19 +253,23 @@ impl LintSetting {
 
 /// Applies the project's lint settings (or none) to `diags`: drops the
 /// rules that are off, by the project's choice or by default, and sets the
-/// level of those it re-levels. A rule's own setting comes first, then
-/// that of a group it belongs to, then its default.
-pub fn apply_lint(diags: Vec<parser_rs::Diagnostic>, project: Option<&Project>) -> Vec<parser_rs::Diagnostic> {
+/// level of those it re-levels. A file's own settings (`file`, its
+/// header's `@lint.rule=...`, the last of a rule's) come first: a rule's,
+/// then a group's; then the project's: a rule's, then a group's; then its
+/// default.
+pub fn apply_lint(diags: Vec<parser_rs::Diagnostic>, project: Option<&Project>, file: &[(String, String)]) -> Vec<parser_rs::Diagnostic> {
     diags
         .into_iter()
         .filter_map(|mut d| {
             let rule = parser_rs::find_rule(d.rule);
-            let setting = project.and_then(|p| {
-                p.lint.get(d.rule).or_else(|| {
-                    rule.and_then(|r| r.groups.iter().find_map(|g| p.lint_groups.get(*g)))
-                })
-            });
-            let setting = setting.copied();
+            let in_file = |name: &str| file.iter().rev().find(|(r, _)| r == name).and_then(|(_, v)| LintSetting::from_name(v));
+            let setting = in_file(d.rule)
+                .or_else(|| rule.and_then(|r| r.groups.iter().find_map(|g| in_file(g))))
+                .or_else(|| {
+                    project
+                        .and_then(|p| p.lint.get(d.rule).or_else(|| rule.and_then(|r| r.groups.iter().find_map(|g| p.lint_groups.get(*g)))))
+                        .copied()
+                });
             let enabled = rule.is_none_or(|r| r.enabled);
             match setting {
                 Some(LintSetting::Off) => None,

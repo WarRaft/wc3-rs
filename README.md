@@ -38,7 +38,7 @@ item's details are in its section below):
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
   `enable`, `[jass] strict` and `file=`), a file's header settings
   (`// @jass.strict=1`), a file's language and dialect by them, the
-  settings tokenized in the editor. Next, in order: lint in comments, includes
+  settings tokenized in the editor, lint in comments. Next, in order: includes
   anywhere as text put in place and one engine for macros and includes
   with every token's source (`parser-rs`), cJass's features each switched
   by name.
@@ -552,9 +552,9 @@ nothing else to learn. **Built**: the sections and their keys, headers'
 settings, a file's language and dialect, `enable` (an editor's; a build
 still builds), strict JASS and its program of `file=`
 (`parser_rs::settings`, `Project::file_settings`, `jass_rs::Dialect::of`),
-the settings tokenized (`settings::highlight`, `settings::stray`).
-**Next**, in this order: lint in comments, includes and macros, cJass's
-features.
+the settings tokenized (`settings::highlight`, `settings::stray`), lint
+in comments (`settings::suppressions`, `analysis::suppress`).
+**Next**, in this order: includes and macros, cJass's features.
 
 ### Sections
 
@@ -644,8 +644,15 @@ the analysis found, and may stand anywhere, as in grown-up languages
 - `// @lint-ignore rule[,rule]` at the end of a line: that line's;
   alone on a line: the next line's;
 - a suppression that suppresses nothing (no such diagnostic there) is a
-  warning, as ESLint's `--report-unused-disable-directives`, so they
-  don't pile up.
+  warning, `unused-lint-ignore`, as ESLint's
+  `--report-unused-disable-directives`, so they don't pile up; a name
+  that's no rule or group, a warning too;
+- a group's name suppresses each of its rules; a parse error isn't
+  suppressed; a suppression acts on a problem the file's neighbours tell
+  (an unknown name) as on its own;
+- the file's settings come first: a header's `@lint.rule` over its
+  `@lint.group`, over the project's `[lint]` rule and group, over the
+  rule's default.
 
 They're tokenized wherever they stand, since they act wherever they stand.
 
@@ -3049,6 +3056,7 @@ aren't lint: they can't be turned off. The rules are defined in
 | `statement-outside-function`     | JASS, Zinc                   | on      | a statement at the top level, where only declarations belong |
 | `modifier-outside-library`       | Zinc                         | on      | `private` / `public` outside a library, where it has no effect |
 | `duplicate-declaration`          | JASS, Zinc, AngelScript      | on      | a name declared twice in the same scope (a JASS parameter or local declared again: a warning, legal: a local is a parameter on the function's stack, found from the top, so the last one's found and an earlier one never, a typo) |
+| `unused-lint-ignore`             | JASS, Zinc, Lua, AngelScript | on      | a `@lint-ignore` comment naming a rule that suppresses nothing on the line it acts on |
 | `unused-local`                   | JASS, Zinc, Lua, AngelScript | on      | a local variable (or Lua local function) that's never used |
 | `shadowed-variable`              | AngelScript                  | on      | a local that hides a variable of an outer scope |
 | `missing-return`                 | JASS, Zinc, AngelScript      | on      | a function (or `get` accessor) with a return type that may not return a value |

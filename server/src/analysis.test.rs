@@ -358,3 +358,27 @@ fn a_header_s_settings_are_highlighted_and_a_stray_one_said_to_set_nothing() {
     let t = tokens(Language::Lua, "-- @lua.enable=1\nlocal x = 1\n");
     assert!(t.chunks(5).any(|t| t[3] == decorator));
 }
+
+#[test]
+fn lint_in_comments() {
+    // A header's `@lint.rule=off`: the file's.
+    let src = "function F takes nothing returns nothing\n    local integer a\nendfunction\n";
+    assert!(diags(Language::Jass, src).iter().any(|d| d.rule == "unused-local"));
+    assert!(diags(Language::Jass, &format!("// @lint.unused-local=off\n{src}")).iter().all(|d| d.rule != "unused-local"));
+    // `@lint-ignore`: its line, or alone the next; one that suppresses
+    // nothing, and a name that's no rule, said.
+    let src = "function F takes nothing returns nothing\n    local integer a // @lint-ignore unused-local\n    // @lint-ignore unused-local\n    local integer b\n    local integer c // @lint-ignore missing-return,nope\nendfunction\n";
+    let d = suppress(&doc(Language::Jass, src, None), None, diags(Language::Jass, src));
+    let got: Vec<_> = d.iter().map(|d| (d.range.start.line, d.rule, d.message.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            (4, "unused-local", "unused local variable 'c'"),
+            (4, "", "unknown lint rule or group 'nope' (they are listed in the wc3-rs README)"),
+            (4, "unused-lint-ignore", "'missing-return' suppresses nothing: no such problem on its line"),
+        ]
+    );
+    // The tokens: `@lint-ignore` a decorator wherever it stands.
+    let t = tokens(Language::Jass, src);
+    assert_eq!(t.chunks(5).filter(|t| t[3] == parser_rs::SemanticType::Decorator.index()).count(), 3);
+}
