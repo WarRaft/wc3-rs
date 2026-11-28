@@ -382,3 +382,22 @@ fn lint_in_comments() {
     let t = tokens(Language::Jass, src);
     assert_eq!(t.chunks(5).filter(|t| t[3] == parser_rs::SemanticType::Decorator.index()).count(), 3);
 }
+
+/// cJass's syntax with cJass off: an error naming it where it's first
+/// used, with a fix turning it on in the header; a feature off alone:
+/// each named.
+#[test]
+fn cjass_features_used_while_off() {
+    let text = "function f takes nothing returns nothing\n    enum{ A, B }\n    i++\n    j++\nendfunction\n";
+    let d = diags(Language::Jass, text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].range.start.line, 1);
+    assert!(d[0].message.starts_with("cJass is off (cjass.enable=0), and this is its enum"), "{}", d[0].message);
+    let fix = d[0].fix.as_ref().expect("a fix");
+    assert_eq!(fix.edits[0].1, "// @cjass.enable=1\n");
+    // cJass on, increment off: only it, its count.
+    let text = format!("// @cjass.enable=1\n// @cjass.increment=0\n{text}");
+    let d = diags(Language::Jass, &text);
+    assert_eq!(d.iter().map(|d| (d.range.start.line, d.message.as_str())).collect::<Vec<_>>(), [(4, "cJass's increment (`++` and `--`) is off (cjass.increment=0): used 2 times, first here")], "{d:?}");
+    assert_eq!(d[0].fix.as_ref().unwrap().edits[0].1, "// @cjass.increment=1\n");
+}

@@ -669,6 +669,39 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
             code.insert(at, Code { name: "war3map.wct".into(), text: header, dialect });
         }
     }
+    // cJass on for the map's code: its custom script (the header, then
+    // each trigger's custom text, in the trigger editor's order) read
+    // through it as one text, as AdicHelper reads the map's script whole
+    // (a macro or an enum of the header is the triggers'); what's wrong
+    // said in the piece it's in.
+    let pieces: Vec<usize> = (0..code.len()).filter(|&k| code[k].name == "war3map.wct" || code[k].name.ends_with("(custom text)")).collect();
+    if let Some(&first) = pieces.first() {
+        let mut joined = String::new();
+        let mut starts: Vec<(String, usize)> = Vec::new();
+        let mut line = 1;
+        for &k in &pieces {
+            starts.push((code[k].name.clone(), line));
+            let mut text = code[k].text.clone();
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            line += parser_rs::lines::lines(&text).count();
+            joined.push_str(&text);
+        }
+        let settings = Project::file_settings(Some(project), &joined, crate::document::Language::Jass).0;
+        if settings.cjass_on() {
+            let made = crate::analysis::cjass("war3map.wct", &joined, &settings, Some(project), &|_| None);
+            for (at, message) in &made.errors {
+                let (name, start) = starts.iter().rev().find(|(_, l)| *l <= at.line).cloned().unwrap_or_else(|| ("war3map.wct".into(), 1));
+                errors.push(format!("{name}:{}: {message}", at.line + 1 - start));
+            }
+            let dialect = dialect_of(&joined);
+            for &k in pieces.iter().rev() {
+                code.remove(k);
+            }
+            code.insert(first, Code { name: "war3map.wct".into(), text: made.map.text, dialect });
+        }
+    }
     // The project's code.
     for p in code_files(project, &["j", "zn"]) {
         match read_text(&p) {

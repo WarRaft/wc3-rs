@@ -765,7 +765,18 @@ a lint rule over its group). What extended JASS already reads has no
 key: keywords left out (`call`, `set`, `local`), locals anywhere, `!`,
 `&&`, `||`, `+=`, `-=` (2.1, 2.2, 2.3.2's first two, 2.3.3). A feature
 used while off is an error naming it, with a quick fix that turns it on
-(as rustc's feature gates).
+(as rustc's feature gates): a file that doesn't read is read through
+cJass with every feature on (`wc3_build::cjass::features_used`, each
+construct noting its feature where it does something), and each feature
+off it uses is said where it's first used, with how many times, the fix
+putting `// @cjass.enable=1` (or `// @cjass.<feature>=1`) in its header;
+with cJass off, its first one alone.
+
+A map's custom script with cJass on is read through it as one text, the
+header and each enabled trigger's custom text in the trigger editor's
+order, as AdicHelper reads the map's script whole (a macro or an `enum`
+of the header is the triggers'); what's wrong is said in the piece it's
+in.
 
 | key | manual | what |
 |-----|--------|------|

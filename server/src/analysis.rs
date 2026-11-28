@@ -556,7 +556,13 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     // whatever the project says, as the game would reject what they find.
     let strict = doc.language == Language::Jass && jass_dialect(doc, project) == jass_rs::Dialect::Strict;
     let mut diags: Vec<Diagnostic> = match result {
-        Err(err) => vec![out.error(&err)],
+        // Not read: cJass's features it uses that are off, when it uses
+        // some, each said where it's first used with a fix that turns it
+        // on (as rustc's feature gates); else what the parser says.
+        Err(err) => {
+            let gates = if doc.language == Language::Jass && !strict { features_off(doc, &settings, project, &out) } else { Vec::new() };
+            if gates.is_empty() { vec![out.error(&err)] } else { gates }
+        }
         Ok(lint) => {
             let (forced, rest): (Vec<_>, Vec<_>) = lint.into_iter().partition(|d| strict && in_strict_group(d.rule));
             let forced = forced.into_iter().map(|mut d| {
@@ -575,6 +581,47 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     let mut all = header;
     all.extend(diags);
     (all, found)
+}
+
+/// cJass's features the JASS document `doc` uses while `settings` have
+/// them off: each an error where it's first used, naming it and how many
+/// times it's used, with a fix putting it on in the file's header
+/// (`// @cjass.enable=1`, or `// @cjass.<feature>=1` when cJass is on).
+fn features_off(doc: &Document, settings: &parser_rs::settings::Settings, project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
+    let on = settings.cjass_on();
+    if on && parser_rs::settings::CJASS_FEATURES.iter().all(|(f, _)| settings.cjass_feature(f)) {
+        return Vec::new();
+    }
+    let root = project.map(|p| p.root.as_path());
+    let include = |from: &str, path: &str| -> Option<(String, String)> {
+        let target = import_target(Path::new(from), path, root)?;
+        Some((target.to_string_lossy().into_owned(), std::fs::read(&target).ok().map(crate::document::decode)?))
+    };
+    let me = doc.path.as_deref().map_or_else(|| "file".to_string(), |p| p.to_string_lossy().into_owned());
+    let used = wc3_build::cjass::features_used(&me, &doc.text, &include);
+    let mut out_diags = Vec::new();
+    for (feature, at, n) in used {
+        if on && settings.cjass_feature(feature) {
+            continue;
+        }
+        let what = parser_rs::settings::CJASS_FEATURES.iter().find(|(f, _)| *f == feature).map_or("", |(_, d)| d);
+        let times = if n == 1 { "used here".to_string() } else { format!("used {n} times, first here") };
+        let (message, key) = if on {
+            (format!("cJass's {feature} ({what}) is off (cjass.{feature}=0): {times}"), format!("cjass.{feature}"))
+        } else {
+            (format!("cJass is off (cjass.enable=0), and this is its {feature} ({what}): {times}"), "cjass.enable".to_string())
+        };
+        let len = parser_rs::lines::line(&doc.text, at.line).map_or(1, |l| l.trim_end().chars().count().max(at.col));
+        let mut d = out.make(out.lines.range(&doc.text, at.line, at.col, len + 1), Level::Error, message, "");
+        let start = out.lines.range(&doc.text, 1, 1, 1);
+        d.fix = Some(Fix { title: format!("Turn it on for this file (// @{key}=1)"), edits: vec![(start, format!("// @{key}=1\n"))] });
+        out_diags.push(d);
+        // cJass off: one error says it (its first feature's place).
+        if !on {
+            break;
+        }
+    }
+    out_diags
 }
 
 /// `unsafe-rawcode`s whose bytes the text lost (a file that isn't UTF-8,
