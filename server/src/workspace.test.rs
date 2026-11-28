@@ -1410,3 +1410,69 @@ fn cjass_library_in_the_editor() {
     // say of the `(***unknown type***)` AdicHelper writes in its place.
     assert!(found.iter().all(|(l, _)| *l == 10) && found.iter().any(|(_, m)| m.contains("an unknown type in the format: %q")), "{found:?}");
 }
+
+/// vJASS's `//! import`: the file's text in the importing one's place (in
+/// a library, the library's): the imported file isn't read alone; a
+/// problem in it is said in it; what it declares is the importer's.
+#[test]
+fn an_import_is_its_text_in_place() {
+    let tmp = project("ws-import-in-place", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n"),
+        // `private` in a library: only an import into one can be.
+        ("src/a.j", "library A\n//! import \"part.j\"\nfunction UseA takes nothing returns nothing\n    call Helper()\nendfunction\nendlibrary\n"),
+        ("src/part.j", "private function Helper takes nothing returns nothing\n    call Missing()\nendfunction\n"),
+    ]);
+    crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", "type handle extends handle\n")]);
+    let mut ws = init(&tmp.0);
+    let mut all: HashMap<String, Vec<crate::analysis::Diagnostic>> = HashMap::new();
+    // Twice: the first round finds which files are imported.
+    for _ in 0..2 {
+        for m in ws.take_reports() {
+            if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
+                all.insert(id, diagnostics);
+            }
+        }
+    }
+    let of = |f: &str| all.get(&path_id(&tmp.0.join(f))).cloned().unwrap_or_default();
+    // a.j: Helper is its library's: nothing wrong.
+    assert!(of("src/a.j").is_empty(), "{:?}", of("src/a.j"));
+    // part.j: `Missing` said in it, with where it's imported.
+    let part = of("src/part.j");
+    assert_eq!(part.len(), 1, "{part:?}");
+    assert_eq!(part[0].range.start.line, 1);
+    assert!(part[0].message.contains("Missing") && part[0].message.contains("import"), "{}", part[0].message);
+    assert_eq!(part[0].related.iter().map(|r| (r.id.clone(), r.range.start.line)).collect::<Vec<_>>(), [(path_id(&tmp.0.join("src/a.j")), 1)]);
+}
+
+/// An imported file edited (open, not saved): the file importing it reads
+/// its text as it's edited, at once.
+#[test]
+fn an_import_follows_its_file_s_edits() {
+    let tmp = project("ws-import-edits", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n"),
+        ("src/a.j", "library A\n//! import \"part.j\"\nfunction UseA takes nothing returns nothing\n    call Helper()\nendfunction\nendlibrary\n"),
+        ("src/part.j", "private function Helper takes nothing returns nothing\nendfunction\n"),
+    ]);
+    crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", "type handle extends handle\n")]);
+    let mut ws = init(&tmp.0);
+    let mut all: HashMap<String, Vec<crate::analysis::Diagnostic>> = HashMap::new();
+    let take = |ws: &mut Workspace, all: &mut HashMap<String, Vec<crate::analysis::Diagnostic>>| {
+        for _ in 0..2 {
+            for m in ws.take_reports() {
+                if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
+                    all.insert(id, diagnostics);
+                }
+            }
+        }
+    };
+    take(&mut ws, &mut all);
+    let a = path_id(&tmp.0.join("src/a.j"));
+    assert!(all[&a].is_empty(), "{:?}", all[&a]);
+    // Helper renamed in part.j, not saved: a.j's call of it is wrong now.
+    let part = tmp.0.join("src/part.j");
+    ws.open(path_id(&part), Some(part.clone()), Language::Jass, 2, "private function Helper2 takes nothing returns nothing\nendfunction\n".into());
+    take(&mut ws, &mut all);
+    assert!(all[&a].iter().any(|d| d.message.contains("Helper")), "{:?}", all[&a]);
+}

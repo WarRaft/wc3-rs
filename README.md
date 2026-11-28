@@ -572,10 +572,14 @@ its textmacros make it, beside it, read-only, following its edits
 (`wc3expanded:`, `QUERY.CONTENT` "expanded").
 What a project's JASS imports (JassHelper's `//! import "path"`, found
 as a build finds it: beside the file, else at the project's root) is a
-file of the project wherever it is: read, what it declares seen, its
-textmacros run, its folder watched, what it imports followed; a new
-import (typed or on disk) grows the model; one that leads nowhere is a
-warning (a build looks in the game's files too).
+file of the project wherever it is: its folder watched, what it imports
+followed; a new import (typed or on disk) grows the model; one that
+leads nowhere is a warning (a build looks in the game's files too). Its
+text is put in the importing file's place, as JassHelper does and as a
+build reads it (in a library, the library's): the importing file is a
+unit, as cJass's includes make one (Includes below), the imported file
+isn't read alone, its problems are said in it with where it's imported,
+what it declares is the unit's; open, its text as it's edited goes in.
 cJass's preprocessor (`wc3-build`'s `cjass`, each construct its
 feature's) runs first when cJass is on for a file, then JassHelper's
 textmacros, the two maps seen as one (`Mapped::compose`), in the editor
@@ -1389,7 +1393,7 @@ treated as code ([`wct-rs`](../wct-rs/README.md),
 `server/src/customtext.rs`). A disabled trigger's piece (the map's
 `war3map.wtg` says, `enabled=0`) is no code: World Editor builds the
 enabled ones only, and a disabled one's text is often notes. It's read
-as empty lines (`customtext::enabled_only`): no problems, no names said
+as empty lines (`Workspace::custom_script_read`): no problems, no names said
 there; a change to `.wtg` reads the script again. Its text form is the
 code, one piece after another, each after a marker line (a comment, so
 the text is a valid script):

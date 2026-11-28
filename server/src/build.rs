@@ -572,7 +572,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
         if !settings.cjass_on() {
             return text;
         }
-        let made = crate::analysis::cjass(name, &text, &settings, Some(project));
+        let made = crate::analysis::cjass(name, &text, &settings, Some(project), &|_| None);
         errors.extend(made.errors.iter().map(|(at, m)| format!("{}:{}: {m}", at.file, at.line)));
         included.extend(made.map.expansions.iter().filter(|e| e.name.starts_with("include ")).map(|e| e.defined.file.clone()));
         made.map.text

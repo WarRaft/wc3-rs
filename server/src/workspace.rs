@@ -153,9 +153,10 @@ pub struct Workspace {
     /// Files a project's JASS imports (`//! import`), wherever they are:
     /// the project's files too, by its manifest.
     imported: HashMap<PathBuf, PathBuf>,
-    /// Files cJass's `include` puts into others: parts of the units that
-    /// include them, not read on their own (their problems come through
-    /// the units, said in them; what they declare is the units').
+    /// Files cJass's `include` or vJASS's `//! import` puts into others:
+    /// parts of the units that include them, not read on their own (their
+    /// problems come through the units, said in them; what they declare
+    /// is the units').
     included: HashSet<String>,
     /// The maps in the model, and the ids of all their source files,
     /// those the project excludes too: a manifest change re-checks them
@@ -432,6 +433,16 @@ impl Workspace {
             let users: Vec<String> = self.files.iter().filter(|(_, e)| !e.game && e.doc.text.contains("runtextmacro")).map(|(id, _)| id.clone()).collect();
             ids.extend(users);
         }
+        // A file included or imported changed: the files it's put into
+        // are read again (their text has it).
+        let changed: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let units: Vec<String> = self
+            .files
+            .iter()
+            .filter(|(_, e)| e.expansion.as_ref().is_some_and(|x| x.map.expansions.iter().any(|ex| (ex.name.starts_with("include ") || ex.name.starts_with("import ")) && changed.contains(ex.defined.file.as_str()))))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.extend(units);
         ids.sort();
         ids.dedup();
         let busy = crate::status::busy("Reading the projects' settings and the game's data");
@@ -468,28 +479,19 @@ impl Workspace {
         let read: HashMap<String, Document> = jobs.iter().filter_map(|(id, _, _, _)| Some(((*id).clone(), self.custom_script_read(id)?))).collect();
         // vJASS files that run textmacros: read through them, with the
         // textmacros of their project's files (the build's engine).
-        // A map's custom script: its disabled triggers' text no code (the
-        // World Editor builds the enabled ones only), by the map's `.wtg`.
-        let mut enabled_only: HashMap<String, Document> = HashMap::new();
-        for (id, entry, _, _) in &jobs {
-            let doc = read.get(*id).unwrap_or(&entry.doc);
-            let Some(path) = doc.path.as_deref().filter(|p| crate::customtext::is_custom_text_file(p)) else { continue };
-            let wtg = path_id(&path.with_file_name("war3map.wtg"));
-            let Some(w) = read.get(&wtg).or_else(|| self.files.get(&wtg).map(|e| &e.doc)) else { continue };
-            if let Some(text) = crate::customtext::enabled_only(&doc.text, &w.text) {
-                enabled_only.insert((*id).clone(), Document { text, ..doc.clone() });
-            }
-        }
         let mut macro_files: HashMap<Option<PathBuf>, Vec<(String, String)>> = HashMap::new();
         let mut expansions: HashMap<String, Arc<analysis::Expanded>> = HashMap::new();
         for (id, entry, project, _) in &jobs {
-            let doc = enabled_only.get(*id).unwrap_or_else(|| read.get(*id).unwrap_or(&entry.doc));
+            let doc = read.get(*id).unwrap_or(&entry.doc);
             if entry.game || doc.language != Language::Jass || analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::Strict {
                 continue;
             }
             let cjass = Project::file_settings(project.as_deref(), &doc.text, doc.language).0.cjass_on();
-            let textmacros = doc.text.contains("runtextmacro") && analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::VJass;
-            if !cjass && !textmacros {
+            let vjass = analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::VJass;
+            let textmacros = doc.text.contains("runtextmacro") && vjass;
+            // `//! import`: its file's text in place (JassHelper's).
+            let imports = vjass && doc.text.contains("//! import") && !wc3_build::preprocess::imports(&doc.text, false).is_empty();
+            if !cjass && !textmacros && !imports {
                 continue;
             }
             let root = project.as_ref().map(|p| p.root.clone());
@@ -507,13 +509,15 @@ impl Workspace {
                     .map(|(fid, e)| (fid.clone(), e.doc.text.clone()))
                     .collect()
             });
-            if let Some(e) = analysis::read_through(doc, id, files, project.as_deref()) {
+            // An included or imported file open: its text as it's edited.
+            let opened = |p: &Path| self.files.get(&path_id(p)).filter(|e| e.open).map(|e| e.doc.text.clone());
+            if let Some(e) = analysis::read_through(doc, id, files, project.as_deref(), &opened) {
                 expansions.insert((*id).clone(), Arc::new(e));
             }
         }
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
-            let doc = enabled_only.get(*id).unwrap_or_else(|| read.get(*id).unwrap_or(&entry.doc));
+            let doc = read.get(*id).unwrap_or(&entry.doc);
             let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()));
             ((*id).clone(), entry.doc.version, a)
         });
@@ -560,7 +564,7 @@ impl Workspace {
             .files
             .iter()
             .filter_map(|(id, e)| Some((id.clone(), e.expansion.as_ref()?)))
-            .map(|(id, x)| (id, x.map.expansions.iter().filter(|e| e.name.starts_with("include ")).map(|e| e.defined.file.clone()).collect()))
+            .map(|(id, x)| (id, x.map.expansions.iter().filter(|e| e.name.starts_with("include ") || e.name.starts_with("import ")).map(|e| e.defined.file.clone()).collect()))
             .collect();
         let reaches = |from: &str, to: &str| {
             let mut seen: HashSet<&str> = HashSet::new();
@@ -1144,14 +1148,13 @@ impl Workspace {
         let doc = &self.files.get(id)?.doc;
         let beside = self.triggers_beside(id)?;
         let triggers = &beside.0.triggers;
-        let pieces = crate::customtext::pieces(&doc.text);
-        if pieces.triggers.len() != triggers.len() {
-            return None;
-        }
+        // Each trigger's piece (in 1.31's layout a comment has none).
+        let comments: Vec<bool> = triggers.iter().map(|t| t.is_comment != 0).collect();
+        let each = crate::customtext::pieces(&doc.text).of_triggers(&comments).ok()?;
         let mut lines: Vec<String> = parser_rs::lines::split_inclusive(&doc.text).map(String::from).collect();
-        for ((marker, end, _), t) in pieces.triggers.iter().zip(triggers) {
+        for ((marker, end, _), t) in each.iter().zip(triggers).filter_map(|(p, t)| Some(((*p)?, t))) {
             if t.enabled == 0 || t.is_comment != 0 {
-                for line in &mut lines[marker + 1..*end] {
+                for line in &mut lines[marker + 1..end] {
                     *line = if line.ends_with(parser_rs::lines::is_break) { "\n".into() } else { String::new() };
                 }
             }

@@ -249,14 +249,18 @@ pub enum Back {
     Macro(MacroFound),
 }
 
+/// The text of a file as the editor has it (open, edited: its text, not
+/// what's saved), `None` for what's only on disk.
+pub type Opened<'a> = dyn Fn(&Path) -> Option<String> + 'a;
+
 /// `text` (the file `me`) through cJass's preprocessor with `settings`
 /// (its features): its includes found beside it, else at the project's
 /// root (an absolute path as it is). The editor and the build both.
-pub fn cjass(me: &str, text: &str, settings: &parser_rs::settings::Settings, project: Option<&Project>) -> wc3_build::cjass::Made {
+pub fn cjass(me: &str, text: &str, settings: &parser_rs::settings::Settings, project: Option<&Project>, opened: &Opened) -> wc3_build::cjass::Made {
     let root = project.map(|p| p.root.as_path());
     let include = |from: &str, path: &str| -> Option<(String, String)> {
         let target = import_target(Path::new(from), path, root).or_else(|| Some(std::path::PathBuf::from(path)).filter(|p| p.is_absolute() && p.is_file()))?;
-        let text = std::fs::read(&target).ok().map(crate::document::decode)?;
+        let text = opened(&target).or_else(|| std::fs::read(&target).ok().map(crate::document::decode))?;
         Some((target.to_string_lossy().into_owned(), text))
     };
     let (date, time) = wc3_build::cjass::now();
@@ -271,15 +275,16 @@ pub fn cjass(me: &str, text: &str, settings: &parser_rs::settings::Settings, pro
 /// those of `macro_files`: its project's files that declare some, their
 /// ids and texts) when it runs any; the two maps seen as one. `None` when
 /// neither has anything to do.
-pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], project: Option<&Project>) -> Option<Expanded> {
+pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], project: Option<&Project>, opened: &Opened) -> Option<Expanded> {
     let (settings, _) = Project::file_settings(project, &doc.text, doc.language);
     let mut base: Option<(parser_rs::expand::Mapped, Vec<(parser_rs::expand::Spelling, String)>)> = None;
     if settings.cjass_on() {
-        let made = cjass(me, &doc.text, &settings, project);
+        let made = cjass(me, &doc.text, &settings, project, opened);
         base = Some((made.map, made.errors));
     }
     let text = base.as_ref().map_or(doc.text.as_str(), |(m, _)| m.text.as_str());
-    if !text.contains("runtextmacro") {
+    let imports = !wc3_build::preprocess::imports(text, false).is_empty();
+    if !text.contains("runtextmacro") && !imports {
         let (map, errors) = base?;
         return Some(Expanded { map, me: me.to_string(), errors });
     }
@@ -288,7 +293,17 @@ pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], 
     let name = if base.is_some() { inner_name.as_str() } else { me };
     let mut files: Vec<(&str, &str)> = vec![(name, text)];
     files.extend(macro_files.iter().filter(|(id, _)| id != me).map(|(id, t)| (id.as_str(), t.as_str())));
-    let (made, _) = wc3_build::preprocess::expand_lenient(&files, &|_, _| None);
+    // JassHelper's `//! import`: the file's text in place, found as a
+    // build finds it (beside the file importing it, else at the
+    // project's root), named by its id.
+    let root = project.map(|p| p.root.as_path());
+    let import = |from: &str, path: &str| -> Option<(String, String)> {
+        let from = if from == inner_name { me } else { from };
+        let target = import_target(Path::new(from), path, root)?;
+        let text = opened(&target).or_else(|| std::fs::read(&target).ok().map(crate::document::decode))?;
+        Some((crate::workspace::path_id(&target), text))
+    };
+    let (made, _) = wc3_build::preprocess::expand_lenient(&files, &import);
     let mine = made.into_iter().find(|e| e.name == name)?;
     Some(match base {
         Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors },
