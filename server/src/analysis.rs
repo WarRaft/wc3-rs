@@ -25,6 +25,18 @@ pub struct Diagnostic {
     pub message: String,
     pub rule: &'static str,
     pub fix: Option<Fix>,
+    /// Places that go with it (VS Code's related information): a file's
+    /// id, a range in it, what's there. A problem a macro's body causes,
+    /// said at the macro: each place it's used.
+    pub related: Vec<Related>,
+}
+
+/// A place related to a diagnostic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Related {
+    pub id: String,
+    pub range: Range,
+    pub message: String,
 }
 
 /// A quick fix in editor coordinates: a title and edits (replace the range
@@ -69,6 +81,59 @@ impl Expanded {
         }
     }
 
+    /// A problem of the text made said where it's caused: at the macro when
+    /// every character of it is the body of one expansion; else back in
+    /// the file ([`Expanded::back_diagnostic`]).
+    pub fn route(&self, d: parser_rs::Diagnostic) -> Back {
+        match self.body_only(&d) {
+            Some(m) => Back::Macro(m),
+            None => Back::Here(self.back_diagnostic(d)),
+        }
+    }
+
+    /// `d`, when its span is one line of the text made whose every
+    /// character comes from the body of one expansion (written in the
+    /// macro's file, none of it an argument).
+    fn body_only(&self, d: &parser_rs::Diagnostic) -> Option<MacroFound> {
+        // A problem of a whole line: the line, its every piece the body's.
+        let s = match d.span {
+            Some(s) => s,
+            None => {
+                let text = parser_rs::lines::line(&self.map.text, d.line)?;
+                let lead = text.chars().take_while(|c| c.is_whitespace()).count();
+                let len = text.trim_end().chars().count();
+                if len <= lead {
+                    return None;
+                }
+                parser_rs::Span::new(d.line, lead + 1, d.line, len + 1)
+            }
+        };
+        if s.start_line != s.end_line {
+            return None;
+        }
+        let (first, k) = match self.map.origin(s.start_line, s.start_col)? {
+            (spelled, Some(k)) => (spelled, k),
+            _ => return None,
+        };
+        let e = &self.map.expansions[k];
+        let body = |col: usize| matches!(self.map.origin(s.start_line, col), Some((sp, Some(j))) if j == k && sp.file == e.defined.file);
+        if !(s.start_col..s.end_col.max(s.start_col + 1)).all(body) || first.file != e.defined.file {
+            return None;
+        }
+        let outer = self.map.chain(Some(k)).last().map(|o| o.used.clone())?;
+        Some(MacroFound {
+            file: first.file.clone(),
+            line: first.line,
+            col: first.col,
+            end_col: first.col + s.end_col.saturating_sub(s.start_col).max(1),
+            level: d.level,
+            message: d.message.clone(),
+            rule: d.rule,
+            macro_name: e.name.clone(),
+            used: outer,
+        })
+    }
+
     /// A lint diagnostic of the text made, said back in the file (its fix
     /// kept only when it's the file's own text).
     pub fn back_diagnostic(&self, mut d: parser_rs::Diagnostic) -> parser_rs::Diagnostic {
@@ -101,6 +166,31 @@ impl Expanded {
         }
         d
     }
+}
+
+/// A problem a macro's body alone causes (none of it an argument): said
+/// once at the macro, where its body is written, with each place the
+/// macro is used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MacroFound {
+    /// Where in the macro's body: its file's id, a line, columns.
+    pub file: String,
+    pub line: usize,
+    pub col: usize,
+    pub end_col: usize,
+    pub level: Level,
+    pub message: String,
+    pub rule: &'static str,
+    pub macro_name: String,
+    /// Where the macro is used in the file being read (the outermost use).
+    pub used: parser_rs::expand::Spelling,
+}
+
+/// Where a problem of the text made is said: in the file read, or at the
+/// macro whose body alone causes it.
+pub enum Back {
+    Here(parser_rs::Diagnostic),
+    Macro(MacroFound),
 }
 
 /// `doc` (a vJASS file, `me` its id) read through its textmacros, when it
@@ -246,6 +336,12 @@ pub fn diagnostics(doc: &Document, project: Option<&Project>) -> Vec<Diagnostic>
 /// `diagnostics`, with `objects`, the game's metadata when `doc` is the
 /// text form of object data, to check its fields against.
 pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Vec<Diagnostic> {
+    diagnostics_found(doc, project, objects, expansion).0
+}
+
+/// [`diagnostics_with`], and the problems its textmacros' bodies alone
+/// cause, said at the macros.
+fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
@@ -254,9 +350,10 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
     let (settings, header_errors) = Project::file_settings(project, text, doc.language);
     let header: Vec<Diagnostic> = if has_settings(doc.language) { header_errors.iter().map(|e| out.error(e)).collect() } else { Vec::new() };
     if !enabled(doc, &settings) {
-        return header;
+        return (header, Vec::new());
     }
     let mut zinc_off = Vec::new();
+    let mut found = Vec::new();
     let result = match doc.language {
         // In a vJASS file, `//! zinc` blocks are handed to zinc-rs (lines
         // stay file-absolute; Zinc lint is included).
@@ -289,7 +386,16 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
                 }
                 let lint = jass_rs::lint_with(&p, &options);
                 let lint = match expansion {
-                    Some(e) => lint.into_iter().map(|d| e.back_diagnostic(d)).collect(),
+                    Some(e) => lint
+                        .into_iter()
+                        .filter_map(|d| match e.route(d) {
+                            Back::Here(d) => Some(d),
+                            Back::Macro(m) => {
+                                found.push(m);
+                                None
+                            }
+                        })
+                        .collect(),
                     None => lint,
                 };
                 rawcodes_from_disk(doc, lint)
@@ -298,18 +404,18 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
         Language::Lua => lua_rs::parse(text).map(|c| lua_rs::lint(&c)),
         Language::AngelScript => as_rs::parse(text).map(|s| as_rs::lint(&s)),
-        Language::Bni => return bni(doc, project, objects, &out),
-        Language::Slk => return slk(project, &out),
-        Language::Wts => return wts(project, &out),
-        Language::Fdf => return fdf_rs::parse(text).errors.iter().map(|e| out.error(e)).collect(),
+        Language::Bni => return (bni(doc, project, objects, &out), Vec::new()),
+        Language::Slk => return (slk(project, &out), Vec::new()),
+        Language::Wts => return (wts(project, &out), Vec::new()),
+        Language::Fdf => return (fdf_rs::parse(text).errors.iter().map(|e| out.error(e)).collect(), Vec::new()),
         Language::Toc => {
             let lint = project::apply_lint(fdf_rs::toc::lint(&fdf_rs::toc::parse(text)), project, &[]);
-            return lint.into_iter().map(|d| out.lint(d)).collect();
+            return (lint.into_iter().map(|d| out.lint(d)).collect(), Vec::new());
         }
         Language::Txt2 => {
             let mut diags: Vec<Diagnostic> = txt2_rs::parse(text).errors.iter().map(|e| out.error(e)).collect();
             diags.sort_by_key(|d| d.range.start.line);
-            return diags;
+            return (diags, Vec::new());
         }
     };
     // Strict JASS (compiled code): the group `strict`'s rules are errors
@@ -333,7 +439,7 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
     diags.extend(zinc_off.iter().map(|e| out.error(e)));
     let mut all = header;
     all.extend(diags);
-    all
+    (all, found)
 }
 
 /// `unsafe-rawcode`s whose bytes the text lost (a file that isn't UTF-8,
@@ -483,7 +589,7 @@ impl Out<'_> {
     }
 
     fn make(&self, range: Range, level: Level, message: String, rule: &'static str) -> Diagnostic {
-        Diagnostic { range, level, message, rule, fix: None }
+        Diagnostic { range, level, message, rule, fix: None, related: Vec::new() }
     }
 }
 
@@ -491,6 +597,8 @@ impl Out<'_> {
 #[derive(Debug, Clone, Default)]
 pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
+    /// The problems its textmacros' bodies alone cause: said at the macros.
+    pub macro_found: Vec<MacroFound>,
     /// Empty unless asked for: highlighting is for open documents only.
     pub tokens: Vec<u32>,
     /// Every name declared or referenced, for the symbol index. Every
@@ -525,16 +633,26 @@ fn declarations(program: Option<&jass_rs::Program>, symbols: &[Occurrence]) -> D
 /// the rest of its project and the game's scripts declare) has, and each
 /// call of the wrong arity (`jass_rs::names`), with `project`'s `[lint]`
 /// settings.
-pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations], expansion: Option<&Expanded>) -> Vec<Diagnostic> {
+pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations], expansion: Option<&Expanded>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
     let mut found = jass_rs::names::check(program, env);
+    let mut at_macros = Vec::new();
     if let Some(e) = expansion {
-        found = found.into_iter().map(|d| e.back_diagnostic(d)).collect();
+        found = found
+            .into_iter()
+            .filter_map(|d| match e.route(d) {
+                Back::Here(d) => Some(d),
+                Back::Macro(m) => {
+                    at_macros.push(m);
+                    None
+                }
+            })
+            .collect();
     }
     let (settings, _) = Project::file_settings(project, text, doc.language);
-    project::apply_lint(found, project, &settings.lint).into_iter().map(|d| out.lint(d)).collect()
+    (project::apply_lint(found, project, &settings.lint).into_iter().map(|d| out.lint(d)).collect(), at_macros)
 }
 
 /// `found` (lint of `doc` its project's other files tell: an FDF file's
@@ -573,7 +691,7 @@ pub fn literals(doc: &Document, project: Option<&Project>) -> Vec<parser_rs::Lit
 /// can be analyzed in parallel. Tokens and symbols come from one
 /// classification pass where the language supports it.
 pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Analysis {
-    let diagnostics = diagnostics_with(doc, project, objects, expansion);
+    let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion);
     let text = doc.text.as_str();
     let mut program = None;
     let (tokens, symbols) = match doc.language {
@@ -616,7 +734,7 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
     let code = matches!(doc.language, Language::Jass | Language::Zinc | Language::Lua | Language::AngelScript);
     let declarations = code.then(|| Arc::new(declarations(program.as_deref(), &symbols)));
     let literals = literals(doc, project);
-    Analysis { diagnostics, tokens, symbols, program, declarations, literals }
+    Analysis { diagnostics, tokens, symbols, program, declarations, literals, macro_found }
 }
 
 /// `deltaLine, deltaStartChar, length, tokenType, tokenModifiers` per

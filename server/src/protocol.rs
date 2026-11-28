@@ -159,7 +159,8 @@ pub enum ServerMsg {
     /// diagnostics (`u8` severity, 0 error / 1 warning, as
     /// `vscode.DiagnosticSeverity`; range; message; the lint rule's id, as
     /// `vscode.Diagnostic.code`, empty for a parse error; its quick fix:
-    /// title, empty for none, and edits, each a range and its new text) and semantic tokens (a
+    /// title, empty for none, and edits, each a range and its new text;
+    /// its related places, each an id, a range and a message) and semantic tokens (a
     /// list of `u32`, five per token, ready for `vscode.SemanticTokens`).
     /// Tokens are only sent for documents open in the editor; a project
     /// file that isn't open has version 0 and diagnostics only. A file
@@ -474,6 +475,11 @@ impl ServerMsg {
                             w.u32(0);
                         }
                     }
+                    w.list(&d.related, |w, r| {
+                        w.string(&r.id);
+                        w.range(r.range);
+                        w.string(&r.message);
+                    });
                 });
                 w.list(tokens, |w, t| w.u32(*t));
                 w.u8(u8::from(*generated));
@@ -590,7 +596,8 @@ impl ServerMsg {
                     let title = r.string()?;
                     let edits = r.list(|r| Ok((r.range()?, r.string()?)))?;
                     let fix = (!title.is_empty()).then_some(crate::analysis::Fix { title, edits });
-                    Ok(Diagnostic { level, range, message, rule, fix })
+                    let related = r.list(|r| Ok(crate::analysis::Related { id: r.string()?, range: r.range()?, message: r.string()? }))?;
+                    Ok(Diagnostic { level, range, message, rule, fix, related })
                 })?,
                 tokens: r.list(|r| r.u32())?,
                 generated: r.u8()? == 1,

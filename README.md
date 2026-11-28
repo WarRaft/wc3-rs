@@ -561,11 +561,13 @@ textmacros with it (`analysis::textmacro_expansion`, `Expanded::back`):
 what they make is code its neighbours see, and a problem in it is said
 back in the file, at the argument that causes it, else at the macro's
 name where it's used with "in the expansion of textmacro X (file:line)";
-a file declaring textmacros changed, their users are read again.
-**Next**, in this order: a problem the macro's body alone causes said
-once at its definition with its uses as related information (the
-protocol's related information first), hover and Expand Macro, units
-and the graph of includes (`//! import`, `include`), cJass's features.
+a file declaring textmacros changed, their users are read again; a
+problem the macro's body alone causes (every character of it the body's,
+none an argument) said once at the body, "(in what textmacro X makes)",
+with each place it's used as related information (the protocol's
+`related`, VS Code's `DiagnosticRelatedInformation`).
+**Next**, in this order: hover and Expand Macro, units and the graph of
+includes (`//! import`, `include`), cJass's features.
 
 ### Sections
 

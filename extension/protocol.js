@@ -370,7 +370,7 @@ class Reader {
 }
 
 /**
- * @typedef {{severity: number, range: [number, number, number, number], message: string, rule: string, fix: WireFix | null}} WireDiagnostic
+ * @typedef {{severity: number, range: [number, number, number, number], message: string, rule: string, fix: WireFix | null, related: {id: string, range: [number, number, number, number], message: string}[]}} WireDiagnostic
  * @typedef {{title: string, edits: {range: [number, number, number, number], text: string}[]}} WireFix
  * @typedef {{id: string, range: [number, number, number, number], name: string, container: string, kind: string}} WireLocation
  * @typedef {{kind: 'file', id: string, version: number, diagnostics: WireDiagnostic[], tokens: Uint32Array, generated: boolean}
@@ -406,6 +406,8 @@ function decode(kind, body) {
                 const edits = []
                 for (let e = r.u32(); e > 0; e--) edits.push({range: r.range(), text: r.string()})
                 if (title) d.fix = {title, edits}
+                d.related = []
+                for (let n = r.u32(); n > 0; n--) d.related.push({id: r.string(), range: r.range(), message: r.string()})
                 diagnostics.push(d)
             }
             const tokens = r.u32s()

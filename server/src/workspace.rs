@@ -85,6 +85,10 @@ struct Entry {
     declarations: Option<Arc<jass_rs::names::Declarations>>,
     /// Its own diagnostics (parse errors, lint), from its last analysis.
     own: Vec<analysis::Diagnostic>,
+    /// The problems its textmacros' bodies alone cause, said at the macros
+    /// (`analysis::MacroFound`): of its analysis, of its names' check.
+    macro_own: Vec<analysis::MacroFound>,
+    macro_named: Vec<analysis::MacroFound>,
     /// Its names checked against its project ([`Workspace::check_names`]).
     named: Vec<analysis::Diagnostic>,
     /// Its highlighting, from its last analysis, sent again with a new
@@ -118,6 +122,8 @@ impl Entry {
             expansion: None,
             declarations: None,
             own: Vec::new(),
+            macro_own: Vec::new(),
+            macro_named: Vec::new(),
             named: Vec::new(),
             tokens: Vec::new(),
             settings: None,
@@ -473,6 +479,8 @@ impl Workspace {
         // every JASS file's names are checked again, else the analyzed ones'.
         let mut changed = !out.is_empty();
         let mut analyzed = Vec::new();
+        // The files whose macros' problems may have changed: said again.
+        let mut macro_files: Vec<String> = Vec::new();
         for (id, _, mut a) in results {
             if let Some(entry) = self.files.get_mut(&id) {
                 entry.own_symbols = a.symbols.len();
@@ -493,6 +501,8 @@ impl Workspace {
                 entry.expansion = expansions.remove(&id);
                 entry.declarations = a.declarations;
                 entry.own = a.diagnostics;
+                macro_files.extend(entry.macro_own.iter().chain(&a.macro_found).map(|m| m.file.clone()));
+                entry.macro_own = a.macro_found;
                 entry.tokens = a.tokens;
                 analyzed.push(id);
             }
@@ -528,28 +538,65 @@ impl Workspace {
             Vec::new()
         };
         let _busy = crate::status::busy(format!("Checking frames in {} files", frames.len()));
-        named.extend(self.check_frames(&frames));
+        named.extend(self.check_frames(&frames).into_iter().map(|(id, d)| (id, d, Vec::new())));
         drop(_busy);
         let analyzed: HashSet<String> = analyzed.into_iter().collect();
         let mut ids: Vec<String> = analyzed.iter().cloned().collect();
-        for (id, diags) in named {
+        for (id, diags, at_macros) in named {
             let entry = self.files.get_mut(&id).expect("checked");
             // Sent again only when they changed.
             if entry.named != diags && !analyzed.contains(&id) {
                 ids.push(id.clone());
             }
             entry.named = diags;
+            if entry.macro_named != at_macros {
+                macro_files.extend(entry.macro_named.iter().chain(&at_macros).map(|m| m.file.clone()));
+            }
+            entry.macro_named = at_macros;
         }
+        ids.extend(macro_files.into_iter().filter(|f| self.files.contains_key(f)));
         ids.sort();
         ids.dedup();
         for id in ids {
             let e = &self.files[&id];
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
+            // The problems its textmacros' bodies cause where they're used.
+            diagnostics.extend(self.macro_diagnostics(&id));
             // What its `@lint-ignore`s suppress, of both.
             let mut diagnostics = analysis::suppress(&e.doc, e.settings.as_deref(), diagnostics);
             diagnostics.sort_by_key(|d| (d.range.start.line, d.range.start.character));
             out.push(ServerMsg::File { id: id.clone(), version: e.doc.version, diagnostics, tokens: e.tokens.clone(), generated: e.generated });
+        }
+        out
+    }
+
+    /// The problems the bodies of the textmacros file `id` declares cause
+    /// where they're used (each file's `macro_own`, `macro_named`): each
+    /// once, at the body, with every place it's used as related
+    /// information.
+    fn macro_diagnostics(&self, id: &str) -> Vec<analysis::Diagnostic> {
+        let Some(me) = self.files.get(id) else { return Vec::new() };
+        let lines = crate::document::LineIndex::new(&me.doc.text);
+        let mut out: Vec<analysis::Diagnostic> = Vec::new();
+        let mut users: Vec<(&String, &Entry)> = self.files.iter().filter(|(_, e)| !e.macro_own.is_empty() || !e.macro_named.is_empty()).collect();
+        users.sort_by_key(|(uid, _)| uid.as_str());
+        for (uid, e) in users {
+            let user_lines = crate::document::LineIndex::new(&e.doc.text);
+            for m in e.macro_own.iter().chain(&e.macro_named).filter(|m| m.file == id) {
+                let range = lines.range(&me.doc.text, m.line, m.col, m.end_col);
+                let used = user_lines.range(&e.doc.text, m.used.line, m.used.col, m.used.col + m.macro_name.chars().count());
+                let place = analysis::Related { id: uid.clone(), range: used, message: format!("textmacro {} used here", m.macro_name) };
+                let message = format!("{} (in what textmacro {} makes)", m.message, m.macro_name);
+                match out.iter_mut().find(|d| d.range == range && d.message == message) {
+                    Some(d) => {
+                        if !d.related.contains(&place) {
+                            d.related.push(place);
+                        }
+                    }
+                    None => out.push(analysis::Diagnostic { range, level: m.level, message, rule: m.rule, fix: None, related: vec![place] }),
+                }
+            }
         }
         out
     }
@@ -560,12 +607,12 @@ impl Workspace {
     /// where the game's `common.j` is seen (without it every native would
     /// be unknown); never in the game's scripts or a map's own script,
     /// whose problems aren't reported. Each id with its diagnostics.
-    fn check_names(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+    fn check_names(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>, Vec<analysis::MacroFound>)> {
         let jobs: Vec<(&String, &Entry)> = ids.iter().filter_map(|id| self.files.get(id).map(|e| (id, e))).collect();
         parallel_map(&jobs, |(id, e)| {
             let _busy = crate::status::busy(id.as_str());
             let Some(program) = e.program.as_deref().filter(|_| !e.game && !self.is_map_script(id)) else {
-                return ((*id).clone(), Vec::new());
+                return ((*id).clone(), Vec::new(), Vec::new());
             };
             let mut env = Vec::new();
             let mut common = false;
@@ -576,7 +623,7 @@ impl Workspace {
                 }
             }
             if !common {
-                return ((*id).clone(), Vec::new());
+                return ((*id).clone(), Vec::new(), Vec::new());
             }
             // A map's custom script: what World Editor's script declares
             // for it too.
@@ -584,7 +631,8 @@ impl Workspace {
             if let Some(d) = &map {
                 env.push(d);
             }
-            ((*id).clone(), analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref()))
+            let (named, at_macros) = analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref());
+            ((*id).clone(), named, at_macros)
         })
     }
 

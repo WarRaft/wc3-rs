@@ -1231,7 +1231,7 @@ fn code_a_textmacro_makes_is_code() {
     let tmp = project("ws-textmacro", &[
         ("game/README", ""),
         ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n"),
-        ("src/macros.j", "//! textmacro Getter takes NAME, TYPE\nfunction Get$NAME$ takes nothing returns $TYPE$\n    return Nope$NAME$\nendfunction\n//! endtextmacro\n"),
+        ("src/macros.j", "//! textmacro Getter takes NAME, TYPE\nfunction Get$NAME$ takes nothing returns $TYPE$\n    call Undefined()\n    return Nope$NAME$\nendfunction\n//! endtextmacro\n"),
         ("src/gold.j", "globals\n    integer Gold = 0\nendglobals\n//! runtextmacro Getter(\"Gold\", \"integer\")\n"),
         ("src/use.j", "function Use takes nothing returns integer\n    return GetGold()\nendfunction\n"),
     ]);
@@ -1251,4 +1251,13 @@ fn code_a_textmacro_makes_is_code() {
     assert_eq!(gold.len(), 1, "{gold:?}");
     assert_eq!(gold[0].0, 3);
     assert!(gold[0].1.contains("NopeGold") && gold[0].1.contains("textmacro Getter"), "{gold:?}");
+    // `Undefined` is the body's alone: said once at the macro, where it's
+    // written, with where the macro is used.
+    let at_macro: Vec<_> = msgs.iter().filter(|(id, _)| *id == path_id(&tmp.0.join("src/macros.j"))).flat_map(|(_, d)| d.iter()).collect();
+    assert_eq!(at_macro.len(), 1, "{at_macro:?}");
+    let d = at_macro[0];
+    // A problem of the whole statement: from `call`.
+    assert_eq!((d.range.start.line, d.range.start.character), (2, 4));
+    assert!(d.message.contains("Undefined") && d.message.contains("textmacro Getter"), "{}", d.message);
+    assert_eq!(d.related.iter().map(|r| (r.id.clone(), r.range.start.line)).collect::<Vec<_>>(), [(path_id(&tmp.0.join("src/gold.j")), 3)]);
 }

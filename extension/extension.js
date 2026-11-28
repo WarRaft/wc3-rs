@@ -115,6 +115,7 @@ const {
     SymbolKind,
     WorkspaceEdit,
     Diagnostic,
+    DiagnosticRelatedInformation,
     EventEmitter,
     SemanticTokens,
     SemanticTokensLegend,
@@ -489,6 +490,13 @@ function onFile(msg) {
         // The lint rule, as named in `[lint]` of wc3.bni.
         if (d.rule) diagnostic.code = d.rule
         if (d.fix) fixes.set(diagnostic, d.fix)
+        // Places that go with it: a macro's problem, where it's used.
+        if (d.related.length) {
+            diagnostic.relatedInformation = d.related.map(r => {
+                const [rsl, rsc, rel, rec] = r.range
+                return new DiagnosticRelatedInformation(new Location(uriOf(r.id), new Range(rsl, rsc, rel, rec)), r.message)
+            })
+        }
         return diagnostic
     }))
 
@@ -842,6 +850,7 @@ function showPieceDiagnostics(script) {
             const moved = new Diagnostic(new Range(d.range.start.line - p.at.from, d.range.start.character, d.range.end.line - p.at.from, d.range.end.character), d.message, d.severity)
             moved.source = d.source
             moved.code = d.code
+            moved.relatedInformation = d.relatedInformation
             return moved
         })
         diagnostics.set(piece.uri, own)
