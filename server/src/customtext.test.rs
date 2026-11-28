@@ -55,3 +55,17 @@ fn pieces_by_markers_and_put_in_a_new_order() {
     assert_eq!(reorder(text, &[Some(3)]), None);
     assert_eq!(pieces("-- @wct trigger none\n").comment, "--");
 }
+
+/// A disabled trigger's custom text no code: its lines empty, the rest as
+/// it is; the pieces going with the `.wtg`'s triggers (a comment's none in
+/// 1.31's layout).
+#[test]
+fn disabled_triggers_text_is_no_code() {
+    let wtg = "[wtg]\nversion=7\n\n[trigger]\nname=\"On\"\ncustom_text=1\n\n[trigger]\nname=\"Off\"\nenabled=0\ncustom_text=1\n\n[trigger]\nname=\"Notes\"\nenabled=0\n";
+    let wct = "// @wct version=1\n// @wct header\ncall H()\n// @wct trigger\ncall On()\n// @wct trigger\nJust some notes, no code.\nfunction )\n// @wct trigger none\n";
+    let made = super::enabled_only(wct, wtg).expect("one is off");
+    assert_eq!(made, "// @wct version=1\n// @wct header\ncall H()\n// @wct trigger\ncall On()\n// @wct trigger\n\n\n// @wct trigger none\n");
+    // None off: nothing to change; pieces that don't go with them: none.
+    assert_eq!(super::enabled_only(wct, "[wtg]\n[trigger]\n[trigger]\n[trigger]\n"), None);
+    assert_eq!(super::enabled_only(wct, "[wtg]\n[trigger]\nenabled=0\n"), None);
+}

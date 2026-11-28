@@ -468,10 +468,22 @@ impl Workspace {
         let read: HashMap<String, Document> = jobs.iter().filter_map(|(id, _, _, _)| Some(((*id).clone(), self.custom_script_read(id)?))).collect();
         // vJASS files that run textmacros: read through them, with the
         // textmacros of their project's files (the build's engine).
+        // A map's custom script: its disabled triggers' text no code (the
+        // World Editor builds the enabled ones only), by the map's `.wtg`.
+        let mut enabled_only: HashMap<String, Document> = HashMap::new();
+        for (id, entry, _, _) in &jobs {
+            let doc = read.get(*id).unwrap_or(&entry.doc);
+            let Some(path) = doc.path.as_deref().filter(|p| crate::customtext::is_custom_text_file(p)) else { continue };
+            let wtg = path_id(&path.with_file_name("war3map.wtg"));
+            let Some(w) = read.get(&wtg).or_else(|| self.files.get(&wtg).map(|e| &e.doc)) else { continue };
+            if let Some(text) = crate::customtext::enabled_only(&doc.text, &w.text) {
+                enabled_only.insert((*id).clone(), Document { text, ..doc.clone() });
+            }
+        }
         let mut macro_files: HashMap<Option<PathBuf>, Vec<(String, String)>> = HashMap::new();
         let mut expansions: HashMap<String, Arc<analysis::Expanded>> = HashMap::new();
         for (id, entry, project, _) in &jobs {
-            let doc = read.get(*id).unwrap_or(&entry.doc);
+            let doc = enabled_only.get(*id).unwrap_or_else(|| read.get(*id).unwrap_or(&entry.doc));
             if entry.game || doc.language != Language::Jass || analysis::jass_dialect(doc, project.as_deref()) == jass_rs::Dialect::Strict {
                 continue;
             }
@@ -501,7 +513,7 @@ impl Workspace {
         }
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
-            let doc = read.get(*id).unwrap_or(&entry.doc);
+            let doc = enabled_only.get(*id).unwrap_or_else(|| read.get(*id).unwrap_or(&entry.doc));
             let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()));
             ((*id).clone(), entry.doc.version, a)
         });

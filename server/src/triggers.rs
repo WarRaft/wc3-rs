@@ -2099,6 +2099,14 @@ impl Map {
         self.sections.iter().find(|(n, _)| n == "wtg").is_some_and(|(_, r)| field_in(&self.lines, r.start + 1..r.end, "tree").is_some_and(|(_, v)| v != "0"))
     }
 
+    /// Whether each trigger is enabled (`enabled`, 1 when left out).
+    fn enabled(&self) -> Vec<bool> {
+        self.triggers
+            .iter()
+            .map(|t| field_in(&self.lines, t.range.start + 1..t.range.end, "enabled").is_none_or(|(_, v)| v != "0"))
+            .collect()
+    }
+
     /// Whether each trigger is a comment.
     fn comments(&self) -> Vec<bool> {
         self.triggers
@@ -2967,3 +2975,10 @@ fn diff(text: &str, old: &[&str], new: &[String]) -> Option<(crate::document::Ra
 #[cfg(test)]
 #[path = "triggers.test.rs"]
 mod tests;
+
+/// The triggers of a `.wtg`'s text form `text`, in the trigger editor's
+/// order: whether each is a comment, whether each is enabled.
+pub fn flags(text: &str) -> (Vec<bool>, Vec<bool>) {
+    let map = Map::of(text);
+    (map.comments(), map.enabled())
+}

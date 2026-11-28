@@ -825,7 +825,10 @@ preprocessor reads: each of them goes through it without a problem
 What a map saved by an AdicHelper newer than 1.4.1.5 (its source) has,
 read as its `war3map.j` shows it was built: `enum{` with no space;
 `type name[]` an array (`unit Hero[]` is `unit array Hero`); an
-element's increment (`a[i]++`); `if c` alone on its line with `then`
+element's or a member's increment (`a[i]++`, `list[i].key--`, a comment
+after it); `type name[N]` vJASS's sized array, `type array name[]` its
+brackets left out; `thistype this` a local, `local` left out; `if c`
+alone on its line with `then`
 put in (`f(x)then` and a `/* */` before it seen as `then`). And as
 JassHelper reads it: an interface method's parameter its type alone
 (`takes agent returns nothing`), any of `endstruct`, `endinterface`,
@@ -1380,9 +1383,13 @@ left out keeps the file's value.
 A map's custom script, `war3map.wct` (the trigger editor's custom
 script, and the triggers converted to custom text), is code, and it's
 treated as code ([`wct-rs`](../wct-rs/README.md),
-`server/src/customtext.rs`). Its text form is the code, one piece after
-another, each after a marker line (a comment, so the text is a valid
-script):
+`server/src/customtext.rs`). A disabled trigger's piece (the map's
+`war3map.wtg` says, `enabled=0`) is no code: World Editor builds the
+enabled ones only, and a disabled one's text is often notes. It's read
+as empty lines (`customtext::enabled_only`): no problems, no names said
+there; a change to `.wtg` reads the script again. Its text form is the
+code, one piece after another, each after a marker line (a comment, so
+the text is a valid script):
 
 ```jass
 // @wct version=1

@@ -177,6 +177,32 @@ impl Pieces {
     }
 }
 
+/// The text form `text` with the code of each disabled trigger of the
+/// map's `.wtg` (its text form `wtg`) taken out, its lines kept empty: the
+/// World Editor builds the enabled ones only, and a disabled one's custom
+/// text is often notes, no code. `None` when the pieces don't go with the
+/// triggers, or none is disabled.
+pub fn enabled_only(text: &str, wtg: &str) -> Option<String> {
+    let (comments, enabled) = crate::triggers::flags(wtg);
+    let each = pieces(text).of_triggers(&comments).ok()?;
+    let off: Vec<(usize, usize)> = each.iter().zip(&enabled).filter(|(_, on)| !**on).filter_map(|(p, _)| p.map(|(marker, end, _)| (marker + 1, end))).collect();
+    if off.is_empty() {
+        return None;
+    }
+    let out: String = parser_rs::lines::split_inclusive(text)
+        .enumerate()
+        .map(|(i, l)| {
+            if off.iter().any(|(a, b)| (*a..*b).contains(&i)) {
+                let body = l.trim_end_matches(['\n', '\r']);
+                &l[body.len()..]
+            } else {
+                l
+            }
+        })
+        .collect();
+    Some(out)
+}
+
 /// The pieces of the text form `text`.
 pub fn pieces(text: &str) -> Pieces {
     let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
