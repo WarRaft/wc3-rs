@@ -588,9 +588,16 @@ of it a unit of its own saying it; `define`, `setdef`, `undef`
 (arguments, overloads, `<names>`, blocks, `` `a` ``, `##`), the
 predefined macros, `#if`/`#elseif`/`#else`/`#endif`, `#error`, `enum`.
 For now `define private` is the file's, not its library's alone.
-**Next**, in this order: cJass's syntax in the parser (`++`, `--`, `*=`,
-`/=`, `{ }` blocks, `whilenot`, `do`, `type name(args) { }` functions,
-several variables in one declaration, `;`, `\`), and in the build.
+cJass's syntax is written as extended JASS and vJASS by the same
+preprocessor, after the macros (a macro may make it), as AdicHelper
+translates it (`wc3-build`'s `cjass_syntax`, each construct its
+feature's): `;` and `\`, `{ }` blocks (`if` without `then`, `else`,
+`else if`, `loop`, vJASS's blocks, functions, methods), `whilenot` and
+`do { } whilenot`, `type name(args) { }` functions (methods in a struct),
+`++`/`--` (set before a statement or after it), `*=`/`/=`, several
+variables in one declaration; a `//! zinc` block left as it is. The
+parser and the build read what it makes, every piece where it's written:
+a problem is said there.
 
 ### Sections
 

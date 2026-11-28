@@ -296,3 +296,26 @@ fn cjass_code_is_built_as_its_preprocessor_makes_it() {
     assert_eq!(script.matches("function Wait takes real s returns nothing").count(), 1, "{script}");
     assert!(script.contains("call Wait(2.5)"), "{script}");
 }
+
+/// cJass's syntax (its manual's examples): built into the game's JASS,
+/// which reads as strict JASS with no problem of the build's own.
+#[test]
+fn cjass_syntax_is_built_into_jass() {
+    let tmp = crate::project::tests::TempDir::new("build-cjass-syntax");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("wc3.bni"), "[code]\nsources=src\n[cjass]\nenable=1\n[build]\n").unwrap();
+    std::fs::write(
+        root.join("src/main.j"),
+        "native BJDebugMsg takes string s returns nothing\nnative I2S takes integer i returns string\n\
+integer pow(integer num, integer p) {\n    integer res = 1, i = 0\n    whilenot (i++ >= p) {\n        res *= num\n    }\n    do {\n        res -= 1\n    } whilenot (i-- <= 0)\n    return res\n}\n\
+nothing show(integer x) {\n    if (x > 3) {\n        BJDebugMsg(I2S(--x))\n    } else {\n        BJDebugMsg(\"small\"); BJDebugMsg(I2S(x))\n    }\n}\n\
+nothing main() {\n    show(pow(2, 5))\n}\nnothing config() {}\n",
+    )
+    .unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    let script = std::fs::read_to_string(&b.out).unwrap();
+    assert!(script.contains("function pow takes integer num,integer p returns integer") || script.contains("function pow takes integer num, integer p returns integer"), "{script}");
+    assert!(script.contains("exitwhen"), "{script}");
+}
