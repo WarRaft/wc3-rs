@@ -822,6 +822,15 @@ preprocessor reads: each of them goes through it without a problem
   type, or an argument missing, is an error at the call, with the text
   AdicHelper leaves in the code (`(***unknown type***)`).
 
+What a map saved by an AdicHelper newer than 1.4.1.5 (its source) has,
+read as its `war3map.j` shows it was built: `enum{` with no space;
+`type name[]` an array (`unit Hero[]` is `unit array Hero`); an
+element's increment (`a[i]++`); `if c` alone on its line with `then`
+put in (`f(x)then` and a `/* */` before it seen as `then`). And as
+JassHelper reads it: an interface method's parameter its type alone
+(`takes agent returns nothing`), any of `endstruct`, `endinterface`,
+`endmodule` ending a type.
+
 A user's kinds are the manual's 6.3.2, the picture's syntax being the
 library's own (`cj_sprintf_artTyp_Const`):
 

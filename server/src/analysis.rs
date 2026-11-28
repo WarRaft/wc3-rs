@@ -180,23 +180,7 @@ impl Expanded {
 /// "path"`; `comment` imports nothing): each its line (1-based) and path
 /// as written.
 pub fn imports(text: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    for (i, line) in parser_rs::lines::lines(text).enumerate() {
-        let Some(rest) = line.trim_start().strip_prefix("//!").map(str::trim_start).and_then(|d| d.strip_prefix("import")) else { continue };
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        let rest = rest.trim();
-        let path = match rest.split_once(char::is_whitespace) {
-            Some(("comment", _)) => continue,
-            Some(("vjass" | "zinc", p)) => p.trim(),
-            _ => rest,
-        };
-        if let Some(path) = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
-            out.push((i + 1, path.to_string()));
-        }
-    }
-    out
+    wc3_build::preprocess::imports(text, false).into_iter().filter(|(_, kind, _)| *kind != "comment").filter_map(|(i, _, p)| p.ok().map(|p| (i, p))).collect()
 }
 
 /// Where `//! import "path"` in the file `from` leads, as a build finds it:
