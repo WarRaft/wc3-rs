@@ -152,3 +152,28 @@ fn patches_from_the_base_layer_up_change_it_by_meaning() {
     let only = Lookup { game: vec![], roots: vec![high], ..Default::default() };
     assert_eq!(only.open().0.read_patched("UI\\TriggerData.txt").as_deref(), Some("[A]\nc=high\n[B]\nd=high\n"));
 }
+
+/// A resource as the game finds it: its extension dropped, its kind's
+/// tried in order; the first found wins whatever layer each is in (a
+/// `.dds` in the game's folder over a `.blp` in the folder over it), the
+/// layers' own rule for one name (the last wins).
+#[test]
+fn a_resource_the_first_of_its_kind_s_found() {
+    use wc3_build::resource::Kind;
+    let tmp = TempDir::new("game-resource");
+    let (wc3, over) = (tmp.0.join("wc3"), tmp.0.join("over"));
+    for d in [&wc3, &over] {
+        std::fs::create_dir_all(d.join("Textures")).unwrap();
+        std::fs::create_dir_all(d.join("Sound")).unwrap();
+    }
+    std::fs::write(wc3.join("Textures/Rock.dds"), "dds").unwrap();
+    std::fs::write(over.join("Textures/Rock.blp"), "blp").unwrap();
+    std::fs::write(wc3.join("Sound/Hit.wav"), "wav below").unwrap();
+    std::fs::write(over.join("Sound/Hit.wav"), "wav over").unwrap();
+    let (game, _) = Game::open(&[wc3, over]);
+    let found = |p: &str, k: Kind| game.find_resource(p, k).map(|(n, b, _)| (n, String::from_utf8(b).unwrap()));
+    assert_eq!(found("Textures\\Rock.blp", Kind::Texture), Some(("Textures\\Rock.dds".into(), "dds".into())));
+    assert_eq!(found("Textures\\Rock", Kind::Texture), Some(("Textures\\Rock.dds".into(), "dds".into())));
+    assert_eq!(found("Sound\\Hit.flac", Kind::Sound), Some(("Sound\\Hit.wav".into(), "wav over".into())));
+    assert_eq!(found("Sound\\Miss.wav", Kind::Sound), None);
+}

@@ -213,7 +213,16 @@ impl Session {
     /// The cliffs and ramps, their models read once.
     fn cliffs(&mut self) -> crate::cliffs::Cliffs {
         let (game, files) = (&self.game, &mut self.files);
-        let mut read = |path: &str| files.entry(path.to_ascii_lowercase()).or_insert_with(|| game.read(path).map(|(b, _)| b)).clone();
+        // A model or a texture as the game finds it (its kind by its name).
+        let mut read = |path: &str| {
+            files
+                .entry(path.to_ascii_lowercase())
+                .or_insert_with(|| match wc3_build::resource::Kind::of(path) {
+                    Some(kind) => game.find_resource(path, kind).map(|(_, b, _)| b),
+                    None => game.read(path).map(|(b, _)| b),
+                })
+                .clone()
+        };
         crate::cliffs::Cliffs::with(&mut read, &self.terrain, &self.tileset)
     }
 
@@ -2770,7 +2779,8 @@ impl Session {
 
     /// Whether the game's files or the map's have `file`; said when not.
     fn sound_file_note(&self, file: &str) -> String {
-        if self.game.read(file).is_some() { String::new() } else { format!("{file} isn't in the game's files or the map's.") }
+        // As the game finds it: `.flac`, then `.wav`, whatever is written.
+        if self.game.find_resource(file, wc3_build::resource::Kind::Sound).is_some() { String::new() } else { format!("{file} isn't in the game's files or the map's (as .flac or .wav).") }
     }
 
     /// A sound of `file` (a path in the game's files or the map's) made

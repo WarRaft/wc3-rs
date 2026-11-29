@@ -207,14 +207,11 @@ pub fn model_path(path: &str) -> String {
     }
 }
 
-/// A model's file as the game reads it: `path`, else (Reforged) the text
-/// model of its name, `.mdl`. Its path and bytes.
+/// A model's file as the game finds it ([`wc3_build::resource`]): its
+/// extension dropped, `.mdx` then `.mdl` (Reforged's text model), the
+/// first the layers have. Its path and bytes.
 pub fn read_model(game: &Game, path: &str) -> Option<(String, Vec<u8>)> {
-    if let Some((bytes, _)) = game.read(path) {
-        return Some((path.to_string(), bytes));
-    }
-    let mdl = format!("{}.mdl", strip_extension(path));
-    game.read(&mdl).map(|(bytes, _)| (mdl, bytes))
+    game.find_resource(path, wc3_build::resource::Kind::Model).map(|(n, b, _)| (n, b))
 }
 
 fn strip_extension(path: &str) -> &str {

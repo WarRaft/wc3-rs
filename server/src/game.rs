@@ -326,6 +326,14 @@ impl Game {
         self.0.read(name)
     }
 
+    /// The resource `path` (a texture, a model, a sound) as the game finds
+    /// it ([`wc3_build::resource`]): its extension dropped, its kind's
+    /// tried in order, the first the layers have; the name found, its
+    /// contents, where from.
+    pub fn find_resource(&self, path: &str, kind: wc3_build::resource::Kind) -> Option<(String, Vec<u8>, Source)> {
+        wc3_build::resource::find(path, kind, |n| self.read(n)).map(|(n, (b, s))| (n, b, s))
+    }
+
     /// The text of BNI file `name` (`UI\TriggerData.txt`) changed by its
     /// patches ([`patch_name`]: `UI\TriggerData.patch.txt`), each by
     /// meaning (`bni_rs::patch`), lowest first: those in the layer `name`

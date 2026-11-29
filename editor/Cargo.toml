@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 wc3-server = { path = "../server" }
+wc3-build = { path = "../../wc3-build" }
 parser-rs = { path = "../../parser-rs" }
 w3e-rs = { path = "../../w3e-rs" }
 w3i-rs = { path = "../../w3i-rs" }

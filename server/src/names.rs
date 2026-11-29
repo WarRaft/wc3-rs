@@ -299,11 +299,8 @@ impl Names {
         // with the trigger editor's data.
         let mut trigger_icons = HashMap::new();
         if !trigger_ui.is_empty() {
-            let icon = |path: &str| -> Option<String> {
-                let has_ext = std::path::Path::new(&path.replace('\\', "/")).extension().is_some();
-                let file = if has_ext { path.to_string() } else { format!("{path}.blp") };
-                crate::texture::png_data_url(&game.read(&file)?.0)
-            };
+            // As the game finds a texture (`.dds`, `.tga`, `.blp`).
+            let icon = |path: &str| -> Option<String> { crate::texture::png_data_url(&game.find_resource(path, wc3_build::resource::Kind::Texture)?.1) };
             for c in trigger_ui.categories.values() {
                 if !c.icon.is_empty() && !trigger_icons.contains_key(&c.icon)
                     && let Some(url) = icon(&c.icon)
