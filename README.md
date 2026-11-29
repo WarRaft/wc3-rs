@@ -26,7 +26,10 @@ item's details are in its section below):
   editor's text mode: a `.mdx` opens as MDL (the server's `models`, the
   objects' scheme: saved back as the model), a `.mdl` as itself, both the
   language `mdl` (highlighted, its errors at their lines), and **Convert
-  Model** both ways. Next, of Retera's: bones added and a geoset's vertices rigged to them, a geoset or an
+  Model** both ways. Then bones added (`add_bone`, `set_parent`,
+  `set_pivot`) and vertices rigged to them (`rig`: all, by index, in a
+  box, or a bone's; matrix groups, Reforged's skin weights). Next, of
+  Retera's: a geoset or an
   animation taken from another model (its `ImportPanel`), team colour
   added, normals flipped or recalculated, a geoset split, then the
   editor's own view of a model (VS Code: the World Editor's renderer).
