@@ -30,10 +30,12 @@ item's details are in its section below):
   `set_pivot`) and vertices rigged to them (`rig`: all, by index, in a
   box, or a bone's; matrix groups, Reforged's skin weights), and a
   geoset or an animation taken from another model (`import_geoset`,
-  `import_sequence`, as its `ImportPanel`; visibility not yet). Next, of
-  Retera's: team colour
-  added, normals flipped or recalculated, a geoset split, then the
-  editor's own view of a model (VS Code: the World Editor's renderer).
+  `import_sequence`, as its `ImportPanel`; visibility not yet), a
+  geoset split, team colour added under it (or some of its triangles),
+  normals flipped or made again (`split_geoset`, `add_team_color`,
+  `flip_normals`, `recalculate_normals`). Next: the editor's own view of
+  a model (VS Code: the World Editor's renderer), then geosets'
+  visibility on import and the rest of Retera's.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,
