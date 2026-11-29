@@ -107,9 +107,12 @@ item's details are in its section below):
   - done: `trg_jass` in Lua and AngelScript (`language`: the server's
     `triggers::converted`, as `TriggerLua` / `TriggerAngelScript`, over
     the layers' common.j and Blizzard.j);
-  - FDF
-    tools (`fdf_check`, its frames and their types); `test_map` (only
-    when asked: it runs the game).
+  - done: FDF, `fdf_frames` (a file's frames as a tree: kind, type,
+    name, what it inherits; or a frame by name in every `.fdf` the
+    layers have, with its text) and `code_check` saying it checks frame
+    files too (the workspace's `check_frames`: the sources' `.fdf` and
+    `.toc`);
+  - `test_map` (only when asked: it runs the game).
 - **vJASS's names, what's left** (`jass-rs`'s Symbols, `names`):
   - done: a struct's members are its struct's (two structs' `path` two
     symbols, in navigation and rename alike), by the type a use is on
