@@ -49,7 +49,8 @@ use crate::game::{Game, Lookup};
 
 /// The files names come from, and the patches to those read with them
 /// ([`PATCHED`]), for [`Cache::disk_changed`].
-pub const FILES: [&str; 14] = [
+pub const FILES: [&str; 15] = [
+    "UI\\AIEditorData.txt",
     "TerrainArt\\Weather.slk",
     "TerrainArt\\Terrain.slk",
     "TerrainArt\\CliffTypes.slk",
@@ -98,6 +99,10 @@ pub struct Names {
     /// How many parameters the trigger editor's functions take
     /// (`UI\TriggerData.txt`), to read `war3map.wtg` with.
     pub triggers: wtg_rs::TriggerData,
+    /// How many parameters the AI editor's conditions' functions take:
+    /// the trigger editor's and `UI\AIEditorData.txt`'s `[AIFunctions]`
+    /// (`wai_rs::functions`), to read a `.wai` with.
+    pub ai_functions: wtg_rs::TriggerData,
     /// What the trigger editor shows for a trigger: its categories,
     /// presets and phrases (`UI\TriggerData.txt`, `UI\TriggerStrings.txt`,
     /// with the editor's strings), for the view of a `.trg`.
@@ -291,6 +296,7 @@ impl Names {
         }
         let data = read("UI\\TriggerData.txt");
         let triggers = data.as_deref().map(wtg_rs::TriggerData::parse).unwrap_or_default();
+        let ai_functions = wai_rs::functions(data.as_deref().unwrap_or(""), read("UI\\AIEditorData.txt").as_deref().unwrap_or(""));
         let trigger_ui = match (&data, read("UI\\TriggerStrings.txt")) {
             (Some(data), strings) => wtg_rs::ui::Ui::parse(data, strings.as_deref().unwrap_or(""), &|k| names.resolve(k)),
             (None, _) => wtg_rs::ui::Ui::default(),
@@ -314,7 +320,7 @@ impl Names {
                 }
             }
         }
-        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, trigger_ui, trigger_icons, ..names }
+        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, trigger_ui, trigger_icons, ..names }
     }
 
     /// `text` with a key in it replaced by the string it names, and so on

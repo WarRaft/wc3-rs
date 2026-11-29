@@ -951,6 +951,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wai-rs"
+version = "0.1.0"
+dependencies = [
+ "bni-rs",
+ "parser-rs",
+ "wtg-rs",
+]
+
+[[package]]
 name = "walkdir"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1012,6 +1021,7 @@ dependencies = [
  "w3o-rs",
  "w3r-rs",
  "w3s-rs",
+ "wai-rs",
  "wc3-build",
  "wct-rs",
  "wpm-rs",

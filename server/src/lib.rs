@@ -44,6 +44,7 @@ pub mod names;
 pub mod hints;
 pub mod regions;
 pub mod sounds;
+pub mod ai;
 pub mod imports;
 pub mod minimap;
 pub mod placement;

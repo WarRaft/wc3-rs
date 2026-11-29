@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['rawcodes']
+const CURRENT = ['wai']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,28 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'wai', run: async () => {
+            log("an AI editor's file (.wai) shown as text, its conditions as a trigger's lines; an edit saved back into the file")
+            const file = path.join(root, 'GruntMaster.wai')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/AI Scripts/GruntMaster.wai', file)
+            const before = fs.readFileSync(file)
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}))
+            await vscode.window.showTextDocument(doc)
+            const text = doc.getText()
+            check(doc.languageId === 'wai' && text.startsWith('[wai]\nversion=2\nname="Grunt Master"\nrace=2\n'), `shown: ${text.split('\n').slice(0, 4).join(' | ')}`)
+            check(/\n\[condition\]\nindex=0\nname="Barracks 2"\ntest=GetBooleanAnd\(condition:OperatorCompareBoolean\(/.test(text), 'a condition as a call')
+            await until(() => api.serverStatus.steps().length === 0, 'the server idle', 30000)
+            check(vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error).length === 0, 'no problems')
+            const edit = new vscode.WorkspaceEdit()
+            const at = text.indexOf('name="Grunt Master"')
+            edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + 'name="Grunt Master"'.length)), 'name="Grunt Boss"')
+            await vscode.workspace.applyEdit(edit)
+            await doc.save()
+            const after = fs.readFileSync(file)
+            check(after.includes(Buffer.from('Grunt Boss\0')) && after.length === before.length - 2, `saved: ${after.length} bytes (${before.length} before)`)
+            await shot('wai')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'strings', run: async () => {
             log("a file's path and a frame's name where a declaration says one goes: one the project and the game don't have warned of")
             const dir = path.join(root, 'src')

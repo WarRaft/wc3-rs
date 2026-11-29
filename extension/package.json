@@ -252,6 +252,9 @@
             "filenamePattern": "*.{w3s,W3S}"
           },
           {
+            "filenamePattern": "*.{wai,WAI}"
+          },
+          {
             "filenamePattern": "*.{wct,WCT}"
           },
           {
@@ -1193,7 +1196,8 @@
         "icon": {
           "light": "./icons/wai.svg",
           "dark": "./icons/wai.svg"
-        }
+        },
+        "configuration": "./syntaxes/bni.language-configuration.json"
       },
       {
         "id": "w3f",

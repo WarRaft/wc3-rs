@@ -665,7 +665,8 @@ fn in_strict_group(rule: &str) -> bool {
 fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, out: &Out) -> Vec<Diagnostic> {
     // Triggers' text form and a trigger of its own: each value the rest of
     // its line, calls with their own syntax (`wtg_rs::text::parse_bni`).
-    let triggers_text = doc.path.as_deref().is_some_and(crate::triggers::has_call_values);
+    // An AI file's text form too (its conditions' tests are such calls).
+    let triggers_text = doc.path.as_deref().is_some_and(|p| crate::triggers::has_call_values(p) || crate::ai::is_ai_file(p));
     let parsed = if triggers_text { wtg_rs::text::parse_bni(out.text) } else { bni_rs::parse(out.text) };
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
     // The text form of object data (`.w3a` ...): what it can't save, and
@@ -687,6 +688,9 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // Sounds (`.w3s`): what they can't save.
     let sounds = crate::sounds::diagnostics(doc.path.as_deref(), &parsed);
     diags.extend(sounds.iter().map(|e| out.error(e)));
+    // AI files (`.wai`): what they can't save.
+    let ai = crate::ai::diagnostics(doc.path.as_deref(), &parsed, out.text);
+    diags.extend(ai.iter().map(|e| out.error(e)));
     // Imports (`.imp`): what they can't save.
     let imports = crate::imports::diagnostics(doc.path.as_deref(), &parsed);
     diags.extend(imports.iter().map(|e| out.error(e)));

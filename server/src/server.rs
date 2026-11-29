@@ -251,6 +251,9 @@ impl<W: Write> Server<W> {
                     crate::regions::convert(op, &name, &data)
                 } else if crate::sounds::is_sound_file(Path::new(&name)) {
                     crate::sounds::convert(op, &name, &data)
+                } else if crate::ai::is_ai_file(Path::new(&name)) {
+                    let names = ws.names(Path::new(&name));
+                    crate::ai::convert(op, &name, &data, &names.ai_functions)
                 } else if crate::imports::is_import_file(Path::new(&name)) {
                     crate::imports::convert(op, &name, &data)
                 } else if crate::minimap::is_minimap_file(Path::new(&name)) {
