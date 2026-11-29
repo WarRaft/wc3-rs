@@ -64,7 +64,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use image::{imageops, Rgba, RgbaImage};
+use image::{imageops, RgbaImage};
+#[cfg(test)]
+use image::Rgba;
 
 /// The built-in sets' files, by set and name.
 const BUILTIN: &[(&str, &str, &[u8])] = &[
@@ -88,6 +90,30 @@ pub enum Origin {
 }
 
 impl Origin {
+    /// Its files (a folder's, not in its folders), for what a made icon
+    /// depends on.
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        match self {
+            Origin::Builtin(set) => BUILTIN.iter().filter(|(s, _, _)| s == set).map(|(_, n, b)| (n.to_string(), b.to_vec())).collect(),
+            Origin::Folder(dir) => {
+                let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut stack = vec![dir.clone()];
+                while let Some(d) = stack.pop() {
+                    for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            stack.push(p);
+                        } else if let Ok(b) = std::fs::read(&p) {
+                            out.push((p.to_string_lossy().into_owned(), b));
+                        }
+                    }
+                }
+                out.sort();
+                out
+            }
+        }
+    }
+
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         match self {
             Origin::Builtin(set) => BUILTIN.iter().find(|(s, n, _)| s == set && n.eq_ignore_ascii_case(name)).map(|(_, _, b)| b.to_vec()),
@@ -583,6 +609,205 @@ fn data_url(img: &RgbaImage) -> String {
     let mut png = Vec::new();
     let _ = image::codecs::png::PngEncoder::new(&mut png).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8);
     format!("data:image/png;base64,{}", crate::texture::base64(&png))
+}
+
+/// One icon variant the project's icons make: its source, its set, which
+/// variant, the icon's parameters.
+#[derive(Debug, Clone)]
+struct Entry {
+    path: String,
+    name: String,
+    source: PathBuf,
+    settings: String,
+    set: std::sync::Arc<Set>,
+    variant: usize,
+    params: BTreeMap<String, String>,
+}
+
+/// Every variant a project's icons make, by its path in the map (as the
+/// game looks files up: any case, `\`), and where they're kept made.
+#[derive(Debug, Default)]
+pub struct Catalog {
+    entries: std::collections::HashMap<String, Entry>,
+    /// `<project>/.wc3/icons`.
+    cache: PathBuf,
+    quality: u8,
+}
+
+/// A path as the catalog keys it.
+fn key(path: &str) -> String {
+    path.replace('/', "\\").to_ascii_lowercase()
+}
+
+/// Is `path` a picture an icon is made of?
+fn is_source(path: &Path) -> bool {
+    path.extension().is_some_and(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "blp" | "dds" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "psd"))
+}
+
+impl Catalog {
+    /// The icons of a project in `root` with these `[icons]` settings: the
+    /// pictures in its icons folder (not in a set's folder), each with its
+    /// `.bni`, by every variant of its set. A picture whose set isn't
+    /// there makes nothing.
+    pub fn new(root: &Path, icons: &crate::project::Icons) -> Catalog {
+        let mut out = Catalog { entries: Default::default(), cache: root.join(".wc3").join("icons"), quality: icons.quality };
+        if !icons.source.is_dir() {
+            return out;
+        }
+        let sets: Vec<std::sync::Arc<Set>> = sets(&icons.source).into_iter().map(std::sync::Arc::new).collect();
+        let mut pictures = Vec::new();
+        sources(&icons.source, &mut pictures);
+        pictures.sort();
+        for picture in pictures {
+            let settings = std::fs::read_to_string(settings_file(&picture)).unwrap_or_default();
+            let icon = parse_icon(&settings);
+            let wanted = icon.set.clone().unwrap_or_else(|| icons.set.clone());
+            let Some(set) = sets.iter().find(|s| s.name == wanted) else { continue };
+            let name = picture.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            for (i, v) in set.variants.iter().enumerate() {
+                let path = variant_path(set, v, &name, &icon.params);
+                // The first of a name: the folder's order.
+                out.entries.entry(key(&path)).or_insert(Entry { path, name: name.clone(), source: picture.clone(), settings: settings.clone(), set: set.clone(), variant: i, params: icon.params.clone() });
+            }
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The paths it makes, as their sets write them.
+    pub fn paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.entries.values().map(|e| e.path.clone()).collect();
+        out.sort();
+        out
+    }
+
+    /// Does it make `path`?
+    pub fn has(&self, path: &str) -> bool {
+        self.entries.contains_key(&key(path))
+    }
+
+    /// `path` made (kept in the cache by what it's made of: made again
+    /// only when its source, its `.bni`, its set or the quality change),
+    /// and where it's kept.
+    pub fn make(&self, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
+        let e = self.entries.get(&key(path)).ok_or_else(|| format!("no icon makes {path}"))?;
+        let source = std::fs::read(&e.source).map_err(|err| format!("{}: {err}", e.source.display()))?;
+        let variant = &e.set.variants[e.variant];
+        let quality = variant.quality.unwrap_or(self.quality);
+        let ext = Path::new(&e.path.replace('\\', "/")).extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&source, &e.settings, format!("{variant:?}"), &e.params, quality, &e.path).hash(&mut h);
+            for origin in &variant.origins {
+                for (name, bytes) in origin.files() {
+                    (name, bytes).hash(&mut h);
+                }
+            }
+            h.finish()
+        };
+        let kept = self.cache.join(format!("{}-{hash:016x}.{ext}", e.path.rsplit(['\\', '/']).next().unwrap_or("icon").trim_end_matches(&format!(".{ext}"))));
+        if let Ok(bytes) = std::fs::read(&kept) {
+            return Ok((kept, bytes));
+        }
+        let img = render(&e.set, variant, &source_image(&e.source.to_string_lossy(), &source)?, &e.name, &e.params)?;
+        let bytes = encode(&img, &e.path, quality)?;
+        if let Some(wc3) = self.cache.parent() {
+            let _ = std::fs::create_dir_all(&self.cache);
+            // Never in the repository: it's made again from the sources.
+            let ignore = wc3.join(".gitignore");
+            if !ignore.exists() {
+                let _ = std::fs::write(&ignore, "*\n");
+            }
+        }
+        std::fs::write(&kept, &bytes).map_err(|err| format!("{}: {err}", kept.display()))?;
+        Ok((kept, bytes))
+    }
+
+    /// The variants the files `texts` name (a map's files and its script:
+    /// a path anywhere in them, in any case, `\` or `/`, `\\` in a
+    /// string; its extension or another the game tries for a picture),
+    /// and each one's disabled button the game asks for by itself
+    /// (`CommandButtonsDisabled\DIS` and its name), sorted.
+    pub fn named<'a>(&self, texts: impl IntoIterator<Item = &'a [u8]>) -> Vec<String> {
+        let stems: std::collections::HashMap<String, &str> = self.entries.iter().map(|(k, e)| (k.rsplit_once('.').map_or(k.as_str(), |(s, _)| s).to_string(), e.path.as_str())).collect();
+        let mut found = std::collections::BTreeSet::new();
+        for text in texts {
+            let lower = text.to_ascii_lowercase();
+            for token in lower.split(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'\\' | b'/' | b'-'))) {
+                if token.len() < 4 || !token.iter().any(|b| matches!(b, b'\\' | b'/')) {
+                    continue;
+                }
+                let mut path = String::from_utf8_lossy(token).replace('/', "\\");
+                while path.contains("\\\\") {
+                    path = path.replace("\\\\", "\\");
+                }
+                let stem = match path.rsplit_once('.') {
+                    Some((s, ext)) if !ext.contains('\\') => s.to_string(),
+                    _ => path.clone(),
+                };
+                if let Some(p) = stems.get(&stem) {
+                    found.insert(p.to_string());
+                }
+            }
+        }
+        for p in found.clone() {
+            let file = p.rsplit('\\').next().unwrap_or(&p);
+            let disabled = format!("ReplaceableTextures\\CommandButtonsDisabled\\DIS{file}");
+            if let Some(e) = self.entries.get(&key(&disabled)) {
+                found.insert(e.path.clone());
+            }
+        }
+        found.into_iter().collect()
+    }
+}
+
+/// The icons' pictures under `dir`: a set's folder (with a `set.bni`) is
+/// the set's, not icons.
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    if dir.join("set.bni").is_file() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.file_name().is_some_and(crate::project::is_hidden) {
+            continue;
+        }
+        if p.is_dir() {
+            sources(&p, out);
+        } else if is_source(&p) {
+            out.push(p);
+        }
+    }
+}
+
+/// The icons as a layer of the game's files (`game::Lookup::open`): a
+/// variant read is made, and kept.
+#[derive(Debug)]
+pub struct Store(pub Catalog);
+
+impl storm_rs::archive::Store for Store {
+    fn find(&self, name: &str) -> Option<storm_rs::archive::Source> {
+        if !self.0.has(name) {
+            return None;
+        }
+        self.0.make(name).ok().map(|(kept, _)| storm_rs::archive::Source::File(kept))
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        if !self.0.has(name) {
+            return None;
+        }
+        self.0.make(name).ok().map(|(_, b)| b)
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.0.paths()
+    }
 }
 
 /// A pixel, for the tests.

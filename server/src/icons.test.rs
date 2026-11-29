@@ -174,3 +174,40 @@ fn a_preview_shows_every_set_and_variant_with_the_icons_settings() {
     assert!(preview(&picture, b"no", "")["error"].is_string());
     let _ = std::fs::remove_dir_all(&project);
 }
+
+#[test]
+fn a_catalog_finds_the_icons_named_makes_them_once_and_is_a_layer() {
+    let project = dir("catalog");
+    std::fs::write(project.join("wc3.bni"), "[map]\nroot=map\n").unwrap();
+    std::fs::create_dir_all(project.join("icons/heroes")).unwrap();
+    std::fs::create_dir_all(project.join("map")).unwrap();
+    std::fs::write(project.join("icons/heroes/Arthas.png"), png(&solid(70, 70, [200, 200, 0, 255]))).unwrap();
+    std::fs::write(project.join("icons/Arthas.bni"), "").unwrap();
+    std::fs::write(project.join("icons/Cleave.png"), png(&solid(10, 10, [0, 200, 0, 255]))).unwrap();
+    std::fs::write(project.join("icons/Cleave.bni"), "[icon]\nset=reforged\n").unwrap();
+    let (p, _) = crate::project::load(&project, &std::fs::read_to_string(project.join("wc3.bni")).unwrap());
+    let c = Catalog::new(&project, &p.icons);
+    assert_eq!(c.paths().len(), 6 + 4);
+    assert!(c.has("replaceabletextures/commandbuttons/btnarthas.BLP"));
+    assert!(c.has("_hd.w3mod\\ReplaceableTextures\\CommandButtons\\BTNCleave.blp"));
+    // Named in object data (NUL ended), a .txt, JASS; the disabled ones with them.
+    let named = c.named([
+        b"\0ReplaceableTextures\\PassiveButtons\\PASBTNArthas.blp\0".as_slice(),
+        b"Art=ReplaceableTextures/CommandButtons/BTNArthas.tga,x".as_slice(),
+        b"\"ReplaceableTextures\\\\CommandButtons\\\\BTNArthasX.blp\"".as_slice(),
+    ]);
+    assert_eq!(named, ["ReplaceableTextures\\CommandButtonsDisabled\\DISBTNArthas.blp", "ReplaceableTextures\\CommandButtonsDisabled\\DISPASBTNArthas.blp", "ReplaceableTextures\\CommandButtons\\BTNArthas.blp", "ReplaceableTextures\\PassiveButtons\\PASBTNArthas.blp"]);
+    let (kept, first) = c.make("ReplaceableTextures\\CommandButtons\\BTNArthas.blp").unwrap();
+    assert!(kept.starts_with(project.join(".wc3/icons")) && first.starts_with(b"BLP1"));
+    std::fs::write(&kept, b"kept").unwrap();
+    assert_eq!(c.make("ReplaceableTextures\\CommandButtons\\BTNArthas.blp").unwrap().1, b"kept", "made once");
+    // Its source changed: made again.
+    std::fs::write(project.join("icons/heroes/Arthas.png"), png(&solid(70, 70, [0, 0, 0, 255]))).unwrap();
+    assert!(c.make("ReplaceableTextures\\CommandButtons\\BTNArthas.blp").unwrap().1.starts_with(b"BLP1"));
+    // The project's lookup has them over the game, under the roots.
+    let (game, _) = crate::game::Lookup::of(&p).open();
+    let (bytes, _) = game.read("ReplaceableTextures\\CommandButtons\\BTNArthas.blp").unwrap();
+    assert!(bytes.starts_with(b"BLP1"));
+    assert!(game.read("ReplaceableTextures\\CommandButtons\\BTNNobody.blp").is_none());
+    let _ = std::fs::remove_dir_all(&project);
+}

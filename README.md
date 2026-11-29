@@ -1473,8 +1473,19 @@ make a set). `[icons] set=` is the default set, `quality=` BLP's.
 The image viewer's As Icon shows every set's variants of a picture, and
 changes its `.bni` (`[icon]`'s lines, in its editor when it's open),
 the preview following the text (`ClientMsg::Icons`, kind 11, answered
-by `Icons`, 136). Next: the variants a map names made when looked up
-(the game's lookup, the editor, Test Map, a build), kept in `.wc3/`.
+by `Icons`, 136).
+
+The variants are made when they're looked up (`icons::Catalog`): a
+project's lookup has them as a layer over the game's files and under the
+roots (`icons::Store`; a root's own file of the name wins), so the World
+Editor and every tool reading the project's files see them; each is kept
+made in `.wc3/icons/` beside `wc3.bni` (`.wc3/.gitignore` is `*`), made
+again when its source, its `.bni`, its set or the quality change. A build
+puts in the map the ones a file of the map or its script names (a path in
+any case, `/` or `\`, `\\` in a string, any picture extension) and each
+one's disabled button, which the game asks for by itself
+(`CommandButtonsDisabled\DIS…`); the icons' folder is never built, even
+inside a root.
 
 ## Textures
 

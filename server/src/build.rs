@@ -217,10 +217,49 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         }
     }
 
+    made.extend(icons(project, &files, &made, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
     run_externals(project, &script.externals, &out, &mut notes)?;
     Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&script.text).count(), triggers, notes, errors })
+}
+
+/// The icons the map names (`crate::icons`): made of their sources, each
+/// one a path in the map's files or what the build made (its script)
+/// names, and the disabled button of each, which the game asks for by
+/// itself; not one a root has (its own file wins).
+fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Game, notes: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>, Vec<String>> {
+    let catalog = crate::icons::Catalog::new(&project.root, &project.icons);
+    if catalog.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Their pictures and sounds name nothing.
+    let skip = |n: &str| {
+        let n = n.to_ascii_lowercase();
+        [".blp", ".dds", ".tga", ".png", ".jpg", ".mp3", ".wav", ".ogg", ".flac"].iter().any(|e| n.ends_with(e))
+    };
+    let made_names: std::collections::HashSet<String> = made.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+    let texts: Vec<Vec<u8>> = files
+        .iter()
+        .filter(|(k, _)| !skip(k) && !made_names.contains(*k))
+        .filter_map(|(_, (name, _))| game.read(name).map(|(b, _)| b))
+        .chain(made.iter().map(|(_, b)| b.clone()))
+        .collect();
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for path in catalog.named(texts.iter().map(Vec::as_slice)) {
+        if files.contains_key(&path.to_ascii_lowercase()) {
+            continue;
+        }
+        match catalog.make(&path) {
+            Ok((_, bytes)) => out.push((path, bytes)),
+            Err(e) => errors.push(format!("{path}: {e}")),
+        }
+    }
+    if !out.is_empty() {
+        notes.push(format!("{} icons made of their sources", out.len()));
+    }
+    if errors.is_empty() { Ok(out) } else { Err(errors) }
 }
 
 /// `args` split as a command line: by spaces, a `"..."` one argument
@@ -509,7 +548,9 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
                         // Among the sources too (a package: a hero's code, model
                         // and textures together), a file is the map's unless it's
                         // code (`left_out`).
-                        if hidden || path == out || crate::map::is_map_name(&path) || left_out(&name) {
+                        // The icons' sources make the map's icons; they're
+                        // never in it.
+                        if hidden || path == out || crate::map::is_map_name(&path) || left_out(&name) || path.starts_with(&project.icons.source) {
                             continue;
                         }
                         files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));

@@ -115,7 +115,7 @@ pub struct Project {
 
 /// `[icons]`: where the icons' sources are, and how they're made
 /// (`crate::icons`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Icons {
     /// `source=`: the folder of the icons' sources (pictures, each with a
     /// `.bni` of the same name, and the project's sets, folders with a

@@ -201,6 +201,9 @@ pub struct Lookup {
     /// 2.0's Definitive graphics over the rest (`de=1`, HD as well).
     pub de: bool,
     pub locale: Option<String>,
+    /// The project's folder and its `[icons]`: the icons its sources make
+    /// (`crate::icons::Store`), over the game's files and under the roots.
+    pub icons: Option<(PathBuf, crate::project::Icons)>,
 }
 
 impl Lookup {
@@ -212,6 +215,7 @@ impl Lookup {
             hd: project.hd,
             de: project.de,
             locale: project.locale.clone(),
+            icons: Some((project.root.clone(), project.icons.clone())),
         }
     }
 
@@ -225,7 +229,7 @@ impl Lookup {
         // By the path, so it holds for a map the project names nowhere.
         let map = path.ancestors().skip(1).find(|a| crate::map::is_map_name(a));
         match map.filter(|m| !project.roots.iter().any(|r| r == m)) {
-            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone() },
+            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None },
             None => Lookup::of(project),
         }
     }
@@ -243,6 +247,12 @@ impl Lookup {
         let tileset = if self.game.iter().any(|f| crate::casc::is_storage(f)) { self.tileset() } else { None };
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
         let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref());
+        if let Some((root, icons)) = &self.icons {
+            let catalog = crate::icons::Catalog::new(root, icons);
+            if !catalog.is_empty() {
+                game.0.push_store(Box::new(crate::icons::Store(catalog)));
+            }
+        }
         for root in self.roots.iter().filter(|r| r.exists()) {
             if let Err(e) = game.0.push(root) {
                 errors.push(e);
@@ -272,9 +282,10 @@ impl Lookup {
     /// Does a change to `path` change what these layers give of the files
     /// the caller reads: in a game folder, what `in_game` says (a change to
     /// one of its archives, or to one of those files in it); in a root,
-    /// anything (the root map itself, or a file under a root folder).
+    /// anything (the root map itself, or a file under a root folder); in
+    /// the icons' folder, anything (what icons it makes).
     pub fn affected_by(&self, path: &Path, in_game: impl Fn(&Path, &Path) -> bool) -> bool {
-        self.game.iter().any(|folder| in_game(folder, path)) || self.roots.iter().any(|root| path.starts_with(root))
+        self.game.iter().any(|folder| in_game(folder, path)) || self.roots.iter().any(|root| path.starts_with(root)) || self.icons.as_ref().is_some_and(|(_, icons)| path.starts_with(&icons.source))
     }
 }
 

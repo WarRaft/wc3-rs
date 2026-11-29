@@ -396,3 +396,45 @@ fn a_protected_lua_maps_own_script_is_kept() {
     assert_eq!(a.read_file("war3map.lua").unwrap(), script);
     assert!(a.read_file("war3map.j").is_err());
 }
+
+/// Icons of the project's sources: the ones the map names made into it
+/// with the disabled button the game asks for by itself; the sources
+/// never, even in a root.
+#[test]
+fn the_icons_the_map_names_are_made_into_it_and_their_sources_left_out() {
+    let tmp = crate::project::tests::TempDir::new("icons");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("map/icons/sets/mine")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("map/war3map.w3i"), w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap()).unwrap();
+    let png = |c: [u8; 4]| {
+        let t = crate::texture::convert("x.tga", &[[0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 32, 0x28].as_slice(), &[c[2], c[1], c[0], c[3]].repeat(64)].concat(), crate::texture::Target::Png).unwrap();
+        t
+    };
+    std::fs::write(root.join("map/icons/Fire.png"), png([255, 0, 0, 255])).unwrap();
+    std::fs::write(root.join("map/icons/Ice.png"), png([0, 0, 255, 255])).unwrap();
+    // A set of the project's: its folder isn't an icon.
+    std::fs::write(root.join("map/icons/sets/mine/set.bni"), "[set]\nname=mine\n[X]\npath=X%name%.tga\nfit=4\n").unwrap();
+    std::fs::write(root.join("map/icons/sets/mine/frame.png"), png([0, 0, 0, 255])).unwrap();
+    // Named by the code, as JASS writes a string, without its extension.
+    std::fs::write(root.join("src/main.j"), "function main takes nothing returns nothing\n    local string s = \"ReplaceableTextures\\\\CommandButtons\\\\BTNFire\"\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n").unwrap();
+    std::fs::write(root.join("wc3.bni"), "[map]\nroot=map\n[code]\nsources=src\n[icons]\nsource=map/icons\n[build]\n").unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    let mut names: Vec<String> = a.list_files().into_iter().filter(|n| !n.starts_with('(')).collect();
+    names.sort();
+    assert_eq!(names, ["ReplaceableTextures\\CommandButtonsDisabled\\DISBTNFire.blp", "ReplaceableTextures\\CommandButtons\\BTNFire.blp", "war3map.j", "war3map.w3i"]);
+    assert!(b.notes.iter().any(|n| n == "2 icons made of their sources"), "{:?}", b.notes);
+    let btn = crate::texture::decode(&a.read_file("ReplaceableTextures\\CommandButtons\\BTNFire.blp").unwrap());
+    assert_eq!((btn.width, btn.height), (64, 64));
+    // Kept made, out of the repository.
+    assert_eq!(std::fs::read_to_string(root.join(".wc3/.gitignore")).unwrap(), "*\n");
+    assert_eq!(std::fs::read_dir(root.join(".wc3/icons")).unwrap().count(), 2);
+    // A root's own file of the name wins.
+    std::fs::create_dir_all(root.join("map/ReplaceableTextures/CommandButtons")).unwrap();
+    std::fs::write(root.join("map/ReplaceableTextures/CommandButtons/BTNFire.blp"), b"mine").unwrap();
+    let b = build_at(root, None).unwrap();
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert_eq!(a.read_file("ReplaceableTextures\\CommandButtons\\BTNFire.blp").unwrap(), b"mine");
+    assert!(a.read_file("ReplaceableTextures\\CommandButtonsDisabled\\DISBTNFire.blp").is_ok());
+}
