@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 parser-rs = { path = "../../parser-rs" }
 jass-rs = { path = "../../jass-rs" }
+native-rs = { path = "../../native-rs" }
 zinc-rs = { path = "../../zinc-rs" }
 lua-rs = { path = "../../lua-rs" }
 as-rs = { path = "../../as-rs" }

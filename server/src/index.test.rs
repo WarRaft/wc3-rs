@@ -95,6 +95,12 @@ fn hover_shows_the_declaration_line() {
     let a = ask(&ws, &tmp, QueryKind::Hover, 4, 22);
     assert_eq!(a.text, "```jass\nnative GetUnitX takes unit whichUnit returns real\n```\n*common.j:2*");
 
+    // Its doc comment (jassdoc's format) under it.
+    let documented = "type unit extends handle\n/**\nWhere it stands.\n@param whichUnit The unit.\n@async\n*/\nnative GetUnitX takes unit whichUnit returns real\n";
+    let (tmp, ws) = workspace("index-hover-doc", &[("common.j", documented), ("main.j", MAIN)]);
+    let a = ask(&ws, &tmp, QueryKind::Hover, 4, 22);
+    assert!(a.text.ends_with("*common.j:7*\n\nWhere it stands.\n\n- `whichUnit` — The unit.\n\n*Asynchronous: its result may differ between players.*"), "{}", a.text);
+
     // Undeclared: said so.
     let (tmp, ws) = workspace("index-hover-none", &[("main.j", MAIN)]);
     let a = ask(&ws, &tmp, QueryKind::Hover, 4, 22);

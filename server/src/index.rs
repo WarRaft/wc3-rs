@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use parser_rs::{Occurrence, Scope, SymbolKind};
 
-use crate::document::{Document, LineIndex, Position, Range};
+use crate::document::{Document, Language, LineIndex, Position, Range};
 use crate::workspace::Workspace;
 
 /// What the editor asks.
@@ -644,7 +644,14 @@ fn hover(target: &Occurrence, decls: &[(&str, &Document, &Occurrence)]) -> Strin
         } else {
             format!("{file}:{}, in `{}`", o.line, o.namespace)
         };
-        parts.push(format!("```{}\n{line}\n```\n*{place}*", doc.language.id()));
+        let mut part = format!("```{}\n{line}\n```\n*{place}*", doc.language.id());
+        // Its doc comment (jassdoc's format, `native_rs`): a JASS one's.
+        if doc.language == Language::Jass
+            && let Some(d) = native_rs::comment_above(&doc.text, o.line).map(|c| native_rs::parse(&c)).filter(|d| !d.is_empty())
+        {
+            part += &format!("\n\n{}", d.markdown());
+        }
+        parts.push(part);
     }
     if decls.len() > MAX_HOVER {
         parts.push(format!("*and {} more declarations*", decls.len() - MAX_HOVER));

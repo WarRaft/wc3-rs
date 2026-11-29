@@ -494,6 +494,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-rs"
+version = "0.1.0"
+dependencies = [
+ "parser-rs",
+]
+
+[[package]]
 name = "notify"
 version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -991,6 +998,7 @@ dependencies = [
  "jass-rs",
  "lua-rs",
  "mmp-rs",
+ "native-rs",
  "notify",
  "parser-rs",
  "shd-rs",

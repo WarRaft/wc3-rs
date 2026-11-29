@@ -62,11 +62,16 @@ item's details are in its section below):
     link softly, by their text alone (see
     [Frame definitions](#frame-definitions-fdf)); a declaration will
     pin what a literal means.
-  - **Where it's written**: an extended declaration or a doc comment,
-    for the game's natives (whose `common.j` can't be edited) and a
-    map's own functions alike; decided with `native-rs`, a base of the
-    natives: their comments, examples of use and users' comments,
-    gathered in one place, that the IDE's hints come from.
+  - **Where it's written** (decided, 2026-11-29): a doc comment above
+    the declaration, jassdoc's format with our tags (`@param unitid
+    @rawcode unit`, `@param path @file`, `@frame`, `@frametype`,
+    `@color red green blue alpha`), for the game's natives and a map's
+    own functions alike; `../native-rs` reads them (`comment_above`,
+    `parse`). The base of the natives is built on jassdoc's
+    descriptions (its license, none given, to be settled first).
+  - done: a JASS declaration's doc comment shown in its hover (the
+    server's `index::hover`, `native_rs::Doc::markdown`): description,
+    arguments with their meanings, notes, bugs, patch, async.
 - **MCP: what the editor can do and the agent can't yet** (see
   [MCP](#mcp); navigation, `code_definition` / `code_references` /
   `code_symbols`, is done). In order:
