@@ -29,7 +29,15 @@ item's details are in its section below):
   What's left of it, beyond the steps:
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
-  - the AI editor (not started).
+  - the AI editor, in steps: (1) done: `../wai-rs` reads and writes
+    `.wai` (Blizzard's two byte for byte; the community's layout
+    corrected on them); (2) its text form, as the other files have
+    (BNI in VS Code, MCP tools); (3) the AI Editor's panel in the World
+    Editor (heroes and skills, build, harvest, targets, groups and
+    waves, conditions as the trigger editor's phrases); (4) the script
+    it makes (`.ai` over `common.ai`), as World Editor's Export: needs
+    scripts World Editor made to fit (Blizzard's `Scripts\*.ai` are
+    written by hand, not exported).
 - **Languages as sections** (see [Languages](#languages)): done. The
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
   `enable`, `[jass] strict` and `file=`), a file's header settings, lint
