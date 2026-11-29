@@ -100,7 +100,9 @@ item's details are in its section below):
   - Done too: lights edited (Effects; `SetLight`, `AddLight`); colours
     read as the game does (a static one red, green, blue, keys blue
     first: Waric's);
-  - Retera's: attachments edited, cameras edited, sequences added and their
+  - Done too: attachment points edited (Effects; `SetAttachment`,
+    `AddAttachment`);
+  - Retera's: cameras edited, sequences added and their
     extents.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's

@@ -1280,6 +1280,8 @@ void main() { color = v_color; }`
      * pivot, or a copy of one. Each change an operation on the text.
      */
     const EMITTER_FILTERS = ['Blend', 'Additive', 'Modulate', 'Modulate2x', 'AlphaKey']
+    /** The attachment points' names the game knows (each with " Ref"). */
+    const ATTACH_NAMES = ['Origin', 'Overhead', 'Head', 'Chest', 'Hand Left', 'Hand Right', 'Foot Left', 'Foot Right', 'Weapon', 'Weapon Left', 'Weapon Right', 'Sprite First', 'Sprite Second', 'Sprite Third', 'Sprite Fourth', 'Sprite Fifth', 'Sprite Sixth', 'Medium', 'Large', 'Mount', 'Rear', 'Left', 'Right']
     const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')
     const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
     function particles() {
@@ -1339,11 +1341,38 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
 <div class="row"><button data-copy-light="${esc(l.name)}" title="Another as it, at the same place">Copy</button></div></details>`
         }
         html += `<div class="row"><button id="light-add" title="A white omnidirectional light, under the bone picked above">+ Light</button></div>`
+        // The attachment points (Retera's): each its name (where things
+        // attach), parent, pivot, the model on it.
+        const atch = (info.extras ?? []).filter(e => e.kind === 'attachment')
+        const parents = sel => `<option value=""${sel ? '' : ' selected'}>(at the top)</option>` + (info.bones ?? []).map(b => `<option value="${esc(b.name)}"${b.name === sel ? ' selected' : ''}>${esc(b.name)}</option>`).join('')
+        html += `<h3>Attachment points (${atch.length})</h3><datalist id="attach-names">${ATTACH_NAMES.map(n => `<option value="${n} Ref">`).join('')}</datalist>`
+        for (const a of atch) {
+            html += `<details class="emitter" data-name="${esc(a.name)}"${state.openEmitters?.has(a.name) ? ' open' : ''}><summary><b>${esc(a.name)}</b>${a.parent ? ` <span class="dim">under ${esc(a.parent)}</span>` : ''}</summary>
+<div class="row"><label>name <input type="text" list="attach-names" data-at="${esc(a.name)}" data-k="rename" value="${esc(a.name)}" title="Where things attach (Enter)"></label></div>
+<div class="row"><label>under <select data-at="${esc(a.name)}" data-k="parent">${parents(a.parent)}</select></label></div>
+<div class="row">pivot ${a.pivot.map((v, i) => `<input type="number" step="1" data-at="${esc(a.name)}" data-k="pivot" data-i="${i}" value="${Math.round(v * 1000) / 1000}" class="small">`).join('')}</div>
+<div class="row"><label>model <input type="text" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div></details>`
+        }
+        html += `<div class="row"><input type="text" id="attach-name" list="attach-names" placeholder="Origin Ref"> <button id="attach-add" title="An attachment point under the bone picked above, at its pivot">+ Attachment</button></div>`
         root.innerHTML = html
         root.scrollTop = top
     }
     const onParticles = e => {
         const el = e.target
+        // An attachment point's field.
+        if (el.dataset.at && e.type === 'change') {
+            const k = el.dataset.k
+            const a = state.info.extras.find(x => x.kind === 'attachment' && x.name === el.dataset.at)
+            if (k === 'pivot') {
+                const pivot = a.pivot.slice()
+                pivot[Number(el.dataset.i)] = Number(el.value)
+                change({op: 'set_attachment', name: a.name, pivot})
+            } else if (k === 'parent') change({op: 'set_attachment', name: a.name, parent: el.value || null})
+            else if (k === 'rename') {
+                if (el.value.trim() && el.value.trim() !== a.name) change({op: 'set_attachment', name: a.name, rename: el.value.trim()})
+            } else change({op: 'set_attachment', name: a.name, path: el.value.trim()})
+            return
+        }
         // A light's field.
         if (el.dataset.li && e.type === 'change') {
             const k = el.dataset.k
@@ -1406,6 +1435,11 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             let n = 2
             while (state.info.lights.some(x => x.name === `${from}${n}`)) n++
             change({op: 'add_light', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.id === 'attach-add') {
+            const name = $('attach-name').value.trim() || 'Origin Ref'
+            const parent = $('emitter-parent').value || null
+            const pivot = (state.info.bones ?? []).find(b => b.name === parent)?.pivot ?? [...state.target]
+            change({op: 'add_attachment', name, parent, pivot})
         } else if (e.target.id === 'light-add') {
             const name = $('emitter-name').value.trim() || 'Light'
             const parent = $('emitter-parent').value || null
@@ -1486,9 +1520,9 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 sendLayers()
             }
             if (data.change) change(...data.change)
-            if (data.openLight) {
+            if (data.openLight || data.openAttachments) {
                 state.openEmitters ??= new Set()
-                for (const l of state.info.lights ?? []) state.openEmitters.add(l.name)
+                for (const l of data.openLight ? state.info.lights ?? [] : (state.info.extras ?? []).filter(e => e.kind === 'attachment')) state.openEmitters.add(l.name)
                 particles()
             }
             if (data.particles !== undefined) {

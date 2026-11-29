@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-lights']
+const CURRENT = ['model-attachments']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,30 +83,32 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-lights', run: async () => {
-            log("a model's lights edited in the viewer's Effects, as Retera's: the waygate's, its kind, colour and intensity set, one copied, one new; each an edit of the text (the colour as red, green, blue, the file's blue first), undone by VS Code")
-            const file = path.join(root, 'Waygate.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Buildings/Other/Waygate/Waygate.mdx', file)
+        {name: 'model-attachments', run: async () => {
+            log("a model's attachment points edited in the viewer's Effects, as Retera's: the footman's, one renamed, moved and given a model, one new under a bone; each an edit of the text (ATCH, its visibility kept), undone by VS Code")
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const l = v.info.lights[0]
-            check(!!l, `its lights: ${v.info.lights.map(x => `${x.name} (${['omni', 'directional', 'ambient'][x.kind]}, colour ${x.color.map(c => c.toFixed(2))}, ${x.attenuation_start}-${x.attenuation_end}${x.keyed.length ? `; keyed: ${x.keyed.join(', ')}` : ''})`).join('; ')}`)
-            await test({particles: true})
-            await test({change: [{op: 'set_light', name: l.name, kind: 'Directional', color: [1, 0.5, 0], intensity: 3}]})
-            await until(() => v.info.lights[0]?.kind === 1, 'directional, orange', 30000)
-            const now = v.info.lights[0]
-            const said = doc.getText().split('\n').find(x => /^\s*(static )?Color/i.test(x) && /0\.5/.test(x)) ?? '(none)'
-            check(now.color[0] === 1 && now.color[1] === 0.5 && now.color[2] === 0 && /\{ 0, 0\.5, 1 \}/.test(said), `${l.name}: ${v.rendered.said}; its MDL colour blue first: ${said.trim()}`)
-            await test({change: [{op: 'add_light', name: `${l.name}b`, like: l.name, parent: l.parent, pivot: l.pivot}, {op: 'add_light', name: 'NewLight', pivot: [0, 0, 100]}]})
-            await until(() => v.info.lights.length === 3, 'copied, a new one', 30000)
-            check(true, `copied and added: ${v.info.lights.map(x => x.name).join(', ')}`)
+            const atch = () => v.info.extras.filter(e => e.kind === 'attachment')
+            const first = atch().find(a => a.name === 'Overhead Ref') ?? atch()[0]
+            check(atch().length > 0, `its attachment points: ${atch().map(a => `${a.name}${a.parent ? ` (under ${a.parent})` : ''}`).join(', ')}`)
+            await test({particles: true, show: {attachments: true, bones: true}})
+            await test({change: [{op: 'set_attachment', name: first.name, rename: 'Sprite First Ref', pivot: [first.pivot[0], first.pivot[1], first.pivot[2] + 60], path: 'Abilities\\Spells\\Other\\TalkToMe\\TalkToMe.mdx'}]})
+            await until(() => atch().some(a => a.name === 'Sprite First Ref'), 'renamed, moved, a model on it', 30000)
+            const moved = atch().find(a => a.name === 'Sprite First Ref')
+            check(Math.abs(moved.pivot[2] - first.pivot[2] - 60) < 0.01 && moved.path.endsWith('TalkToMe.mdx'), `${first.name}: ${v.rendered.said}; now at ${moved.pivot.map(x => x.toFixed(1))}, ${moved.path}`)
+            const bone = v.info.bones.find(b => /hand/i.test(b.name)) ?? v.info.bones[0]
+            await test({change: [{op: 'add_attachment', name: 'Sprite Second Ref', parent: bone.name, pivot: bone.pivot}]})
+            await until(() => atch().some(a => a.name === 'Sprite Second Ref'), 'a new one', 30000)
+            const added = atch().find(a => a.name === 'Sprite Second Ref')
+            check(added.parent === bone.name, `added under ${bone.name} (${bone.kind} ${bone.id}): its parent ${added.parent}, ${v.rendered.said}`)
+            await test({openAttachments: true})
             await sleep(1000)
-            await test({openLight: true})
-            await shot('lights')
+            await shot('attachments')
             for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
