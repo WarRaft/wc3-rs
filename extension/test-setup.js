@@ -34,7 +34,7 @@ function findWine() {
     const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), '/usr/local/bin', '/opt/homebrew/bin']
     for (const dir of dirs) for (const name of ['wine', 'wine64']) if (isFile(path.join(dir, name))) return path.join(dir, name)
     if (process.platform === 'darwin') {
-        for (const apps of ['/Applications', path.join(os.homedir(), 'Applications')]) {
+        for (const apps of ['/Applications', path.join(os.homedir(), 'Applications'), path.join(os.homedir(), 'Library', 'Application Support', 'wc3', 'wine')]) {
             for (const app of ['Wine Devel.app', 'Wine Staging.app', 'Wine Stable.app']) {
                 const wine = path.join(apps, app, 'Contents', 'Resources', 'wine', 'bin', 'wine')
                 if (isFile(wine)) return wine

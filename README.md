@@ -376,7 +376,11 @@ enable=0
   `wine-stable` was disabled in 2026, failing Gatekeeper; Whisky is no
   longer kept up; Porting Kit dropped), on Linux the distribution's
   package; installing it is the user's (the assistant doesn't fetch and
-  unquarantine it). Reforged on macOS needs none of it.
+  unquarantine it unasked). Our own place for it is looked in too,
+  `~/Library/Application Support/wc3/wine` (where the user had Gcenx's
+  wine-devel 11.21 unpacked, 2026-11-29: Test Map of CruiserCommand on
+  1.26a started the game through it, its prefix made on the first run).
+  Reforged on macOS needs none of it.
 - **Languages.** A file's language and dialect come from the language
   sections, its header's settings over them (see [Languages](#languages)):
   a `.j` file is vJASS by default. **Code the game runs as it is is

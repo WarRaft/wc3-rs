@@ -81,7 +81,8 @@ pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, S
 /// Wine, where it is: `WC3_WINE`, else `wine` (or `wine64`) on the
 /// `PATH`, in `/usr/local/bin` or `/opt/homebrew/bin`, else on macOS a
 /// WineHQ (or Gcenx's) `Wine Devel`, `Wine Staging`, `Wine Stable` app in
-/// `/Applications` or `home`'s `Applications`.
+/// `/Applications`, `home`'s `Applications` or our own place for it,
+/// `~/Library/Application Support/wc3/wine`.
 pub fn find_wine(home: &Path, macos: bool) -> Option<PathBuf> {
     if let Some(w) = std::env::var_os("WC3_WINE").map(PathBuf::from).filter(|w| w.is_file()) {
         return Some(w);
@@ -97,7 +98,9 @@ pub fn find_wine(home: &Path, macos: bool) -> Option<PathBuf> {
         }
     }
     if macos {
-        for apps in [PathBuf::from("/Applications"), home.join("Applications")] {
+        // Our own place for it too (Gcenx's build unpacked there).
+        let ours = home.join("Library/Application Support/wc3/wine");
+        for apps in [PathBuf::from("/Applications"), home.join("Applications"), ours] {
             for app in ["Wine Devel.app", "Wine Staging.app", "Wine Stable.app"] {
                 let w = apps.join(app).join("Contents/Resources/wine/bin/wine");
                 if w.is_file() {
