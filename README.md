@@ -74,11 +74,12 @@ item's details are in its section below):
 - **MCP: what the editor can do and the agent can't yet** (see
   [MCP](#mcp); navigation, `code_definition` / `code_references` /
   `code_symbols`, is done). In order:
-  - `obj_values`: an object's every field as the game sees it (the
+  - done: `obj_values`, an object's every field as the game sees it (the
     game's tables and profiles with the map's object data over them:
-    `wc3_editor::objdata`), not only what the map changes (`obj_get`);
-    `obj_find`: the game's standard objects by name or a field's value
-    (the rawcode of Blizzard, the units with more than 1000 hit points);
+    `wc3_editor::objdata::rows`, the object editor's own), not only what
+    the map changes (`obj_get`); `obj_find`, the objects (the game's and
+    the map's) by name or a field's value (the units with more than 1000
+    hit points);
   - `map_derive`: what World Editor makes again on save after the
     terrain or what's placed changed (`w3e_brush`, `w3e_tiles`,
     `doo_new` ...): `war3map.wpm` (`wc3_editor::pathing`), the minimap's

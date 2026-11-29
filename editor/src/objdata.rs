@@ -196,6 +196,100 @@ impl Standard {
     }
 }
 
+/// One field of an object as the object editor shows it: the map's value
+/// over the game's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Its id (`uhpm`).
+    pub field: String,
+    /// Its name, as World Editor's metadata names it (plain, no colours).
+    pub name: String,
+    pub category: String,
+    pub ty: String,
+    /// Its level (from 1), 0 for a field without levels.
+    pub level: u32,
+    /// Its data column (an ability's), 0 for none.
+    pub column: u32,
+    /// The value as the game sees it: the map's change (a string of the
+    /// map's as written: `TRIGSTR_7`), else the game's.
+    pub value: String,
+    /// The game's own.
+    pub default: String,
+    /// Whether the map changes it.
+    pub changed: bool,
+}
+
+/// An object's fields as the object editor shows them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rows {
+    /// The standard object it starts from (itself, for a standard one).
+    pub base: Rawcode,
+    /// How many levels it has (its levels field, the map's or the game's).
+    pub levels: u32,
+    /// Its fields, by category, name and level.
+    pub rows: Vec<Row>,
+}
+
+/// Every field of object `id` of `kind` as the game sees it: the map's
+/// object data `data` (its version `version`) over the game's standard
+/// objects `std`, each field `meta` has for it (a unit's are a unit's, a
+/// hero's or a building's; an ability's as many levels as it has).
+/// `None` when it's neither the map's nor the game's.
+pub fn rows(kind: Kind, id: Rawcode, std: &Standard, meta: &Metadata, data: Option<&ObjectData>, version: u32) -> Option<Rows> {
+    let object = data.and_then(|d| find(d, id).map(|(custom, i)| if custom { &d.customs[i] } else { &d.originals[i] }));
+    let base = object.map_or(id, |o| o.base);
+    let base_text = base.to_string();
+    if object.is_none_or(|o| o.id == Rawcode::NONE) && !std.has(&id.to_string()) {
+        return None;
+    }
+    let leveled = kind.has_levels(version);
+    let own = |field, level, column| object.and_then(|o| o.mods().filter(|m| m.field == field && m.level == level && m.column == column).last());
+    // How many levels: its levels field, the map's or the game's.
+    let levels = levels_key(kind)
+        .and_then(|key| {
+            let (field, f) = meta.fields().find(|(_, f)| f.key.eq_ignore_ascii_case(key) && meta.applies(kind, base, f))?;
+            let column = if kind == Kind::Ability { f.column } else { 0 };
+            let v = own(field, 0, column).map(|m| shown(&m.value)).or_else(|| std.value(&base_text, f, 0))?;
+            v.trim().parse::<f64>().ok()
+        })
+        .map_or(1, |n| (n as u32).clamp(1, 100));
+    // A unit's fields are a unit's, a hero's or a building's (a hero's
+    // id a capital first, as the game tells them; a building by its
+    // `isbldg`, the map's or the game's).
+    let which = (kind == Kind::Unit).then(|| {
+        let building = meta
+            .keys(kind, base)
+            .field("isbldg")
+            .and_then(|f| own(f, 0, 0))
+            .map(|m| shown(&m.value))
+            .or_else(|| std.get(&base_text, "isbldg").map(String::from))
+            .is_some_and(|v| v.trim() == "1");
+        if base.0[0].is_ascii_uppercase() { 1 } else if building { 2 } else { 0 }
+    });
+    let mut rows = Vec::new();
+    for (field, f) in meta.fields().filter(|(_, f)| meta.applies(kind, base, f) && which.is_none_or(|w| Metadata::for_unit(f, w))) {
+        let column = if leveled && kind == Kind::Ability { f.column } else { 0 };
+        let levels_of: Vec<u32> = if leveled && f.levels { (1..=levels).collect() } else { vec![0] };
+        for level in levels_of {
+            let default = std.value(&base_text, f, level).unwrap_or_default();
+            let changed = own(field, level, column);
+            rows.push(Row {
+                field: field.to_string(),
+                name: wc3_server::names::plain(&f.name),
+                category: f.category.clone(),
+                ty: f.ty.clone(),
+                level,
+                column,
+                value: changed.map_or_else(|| default.clone(), |m| shown(&m.value)),
+                default,
+                changed: changed.is_some(),
+            });
+        }
+    }
+    rows.sort_by(|a, b| (&a.category, &a.name, a.level).cmp(&(&b.category, &b.name, b.level)));
+    Some(Rows { base, levels, rows })
+}
+
 /// An object's id as the list names it: its own, or a standard one's.
 pub fn id_of(o: &Object) -> Rawcode {
     if o.id == Rawcode::NONE { o.base } else { o.id }

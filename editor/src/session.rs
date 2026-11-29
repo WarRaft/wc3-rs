@@ -1862,60 +1862,27 @@ impl Session {
         let std = &self.object_tables.standard[&kind];
         let meta = &self.object_tables.meta[&kind];
         let data = self.placed.objects.get(&kind);
-        let object = data.and_then(|d| crate::objdata::find(d, code).map(|(custom, i)| if custom { &d.customs[i] } else { &d.originals[i] }));
-        let base = object.map_or(code, |o| o.base);
-        let base_text = base.to_string();
-        if object.is_none_or(|o| o.id == parser_rs::bin::Rawcode::NONE) && !std.has(id) {
-            return none();
-        }
         let version = data.map_or(self.object_version(), |d| d.version);
-        let leveled = kind.has_levels(version);
-        let own = |field, level, column| object.and_then(|o| o.mods().filter(|m| m.field == field && m.level == level && m.column == column).last());
-        // How many levels: its levels field, the map's or the game's.
-        let levels = crate::objdata::levels_key(kind)
-            .and_then(|key| {
-                let (field, f) = meta.fields().find(|(_, f)| f.key.eq_ignore_ascii_case(key) && meta.applies(kind, base, f))?;
-                let column = if kind == w3abdhqtu_rs::Kind::Ability { f.column } else { 0 };
-                let v = own(field, 0, column).map(|m| crate::objdata::shown(&m.value)).or_else(|| std.value(&base_text, f, 0))?;
-                v.trim().parse::<f64>().ok()
+        let Some(o) = crate::objdata::rows(kind, code, std, meta, data, version) else { return none() };
+        let object = data.and_then(|d| crate::objdata::find(d, code).map(|(custom, i)| if custom { &d.customs[i] } else { &d.originals[i] }));
+        let (base_text, levels) = (o.base.to_string(), o.levels);
+        let mut fields: Vec<crate::protocol::FieldRow> = o
+            .rows
+            .into_iter()
+            .map(|r| crate::protocol::FieldRow {
+                field: r.field,
+                name: r.name,
+                category: r.category,
+                ty: r.ty,
+                level: r.level,
+                column: r.column,
+                // A string of the map's (`TRIGSTR_7`) as its text.
+                value: if r.changed { self.text(&r.value) } else { r.value },
+                default: r.default,
+                changed: r.changed,
+                hint: String::new(),
             })
-            .map_or(1, |n| (n as u32).clamp(1, 100));
-        // A unit's fields are a unit's, a hero's or a building's (a hero's
-        // id a capital first, as the game tells them; a building by its
-        // `isbldg`, the map's or the game's).
-        let which = (kind == w3abdhqtu_rs::Kind::Unit).then(|| {
-            let building = meta
-                .keys(kind, base)
-                .field("isbldg")
-                .and_then(|f| own(f, 0, 0))
-                .map(|m| crate::objdata::shown(&m.value))
-                .or_else(|| std.get(&base_text, "isbldg").map(String::from))
-                .is_some_and(|v| v.trim() == "1");
-            if base.0[0].is_ascii_uppercase() { 1 } else if building { 2 } else { 0 }
-        });
-        let mut fields = Vec::new();
-        for (field, f) in meta.fields().filter(|(_, f)| meta.applies(kind, base, f) && which.is_none_or(|w| w3abdhqtu_rs::Metadata::for_unit(f, w))) {
-            let column = if leveled && kind == w3abdhqtu_rs::Kind::Ability { f.column } else { 0 };
-            let rows: Vec<u32> = if leveled && f.levels { (1..=levels).collect() } else { vec![0] };
-            for level in rows {
-                let default = std.value(&base_text, f, level).unwrap_or_default();
-                let changed = own(field, level, column);
-                fields.push(crate::protocol::FieldRow {
-                    field: field.to_string(),
-                    name: wc3_server::names::plain(&f.name),
-                    category: f.category.clone(),
-                    ty: f.ty.clone(),
-                    level,
-                    column,
-                    // A string of the map's (`TRIGSTR_7`) as its text.
-                    value: changed.map_or_else(|| default.clone(), |m| self.text(&crate::objdata::shown(&m.value))),
-                    default,
-                    changed: changed.is_some(),
-                    hint: String::new(),
-                });
-            }
-        }
-        fields.sort_by(|a, b| (&a.category, &a.name, a.level).cmp(&(&b.category, &b.name, b.level)));
+            .collect();
         let name = self.object_name(kind, object, &base_text);
         // An id list's objects by name, as the lists name them.
         for kinds in fields.iter().map(|r| crate::objdata::id_kinds(&r.ty)).collect::<Vec<_>>() {
