@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-classic-textures']
+const CURRENT = ['model-reforged']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,39 +83,25 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-classic-textures', run: async () => {
-            log("a Reforged model saved as classic with its textures: BLPs beside it (its team colour a layer under its diffuse), drawn with them in a classic project")
-            const hd = path.join(root, 'FootmanHD.mdx')
-            const bin = path.join(__dirname, '..', 'bin', 'wc3-macos')
-            require('child_process').spawnSync(bin, ['mcp'], {input: [
-                JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}),
-                JSON.stringify({jsonrpc: '2.0', id: 2, method: 'tools/call', params: {name: 'casc_read', arguments: {game: '/Volumes/TrascendSSD/Warcraft III', name: 'War3.w3mod:_HD.w3mod:Units/Human/Footman/Footman.mdx', out: hd}}}),
-            ].join('\n') + '\n'})
-            check(fs.existsSync(hd), "Reforged's Footman out of the storage")
-            // Its project: the game's storage (HD), so its textures are found.
-            const dir = path.join(root, 'reforged')
-            fs.mkdirSync(dir, {recursive: true})
-            fs.writeFileSync(path.join(dir, 'wc3.bni'), '[project]\ngame="/Volumes/TrascendSSD/Warcraft III"\nhd=1\n')
-            const model = path.join(dir, 'Footman.mdx')
-            fs.renameSync(hd, model)
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(model))
-            const key = vscode.Uri.file(model).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the Reforged one drawn', 180000)
-            check(v.rendered.missing.length === 0, `drawn with its textures (${v.rendered.textures})`)
-            const out = path.join(root, 'FootmanClassic.mdx')
-            const c = await vscode.commands.executeCommand('wc3.model.export', {uri: key, format: 'classic', to: out})
-            check(c?.ok && c.textures.length >= 7, `classic: ${c?.textures?.map(t => path.basename(t)).join(', ')}; ${c?.notes?.join('; ')}`)
-            check(c.textures.every(t => fs.readFileSync(t).subarray(0, 4).toString() === 'BLP1'), 'each a BLP1')
+        {name: 'model-reforged', run: async () => {
+            log("a classic model saved in Reforged's format (1100, as Blizzard keeps its classic models in Reforged's storage: the legacy shader) from the viewer's Export, drawn as the classic one")
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
+            const was = {geosets: v.rendered.geosets, textures: v.rendered.textures}
+            const out = path.join(root, 'FootmanReforged.mdx')
+            const r = await vscode.commands.executeCommand('wc3.model.export', {uri: key, format: 'reforged', to: out})
+            check(r?.ok, `Reforged's: ${r?.bytes} bytes; ${r?.notes?.join('; ')}`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            // In the classic project (the Diablo map's, the game's 1.26 files over): its textures beside it, found.
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(out))
-            const ckey = vscode.Uri.file(out).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const cv = await until(() => api.modelViews.get(ckey)?.rendered && api.modelViews.get(ckey), 'the classic one drawn', 120000)
-            check(cv.info.version === 800, `version ${cv.info.version}; textures not found: ${cv.rendered.missing.join(', ') || 'none'}`)
-            await shot('classic-with-textures')
+            const rkey = vscode.Uri.file(out).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const rv = await until(() => api.modelViews.get(rkey)?.rendered && api.modelViews.get(rkey), 'the Reforged one drawn', 120000)
+            check(rv.info.version === 1100 && rv.rendered.geosets === was.geosets && rv.rendered.textures === was.textures && rv.rendered.missing.length === 0, `version ${rv.info.version}: ${rv.rendered.geosets} geosets, ${rv.rendered.textures} textures, as the classic one`)
+            await shot('reforged')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            for (const f of [out, ...c.textures]) fs.rmSync(f, {force: true})
-            fs.rmSync(dir, {recursive: true, force: true})
+            for (const f of [file, out]) fs.rmSync(f, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

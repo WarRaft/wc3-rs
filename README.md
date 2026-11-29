@@ -72,8 +72,10 @@ item's details are in its section below):
     Reforged's Footman saved so is drawn as the game's units are). A fix
     on the way, the World Editor's too: a material's layers at one depth
     drawn over each other (`depthFunc(LEQUAL)`; a classic model's
-    texture over its team colour was lost). Next: Save As Reforged from
-    classic;
+    texture over its team colour was lost). And Save As Reforged from
+    classic (`convert::to_reforged`: 1100, the legacy shader, as
+    Blizzard's SD models in Reforged; every classic model converts and
+    comes back);
   - WhiteoutFlakes: animations
     layered (tracks with weights and priorities), events' sounds played
     (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and

@@ -97,7 +97,7 @@
         say()
     })
     $('export-open').addEventListener('click', () => ($('export-menu').hidden = !$('export-menu').hidden))
-    for (const format of ['gltf', 'classic']) {
+    for (const format of ['gltf', 'classic', 'reforged']) {
         $(`export-${format}`).addEventListener('click', () => {
             $('export-menu').hidden = true
             vscode.postMessage({type: 'export', format})
@@ -1076,6 +1076,7 @@ void main() { color = v_color; }`
             if ([...el.options].some(o => o.value === kept)) el.value = kept
         }
         $('export-classic').disabled = info.version <= 800
+        $('export-reforged').disabled = info.version > 800
         light.set({terrain: new Float32Array(0), units: new Float32Array(info.light ?? []), fog: null})
         $('tileset').innerHTML = (info.tilesets ?? []).map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('')
         $('tileset').value = info.tileset

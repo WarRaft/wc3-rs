@@ -71,9 +71,9 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         const file = view.document.uri.fsPath
         const base = file.replace(/\.(mdx|mdl)$/i, '')
         const target = to ? Uri.file(to) : await window.showSaveDialog({
-            defaultUri: Uri.file(format === 'gltf' ? `${base}.glb` : `${base}_classic.mdx`),
+            defaultUri: Uri.file(format === 'gltf' ? `${base}.glb` : `${base}_${format}.mdx`),
             filters: format === 'gltf' ? {'glTF binary': ['glb']} : {'Warcraft III model': ['mdx']},
-            title: format === 'gltf' ? 'Export glTF' : 'Save As Classic',
+            title: format === 'gltf' ? 'Export glTF' : format === 'classic' ? 'Save As Classic' : 'Save As Reforged',
         })
         if (!target) return null
         const id = String(++next)
@@ -231,7 +231,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <span class="spacer"></span>
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
-<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800)">Classic MDX…</button></span></span>
+<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="view-options" hidden>

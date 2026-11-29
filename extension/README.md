@@ -70,7 +70,9 @@ imports in their editors, and every file of it as text too.
   `mdx_rs::convert::to_classic`) with its textures beside it as BLP
   (`editor/src/classic.rs`: 1024 a side at most, their paths from the map's
   root folder it's written in, an HD layer's team colour (its ORM's alpha)
-  a team colour layer under its diffuse); what was left out said. A
+  a team colour layer under its diffuse), or a classic model in
+  Reforged's format (1100, the legacy shader, as Blizzard keeps its
+  classic models there); what was left out said. A
   texture not in the game's files is looked for beside the model. Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves

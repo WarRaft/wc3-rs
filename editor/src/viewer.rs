@@ -37,7 +37,7 @@ pub const EDITED: u8 = 4;
 pub const RATE: crate::anim::Rate = crate::anim::Rate::Play(60.0, 1800);
 /// An export's question: strings `id`, the file, the format (`gltf`:
 /// `gltf::export`; `classic`: `classic::export`, a `.mdx` and its
-/// textures as BLP), the model's text, then where it's written (its
+/// textures as BLP; `reforged`: `mdx_rs::convert::to_reforged`), the model's text, then where it's written (its
 /// textures' paths from the map's root folder it's in).
 pub const EXPORT: u8 = 5;
 /// Its answer: strings `id`, `1` and the file's bytes, or `0` and why
@@ -173,6 +173,10 @@ impl Viewer {
             let (c, notes) = mdx_rs::convert::to_classic(&m)?;
             return Ok((c.to_bytes().map_err(|e| e.to_string())?, notes));
         }
+        if format == "reforged" {
+            let (r, notes) = mdx_rs::convert::to_reforged(&m)?;
+            return Ok((r.to_bytes().map_err(|e| e.to_string())?, notes));
+        }
         match format {
             "gltf" => {
                 let (game, _) = self.game(file);
@@ -182,7 +186,7 @@ impl Viewer {
                 let (c, notes) = mdx_rs::convert::to_classic(&m)?;
                 Ok((c.to_bytes().map_err(|e| e.to_string())?, notes))
             }
-            other => Err(format!("no format {other:?}: gltf, classic")),
+            other => Err(format!("no format {other:?}: gltf, classic, reforged")),
         }
     }
 
