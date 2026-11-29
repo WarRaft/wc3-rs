@@ -17,6 +17,11 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
+- Models' texture animations (`TXAN`) drawn moving in the viewer (each
+  layer's texture coordinates moved, turned, scaled, baked as the bones
+  are) and edited in its **Materials**: a layer's animation, each
+  track's keys (a rotation in degrees), interpolation, global sequence; a
+  key at the frame shown; one added, copied, a scroll, deleted.
 - Models' particle emitters in the viewer's **Particles** (Retera's
   particle editor): each `PRE2` emitter's rate, life, speed, variation,
   latitude, gravity, size, filter mode, texture and its cells, its three

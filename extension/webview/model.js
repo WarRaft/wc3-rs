@@ -1165,10 +1165,34 @@ void main() { color = v_color; }`
             m.layers.forEach((l, li) => {
                 html += `<div class="layer"><div class="row">Layer ${li}${l.hd ? ' (HD)' : ''} <select data-act="filter" data-m="${mi}" data-l="${li}">${opts(FILTERS.map((f, i) => [i, f]), l.filterMode)}</select> <button data-act="del-layer" data-m="${mi}" data-l="${li}" title="Delete the layer"${m.layers.length < 2 ? ' disabled' : ''}><i class="fa-solid fa-trash"></i></button></div>`
                 html += `<div class="row"><select data-act="texture" data-m="${mi}" data-l="${li}">${texOptions(l.texture)}</select></div>`
+                html += `<div class="row"><label title="What its texture coordinates do (TXAN)">Texture animation <select data-act="texanim" data-m="${mi}" data-l="${li}">${opts([[-1, '(none)'], ...(info.textureAnimations ?? []).map((_, i) => [i, `Animation ${i}`])], l.textureAnimation)}</select></label></div>`
                 html += `<div class="row"><label>Alpha <input type="number" min="0" max="1" step="0.05" data-act="alpha" data-m="${mi}" data-l="${li}" value="${l.alpha}" style="width:4em"></label> <label><input type="checkbox" data-act="unshaded" data-m="${mi}" data-l="${li}"${l.shading & 1 ? ' checked' : ''}>Unshaded</label> <label><input type="checkbox" data-act="two-sided" data-m="${mi}" data-l="${li}"${l.shading & 16 ? ' checked' : ''}>Two-sided</label></div></div>`
             })
             html += '</div>'
         })
+        // The texture animations (Retera's): each track's keys, its
+        // interpolation and global sequence; a key at the frame shown.
+        html += '<h3>Texture animations</h3>'
+        const b = bounds()
+        const here = state.mode === 'animate' && b ? now().frame : (b?.start ?? 0)
+        const TRACKS = [['translation', 'Translation', 'u, v'], ['rotation', 'Rotation', 'degrees'], ['scaling', 'Scaling', 'u, v']]
+        const INTERP = ['None', 'Linear', 'Hermite', 'Bezier']
+        ;(info.textureAnimations ?? []).forEach((a, ai) => {
+            html += `<div class="material"><div class="row"><b>Animation ${ai}</b> <button data-act="ta-copy" data-a="${ai}" title="A copy of it">Copy</button> <button data-act="ta-del" data-a="${ai}" title="Delete it (the layers with it: none)"><i class="fa-solid fa-trash"></i></button></div>`
+            for (const [k, name, what] of TRACKS) {
+                const t = a[k]
+                html += `<div class="layer"><div class="row">${name} <span class="dim">(${what})</span>`
+                if (t) html += ` <select data-act="ta-interp" data-a="${ai}" data-k="${k}">${opts(INTERP.map((n, i) => [i, n]), t.interpolation)}</select> <select data-act="ta-global" data-a="${ai}" data-k="${k}" title="A global sequence: looping on its own">${opts([[-1, '(the animation)'], ...(info.globalSequences ?? []).map((g, i) => [i, `Global ${i} (${g})`])], t.global)}</select>`
+                html += ` <button data-act="ta-key" data-a="${ai}" data-k="${k}" title="A key at frame ${here}: the value it has there">+ Key at ${here}</button></div>`
+                for (const key of t?.keys ?? []) {
+                    const vals = k === 'rotation' ? [key.value] : key.value.slice(0, 2)
+                    html += `<div class="row">frame ${key.frame} ${vals.map((v, i) => `<input type="number" step="${k === 'rotation' ? 5 : 0.05}" data-act="ta-value" data-a="${ai}" data-k="${k}" data-f="${key.frame}" data-i="${i}" value="${Math.round(v * 1000) / 1000}" style="width:5em">`).join('')} <button data-act="ta-del-key" data-a="${ai}" data-k="${k}" data-f="${key.frame}" title="Delete the key"><i class="fa-solid fa-trash"></i></button></div>`
+                }
+                html += '</div>'
+            }
+            html += '</div>'
+        })
+        html += `<div class="row"><button data-act="ta-add" title="A texture animation without keys">+ Texture animation</button> <button data-act="ta-scroll" title="A new one scrolling the texture once along U through the animation shown, linear">+ Scroll</button></div>`
         html += '<h3>Textures</h3>'
         info.textures.forEach((t, ti) => {
             html += `<div class="texture${t.error ? ' missing' : ''}" title="${esc(t.error)}"><div class="row">${ti}: <select data-act="replaceable" data-t="${ti}">${opts(REPLACEABLE, t.replaceableId)}</select> <label><input type="checkbox" data-act="wrap-w" data-t="${ti}"${t.flags & 1 ? ' checked' : ''}>Wrap W</label> <label><input type="checkbox" data-act="wrap-h" data-t="${ti}"${t.flags & 2 ? ' checked' : ''}>Wrap H</label></div>`
@@ -1191,6 +1215,27 @@ void main() { color = v_color; }`
             else if (act === 'add-layer') change({op: 'add_layer', material: m, texture: 0, filter_mode: 2})
             else if (act === 'del-layer') change({op: 'delete_layer', material: m, layer: l})
             else if (act === 'del-shown') change({op: 'delete_geoset_alpha_key', geoset: Number(el.dataset.g), frame: now().frame})
+            else if (act === 'ta-add') change({op: 'add_texture_animation'})
+            else if (act === 'ta-copy') change({op: 'add_texture_animation', like: Number(el.dataset.a)})
+            else if (act === 'ta-del') change({op: 'delete_texture_animation', index: Number(el.dataset.a)})
+            else if (act === 'ta-del-key') change({op: 'delete_texture_animation_key', index: Number(el.dataset.a), track: el.dataset.k, frame: Number(el.dataset.f)})
+            else if (act === 'ta-scroll') {
+                const b = bounds() ?? {start: 0, end: 1000}
+                const index = state.info.textureAnimations?.length ?? 0
+                change({op: 'add_texture_animation'},
+                    {op: 'set_texture_animation_key', index, track: 'translation', frame: b.start, value: [0, 0, 0]},
+                    {op: 'set_texture_animation_key', index, track: 'translation', frame: b.end, value: [1, 0, 0]})
+            } else if (act === 'ta-key') {
+                // The value the track has at the frame: the key's before it, else the rest's.
+                const a = Number(el.dataset.a)
+                const k = el.dataset.k
+                const b = bounds()
+                const frame = state.mode === 'animate' && b ? now().frame : (b?.start ?? 0)
+                const keys = state.info.textureAnimations[a][k]?.keys ?? []
+                const before = [...keys].reverse().find(x => x.frame <= frame) ?? keys[0]
+                if (k === 'rotation') change({op: 'set_texture_animation_key', index: a, track: k, frame, angle: before?.value ?? 0})
+                else change({op: 'set_texture_animation_key', index: a, track: k, frame, value: before?.value ?? (k === 'scaling' ? [1, 1, 1] : [0, 0, 0])})
+            }
             else if (act === 'add-texture') {
                 const path = $('new-texture').value.trim()
                 if (path) change({op: 'add_texture', path})
@@ -1207,6 +1252,21 @@ void main() { color = v_color; }`
         else if (act === 'texture') change({op: 'set_layer', material: m, layer: l, texture: Number(el.value)})
         else if (act === 'alpha') change({op: 'set_layer', material: m, layer: l, alpha: Math.max(0, Math.min(1, Number(el.value)))})
         else if (act === 'unshaded') change({op: 'set_layer', material: m, layer: l, unshaded: el.checked})
+        else if (act === 'texanim') change({op: 'set_layer', material: m, layer: l, texture_animation: Number(el.value)})
+        else if (act === 'ta-interp') change({op: 'set_texture_animation_track', index: Number(el.dataset.a), track: el.dataset.k, interpolation: Number(el.value)})
+        else if (act === 'ta-global') change({op: 'set_texture_animation_track', index: Number(el.dataset.a), track: el.dataset.k, global_sequence: Number(el.value)})
+        else if (act === 'ta-value') {
+            const a = Number(el.dataset.a)
+            const k = el.dataset.k
+            const frame = Number(el.dataset.f)
+            const key = state.info.textureAnimations[a][k].keys.find(x => x.frame === frame)
+            if (k === 'rotation') change({op: 'set_texture_animation_key', index: a, track: k, frame, angle: Number(el.value)})
+            else {
+                const value = key.value.slice()
+                value[Number(el.dataset.i)] = Number(el.value)
+                change({op: 'set_texture_animation_key', index: a, track: k, frame, value})
+            }
+        }
         else if (act === 'two-sided') change({op: 'set_layer', material: m, layer: l, two_sided: el.checked})
         else if (act === 'replaceable') change({op: 'set_texture', index: t, replaceable_id: Number(el.value), ...(Number(el.value) ? {path: ''} : {})})
         else if (act === 'wrap-w') change({op: 'set_texture', index: t, wrap_width: el.checked})

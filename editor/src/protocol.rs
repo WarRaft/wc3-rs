@@ -1210,7 +1210,7 @@ impl ServerMsg {
                             w.u32(l.shading);
                             w.f32(l.alpha);
                             w.u8(l.hd as u8);
-                            for t in [l.normal, l.orm, l.emissive, l.team, l.reflections] {
+                            for t in [l.normal, l.orm, l.emissive, l.team, l.reflections, l.texture_animation] {
                                 w.u32(t as u32);
                             }
                         });
@@ -1223,6 +1223,7 @@ impl ServerMsg {
                     let a = m.anim.clone().unwrap_or_default();
                     w.u32(a.bones);
                     w.u32(a.geosets);
+                    w.u32(a.texanims);
                     w.u32(a.frames);
                     w.f32(a.fps);
                     w.f32s(&a.matrices);
@@ -1615,6 +1616,7 @@ impl ServerMsg {
                                     emissive: r.u32()? as i32,
                                     team: r.u32()? as i32,
                                     reflections: r.u32()? as i32,
+                                    texture_animation: r.u32()? as i32,
                                 })
                             })?,
                             skin: r.bytes()?,
@@ -1623,7 +1625,7 @@ impl ServerMsg {
                         })
                     })?;
                     let (instances, error) = (r.f32s()?, r.string()?);
-                    let anim = crate::anim::Baked { bones: r.u32()?, geosets: r.u32()?, frames: r.u32()?, fps: r.f32()?, matrices: r.f32s()? };
+                    let anim = crate::anim::Baked { bones: r.u32()?, geosets: r.u32()?, texanims: r.u32()?, frames: r.u32()?, fps: r.f32()?, matrices: r.f32s()? };
                     let anim = (anim.frames > 0).then_some(anim);
                     let emitters = r.list(|r| {
                         let array = |v: Vec<f32>| v.try_into().map_err(|_| DecodeError("an emitter's parameters".into()));

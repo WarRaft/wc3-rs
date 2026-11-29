@@ -31,6 +31,9 @@ pub struct Baked {
     /// The model's geosets: each a texel a frame after the bones (its
     /// colour and alpha, `geoset_colors`).
     pub geosets: u32,
+    /// The model's texture animations: each two texels a frame after the
+    /// geosets' (`texture_transforms`).
+    pub texanims: u32,
     pub frames: u32,
     pub fps: f32,
     pub matrices: Vec<f32>,
@@ -422,7 +425,8 @@ pub fn billboard(flags: u32) -> u32 {
 /// geoset is animated, or it has too many bones.
 ///
 /// A frame's row: each bone's [`BONE`] floats, then each geoset's
-/// colour and alpha (RGBA; white and 1 with no animation of it).
+/// colour and alpha (RGBA; white and 1 with no animation of it), then
+/// each texture animation's two texels ([`texture_transforms`]).
 ///
 /// A bone under a billboarded node (or one itself) is the node's
 /// business: the shader turns the node to the camera, as the game does
@@ -461,20 +465,24 @@ pub fn bake_layered(m: &Model, rate: Rate, layers: &[Layer]) -> Option<Baked> {
     let anchors: HashMap<u32, (u32, u32)> = sk.slots.keys().filter_map(|id| Some((*id, anchor(*id)?))).collect();
     let animations = m.geoset_animations();
     let geosets_animated = animations.iter().any(|a| a.alpha_track().is_some() || a.color_track().is_some() || a.alpha < 1.0 || a.flags & 2 != 0);
-    let tracks_move = animations.iter().any(|a| a.alpha_track().is_some() || a.color_track().is_some());
-    if !sk.moves() && anchors.is_empty() && !geosets_animated {
+    let texanims = m.texture_animations();
+    let texanims_move = texanims.iter().any(|t| t.translation.is_some() || t.rotation.is_some() || t.scaling.is_some());
+    let tracks_move = animations.iter().any(|a| a.alpha_track().is_some() || a.color_track().is_some()) || texanims_move;
+    if !sk.moves() && anchors.is_empty() && !geosets_animated && !texanims_move {
         return None;
     }
     let tl = Timeline::of_rate(m, rate);
     let frames = if sk.moves() || tracks_move { tl.frames } else { 1 };
     let pivots = m.pivots();
     let geosets = m.geosets().len();
-    let row = sk.slots.len() * BONE + geosets * 4;
+    let row = sk.slots.len() * BONE + geosets * 4 + texanims.len() * 8;
     let mut matrices = vec![0.0f32; frames * row];
     for f in 0..frames {
         let world = sk.world_with(m, &tl, f, layers);
         let colors = geoset_colors(m, &tl, f);
         matrices[f * row + sk.slots.len() * BONE..][..geosets * 4].copy_from_slice(&colors);
+        let uv = texture_transforms(&texanims, m.global_sequences(), &tl, f);
+        matrices[f * row + sk.slots.len() * BONE + geosets * 4..][..texanims.len() * 8].copy_from_slice(&uv);
         for (id, slot) in &sk.slots {
             let at = f * row + slot * BONE;
             let bone = world.get(id).copied().unwrap_or_else(identity);
@@ -501,7 +509,7 @@ pub fn bake_layered(m: &Model, rate: Rate, layers: &[Layer]) -> Option<Baked> {
             }
         }
     }
-    Some(Baked { bones: sk.slots.len() as u32, geosets: geosets as u32, frames: frames as u32, fps: tl.fps(), matrices })
+    Some(Baked { bones: sk.slots.len() as u32, geosets: geosets as u32, texanims: texanims.len() as u32, frames: frames as u32, fps: tl.fps(), matrices })
 }
 
 /// Each geoset's colour and alpha at frame `f` of `tl` (RGBA): its
@@ -518,6 +526,25 @@ pub fn geoset_colors(m: &Model, tl: &Timeline, f: usize) -> Vec<f32> {
             let [b, g, r] = value(a.color_track().as_ref(), a.color, frame, tl.start, tl.end, since, globals);
             px[..3].copy_from_slice(&[r, g, b]);
         }
+    }
+    out
+}
+
+/// Each texture animation's at frame `f` of `tl`: what a layer's texture
+/// coordinates become (`uv' = R·(S·uv) + T`, as the game's): its
+/// translation (u, v), its turn about Z (an angle, from `KTAR`'s
+/// quaternion), its scaling (u, v); two texels: `tu, tv, angle, 0`,
+/// `su, sv, 0, 0`.
+pub fn texture_transforms(anims: &[mdx_rs::TextureAnimation], globals: &[u32], tl: &Timeline, f: usize) -> Vec<f32> {
+    let (frame, since) = tl.at(f);
+    let mut out = Vec::with_capacity(anims.len() * 8);
+    for a in anims {
+        let t = value(a.translation.as_ref(), [0.0; 3], frame, tl.start, tl.end, since, globals);
+        let q = value(a.rotation.as_ref(), [0.0, 0.0, 0.0, 1.0], frame, tl.start, tl.end, since, globals);
+        let s = value(a.scaling.as_ref(), [1.0; 3], frame, tl.start, tl.end, since, globals);
+        // About Z: the quaternion's (x, y left out, as the game's UVs are flat).
+        let angle = 2.0 * q[2].atan2(q[3]);
+        out.extend_from_slice(&[t[0], t[1], angle, 0.0, s[0], s[1], 0.0, 0.0]);
     }
     out
 }

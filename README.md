@@ -95,7 +95,9 @@ item's details are in its section below):
     field) and its other games;
   - Done too: particle and ribbon emitters edited (the viewer's
     Particles; `SetEmitter`, `AddEmitter`, `SetRibbon`, `AddRibbon`);
-  - Retera's: texture animations, lights
+  - Done too: texture animations drawn and edited (Materials;
+    `*TextureAnimation*` ops);
+  - Retera's: lights
     and attachments edited, cameras edited, sequences added and their
     extents.
   Everything after this item is **low

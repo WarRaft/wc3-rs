@@ -41,6 +41,8 @@ uniform bool u_animated;
 uniform bool u_skinned;
 // This geoset's colour and alpha in the row (anim::Baked), or -1.
 uniform int u_geoset;
+// The layer's texture animation's first texel (two a frame), or -1.
+uniform int u_texanim;
 uniform bool u_still;
 uniform highp sampler2D u_matrices;
 uniform float u_time;
@@ -118,6 +120,7 @@ void main() {
     vec3 normal = a_normal;
     vec3 tangent = a_tangent.xyz;
     v_geoset = vec4(1.0);
+    vec2 uvAnimated = a_uv;
     if (u_animated) {
         // Each one at its own place in the loop, by where it stands.
         float phase = fract(sin(dot(a_place.xy, vec2(12.9898, 78.233))) * 43758.5453) * float(u_frames);
@@ -133,6 +136,14 @@ void main() {
             tangent = mix(skinned(vec4(a_tangent.xyz, 0.0), frame), skinned(vec4(a_tangent.xyz, 0.0), next), t);
         }
         if (u_geoset >= 0) v_geoset = mix(texelFetch(u_matrices, ivec2(u_geoset, frame), 0), texelFetch(u_matrices, ivec2(u_geoset, next), 0), t);
+        if (u_texanim >= 0) {
+            // The texture animation's: uv' = R(S uv) + T.
+            vec4 ta = mix(texelFetch(u_matrices, ivec2(u_texanim, frame), 0), texelFetch(u_matrices, ivec2(u_texanim, next), 0), t);
+            vec4 sc = mix(texelFetch(u_matrices, ivec2(u_texanim + 1, frame), 0), texelFetch(u_matrices, ivec2(u_texanim + 1, next), 0), t);
+            vec2 q = a_uv * sc.xy;
+            float ca = cos(ta.z), sa = sin(ta.z);
+            uvAnimated = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca) + ta.xy;
+        }
     }
     vec3 p = pos * a_scale;
     float c = cos(a_place.w);
@@ -140,7 +151,7 @@ void main() {
     p = vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z) + a_place.xyz;
     v_normal = vec3(normal.x * c - normal.y * s, normal.x * s + normal.y * c, normal.z);
     v_tangent = vec4(tangent.x * c - tangent.y * s, tangent.x * s + tangent.y * c, tangent.z, a_tangent.w);
-    v_uv = a_uv;
+    v_uv = uvAnimated;
     v_tint = a_tint;
     v_team = a_team;
     v_selected = gl_InstanceID == u_selected || a_picked > 0.5 ? 1.0 : 0.0;
@@ -245,7 +256,7 @@ void main() {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
         const light = Object.fromEntries(['u_daylight', 'u_sun', 'u_diffuse', 'u_ambient', 'u_fog', 'u_fogStart', 'u_fogEnd', 'u_fogColor', 'u_eye'].map(n => [n, u(n)]))
-        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_still: u('u_still'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
+        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
 
     class Objects {
@@ -321,14 +332,14 @@ void main() {
                     // Three texels a bone, a row a frame.
                     const t = gl.createTexture()
                     gl.bindTexture(gl.TEXTURE_2D, t)
-                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, m.anim.bones * 4 + m.anim.geosets, m.anim.frames, 0, gl.RGBA, gl.FLOAT, m.anim.matrices)
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, m.anim.bones * 4 + m.anim.geosets + m.anim.texanims * 2, m.anim.frames, 0, gl.RGBA, gl.FLOAT, m.anim.matrices)
                     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
                     model.matrices = t
-                    model.anim = {fps: m.anim.fps, frames: m.anim.frames, bones: m.anim.bones}
+                    model.anim = {fps: m.anim.fps, frames: m.anim.frames, bones: m.anim.bones, geosets: m.anim.geosets, texanims: m.anim.texanims}
                     // Any bone of its first frame a billboard's (`anim::BONE`: the 13th float).
                     model.billboards = Array.from({length: m.anim.bones}, (_, b) => m.anim.matrices[b * 16 + 12]).some(k => k > 0)
                     // A geoset's alpha or colour not 1 in some frame: animated geosets.
-                    const row = m.anim.bones * 16 + m.anim.geosets * 4
+                    const row = m.anim.bones * 16 + m.anim.geosets * 4 + m.anim.texanims * 8
                     model.geosetAnimated = Array.from({length: m.anim.frames * m.anim.geosets * 4}, (_, i) => m.anim.matrices[Math.floor(i / (m.anim.geosets * 4)) * row + m.anim.bones * 16 + (i % (m.anim.geosets * 4))]).some(v => v !== 1)
                 }
                 for (const g of m.geosets) {
@@ -499,6 +510,7 @@ void main() {
                             gl.uniform1i(p.u_source, l.texture === TEAM_COLOR ? 1 : 0)
                             gl.bindTexture(gl.TEXTURE_2D, l.texture >= 0 ? this.textures[l.texture] ?? this.white : this.white)
                             gl.uniform1f(p.u_alpha, l.alpha)
+                            gl.uniform1i(p.u_texanim, m.anim && l.texanim >= 0 && l.texanim < m.anim.texanims ? m.anim.bones * 4 + m.anim.geosets + l.texanim * 2 : -1)
                             gl.uniform1i(p.u_cutout, l.filterMode === 1 ? 1 : 0)
                             gl.uniform1i(p.u_unshaded, l.shading & 1 ? 1 : 0)
                             gl.uniform1i(p.u_hd, l.hd ? 1 : 0)

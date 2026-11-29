@@ -704,11 +704,36 @@ impl Viewer {
                 let layers: Vec<String> = mat
                     .layers
                     .iter()
-                    .map(|l| format!("{{\"filterMode\":{},\"texture\":{},\"alpha\":{},\"shading\":{},\"hd\":{}}}", l.filter_mode, l.texture_id, l.alpha, l.shading, l.textures(m.version()).is_some_and(|t| t.len() > 1)))
+                    .map(|l| format!("{{\"filterMode\":{},\"texture\":{},\"alpha\":{},\"shading\":{},\"hd\":{},\"textureAnimation\":{}}}", l.filter_mode, l.texture_id, l.alpha, l.shading, l.textures(m.version()).is_some_and(|t| t.len() > 1), if l.texture_animation_id == u32::MAX { -1 } else { l.texture_animation_id as i64 }))
                     .collect();
                 format!("{{\"priorityPlane\":{},\"layers\":{}}}", mat.priority_plane, list(&layers))
             })
             .collect();
+        // The texture animations (`TXAN`): each track's keys (a rotation's
+        // as degrees about Z), interpolation, global sequence.
+        let texture_animations: Vec<String> = m
+            .texture_animations()
+            .iter()
+            .map(|a| {
+                fn track<T: Copy>(t: &Option<mdx_rs::Track<T>>, v: impl Fn(T) -> serde_json::Value) -> serde_json::Value {
+                    match t {
+                        None => serde_json::Value::Null,
+                        Some(t) => serde_json::json!({
+                            "interpolation": t.interpolation,
+                            "global": t.global_sequence,
+                            "keys": t.keys.iter().map(|k| serde_json::json!({"frame": k.frame, "value": v(k.value)})).collect::<Vec<_>>(),
+                        }),
+                    }
+                }
+                serde_json::json!({
+                    "translation": track(&a.translation, |v| serde_json::json!(v)),
+                    "rotation": track(&a.rotation, |q: [f32; 4]| serde_json::json!((2.0 * q[2].atan2(q[3])).to_degrees())),
+                    "scaling": track(&a.scaling, |v| serde_json::json!(v)),
+                })
+                .to_string()
+            })
+            .collect();
+        let global_sequences: Vec<String> = m.global_sequences().iter().map(|g| g.to_string()).collect();
         let geoset_materials: Vec<String> = geosets.iter().map(|g| g.material_id.to_string()).collect();
         // Each geoset's visibility: its alpha at the frame shown (the
         // animation's start when it's played), the frames of its alpha
@@ -819,7 +844,7 @@ impl Viewer {
             .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"ribbons\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"textureAnimations\":{},\"globalSequences\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"ribbons\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -831,6 +856,8 @@ impl Viewer {
             at.map_or("null".to_string(), |f| f.to_string()),
             layers.len(),
             list(&materials),
+            list(&texture_animations),
+            list(&global_sequences),
             list(&geoset_materials),
             list(&visibility),
             list(&emitters),

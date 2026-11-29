@@ -9,7 +9,7 @@ fn a_model_shown_by_its_text() {
     let (info, objects) = v.view(Path::new("/nowhere/Box.mdl"), MDL.as_bytes(), -1, 256);
     assert!(info.contains("\"sequence\":1") && info.contains("\"name\":\"Walk\"") && info.contains("\"looping\":false"), "{info}");
     assert!(info.contains("\"triangles\":1") && info.contains("\"replaceableId\":1"), "{info}");
-    assert!(info.contains("\"materials\":[{\"priorityPlane\":0,\"layers\":[{\"filterMode\":0,\"texture\":0,\"alpha\":1,\"shading\":0,\"hd\":false}]}]") && info.contains("\"geosetMaterials\":[0]"), "{info}");
+    assert!(info.contains("\"materials\":[{\"priorityPlane\":0,\"layers\":[{\"filterMode\":0,\"texture\":0,\"alpha\":1,\"shading\":0,\"hd\":false,\"textureAnimation\":-1}]}]") && info.contains("\"geosetMaterials\":[0]"), "{info}");
     assert_eq!(objects.models.len(), 1);
     assert_eq!(objects.models[0].geosets.len(), 1);
     assert_eq!(objects.models[0].instances.len(), crate::placed::INSTANCE);

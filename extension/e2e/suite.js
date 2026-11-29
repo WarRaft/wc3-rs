@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-ribbons']
+const CURRENT = ['model-texanims']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,27 +83,39 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-ribbons', run: async () => {
-            log("a model's ribbon emitters edited in the viewer, as Retera's: the searing arrow's, its colour and heights set, it copied; each an edit of the text, undone by VS Code")
-            const file = path.join(root, 'SearingArrowMissile.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Abilities/Weapons/SearingArrow/SearingArrowMissile.mdx', file)
+        {name: 'model-texanims', run: async () => {
+            log("a model's texture animations shown moving and edited in the viewer's Materials, as Retera's: the waygate's (its portal's scrolling, by global sequences); one added turning, a layer given it, the first deleted (the layers renumbered); each an edit of the text, undone by VS Code")
+            const file = path.join(root, 'Waygate.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Buildings/Other/Waygate/Waygate.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const r = v.info.ribbons[0]
-            check(!!r, `its ribbons: ${v.info.ribbons.map(x => `${x.name} (${x.height_above} above, ${x.emission_rate} a second${x.keyed.length ? `; keyed: ${x.keyed.join(', ')}` : ''})`).join('; ')}`)
-            await test({particles: true})
-            await test({change: [{op: 'set_ribbon', name: r.name, color: [0, 1, 0], height_above: r.height_above * 2, height_below: r.height_below * 2}]})
-            await until(() => v.info.ribbons[0]?.color[1] === 1, 'green, twice as high', 30000)
-            check(v.info.ribbons[0].height_above === r.height_above * 2, `${r.name}: ${v.rendered.said}`)
-            await test({change: [{op: 'add_ribbon', name: `${r.name}b`, like: r.name, parent: r.parent, pivot: [r.pivot[0], r.pivot[1], r.pivot[2] + 30]}]})
-            await until(() => v.info.ribbons.length === 2, 'copied', 30000)
-            check(true, `copied: ${v.rendered.said}`)
+            const tas = v.info.textureAnimations
+            const layers = () => v.info.materials.flatMap((m, mi) => m.layers.map((l, li) => [mi, li, l.textureAnimation]))
+            const users = layers().filter(x => x[2] >= 0)
+            check(tas.length === 2 && users.length > 0, `its texture animations: ${tas.map((a, i) => `${i}: translation ${a.translation?.keys.length ?? 0} keys, global ${a.translation?.global}`).join('; ')}; layers with one: ${users.map(u => `material ${u[0]} layer ${u[1]} → ${u[2]}`).join(', ')}`)
+            await test({materials: true})
             await sleep(1500)
-            await shot('ribbons-green')
+            await shot('texanims-panel')
+            const free = layers().find(x => x[2] < 0)
+            await test({change: [
+                {op: 'add_texture_animation'},
+                {op: 'set_texture_animation_key', index: 2, track: 'rotation', frame: 0, angle: 0},
+                {op: 'set_texture_animation_key', index: 2, track: 'rotation', frame: 1000, angle: 90},
+                {op: 'set_layer', material: free[0], layer: free[1], texture_animation: 2},
+            ]})
+            await until(() => v.info.textureAnimations.length === 3, 'a third, turning', 30000)
+            const third = v.info.textureAnimations[2]
+            check(Math.abs(third.rotation.keys[1].value - 90) < 0.01 && v.info.materials[free[0]].layers[free[1]].textureAnimation === 2, `added: rotation keys ${third.rotation.keys.map(k => `${k.frame}: ${k.value.toFixed(1)}°`).join(', ')}; material ${free[0]} layer ${free[1]} has it`)
+            await test({change: [{op: 'delete_texture_animation', index: 0}]})
+            await until(() => v.info.textureAnimations.length === 2, 'the first deleted', 30000)
+            const now = layers().map(x => x[2])
+            check(now.includes(1) && !now.includes(2), `deleted the first: the layers' now ${JSON.stringify(now)} (renumbered)`)
+            await sleep(1000)
+            await shot('texanims-edited')
             for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')

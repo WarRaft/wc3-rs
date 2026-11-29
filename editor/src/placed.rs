@@ -58,6 +58,8 @@ pub struct Layer {
     pub emissive: i32,
     pub team: i32,
     pub reflections: i32,
+    /// Its texture animation's index (`TXAN`), or -1.
+    pub texture_animation: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -728,6 +730,7 @@ pub fn load_parsed(
     model.ribbons = crate::particles::ribbons(&m, &mut |id| texs.get(id as usize).copied().unwrap_or(texture::NONE));
     let slots = crate::anim::Skeleton::of(&m).slots;
     let version = m.version();
+    let texanims = m.texture_animations().len();
     let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     // A geoset hidden all through Stand (its alpha 0 in every frame
     // baked, or at its start when nothing is): not drawn.
@@ -787,6 +790,7 @@ pub fn load_parsed(
                             emissive: slot(3),
                             team: slot(4),
                             reflections: slot(5),
+                            texture_animation: if (l.texture_animation_id as usize) < texanims { l.texture_animation_id as i32 } else { -1 },
                         }
                     })
                     .collect()
