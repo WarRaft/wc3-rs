@@ -62,6 +62,8 @@ const FS_FLAG = {
     CREATE: 1,
     OVERWRITE: 2,
     RECURSIVE: 4,
+    /** RESTORE_NAMES: every string of the map tried with every extension too. */
+    DEEP: 8,
 }
 
 /** File system errors, by wire code. */

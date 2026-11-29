@@ -2447,8 +2447,14 @@ water colours, the camera); none of its code is taken as is.
   reads (development is hybrid, see Triggers): a file in
   a folder root and the same file inside a `.w3x` root are layers like
   anywhere else. An edit is written to the layer the file comes from
-  (a folder root: the file; a map root: inside it); a file only the
-  game has goes to the top root. A change on disk (VS Code, git, the
+  (a folder root: the file; a map root: inside it). The editor always
+  works with one map, and a project's folder may be taken for one: a
+  file none of the roots has (only the game has it, or nothing) isn't
+  written anywhere by itself; the editor says so and offers where
+  (`Missing`, `SaveInto`): the first root, another, or a folder or map
+  made a root (added to `wc3.bni`). A project without a root, or whose
+  roots have no `war3map.w3e`, is asked a root the same way, and opened
+  again (a new map's terrain can't be made yet). A change on disk (VS Code, git, the
   language server) is read again. The editor's unsaved state and an
   open text form of the same file (`war3map.doo` as text ...) stay in
   step: what that means exactly is decided at step 7.
@@ -2624,8 +2630,8 @@ step), this list updated.
      ground, a step at a time while the button is held (the next once
      the last is answered); undo and redo, a stroke each; save
      (`Session::save`): `war3map.w3e` into the layer it came from (a
-     root folder's file, inside a root map through `MapFs`), one only
-     the game has into the top root. The `Brush`, `StrokeEnd`, `Undo`,
+     root folder's file, inside a root map through `MapFs`), one none of
+     the roots has where the editor is told (`Missing`, `SaveInto`). The `Brush`, `StrokeEnd`, `Undo`,
      `Redo`, `Save` messages; `Palette` (the tileset's ground textures,
      `[TileSets]` after its name and blight, with pictures; the
      terrain's cliff types), `State` (unsaved, undo, redo, what a save

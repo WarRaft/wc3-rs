@@ -162,9 +162,16 @@ pub fn names(map: &Path) -> Vec<String> {
 
 /// `names` of an archive already open.
 pub fn names_in(archive: &MpqArchive) -> Vec<String> {
+    names_with(archive, &[])
+}
+
+/// [`names_in`], `known` looked for too: the names of the project's
+/// other layers (their listfiles and files, as one listfile).
+pub fn names_with(archive: &MpqArchive, known: &[String]) -> Vec<String> {
     // The first spelling wins: the map's own `(listfile)` comes first.
     let mut seen = HashSet::new();
     let mut out: Vec<String> = candidates(archive)
+        .chain(known.iter().cloned())
         .filter(|n| !n.is_empty() && !SPECIAL.iter().any(|s| n.eq_ignore_ascii_case(s)))
         .filter(|n| seen.insert(n.to_ascii_lowercase()) && archive.has_file(n))
         .collect();

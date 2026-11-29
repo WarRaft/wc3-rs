@@ -75,6 +75,7 @@
 //! | 53 | `GroupRotate` | things each turned where it stands: the things, `f32` radians; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
+//! | 59 | `SaveInto` | the files a `Save` found in none of the roots (`Missing`) saved into this root (a path: a folder or a map); answered as `Save` |
 //! | 58 | `ObjectImport` | `u8` kind, a path on disk: object data read from there in place of the kind's; answered by `ObjectList` and `State` |
 //! | 55 | `ConstantsAsk` | `u8` which (0 the gameplay constants, 1 the game interface: `constants::BOOKS`); answered by `Constants` |
 //! | 56 | `ConstantSet` | `u8` which, a field's id (`custom`: 1 the map's own, 0 the game's), its value; answered by `Constants` and `State` |
@@ -115,6 +116,7 @@
 //! | 156 | `SoundFiles` | the sound files of the game's and the map's layers (`.wav`, `.mp3`, `.flac`, `.ogg`): a list of names, sorted |
 //! | 157 | `MapName` | its kind, the name (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...; empty: none), what was picked or why none |
 //! | 158 | `MapFound` | the name, `u8` what it is (0 nothing, 1 a thing placed, 2 a region, 3 a camera), `u8` a thing's file, `u32` its index (or the region's, the camera's), `f32` where (the game's units, x, y, z), what it is in words or why nothing |
+//! | 161 | `Missing` | what isn't in the map's roots: a list of (what, value): `open` and a file the map can't be opened without (none: it has no root), `save` and a file a `Save` found in none of them (kept unsaved: `SaveInto` puts it in one), `root` and each root, first first |
 //! | 160 | `Constants` | the gameplay constants or the game interface: `u8` which, `u8` the map's own (`war3mapMisc.txt`, `war3mapSkin.txt`), a list of (id, name, key, type, value, the game's value, min, max), all text |
 //! | 159 | `Pasted` | the things a `Paste` made: a list of (`u8` file, `u32` index) |
 //! | 141 | `Icons` | a list of (`u8` kind, id, `u32` width, height, RGBA; 0 by 0 for none) |
@@ -203,6 +205,8 @@ mod kind {
     pub const CONSTANTS: u8 = 160;
     pub const OBJECT_EXPORT: u8 = 57;
     pub const OBJECT_IMPORT: u8 = 58;
+    pub const SAVE_INTO: u8 = 59;
+    pub const MISSING: u8 = 161;
     pub const PASTED: u8 = 159;
     pub const MAP_FOUND: u8 = 158;
     pub const IMPORT_PREVIEW_ANSWER: u8 = 154;
@@ -346,6 +350,8 @@ pub enum ClientMsg {
     ObjectNew { kind: u8, base: String },
     /// Kind 38.
     ObjectDelete { kind: u8, id: String },
+    /// Kind 59.
+    SaveInto { root: String },
 }
 
 /// A tile the tile setter offers: its id, name, tileset's letter (its
@@ -693,6 +699,8 @@ pub enum ServerMsg {
     Light(LightMsg),
     /// Kind 146.
     MapSettings(MapSettingsMsg),
+    /// Kind 161: (what, value) rows; see the table.
+    Missing(Vec<(String, String)>),
 }
 
 /// A frame's body was shorter than its fields, or not UTF-8.
@@ -818,6 +826,7 @@ impl ClientMsg {
             kind::OBJECT_SET => Some(ClientMsg::ObjectSet { kind: r.u8()?, id: r.string()?, field: r.string()?, level: r.u32()?, column: r.u32()?, value: r.string()? }),
             kind::OBJECT_NEW => Some(ClientMsg::ObjectNew { kind: r.u8()?, base: r.string()? }),
             kind::OBJECT_DELETE => Some(ClientMsg::ObjectDelete { kind: r.u8()?, id: r.string()? }),
+            kind::SAVE_INTO => Some(ClientMsg::SaveInto { root: r.string()? }),
             kind::SOUND_NEW => Some(ClientMsg::SoundNew { file: r.string()? }),
             kind::SOUND_SET => Some(ClientMsg::SoundSet { index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
@@ -1065,6 +1074,10 @@ impl ClientMsg {
                 w.u8(*kind);
                 w.string(id);
                 kind::OBJECT_DELETE
+            }
+            ClientMsg::SaveInto { root } => {
+                w.string(root);
+                kind::SAVE_INTO
             }
             ClientMsg::SoundNew { file } => {
                 w.string(file);
@@ -1461,6 +1474,13 @@ impl ServerMsg {
                 w.list(paths, |w, p| w.string(p));
                 kind::SAVE_DOCS
             }
+            ServerMsg::Missing(rows) => {
+                w.list(rows, |w, (what, value)| {
+                    w.string(what);
+                    w.string(value);
+                });
+                kind::MISSING
+            }
             ServerMsg::MapSettings(m) => {
                 w.u32(m.width);
                 w.u32(m.height);
@@ -1748,6 +1768,7 @@ impl ServerMsg {
             kind::FOLLOW => ServerMsg::Follow(r.list(|r| Ok((r.string()?, r.string()?)))?),
             kind::TEXT_OUT => ServerMsg::TextOut { path: r.string()?, text: r.string()? },
             kind::SAVE_DOCS => ServerMsg::SaveDocs(r.list(|r| r.string())?),
+            kind::MISSING => ServerMsg::Missing(r.list(|r| Ok((r.string()?, r.string()?)))?),
             kind::MAP_SETTINGS => {
                 let (width, height, info) = (r.u32()?, r.u32()?, r.u8()? != 0);
                 let margins = [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32];

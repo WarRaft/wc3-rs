@@ -139,7 +139,8 @@ pub enum FsOp {
     /// A map's `HM3W` header and how many of its files have no name.
     Info,
     /// Its files' names found again (`storm_rs::archive::names`); with
-    /// flag 1 (create) written as its `(listfile)`.
+    /// flag 1 (create) written as its `(listfile)`, with flag 8 (deep)
+    /// its every string tried with every extension too.
     RestoreNames,
 }
 
@@ -149,6 +150,8 @@ pub mod fs_flags {
     pub const CREATE: u8 = 1;
     pub const OVERWRITE: u8 = 2;
     pub const RECURSIVE: u8 = 4;
+    /// `RestoreNames`: the deep search too (`storm_rs::archive::names::deep`).
+    pub const DEEP: u8 = 8;
 }
 
 /// Server → editor.

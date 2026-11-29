@@ -207,7 +207,24 @@ impl Editor {
                         }
                         *session = Some(s);
                     }
-                    Err(message) => write(output, &ServerMsg::Error { message })?,
+                    Err(message) => {
+                        // No root, or no terrain in them: the editor asks
+                        // for one.
+                        let missing = if message == session::NO_ROOT {
+                            Some(vec![])
+                        } else if message == session::NO_TERRAIN {
+                            Some(vec!["war3map.w3e".to_string()])
+                        } else {
+                            None
+                        };
+                        write(output, &ServerMsg::Error { message })?;
+                        if let Some(names) = missing
+                            && let Ok(src) = std::fs::read_to_string(root.join("wc3.bni"))
+                        {
+                            let (project, _) = wc3_server::project::load(root, &src);
+                            write(output, &session::missing_msg(&project, "open", &names))?;
+                        }
+                    }
                 }
             }
             ClientMsg::Pick { origin, dir } => {
@@ -222,6 +239,7 @@ impl Editor {
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),
+                    ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
                     ClientMsg::Place { kind, id, player, random, origin, dir } => s.place(kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),

@@ -1284,7 +1284,7 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
-<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention and the game's names) and write them as its (listfile)">Restore (listfile)</button></div>
+<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and write them as its (listfile)">Restore (listfile)</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
 <p id="status" class="note"></p>
 <div id="names"></div>
 <script>
@@ -1295,6 +1295,8 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', 
 const colored = s => esc(s).replace(/\\|n/gi, '<br>').replace(/\\|c[0-9a-f]{2}([0-9a-f]{6})(.*?)(?:\\|r|$)/gi, (_, rgb, t) => '<span style="color:#' + rgb + '">' + t + '</span>').replace(/\\|r/gi, '')
 $('open').onclick = () => vscode.postMessage({type: 'open'})
 $('restore').onclick = () => vscode.postMessage({type: 'restore'})
+$('deep').onclick = () => vscode.postMessage({type: 'restore', deep: true})
+const enable = on => { $('restore').disabled = !on; $('deep').disabled = !on }
 window.addEventListener('message', ({data: m}) => {
     if (m.type === 'info') {
         const i = m.info, h = i.header
@@ -1307,19 +1309,19 @@ window.addEventListener('message', ({data: m}) => {
         rows.push(['Files', esc(i.files) + ' named' + (i.unnamed ? ', <span class="warn">' + esc(i.unnamed) + ' without a name</span>' : ', none without a name')])
         if (i.readonly) rows.push(['Writing', '<span class="warn">' + esc(i.readonly) + '</span>'])
         $('info').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('')
-        $('restore').disabled = false
+        enable(true)
     } else if (m.type === 'busy') {
-        $('restore').disabled = true
+        enable(false)
         $('status').className = 'note'
-        $('status').textContent = 'Looking for the names of the files...'
+        $('status').textContent = m.deep ? 'Trying every string of the map with every extension...' : 'Looking for the names of the files...'
     } else if (m.type === 'names') {
         const r = m.result
-        $('restore').disabled = false
+        enable(true)
         $('status').className = 'note'
         $('status').innerHTML = (r.found.length ? esc(r.found.length) + ' names found' + (r.written ? ', written as its (listfile)' : r.readonly ? ', not written: ' + esc(r.readonly) : '') : "No names found that it doesn't list") + '; ' + (r.unnamed ? '<span class="warn">' + esc(r.unnamed) + ' files still without a name</span>' : 'every file has a name')
         $('names').textContent = r.found.join('\\n')
     } else if (m.type === 'error') {
-        $('restore').disabled = false
+        enable(true)
         $('status').className = 'err'
         $('status').textContent = m.message
     }
@@ -1336,10 +1338,10 @@ vscode.postMessage({type: 'ready'})
                     post({type: 'error', message: e.message})
                 }
             }
-            me.restore = async () => {
-                post({type: 'busy'})
+            me.restore = async (deep = false) => {
+                post({type: 'busy', deep})
                 try {
-                    me.result = json(await fsRequest(FS_OP.RESTORE_NAMES, root, {flags: me.info?.readonly ? 0 : FS_FLAG.CREATE}))
+                    me.result = json(await fsRequest(FS_OP.RESTORE_NAMES, root, {flags: (me.info?.readonly ? 0 : FS_FLAG.CREATE) | (deep ? FS_FLAG.DEEP : 0)}))
                     post({type: 'names', result: me.result})
                     if (me.result.written) {
                         fire(FileChangeType.Changed, root)
@@ -1354,7 +1356,7 @@ vscode.postMessage({type: 'ready'})
             panel.webview.onDidReceiveMessage(m => {
                 if (m.type === 'ready') showInfo()
                 else if (m.type === 'open') openMap(document.uri)
-                else if (m.type === 'restore') me.restore()
+                else if (m.type === 'restore') me.restore(!!m.deep)
             })
             mapPages.set(map, me)
             panel.onDidDispose(() => mapPages.delete(map))
@@ -1414,7 +1416,7 @@ vscode.postMessage({type: 'ready'})
         commands.registerCommand(OPEN_MAP, openMap),
         commands.registerCommand('wc3.maps.refresh', listRefresh),
         // A map's names found again: its page opened, and asked there.
-        commands.registerCommand(RESTORE_NAMES, async target => {
+        commands.registerCommand(RESTORE_NAMES, async (target, deep = false) => {
             const map = target instanceof Uri ? target.fsPath : target?.map ?? target
             if (!map || !MAP_NAME.test(map)) return null
             await commands.executeCommand('vscode.openWith', Uri.file(map), 'wc3.map')
@@ -1423,7 +1425,7 @@ vscode.postMessage({type: 'ready'})
                 const look = () => (mapPages.get(map)?.info || Date.now() > end ? resolve(mapPages.get(map)) : setTimeout(look, 100))
                 look()
             })
-            return page ? page.restore() : null
+            return page ? page.restore(deep) : null
         }),
         commands.registerCommand('wc3.maps.reveal', node => node?.map && commands.executeCommand('revealInExplorer', Uri.file(node.map))),
         watcher.onDidChange(mapChanged),

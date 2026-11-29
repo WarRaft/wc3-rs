@@ -14,6 +14,14 @@ use crate::tileset::Tileset;
 
 /// A project's map, open.
 pub struct Session {
+    /// Where a `Save` puts the files none of the roots has (`SaveInto`):
+    /// without one, it asks (`ServerMsg::Missing`).
+    pub save_into: Option<PathBuf>,
+    /// The files the last `Save` found in none of the roots.
+    missing: std::cell::RefCell<Vec<String>>,
+    /// What a `Save` that asked where wrote, said with what the
+    /// `SaveInto` after it writes.
+    saved_before: Vec<String>,
     pub project: Project,
     pub game: Game,
     pub terrain: w3e_rs::Terrain,
@@ -87,11 +95,30 @@ enum Copied {
     Unit(doo_rs::Unit),
 }
 
+/// [`Session::missing_msg`] of a project (one that couldn't be opened
+/// too).
+pub fn missing_msg(project: &Project, what: &str, names: &[String]) -> ServerMsg {
+    let mut rows: Vec<(String, String)> = names.iter().map(|n| (what.to_string(), n.clone())).collect();
+    if names.is_empty() {
+        rows.push((what.to_string(), String::new()));
+    }
+    rows.extend(project.roots.iter().map(|r| ("root".to_string(), r.display().to_string())));
+    ServerMsg::Missing(rows)
+}
+
 /// Neutral Passive's number (`war3mapUnits.doo`'s owner).
 const NEUTRAL_PASSIVE: u32 = 15;
 
 /// A player's start location's type.
 const START_LOCATION: parser_rs::bin::Rawcode = parser_rs::bin::Rawcode(*b"sloc");
+
+/// Why a project's map can't be opened: it names no root ...
+pub const NO_ROOT: &str = "The project has no map: its wc3.bni names no [map] root=.";
+/// ... or its roots have no terrain.
+pub const NO_TERRAIN: &str = "The map has no terrain: no war3map.w3e in its roots.";
+/// What `write_file` says of a file none of the roots has, without a
+/// root to put it in.
+const NOT_IN_ROOTS: &str = "in none of the map's roots: say where to create it";
 
 impl Session {
     /// Opens the map of the project at `root`. The error says why it
@@ -106,7 +133,7 @@ impl Session {
             .map(|i| format!("wc3.bni:{}: {}", i.line + 1, i.message))
             .collect();
         if project.roots.is_empty() {
-            return Err("The project has no map: its wc3.bni names no [map] root=.".into());
+            return Err(NO_ROOT.into());
         }
         if let Some(missing) = project.roots.iter().find(|r| !r.exists()) {
             notes.push(format!("The root {} doesn't exist.", missing.display()));
@@ -115,7 +142,7 @@ impl Session {
         notes.extend(errors);
 
         let read = |name: &str| game.read(name).map(|(bytes, _)| bytes);
-        let terrain = read("war3map.w3e").ok_or("The map has no terrain: no war3map.w3e in its roots.")?;
+        let terrain = read("war3map.w3e").ok_or(NO_TERRAIN)?;
         let terrain = w3e_rs::parse(&terrain).map_err(|e| format!("Can't read war3map.w3e: {e}"))?;
         let info = match read("war3map.w3i").map(|b| w3i_rs::parse(&b)) {
             Some(Ok(info)) => Some(info),
@@ -145,6 +172,9 @@ impl Session {
             None => None,
         };
         Ok(Session {
+            save_into: None,
+            missing: Default::default(),
+            saved_before: Vec::new(),
             project,
             game,
             terrain,
@@ -693,7 +723,23 @@ impl Session {
         Ok(out)
     }
 
+    /// `save`, what none of the roots has put in `root` (a folder or a
+    /// map: one of the roots, or one the project adds).
+    pub fn save_into(&mut self, root: PathBuf) -> Vec<ServerMsg> {
+        self.save_into = Some(root);
+        let out = self.save();
+        self.save_into = None;
+        out
+    }
+
+    /// What isn't in the map's roots, for the editor to ask where it
+    /// goes: `what` and each name, then the roots.
+    pub fn missing_msg(&self, what: &str, names: &[String]) -> ServerMsg {
+        missing_msg(&self.project, what, names)
+    }
+
     pub fn save(&mut self) -> Vec<ServerMsg> {
+        self.missing.borrow_mut().clear();
         // The pathing made again, as World Editor makes it when it saves,
         // with what a brush painted over it.
         let d = self.edits.dirty;
@@ -791,9 +837,12 @@ impl Session {
         if self.edits.dirty.imports {
             let mut done = true;
             // The files first: then the list that names them.
+            // One not written (none of the roots has it: asked where) stays
+            // to be written.
+            let mut kept = Vec::new();
             for (path, bytes) in std::mem::take(&mut self.placed.import_files) {
-                let result = match bytes {
-                    Some(b) => self.write_file(&path, b).map(|to| to.display().to_string()),
+                let result = match &bytes {
+                    Some(b) => self.write_file(&path, b.clone()).map(|to| to.display().to_string()),
                     None => self.delete_file(&path),
                 };
                 match result {
@@ -802,9 +851,11 @@ impl Session {
                     Err(e) => {
                         failed.push(format!("{path}: {e}"));
                         done = false;
+                        kept.push((path, bytes));
                     }
                 }
             }
+            self.placed.import_files.extend(kept);
             let list_open = self.docs.contains_key("war3map.imp");
             if let Some(list) = self.placed.imports.as_ref().filter(|_| !list_open) {
                 match list.to_bytes().map_err(|e| e.to_string()).and_then(|b| {
@@ -852,7 +903,18 @@ impl Session {
                 Err(e) => failed.push(format!("{name}: {e}")),
             }
         }
+        let missing = std::mem::take(&mut *self.missing.borrow_mut());
+        if missing.is_empty() {
+            saved.splice(0..0, std::mem::take(&mut self.saved_before));
+        } else {
+            self.saved_before.extend(saved.iter().cloned());
+        }
         let message = match (saved.is_empty(), failed.is_empty()) {
+            (_, false) if !missing.is_empty() && missing.len() == failed.len() => format!(
+                "{}: in none of the map's roots; say where to create {}",
+                missing.join(", "),
+                if missing.len() == 1 { "it" } else { "them" }
+            ),
             (_, false) => format!("Not saved: {}", failed.join("; ")),
             (true, true) => "Nothing to save.".to_string(),
             (false, true) => format!("Saved {}", saved.join(", ")),
@@ -864,13 +926,17 @@ impl Session {
         if !docs.is_empty() {
             out.push(ServerMsg::SaveDocs(docs));
         }
+        if !missing.is_empty() {
+            out.push(self.missing_msg("save", &missing));
+        }
         out.push(ServerMsg::State(self.state(message)));
         out
     }
 
     /// Writes `bytes` as the map's file `name` where it came from: a root
     /// folder's file, or into the root map; one only the game has (or
-    /// none has), into the top root. Where it went.
+    /// none has) into the root `SaveInto` named, else nowhere: it's noted
+    /// (`missing`) for the editor to ask where. Where it went.
     fn write_file(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
         let source = self.game.read(name).map(|(_, s)| s);
@@ -898,7 +964,13 @@ impl Session {
                 Ok(file)
             }
             Some(wc3_server::game::Source::Archive(map)) if roots.contains(&project::normalize(&map)) => into_map(&map),
-            _ => into_root(roots.last().ok_or("the project has no root")?),
+            _ => match &self.save_into {
+                Some(root) => into_root(root),
+                None => {
+                    self.missing.borrow_mut().push(name.to_string());
+                    Err(NOT_IN_ROOTS.into())
+                }
+            },
         }
     }
 

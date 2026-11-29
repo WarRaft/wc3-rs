@@ -194,7 +194,14 @@ imports in their editors, and every file of it as text too.
   names again (`storm_rs::archive::names`: what the map's files mention,
   the game's names, what the nameless files say) and writes them as its
   `(listfile)`, safely as any change to a map; the names found are listed
-  on their own, with how many files are still without one.
+  on their own, with how many files are still without one. **Deep
+  search** tries every string the map's files hold with every extension
+  a file may have too (slower; a path the script builds or hides isn't
+  found). A map's folder and the search take the names of every layer of
+  its project as one listfile (the game's archives' listfiles, the root
+  folders' files): a file moved out of the map into a root folder names
+  its twin left in it, so a map can be emptied of the files that have a
+  name, keeping the rest.
 - Maps as folders: **Open Map as Folder** (in the Explorer's context
   menu of a `.w3x` / `.w3m`, on the page a map file opens in, or from the
   WC3 Maps list) adds the map to the workspace as a folder. Its files are

@@ -180,15 +180,38 @@ fn a_maps_header_and_its_files_without_names() {
     assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64()), (Some(1), Some(2)));
     assert_eq!(dir(&mut fs, &map), vec!["war3map.j"]);
 
-    let found: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, false).unwrap()).unwrap();
+    let found: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, false, false).unwrap()).unwrap();
     assert_eq!(found["found"], serde_json::json!(["war3mapImported\\Hidden.txt"]));
     assert_eq!((found["unnamed"].as_u64(), found["written"].as_bool()), (Some(1), Some(false)));
     assert_eq!(dir(&mut fs, &map), vec!["war3map.j"], "only shown once written");
 
-    let written: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, true).unwrap()).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, true, false).unwrap()).unwrap();
     assert_eq!(written["written"].as_bool(), Some(true));
     assert_eq!(dir(&mut fs, &map), vec!["war3mapImported/", "war3map.j"]);
     assert_eq!(fs.read(&map.join("war3mapImported/Hidden.txt")).unwrap(), b"found by what the script says");
     let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
     assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64(), info["header"]["players"].as_u64()), (Some(2), Some(1), Some(6)));
+}
+
+#[test]
+fn the_projects_layers_name_the_maps_files() {
+    let tmp = TempDir::new("mapfs-layers");
+    let map = tmp.0.join("Test.w3x");
+    storm_rs::archive::MpqArchiveBuilder::new(&map)
+        .options(storm_rs::archive::MpqCreateOptions::default().create_listfile(false))
+        .add_file("war3map.j", b"// j\n".to_vec())
+        .add_file("Units\\Moved.txt", b"left in the map".to_vec())
+        .build()
+        .unwrap();
+    // Outside a project only what a map always has is named.
+    assert_eq!(dir(&mut MapFs::default(), &map), vec!["war3map.j"]);
+    // In one whose other root has a file of that name, it is.
+    std::fs::create_dir_all(tmp.0.join("files/Units")).unwrap();
+    std::fs::write(tmp.0.join("files/Units/Moved.txt"), "moved out").unwrap();
+    std::fs::write(tmp.0.join("wc3.bni"), "[map]\nroot=Test.w3x\nroot=files\n").unwrap();
+    let mut fs = MapFs::default();
+    assert_eq!(dir(&mut fs, &map), vec!["Units/", "war3map.j"]);
+    assert_eq!(fs.read(&map.join("Units/Moved.txt")).unwrap(), b"left in the map");
+    let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
+    assert_eq!(info["unnamed"].as_u64(), Some(0));
 }

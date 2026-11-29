@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-restore-names']
+const CURRENT = ['editor-missing']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,28 +83,37 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'map-restore-names', run: async () => {
-            log("A protected map's page: the lobby's header (HM3W), its files without a name; Restore (listfile) finds their names and writes them, the names shown")
-            for (const from of ['/Volumes/TrascendSSD/Work/maps/LostGram/lost_gram_ua.w3x', '/Volumes/TrascendSSD/Work/maps/TD Space War/TD_Space_War_v1.2c.w3x']) {
-                const file = path.join(root, path.basename(from))
-                fs.copyFileSync(from, file)
-                await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'wc3.map')
-                const page = await until(() => api.mapPages.get(file)?.info && api.mapPages.get(file), 'the page shows the map', 30000)
-                const {header, files, unnamed, readonly} = page.info
-                check(!!header, `${path.basename(file)}: in the lobby "${header?.name}", ${header?.players} players, flags ${header?.flagNames.join(', ')}; ${files} named, ${unnamed} without a name${readonly ? `; read-only: ${readonly}` : ''}`)
-                await shot(`map-page-${path.basename(file, '.w3x')}`)
-                const result = await vscode.commands.executeCommand('wc3.map.restoreNames', vscode.Uri.file(file))
-                check(result && !result.error && result.found.length > 0, `found ${result?.found?.length} names (${result?.found?.slice(0, 3).join(', ')} ...), ${result?.unnamed} still without; ${result?.written ? 'written' : `not written${result?.readonly ? `: ${result.readonly}` : ''}`}${result?.error ? ` ERROR ${result.error}` : ''}`)
-                if (result.written) {
-                    await until(() => page.info.unnamed === result.unnamed, 'the page counts again')
-                    const listed = await vscode.workspace.fs.readDirectory(vscode.Uri.file(file).with({scheme: 'wc3map'}))
-                    check(listed.length > 0, `the map's folder lists ${listed.length} entries`)
-                }
-                await sleep(500)
-                await shot(`map-names-${path.basename(file, '.w3x')}`)
-                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-                fs.rmSync(file, {force: true})
-            }
+        {name: 'editor-missing', run: async () => {
+            log("A project's folder taken for a map: the World Editor says what its roots don't have and offers where; a root made, then the map chosen as one, and it opens")
+            const project = path.join(root, 'folder-map')
+            fs.mkdirSync(project, {recursive: true})
+            fs.writeFileSync(path.join(project, 'wc3.bni'), fs.readFileSync(manifest.fsPath, 'utf8').replace(/\[map\][^[]*/, ''))
+            const we = await vscode.commands.executeCommand('wc3.editor.open', {root: project})
+            await until(() => we.asked === 1, 'it says the project names no root', 60000)
+            check(we.missing.what === 'open' && we.missing.names.length === 0, `asked: ${JSON.stringify(we.missing)}`)
+            await shot('editor-missing-no-root')
+            // The real choice: "Create a folder as a new root" (the second), its folder without a dialog.
+            we.test = {create: path.join(project, 'map')}
+            await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext')
+            await sleep(300)
+            await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem')
+            await until(() => /root=map/.test(fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')), 'the root written in wc3.bni')
+            check(fs.existsSync(path.join(project, 'map')), 'the folder made and named as a root')
+            // Still no terrain: asked again, the map chosen as a root.
+            await until(() => we.asked === 2, 'asked for the terrain', 60000)
+            check(we.missing.names[0] === 'war3map.w3e', `asked: ${JSON.stringify(we.missing)}`)
+            await shot('editor-missing-terrain')
+            fs.copyFileSync(map, path.join(project, 'map.w3x'))
+            we.test = {choose: path.join(project, 'map.w3x'), pick: items => items.find(i => i.choose)}
+            await vscode.commands.executeCommand('workbench.action.closeQuickOpen')
+            await sleep(300)
+            // Asked again by a reload (the quick pick closed above answered nothing).
+            we.child.stdin.write(Buffer.from([0, 0, 0, 0, 16]))
+            await until(() => we.drawn, 'the map opens', 180000)
+            check(/root=map\nroot=map\.w3x/.test(fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')), 'both roots, in order')
+            await shot('editor-missing-opened')
+            await vscode.commands.executeCommand('wc3.editor.close', {root: project})
+            fs.rmSync(project, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

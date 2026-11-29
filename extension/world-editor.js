@@ -16,6 +16,7 @@
  * button over a `wc3.bni`, the Explorer's menu, the palette).
  */
 
+const fs = require('fs')
 const path = require('path')
 const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
@@ -30,7 +31,7 @@ const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
  * pass between the process and the page as they are): the text forms of
  * the map's pieces, kept in step with the editor (`editor/src/protocol.rs`).
  */
-const KIND = {TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144}
+const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 59, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
 /** The scheme text forms of binary files open under (`extension.js`). */
 const OBJECTS_SCHEME = 'wc3obj'
 
@@ -63,6 +64,30 @@ function strings(body, n, list = false) {
     const count = body.readUInt32LE(0)
     at = 4
     return Array.from({length: count}, () => Array.from({length: n}, one))
+}
+
+/**
+ * Adds `root` (a folder or a map) to the project at `project` as its last
+ * `[map] root=`: after the others, in the section (made when missing).
+ */
+function addRoot(project, root) {
+    const manifest = path.join(project, 'wc3.bni')
+    const text = fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8') : ''
+    const rel = path.relative(project, root).split(path.sep).join('/') || '.'
+    const value = /^[\w./-]+$/.test(rel) ? rel : `"${rel.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+    const lines = text.split(/\r?\n/)
+    const header = lines.findIndex(l => /^\s*\[map\]\s*$/i.test(l))
+    if (header < 0) {
+        const sep = text === '' || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
+        fs.writeFileSync(manifest, `${text}${sep}[map]\nroot=${value}\n`)
+        return
+    }
+    let end = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l))
+    if (end < 0) end = lines.length
+    let at = header + 1
+    for (let i = header + 1; i < end; i++) if (/^\s*root\s*=/i.test(lines[i])) at = i + 1
+    lines.splice(at, 0, `root=${value}`)
+    fs.writeFileSync(manifest, lines.join('\n'))
 }
 
 /** `wc3_editor::EXIT_LOCKED`: another window has the project's editor. */
@@ -286,6 +311,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 if (kind === KIND.FOLLOW) follow(editor, strings(body, 2, true))
                 else if (kind === KIND.TEXT_OUT) textOut(...strings(body, 2))
                 else if (kind === KIND.SAVE_DOCS) saveDocs(strings(body, 1, true).map(([p]) => p))
+                else if (kind === KIND.MISSING) askWhere(editor, strings(body, 2, true))
                 else editor.panel.webview.postMessage({type: 'frame', kind, body: new Uint8Array(body)})
             }
         })
@@ -315,6 +341,59 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         child.on('error', e => ended(-1, `Can't start ${binary}: ${e.message}`))
         child.on('exit', code => ended(code))
         refresh()
+    }
+
+    /**
+     * What the map's roots don't have (`Missing`): the editor always works
+     * with one map, and a project's folder may be taken for one. A file to
+     * save that none of them has goes into the root picked (the first
+     * offered first), or a folder or map made one; a map that can't open
+     * (no root, no terrain in them) gets a root, and is opened again.
+     */
+    const askWhere = async (editor, rows) => {
+        if (editor.asking) return
+        const what = rows[0]?.[0]
+        const names = rows.filter(([w, v]) => w === what && v).map(([, v]) => v)
+        const roots = rows.filter(([w]) => w === 'root').map(([, v]) => v)
+        const rel = p => path.relative(editor.root, p) || '.'
+        const items = []
+        if (what === 'save') {
+            roots.forEach((r, i) => items.push({label: `$(folder) Create in ${rel(r)}`, description: i === 0 ? 'the first root' : '', root: r}))
+        }
+        items.push({label: '$(folder-opened) Choose a folder or map as a new root…', choose: true})
+        items.push({label: '$(new-folder) Create a folder as a new root…', create: true})
+        const said = what === 'save'
+            ? `${names.join(', ')}: in none of the map's roots. Where to create ${names.length === 1 ? 'it' : 'them'}?`
+            : names.length
+                ? `${names.join(', ')}: in none of the map's roots (a map's terrain can't be made new yet). Add the folder or map that has it as a root?`
+                : 'The project names no map: its wc3.bni has no [map] root=. Add a folder or map as its root?'
+        editor.asking = true
+        editor.missing = {what, names, roots}
+        editor.asked = (editor.asked ?? 0) + 1
+        try {
+            const picked = editor.test?.pick ? editor.test.pick(items) : await window.showQuickPick(items, {title: `WC3: ${path.basename(editor.root)}`, placeHolder: said, ignoreFocusOut: true})
+            if (!picked) return
+            let root = picked.root
+            if (picked.choose) {
+                const uris = editor.test?.choose ? [Uri.file(editor.test.choose)] : await window.showOpenDialog({canSelectFiles: true, canSelectFolders: true, canSelectMany: false, defaultUri: Uri.file(editor.root), filters: {Maps: ['w3x', 'w3m'], 'All files': ['*']}, openLabel: 'Use as root'})
+                root = uris?.[0]?.fsPath
+            } else if (picked.create) {
+                const uri = editor.test?.create ? Uri.file(editor.test.create) : await window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, 'map')), saveLabel: 'Create root', title: 'A new folder to be a root of the map'})
+                if (uri) {
+                    fs.mkdirSync(uri.fsPath, {recursive: true})
+                    root = uri.fsPath
+                }
+            }
+            if (!root) return
+            const added = !roots.some(r => path.resolve(r) === path.resolve(root))
+            if (added) addRoot(editor.root, root)
+            if (what === 'save') editor.child?.stdin.write(frame(KIND.SAVE_INTO, root))
+            // The project's layers changed (a root added), or the map can open now: read again.
+            if (added || what === 'open') editor.child?.stdin.write(frame(KIND.RELOAD))
+            editor.savedInto = root
+        } finally {
+            editor.asking = false
+        }
     }
 
     const stop = editor => {

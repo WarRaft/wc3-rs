@@ -3,9 +3,11 @@
 //! game `.mpq`) a folder and the files in it files, so the editor can
 //! list, open, copy, add, rename and delete them like any others.
 //!
-//! - **Which files.** The names [`map::names_in`] finds: the archive's
-//!   `(listfile)`, the files a map keeps at its top and the game's own
-//!   file names. Folders are what those names have in common (`UI\a.fdf`
+//! - **Which files.** The names [`map::names_with`] finds: the archive's
+//!   `(listfile)`, the files a map keeps at its top, the game's own file
+//!   names, and every name its project's layers know (their archives'
+//!   listfiles and their folders' files, as one listfile: a file moved
+//!   out of the map into a root folder keeps naming its twin left in it). Folders are what those names have in common (`UI\a.fdf`
 //!   makes `UI`); an MPQ has none of its own, so a folder made empty here
 //!   lives only until the server stops.
 //! - **Case** doesn't matter, as in MPQ itself; a file keeps the spelling
@@ -93,6 +95,9 @@ enum Change {
 #[derive(Default)]
 pub struct MapFs {
     listings: HashMap<PathBuf, Listing>,
+    projects: crate::project::Projects,
+    /// The names a project's layers know, by its layers.
+    layer_names: HashMap<crate::game::Lookup, std::sync::Arc<Vec<String>>>,
     /// Folders made here that hold no file yet: archive → lowercase
     /// inner path → spelling.
     empty_dirs: HashMap<PathBuf, HashMap<String, String>>,
@@ -178,13 +183,25 @@ fn data_end(mpq: &MpqArchive) -> u64 {
 }
 
 impl MapFs {
+    /// Every name the layers of `archive`'s project know (none outside a
+    /// project), read once per set of layers.
+    fn layer_names(&mut self, archive: &Path) -> std::sync::Arc<Vec<String>> {
+        let Some(project) = self.projects.for_file(archive) else { return Default::default() };
+        let lookup = crate::game::Lookup::of(&project);
+        if lookup.is_empty() {
+            return Default::default();
+        }
+        self.layer_names.entry(lookup.clone()).or_insert_with(|| std::sync::Arc::new(lookup.open().0.names())).clone()
+    }
+
     /// The archive's listing, read again if the archive changed.
     fn listing(&mut self, archive: &Path) -> FsResult<&mut Listing> {
         let now = stamp(archive)?;
         let fresh = self.listings.get(archive).is_some_and(|l| l.stamp == now);
         if !fresh {
             let mpq = MpqArchive::open(archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
-            let names = map::names_in(&mpq);
+            let known = self.layer_names(archive);
+            let names = map::names_with(&mpq, &known);
             let sizes = names
                 .iter()
                 .map(|n| (lower(n), mpq.get_file_size(n).unwrap_or(0) as u64))
@@ -311,12 +328,21 @@ impl MapFs {
 
     /// The names of the map's files found again (`storm_rs::archive::names`)
     /// that it doesn't list yet, as JSON (`found`, sorted; `unnamed`: the
-    /// files still without one); with `write`, its `(listfile)` made every
-    /// name (`written`), safely as any change (see the module docs).
-    pub fn restore_names(&mut self, path: &Path, write: bool) -> FsResult<Vec<u8>> {
+    /// files still without one); with `deep`, its every string tried with
+    /// every extension too (`storm_rs::archive::names::deep`: slower);
+    /// with `write`, its `(listfile)` made every name (`written`), safely
+    /// as any change (see the module docs).
+    pub fn restore_names(&mut self, path: &Path, write: bool, deep: bool) -> FsResult<Vec<u8>> {
         let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
         let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
-        let recovered = storm_rs::archive::names::recover(&mpq, &map::dictionary());
+        let mut dictionary = map::dictionary();
+        dictionary.extend(self.layer_names(&archive).iter().cloned());
+        let mut recovered = storm_rs::archive::names::recover(&mpq, &dictionary);
+        if deep {
+            let more = storm_rs::archive::names::deep(&mpq, &recovered.names);
+            recovered.unnamed.retain(|b| !more.values().any(|m| m == b));
+            recovered.names.extend(more);
+        }
         drop(mpq);
         let listing = self.listing(&archive)?;
         let known: HashSet<String> = listing.names.iter().map(|n| lower(n)).collect();
@@ -657,7 +683,7 @@ pub fn answer(fs: &mut MapFs, op: Option<FsOp>, path: &Path, to: &Path, flags: u
         Some(FsOp::Rename) => fs.rename(path, to, flag(fs_flags::OVERWRITE)),
         Some(FsOp::CreateDir) => fs.create_dir(path),
         Some(FsOp::Info) => fs.info(path).map(|d| out.data = d),
-        Some(FsOp::RestoreNames) => fs.restore_names(path, flag(fs_flags::CREATE)).map(|d| out.data = d),
+        Some(FsOp::RestoreNames) => fs.restore_names(path, flag(fs_flags::CREATE), flag(fs_flags::DEEP)).map(|d| out.data = d),
     };
     out.changed = done.is_ok() && (matches!(op, Some(FsOp::Write | FsOp::Delete | FsOp::Rename)) || (op == Some(FsOp::RestoreNames) && flag(fs_flags::CREATE)));
     out.error = done.err();

@@ -1,6 +1,20 @@
 use super::*;
 use crate::testdir::{self, TestDir};
 
+/// A save, a file none of the roots has put in the first, as the editor
+/// offers first.
+fn save(s: &mut Session) -> Vec<ServerMsg> {
+    let msgs = s.save();
+    if !msgs.iter().any(|m| matches!(m, ServerMsg::Missing(_))) {
+        return msgs;
+    }
+    // What the page gets: the first's (but where it asks), then the second's.
+    let first = s.project.roots[0].clone();
+    let mut out: Vec<ServerMsg> = msgs.into_iter().filter(|m| !matches!(m, ServerMsg::Missing(_) | ServerMsg::State(_))).collect();
+    out.extend(s.save_into(first));
+    out
+}
+
 #[test]
 fn opens_the_map_of_its_roots() {
     let dir = TestDir::new("session");
@@ -147,10 +161,11 @@ fn a_brush_then_undo_then_save_where_the_terrain_came_from() {
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.redo && !st.undo));
     s.undo(true);
     // Saved into base, where it came from, not over it; the pathing made
-    // with it (the map had none: into the top root), the overlays again.
-    let saved = s.save();
+    // with it (the map had none: asked where, into the first root), the
+    // overlays again.
+    let saved = save(&mut s);
     assert!(
-        matches!(&saved[..], [ServerMsg::Overlays(_), ServerMsg::State(st)] if !st.dirty && st.message.contains("base") && st.message.contains("over/war3map.wpm")),
+        matches!(&saved[..], [ServerMsg::Overlays(_), ServerMsg::State(st)] if !st.dirty && st.message.contains("base/war3map.w3e") && st.message.contains("base/war3map.wpm")),
         "{saved:?}"
     );
     let back = w3e_rs::parse(&std::fs::read(dir.path().join("base/war3map.w3e")).unwrap()).unwrap();
@@ -159,7 +174,7 @@ fn a_brush_then_undo_then_save_where_the_terrain_came_from() {
 }
 
 #[test]
-fn a_terrain_from_the_game_saves_into_the_top_root() {
+fn a_terrain_from_the_game_is_asked_where_then_saved_there() {
     let dir = TestDir::new("session-edit-game");
     dir.write("wc3.bni", b"[project]\ngame=game\n\n[map]\nroot=map\n");
     dir.write("game/war3map.w3e", &testdir::terrain());
@@ -167,7 +182,9 @@ fn a_terrain_from_the_game_saves_into_the_top_root() {
     let mut s = Session::open(dir.path()).unwrap();
     s.draw();
     raise(&mut s, true);
-    s.save();
+    assert!(s.save().iter().any(|m| matches!(m, ServerMsg::Missing(rows) if rows.contains(&("save".into(), "war3map.w3e".into())))));
+    assert!(!dir.path().join("map/war3map.w3e").exists());
+    save(&mut s);
     assert!(dir.path().join("map/war3map.w3e").exists());
 }
 
@@ -247,7 +264,7 @@ fn things_placed_moved_turned_deleted_undone_and_saved() {
     s.undo(false);
     // Saved: the doodads' file made, into the root, and the pathing; the
     // terrain untouched.
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(
         matches!(saved.last(), Some(ServerMsg::State(st)) if st.message.contains("war3map.doo") && st.message.contains("war3map.wpm") && !st.message.contains("w3e")),
         "{saved:?}"
@@ -301,7 +318,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     s.undo(false);
     assert_eq!(s.placed.regions.as_ref().unwrap().regions[0].name, "Spawn");
     // Saved: both files, the terrain untouched.
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(&saved[..], [ServerMsg::State(st)] if st.message.contains("war3map.w3r") && st.message.contains("war3map.wpm") && !st.message.contains("w3e")), "{saved:?}");
     let back = wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap();
     assert!(back.cells.contains(&8));
@@ -323,7 +340,7 @@ fn the_pathing_made_again_on_save_with_the_paint_over_it() {
     let raise = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 0.1, texture: None, cliff: -1, flags: 0, variation: -1, square: false };
     s.brush([1.0, 0.5, 9.0], down, &raise, true);
     s.stroke_end();
-    s.save();
+    save(&mut s);
     let made = wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap();
     assert_eq!((made.width, made.height), (8, 4));
     // Dry land everywhere: "no water" on every cell, nothing forbidden.
@@ -333,7 +350,7 @@ fn the_pathing_made_again_on_save_with_the_paint_over_it() {
     // The terrain changed again, then saved: the paint kept over it.
     s.brush([1.0, 0.5, 9.0], down, &raise, true);
     s.stroke_end();
-    s.save();
+    save(&mut s);
     let again = wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap();
     assert!(again.cells.iter().any(|c| c & wpm_rs::NO_WALK != 0) && again.cells.iter().any(|c| c & wpm_rs::NO_WALK == 0));
 }
@@ -356,7 +373,7 @@ fn a_change_on_disk_taken_in_unless_the_editor_has_its_own() {
     assert!(s.disk_changed(&[dir.path().join("elsewhere.txt")]).is_empty());
     // The editor's own save isn't a change on disk.
     s.region_rename(0, "Ours");
-    s.save();
+    save(&mut s);
     assert!(s.disk_changed(&[dir.path().join("map/war3map.w3r")]).is_empty());
     // Changed by both: the editor's kept, said.
     s.region_rename(0, "Ours again");
@@ -422,7 +439,7 @@ fn cameras_made_from_the_view_dragged_renamed_deleted_undone_saved_and_in_step_w
     s.undo(false);
     assert_eq!(s.placed.cameras.as_ref().unwrap().cameras.len(), 2);
     // Saved: a new war3map.w3c, 1.27a's layout (no war3map.w3i).
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(&saved[..], [ServerMsg::State(st)] if st.message.contains("war3map.w3c")), "{saved:?}");
     let back = w3c_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3c")).unwrap(), w3c_rs::Layout::default()).unwrap();
     assert_eq!(back.cameras, s.placed.cameras.as_ref().unwrap().cameras);
@@ -497,7 +514,7 @@ fn a_text_form_open_follows_the_editor_and_the_editor_it() {
     assert!(s.text_changed(&path, given).is_empty());
     // Save: VS Code saves it.
     s.edits.dirty.regions = true;
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(saved.iter().any(|m| matches!(m, ServerMsg::SaveDocs(p) if p == &vec![path.clone()])), "{saved:?}");
     // Closed: the editor's own again.
     s.text_closed(&path);
@@ -569,7 +586,7 @@ fn the_map_resized_its_tiles_set_and_undone_saved_with_its_info_and_shadows() {
     s.undo(false);
     assert_eq!(s.terrain.ground.len(), 1);
     s.undo(true);
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if !st.dirty && st.message.contains("war3map.w3i") && st.message.contains("war3map.shd")), "{saved:?}");
     let t = w3e_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3e")).unwrap()).unwrap();
     assert_eq!((t.width, t.offset_x, t.ground.len()), (41, -128.0 - 8.0 * 128.0, 2));
@@ -590,7 +607,7 @@ fn the_map_resized_its_tiles_set_and_undone_saved_with_its_info_and_shadows() {
     let msgs = s.resize(crate::resize::Sides { right: -8, ..Default::default() }, None);
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.message.contains("1 cameras")), "{msgs:?}");
     assert_eq!(s.overlays().cameras.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Kept"]);
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if st.message.contains("war3map.w3c")), "{saved:?}");
     let c = w3c_rs::parse_any(&std::fs::read(dir.path().join("map/war3map.w3c")).unwrap()).unwrap();
     assert_eq!(c.cameras.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Kept"]);
@@ -631,7 +648,7 @@ fn the_terrains_text_form_its_header_in_step_its_points_saved_by_the_editor() {
     let out = s.sync_docs();
     assert!(matches!(&out[..], [ServerMsg::TextOut { text, .. }] if text.contains("offset_x=-128")), "{out:?}");
     assert!(s.edits.dirty.terrain);
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if st.message.contains("war3map.w3e")), "{saved:?}");
     assert!(saved.iter().any(|m| matches!(m, ServerMsg::SaveDocs(p) if p == &vec![path.clone()])), "{saved:?}");
 }
@@ -697,7 +714,7 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     s.undo(false);
     let u = &s.placed.units.as_ref().unwrap().units;
     assert_eq!((u[0].player, u[2].gold), (3, 12500));
-    s.save();
+    save(&mut s);
     let back = doo_rs::parse_units_any(&std::fs::read(dir.path().join("map/war3mapUnits.doo")).unwrap()).unwrap();
     assert_eq!((back.units[1].level, back.units[0].hp, back.units[0].player), (5, 50, 3));
     // Its lists as text: a hero's inventory, abilities, drops; a
@@ -734,7 +751,7 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert!(said(s.thing_set_text(1, 5, "random", "any:3:9")).contains("class 0 to 7"));
     assert_eq!(texts(&s, 1, 4), "random=table:hfoo:50,hkni:50 random_groups= drops= script_name=gg_unit_uDNR_0004");
     assert_eq!(texts(&s, 1, 5), "random=any:3:2 script_name=gg_item_iDNR_0005");
-    s.save();
+    save(&mut s);
     let back = doo_rs::parse_units_any(&std::fs::read(dir.path().join("map/war3mapUnits.doo")).unwrap()).unwrap();
     assert_eq!(back.units[5].random, doo_rs::Random::Any { level: 3, class: 2 });
 }
@@ -791,7 +808,7 @@ fn sounds_made_set_in_their_ranges_deleted_undone_saved_played_and_in_step_with_
     assert!(matches!(s.sound_data("Sound\\Rain.wav"), ServerMsg::SoundData { bytes, error, .. } if bytes == b"RIFF....WAVE" && error.is_empty()));
     assert!(matches!(s.sound_data("Sound\\Thunder.wav"), ServerMsg::SoundData { bytes, error, .. } if bytes.is_empty() && error.contains("isn't")));
     // Saved into the root.
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(said(&saved).contains("war3map.w3s"), "{saved:?}");
     let back = w3s_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3s")).unwrap()).unwrap();
     assert_eq!(back.sounds, sounds(&s));
@@ -897,7 +914,7 @@ fn objects_listed_their_fields_set_reset_made_deleted_undone_saved_and_in_step_w
     let undone = s.undo(false);
     assert!(matches!(undone.iter().find(|m| matches!(m, ServerMsg::ObjectList(_))), Some(ServerMsg::ObjectList(l)) if l.objects.len() == 5));
     // Saved into the root.
-    assert!(said(&s.save()).contains("war3map.w3u"));
+    assert!(said(&save(&mut s)).contains("war3map.w3u"));
     let back = w3abdhqtu_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3u")).unwrap(), w3abdhqtu_rs::Kind::Unit).unwrap();
     assert_eq!((back.originals.len(), back.customs.len()), (1, 1));
     // Its text form: the editor's change goes to it, typed in it the editor follows.
@@ -952,7 +969,7 @@ fn an_objects_string_of_the_map_shown_as_its_text_and_set_in_war3map_wts() {
     s.undo(false);
     s.undo(false);
     assert!(s.placed.objects[&w3abdhqtu_rs::Kind::Unit].customs.is_empty() && !s.placed.strings.as_ref().unwrap().0.contains("STRING 8"));
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if st.message.contains("war3map.wts")), "{saved:?}");
     assert_eq!(std::fs::read_to_string(dir.path().join("map/war3map.wts")).unwrap(), "\u{FEFF}STRING 7\n{\nKnight Renamed\n}\n");
 }
@@ -989,7 +1006,7 @@ fn files_imported_moved_deleted_undone_and_saved_with_their_list() {
     s.undo(false);
     assert_eq!(list(&s).len(), 3, "the delete undone");
     s.undo(true);
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(said(&saved).contains("war3map.imp"), "{saved:?}");
     assert_eq!(std::fs::read(dir.path().join("map/Docs/old.txt")).unwrap(), b"old");
     assert!(!dir.path().join("map/war3mapImported/old.txt").exists(), "moved");
@@ -1042,7 +1059,7 @@ fn the_maps_info_shown_set_its_strings_in_war3map_wts_undone_and_saved() {
     s.undo(false);
     assert_eq!(get(&s, "weather").as_deref(), Some(""));
     s.undo(true);
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(said(&saved).contains("war3map.w3i") && said(&saved).contains("war3map.wts"), "{saved:?}");
     let back = w3i_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3i")).unwrap()).unwrap();
     assert_eq!((back.author.as_str(), back.players[0].race), ("Someone", 2));
@@ -1285,12 +1302,12 @@ fn gameplay_constants_the_games_or_the_maps_own_set_checked_undone_saved_and_off
     s.undo(false);
     assert!(s.placed.books[0].as_deref().unwrap().contains("etol"));
     // Saved into the map's root; off again: the file gone on the next save.
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(said(&saved).contains("war3mapMisc.txt"), "{saved:?}");
     assert!(std::fs::read_to_string(dir.path().join("map/war3mapMisc.txt")).unwrap().contains("MaxHeroLevel=25"));
     s.constant_set(crate::constants::Book::Misc, "custom", "0");
     assert!(!fields(&mut s).0 && fields(&mut s).1[0].value == "10");
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(said(&saved).contains("removed"), "{saved:?}");
     assert!(!dir.path().join("map/war3mapMisc.txt").exists());
 }
@@ -1336,7 +1353,7 @@ fn the_game_interface_its_strings_sections_and_the_maps_strings() {
     // Another: on its line, in its section.
     s.constant_set(skin, "c003", "ReplaceableTextures\\CommandButtons\\BTNAnkh.blp");
     assert_eq!(s.placed.books[1].as_deref(), Some("[FrameDef]\r\nGOLD=TRIGSTR_001\r\n\r\n[CustomSkin]\r\nLumberIcon=ReplaceableTextures\\CommandButtons\\BTNAnkh.blp\r\n"));
-    let saved = s.save();
+    let saved = save(&mut s);
     assert!(saved.iter().any(|m| matches!(m, ServerMsg::State(st) if st.message.contains("war3mapSkin.txt") && st.message.contains("war3map.wts"))), "{saved:?}");
 }
 
@@ -1433,3 +1450,29 @@ fn minimap_pictures_near_world_editors_in_blizzards_maps() {
     assert!(n > 100 && mean <= 19.5, "{mean}");
 }
 
+
+#[test]
+fn a_file_none_of_the_roots_has_is_saved_where_the_editor_says() {
+    let dir = TestDir::new("session-missing");
+    dir.write("wc3.bni", b"[map]\nroot=map\nroot=over\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    std::fs::create_dir_all(dir.path().join("over")).unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    s.region_drag(true, 0, -1, ([0.0, 0.0, 9.0], down), ([0.5, 0.5, 9.0], down));
+    s.stroke_end();
+    // No root has war3map.w3r: not written anywhere, asked where.
+    let msgs = s.save();
+    let missing = msgs.iter().find_map(|m| if let ServerMsg::Missing(rows) = m { Some(rows.clone()) } else { None }).expect("asked");
+    let root = |r: &str| dir.path().join(r).display().to_string();
+    assert!(missing.contains(&("save".into(), "war3map.w3r".into())), "{missing:?}");
+    assert_eq!(missing.iter().filter(|(w, _)| w == "root").map(|(_, r)| r.clone()).collect::<Vec<_>>(), [root("map"), root("over")]);
+    assert!(!dir.path().join("map/war3map.w3r").exists() && !dir.path().join("over/war3map.w3r").exists());
+    assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.dirty));
+    // Into the first root, as the editor said.
+    let msgs = s.save_into(dir.path().join("map"));
+    assert!(!msgs.iter().any(|m| matches!(m, ServerMsg::Missing(_))));
+    assert!(dir.path().join("map/war3map.w3r").exists());
+    assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if !st.dirty), "{:?}", msgs.last());
+}
