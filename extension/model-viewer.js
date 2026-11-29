@@ -163,6 +163,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 </style>
 <link rel="stylesheet" href="${asset('model.css')}">
 </head><body>
+<div class="bar title"><span id="name"></span><span id="about"></span></div>
 <div class="bar">
 <select id="sequence" title="The animation"></select>
 <button id="play" title="Play or pause"><i class="fa-solid fa-pause"></i></button>
@@ -171,7 +172,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="edit" title="Edit: the model as its file has it, its vertices and bones shown"><i class="fa-solid fa-pen"></i> Edit</button>
 <button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i> Animate</button>
 <span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
-<span id="about"></span>
+<span class="spacer"></span>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>

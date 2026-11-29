@@ -14,7 +14,11 @@ fn a_model_shown_by_its_text() {
     assert_eq!(objects.models[0].geosets.len(), 1);
     assert_eq!(objects.models[0].instances.len(), crate::placed::INSTANCE);
     let (info, _) = v.view(Path::new("/nowhere/Box.mdl"), MDL.as_bytes(), 0, 256);
-    assert!(info.contains("\"sequence\":0"), "{info}");
+    assert!(info.contains("\"sequence\":0") && info.contains("\"visibility\":[{\"alpha\":1,\"keys\":[],\"global\":false}]"), "{info}");
+    // Its visibility keyed at 500 of Walk: hidden there.
+    let (text, _) = v.edit(Path::new("/nowhere/Box.mdl"), r#"[{"op": "set_geoset_alpha", "geoset": 0, "frame": 500, "alpha": 0}]"#, MDL.as_bytes()).unwrap();
+    let (info, _) = v.view_at(Path::new("/nowhere/Box.mdl"), text.as_bytes(), 0, 64, Some(600));
+    assert!(info.contains("\"visibility\":[{\"alpha\":0,\"keys\":[0,500],\"global\":false}]"), "{info}");
     // A text that isn't a model: said.
     let (info, objects) = v.view(Path::new("/nowhere/Box.mdl"), b"Model {", -1, 256);
     assert!(info.contains("\"error\":\"MDL: line 1") && objects.models.is_empty(), "{info}");
@@ -71,10 +75,14 @@ fn keys_set_by_drags_in_the_parents_space() {
     let mut v = Viewer::default();
     // Arm, turned with Root, is at (0, 10, 0) in the world.
     let (info, _) = v.view(Path::new("/nowhere/Arm.mdl"), ARM.as_bytes(), 0, 64);
-    assert!(info.contains("\"skeleton\":{\"frames\":60,\"start\":0,\"end\":1000,\"step\":16.666666,\"points\":[0,0,0,"), "{info}");
+    assert!(info.contains("\"skeleton\":{\"frames\":60,\"start\":0,\"end\":1000,\"step\":16.666666,\"offset\":0,\"points\":[0,0,0,"), "{info}");
     // At a frame exactly: one, there.
     let (info, objects) = v.view_at(Path::new("/nowhere/Arm.mdl"), ARM.as_bytes(), 0, 64, Some(517));
-    assert!(info.contains("\"skeleton\":{\"frames\":1,\"start\":517,\"end\":517,") && info.contains("\"at\":517"), "{info}");
+    // Root's keys (0, 1000) about it: Arm turned to (0, 10, 0).
+    assert!(info.contains("\"skeleton\":{\"frames\":1,\"start\":0,\"end\":1000,\"step\":0,\"offset\":517,\"points\":[0,0,0,") && info.contains("\"at\":517"), "{info}");
+    let pts = info.split("\"points\":[").nth(1).unwrap().split(']').next().unwrap();
+    let arm: Vec<f32> = pts.split(',').skip(3).take(3).map(|x| x.parse().unwrap()).collect();
+    assert!(arm[0].abs() < 1e-3 && (arm[1] - 10.0).abs() < 1e-3, "{arm:?}");
     assert!(objects.models[0].anim.as_ref().is_none_or(|a| a.frames == 1));
     // Moved +10 along the world's x at 500: its key, in Root's turned space, is (0, -10, 0).
     let (text, _) = v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_move", "node": "Arm", "frame": 500, "by": [10, 0, 0]}]"#, ARM.as_bytes()).unwrap();

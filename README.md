@@ -52,8 +52,14 @@ item's details are in its section below):
   `AddMaterial`, `AddLayer`, `DeleteLayer`, `SetGeosetMaterial`), its
   animation smooth (baked 60 a second, the shader between two frames,
   the World Editor's too) and a still frame exact (`viewer::VIEW`'s
-  frame: the animation's interval that frame alone). Next: geosets'
-  visibility on import and keyed in the viewer.
+  frame: `anim::Rate::At`, one frame sampled within the animation).
+  Then geosets' visibility: keyed in the viewer (its Materials panel:
+  shown at the frame, a key, the first in the animation with one at its
+  start as it was), brought by `import_geoset` (its keys by the
+  animations' names); and the viewer's first line its name and what's
+  in it, the controls under it. Next (of Retera's): texture animations,
+  particle emitters and attachments edited, cameras, the model's
+  sequences added and their extents.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

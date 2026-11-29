@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-materials']
+const CURRENT = ['model-visibility']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,8 +83,8 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-materials', run: async () => {
-            log("the model viewer's animation smooth (baked 60 a second, the shader between frames) and a still frame exact; its materials and textures edited in their panel, each an edit of the text, undone by VS Code")
+        {name: 'model-visibility', run: async () => {
+            log("the model viewer's first line its name and what's in it, the controls under it; a geoset hidden by a key at a frame (shown before it), the key deleted; undone by VS Code")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
@@ -93,33 +93,25 @@ async function steps(only) {
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = view.document
             const before = doc.getText()
-            check(view.info.skeleton.frames === 90, `Stand - 1 (1.5 s) baked: ${view.info.skeleton.frames} frames`)
-            // Still at 700: that frame exactly.
-            await test({mode: 'animate', frame: 700})
-            await until(() => view.info.at === 700, 'the frame exactly', 30000)
-            check(view.info.skeleton.frames === 1, 'at 700: one frame, exactly')
-            await test({mode: 'view'})
-            const said = async (re, what) => {
-                await until(() => re.test(view.rendered.said) && !view.rendered.busy, what, 30000)
-                check(true, `${what}: ${view.rendered.said.slice(0, 140)}`)
-            }
-            await test({materials: true})
-            await shot('materials')
-            const layers = view.info.materials[0].layers.length
-            const [mats, texs] = [view.info.materials.length, view.info.textures.length]
-            await test({change: [{op: 'set_layer', material: 0, layer: layers - 1, filter_mode: 3}]})
-            await said(/Additive/, 'a layer additive')
-            await test({change: [{op: 'add_texture', path: 'Textures\\Knight.blp'}]})
-            await said(new RegExp(`texture ${texs} added`), 'a texture added')
-            await test({change: [{op: 'add_material', like: 0}]})
-            await said(/material \d+ added/, 'a material copied')
-            await until(() => view.info.materials.length === mats + 1 && view.info.textures.length === texs + 1, 'shown')
-            await test({change: [{op: 'add_layer', material: mats, texture: texs, filter_mode: 2}, {op: 'set_geoset_material', geoset: 0, material: mats}]})
-            await said(new RegExp(`geoset 0: material ${mats}`), 'a layer added and the body given the material')
-            await until(() => view.info.geosetMaterials[0] === mats, 'the body drawn with it')
-            check(true, `Textures\\Knight.blp: ${view.info.textures[texs].error || 'found'}`)
-            await shot('materials-changed')
-            for (let i = 0; i < 4; i++) await vscode.commands.executeCommand('undo')
+            check(view.rendered.name === 'Footman', `its name: ${view.rendered.name}`)
+            await test({mode: 'animate', frame: 700, materials: true})
+            await until(() => view.info.at === 700, 'at 700', 30000)
+            check(view.info.visibility[1].alpha === 1 && view.rendered.geosets === 2, `the shield (geoset 1) shown at 700: ${view.rendered.geosets} geosets drawn`)
+            await shot('visibility-shown')
+            await test({change: [{op: 'set_geoset_alpha', geoset: 1, frame: 700, alpha: 0}]})
+            await until(() => view.info.visibility?.[1].alpha === 0 && view.rendered.geosets === 1, 'hidden at 700', 30000)
+            check(view.info.visibility[1].keys.includes(700), `its key at 700: ${view.rendered.said}`)
+            await shot('visibility-hidden')
+            // Before the key: shown.
+            await test({frame: 600})
+            await until(() => view.info.at === 600 && view.rendered.geosets === 2, 'shown at 600', 30000)
+            check(true, 'shown at 600, before its key')
+            await test({frame: 700})
+            await until(() => view.info.at === 700, 'at 700 again', 30000)
+            await test({change: [{op: 'delete_geoset_alpha_key', geoset: 1, frame: 700}]})
+            await until(() => view.info.visibility?.[1].alpha === 1 && view.rendered.geosets === 2, 'shown again', 30000)
+            check(true, `its key deleted: ${view.rendered.said}`)
+            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')

@@ -33,7 +33,7 @@ pub const EDIT: u8 = 3;
 pub const EDITED: u8 = 4;
 /// How often a played animation is sampled (frames a second, the most
 /// frames): finer than the World Editor's, one model being drawn.
-pub const RATE: (f32, usize) = (60.0, 1800);
+pub const RATE: crate::anim::Rate = crate::anim::Rate::Play(60.0, 1800);
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -199,19 +199,12 @@ impl Viewer {
         let bind = sequence == BIND_POSE;
         // The frame within the animation, when one's asked for.
         let at = at.filter(|_| !bind).and_then(|f| chosen.and_then(|c| seqs.get(c)).map(|s| f.clamp(s.start, s.end)));
-        let mut shown = if bind { still(&m) } else { only(&m, chosen) };
-        if let Some(f) = at {
-            for c in &mut shown.chunks {
-                if let mdx_rs::Chunk::Sequences(v) = c {
-                    for s in v {
-                        (s.start, s.end) = (f, f);
-                    }
-                }
-            }
-        }
+        let shown = if bind { still(&m) } else { only(&m, chosen) };
+        // Still: that frame alone, its keys about it in the animation.
+        let rate = at.map_or(RATE, crate::anim::Rate::At);
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, RATE);
+        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate);
         if bind {
             // As the file has it: nothing baked, no particles.
             model.anim = None;
@@ -263,7 +256,7 @@ impl Viewer {
         let skeleton = match (bind, chosen) {
             (false, Some(_)) => {
                 let sk = crate::anim::Skeleton::of(&shown);
-                let tl = crate::anim::Timeline::of_rate(&shown, RATE.0, RATE.1);
+                let tl = crate::anim::Timeline::of_rate(&shown, rate);
                 let order: Vec<&mdx_rs::Node> = m.bones().iter().map(|b| &b.node).chain(m.helpers()).collect();
                 let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
                 for f in 0..tl.frames {
@@ -276,7 +269,7 @@ impl Viewer {
                         }
                     }
                 }
-                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"points\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, points.join(","))
+                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"offset\":{},\"points\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, tl.offset, points.join(","))
             }
             _ => "null".to_string(),
         };
@@ -293,9 +286,29 @@ impl Viewer {
             })
             .collect();
         let geoset_materials: Vec<String> = geosets.iter().map(|g| g.material_id.to_string()).collect();
+        // Each geoset's visibility: its alpha at the frame shown (the
+        // animation's start when it's played), the frames of its alpha
+        // keys in the animation, whether a global sequence's.
+        let seq = chosen.and_then(|c| seqs.get(c)).filter(|_| !bind);
+        let visibility: Vec<String> = (0..geosets.len())
+            .map(|gi| {
+                let a = m.geoset_animations().iter().find(|a| a.geoset_id == gi as u32);
+                let track = a.and_then(|a| a.alpha_track());
+                let alpha = match (a, seq) {
+                    (Some(a), Some(s)) => a.alpha_at(at.unwrap_or(s.start), s.start, s.end),
+                    (Some(a), None) => a.alpha,
+                    (None, _) => 1.0,
+                };
+                let keys: Vec<String> = match (&track, seq) {
+                    (Some(t), Some(s)) => t.keys.iter().filter(|k| k.frame >= s.start as i32 && k.frame <= s.end as i32).map(|k| k.frame.to_string()).collect(),
+                    _ => Vec::new(),
+                };
+                format!("{{\"alpha\":{alpha},\"keys\":[{}],\"global\":{}}}", keys.join(","), track.is_some_and(|t| t.global_sequence >= 0))
+            })
+            .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -307,6 +320,7 @@ impl Viewer {
             at.map_or("null".to_string(), |f| f.to_string()),
             list(&materials),
             list(&geoset_materials),
+            list(&visibility),
             list(&texs),
             min,
             max,

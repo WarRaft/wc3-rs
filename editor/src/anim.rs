@@ -232,22 +232,41 @@ pub struct Timeline {
     pub frames: usize,
     /// Milliseconds a frame.
     pub step: f32,
+    /// Milliseconds since the sequence's start of its first frame (0; a
+    /// still frame's, [`Rate::At`]).
+    pub offset: u32,
 }
+
+/// How a sequence is sampled: played (`fps` frames a second, `max` frames
+/// at most), or one frame at the sequence's frame `at` exactly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rate {
+    Play(f32, usize),
+    At(u32),
+}
+
+/// The World Editor's: [`FPS`], [`MAX_FRAMES`].
+pub const WORLD_EDITOR: Rate = Rate::Play(FPS, MAX_FRAMES);
 
 impl Timeline {
     pub fn of(m: &Model) -> Timeline {
-        Timeline::of_rate(m, FPS, MAX_FRAMES)
+        Timeline::of_rate(m, WORLD_EDITOR)
     }
 
-    /// As [`of`](Self::of), sampled `fps` times a second, `max` frames at most.
-    pub fn of_rate(m: &Model, fps: f32, max: usize) -> Timeline {
+    /// As [`of`](Self::of), sampled as `rate` says.
+    pub fn of_rate(m: &Model, rate: Rate) -> Timeline {
         let seqs = m.sequences();
         let seq = seqs.iter().find(|s| s.name.text().to_ascii_lowercase().starts_with("stand")).or(seqs.first());
         let (start, end) = seq.map_or((0, 0), |s| (s.start, s.end.max(s.start)));
-        let length = (end - start) as f32;
-        let frames = ((length / 1000.0 * fps).ceil() as usize).clamp(1, max);
-        let step = if frames > 1 { length / frames as f32 } else { 0.0 };
-        Timeline { start, end, frames, step }
+        match rate {
+            Rate::At(at) => Timeline { start, end, frames: 1, step: 0.0, offset: at.clamp(start, end) - start },
+            Rate::Play(fps, max) => {
+                let length = (end - start) as f32;
+                let frames = ((length / 1000.0 * fps).ceil() as usize).clamp(1, max);
+                let step = if frames > 1 { length / frames as f32 } else { 0.0 };
+                Timeline { start, end, frames, step, offset: 0 }
+            }
+        }
     }
 
     pub fn fps(&self) -> f32 {
@@ -256,7 +275,7 @@ impl Timeline {
 
     /// Frame `f`'s time in the model, and since the sequence started.
     pub fn at(&self, f: usize) -> (u32, u32) {
-        let since = (f as f32 * self.step) as u32;
+        let since = self.offset + (f as f32 * self.step) as u32;
         (self.start + since, since)
     }
 }
@@ -346,11 +365,11 @@ pub fn billboard(flags: u32) -> u32 {
 /// size, about the node's pivot (`S·(N⁻¹·B·v - pivot)`); the fourth
 /// texel the billboard and where the node's pivot is (`N·pivot`).
 pub fn bake(m: &Model) -> Option<Baked> {
-    bake_rate(m, FPS, MAX_FRAMES)
+    bake_rate(m, WORLD_EDITOR)
 }
 
-/// As [`bake`], sampled `fps` times a second, `max` frames at most.
-pub fn bake_rate(m: &Model, fps: f32, max: usize) -> Option<Baked> {
+/// As [`bake`], sampled as `rate` says.
+pub fn bake_rate(m: &Model, rate: Rate) -> Option<Baked> {
     let sk = Skeleton::of(m);
     if sk.slots.len() > 255 {
         return None;
@@ -375,7 +394,7 @@ pub fn bake_rate(m: &Model, fps: f32, max: usize) -> Option<Baked> {
     if !sk.moves() && anchors.is_empty() && !geosets_animated {
         return None;
     }
-    let tl = Timeline::of_rate(m, fps, max);
+    let tl = Timeline::of_rate(m, rate);
     let frames = if sk.moves() || tracks_move { tl.frames } else { 1 };
     let pivots = m.pivots();
     let geosets = m.geosets().len();

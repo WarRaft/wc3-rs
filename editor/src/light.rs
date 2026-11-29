@@ -66,7 +66,7 @@ pub fn bake(m: &Model) -> Vec<f32> {
     for s in 0..SAMPLES {
         let since = ((tl.end - tl.start) as f32 * s as f32 / SAMPLES as f32) as u32;
         let frame = tl.start + since;
-        let at = Timeline { start: tl.start, end: tl.end, frames: 1, step: 0.0 };
+        let at = Timeline { start: tl.start, end: tl.end, frames: 1, step: 0.0, offset: 0 };
         let world = sk.world_at(m, &at, frame, since);
         let node = world.get(&light.node.object_id).copied().unwrap_or_else(crate::anim::identity);
         // (0, 0, -1) turned by the node.

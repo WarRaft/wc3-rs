@@ -95,6 +95,7 @@
         state.picked.clear()
         state.pickedBones.clear()
         showPicked()
+        materials()
     }
 
     function setTool(tool) {
@@ -731,7 +732,17 @@ void main() { color = v_color; }`
         const texOptions = sel => info.textures.map((t, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(texName(t, i))}</option>`).join('')
         const opts = (list, sel) => list.map(([v, n]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('')
         let html = '<h3>Geosets</h3>'
-        html += info.geosetMaterials.map((mat, g) => `<div class="row">Geoset ${g} <select data-act="geoset" data-g="${g}">${opts(info.materials.map((_, i) => [i, `Material ${i}`]), mat)}</select></div>`).join('')
+        // Animating: shown at the frame (a key there); else all through.
+        const keyed = state.mode === 'animate' && bounds()
+        const at = keyed ? now().frame : null
+        html += info.geosetMaterials.map((mat, g) => {
+            const v = info.visibility?.[g] ?? {alpha: 1, keys: [], global: false}
+            const here = keyed && v.keys.includes(at)
+            const shown = `<label title="${keyed ? `Shown at frame ${at}: a key there` : 'Shown all through (where no key says)'}"><input type="checkbox" data-act="shown" data-g="${g}"${v.alpha > 0 ? ' checked' : ''}${v.global ? ' disabled' : ''}>${keyed ? `at ${at}` : 'Shown'}</label>`
+            const key = here ? `<button data-act="del-shown" data-g="${g}" title="Its visibility's key at ${at} deleted"><i class="fa-solid fa-key"></i> ×</button>` : ''
+            const keys = keyed && v.keys.length ? `<span class="keys" title="Its visibility's keys in the animation">keys ${v.keys.join(', ')}</span>` : ''
+            return `<div class="row">Geoset ${g} <select data-act="geoset" data-g="${g}">${opts(info.materials.map((_, i) => [i, `Material ${i}`]), mat)}</select> ${shown} ${key} ${keys}</div>`
+        }).join('')
         html += '<h3>Materials</h3>'
         info.materials.forEach((m, mi) => {
             html += `<div class="material"><div class="row"><b>Material ${mi}</b> <label>Priority <input type="number" data-act="priority" data-m="${mi}" value="${m.priorityPlane}" style="width:4em"></label> <button data-act="copy" data-m="${mi}" title="A copy of it">Copy</button> <button data-act="add-layer" data-m="${mi}" title="A layer on top: the first texture, blended">+ Layer</button></div>`
@@ -763,6 +774,7 @@ void main() { color = v_color; }`
             if (act === 'copy') change({op: 'add_material', like: m})
             else if (act === 'add-layer') change({op: 'add_layer', material: m, texture: 0, filter_mode: 2})
             else if (act === 'del-layer') change({op: 'delete_layer', material: m, layer: l})
+            else if (act === 'del-shown') change({op: 'delete_geoset_alpha_key', geoset: Number(el.dataset.g), frame: now().frame})
             else if (act === 'add-texture') {
                 const path = $('new-texture').value.trim()
                 if (path) change({op: 'add_texture', path})
@@ -770,7 +782,10 @@ void main() { color = v_color; }`
             return
         }
         if (e.type !== 'change') return
-        if (act === 'geoset') change({op: 'set_geoset_material', geoset: Number(el.dataset.g), material: Number(el.value)})
+        if (act === 'shown') {
+            const keyed = state.mode === 'animate' && bounds()
+            change({op: 'set_geoset_alpha', geoset: Number(el.dataset.g), alpha: el.checked ? 1 : 0, ...(keyed ? {frame: now().frame} : {})})
+        } else if (act === 'geoset') change({op: 'set_geoset_material', geoset: Number(el.dataset.g), material: Number(el.value)})
         else if (act === 'priority') change({op: 'set_material', index: m, priority_plane: Math.round(Number(el.value))})
         else if (act === 'filter') change({op: 'set_layer', material: m, layer: l, filter_mode: Number(el.value)})
         else if (act === 'texture') change({op: 'set_layer', material: m, layer: l, texture: Number(el.value)})
@@ -862,7 +877,9 @@ void main() { color = v_color; }`
             if ([...el.options].some(o => o.value === kept)) el.value = kept
         }
         const missing = info.textures.filter(t => t.error)
-        $('about').textContent = `${info.name || ''} · v${info.version} · ${info.geosets} geosets, ${info.vertices} vertices, ${info.triangles} triangles, ${info.nodes} bones and helpers, ${info.textures.length} textures${missing.length ? ` (${missing.length} not found)` : ''}`
+        $('name').textContent = info.name || info.path.split(/[\\/]/).pop()
+        $('name').title = info.path
+        $('about').textContent = `version ${info.version} · ${info.geosets} geosets, ${info.vertices} vertices, ${info.triangles} triangles · ${info.nodes} bones and helpers · ${info.sequences.length} animations · ${info.materials.length} materials, ${info.textures.length} textures${missing.length ? ` (${missing.length} not found)` : ''}`
         $('about').title = missing.map(t => t.error).join('\n')
         if (objects) {
             const msg = EditorProtocol.decode(EditorProtocol.KIND.OBJECTS, data.body)

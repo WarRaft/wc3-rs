@@ -17,7 +17,9 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
-- Models: a `.mdx` opens in the **model viewer**: drawn as the World
+- Models: a `.mdx` opens in the **model viewer** (its first line the
+  model's name and what's in it, as the World Editor's has the map's;
+  the controls under it): drawn as the World
   Editor draws what a map places (its layers blended as the game does,
   its bones moving it, its particles; its textures looked up through the
   file's project), turned about with the mouse (left drag turns, right
@@ -47,11 +49,15 @@ imports in their editors, and every file of it as text too.
   a panel at the view's right: each geoset's material, each material's
   priority plane and layers (filter mode, texture, alpha, unshaded,
   two-sided; a layer added on top or deleted; a material copied), each
+  texture, each geoset's visibility (animating: shown at the frame, a
+  key there, its keys in the animation listed, one deleted; else all
+  through), each
   texture (its file, or the game's replaceable one: team colour, glow,
   cliff, trees; its wraps; one added; one not found in red). An
   animation played is smooth: baked 60 times a second (`viewer::RATE`)
   and drawn between its two frames about the time (`objects.js`, the
-  World Editor's too); still, the frame shown is worked out exactly. Each is an
+  World Editor's too); still, the frame shown is worked out exactly
+  (`anim::Rate::At`: the animation's keys about it). Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one
