@@ -102,8 +102,10 @@ item's details are in its section below):
   - done: a `public` name is one symbol wherever it's spelled, alone in
     its library, `Lib_name` outside (`Occurrence::public`); a rename
     changes its own part (`Lib_Start` to `Lib_Go`);
-  - a module's methods see the members of the struct implementing it
-    only when that struct is in the same file.
+  - done: a module's methods see the members of the structs implementing
+    it, any file's (`jass_rs::Around`, the workspace's `module_around`;
+    a change to such a struct reads the files declaring modules again),
+    in navigation and the names' check alike.
 - **The trigger editor's colors**: a theme of the old `.tmTheme` format
   isn't read (the page's own colors stand in); a theme's
   `semanticHighlighting: false` isn't heeded (its semantic rules count).

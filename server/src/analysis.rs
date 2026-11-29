@@ -873,6 +873,12 @@ pub fn literals(doc: &Document, project: Option<&Project>) -> Vec<parser_rs::Lit
 /// can be analyzed in parallel. Tokens and symbols come from one
 /// classification pass where the language supports it.
 pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Analysis {
+    analyze_around(doc, project, highlight, objects, expansion, &jass_rs::Around::new())
+}
+
+/// [`analyze`], with what other files' structs give this file's modules
+/// (`jass_rs::Around`: their members, which a module's methods name alone).
+pub fn analyze_around(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around) -> Analysis {
     let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion);
     let text = doc.text.as_str();
     let mut program = None;
@@ -884,16 +890,16 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
             // written.
             program = jass_rs::parse_with(expansion.map_or(text, |e| e.map.text.as_str()), dialect).ok().map(Arc::new);
             let (tokens, symbols) = if highlight {
-                let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols(text, dialect);
+                let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols_around(text, dialect, around);
                 (with_settings(tokens, text, doc.language), symbols)
             } else {
-                (Vec::new(), jass_rs::symbols(text, dialect))
+                (Vec::new(), jass_rs::symbols_around(text, dialect, around))
             };
             // Read through its preprocessors: its names as they make them
             // (cJass's `nothing F() { }` declares `F`), each where it's
             // written in this file; a macro's body's are the macro's.
             let symbols = match expansion {
-                Some(e) => written_symbols(e, jass_rs::symbols(&e.map.text, dialect)),
+                Some(e) => written_symbols(e, jass_rs::symbols_around(&e.map.text, dialect, around)),
                 None => symbols,
             };
             (tokens, symbols)

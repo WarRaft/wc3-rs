@@ -1503,3 +1503,53 @@ fn members_of_two_structs_are_two() {
     // `i.go()`: I's and A's (A implements it).
     assert_eq!(refs("src/use.j", 3, 12), [(id("src/types.j"), 1), (id("src/types.j"), 5), (id("src/use.j"), 3)]);
 }
+
+/// vJASS: a module's method names the members of the struct implementing
+/// it alone, another file's struct too: its field's uses there found; and
+/// read again when that struct changes.
+#[test]
+fn a_module_sees_another_file_s_struct() {
+    use crate::document::Position;
+    use crate::index::{answer, QueryKind};
+    let tmp = project("ws-module-around", &[
+        ("wc3.bni", "[code]\nsources=src\n"),
+        ("src/m.j", "module M\n    method bump takes nothing returns nothing\n        set count = count + 1\n    endmethod\nendmodule\n"),
+        ("src/s.j", "struct S\n    integer count\n    implement M\nendstruct\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    // Twice: the first round finds what the modules' structs have.
+    reports(&mut ws);
+    reports(&mut ws);
+    let id = |f: &str| path_id(&tmp.0.join(f));
+    let refs = |ws: &Workspace| -> Vec<(String, u32)> {
+        let mut v: Vec<(String, u32)> = answer(ws, QueryKind::References, &id("src/s.j"), Position::new(1, 13), "").locations.into_iter().map(|l| (l.id, l.range.start.line)).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    assert_eq!(refs(&ws), [(id("src/m.j"), 2), (id("src/s.j"), 1)]);
+}
+
+/// A module's bare names of its struct's members (another file's): no
+/// unknown name.
+#[test]
+fn a_module_s_bare_names_of_another_file_s_struct_are_known() {
+    let tmp = project("ws-module-names", &[
+        ("game/README", ""),
+        ("wc3.bni", "[project]\ngame=game\n[code]\nsources=src\n"),
+        ("src/m.j", "module M\n    method bump takes nothing returns nothing\n        set count = count + 1\n        call step()\n    endmethod\nendmodule\n"),
+        ("src/s.j", "struct S\n    integer count\n    method step takes nothing returns nothing\n    endmethod\n    implement M\nendstruct\n"),
+    ]);
+    crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", "type handle extends handle\n")]);
+    let mut ws = init(&tmp.0);
+    let mut all: HashMap<String, Vec<crate::analysis::Diagnostic>> = HashMap::new();
+    for _ in 0..3 {
+        for m in ws.take_reports() {
+            if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
+                all.insert(id, diagnostics);
+            }
+        }
+    }
+    let m = all.get(&path_id(&tmp.0.join("src/m.j"))).cloned().unwrap_or_default();
+    assert!(m.iter().all(|d| d.level != Level::Error), "{m:?}");
+}

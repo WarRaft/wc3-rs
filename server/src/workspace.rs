@@ -158,6 +158,10 @@ pub struct Workspace {
     /// problems come through the units, said in them; what they declare
     /// is the units').
     included: HashSet<String>,
+    /// What the project's structs give its modules (`jass_rs::Around`), as
+    /// the files were last read with: when it changes, the files declaring
+    /// modules are read again.
+    around: Arc<jass_rs::Around>,
     /// The maps in the model, and the ids of all their source files,
     /// those the project excludes too: a manifest change re-checks them
     /// without reading the map again.
@@ -515,10 +519,11 @@ impl Workspace {
                 expansions.insert((*id).clone(), Arc::new(e));
             }
         }
+        let around = Arc::clone(&self.around);
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            let a = analysis::analyze(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()));
+            let a = analysis::analyze_around(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around);
             ((*id).clone(), entry.doc.version, a)
         });
         let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
@@ -599,6 +604,14 @@ impl Workspace {
             self.dirty.insert(id.clone());
         }
         self.included = included;
+        // The modules' structs: changed (a struct of another file, what it
+        // implements), the files declaring modules read again.
+        let around = Arc::new(self.module_around());
+        if *around != *self.around {
+            self.around = around;
+            let modules: Vec<String> = self.files.iter().filter(|(_, e)| e.declarations.as_ref().is_some_and(|d| !d.modules.is_empty())).map(|(id, _)| id.clone()).collect();
+            self.dirty.extend(modules);
+        }
         let recheck: Vec<String> = if changed {
             self.files.iter().filter(|(_, e)| e.program.is_some()).map(|(id, _)| id.clone()).collect()
         } else {
@@ -1166,6 +1179,37 @@ impl Workspace {
     /// One file's text and symbols.
     pub fn file(&self, id: &str) -> Option<(&Document, &[Occurrence])> {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
+    }
+
+    /// For each module, the members of the structs implementing it (and of
+    /// the structs they extend), by what every file declares.
+    fn module_around(&self) -> jass_rs::Around {
+        let mut all = jass_rs::names::Declarations::default();
+        for e in self.files.values() {
+            if let Some(d) = e.declarations.as_deref() {
+                all.extend(d);
+            }
+        }
+        let mut out = jass_rs::Around::new();
+        for (name, s) in &all.structs {
+            if s.implements.is_empty() {
+                continue;
+            }
+            let mut members = std::collections::HashSet::new();
+            let mut at = Some(name.clone());
+            for _ in 0..64 {
+                let Some(t) = at else { break };
+                let Some(m) = all.structs.get(&t) else { break };
+                members.extend(m.methods.iter().cloned());
+                members.extend(m.fields.iter().map(|(f, _, _)| f.clone()));
+                members.extend(m.statics.iter().cloned());
+                at = m.parent.clone();
+            }
+            for module in &s.implements {
+                out.entry(module.clone()).or_default().extend(members.iter().cloned());
+            }
+        }
+        out
     }
 
     /// Every struct, interface and module the files `id` sees declare
