@@ -104,8 +104,10 @@ item's details are in its section below):
     `texture` decoder; from disk, a map, or the layers as the game finds
     a texture) and `blp_write` (PNG, JPEG, GIF, TGA, BLP, DDS to a BLP1
     JPEG, blp-rs with libjpeg-turbo; alpha when there is any, mips);
-  - `trg_jass` in Lua and
-    AngelScript (the server's `TriggerLua`, `TriggerAngelScript`); FDF
+  - done: `trg_jass` in Lua and AngelScript (`language`: the server's
+    `triggers::converted`, as `TriggerLua` / `TriggerAngelScript`, over
+    the layers' common.j and Blizzard.j);
+  - FDF
     tools (`fdf_check`, its frames and their types); `test_map` (only
     when asked: it runs the game).
 - **vJASS's names, what's left** (`jass-rs`'s Symbols, `names`):
