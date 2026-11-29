@@ -1886,7 +1886,7 @@ function themeTokenCss() {
     const themeTokens = require('./theme-tokens')
     const name = workspace.getConfiguration('workbench').get('colorTheme') || ''
     const file = themeTokens.themeFile(name, extensions.all)
-    const theme = file ? themeTokens.readTheme(file) : {tokenColors: [], semanticTokenColors: {}}
+    const theme = file ? themeTokens.readTheme(file) : {tokenColors: [], semanticTokenColors: {}, semanticHighlighting: undefined}
     const editor = workspace.getConfiguration('editor')
     const of = (setting, key) => {
         const v = editor.get(setting) || {}
@@ -1894,7 +1894,11 @@ function themeTokenCss() {
         const list = [...(v[key] ? (Array.isArray(v[key]) ? v[key] : [v[key]]) : []), ...(own[key] ? (Array.isArray(own[key]) ? own[key] : [own[key]]) : [])]
         return key === 'rules' ? {rules: Object.assign({}, ...list)} : {textMateRules: list.flat()}
     }
-    return themeTokens.css(theme, of('semanticTokenColorCustomizations', 'rules'), of('tokenColorCustomizations', 'textMateRules'))
+    // Semantic colors on or off: the setting, else the user's `enabled` (the theme's own over the general), else the theme.
+    const custom = editor.get('semanticTokenColorCustomizations') || {}
+    const customized = custom[`[${name}]`]?.enabled ?? custom.enabled
+    const on = themeTokens.semanticEnabled(editor.get('semanticHighlighting.enabled'), customized, theme)
+    return themeTokens.css(theme, of('semanticTokenColorCustomizations', 'rules'), of('tokenColorCustomizations', 'textMateRules'), 'jass', on)
 }
 let onWtgPicked = (/** @type {import('vscode').Uri} */ _uri) => {}
 
@@ -2324,7 +2328,7 @@ window.addEventListener('message', e => page.receive(e.data))
                 // Another theme, or the user's colors changed: the page's tokens too.
                 window.onDidChangeActiveColorTheme(() => webview.postMessage({type: 'tokenColors', css: themeTokenCss()})),
                 workspace.onDidChangeConfiguration(e => {
-                    if (['workbench.colorTheme', 'editor.semanticTokenColorCustomizations', 'editor.tokenColorCustomizations'].some(k => e.affectsConfiguration(k))) {
+                    if (['workbench.colorTheme', 'editor.semanticTokenColorCustomizations', 'editor.tokenColorCustomizations', 'editor.semanticHighlighting.enabled'].some(k => e.affectsConfiguration(k))) {
                         webview.postMessage({type: 'tokenColors', css: themeTokenCss()})
                     }
                 }),

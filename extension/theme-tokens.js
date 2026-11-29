@@ -70,14 +70,66 @@ function parseJsonc(text) {
 }
 
 /**
+ * A property list (XML `.plist`, as a `.tmTheme` is): its value, `dict`
+ * an object, `array` an array, `string`/`integer`/`real`/`true`/`false`
+ * theirs; `null` when it isn't one.
+ */
+function parsePlist(text) {
+    const tags = /<(\/?)(dict|array|key|string|integer|real|true|false|date|data)\s*(\/?)>|<!--[\s\S]*?-->/g
+    const entity = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+    // The containers open, each with the key its next value goes under.
+    const stack = [{value: [], key: undefined}]
+    const put = v => {
+        const top = stack[stack.length - 1]
+        if (Array.isArray(top.value)) top.value.push(v)
+        else if (top.key !== undefined) top.value[top.key] = v
+        top.key = undefined
+    }
+    let textStart = 0
+    let m
+    while ((m = tags.exec(text))) {
+        const [, close, tag, empty] = m
+        if (!tag) continue
+        if (empty) put(tag === 'true' ? true : tag === 'false' ? false : tag === 'dict' ? {} : tag === 'array' ? [] : '')
+        else if (tag === 'dict' || tag === 'array') {
+            if (!close) stack.push({value: tag === 'dict' ? {} : [], key: undefined})
+            else if (stack.length > 1) put(stack.pop().value)
+        } else if (!close) textStart = m.index + m[0].length
+        else {
+            const inner = entity(text.slice(textStart, m.index))
+            if (tag === 'key') stack[stack.length - 1].key = inner
+            else put(tag === 'integer' || tag === 'real' ? Number(inner) : inner)
+        }
+    }
+    return stack[0].value[0] ?? null
+}
+
+/** A `.tmTheme` file's rules (its `settings`), as `tokenColors` are; none when it can't be read. */
+function readTmTheme(file) {
+    try {
+        const plist = parsePlist(fs.readFileSync(file, 'utf8'))
+        return Array.isArray(plist?.settings) ? plist.settings.filter(r => r && typeof r === 'object') : []
+    } catch {
+        return []
+    }
+}
+
+/**
  * A theme's file read with what it includes: its `tokenColors` (rules,
- * the included file's first) and `semanticTokenColors` (the file's over
- * the included's). A file that can't be read gives nothing.
+ * the included file's first; a `.tmTheme` file's, the theme's own file
+ * one or its `tokenColors` naming one), `semanticTokenColors` (the
+ * file's over the included's) and `semanticHighlighting` (whether the
+ * theme asks for semantic colors; `undefined` when it doesn't say). A
+ * file that can't be read gives nothing.
  */
 function readTheme(file, seen = new Set()) {
-    const theme = {tokenColors: [], semanticTokenColors: {}}
+    const theme = {tokenColors: [], semanticTokenColors: {}, semanticHighlighting: undefined}
     if (seen.has(file)) return theme
     seen.add(file)
+    if (/\.tmTheme$/i.test(file)) {
+        theme.tokenColors.push(...readTmTheme(file))
+        return theme
+    }
     let json
     try {
         json = parseJsonc(fs.readFileSync(file, 'utf8'))
@@ -88,11 +140,26 @@ function readTheme(file, seen = new Set()) {
         const inner = readTheme(path.join(path.dirname(file), json.include), seen)
         theme.tokenColors.push(...inner.tokenColors)
         Object.assign(theme.semanticTokenColors, inner.semanticTokenColors)
+        theme.semanticHighlighting = inner.semanticHighlighting
     }
     if (Array.isArray(json.tokenColors)) theme.tokenColors.push(...json.tokenColors)
-    // (A `.tmTheme` file's rules aren't read: their colors stay the page's.)
+    else if (typeof json.tokenColors === 'string') theme.tokenColors.push(...readTmTheme(path.join(path.dirname(file), json.tokenColors)))
     if (json.semanticTokenColors && typeof json.semanticTokenColors === 'object') Object.assign(theme.semanticTokenColors, json.semanticTokenColors)
+    if (typeof json.semanticHighlighting === 'boolean') theme.semanticHighlighting = json.semanticHighlighting
     return theme
+}
+
+/**
+ * Whether semantic colors count, as VS Code decides: the setting
+ * `editor.semanticHighlighting.enabled` (`setting`: true, false, or
+ * `configuredByTheme`), and by the theme the user's
+ * `editor.semanticTokenColorCustomizations` `enabled` (`customized`)
+ * over the theme's `semanticHighlighting` (a theme that doesn't say: no).
+ */
+function semanticEnabled(setting, customized, theme) {
+    if (setting === true || setting === false) return setting
+    if (typeof customized === 'boolean') return customized
+    return theme.semanticHighlighting === true
 }
 
 /**
@@ -143,9 +210,12 @@ function declarations(style) {
  * The CSS of the token classes in `theme` (`readTheme`'s) with the user's
  * customizations (`semantic`: `editor.semanticTokenColorCustomizations`,
  * `textmate`: `editor.tokenColorCustomizations`, as their settings are),
- * for `language` (`jass`: a rule `x:jass` counts, `x:lua` doesn't).
+ * for `language` (`jass`: a rule `x:jass` counts, `x:lua` doesn't). With
+ * semantic colors off (`semanticOn`: `semanticEnabled`'s) the semantic
+ * rules don't count: each token takes its TextMate scope's colors, as the
+ * editor colors it then.
  */
-function css(theme, semantic = {}, textmate = {}, language = 'jass') {
+function css(theme, semantic = {}, textmate = {}, language = 'jass', semanticOn = true) {
     // The user's TextMate rules after the theme's (later wins in a tie).
     const rules = [...theme.tokenColors, ...(Array.isArray(textmate?.textMateRules) ? textmate.textMateRules : [])]
     const lines = []
@@ -174,7 +244,7 @@ function css(theme, semantic = {}, textmate = {}, language = 'jass') {
         if (best) lines.push(`${selector(key)} { ${declarations(best)} }`)
     }
     // Semantic rules: the theme's, then the user's (`rules`, or a theme's own under `[Theme Name]`, not read).
-    const semanticRules = {...theme.semanticTokenColors, ...(semantic && typeof semantic.rules === 'object' ? semantic.rules : {})}
+    const semanticRules = semanticOn ? {...theme.semanticTokenColors, ...(semantic && typeof semantic.rules === 'object' ? semantic.rules : {})} : {}
     const ordered = Object.entries(semanticRules)
         .map(([key, v]) => {
             const [sel, lang] = key.split(':')
@@ -193,4 +263,4 @@ function selector(key) {
     return ['.tok', type === '*' ? '' : `.tok-${type}`, ...mods.map(m => `.tok-${m}`)].join('')
 }
 
-module.exports = {css, readTheme, themeFile, parseJsonc, selector}
+module.exports = {css, readTheme, themeFile, parseJsonc, parsePlist, semanticEnabled, selector}

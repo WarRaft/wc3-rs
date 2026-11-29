@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['random-doodads']
+const CURRENT = ['random-doodads', 'theme-colors']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,31 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'theme-colors', run: async () => {
+            log("the trigger editor's token colors as VS Code's: a semantic rule of the user's counts only with semantic highlighting on (the setting, the user's enabled, the theme's own)")
+            const config = vscode.workspace.getConfiguration()
+            const set = (k, v) => config.update(k, v, vscode.ConfigurationTarget.Global)
+            await set('editor.semanticTokenColorCustomizations', {rules: {variable: '#abcdef'}})
+            const has = () => api.themeTokenCss().includes('#abcdef')
+            await set('workbench.colorTheme', 'Default Dark+')
+            check(has(), 'Dark+ (semantic highlighting on, through its include): the rule counts')
+            await set('editor.semanticHighlighting.enabled', false)
+            check(!has(), 'semantic highlighting off by the setting: it doesn\'t')
+            await set('editor.semanticHighlighting.enabled', undefined)
+            // A .tmTheme theme (the tests' own), which doesn't ask for semantic colors.
+            await set('workbench.colorTheme', 'E2E Plist')
+            let css = api.themeTokenCss()
+            check(/tok-function \{ color: #ff1100/.test(css) && /tok-comment \{ color: #00ee22/.test(css), 'the .tmTheme theme\'s colors read')
+            check(!has(), "a theme that doesn't ask for semantic colors: the rule doesn't count")
+            await set('editor.semanticTokenColorCustomizations', {rules: {variable: '#abcdef'}, enabled: true})
+            check(has(), "with the user's enabled: it counts")
+            // A JSON theme whose tokenColors is a .tmTheme file, its own semantic rule off with it.
+            await set('editor.semanticTokenColorCustomizations', undefined)
+            await set('workbench.colorTheme', 'E2E Json')
+            css = api.themeTokenCss()
+            check(/tok-function \{ color: #ff1100/.test(css) && !css.includes('#123123'), "a JSON theme's tokenColors from a .tmTheme; its semantic rule off")
+            for (const k of ['editor.semanticTokenColorCustomizations', 'workbench.colorTheme']) await set(k, undefined)
+        }},
         {name: 'random-doodads', editor: true, run: async () => {
             log("the doodad palette's Random Rotation and Random Scale: a doodad placed three times, each facing and sized by chance within its type's bounds")
             await we.panel.webview.postMessage({type: 'look', x: 40, y: 40, distance: 12, horizontal: 0, vertical: -1.5})

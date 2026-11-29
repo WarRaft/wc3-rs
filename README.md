@@ -126,9 +126,6 @@ item's details are in its section below):
     it, any file's (`jass_rs::Around`, the workspace's `module_around`;
     a change to such a struct reads the files declaring modules again),
     in navigation and the names' check alike.
-- **The trigger editor's colors**: a theme of the old `.tmTheme` format
-  isn't read (the page's own colors stand in); a theme's
-  `semanticHighlighting: false` isn't heeded (its semantic rules count).
 - **Low priority, needing research.** What World Editor makes on save
   by a way of its own that isn't known; each needs that way found out
   (from Blizzard's maps in the game's folder, not maps edited by hand)
@@ -1895,7 +1892,15 @@ else the TextMate scopes a type stands for, with the user's
 `editor.semanticTokenColorCustomizations` and
 `editor.tokenColorCustomizations` over them; sent to the page again when
 the theme or those settings change. The page's own colors stand in
-without them.
+without them. A theme of the old `.tmTheme` format (a property list) is
+read, as is a JSON theme's `tokenColors` naming one. Semantic colors
+count as in the editor: `editor.semanticHighlighting.enabled` on or off,
+else (`configuredByTheme`) the user's `enabled` in
+`editor.semanticTokenColorCustomizations` (the theme's own over the
+general), else the theme's `semanticHighlighting` (a theme that doesn't
+say: off; VS Code's own themes all say on); off, each token takes its
+TextMate scope's colors. (e2e `theme-colors`: a theme extension of the
+tests' own, a `.tmTheme` one and a JSON one.)
 
 The view is the same document as the text, as the SLK table is: the text
 stays what's saved, and what's done in the view the server turns into

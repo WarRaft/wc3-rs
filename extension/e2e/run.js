@@ -59,9 +59,24 @@ fs.writeFileSync(path.join(profile, 'u', 'User', 'settings.json'), JSON.stringif
     'extensions.ignoreRecommendations': true,
     'security.workspace.trust.enabled': false,
 }, null, 2))
+// A theme extension of the tests': a `.tmTheme` theme and a JSON one
+// whose rules are a `.tmTheme`'s, neither asking for semantic colors.
+const themes = path.join(profile, 'themes')
+fs.mkdirSync(themes, {recursive: true})
+fs.writeFileSync(path.join(themes, 'package.json'), JSON.stringify({
+    name: 'wc3-e2e-themes', publisher: 'e2e', version: '0.0.1', engines: {vscode: '*'},
+    contributes: {themes: [
+        {label: 'E2E Plist', uiTheme: 'vs-dark', path: './plist.tmTheme'},
+        {label: 'E2E Json', uiTheme: 'vs-dark', path: './json-color-theme.json'},
+    ]},
+}))
+const rule = (scope, color) => `<dict><key>scope</key><string>${scope}</string><key>settings</key><dict><key>foreground</key><string>${color}</string></dict></dict>`
+fs.writeFileSync(path.join(themes, 'plist.tmTheme'), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>name</key><string>E2E Plist</string><key>settings</key><array><dict><key>settings</key><dict><key>background</key><string>#101010</string></dict></dict>${rule('entity.name.function, support.function', '#ff1100')}${rule('comment', '#00ee22')}</array></dict></plist>\n`)
+fs.writeFileSync(path.join(themes, 'json-color-theme.json'), JSON.stringify({name: 'E2E Json', type: 'dark', tokenColors: './plist.tmTheme', semanticTokenColors: {parameter: '#123123'}}))
 const args = [
     workspace,
     `--extensionDevelopmentPath=${ext}`,
+    `--extensionDevelopmentPath=${themes}`,
     `--extensionTestsPath=${path.join(__dirname, process.env.E2E_SUITE || 'suite.js')}`,
     `--user-data-dir=${path.join(profile, 'u')}`,
     `--extensions-dir=${path.join(profile, 'x')}`,
