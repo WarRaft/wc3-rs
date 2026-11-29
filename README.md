@@ -80,10 +80,13 @@ item's details are in its section below):
     the map changes (`obj_get`); `obj_find`, the objects (the game's and
     the map's) by name or a field's value (the units with more than 1000
     hit points);
-  - `map_derive`: what World Editor makes again on save after the
+  - done: `map_derive`, what World Editor makes again on save after the
     terrain or what's placed changed (`w3e_brush`, `w3e_tiles`,
-    `doo_new` ...): `war3map.wpm` (`wc3_editor::pathing`), the minimap's
-    `war3mapMap.blp` and `war3map.mmp` (`wc3_editor::minimap`);
+    `doo_new` ...): `war3map.wpm` (`wc3_editor::pathing`, made anew:
+    what a brush painted can't be told from the files), the minimap's
+    `war3mapMap.blp` and `war3map.mmp` (`wc3_editor::minimap`), through
+    `Session::derive` (save's own code). On three Blizzard maps: the
+    icons byte for byte, the pathing 99.3–99.6% of cells;
   - `game_read` / `game_find`: a file as the project's layers find it
     (`game=` and roots, last found wins: `game::Lookup`), and whether a
     path is there and where from; then a check of the paths a map names

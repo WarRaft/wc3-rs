@@ -663,6 +663,36 @@ impl Session {
         crate::pathing::compute(&self.game, &self.terrain, draw, &self.tileset, types, &self.placed)
     }
 
+    /// What World Editor makes again on save, made from the map's files
+    /// as they are now and written where they came from (as `save`
+    /// writes): the pathing (`war3map.wpm`, all of it made anew: what a
+    /// brush painted is lost, the files having changed outside the editor
+    /// leaving nothing to tell it by), the minimap's picture
+    /// (`war3mapMap.blp`) and its icons (`war3map.mmp`). Each written
+    /// file, or why the first that wasn't.
+    pub fn derive(&mut self, pathing: bool, minimap: bool, icons: bool) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        if pathing {
+            let made = self.made_pathing();
+            let bytes = made.to_bytes().map_err(|e| format!("war3map.wpm: {e}"))?;
+            let h = hash(&bytes);
+            out.push(self.write_file("war3map.wpm", bytes)?.display().to_string());
+            self.disk.insert("war3map.wpm", Some(h));
+            self.placed.pathing = Some(made.clone());
+            self.pathing_made = Some(made);
+            self.edits.dirty.pathing = false;
+        }
+        if minimap {
+            let b = self.minimap_blp().map_err(|e| format!("war3mapMap.blp: {e}"))?;
+            out.push(self.write_file("war3mapMap.blp", b)?.display().to_string());
+        }
+        if icons {
+            let b = self.minimap_icons().map_err(|e| format!("war3map.mmp: {e}"))?;
+            out.push(self.write_file("war3map.mmp", b)?.display().to_string());
+        }
+        Ok(out)
+    }
+
     pub fn save(&mut self) -> Vec<ServerMsg> {
         // The pathing made again, as World Editor makes it when it saves,
         // with what a brush painted over it.
