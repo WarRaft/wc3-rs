@@ -98,7 +98,9 @@ item's details are in its section below):
     script's string literals with a resource's extension. On the
     projects' maps what it finds is missing indeed (Diablo's stripped
     imports; `null.mdl`, `dammi.mdl`: a model left out on purpose);
-  - `code_format` (`format.rs`); `blp_image` (BLP, DDS, TGA to PNG) and
+  - done: `code_format`, a file formatted as the editor does
+    (`format::edits`, the project's dialect), written or shown;
+  - `blp_image` (BLP, DDS, TGA to PNG) and
     `blp_write` (PNG to BLP, libjpeg-turbo's JPEG); `trg_jass` in Lua and
     AngelScript (the server's `TriggerLua`, `TriggerAngelScript`); FDF
     tools (`fdf_check`, its frames and their types); `test_map` (only
