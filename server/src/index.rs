@@ -519,7 +519,8 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 }
             }
             if kind == QueryKind::Hover {
-                return Answer { locations: Vec::new(), text: hover(target, &found) };
+                let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
+                return Answer { locations: Vec::new(), text: hover(ws, target, &found, base.as_deref()) };
             }
             for (id, doc, o) in found {
                 out.push(id, doc, o);
@@ -622,17 +623,17 @@ pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(
 /// The declaration lines, as code in the file's language, each with the
 /// file and line it's from. A name with no declaration in the project
 /// (a native from a `common.j` that isn't part of it, say) says so.
-fn hover(target: &Occurrence, decls: &[(&str, &Document, &Occurrence)]) -> String {
+fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurrence)], base: Option<&native_rs::Base>) -> String {
     // A data format's string that names nothing is just a string.
     if decls.is_empty() && target.scope == Scope::Data {
         return String::new();
     }
     if decls.is_empty() {
-        return format!(
-            "{} `{}`\n\n*not declared in the project*",
-            target.kind.as_str(),
-            target.name
-        );
+        let mut text = format!("{} `{}`\n\n*not declared in the project*", target.kind.as_str(), target.name);
+        if let Some(d) = base.and_then(|b| b.get(&target.name)).filter(|d| !d.is_empty()) {
+            text += &format!("\n\n{}", d.markdown());
+        }
+        return text;
     }
     let mut parts = Vec::new();
     for (id, doc, o) in decls.iter().take(MAX_HOVER) {
@@ -645,10 +646,12 @@ fn hover(target: &Occurrence, decls: &[(&str, &Document, &Occurrence)]) -> Strin
             format!("{file}:{}, in `{}`", o.line, o.namespace)
         };
         let mut part = format!("```{}\n{line}\n```\n*{place}*", doc.language.id());
-        // Its doc comment (jassdoc's format, `native_rs`): a JASS one's.
-        if doc.language == Language::Jass
-            && let Some(d) = native_rs::comment_above(&doc.text, o.line).map(|c| native_rs::parse(&c)).filter(|d| !d.is_empty())
-        {
+        // Its doc comment (jassdoc's format, `native_rs`): a JASS one's
+        // own; the game's (its `common.j` has none) by its name in the
+        // project's jassdoc.
+        let own = (doc.language == Language::Jass).then(|| native_rs::comment_above(&doc.text, o.line).map(|c| native_rs::parse(&c))).flatten().filter(|d| !d.is_empty());
+        let described = own.or_else(|| base.filter(|_| ws.is_game(id)).and_then(|b| b.get(&o.name)).filter(|d| !d.is_empty()));
+        if let Some(d) = described {
             part += &format!("\n\n{}", d.markdown());
         }
         parts.push(part);
@@ -657,6 +660,24 @@ fn hover(target: &Occurrence, decls: &[(&str, &Document, &Occurrence)]) -> Strin
         parts.push(format!("*and {} more declarations*", decls.len() - MAX_HOVER));
     }
     parts.join("\n\n---\n\n")
+}
+
+/// The jassdoc folder `folder` read, once while its `common.j` is
+/// unchanged.
+pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<native_rs::Base> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Cache = Mutex<HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Arc<native_rs::Base>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let stamp = std::fs::metadata(folder.join("common.j")).and_then(|m| m.modified()).ok();
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((s, b)) = cache.get(folder)
+        && *s == stamp
+    {
+        return b.clone();
+    }
+    let base = Arc::new(native_rs::Base::load(folder));
+    cache.insert(folder.to_path_buf(), (stamp, base.clone()));
+    base
 }
 
 /// Builds locations, indexing each file's lines once.

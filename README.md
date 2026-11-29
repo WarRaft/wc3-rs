@@ -67,11 +67,17 @@ item's details are in its section below):
     @rawcode unit`, `@param path @file`, `@frame`, `@frametype`,
     `@color red green blue alpha`), for the game's natives and a map's
     own functions alike; `../native-rs` reads them (`comment_above`,
-    `parse`). The base of the natives is built on jassdoc's
-    descriptions (its license, none given, to be settled first).
+    `parse`). The game's natives are described by jassdoc, read from
+    the user's own copy (`[project] jassdoc=`; jassbot's page says its
+    data is free, but the repository has no license file). Later (not
+    a priority): the natives with their comments on a site of ours, a
+    base in several languages, with a local copy.
   - done: a JASS declaration's doc comment shown in its hover (the
     server's `index::hover`, `native_rs::Doc::markdown`): description,
-    arguments with their meanings, notes, bugs, patch, async.
+    arguments with their meanings, notes, bugs, patch, async; a game's
+    native or function (its scripts have no comments) by its name in
+    the project's jassdoc (`index::jassdoc`, read once while its
+    `common.j` is unchanged), MCP `jass_natives` too.
 - **MCP: what the editor can do and the agent can't yet** (see
   [MCP](#mcp); navigation, `code_definition` / `code_references` /
   `code_symbols`, is done). In order:
@@ -222,6 +228,7 @@ enable=0
 | section     | key       | value                                    | meaning                                                                 |
 |-------------|-----------|------------------------------------------|-------------------------------------------------------------------------|
 | `[project]` | `game`    | one path per line, absolute or relative to the project root | a game folder; repeat for more, each over the ones before |
+| `[project]` | `jassdoc` | a path, absolute or relative to the project root | a copy of [jassdoc](https://github.com/lep/jassdoc) (`common.j`, `Blizzard.j`, `common.ai` with doc comments): the game's natives and functions described by it, in a hover and MCP `jass_natives` (`native_rs::Base`) |
 | `[code]`    | `sources` | masks (a plain path too), comma-separated, relative to the project root | the project's code |
 | `[code]`    | `exclude` | masks, comma-separated, relative to the project root | what isn't code, even inside `sources`; the roots aren't touched |
 | `[map]`     | `root`    | one path per line, absolute or relative to the project root: a folder or a map (`.w3x`, `.w3m`) | a layer of the map: its top is the map's top; repeat for more, each over the ones before |

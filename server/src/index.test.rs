@@ -108,6 +108,27 @@ fn hover_shows_the_declaration_line() {
 }
 
 #[test]
+fn a_games_native_described_by_the_projects_jassdoc() {
+    let tmp = TempDir::new("index-jassdoc");
+    for (file, text) in [
+        ("game/Scripts/common.j", COMMON),
+        ("doc/common.j", "type unit extends handle\n/**\nWhere it stands.\n@param whichUnit @rawcode unit\n*/\nnative GetUnitX takes unit whichUnit returns real\n"),
+        ("p/wc3.bni", "[project]\ngame=../game\njassdoc=../doc\n[code]\nsources=.\n"),
+        ("p/main.j", MAIN),
+    ] {
+        let path = tmp.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut ws = Workspace::default();
+    ws.set_roots(vec![tmp.0.join("p")]);
+    ws.take_reports();
+    let main = tmp.0.join("p/main.j").to_string_lossy().into_owned();
+    let a = answer(&ws, QueryKind::Hover, &main, Position::new(4, 22), "");
+    assert!(a.text.starts_with("```jass\nnative GetUnitX") && a.text.ends_with("Where it stands.\n\n- `whichUnit` *(unit id)*"), "{}", a.text);
+}
+
+#[test]
 fn nothing_under_the_cursor_is_an_empty_answer() {
     let (tmp, ws) = workspace("index-empty", &[("main.j", MAIN)]);
     assert_eq!(ask(&ws, &tmp, QueryKind::Definition, 3, 0), Answer::default()); // `function`

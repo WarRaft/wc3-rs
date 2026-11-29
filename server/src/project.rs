@@ -80,6 +80,11 @@ pub struct Project {
     /// `[project] locale=`: a Reforged game folder's locale (`ruRU`);
     /// the one installed by default.
     pub locale: Option<String>,
+    /// `[project] jassdoc=`: a folder of jassdoc's files (`common.j`,
+    /// `Blizzard.j`, `common.ai` with doc comments; the user's own copy),
+    /// resolved against `root`: the game's natives and functions
+    /// described by them (`native_rs::Base`).
+    pub jassdoc: Option<PathBuf>,
     /// `[map] root=`: the map's roots, resolved against `root` (an
     /// absolute path stays as written), in the order written. Each is a
     /// folder or a map whose top is the map's top (`war3map.w3i`,
@@ -419,6 +424,19 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                             match item.fields.as_slice() {
                                 [field] if field.text().trim().len() == 4 => project.locale = Some(field.text().trim().to_string()),
                                 _ => issues.push(at_name(key, Level::Error, "'locale' is a locale's four letters: ruRU, enUS ...".into())),
+                            }
+                        }
+                        Some("jassdoc") => {
+                            let key = item.key.as_ref().expect("key_of returned a key");
+                            match item.fields.as_slice() {
+                                [field] if !field.text().trim().is_empty() => {
+                                    let path = resolve(root, field.text().trim());
+                                    if !path.join("common.j").is_file() {
+                                        issues.push(at_field(field, Level::Warning, format!("'{}' has no common.j: jassdoc's folder has common.j, Blizzard.j and common.ai", field.text().trim())));
+                                    }
+                                    project.jassdoc = Some(path);
+                                }
+                                _ => issues.push(at_name(key, Level::Error, "'jassdoc' is a folder: a copy of jassdoc (common.j, Blizzard.j, common.ai)".into())),
                             }
                         }
                         Some(key @ ("sources" | "exclude")) => issues.push(at_name(
