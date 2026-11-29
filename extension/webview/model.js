@@ -235,6 +235,7 @@
         state.pickedBones.clear()
         showPicked()
         materials()
+        particles()
         if (layers.length) {
             sendLayers()
             showLayers()
@@ -1208,6 +1209,91 @@ void main() { color = v_color; }`
         else if (act === 'wrap-h') change({op: 'set_texture', index: t, wrap_height: el.checked})
         else if (act === 'path') change({op: 'set_texture', index: t, path: el.value.trim()})
     }
+    /**
+     * The particle emitters' panel (Particles, Retera's particle editor):
+     * each emitter's fields (a field a track animates marked: its keys
+     * stand), its colours as colours; a new one under a bone, at its
+     * pivot, or a copy of one. Each change an operation on the text.
+     */
+    const EMITTER_FILTERS = ['Blend', 'Additive', 'Modulate', 'Modulate2x', 'AlphaKey']
+    const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    function particles() {
+        const root = $('particles')
+        const info = state.info
+        if (!info?.emitters || root.hidden) return
+        if (root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return
+        const top = root.scrollTop
+        const num = (e, k, step = 1, title = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${e.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}" data-e="${esc(e.name)}" data-k="${k}" value="${e[k]}"></label>`
+        const three = (e, k, step) => `<label>${k} ${e[k].map((v, i) => `<input type="number" step="${step}" data-e="${esc(e.name)}" data-k="${k}" data-i="${i}" value="${v}" class="small">`).join('')}</label>`
+        const flag = (e, k, label) => `<label><input type="checkbox" data-e="${esc(e.name)}" data-k="${k}"${e[k] ? ' checked' : ''}>${label}</label>`
+        const texOpts = sel => info.textures.map((t, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${i}: ${esc(t.replaceableId ? `replaceable ${t.replaceableId}` : t.path.split(/[\\/]/).pop())}</option>`).join('')
+        let html = `<h3>Particle emitters (${info.emitters.length})</h3>`
+        for (const e of info.emitters) {
+            html += `<details class="emitter" data-name="${esc(e.name)}"${state.openEmitters?.has(e.name) ? ' open' : ''}><summary><b>${esc(e.name)}</b>${e.parent ? ` <span class="dim">under ${esc(e.parent)}</span>` : ''}</summary>
+<div class="row">${num(e, 'emission_rate', 1, 'Particles a second')}${num(e, 'life_span', 0.1, 'Seconds')}</div>
+<div class="row">${num(e, 'speed')}${num(e, 'variation', 0.05)}${num(e, 'latitude', 1, 'Degrees from straight up')}${num(e, 'gravity')}</div>
+<div class="row">${num(e, 'width')}${num(e, 'length')}${num(e, 'time_middle', 0.05, "The middle of a particle's life, 0 to 1")}${num(e, 'tail_length', 0.1)}</div>
+<div class="row"><label>filter <select data-e="${esc(e.name)}" data-k="filter_mode">${EMITTER_FILTERS.map((f, i) => `<option value="${i}"${i === e.filter_mode ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
+<label>shows <select data-e="${esc(e.name)}" data-k="head_or_tail">${['Head', 'Tail', 'Both'].map((f, i) => `<option value="${i}"${i === e.head_or_tail ? ' selected' : ''}>${f}</option>`).join('')}</select></label></div>
+<div class="row"><label>texture <select data-e="${esc(e.name)}" data-k="texture">${texOpts(e.texture)}</select></label>${num(e, 'rows')}${num(e, 'columns')}</div>
+<div class="row">colours ${e.colors.map((c, i) => `<input type="color" data-e="${esc(e.name)}" data-k="colors" data-i="${i}" value="${hex(c)}">`).join('')}</div>
+<div class="row">${three(e, 'alphas', 1)}</div><div class="row">${three(e, 'scaling', 1)}</div>
+<div class="row">${three(e, 'head_intervals', 1)}</div><div class="row">${three(e, 'tail_intervals', 1)}</div>
+<div class="row">${flag(e, 'unshaded', 'Unshaded')}${flag(e, 'unfogged', 'Unfogged')}${flag(e, 'squirt', 'Squirt')}${flag(e, 'line_emitter', 'Line')}${flag(e, 'model_space', 'Model space')}${flag(e, 'xy_quad', 'XY quad')}${flag(e, 'sort_far_z', 'Sort far Z')}</div>
+<div class="row"><button data-copy="${esc(e.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+        }
+        const bones = (info.bones ?? []).map(b => `<option value="${esc(b.name)}">${esc(b.name)}</option>`).join('')
+        html += `<h3>New</h3><div class="row"><input type="text" id="emitter-name" placeholder="Emitter name"> under <select id="emitter-parent"><option value="">(at the top)</option>${bones}</select> <button id="emitter-add">+ Emitter</button></div>`
+        root.innerHTML = html
+        root.scrollTop = top
+    }
+    const onParticles = e => {
+        const el = e.target
+        const name = el.dataset.e
+        if (e.type === 'toggle' || !name) return
+        const k = el.dataset.k
+        const emitter = state.info.emitters.find(x => x.name === name)
+        let value
+        if (el.type === 'checkbox') value = el.checked
+        else if (k === 'colors') {
+            value = emitter.colors.map(c => c.slice())
+            value[Number(el.dataset.i)] = rgb(el.value)
+        } else if (el.dataset.i !== undefined) {
+            value = emitter[k].slice()
+            value[Number(el.dataset.i)] = Number(el.value)
+        } else value = Number(el.value)
+        change({op: 'set_emitter', name, [k]: value})
+    }
+    $('particles').addEventListener('change', onParticles)
+    $('particles').addEventListener('toggle', e => {
+        const d = e.target.closest?.('details')
+        if (!d) return
+        state.openEmitters ??= new Set()
+        if (d.open) state.openEmitters.add(d.dataset.name)
+        else state.openEmitters.delete(d.dataset.name)
+    }, true)
+    $('particles').addEventListener('click', e => {
+        const copy = e.target.closest('[data-copy]')?.dataset.copy
+        if (copy) {
+            const src = state.info.emitters.find(x => x.name === copy)
+            let n = 2
+            while (state.info.emitters.some(x => x.name === `${copy}${n}`)) n++
+            change({op: 'add_emitter', name: `${copy}${n}`, like: copy, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.id === 'emitter-add') {
+            const name = $('emitter-name').value.trim() || 'Emitter'
+            const parent = $('emitter-parent').value || null
+            const pivot = (state.info.bones ?? []).find(b => b.name === parent)?.pivot ?? [...state.target]
+            change({op: 'add_emitter', name, parent, pivot})
+        }
+    })
+    $('particles-open').addEventListener('click', () => {
+        $('particles').hidden = !$('particles').hidden
+        document.body.classList.toggle('with-particles', !$('particles').hidden)
+        $('particles-open').classList.toggle('on', !$('particles').hidden)
+        particles()
+    })
+
     $('materials').addEventListener('click', onMaterials)
     $('materials').addEventListener('change', onMaterials)
     $('materials-open').addEventListener('click', () => {
@@ -1264,6 +1350,11 @@ void main() { color = v_color; }`
                 sendLayers()
             }
             if (data.change) change(...data.change)
+            if (data.particles !== undefined) {
+                $('particles').hidden = !data.particles
+                document.body.classList.toggle('with-particles', data.particles)
+                particles()
+            }
             if (data.materials !== undefined) {
                 document.body.classList.toggle('with-materials', data.materials)
                 materials()
@@ -1380,6 +1471,7 @@ void main() { color = v_color; }`
             frame()
             state.framed = true
         }
+        particles()
         // Playing: from its start; still: at the frame it was (asked for exactly).
         if (state.playing && (info.at === null || info.at === undefined) && state.whenPlayed) {
             state.whenPlayed()

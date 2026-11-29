@@ -756,9 +756,44 @@ impl Viewer {
             .collect();
         let tilesets_json: Vec<String> = tilesets.iter().map(|(l, n)| format!("[{},{}]", json(&l.to_string()), json(n))).collect();
         let light_json: Vec<String> = light.iter().map(|v| format!("{v}")).collect();
+        // The particle emitters, every field (`set_emitter`'s names).
+        let emitters: Vec<String> = m
+            .emitters2()
+            .iter()
+            .map(|e| {
+                let keyed: Vec<&str> = e.tracks.iter().filter_map(|(t, _)| match t {
+                    b"KP2S" => Some("speed"),
+                    b"KP2R" => Some("variation"),
+                    b"KP2L" => Some("latitude"),
+                    b"KP2G" => Some("gravity"),
+                    b"KP2E" => Some("emission_rate"),
+                    b"KP2W" => Some("width"),
+                    b"KP2N" => Some("length"),
+                    b"KP2V" => Some("visibility"),
+                    _ => None,
+                }).collect();
+                serde_json::json!({
+                    "name": e.node.name.text(),
+                    "parent": (e.node.parent_id != u32::MAX).then(|| named(e.node.parent_id)).flatten(),
+                    "pivot": pivots.get(e.node.object_id as usize).copied().unwrap_or_default(),
+                    "speed": e.speed, "variation": e.variation, "latitude": e.latitude, "gravity": e.gravity,
+                    "life_span": e.life_span, "emission_rate": e.emission_rate, "width": e.width, "length": e.length,
+                    "filter_mode": e.filter_mode, "rows": e.rows, "columns": e.columns, "head_or_tail": e.head_or_tail,
+                    "tail_length": e.tail_length, "time_middle": e.time_middle,
+                    "colors": e.segment_colors, "alphas": e.segment_alphas, "scaling": e.segment_scaling,
+                    "head_intervals": e.head_intervals, "head_decay_intervals": e.head_decay_intervals,
+                    "tail_intervals": e.tail_intervals, "tail_decay_intervals": e.tail_decay_intervals,
+                    "texture": e.texture_id, "squirt": e.squirt != 0, "priority_plane": e.priority_plane, "replaceable_id": e.replaceable_id,
+                    "unshaded": e.node.flags & 0x8000 != 0, "sort_far_z": e.node.flags & 0x10000 != 0, "line_emitter": e.node.flags & 0x20000 != 0,
+                    "unfogged": e.node.flags & 0x40000 != 0, "model_space": e.node.flags & 0x80000 != 0, "xy_quad": e.node.flags & 0x100000 != 0,
+                    "keyed": keyed,
+                })
+                .to_string()
+            })
+            .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -772,6 +807,7 @@ impl Viewer {
             list(&materials),
             list(&geoset_materials),
             list(&visibility),
+            list(&emitters),
             list(&extras_json),
             list(&cameras),
             list(&tilesets_json),

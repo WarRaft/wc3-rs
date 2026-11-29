@@ -93,7 +93,9 @@ item's details are in its section below):
     into the project): everything of WhiteoutFlakes' for Warcraft III
     taken but its renderer's own lighting (IBL, shadows, bloom, depth of
     field) and its other games;
-  - Retera's: texture animations, particle emitters, ribbons, lights
+  - Done too: particle emitters edited (the viewer's Particles,
+    `SetEmitter`, `AddEmitter`);
+  - Retera's: texture animations, ribbons, lights
     and attachments edited, cameras edited, sequences added and their
     extents.
   Everything after this item is **low

@@ -17,6 +17,12 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
+- Models' particle emitters in the viewer's **Particles** (Retera's
+  particle editor): each `PRE2` emitter's rate, life, speed, variation,
+  latitude, gravity, size, filter mode, texture and its cells, its three
+  segments' colours, alphas and scaling, its flags; a field a track
+  animates marked; one copied, a new one under a bone; each an edit of
+  the text.
 - Models: a `.mdx` opens in the **model viewer** (its first line the
   model's name and what's in it, as the World Editor's has the map's;
   the controls under it): drawn as the World

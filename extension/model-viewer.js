@@ -297,6 +297,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <span class="spacer"></span>
 <button id="layers-open" title="Animations played over the one shown: each its weight, on a bone and what's under it"><i class="fa-solid fa-layer-group"></i> Layers</button>
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
+<button id="particles-open" title="Particle emitters (PRE2): each its fields, a new one"><i class="fa-solid fa-fire"></i> Particles</button>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
 <span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-frames" title="The animation's frames: PNGs, a sheet or a GIF (WhiteoutFlakes' frames)">Frames…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
@@ -346,7 +347,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
 <button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>
-<div class="view"><canvas id="view"></canvas><div id="labels"></div><div id="box" hidden></div><div id="materials"></div></div>
+<div class="view"><canvas id="view"></canvas><div id="labels"></div><div id="box" hidden></div><div id="particles" hidden></div><div id="materials"></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['storage']
+const CURRENT = ['model-particles']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,35 +83,33 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'storage', run: async () => {
-            log("the storage explorer, as WhiteoutFlakes': the project's game files as folders of tiles, models and textures pictured; one opened read-only in the model viewer, one copied into the project")
-            const ex = await vscode.commands.executeCommand('wc3.storage.open', manifest.fsPath)
-            check(!!ex, 'opened')
-            const s = () => api.storageExplorers.get(root)?.state
-            await until(() => s()?.names > 1000, 'its files listed', 120000)
-            check(true, `${s().names} files`)
-            await vscode.commands.executeCommand('wc3.storage.test', {root, folder: 'Units\\Human\\Footman'})
-            await until(() => s()?.folder === 'Units\\Human\\Footman' && s().drawn >= 2, 'its models drawn', 120000)
-            check(true, `Units\\Human\\Footman: ${s().shown} tiles, ${s().drawn} models drawn`)
-            await shot('storage-footman')
-            const drawn = s().thumbs
-            await vscode.commands.executeCommand('wc3.storage.test', {root, folder: 'ReplaceableTextures\\TeamColor'})
-            await until(() => s()?.folder === 'ReplaceableTextures\\TeamColor' && s().thumbs >= drawn + 5, 'its textures pictured', 120000)
-            check(true, `ReplaceableTextures\\TeamColor: ${s().shown} tiles, ${s().thumbs - drawn} textures pictured`)
-            await shot('storage-textures')
-            await vscode.commands.executeCommand('wc3.storage.test', {root, search: 'footman*.mdx'})
-            await until(() => s()?.search === 'footman*.mdx' && s().shown >= 2, 'found')
-            check(true, `“footman*.mdx”: ${s().shown} found`)
-            // Opened from the game's files: the model viewer, read-only.
-            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Human\\Footman\\Footman.mdx'})
-            const view = await until(() => [...api.modelViews.entries()].find(([k, v]) => k.startsWith('wc3game:') && v.rendered)?.[1], 'drawn in the model viewer', 120000)
-            check(view.rendered.geosets === 2 && view.rendered.missing.length === 0, `the game's Footman in the model viewer: ${view.rendered.geosets} geosets, ${view.rendered.textures} textures`)
-            await shot('storage-opened')
-            const to = path.join(root, 'FootmanCopy.mdx')
-            const copied = await vscode.commands.executeCommand('wc3.storage.copy', {root, name: 'Units\\Human\\Footman\\Footman.mdx', to})
-            check(copied === to && fs.readFileSync(to).subarray(0, 4).toString() === 'MDLX', `copied into the project: ${path.basename(to)}`)
+        {name: 'model-particles', run: async () => {
+            log("a model's particle emitters edited in the viewer, as Retera's particle editor: the fireball's, their rate and colours set, one copied; each an edit of the text, undone by VS Code")
+            const file = path.join(root, 'FireBallMissile.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Abilities/Weapons/FireBallMissile/FireBallMissile.mdx', file)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
+            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
+            const doc = v.document
+            const before = doc.getText()
+            check(v.info.emitters.length === 3, `its emitters: ${v.info.emitters.map(e => `${e.name} (${e.emission_rate} a second${e.keyed.length ? `; keyed: ${e.keyed.join(', ')}` : ''})`).join('; ')}`)
+            await test({particles: true})
+            await shot('particles-panel')
+            const e = v.info.emitters.find(x => x.name === 'BlizParticle01')
+            await test({change: [{op: 'set_emitter', name: 'BlizParticle01', emission_rate: e.emission_rate * 4, colors: [[0, 1, 0], [0, 1, 0], [0, 0.5, 0]]}]})
+            await until(() => v.info.emitters.find(x => x.name === 'BlizParticle01')?.colors[0][1] === 1, 'green, four times the rate', 30000)
+            check(v.info.emitters.find(x => x.name === 'BlizParticle01').emission_rate === e.emission_rate * 4, `BlizParticle01: ${v.rendered.said}`)
+            await test({change: [{op: 'add_emitter', name: 'BlizParticle01b', like: 'BlizParticle01', parent: e.parent, pivot: [e.pivot[0], e.pivot[1], e.pivot[2] + 40]}]})
+            await until(() => v.info.emitters.length === 4, 'copied', 30000)
+            check(true, `copied: ${v.rendered.said}`)
+            await sleep(1500)
+            await shot('particles-green')
+            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
+            await until(() => doc.getText() === before, 'undone', 30000)
+            check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(to, {force: true})
+            fs.rmSync(file, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
