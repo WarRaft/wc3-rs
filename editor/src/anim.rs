@@ -64,6 +64,14 @@ pub fn value_at<T: Lerp + mdx_rs::Value>(track: Option<&Track<T>>, default: T, f
     value(track, default, frame, start, end, since, globals)
 }
 
+/// A colour at a frame as red, green, blue: a static colour is red, green,
+/// blue in the file, a track's keys blue, green, red (as the game reads
+/// them: Waric's `MDLX_GetAnimatedColor`).
+pub fn color_at(track: Option<&Track<[f32; 3]>>, rgb: [f32; 3], frame: u32, start: u32, end: u32, since: u32, globals: &[u32]) -> [f32; 3] {
+    let flip = |c: [f32; 3]| [c[2], c[1], c[0]];
+    flip(value(track, flip(rgb), frame, start, end, since, globals))
+}
+
 fn value_f32(track: Option<&Track<f32>>, default: f32, frame: u32, start: u32, end: u32, since: u32, globals: &[u32]) -> f32 {
     value(track, default, frame, start, end, since, globals)
 }
@@ -514,7 +522,7 @@ pub fn bake_layered(m: &Model, rate: Rate, layers: &[Layer]) -> Option<Baked> {
 
 /// Each geoset's colour and alpha at frame `f` of `tl` (RGBA): its
 /// animation's (`KGAO`, and `KGAC` when its flags say the colour
-/// applies, stored blue, green, red), else white and 1.
+/// applies: [`color_at`]), else white and 1.
 pub fn geoset_colors(m: &Model, tl: &Timeline, f: usize) -> Vec<f32> {
     let (frame, since) = tl.at(f);
     let globals = m.global_sequences();
@@ -523,8 +531,7 @@ pub fn geoset_colors(m: &Model, tl: &Timeline, f: usize) -> Vec<f32> {
         let Some(px) = out.get_mut(a.geoset_id as usize * 4..a.geoset_id as usize * 4 + 4) else { continue };
         px[3] = value(a.alpha_track().as_ref(), a.alpha, frame, tl.start, tl.end, since, globals);
         if a.flags & 2 != 0 {
-            let [b, g, r] = value(a.color_track().as_ref(), a.color, frame, tl.start, tl.end, since, globals);
-            px[..3].copy_from_slice(&[r, g, b]);
+            px[..3].copy_from_slice(&color_at(a.color_track().as_ref(), a.color, frame, tl.start, tl.end, since, globals));
         }
     }
     out

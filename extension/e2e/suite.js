@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-texanims']
+const CURRENT = ['model-lights']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,8 +83,8 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-texanims', run: async () => {
-            log("a model's texture animations shown moving and edited in the viewer's Materials, as Retera's: the waygate's (its portal's scrolling, by global sequences); one added turning, a layer given it, the first deleted (the layers renumbered); each an edit of the text, undone by VS Code")
+        {name: 'model-lights', run: async () => {
+            log("a model's lights edited in the viewer's Effects, as Retera's: the waygate's, its kind, colour and intensity set, one copied, one new; each an edit of the text (the colour as red, green, blue, the file's blue first), undone by VS Code")
             const file = path.join(root, 'Waygate.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Buildings/Other/Waygate/Waygate.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
@@ -93,29 +93,20 @@ async function steps(only) {
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const tas = v.info.textureAnimations
-            const layers = () => v.info.materials.flatMap((m, mi) => m.layers.map((l, li) => [mi, li, l.textureAnimation]))
-            const users = layers().filter(x => x[2] >= 0)
-            check(tas.length === 2 && users.length > 0, `its texture animations: ${tas.map((a, i) => `${i}: translation ${a.translation?.keys.length ?? 0} keys, global ${a.translation?.global}`).join('; ')}; layers with one: ${users.map(u => `material ${u[0]} layer ${u[1]} → ${u[2]}`).join(', ')}`)
-            await test({materials: true})
-            await sleep(1500)
-            await shot('texanims-panel')
-            const free = layers().find(x => x[2] < 0)
-            await test({change: [
-                {op: 'add_texture_animation'},
-                {op: 'set_texture_animation_key', index: 2, track: 'rotation', frame: 0, angle: 0},
-                {op: 'set_texture_animation_key', index: 2, track: 'rotation', frame: 1000, angle: 90},
-                {op: 'set_layer', material: free[0], layer: free[1], texture_animation: 2},
-            ]})
-            await until(() => v.info.textureAnimations.length === 3, 'a third, turning', 30000)
-            const third = v.info.textureAnimations[2]
-            check(Math.abs(third.rotation.keys[1].value - 90) < 0.01 && v.info.materials[free[0]].layers[free[1]].textureAnimation === 2, `added: rotation keys ${third.rotation.keys.map(k => `${k.frame}: ${k.value.toFixed(1)}°`).join(', ')}; material ${free[0]} layer ${free[1]} has it`)
-            await test({change: [{op: 'delete_texture_animation', index: 0}]})
-            await until(() => v.info.textureAnimations.length === 2, 'the first deleted', 30000)
-            const now = layers().map(x => x[2])
-            check(now.includes(1) && !now.includes(2), `deleted the first: the layers' now ${JSON.stringify(now)} (renumbered)`)
+            const l = v.info.lights[0]
+            check(!!l, `its lights: ${v.info.lights.map(x => `${x.name} (${['omni', 'directional', 'ambient'][x.kind]}, colour ${x.color.map(c => c.toFixed(2))}, ${x.attenuation_start}-${x.attenuation_end}${x.keyed.length ? `; keyed: ${x.keyed.join(', ')}` : ''})`).join('; ')}`)
+            await test({particles: true})
+            await test({change: [{op: 'set_light', name: l.name, kind: 'Directional', color: [1, 0.5, 0], intensity: 3}]})
+            await until(() => v.info.lights[0]?.kind === 1, 'directional, orange', 30000)
+            const now = v.info.lights[0]
+            const said = doc.getText().split('\n').find(x => /^\s*(static )?Color/i.test(x) && /0\.5/.test(x)) ?? '(none)'
+            check(now.color[0] === 1 && now.color[1] === 0.5 && now.color[2] === 0 && /\{ 0, 0\.5, 1 \}/.test(said), `${l.name}: ${v.rendered.said}; its MDL colour blue first: ${said.trim()}`)
+            await test({change: [{op: 'add_light', name: `${l.name}b`, like: l.name, parent: l.parent, pivot: l.pivot}, {op: 'add_light', name: 'NewLight', pivot: [0, 0, 100]}]})
+            await until(() => v.info.lights.length === 3, 'copied, a new one', 30000)
+            check(true, `copied and added: ${v.info.lights.map(x => x.name).join(', ')}`)
             await sleep(1000)
-            await shot('texanims-edited')
+            await test({openLight: true})
+            await shot('lights')
             for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')

@@ -816,6 +816,36 @@ impl Viewer {
                 .to_string()
             })
             .collect();
+        // The lights, every field (`set_light`'s names; static colours red, green, blue as the file's).
+        let lights: Vec<String> = m
+            .lights()
+            .iter()
+            .map(|l| {
+                let keyed: Vec<&str> = l.tracks.iter().filter_map(|(t, _)| match t {
+                    b"KLAS" => Some("attenuation_start"),
+                    b"KLAE" => Some("attenuation_end"),
+                    b"KLAC" => Some("color"),
+                    b"KLAI" => Some("intensity"),
+                    b"KLBC" => Some("ambient_color"),
+                    b"KLBI" => Some("ambient_intensity"),
+                    b"KLAV" => Some("visibility"),
+                    b"KLSS" => Some("shadow_start"),
+                    b"KLSE" => Some("shadow_end"),
+                    b"KLSI" => Some("shadow_intensity"),
+                    _ => None,
+                }).collect();
+                serde_json::json!({
+                    "name": l.node.name.text(),
+                    "parent": (l.node.parent_id != u32::MAX).then(|| named(l.node.parent_id)).flatten(),
+                    "pivot": pivots.get(l.node.object_id as usize).copied().unwrap_or_default(),
+                    "kind": l.kind, "attenuation_start": l.attenuation_start, "attenuation_end": l.attenuation_end,
+                    "color": l.color, "intensity": l.intensity, "ambient_color": l.ambient_color, "ambient_intensity": l.ambient_intensity,
+                    "shadows": l.shadows != 0, "shadow_intensity": l.shadow_intensity, "shadow_start": l.shadow_start, "shadow_end": l.shadow_end, "falloff": l.falloff,
+                    "keyed": keyed,
+                })
+                .to_string()
+            })
+            .collect();
         // The ribbon emitters, every field (`set_ribbon`'s names).
         let ribbons: Vec<String> = m
             .ribbons()
@@ -844,7 +874,7 @@ impl Viewer {
             .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"textureAnimations\":{},\"globalSequences\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"ribbons\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"textureAnimations\":{},\"globalSequences\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"ribbons\":{},\"lights\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -862,6 +892,7 @@ impl Viewer {
             list(&visibility),
             list(&emitters),
             list(&ribbons),
+            list(&lights),
             list(&extras_json),
             list(&cameras),
             list(&tilesets_json),

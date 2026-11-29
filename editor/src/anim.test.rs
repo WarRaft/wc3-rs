@@ -148,7 +148,8 @@ fn a_geoset_hidden_halfway_its_colour_as_its_animation_says() {
     assert_eq!((b.bones, b.geosets, b.frames), (2, 1, 20));
     let row = 2 * BONE + 4;
     let px = |f: usize| b.matrices[f * row + 2 * BONE..][..4].to_vec();
-    assert_eq!(px(0), [1.0, 0.5, 0.25, 1.0]);
+    // A static colour red, green, blue as it is.
+    assert_eq!(px(0), [0.25, 0.5, 1.0, 1.0]);
     assert_eq!(px(15)[3], 0.0);
     // No animation at all: nothing baked.
     assert!(bake(&model(vec![], vec![])).is_none());

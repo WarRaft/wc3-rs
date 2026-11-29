@@ -28,7 +28,9 @@ imports in their editors, and every file of it as text too.
   segments' colours, alphas and scaling, its flags; a field a track
   animates marked; one copied, a new one under a bone; and each `RIBB`
   ribbon's heights, alpha, colour, life, segments a second, cells and
-  material, the same way; each an edit of the text.
+  material, and each `LITE` light's kind, attenuation, colours and
+  intensities (Reforged's shadows and falloff), the same way (the panel
+  **Effects**); each an edit of the text.
 - Models: a `.mdx` opens in the **model viewer** (its first line the
   model's name and what's in it, as the World Editor's has the map's;
   the controls under it): drawn as the World

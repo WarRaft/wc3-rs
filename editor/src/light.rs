@@ -61,8 +61,6 @@ pub fn bake(m: &Model) -> Vec<f32> {
     let sk = Skeleton::of(m);
     let tl = Timeline::of(m);
     let mut out = Vec::with_capacity(SAMPLES * SAMPLE);
-    // The model's colours are blue, green, red.
-    let rgb = |c: [f32; 3]| [c[2], c[1], c[0]];
     for s in 0..SAMPLES {
         let since = ((tl.end - tl.start) as f32 * s as f32 / SAMPLES as f32) as u32;
         let frame = tl.start + since;
@@ -73,9 +71,10 @@ pub fn bake(m: &Model) -> Vec<f32> {
         let dir = [-node[8], -node[9], -node[10]];
         let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-6);
         let value = |t: Option<&mdx_rs::Track<f32>>, d: f32| crate::anim::value_at(t, d, frame, tl.start, tl.end, since, m.global_sequences());
-        let color = |t: Option<&mdx_rs::Track<[f32; 3]>>, d: [f32; 3]| crate::anim::value_at(t, d, frame, tl.start, tl.end, since, m.global_sequences());
-        let c = rgb(color(light.color(b"KLAC"), light.color)).map(|v| v * value(light.number(b"KLAI"), light.intensity));
-        let a = rgb(color(light.color(b"KLBC"), light.ambient_color)).map(|v| v * value(light.number(b"KLBI"), light.ambient_intensity));
+        // Static colours red, green, blue; keys blue, green, red.
+        let color = |t: Option<&mdx_rs::Track<[f32; 3]>>, d: [f32; 3]| crate::anim::color_at(t, d, frame, tl.start, tl.end, since, m.global_sequences());
+        let c = color(light.color(b"KLAC"), light.color).map(|v| v * value(light.number(b"KLAI"), light.intensity));
+        let a = color(light.color(b"KLBC"), light.ambient_color).map(|v| v * value(light.number(b"KLBI"), light.ambient_intensity));
         out.extend(dir.map(|v| v / len));
         out.extend(c);
         out.extend(a);

@@ -1322,11 +1322,42 @@ void main() { color = v_color; }`
 <div class="row">${rnum(r, 'rows')}${rnum(r, 'columns')}${rnum(r, 'texture_slot', 1, 'The cell of the texture shown')}</div>
 <div class="row"><button data-copy-ribbon="${esc(r.name)}" title="Another as it, at the same place">Copy</button></div></details>`
         }
+        // The lights (Retera's): each its kind, attenuation, colours and
+        // intensities; Reforged's shadows and falloff by the version.
+        const lnum = (l, k, step = 1, title = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${l.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}" data-li="${esc(l.name)}" data-k="${k}" value="${l[k]}"></label>`
+        const lcolor = (l, k) => `<label>${k.replace(/_/g, ' ')}${l.keyed.includes(k) ? ' <i class="fa-solid fa-key"></i>' : ''} <input type="color" data-li="${esc(l.name)}" data-k="${k}" value="${hex(l[k])}"></label>`
+        html += `<h3>Lights (${(info.lights ?? []).length})</h3>`
+        for (const l of info.lights ?? []) {
+            html += `<details class="emitter" data-name="${esc(l.name)}"${state.openEmitters?.has(l.name) ? ' open' : ''}><summary><b>${esc(l.name)}</b> <span class="dim">${['Omnidirectional', 'Directional', 'Ambient'][l.kind] ?? l.kind}${l.parent ? `, under ${esc(l.parent)}` : ''}</span></summary>
+<div class="row"><label>kind <select data-li="${esc(l.name)}" data-k="kind">${['Omnidirectional', 'Directional', 'Ambient'].map((n, i) => `<option value="${i}"${i === l.kind ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
+<div class="row">${lnum(l, 'attenuation_start')}${lnum(l, 'attenuation_end')}</div>
+<div class="row">${lcolor(l, 'color')}${lnum(l, 'intensity', 0.1)}</div>
+<div class="row">${lcolor(l, 'ambient_color')}${lnum(l, 'ambient_intensity', 0.1)}</div>
+${info.version >= 1300 ? `<div class="row"><label><input type="checkbox" data-li="${esc(l.name)}" data-k="shadows"${l.shadows ? ' checked' : ''}>Casts shadows</label>${lnum(l, 'shadow_start')}${lnum(l, 'shadow_end')}</div>` : ''}
+${info.version >= 1200 ? `<div class="row">${lnum(l, 'shadow_intensity', 0.1)}</div>` : ''}
+${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<input type="number" step="0.01" data-li="${esc(l.name)}" data-k="falloff" data-i="${i}" value="${v}" class="small">`).join('')}</div>` : ''}
+<div class="row"><button data-copy-light="${esc(l.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+        }
+        html += `<div class="row"><button id="light-add" title="A white omnidirectional light, under the bone picked above">+ Light</button></div>`
         root.innerHTML = html
         root.scrollTop = top
     }
     const onParticles = e => {
         const el = e.target
+        // A light's field.
+        if (el.dataset.li && e.type === 'change') {
+            const k = el.dataset.k
+            const light = state.info.lights.find(x => x.name === el.dataset.li)
+            let value
+            if (el.type === 'checkbox') value = el.checked
+            else if (el.type === 'color') value = rgb(el.value)
+            else if (k === 'falloff') {
+                value = light.falloff.slice()
+                value[Number(el.dataset.i)] = Number(el.value)
+            } else value = Number(el.value)
+            change({op: 'set_light', name: el.dataset.li, [k]: value})
+            return
+        }
         // A ribbon's field.
         if (el.dataset.r && e.type === 'change') {
             const k = el.dataset.k
@@ -1369,6 +1400,17 @@ void main() { color = v_color; }`
             let n = 2
             while (state.info.ribbons.some(x => x.name === `${from}${n}`)) n++
             change({op: 'add_ribbon', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.closest('[data-copy-light]')) {
+            const from = e.target.closest('[data-copy-light]').dataset.copyLight
+            const src = state.info.lights.find(x => x.name === from)
+            let n = 2
+            while (state.info.lights.some(x => x.name === `${from}${n}`)) n++
+            change({op: 'add_light', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.id === 'light-add') {
+            const name = $('emitter-name').value.trim() || 'Light'
+            const parent = $('emitter-parent').value || null
+            const pivot = (state.info.bones ?? []).find(b => b.name === parent)?.pivot ?? [...state.target]
+            change({op: 'add_light', name, parent, pivot})
         } else if (e.target.id === 'ribbon-add') {
             const name = $('emitter-name').value.trim() || 'Ribbon'
             const parent = $('emitter-parent').value || null
@@ -1444,6 +1486,11 @@ void main() { color = v_color; }`
                 sendLayers()
             }
             if (data.change) change(...data.change)
+            if (data.openLight) {
+                state.openEmitters ??= new Set()
+                for (const l of state.info.lights ?? []) state.openEmitters.add(l.name)
+                particles()
+            }
             if (data.particles !== undefined) {
                 $('particles').hidden = !data.particles
                 document.body.classList.toggle('with-particles', data.particles)

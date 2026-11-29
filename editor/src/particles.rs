@@ -175,7 +175,7 @@ pub fn ribbons(m: &Model, texture: &mut dyn FnMut(u32) -> i32) -> Vec<Ribbon> {
                 frame[14] = crate::anim::track_at(m, &tl, f, r.number(b"KRHB"), r.height_below);
                 frame[15] = crate::anim::track_at(m, &tl, f, r.number(b"KRAL"), r.alpha);
                 let (at, since) = tl.at(f);
-                let color = crate::anim::value_at(r.color(b"KRCO"), r.color, at, tl.start, tl.end, since, m.global_sequences());
+                let color = crate::anim::color_at(r.color(b"KRCO"), r.color, at, tl.start, tl.end, since, m.global_sequences());
                 frame[16..19].copy_from_slice(&color);
                 // The cell: a whole number, held from key to key.
                 let slot = r.slot(b"KRTX").map(|t| mdx_rs::Track { interpolation: 0, global_sequence: t.global_sequence, keys: t.keys.iter().map(|k| mdx_rs::Key { frame: k.frame, value: k.value as f32, tangents: None }).collect() });
