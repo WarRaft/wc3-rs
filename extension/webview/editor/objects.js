@@ -472,6 +472,10 @@ void main() {
             else gl.uniform1i(p.u_daylight, 0)
             gl.activeTexture(gl.TEXTURE0)
             gl.enable(gl.DEPTH_TEST)
+            // A material's layers one over another, at the same depth: each
+            // after the first drawn where it's as near (team colour under a
+            // texture, as classic models have it).
+            gl.depthFunc(gl.LEQUAL)
             for (const pass of [0, 1]) {
                 this.models.forEach((m, mi) => {
                     if (!m.instances) return
@@ -516,6 +520,7 @@ void main() {
             gl.bindVertexArray(null)
             gl.disable(gl.BLEND)
             gl.depthMask(true)
+            gl.depthFunc(gl.LESS)
             if (camera && this.animate && this.showParticles !== false) {
                 this.particles.draw(mvp, time, camera, i => this.models[i]?.instances ?? 0, i => (i >= 0 ? this.textures[i] : null) ?? this.white)
             }

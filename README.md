@@ -66,9 +66,14 @@ item's details are in its section below):
   rest of the best of the two:
   - Done: export to glTF (`editor/src/gltf.rs`, the viewer's Export,
     wc3-mcp's `mdx_export`), Save As classic (`mdx_rs::convert`; every
-    HD model of the storage converts). Next: classic's textures with it
-    (the HD ones as BLP, their paths made the model's), Save As Reforged
-    from classic;
+    HD model of the storage converts), with its textures as BLP
+    (`editor/src/classic.rs`: beside it, their paths from the map's root
+    folder; team colour from the ORM's alpha a layer under the diffuse:
+    Reforged's Footman saved so is drawn as the game's units are). A fix
+    on the way, the World Editor's too: a material's layers at one depth
+    drawn over each other (`depthFunc(LEQUAL)`; a classic model's
+    texture over its team colour was lost). Next: Save As Reforged from
+    classic;
   - WhiteoutFlakes: animations
     layered (tracks with weights and priorities), events' sounds played
     (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and

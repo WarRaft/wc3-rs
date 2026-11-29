@@ -80,6 +80,30 @@ fn terrain_picture(game: &Game, path: &str) -> Result<Picture, String> {
     picture(game, path)
 }
 
+/// As [`capped`]; not in the game's files, looked for in `beside` (a
+/// model's folder: its path there, or its name alone; its extension or a
+/// texture's: `.blp`, `.dds`, `.tga`).
+pub fn capped_beside(game: &Game, path: &str, max: u32, beside: Option<&std::path::Path>) -> Result<Picture, String> {
+    let found = capped(game, path, max);
+    let Some(dir) = beside.filter(|_| found.is_err()) else { return found };
+    // Beside the model: its path, or its name alone; its extension or the textures'.
+    let rel = path.replace('\\', "/");
+    let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+    let stem = |p: &str| p.rsplit_once('.').map_or(p.to_string(), |(s, _)| s.to_string());
+    for base in [rel.clone(), name] {
+        for ext in ["", ".blp", ".dds", ".tga"] {
+            let file = if ext.is_empty() { dir.join(&base) } else { dir.join(format!("{}{ext}", stem(&base))) };
+            if let Ok(bytes) = std::fs::read(&file) {
+                let t = wc3_server::texture::decode_file(&file.to_string_lossy(), &bytes);
+                if let Some(m) = t.mips.iter().filter(|m| m.error.is_empty() && !m.rgba.is_empty()).find(|m| m.width.max(m.height) <= max).or(t.mips.first()) {
+                    return Ok((m.width, m.height, m.rgba.clone()));
+                }
+            }
+        }
+    }
+    found
+}
+
 /// A picture's biggest mip no wider or higher than `max`, else its
 /// smallest: what a model's texture is drawn with.
 pub fn capped(game: &Game, path: &str, max: u32) -> Result<Picture, String> {

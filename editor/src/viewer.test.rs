@@ -124,3 +124,4 @@ fn exported_as_gltf_and_classic() {
     assert_eq!((&mdx[..4], notes), (&b"MDLX"[..], vec!["already classic (800)".to_string()]));
     assert!(v.export(Path::new("/nowhere/Box.mdl"), "obj", MDL.as_bytes()).is_err());
 }
+

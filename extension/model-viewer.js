@@ -79,16 +79,23 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         const id = String(++next)
         const answer = await new Promise(resolve => {
             exports.set(id, resolve)
-            process().stdin.write(frame(EXPORT, id, file, format, Buffer.from(view.document.getText(), 'utf8')))
+            process().stdin.write(frame(EXPORT, id, file, format, Buffer.from(view.document.getText(), 'utf8'), target.fsPath))
         })
         if (!answer.ok) {
             window.showErrorMessage(`WC3: can't export ${path.basename(file)}: ${answer.data.toString('utf8')}`)
             return {ok: false, error: answer.data.toString('utf8')}
         }
         await workspace.fs.writeFile(target, answer.data)
+        // Its textures beside it (their paths in the model from the map's root).
+        const written = []
+        for (const t of answer.textures) {
+            const at = Uri.file(path.join(path.dirname(target.fsPath), t.path.split('\\').pop()))
+            await workspace.fs.writeFile(at, t.data)
+            written.push(at.fsPath)
+        }
         const said = answer.notes.length ? `; ${answer.notes.join('; ')}` : ''
         window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(target.fsPath)}${said}`, 8000)
-        return {ok: true, to: target.fsPath, bytes: answer.data.length, notes: answer.notes}
+        return {ok: true, to: target.fsPath, bytes: answer.data.length, notes: answer.notes, textures: written}
     }
     let next = 0
 
@@ -141,8 +148,16 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                     const [id, a] = read(0)
                     const [ok, b] = read(a)
                     const [data, c] = read(b)
-                    const [notes] = read(c)
-                    exports.get(id.toString('utf8'))?.({ok: ok.toString('utf8') === '1', data: Buffer.from(data), notes: JSON.parse(notes.toString('utf8') || '[]')})
+                    const [notes, d] = read(c)
+                    // Then each texture written with it: its path, its bytes.
+                    const textures = []
+                    for (let at = d; at < body.length;) {
+                        const [p, e] = read(at)
+                        const [b, f] = read(e)
+                        textures.push({path: p.toString('utf8'), data: Buffer.from(b)})
+                        at = f
+                    }
+                    exports.get(id.toString('utf8'))?.({ok: ok.toString('utf8') === '1', data: Buffer.from(data), notes: JSON.parse(notes.toString('utf8') || '[]'), textures})
                     exports.delete(id.toString('utf8'))
                 } else if (kind === EDITED) {
                     const read = at => [body.toString('utf8', at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]

@@ -669,14 +669,15 @@ fn load_model(
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
     match mdx_rs::parse_file(bytes) {
-        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, crate::anim::WORLD_EDITOR),
+        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None),
         Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
     }
 }
 
 /// A model read, as the page draws it: its geosets and layers, its
 /// textures (added to `textures`, each once by `texture_of`; `cap` pixels
-/// a side at most), its `Stand` baked (as `rate` says), its particles.
+/// a side at most; not in the game's files, looked for in `beside`, the
+/// model's folder), its `Stand` baked (as `rate` says), its particles.
 pub fn load_parsed(
     path: &str,
     m: &mdx_rs::Model,
@@ -686,6 +687,7 @@ pub fn load_parsed(
     texture_of: &mut HashMap<String, usize>,
     cap: u32,
     rate: crate::anim::Rate,
+    beside: Option<&std::path::Path>,
 ) -> Model {
     let mut model = Model { path: path.to_string(), ..Default::default() };
     let m = m.clone();
@@ -694,7 +696,7 @@ pub fn load_parsed(
         if let Some(&i) = texture_of.get(&key) {
             return i as i32;
         }
-        let t = match crate::textures::capped(game, file, cap) {
+        let t = match crate::textures::capped_beside(game, file, cap, beside) {
             Ok((width, height, rgba)) => Texture { path: file.to_string(), width, height, rgba, error: String::new() },
             Err(error) => Texture { path: file.to_string(), error, ..Default::default() },
         };

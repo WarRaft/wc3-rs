@@ -36,11 +36,13 @@ pub const EDITED: u8 = 4;
 /// frames): finer than the World Editor's, one model being drawn.
 pub const RATE: crate::anim::Rate = crate::anim::Rate::Play(60.0, 1800);
 /// An export's question: strings `id`, the file, the format (`gltf`:
-/// `gltf::export`; `classic`: `mdx_rs::convert::to_classic`, as a `.mdx`),
-/// then the model's text.
+/// `gltf::export`; `classic`: `classic::export`, a `.mdx` and its
+/// textures as BLP), the model's text, then where it's written (its
+/// textures' paths from the map's root folder it's in).
 pub const EXPORT: u8 = 5;
 /// Its answer: strings `id`, `1` and the file's bytes, or `0` and why
-/// not; then what was left out (a JSON list of strings).
+/// not; what was left out (a JSON list of strings); then each texture
+/// written with it, its path in the model and its bytes.
 pub const EXPORTED: u8 = 6;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
@@ -148,9 +150,17 @@ impl Viewer {
     pub fn export_answer(&mut self, body: &[u8]) -> Vec<u8> {
         let p = parts(body);
         let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-        let (id, file, format) = (text(0), text(1), text(2));
-        match self.export(Path::new(&file), &format, p.get(3).copied().unwrap_or_default()) {
-            Ok((bytes, notes)) => frame(EXPORTED, &[id.as_bytes(), b"1", &bytes, serde_json::Value::from(notes).to_string().as_bytes()]),
+        let (id, file, format, to) = (text(0), text(1), text(2), text(4));
+        match self.export_to(Path::new(&file), &format, p.get(3).copied().unwrap_or_default(), Path::new(&to)) {
+            Ok((bytes, notes, textures)) => {
+                let notes = serde_json::Value::from(notes).to_string();
+                let mut parts: Vec<&[u8]> = vec![id.as_bytes(), b"1", &bytes, notes.as_bytes()];
+                for (path, b) in &textures {
+                    parts.push(path.as_bytes());
+                    parts.push(b);
+                }
+                frame(EXPORTED, &parts)
+            }
             Err(e) => frame(EXPORTED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
         }
     }
@@ -159,6 +169,10 @@ impl Viewer {
     /// file's bytes and what was left out.
     pub fn export(&mut self, file: &Path, format: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
         let m = mdx_rs::parse_file(bytes).map_err(|e| e.to_string())?;
+        if format == "classic" {
+            let (c, notes) = mdx_rs::convert::to_classic(&m)?;
+            return Ok((c.to_bytes().map_err(|e| e.to_string())?, notes));
+        }
         match format {
             "gltf" => {
                 let (game, _) = self.game(file);
@@ -170,6 +184,21 @@ impl Viewer {
             }
             other => Err(format!("no format {other:?}: gltf, classic")),
         }
+    }
+
+    /// As [`export`](Self::export), to be written at `to`: classic with its
+    /// textures (`classic::export`, their paths from the map's root folder
+    /// `to` is in); each texture's path and bytes.
+    #[allow(clippy::type_complexity)]
+    pub fn export_to(&mut self, file: &Path, format: &str, bytes: &[u8], to: &Path) -> Result<(Vec<u8>, Vec<String>, Vec<(String, Vec<u8>)>), String> {
+        if format != "classic" {
+            return self.export(file, format, bytes).map(|(b, n)| (b, n, Vec::new()));
+        }
+        let m = mdx_rs::parse_file(bytes).map_err(|e| e.to_string())?;
+        let folder = crate::classic::folder_in_map(to);
+        let (game, _) = self.game(file);
+        let c = crate::classic::export(&m, game, &folder)?;
+        Ok((c.model, c.notes, c.textures))
     }
 
     /// The operations `ops` (JSON) done on the model `bytes` of `file`:
@@ -294,7 +323,7 @@ impl Viewer {
         let (tilesets, light) = self.light(file, tileset);
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate);
+        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate, file.parent().filter(|d| d.is_dir()));
         if bind {
             // As the file has it: nothing baked, no particles.
             model.anim = None;

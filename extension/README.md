@@ -67,7 +67,11 @@ imports in their editors, and every file of it as text too.
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,
-  `mdx_rs::convert::to_classic`); what was left out said. Each is an
+  `mdx_rs::convert::to_classic`) with its textures beside it as BLP
+  (`editor/src/classic.rs`: 1024 a side at most, their paths from the map's
+  root folder it's written in, an HD layer's team colour (its ORM's alpha)
+  a team colour layer under its diffuse); what was left out said. A
+  texture not in the game's files is looked for beside the model. Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one
