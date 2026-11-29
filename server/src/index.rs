@@ -917,6 +917,47 @@ pub fn code_colors(ws: &Workspace, id: &str) -> String {
     format!("[{}]", out.join(","))
 }
 
+/// A string literal passed where a function's doc comment says a file's
+/// path or a frame's name goes (`@param path @file`, `@frame`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StringArgument {
+    /// Its text (its escapes undone, as the lexer gives it).
+    pub text: String,
+    /// Where its text is (inside the quotes).
+    pub span: parser_rs::Span,
+    pub meaning: native_rs::Meaning,
+    pub param: String,
+    pub function: String,
+}
+
+/// Every string literal of JASS file `id` passed where its callee's doc
+/// comment says a file or a frame goes.
+pub fn string_arguments(ws: &Workspace, id: &str) -> Vec<StringArgument> {
+    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return Vec::new() };
+    let lines: Vec<&str> = parser_rs::lines::lines(&doc.text).collect();
+    let mut memo: HashMap<String, Callee> = HashMap::new();
+    let mut out = Vec::new();
+    let mut line_chars: Option<(usize, Vec<char>)> = None;
+    for l in ws.literals(id) {
+        let n = l.span.start_line;
+        if line_chars.as_ref().is_none_or(|(m, _)| *m != n) {
+            line_chars = Some((n, lines.get(n - 1).map_or(Vec::new(), |t| t.chars().collect())));
+        }
+        let chars = &line_chars.as_ref().expect("set").1;
+        let Some(quote) = l.span.start_col.checked_sub(2) else { continue };
+        if chars.get(quote) != Some(&'"') {
+            continue;
+        }
+        let Some((function, index)) = call_of(chars, quote) else { continue };
+        let Some((params, d)) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref() else { continue };
+        let Some(param) = params.get(index) else { continue };
+        let Some(meaning) = d.meaning(param).filter(|m| matches!(m, native_rs::Meaning::File | native_rs::Meaning::Frame)) else { continue };
+        let text = l.text.clone();
+        out.push(StringArgument { text, span: l.span, meaning: meaning.clone(), param: param.clone(), function });
+    }
+    out
+}
+
 /// Every such literal of JASS file `id`: its line (from 1), its column
 /// (from 1, at the opening quote) and what it is.
 pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, RawcodeArgument)> {

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['rawcodes', 'colors']
+const CURRENT = ['strings']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,26 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'strings', run: async () => {
+            log("a file's path and a frame's name where a declaration says one goes: one the project and the game don't have warned of")
+            const dir = path.join(root, 'src')
+            fs.mkdirSync(dir, {recursive: true})
+            if (!fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').includes('sources=src')) {
+                fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
+            }
+            const file = path.join(dir, 'load.j')
+            fs.writeFileSync(file, '// @param p @file\nfunction Model takes string p returns nothing\nendfunction\n// @param n @frame\nfunction Frame takes string n returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Model("Units\\\\Human\\\\Footman\\\\Footman")\n    call Model("Units\\\\Human\\\\Footman\\\\Nobody.mdx")\n    call Frame("EscMenuButtonTemplate")\n    call Frame("NoSuchFrame")\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(file)
+            await vscode.window.showTextDocument(doc)
+            const found = await until(() => {
+                const d = vscode.languages.getDiagnostics(doc.uri)
+                return d.length >= 2 && d
+            }, 'the two warned of', 90000)
+            const said = [...found].sort((a, b) => a.range.start.line - b.range.start.line).map(d => `${d.range.start.line}: ${d.message}`)
+            check(said.length === 2 && /^8: 'Units\\Human\\Footman\\Nobody.mdx' is neither/.test(said[0]) && /^10: frame 'NoSuchFrame'/.test(said[1]), `warned: ${said.join('; ')}`)
+            await shot('strings')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'colors', run: async () => {
             log("a call's arguments its declaration says make a color: a color shown on them, a color picked written back as many numbers as they were")
             const dir = path.join(root, 'src')

@@ -98,8 +98,17 @@ item's details are in its section below):
     written (0-255; `$ff`, `0xff` too), side by side in their order:
     VS Code's color square on them (the `Colors` query, `code_colors`),
     a color picked written back as many numbers as there were. e2e
-    `colors`. Next: a link to the object;
-    strings as files and frames. The game's natives say nothing of
+    `colors`;
+  - done: strings: a path passed where a declaration's doc comment says
+    a file goes (`@param path @file`) that neither the project nor its
+    layers have (`missing-file`: a resource as the game looks it up, its
+    kind by its extension, every kind's for none; the layers opened once
+    per lookup, `Workspace::layers`, till they change on disk), and a
+    name where a frame goes (`@frame`) that nothing declares, where the
+    game's frame files are seen (`unknown-name`): the workspace's
+    `check_arguments`, with the objects' ids'; `index::string_arguments`.
+    A code check of CruiserCommand as fast as before. e2e `strings`.
+    Next: a link from an id to its object. The game's natives say nothing of
     rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
     `@color`, `@file`, `@frame`) added, in the copy or upstream.
 - **MCP: what the editor can do and the agent can't yet** (see

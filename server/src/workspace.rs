@@ -185,6 +185,9 @@ pub struct Workspace {
     /// The names ids show as, for the text forms of regions, terrain and
     /// map info.
     names: crate::names::Cache,
+    /// The layers opened, by lookup, for what files a call names
+    /// (`check_arguments`); dropped when the disk changes.
+    layers: HashMap<crate::game::Lookup, Arc<crate::game::Game>>,
     /// What terrain files' points say, by path (`terrain_usage`).
     usage: HashMap<PathBuf, Option<Arc<w3e_rs::text::Usage>>>,
     /// Files of the model that a text open in the editor stands for, by
@@ -343,6 +346,9 @@ impl Workspace {
             let ids: Vec<String> = texts.map(|(id, _)| id.clone()).collect();
             self.dirty.extend(ids);
         }
+        // The layers a file or root of theirs changed in: opened again
+        // when asked.
+        self.layers.retain(|lookup, _| !paths.iter().any(|p| lookup.affected_by(p, |folder, path| path.starts_with(folder))));
         // The names changed: show the texts' hints again.
         if self.names.disk_changed(paths) {
             let texts = self.files.iter().filter(|(_, e)| e.names.is_some());
@@ -620,8 +626,9 @@ impl Workspace {
         drop(_busy);
         let _busy = crate::status::busy(format!("Checking names in {} files", recheck.len()));
         let mut named = self.check_names(&recheck);
-        // Objects' ids where a declaration says one goes: of an object?
-        for (id, found) in self.check_objects(&recheck) {
+        // Objects' ids, files and frames where a declaration says one
+        // goes: are they there?
+        for (id, found) in self.check_arguments(&recheck) {
             match named.iter_mut().find(|n| n.0 == id) {
                 Some(n) => n.1.extend(found),
                 None => named.push((id, found, Vec::new())),
@@ -756,29 +763,63 @@ impl Workspace {
     /// project (what its files see), so each string costs O(1). What a
     /// literal means by where it's passed (a function's declaration
     /// saying so) is for later.
-    /// The JASS files `ids`' rawcodes passed where a declaration's doc
-    /// comment says an object's id goes (`index::rawcode_arguments`) that
-    /// no object of those kinds has, the game's or the map's (the
-    /// project's objects' names, read only for a file that has such a
-    /// rawcode): `unknown-object`.
-    fn check_objects(&mut self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+    /// What the JASS files `ids` pass where a declaration's doc comment
+    /// says what goes: a rawcode no object of those kinds has, the game's
+    /// or the map's (`unknown-object`; the project's objects' names, read
+    /// only for a file that has such a rawcode); a file's path neither the
+    /// project nor its layers have (`missing-file`; a resource looked up
+    /// as the game does, `resource::find`); a frame's name nothing
+    /// declares, where the game's frame files are seen (`unknown-name`).
+    fn check_arguments(&mut self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
         let mut out = Vec::new();
         for id in ids {
             let args = crate::index::rawcode_arguments(self, id);
-            if args.is_empty() {
+            let strings = crate::index::string_arguments(self, id);
+            if args.is_empty() && strings.is_empty() {
                 continue;
             }
             let Some(path) = self.files.get(id).and_then(|e| e.doc.path.clone()) else { continue };
-            let names = self.names(&path);
-            let found: Vec<parser_rs::Diagnostic> = args
+            let mut found: Vec<parser_rs::Diagnostic> = Vec::new();
+            if strings.iter().any(|s| s.meaning == native_rs::Meaning::File) {
+                let lookup = self.lookup(&path);
+                let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
+                for s in strings.iter().filter(|s| s.meaning == native_rs::Meaning::File && !s.text.trim().is_empty()) {
+                    let there = self.file_at(id, &s.text).is_some()
+                        || match wc3_build::resource::Kind::of(&s.text) {
+                            Some(kind) => game.find_resource(&s.text, kind).is_some(),
+                            // Another extension, or none: as written, else as any kind of resource.
+                            None => {
+                                game.find(&s.text).is_some()
+                                    || [wc3_build::resource::Kind::Texture, wc3_build::resource::Kind::Model, wc3_build::resource::Kind::Sound].into_iter().any(|k| game.find_resource(&s.text, k).is_some())
+                            }
+                        };
+                    if !there {
+                        let message = format!("'{}' is neither the project's nor the game's (`{}` of `{}`: a file's path)", s.text, s.param, s.function);
+                        found.push(parser_rs::Diagnostic::warning(parser_rs::rule::MISSING_FILE, message, s.span.start_line).at(s.span));
+                    }
+                }
+            }
+            if strings.iter().any(|s| s.meaning == native_rs::Meaning::Frame) {
+                let mut seen_game = false;
+                let mut declared: HashSet<String> = HashSet::new();
+                for (fid, doc, symbols) in self.scope(id) {
+                    seen_game |= doc.language == Language::Fdf && self.files[fid].game;
+                    declared.extend(symbols.iter().filter(|o| o.declaration && o.scope == parser_rs::Scope::Data).map(|o| o.name.clone()));
+                }
+                for s in strings.iter().filter(|s| seen_game && s.meaning == native_rs::Meaning::Frame && !declared.contains(&s.text)) {
+                    let message = format!("frame '{}' is declared nowhere: the project's or the game's frame files (`{}` of `{}`)", s.text, s.param, s.function);
+                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, message, s.span.start_line).at(s.span));
+                }
+            }
+            let names = if args.is_empty() { None } else { Some(self.names(&path)) };
+            found.extend(args
                 .iter()
-                .filter(|(_, _, a)| crate::index::object_of(a, &names) == Some(None))
+                .filter(|(_, _, a)| names.as_ref().is_some_and(|n| crate::index::object_of(a, n) == Some(None)))
                 .map(|(line, col, a)| {
                     let message = format!("'{}' is no {} of the game's or the map's (`{}` of `{}`)", a.code, crate::index::kinds_words(a), a.param, a.function);
                     let span = parser_rs::Span { start_line: *line, start_col: *col, end_line: *line, end_col: col + 6 };
                     parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_OBJECT, message, *line).at(span)
-                })
-                .collect();
+                }));
             let e = &self.files[id];
             out.push((id.clone(), analysis::lint_found(&e.doc, e.settings.as_deref(), found)));
         }

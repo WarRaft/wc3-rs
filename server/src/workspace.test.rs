@@ -1577,3 +1577,31 @@ fn an_objects_id_that_no_object_has() {
         .collect();
     assert_eq!(found, [(5, 14, "'h999' is no unit of the game's or the map's (`t` of `Make`)".to_string())]);
 }
+
+#[test]
+fn files_and_frames_where_a_declaration_says_one_goes() {
+    let main = "// @param path @file\nfunction Load takes string path returns nothing\nendfunction\n// @param name @frame\nfunction Make takes string name returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Load(\"Units\\\\Footman\")\n    call Load(\"src\\\\my.toc\")\n    call Load(\"Units\\\\Gone.mdx\")\n    call Make(\"EscMenuButtonTemplate\")\n    call Make(\"Nope\")\n    call Main()\nendfunction\n";
+    let tmp = project("ws-strings", &[
+        ("game/UI/FrameDef/FrameDef.toc", "UI\\FrameDef\\UI\\EscMenuTemplates.fdf\r\n\r\n"),
+        ("game/UI/FrameDef/UI/EscMenuTemplates.fdf", "Frame \"GLUETEXTBUTTON\" \"EscMenuButtonTemplate\" {\n}\n"),
+        ("game/Units/Footman.mdl", "Version {}\n"),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
+        ("p/src/my.toc", "a.fdf\r\n\r\n"),
+        ("p/main.j", main),
+    ]);
+    let mut ws = init(&tmp.0.join("p"));
+    let main_id = path_id(&tmp.0.join("p/main.j"));
+    let mut found: Vec<(u32, String)> = ws
+        .take_reports()
+        .into_iter()
+        .filter_map(|m| if let ServerMsg::File { id, diagnostics, .. } = m { (id == main_id).then_some(diagnostics) } else { None })
+        .flatten()
+        .map(|d| (d.range.start.line, d.message))
+        .collect();
+    found.sort();
+    // Footman as the game finds a model (its .mdl), the project's .toc, the game's template: there.
+    assert_eq!(found, [
+        (9, "'Units\\Gone.mdx' is neither the project's nor the game's (`path` of `Load`: a file's path)".to_string()),
+        (11, "frame 'Nope' is declared nowhere: the project's or the game's frame files (`name` of `Make`)".to_string()),
+    ]);
+}
