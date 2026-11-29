@@ -249,3 +249,49 @@ body.with-materials #materials {
     color: var(--vscode-descriptionForeground);
     font-size: 0.9em;
 }
+
+/* View's options: a line of their own under the bar. */
+#view-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em 1em;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+#view-options[hidden] {
+    display: none;
+}
+
+#view-options select {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+}
+
+/* The attachments' and events' names over the view. */
+#labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+#labels span {
+    position: absolute;
+    font-size: 0.85em;
+    white-space: nowrap;
+    color: #7fe6ff;
+    text-shadow: 0 0 2px #000, 0 0 2px #000;
+}
+
+#labels span.event {
+    color: #ff9be6;
+}
+
+#labels span.firing {
+    color: #ffff60;
+    font-weight: 600;
+}

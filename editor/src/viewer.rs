@@ -20,7 +20,8 @@ use crate::protocol::{ObjectsMsg, ServerMsg};
 
 /// A view's question (the page's): strings `id`, the file, the animation
 /// (its index, `-1` for Stand), the largest texture side, the model's
-/// bytes, then the frame to show still (empty: the animation played).
+/// bytes, the frame to show still (empty: the animation played), then the
+/// tileset whose light it's in (its letter; `L` without it).
 pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
@@ -99,6 +100,11 @@ pub fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 #[derive(Default)]
 pub struct Viewer {
     games: HashMap<Lookup, Game>,
+    /// Each project's tilesets: letter and name (`UI\\WorldEditData.txt`
+    /// `[TileSets]`, the editor's strings).
+    tilesets: HashMap<Lookup, Vec<(char, String)>>,
+    /// The things' light through the day, by tileset (`light::load`).
+    lights: HashMap<(Lookup, char), Vec<f32>>,
 }
 
 impl Viewer {
@@ -111,7 +117,8 @@ impl Viewer {
         let cap: u32 = text(3).parse().unwrap_or(1024);
         let bytes = p.get(4).copied().unwrap_or_default();
         let at = text(5).parse::<u32>().ok();
-        let (info, objects) = self.view_at(Path::new(&file), bytes, sequence, cap, at);
+        let tileset = text(6).chars().next().unwrap_or('L');
+        let (info, objects) = self.view_with(Path::new(&file), bytes, sequence, cap, at, tileset);
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
@@ -174,6 +181,43 @@ impl Viewer {
         (game, project)
     }
 
+    /// The tilesets of `file`'s game, and the things' light through the
+    /// day of `letter`'s (none when the game hasn't it).
+    fn light(&mut self, file: &Path, letter: char) -> (Vec<(char, String)>, Vec<f32>) {
+        let lookup = self.lookup_of(file);
+        let game = self.games.entry(lookup.clone()).or_insert_with(|| lookup.open().0);
+        let tilesets = self
+            .tilesets
+            .entry(lookup.clone())
+            .or_insert_with(|| {
+                let strings = wc3_server::names::Names::load(game).strings;
+                let data = game.read_patched("UI\\WorldEditData.txt").map(|t| bni_rs::parse(&t));
+                let mut out = Vec::new();
+                if let Some(section) = data.as_ref().and_then(|d| d.section("TileSets")) {
+                    for item in &section.items {
+                        let Some(letter) = item.key.as_ref().and_then(|k| k.text.trim().chars().next()) else { continue };
+                        let first = item.value_text().split(',').next().unwrap_or_default().trim().trim_matches('"').to_string();
+                        out.push((letter, strings.get(&first).cloned().unwrap_or(first)));
+                    }
+                }
+                out
+            })
+            .clone();
+        let light = self.lights.entry((lookup, letter)).or_insert_with(|| crate::light::load(game, letter).1.samples).clone();
+        (tilesets, light)
+    }
+
+    /// Where `file`'s files are looked up.
+    fn lookup_of(&self, file: &Path) -> Lookup {
+        wc3_server::project::find_manifest(file)
+            .and_then(|m| {
+                let src = std::fs::read_to_string(&m).ok()?;
+                let root = m.parent()?.to_path_buf();
+                Some(Lookup::for_file(&wc3_server::project::load(&root, &src).0, file))
+            })
+            .unwrap_or_default()
+    }
+
     /// What a model is (JSON) and how it's drawn, its animation played.
     pub fn view(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32) -> (String, ObjectsMsg) {
         self.view_at(file, bytes, sequence, cap, None)
@@ -182,6 +226,12 @@ impl Viewer {
     /// As [`view`](Self::view); with `at`, the animation's frame `at`
     /// exactly, still (where its keys are set), rather than played.
     pub fn view_at(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>) -> (String, ObjectsMsg) {
+        self.view_with(file, bytes, sequence, cap, at, 'L')
+    }
+
+    /// As [`view_at`](Self::view_at), in the light of the tileset `tileset`
+    /// (its letter: the game's light of the day for things there).
+    pub fn view_with(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>, tileset: char) -> (String, ObjectsMsg) {
         let path = file.display().to_string();
         let m = match mdx_rs::parse_file(bytes) {
             Ok(m) => m,
@@ -202,6 +252,7 @@ impl Viewer {
         let shown = if bind { still(&m) } else { only(&m, chosen) };
         // Still: that frame alone, its keys about it in the animation.
         let rate = at.map_or(RATE, crate::anim::Rate::At);
+        let (tilesets, light) = self.light(file, tileset);
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
         let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate);
@@ -251,6 +302,7 @@ impl Viewer {
                 format!("{{\"name\":{},\"kind\":\"{kind}\",\"id\":{},\"parent\":{parent},\"pivot\":{:?}}}", json(&n.name.text()), n.object_id, pivot)
             })
             .collect();
+        let extras = m.extras();
         // Where each bone and helper is at each frame baked (the
         // animation's), in the list's order: x, y, z each.
         let skeleton = match (bind, chosen) {
@@ -259,8 +311,18 @@ impl Viewer {
                 let tl = crate::anim::Timeline::of_rate(&shown, rate);
                 let order: Vec<&mdx_rs::Node> = m.bones().iter().map(|b| &b.node).chain(m.helpers()).collect();
                 let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
+                let mut mats = Vec::new();
                 for f in 0..tl.frames {
                     let world = sk.world(&shown, &tl, f);
+                    // The extras' parents' matrices (rows of four).
+                    for e in &extras {
+                        let w = (e.node.parent_id != u32::MAX).then(|| world.get(&e.node.parent_id).copied()).flatten().unwrap_or_else(crate::anim::identity);
+                        for r in 0..3 {
+                            for c in 0..4 {
+                                mats.push(format!("{}", w[c * 4 + r]));
+                            }
+                        }
+                    }
                     for n in &order {
                         let p = pivots.get(n.object_id as usize).copied().unwrap_or_default();
                         let w = world.get(&n.object_id).copied().unwrap_or_else(crate::anim::identity);
@@ -269,7 +331,7 @@ impl Viewer {
                         }
                     }
                 }
-                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"offset\":{},\"points\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, tl.offset, points.join(","))
+                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"offset\":{},\"points\":[{}],\"extras\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, tl.offset, points.join(","), mats.join(","))
             }
             _ => "null".to_string(),
         };
@@ -306,9 +368,29 @@ impl Viewer {
                 format!("{{\"alpha\":{alpha},\"keys\":[{}],\"global\":{}}}", keys.join(","), track.is_some_and(|t| t.global_sequence >= 0))
             })
             .collect();
+        let extras_json: Vec<String> = extras
+            .iter()
+            .map(|e| {
+                let pivot = pivots.get(e.node.object_id as usize).copied().unwrap_or_default();
+                let parent = if e.node.parent_id == u32::MAX { "null".to_string() } else { named(e.node.parent_id).map_or("null".into(), |p| json(&p)) };
+                let kind = match &e.kind {
+                    mdx_rs::ExtraKind::Attachment { path, id } => format!("\"kind\":\"attachment\",\"path\":{},\"id\":{id}", json(path)),
+                    mdx_rs::ExtraKind::Event { frames, global_sequence } => format!("\"kind\":\"event\",\"frames\":{frames:?},\"global\":{}", *global_sequence >= 0),
+                    mdx_rs::ExtraKind::Collision { shape, vertices, radius } => format!("\"kind\":\"collision\",\"shape\":{shape},\"vertices\":{vertices:?},\"radius\":{radius}"),
+                };
+                format!("{{\"name\":{},\"parent\":{parent},\"pivot\":{pivot:?},{kind}}}", json(&e.node.name.text()))
+            })
+            .collect();
+        let cameras: Vec<String> = m
+            .cameras()
+            .iter()
+            .map(|c| format!("{{\"name\":{},\"position\":{:?},\"target\":{:?},\"fov\":{},\"near\":{},\"far\":{}}}", json(&c.name), c.position, c.target, c.field_of_view, c.near, c.far))
+            .collect();
+        let tilesets_json: Vec<String> = tilesets.iter().map(|(l, n)| format!("[{},{}]", json(&l.to_string()), json(n))).collect();
+        let light_json: Vec<String> = light.iter().map(|v| format!("{v}")).collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -321,6 +403,11 @@ impl Viewer {
             list(&materials),
             list(&geoset_materials),
             list(&visibility),
+            list(&extras_json),
+            list(&cameras),
+            list(&tilesets_json),
+            json(&tileset.to_string()),
+            light_json.join(","),
             list(&texs),
             min,
             max,

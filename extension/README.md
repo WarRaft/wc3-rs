@@ -57,7 +57,13 @@ imports in their editors, and every file of it as text too.
   animation played is smooth: baked 60 times a second (`viewer::RATE`)
   and drawn between its two frames about the time (`objects.js`, the
   World Editor's too); still, the frame shown is worked out exactly
-  (`anim::Rate::At`: the animation's keys about it). Each is an
+  (`anim::Rate::At`: the animation's keys about it). **View** (as
+  WhiteoutFlakes' viewer has): the grid, the particles, the bones, the
+  attachments and events named where they are (an event lit about its
+  frames), the collision shapes; the model's own camera (a portrait's);
+  how fast it plays, a non-looping animation held at its end or played
+  round; the game's light of a tileset's day (its tilesets from the
+  game, its time, the day going round) rather than the view's own. Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one

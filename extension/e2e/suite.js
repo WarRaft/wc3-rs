@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-visibility']
+const CURRENT = ['model-view']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,39 +83,41 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-visibility', run: async () => {
-            log("the model viewer's first line its name and what's in it, the controls under it; a geoset hidden by a key at a frame (shown before it), the key deleted; undone by VS Code")
+        {name: 'model-view', run: async () => {
+            log("the model viewer's View, as WhiteoutFlakes': the grid, the bones, the attachments and events named where they are, the collision shapes; the game's light of a tileset's day, its time; the speed; the model's own camera (a portrait's)")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const view = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            const doc = view.document
-            const before = doc.getText()
-            check(view.rendered.name === 'Footman', `its name: ${view.rendered.name}`)
-            await test({mode: 'animate', frame: 700, materials: true})
-            await until(() => view.info.at === 700, 'at 700', 30000)
-            check(view.info.visibility[1].alpha === 1 && view.rendered.geosets === 2, `the shield (geoset 1) shown at 700: ${view.rendered.geosets} geosets drawn`)
-            await shot('visibility-shown')
-            await test({change: [{op: 'set_geoset_alpha', geoset: 1, frame: 700, alpha: 0}]})
-            await until(() => view.info.visibility?.[1].alpha === 0 && view.rendered.geosets === 1, 'hidden at 700', 30000)
-            check(view.info.visibility[1].keys.includes(700), `its key at 700: ${view.rendered.said}`)
-            await shot('visibility-hidden')
-            // Before the key: shown.
-            await test({frame: 600})
-            await until(() => view.info.at === 600 && view.rendered.geosets === 2, 'shown at 600', 30000)
-            check(true, 'shown at 600, before its key')
-            await test({frame: 700})
-            await until(() => view.info.at === 700, 'at 700 again', 30000)
-            await test({change: [{op: 'delete_geoset_alpha_key', geoset: 1, frame: 700}]})
-            await until(() => view.info.visibility?.[1].alpha === 1 && view.rendered.geosets === 2, 'shown again', 30000)
-            check(true, `its key deleted: ${view.rendered.said}`)
-            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
-            await until(() => doc.getText() === before, 'undone', 30000)
-            check(!doc.isDirty, 'undone: the text as it was')
+            await test({show: {grid: true, bones: true, attachments: true, events: true, collisions: true}})
+            await until(async () => {
+                await test({})
+                await sleep(100)
+                return view.rendered.show?.attachments && view.rendered.labels > 0
+            }, 'named', 30000)
+            const kinds = view.info.extras.reduce((n, e) => ({...n, [e.kind]: (n[e.kind] ?? 0) + 1}), {})
+            check(kinds.attachment > 3 && kinds.event > 0, `its extras: ${JSON.stringify(kinds)}, ${view.rendered.labels} named`)
+            check(view.info.tilesets.length > 10 && view.info.light.length === 480, `tilesets: ${view.info.tilesets.length} (${view.info.tilesets.slice(0, 3).map(t => t[1]).join(', ')} …); the light of ${view.info.tileset}: ${view.info.light.length} floats`)
+            await shot('view-options')
+            await test({tileset: 'N', show: {speed: 0.25, gameLight: true}})
+            await until(() => view.info.tileset === 'N', 'Northrend', 30000)
+            check(view.info.light.length === 480 && view.rendered.show.speed === 0.25, `Northrend's light; at ×${view.rendered.show.speed}`)
+            await shot('view-northrend')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file, {force: true})
+            // A portrait: its camera.
+            const portrait = path.join(root, 'Footman_Portrait.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman_Portrait.mdx', portrait)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(portrait))
+            const pkey = vscode.Uri.file(portrait).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const pv = await until(() => api.modelViews.get(pkey)?.rendered && api.modelViews.get(pkey), 'the portrait drawn', 120000)
+            check(pv.rendered.cameras.length > 0, `its cameras: ${pv.rendered.cameras.join(', ')}`)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: pkey, show: {camera: 0, grid: false}})
+            await until(() => pv.rendered.show.camera === 0, 'through its camera')
+            await shot('view-portrait-camera')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            for (const f of [file, portrait]) fs.rmSync(f, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

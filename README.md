@@ -57,9 +57,24 @@ item's details are in its section below):
   shown at the frame, a key, the first in the animation with one at its
   start as it was), brought by `import_geoset` (its keys by the
   animations' names); and the viewer's first line its name and what's
-  in it, the controls under it. Next (of Retera's): texture animations,
-  particle emitters and attachments edited, cameras, the model's
-  sequences added and their extents.
+  in it, the controls under it. Then, of WhiteoutFlakes
+  (`../WhiteoutFlakes-master`, a renderer and viewer: its
+  `tools/basic_viewer`), the viewer's View: grid, particles, bones,
+  attachments and events named (`mdx-rs`'s `Model::extras`), collision
+  shapes, the model's cameras (`Model::cameras`), speed, non-looping held
+  or looped, the game's light of a tileset's day and its time. Next, the
+  rest of the best of the two:
+  - WhiteoutFlakes: export to glTF (mesh, skin, animations, textures as
+    PNG; an MCP tool too), Save As classic from Reforged (800: HD layers
+    to SD, the skin to matrix groups) and the other way, animations
+    layered (tracks with weights and priorities), events' sounds played
+    (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and
+    cliffs' replaceable textures of the tileset picked, SD and HD of a
+    Reforged model, frames exported (PNG), a storage explorer with
+    thumbnails;
+  - Retera's: texture animations, particle emitters, ribbons, lights
+    and attachments edited, cameras edited, sequences added and their
+    extents.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

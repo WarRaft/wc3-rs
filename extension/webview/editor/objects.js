@@ -516,7 +516,7 @@ void main() {
             gl.bindVertexArray(null)
             gl.disable(gl.BLEND)
             gl.depthMask(true)
-            if (camera && this.animate) {
+            if (camera && this.animate && this.showParticles !== false) {
                 this.particles.draw(mvp, time, camera, i => this.models[i]?.instances ?? 0, i => (i >= 0 ? this.textures[i] : null) ?? this.white)
             }
         }

@@ -102,3 +102,15 @@ fn keys_set_by_drags_in_the_parents_space() {
     assert_eq!(mdx_rs::mdl::parse(text.as_bytes()).unwrap().bones()[0].node.rotation().unwrap().keys.len(), 1, "{said}");
     assert!(v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_delete", "node": "Arm", "frame": 1000}]"#, ARM.as_bytes()).unwrap_err().contains("no key at 1000"));
 }
+
+#[test]
+fn attachments_events_and_cameras_said() {
+    let mdl = "Version {\n\tFormatVersion 800,\n}\nModel \"X\" {\n\tBlendTime 150,\n}\nSequences 1 {\n\tAnim \"Stand\" {\n\t\tInterval { 0, 1000 },\n\t}\n}\nBone \"Root\" {\n\tObjectId 0,\n\tTranslation 1 {\n\t\tLinear,\n\t\t0: { 0, 0, 5 },\n\t}\n\tGeosetId None,\n\tGeosetAnimId None,\n}\nAttachment \"Hand Right Ref\" {\n\tObjectId 1,\n\tParent 0,\n\tAttachmentID 0,\n}\nPivotPoints 2 {\n\t{ 0, 0, 0 },\n\t{ 10, 0, 60 },\n}\nCamera \"Portrait\" {\n\tPosition { 100, 0, 80 },\n\tFieldOfView 0.7853,\n\tFarClip 1000,\n\tNearClip 8,\n\tTarget {\n\t\tPosition { 0, 0, 60 },\n\t}\n}\n";
+    let mut v = Viewer::default();
+    let (info, _) = v.view_at(Path::new("/nowhere/X.mdl"), mdl.as_bytes(), 0, 64, Some(500));
+    assert!(info.contains("\"extras\":[{\"name\":\"Hand Right Ref\",\"parent\":\"Root\",\"pivot\":[10.0, 0.0, 60.0],\"kind\":\"attachment\""), "{info}");
+    // Its parent's matrix at 500: moved up 5.
+    assert!(info.contains("\"extras\":[1,0,0,0,0,1,0,0,0,0,1,5]"), "{info}");
+    assert!(info.contains("\"cameras\":[{\"name\":\"Portrait\",\"position\":[100.0, 0.0, 80.0],\"target\":[0.0, 0.0, 60.0]"), "{info}");
+    assert!(info.contains("\"tileset\":\"L\",\"light\":[]"), "{info}");
+}

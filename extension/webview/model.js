@@ -59,6 +59,69 @@
         drag: null,
     }
 
+    /**
+     * What the view shows (View): the grid, the particles, the bones, the
+     * attachments, the events, the collision shapes; the game's light of
+     * the day (a tileset's: the sun moves round, so a side may be in
+     * shadow) or the view's own (from about the camera), the time of day
+     * going round; how fast it plays; a non-looping animation played round.
+     */
+    const show = {grid: true, particles: true, bones: false, attachments: false, events: false, collisions: false, gameLight: false, cycle: false, speed: 1, loopAll: false, camera: -1}
+    try {
+        Object.assign(show, JSON.parse(localStorage.getItem('wc3.model.show') ?? '{}'), {camera: -1})
+    } catch {}
+    const remember = () => {
+        try {
+            localStorage.setItem('wc3.model.show', JSON.stringify(show))
+        } catch {}
+    }
+    /** The game's light of the day for things (the tileset's). */
+    const light = new EditorLight.Light()
+    light.setHours(12, 0)
+    for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll']) {
+        const el = $(`show-${key}`)
+        el.checked = show[key]
+        el.addEventListener('change', () => {
+            show[key] = el.checked
+            remember()
+            points.dirty = true
+            say()
+        })
+    }
+    $('speed').value = String(show.speed)
+    $('speed').addEventListener('change', () => setSpeed(Number($('speed').value)))
+    $('hours').addEventListener('input', () => light.setHours(Number($('hours').value), performance.now() / 1000))
+    $('tileset').addEventListener('change', () => vscode.postMessage({type: 'tileset', letter: $('tileset').value}))
+    $('camera').addEventListener('change', () => {
+        show.camera = Number($('camera').value)
+        say()
+    })
+    $('view-open').addEventListener('click', () => {
+        $('view-options').hidden = !$('view-options').hidden
+        $('view-open').classList.toggle('on', !$('view-options').hidden)
+    })
+
+    /** How fast it plays, the frame shown kept. */
+    function setSpeed(v) {
+        const ms = elapsed()
+        show.speed = v > 0 ? v : 1
+        remember()
+        if (state.playing) state.start = performance.now() - ms / show.speed
+    }
+
+    /**
+     * Milliseconds into the animation now: played (times the speed; a
+     * non-looping one held at its end, unless played round), or where it
+     * was stopped.
+     */
+    function elapsed() {
+        if (!state.playing) return state.paused
+        let ms = (performance.now() - state.start) * show.speed
+        const q = state.info?.sequences?.[state.info.sequence]
+        if (q && !q.looping && !show.loopAll) ms = Math.min(ms, Math.max(0, q.end - q.start - 1))
+        return ms
+    }
+
     for (const [i, [name]] of TEAMS.entries()) $('team').add(new Option(name, String(i)))
     $('team').addEventListener('change', () => {
         state.team = Number($('team').value)
@@ -112,9 +175,9 @@
 
     function setPlaying(on) {
         if (on === state.playing) return
+        if (!on) state.paused = elapsed()
         state.playing = on
-        if (on) state.start = performance.now() - state.paused
-        else state.paused = performance.now() - state.start
+        if (on) state.start = performance.now() - state.paused / show.speed
         $('play').innerHTML = on ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>'
         askAt()
         say()
@@ -145,7 +208,7 @@
             const fps = tl.step > 0 ? 1000 / tl.step : 30
             return {index: Math.min(tl.frames - 1, Math.floor(state.paused / 1000 * fps)), frame}
         }
-        const ms = performance.now() - state.start
+        const ms = elapsed()
         const fps = tl.step > 0 ? 1000 / tl.step : 30
         const index = ((Math.floor(ms / 1000 * fps) % tl.frames) + tl.frames) % tl.frames
         return {index, frame: Math.round(tl.start + index * tl.step)}
@@ -205,8 +268,10 @@
     }
 
     function basis() {
-        const e = eye()
-        const view = state.target.map((v, i) => v - e[i])
+        const cam = state.info?.cameras?.[show.camera]
+        const e = cam ? cam.position : eye()
+        const target = cam ? cam.target : state.target
+        const view = target.map((v, i) => v - e[i])
         const l = Math.hypot(...view) || 1
         const forward = view.map(v => v / l)
         const r = [forward[1], -forward[0], 0]
@@ -216,8 +281,14 @@
         return {forward, right, up, eye: e}
     }
 
-    /** The picture's matrix now. */
+    /** The picture's matrix now: the view's camera, or the model's picked. */
     function matrix() {
+        const cam = state.info?.cameras?.[show.camera]
+        if (cam) {
+            const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1)
+            const projection = mat4.perspective(cam.fov, aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
+            return mat4.multiply(projection, mat4.lookAt(cam.position, cam.target, [0, 0, 1]))
+        }
         const {eye: e} = basis()
         const near = Math.max(state.distance / 1000, 0.1)
         const projection = mat4.perspective(60 * Math.PI / 180, canvas.clientWidth / Math.max(canvas.clientHeight, 1), near, state.distance * 20 + 1000)
@@ -484,6 +555,11 @@
             const k = state.distance / canvas.clientHeight
             state.target = state.target.map((v, i) => v - right[i] * dx * k + up[i] * dy * k)
         } else {
+            // Turning: the view's own camera again.
+            if (show.camera >= 0) {
+                show.camera = -1
+                $('camera').value = '-1'
+            }
             state.yaw -= dx * 0.01
             state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch + dy * 0.01))
         }
@@ -557,7 +633,47 @@
         return rz.map((v, k) => v + about[k])
     }
 
-    // The vertices and the skeleton over the model.
+    /** Where an extra's point `p` is now: its parent's matrix of the frame shown (rows of four), or as it is. */
+    function extraAt(i, p) {
+        const tl = timeline()
+        const n = state.info?.extras?.length ?? 0
+        if (!tl?.extras?.length || state.mode === 'edit') return p
+        const at = (now().index * n + i) * 12
+        const m = tl.extras.slice(at, at + 12)
+        return [0, 1, 2].map(r => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
+    }
+
+    /** The lines of a collision shape (its corners or middle, a radius). */
+    function shapeLines(e, at) {
+        const out = []
+        const ring = (c, r, axis) => {
+            const n = 24
+            for (let k = 0; k < n; k++) {
+                const p = a => axis === 'z' ? [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), c[2]] : axis === 'y' ? [c[0] + r * Math.cos(a), c[1], c[2] + r * Math.sin(a)] : [c[0], c[1] + r * Math.cos(a), c[2] + r * Math.sin(a)]
+                out.push([p(k / n * 2 * Math.PI), p((k + 1) / n * 2 * Math.PI)])
+            }
+        }
+        const [v0, v1] = e.vertices
+        if (e.shape === 0 || e.shape === 1) {
+            const lo = v0.map((v, k) => Math.min(v, (v1 ?? v0)[k]))
+            const hi = v0.map((v, k) => Math.max(v, (v1 ?? v0)[k]))
+            const c = (x, y, z) => [x ? hi[0] : lo[0], y ? hi[1] : lo[1], z ? hi[2] : lo[2]]
+            for (const [a, b] of [[[0, 0, 0], [1, 0, 0]], [[0, 1, 0], [1, 1, 0]], [[0, 0, 1], [1, 0, 1]], [[0, 1, 1], [1, 1, 1]], [[0, 0, 0], [0, 1, 0]], [[1, 0, 0], [1, 1, 0]], [[0, 0, 1], [0, 1, 1]], [[1, 0, 1], [1, 1, 1]], [[0, 0, 0], [0, 0, 1]], [[1, 0, 0], [1, 0, 1]], [[0, 1, 0], [0, 1, 1]], [[1, 1, 0], [1, 1, 1]]]) out.push([c(...a), c(...b)])
+        } else if (e.shape === 2) {
+            for (const axis of ['x', 'y', 'z']) ring(v0, e.radius, axis)
+        } else {
+            ring(v0, e.radius, 'z')
+            ring(v1, e.radius, 'z')
+            for (let k = 0; k < 4; k++) {
+                const a = k / 4 * 2 * Math.PI
+                out.push([[v0[0] + e.radius * Math.cos(a), v0[1] + e.radius * Math.sin(a), v0[2]], [v1[0] + e.radius * Math.cos(a), v1[1] + e.radius * Math.sin(a), v1[2]]])
+            }
+        }
+        return out.map(([a, b]) => [at(a), at(b)])
+    }
+
+    // What's drawn over the model: the vertices (editing), the skeleton,
+    // the attachments and events, the collision shapes, the grid.
     const points = (() => {
         if (!gl) return {draw() {}, dirty: false}
         const vs = `#version 300 es
@@ -577,10 +693,10 @@ in vec4 v_color;
 out vec4 color;
 void main() { color = v_color; }`
         const shader = (type, src) => {
-            const s = gl.createShader(type)
-            gl.shaderSource(s, src)
-            gl.compileShader(s)
-            return s
+            const sh = gl.createShader(type)
+            gl.shaderSource(sh, src)
+            gl.compileShader(sh)
+            return sh
         }
         const p = gl.createProgram()
         gl.attachShader(p, shader(gl.VERTEX_SHADER, vs))
@@ -600,10 +716,31 @@ void main() { color = v_color; }`
         gl.enableVertexAttribArray(1)
         gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0)
         gl.bindVertexArray(null)
-        const me = {dirty: true, vertices: 0, bones: 0, lines: 0, index: -1}
+        const me = {dirty: true, lines: 0, points: 0, index: -1, labels: []}
         me.build = () => {
-            const ps = []
-            const cs = []
+            const lp = []
+            const lc = []
+            const pp = []
+            const pc = []
+            const line = (a, b, c) => {
+                lp.push(...a, ...b)
+                lc.push(...c, 1, ...c, 1)
+            }
+            const point = (q, c, size) => {
+                pp.push(...q)
+                pc.push(...c, size)
+            }
+            const labels = []
+            // The grid: on the ground, 32 apart, every fourth brighter.
+            if (show.grid) {
+                const {min, max} = state.info ?? {min: [-64, -64, 0], max: [64, 64, 0]}
+                const r = Math.ceil(Math.max(64, ...min.map(Math.abs), ...max.map(Math.abs)) * 1.5 / 128) * 128
+                for (let k = -r; k <= r; k += 32) {
+                    const c = k === 0 ? [0.55, 0.55, 0.6] : k % 128 === 0 ? [0.35, 0.36, 0.4] : [0.22, 0.23, 0.26]
+                    line([k, -r, 0], [k, r, 0], c)
+                    line([-r, k, 0], [r, k, 0], c)
+                }
+            }
             const about = state.drag ? middle() : null
             const t = state.drag ? transformOf(state.drag) : null
             const moving = !!t && !pickingBones()
@@ -613,56 +750,94 @@ void main() { color = v_color; }`
                     for (let i = 0; i < p3.length / 3; i++) {
                         const on = picked?.has(i)
                         const v = [p3[i * 3], p3[i * 3 + 1], p3[i * 3 + 2]]
-                        ps.push(...(on && moving ? previewOf(v, about, t) : v))
-                        cs.push(...(on ? [1, 0.25, 0.1, 1.6] : [0.35, 0.75, 1, 0.8]))
+                        point(on && moving ? previewOf(v, about, t) : v, on ? [1, 0.25, 0.1] : [0.35, 0.75, 1], on ? 1.6 : 0.8)
                     }
                 }
             }
-            me.vertices = ps.length / 3
             // Bones: where they are; the picked ones lighter (and where the drag puts them).
-            const list = bonePoints()
-            const at = new Map()
-            for (const {b, p} of list) {
-                const on = state.pickedBones.has(b.name)
-                const q = on && t && pickingBones() && !t.angle ? previewOf(p, about, t) : p
-                at.set(b.name, q)
-                ps.push(...q)
-                cs.push(...(on ? [1, 0.3, 0.1, 3.2] : b.kind === 'bone' ? [1, 0.85, 0.2, 2.2] : [0.6, 1, 0.4, 2.2]))
+            if (changing() || show.bones) {
+                const list = bonePoints()
+                const at = new Map()
+                for (const {b, p: q0} of list) {
+                    const on = state.pickedBones.has(b.name)
+                    const q = on && t && pickingBones() && !t.angle ? previewOf(q0, about, t) : q0
+                    at.set(b.name, q)
+                    point(q, on ? [1, 0.3, 0.1] : b.kind === 'bone' ? [1, 0.85, 0.2] : [0.6, 1, 0.4], on ? 3.2 : 2.2)
+                }
+                for (const {b} of list) {
+                    const parent = at.get(b.parent)
+                    if (parent) line(at.get(b.name), parent, [1, 0.85, 0.2])
+                }
             }
-            me.bones = list.length
-            for (const {b} of list) {
-                const parent = at.get(b.parent)
-                if (!parent) continue
-                ps.push(...at.get(b.name), ...parent)
-                cs.push(1, 0.85, 0.2, 1, 1, 0.85, 0.2, 1)
+            const {frame: f} = now()
+            for (const [i, e] of (state.info?.extras ?? []).entries()) {
+                const at = q => extraAt(i, q)
+                if (e.kind === 'attachment' && show.attachments) {
+                    const q = at(e.pivot)
+                    point(q, [0.3, 0.9, 1], 3)
+                    labels.push({p: q, text: e.name, kind: 'attachment'})
+                } else if (e.kind === 'event' && show.events) {
+                    const q = at(e.pivot)
+                    // Lit while one of its frames is about now.
+                    const firing = !e.global && e.frames.some(k => Math.abs(k - f) < 120)
+                    point(q, firing ? [1, 1, 0.3] : [1, 0.5, 0.9], firing ? 5 : 3)
+                    labels.push({p: q, text: e.name, kind: firing ? 'event firing' : 'event'})
+                } else if (e.kind === 'collision' && show.collisions) {
+                    for (const [a, b] of shapeLines(e, at)) line(a, b, [1, 0.35, 0.35])
+                }
             }
-            me.lines = (ps.length / 3 - me.vertices - me.bones) / 2
+            me.labels = labels
+            me.lines = lp.length / 3
+            me.points = pp.length / 3
             gl.bindBuffer(gl.ARRAY_BUFFER, pos)
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ps), gl.DYNAMIC_DRAW)
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...lp, ...pp]), gl.DYNAMIC_DRAW)
             gl.bindBuffer(gl.ARRAY_BUFFER, col)
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cs), gl.DYNAMIC_DRAW)
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...lc, ...pc]), gl.DYNAMIC_DRAW)
             me.dirty = false
         }
         me.draw = mvp => {
-            // Animating, the bones move with the frame.
-            const index = state.mode === 'animate' ? now().index : -1
+            // Played, what moves moves with the frame.
+            const index = timeline() ? now().index : -1
             if (me.dirty || index !== me.index) {
                 me.index = index
                 me.build()
             }
+            if (!me.lines && !me.points) return
             gl.useProgram(p)
             gl.uniformMatrix4fv(u.mvp, false, mvp)
             gl.uniform1f(u.size, 3 * (window.devicePixelRatio || 1))
             gl.bindVertexArray(vao)
-            gl.disable(gl.DEPTH_TEST)
             gl.disable(gl.BLEND)
-            gl.drawArrays(gl.LINES, me.vertices + me.bones, me.lines * 2)
-            gl.drawArrays(gl.POINTS, 0, me.vertices + me.bones)
+            // The grid behind the model; the rest over it.
+            if (show.grid && me.lines) {
+                gl.enable(gl.DEPTH_TEST)
+                gl.drawArrays(gl.LINES, 0, me.lines)
+            }
+            gl.disable(gl.DEPTH_TEST)
+            gl.drawArrays(gl.LINES, 0, me.lines)
+            gl.drawArrays(gl.POINTS, me.lines, me.points)
             gl.enable(gl.DEPTH_TEST)
             gl.bindVertexArray(null)
+            showLabels(mvp, me.labels)
         }
         return me
     })()
+
+    /** The attachments' and events' names where they are. */
+    function showLabels(mvp, labels) {
+        const root = $('labels')
+        while (root.children.length < labels.length) root.appendChild(document.createElement('span'))
+        ;[...root.children].forEach((el, i) => {
+            const l = labels[i]
+            const q = l && project(mvp, ...l.p)
+            el.hidden = !q
+            if (!q) return
+            el.textContent = l.text
+            el.className = l.kind
+            el.style.left = `${q[0] + 6}px`
+            el.style.top = `${q[1] - 8}px`
+        })
+    }
 
     function draw(time) {
         requestAnimationFrame(draw)
@@ -683,10 +858,13 @@ void main() { color = v_color; }`
         const mvp = matrix()
         // The frame exactly (the view's one): its start.
         const exact = !state.playing && state.info?.at !== null && state.info?.at !== undefined
-        const seconds = exact ? 0 : (state.playing ? time - state.start : state.paused) / 1000
+        const seconds = exact ? 0 : elapsed() / 1000
         objects.animate = true
-        objects.draw(mvp, seconds, {right, up, forward, view: forward, eye: e}, null, 12)
-        if (changing()) points.draw(mvp)
+        objects.showParticles = show.particles
+        const hours = light.now(time / 1000, show.cycle)
+        if (show.cycle) $('hours').value = String(hours)
+        objects.draw(mvp, seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, hours)
+        points.draw(mvp)
         if (state.mode === 'animate' && state.playing) showFrame()
         state.drawn++
     }
@@ -700,6 +878,7 @@ void main() { color = v_color; }`
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
+            show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
         })
     }
 
@@ -830,6 +1009,13 @@ void main() { color = v_color; }`
                 const t = transformOf(data.drag)
                 if (t) run('transform', t)
             }
+            if (data.show) {
+                Object.assign(show, data.show)
+                if (data.show.speed) setSpeed(data.show.speed)
+                for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll']) $(`show-${key}`).checked = show[key]
+                points.dirty = true
+            }
+            if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
             if (data.change) change(...data.change)
             if (data.materials !== undefined) {
                 document.body.classList.toggle('with-materials', data.materials)
@@ -876,6 +1062,13 @@ void main() { color = v_color; }`
             el.innerHTML = (none ? `<option value="">${none}</option>` : '') + (info.bones ?? []).map(b => `<option value="${esc(b.name)}">${esc(b.name)}${b.kind === 'helper' ? ' (helper)' : ''}</option>`).join('')
             if ([...el.options].some(o => o.value === kept)) el.value = kept
         }
+        light.set({terrain: new Float32Array(0), units: new Float32Array(info.light ?? []), fog: null})
+        $('tileset').innerHTML = (info.tilesets ?? []).map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('')
+        $('tileset').value = info.tileset
+        $('tileset').disabled = !(info.tilesets ?? []).length
+        $('camera').innerHTML = '<option value="-1">The view\'s own</option>' + (info.cameras ?? []).map((c, i) => `<option value="${i}">${esc(c.name)}</option>`).join('')
+        if (show.camera >= (info.cameras ?? []).length) show.camera = -1
+        $('camera').value = String(show.camera)
         const missing = info.textures.filter(t => t.error)
         $('name').textContent = info.name || info.path.split(/[\\/]/).pop()
         $('name').title = info.path
