@@ -366,13 +366,16 @@ enable=0
   game finds it (`wc3-build`'s `resource`, `Game::find_resource`): the
   extension written dropped (or none written: `Textures\Some`), its
   kind's tried in order, **the first found** the file: a texture
-  `.dds`, `.tga`, `.blp`; a model `.mdx`, `.mdl`; a sound `.flac`,
-  `.wav`. Unlike the layers, among the extensions the first wins,
+  `.dds`, `.tga`, `.blp`; a model `.mdx`, `.mdl`; a sound `.ogg`,
+  `.flac`, `.wav` (where `.ogg` goes no source says: by how many of each
+  Reforged 3.0.1 has, 64013, 6610, 14). Unlike the layers, among the extensions the first wins,
   whatever layer each is in (a `.dds` of the game's over a root's
   `.blp`); for one name the layers' rule stands (the last wins). The
   editor's textures, models, cliffs and the trigger editor's icons, the
   sound editor's check of a sound's file, and the build's sound
-  durations (a FLAC's from its `STREAMINFO`) read so.
+  durations (a FLAC's from its `STREAMINFO`, an Ogg's from its last
+  page, each cut down to the millisecond as Reforged's World Editor does)
+  read so.
 - **Patches: changing an editor file instead of replacing it.** Some
   BNI files are read with patches: `UI\TriggerData.patch.txt` in any
   layer changes `UI\TriggerData.txt` by meaning instead of shadowing it

@@ -2779,8 +2779,8 @@ impl Session {
 
     /// Whether the game's files or the map's have `file`; said when not.
     fn sound_file_note(&self, file: &str) -> String {
-        // As the game finds it: `.flac`, then `.wav`, whatever is written.
-        if self.game.find_resource(file, wc3_build::resource::Kind::Sound).is_some() { String::new() } else { format!("{file} isn't in the game's files or the map's (as .flac or .wav).") }
+        // As the game finds it: `.ogg`, `.flac`, then `.wav`, whatever is written.
+        if self.game.find_resource(file, wc3_build::resource::Kind::Sound).is_some() { String::new() } else { format!("{file} isn't in the game's files or the map's (as .ogg, .flac or .wav).") }
     }
 
     /// A sound of `file` (a path in the game's files or the map's) made
