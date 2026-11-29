@@ -125,3 +125,28 @@ fn exported_as_gltf_and_classic() {
     assert!(v.export(Path::new("/nowhere/Box.mdl"), "obj", MDL.as_bytes()).is_err());
 }
 
+
+#[test]
+fn an_animation_played_over_another() {
+    // Root turned 90 about Z in Stand (0-1000), not in Turn (2000-3000); Arm under it at x 10.
+    let mdl = "Version {\n\tFormatVersion 800,\n}\nModel \"Arm\" {\n\tBlendTime 150,\n}\nSequences 2 {\n\tAnim \"Stand\" {\n\t\tInterval { 0, 1000 },\n\t}\n\tAnim \"Turn\" {\n\t\tInterval { 2000, 3000 },\n\t}\n}\nBone \"Root\" {\n\tObjectId 0,\n\tRotation 4 {\n\t\tLinear,\n\t\t0: { 0, 0, 0.70710677, 0.70710677 },\n\t\t1000: { 0, 0, 0.70710677, 0.70710677 },\n\t\t2000: { 0, 0, 0, 1 },\n\t\t3000: { 0, 0, 0, 1 },\n\t}\n\tGeosetId None,\n\tGeosetAnimId None,\n}\nBone \"Arm\" {\n\tObjectId 1,\n\tParent 0,\n\tGeosetId None,\n\tGeosetAnimId None,\n}\nPivotPoints 2 {\n\t{ 0, 0, 0 },\n\t{ 10, 0, 0 },\n}\n";
+    let arm = |info: &str| -> Vec<f32> {
+        let pts = info.split("\"points\":[").nth(1).unwrap().split(']').next().unwrap();
+        pts.split(',').skip(3).take(3).map(|x| x.parse().unwrap()).collect()
+    };
+    let mut v = Viewer::default();
+    let at = |v: &mut Viewer, layers: &str| v.view_layered(Path::new("/nowhere/Arm.mdl"), mdl.as_bytes(), 0, 64, Some(500), 'L', layers).0;
+    let alone = arm(&at(&mut v, ""));
+    assert!(alone[0].abs() < 1e-3 && (alone[1] - 10.0).abs() < 1e-3, "{alone:?}");
+    // Turn over it, all of it: as Turn has it.
+    let full = at(&mut v, r#"[{"sequence": 1, "weight": 1}]"#);
+    assert!(full.contains("\"layers\":1"), "{full}");
+    let a = arm(&full);
+    assert!((a[0] - 10.0).abs() < 1e-3 && a[1].abs() < 1e-3, "{a:?}");
+    // Half of it: half way round.
+    let a = arm(&at(&mut v, r#"[{"sequence": 1, "weight": 0.5}]"#));
+    assert!((a[0] - 7.071).abs() < 1e-2 && (a[1] - 7.071).abs() < 1e-2, "{a:?}");
+    // On Arm alone (its subtree): Root as Stand has it.
+    let a = arm(&at(&mut v, r#"[{"sequence": 1, "weight": 1, "root": "Arm"}]"#));
+    assert!(a[0].abs() < 1e-3 && (a[1] - 10.0).abs() < 1e-3, "{a:?}");
+}

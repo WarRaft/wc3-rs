@@ -76,8 +76,10 @@ item's details are in its section below):
     classic (`convert::to_reforged`: 1100, the legacy shader, as
     Blizzard's SD models in Reforged; every classic model converts and
     comes back);
-  - WhiteoutFlakes: animations
-    layered (tracks with weights and priorities), events' sounds played
+  - Done too: animations layered (the viewer's Layers: each its weight,
+    on a bone and what's under it; `anim::Layer`, mixed where the bones
+    are worked out);
+  - WhiteoutFlakes: events' sounds played
     (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and
     cliffs' replaceable textures of the tileset picked, SD and HD of a
     Reforged model, frames exported (PNG), a storage explorer with

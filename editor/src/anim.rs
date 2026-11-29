@@ -280,21 +280,87 @@ impl Timeline {
     }
 }
 
+/// An animation played over the one shown (WhiteoutFlakes' tracks): its
+/// frames `start..=end`, how much of it (`weight`, 0 to 1), on the nodes
+/// under `root` (itself and what's under it; all without), round and
+/// round or held at its end. Its time the one shown's since it started.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub start: u32,
+    pub end: u32,
+    pub weight: f32,
+    pub root: Option<u32>,
+    pub looping: bool,
+}
+
+impl Layer {
+    /// Its frame `since` the animation shown started.
+    fn frame(&self, since: u32) -> (u32, u32) {
+        let length = self.end.saturating_sub(self.start);
+        let at = if length == 0 { 0 } else if self.looping { since % (length + 1) } else { since.min(length) };
+        (self.start + at, at)
+    }
+}
+
+/// `a` and `b` mixed by `t`: a quaternion by the nearer way round, normalized.
+fn nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let dot: f32 = (0..4).map(|k| a[k] * b[k]).sum();
+    let b = if dot < 0.0 { b.map(|x| -x) } else { b };
+    let q: [f32; 4] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+    let l = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if l > 0.0 { q.map(|x| x / l) } else { a }
+}
+
 impl Skeleton<'_> {
     /// Every node's matrix at frame `f` of `tl`, by its id.
     pub fn world(&self, m: &Model, tl: &Timeline, f: usize) -> HashMap<u32, Mat> {
+        self.world_with(m, tl, f, &[])
+    }
+
+    /// As [`world`](Self::world), `layers` played over it.
+    pub fn world_with(&self, m: &Model, tl: &Timeline, f: usize, layers: &[Layer]) -> HashMap<u32, Mat> {
         let (frame, since) = tl.at(f);
-        self.world_at(m, tl, frame, since)
+        self.world_at_with(m, tl, frame, since, layers)
     }
 
     /// Every node's matrix at `frame` (`since` the sequence started).
     pub fn world_at(&self, m: &Model, tl: &Timeline, frame: u32, since: u32) -> HashMap<u32, Mat> {
+        self.world_at_with(m, tl, frame, since, &[])
+    }
+
+    /// Is node `id` under `root` (or it)?
+    fn under(&self, id: u32, root: u32) -> bool {
+        let mut at = Some(id);
+        for _ in 0..64 {
+            let Some(i) = at else { return false };
+            if i == root {
+                return true;
+            }
+            at = self.node(i).and_then(|n| n.parent());
+        }
+        false
+    }
+
+    /// As [`world_at`](Self::world_at), `layers` played over it: each
+    /// node's translation, rotation and scaling mixed toward each layer's
+    /// (in order) by its weight, where the layer is on it.
+    pub fn world_at_with(&self, m: &Model, tl: &Timeline, frame: u32, since: u32, layers: &[Layer]) -> HashMap<u32, Mat> {
         let (pivots, globals) = (m.pivots(), m.global_sequences());
         let mut world: HashMap<u32, Mat> = HashMap::new();
         for n in &self.nodes {
-            let t = value(n.translation(), [0.0; 3], frame, tl.start, tl.end, since, globals);
-            let r = value(n.rotation(), [0.0, 0.0, 0.0, 1.0], frame, tl.start, tl.end, since, globals);
-            let s = value(n.scaling(), [1.0; 3], frame, tl.start, tl.end, since, globals);
+            let mut t = value(n.translation(), [0.0; 3], frame, tl.start, tl.end, since, globals);
+            let mut r = value(n.rotation(), [0.0, 0.0, 0.0, 1.0], frame, tl.start, tl.end, since, globals);
+            let mut s = value(n.scaling(), [1.0; 3], frame, tl.start, tl.end, since, globals);
+            for l in layers.iter().filter(|l| l.weight > 0.0 && l.root.is_none_or(|root| self.under(n.object_id, root))) {
+                let (lf, ls) = l.frame(since);
+                let w = l.weight.min(1.0);
+                let t2 = value(n.translation(), [0.0; 3], lf, l.start, l.end, ls, globals);
+                let r2 = value(n.rotation(), [0.0, 0.0, 0.0, 1.0], lf, l.start, l.end, ls, globals);
+                let s2 = value(n.scaling(), [1.0; 3], lf, l.start, l.end, ls, globals);
+                t = std::array::from_fn(|k| t[k] + (t2[k] - t[k]) * w);
+                s = std::array::from_fn(|k| s[k] + (s2[k] - s[k]) * w);
+                r = nlerp(r, r2, w);
+            }
             let pivot = pivots.get(n.object_id as usize).copied().unwrap_or_default();
             let mut local = local(r, t, s, pivot);
             if let Some(parent) = n.parent().and_then(|p| world.get(&p)) {
@@ -370,6 +436,11 @@ pub fn bake(m: &Model) -> Option<Baked> {
 
 /// As [`bake`], sampled as `rate` says.
 pub fn bake_rate(m: &Model, rate: Rate) -> Option<Baked> {
+    bake_layered(m, rate, &[])
+}
+
+/// As [`bake_rate`], `layers` played over the animation.
+pub fn bake_layered(m: &Model, rate: Rate, layers: &[Layer]) -> Option<Baked> {
     let sk = Skeleton::of(m);
     if sk.slots.len() > 255 {
         return None;
@@ -401,7 +472,7 @@ pub fn bake_rate(m: &Model, rate: Rate) -> Option<Baked> {
     let row = sk.slots.len() * BONE + geosets * 4;
     let mut matrices = vec![0.0f32; frames * row];
     for f in 0..frames {
-        let world = sk.world(m, &tl, f);
+        let world = sk.world_with(m, &tl, f, layers);
         let colors = geoset_colors(m, &tl, f);
         matrices[f * row + sk.slots.len() * BONE..][..geosets * 4].copy_from_slice(&colors);
         for (id, slot) in &sk.slots {

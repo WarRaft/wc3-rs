@@ -20,8 +20,10 @@ use crate::protocol::{ObjectsMsg, ServerMsg};
 
 /// A view's question (the page's): strings `id`, the file, the animation
 /// (its index, `-1` for Stand), the largest texture side, the model's
-/// bytes, the frame to show still (empty: the animation played), then the
-/// tileset whose light it's in (its letter; `L` without it).
+/// bytes, the frame to show still (empty: the animation played), the
+/// tileset whose light it's in (its letter; `L` without it), then the
+/// animations played over it (JSON: `[{"sequence": 4, "weight": 1,
+/// "root": "Bone_Chest", "looping": true}]`, `anim::Layer`; none empty).
 pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
@@ -131,7 +133,8 @@ impl Viewer {
         let bytes = p.get(4).copied().unwrap_or_default();
         let at = text(5).parse::<u32>().ok();
         let tileset = text(6).chars().next().unwrap_or('L');
-        let (info, objects) = self.view_with(Path::new(&file), bytes, sequence, cap, at, tileset);
+        let layers = text(7);
+        let (info, objects) = self.view_layered(Path::new(&file), bytes, sequence, cap, at, tileset, &layers);
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
@@ -304,6 +307,13 @@ impl Viewer {
     /// As [`view_at`](Self::view_at), in the light of the tileset `tileset`
     /// (its letter: the game's light of the day for things there).
     pub fn view_with(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>, tileset: char) -> (String, ObjectsMsg) {
+        self.view_layered(file, bytes, sequence, cap, at, tileset, "")
+    }
+
+    /// As [`view_with`](Self::view_with), the animations `layers` (JSON)
+    /// played over the one shown.
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_layered(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>, tileset: char, layers: &str) -> (String, ObjectsMsg) {
         let path = file.display().to_string();
         let m = match mdx_rs::parse_file(bytes) {
             Ok(m) => m,
@@ -324,10 +334,31 @@ impl Viewer {
         let shown = if bind { still(&m) } else { only(&m, chosen) };
         // Still: that frame alone, its keys about it in the animation.
         let rate = at.map_or(RATE, crate::anim::Rate::At);
+        // Played over it: each its sequence's frames, its root node.
+        let layers: Vec<crate::anim::Layer> = if bind {
+            Vec::new()
+        } else {
+            serde_json::from_str::<serde_json::Value>(layers)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|l| {
+                    let q = seqs.get(l.get("sequence")?.as_u64()? as usize)?;
+                    let root = match l.get("root").and_then(serde_json::Value::as_str) {
+                        Some(name) => Some(m.bones().iter().map(|b| &b.node).chain(m.helpers()).find(|n| n.name.text() == name)?.object_id),
+                        None => None,
+                    };
+                    let weight = l.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+                    let looping = l.get("looping").and_then(serde_json::Value::as_bool).unwrap_or(q.flags & 1 == 0);
+                    Some(crate::anim::Layer { start: q.start, end: q.end, weight, root, looping })
+                })
+                .collect()
+        };
         let (tilesets, light) = self.light(file, tileset);
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate, file.parent().filter(|d| d.is_dir()));
+        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate, file.parent().filter(|d| d.is_dir()), &layers);
         if bind {
             // As the file has it: nothing baked, no particles.
             model.anim = None;
@@ -385,7 +416,7 @@ impl Viewer {
                 let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
                 let mut mats = Vec::new();
                 for f in 0..tl.frames {
-                    let world = sk.world(&shown, &tl, f);
+                    let world = sk.world_with(&shown, &tl, f, &layers);
                     // The extras' parents' matrices (rows of four).
                     for e in &extras {
                         let w = (e.node.parent_id != u32::MAX).then(|| world.get(&e.node.parent_id).copied()).flatten().unwrap_or_else(crate::anim::identity);
@@ -462,7 +493,7 @@ impl Viewer {
         let light_json: Vec<String> = light.iter().map(|v| format!("{v}")).collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -472,6 +503,7 @@ impl Viewer {
             geosets.len(),
             list(&bones),
             at.map_or("null".to_string(), |f| f.to_string()),
+            layers.len(),
             list(&materials),
             list(&geoset_materials),
             list(&visibility),

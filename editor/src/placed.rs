@@ -669,7 +669,7 @@ fn load_model(
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
     match mdx_rs::parse_file(bytes) {
-        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None),
+        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None, &[]),
         Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
     }
 }
@@ -677,7 +677,8 @@ fn load_model(
 /// A model read, as the page draws it: its geosets and layers, its
 /// textures (added to `textures`, each once by `texture_of`; `cap` pixels
 /// a side at most; not in the game's files, looked for in `beside`, the
-/// model's folder), its `Stand` baked (as `rate` says), its particles.
+/// model's folder), its `Stand` baked (as `rate` says, `layers` played
+/// over it), its particles.
 pub fn load_parsed(
     path: &str,
     m: &mdx_rs::Model,
@@ -688,6 +689,7 @@ pub fn load_parsed(
     cap: u32,
     rate: crate::anim::Rate,
     beside: Option<&std::path::Path>,
+    layers: &[crate::anim::Layer],
 ) -> Model {
     let mut model = Model { path: path.to_string(), ..Default::default() };
     let m = m.clone();
@@ -716,7 +718,7 @@ pub fn load_parsed(
             },
         })
         .collect();
-    model.anim = crate::anim::bake_rate(&m, rate);
+    model.anim = crate::anim::bake_layered(&m, rate, layers);
     model.emitters = crate::particles::emitters(&m, &mut |id, replaceable| match replaceable {
         1 => texture::TEAM_COLOR,
         0 => texs.get(id as usize).copied().unwrap_or(texture::NONE),

@@ -63,7 +63,13 @@ imports in their editors, and every file of it as text too.
   frames), the collision shapes; the model's own camera (a portrait's);
   how fast it plays, a non-looping animation held at its end or played
   round; the game's light of a tileset's day (its tilesets from the
-  game, its time, the day going round) rather than the view's own. **Export**: a glTF binary (`.glb`: geosets,
+  game, its time, the day going round) rather than the view's own. **Layers** (WhiteoutFlakes' tracks): animations
+  played over the one shown, each its weight, the bone it's on (and
+  what's under it: an attack on the chest over a walk), going round or
+  held; mixed as the bones are worked out (`anim::Layer`: translation and
+  scaling between, rotation the nearer way round), so the view, its
+  still frames and its skeleton all have them; off while editing or
+  animating. **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,

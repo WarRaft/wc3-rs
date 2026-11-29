@@ -322,3 +322,41 @@ body.with-materials #materials {
     white-space: nowrap;
     text-align: left;
 }
+
+/* Layers: a line of the animations played over the one shown. */
+#layers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em 1.2em;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+#layers[hidden] {
+    display: none;
+}
+
+#layers .layer-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 2px 6px;
+    border: 1px solid var(--vscode-panel-border, #444);
+}
+
+#layers select, #layers button {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+    cursor: pointer;
+}
+
+#layers input[type="range"] {
+    width: 7em;
+}
+
+#layers .w, #layers .note {
+    color: var(--vscode-descriptionForeground);
+}

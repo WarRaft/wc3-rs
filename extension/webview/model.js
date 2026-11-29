@@ -103,6 +103,62 @@
             vscode.postMessage({type: 'export', format})
         })
     }
+    /**
+     * The animations played over the one shown (Layers), as WhiteoutFlakes'
+     * tracks: each its animation, its weight (0 to 1), the bone it's on
+     * (and what's under it; all of the skeleton without), whether it goes
+     * round. Not while editing or animating: what's set there is the
+     * animation's own.
+     */
+    let layers = []
+    let layersTimer = null
+    function sendLayers() {
+        clearTimeout(layersTimer)
+        layersTimer = setTimeout(() => vscode.postMessage({type: 'layers', layers: state.mode === 'view' ? layers : []}), 120)
+    }
+    function showLayers() {
+        const root = $('layers')
+        const info = state.info
+        if (!info?.sequences) return
+        const seqOpts = sel => info.sequences.map((q, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(q.name)}</option>`).join('')
+        const boneOpts = sel => `<option value=""${!sel ? ' selected' : ''}>All</option>` + (info.bones ?? []).map(b => `<option value="${esc(b.name)}"${b.name === sel ? ' selected' : ''}>${esc(b.name)}</option>`).join('')
+        root.innerHTML = layers.map((l, i) => `<span class="layer-row" data-i="${i}"><select data-k="sequence">${seqOpts(l.sequence)}</select>
+<label title="How much of it">Weight <input type="range" data-k="weight" min="0" max="1" step="0.05" value="${l.weight}"><span class="w">${l.weight.toFixed(2)}</span></label>
+<label title="The bone it's on, and what's under it">on <select data-k="root">${boneOpts(l.root)}</select></label>
+<label><input type="checkbox" data-k="looping"${l.looping ? ' checked' : ''}>Loop</label>
+<button data-k="remove" title="Take it off">×</button></span>`).join('') + `<button id="layer-add" title="Another animation over the one shown"><i class="fa-solid fa-plus"></i> Layer</button>${state.mode !== 'view' ? '<span class="note">Off while editing or animating</span>' : ''}`
+        $('layer-add').addEventListener('click', () => {
+            const attack = info.sequences.findIndex(q => /attack/i.test(q.name))
+            layers.push({sequence: attack >= 0 ? attack : 0, weight: 1, root: null, looping: true})
+            showLayers()
+            sendLayers()
+        })
+    }
+    $('layers').addEventListener('input', e => {
+        const row = e.target.closest('.layer-row')
+        if (!row) return
+        const l = layers[Number(row.dataset.i)]
+        const k = e.target.dataset.k
+        if (k === 'weight') {
+            l.weight = Number(e.target.value)
+            row.querySelector('.w').textContent = l.weight.toFixed(2)
+        } else if (k === 'sequence') l.sequence = Number(e.target.value)
+        else if (k === 'root') l.root = e.target.value || null
+        else if (k === 'looping') l.looping = e.target.checked
+        sendLayers()
+    })
+    $('layers').addEventListener('click', e => {
+        const row = e.target.closest('.layer-row')
+        if (!row || e.target.dataset.k !== 'remove') return
+        layers.splice(Number(row.dataset.i), 1)
+        showLayers()
+        sendLayers()
+    })
+    $('layers-open').addEventListener('click', () => {
+        $('layers').hidden = !$('layers').hidden
+        $('layers-open').classList.toggle('on', !$('layers').hidden)
+        showLayers()
+    })
     $('view-open').addEventListener('click', () => {
         $('view-options').hidden = !$('view-options').hidden
         $('view-open').classList.toggle('on', !$('view-options').hidden)
@@ -166,6 +222,10 @@
         state.pickedBones.clear()
         showPicked()
         materials()
+        if (layers.length) {
+            sendLayers()
+            showLayers()
+        }
     }
 
     function setTool(tool) {
@@ -885,7 +945,7 @@ void main() { color = v_color; }`
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
-            show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
+            layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
         })
     }
 
@@ -1023,6 +1083,12 @@ void main() { color = v_color; }`
                 points.dirty = true
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
+            if (data.layers) {
+                layers = data.layers
+                $('layers').hidden = false
+                showLayers()
+                sendLayers()
+            }
             if (data.change) change(...data.change)
             if (data.materials !== undefined) {
                 document.body.classList.toggle('with-materials', data.materials)
@@ -1077,6 +1143,7 @@ void main() { color = v_color; }`
         }
         $('export-classic').disabled = info.version <= 800
         $('export-reforged').disabled = info.version > 800
+        if (!$('layers').hidden && !$('layers').contains(document.activeElement)) showLayers()
         light.set({terrain: new Float32Array(0), units: new Float32Array(info.light ?? []), fog: null})
         $('tileset').innerHTML = (info.tilesets ?? []).map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('')
         $('tileset').value = info.tileset

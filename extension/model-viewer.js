@@ -201,7 +201,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     function ask(view) {
         const id = String(++next)
         byId.set(id, view)
-        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? ''))
+        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? [])))
     }
 
     const provider = {
@@ -229,11 +229,13 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i> Animate</button>
 <span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
 <span class="spacer"></span>
+<button id="layers-open" title="Animations played over the one shown: each its weight, on a bone and what's under it"><i class="fa-solid fa-layer-group"></i> Layers</button>
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
 <span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
+<div id="layers" hidden></div>
 <div id="view-options" hidden>
 <label><input type="checkbox" id="show-grid">Grid</label>
 <label><input type="checkbox" id="show-particles">Particles</label>
@@ -289,6 +291,9 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 } else if (msg.type === 'export') {
                     const r = await exportModel(view, msg.format)
                     if (r) panel.webview.postMessage({type: 'exported', ...r})
+                } else if (msg.type === 'layers') {
+                    view.layers = msg.layers
+                    ask(view)
                 } else if (msg.type === 'tileset') {
                     view.tileset = msg.letter
                     ask(view)
