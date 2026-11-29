@@ -113,7 +113,14 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     let (game, mut notes) = lookup.open();
     let names = crate::names::names(&lookup);
     let alone = project.roots.is_empty();
-    let (code, variables, initialization, triggers) = code(project, &game, &names, alone)?;
+    let (mut code, variables, initialization, triggers) = code(project, &game, &names, alone)?;
+    // No triggers (a protected map's `war3map.wtg` taken out): its
+    // `war3map.wct` can't be told whose, and is what's left of them, the
+    // map's code being its `war3map.j`: not built.
+    if triggers == "none" && code.iter().any(|c| c.name == "war3map.wct") {
+        code.retain(|c| c.name != "war3map.wct");
+        notes.push("the map has no triggers: its war3map.wct (what's left of them) isn't built".to_string());
+    }
     let read = |n: &str| game.read(n).map(|(b, _)| b);
     let read_patched = |n: &str| game.read_patched(n);
     // JassHelper's `//! import "path"`: beside the file importing it, else
@@ -164,7 +171,8 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     let (files, base) = map_files(project, &out)?;
     // The map's own script (a protected map's is often only
     // `Scripts\war3map.j`): what the game runs.
-    let own_script = ["war3map.j", "Scripts\\war3map.j"]
+    // A Lua map's (1.31 and later): `war3map.lua`.
+    let own_script = ["war3map.j", "Scripts\\war3map.j", "war3map.lua"]
         .iter()
         .find_map(|n| read(n).filter(|b| !String::from_utf8_lossy(b).trim().is_empty()).map(|b| (n.to_string(), b)));
     // Nothing to make it of but where things are (no triggers, no code):

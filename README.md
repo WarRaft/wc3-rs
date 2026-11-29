@@ -34,14 +34,23 @@ item's details are in its section below):
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
-- **Languages as sections** (see [Languages](#languages)). Built: the
+- **Languages as sections** (see [Languages](#languages)): done. The
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
-  `enable`, `[jass] strict` and `file=`), a file's header settings
-  (`// @jass.strict=1`), a file's language and dialect by them, the
-  settings tokenized in the editor, lint in comments. Next, in order: includes
-  anywhere as text put in place and one engine for macros and includes
-  with every token's source (`parser-rs`), cJass's features each switched
-  by name.
+  `enable`, `[jass] strict` and `file=`), a file's header settings, lint
+  in comments; one engine for macros and includes with every token's
+  source (`parser-rs`'s `expand`); `//! import` and cJass's `include` as
+  text put in place (units); cJass's features each switched by name, a
+  feature off a file uses an error with its fix; cJass's library as
+  AdicHelper ships it; JassHelper's preprocessor as its source
+  (`../vjass`, 0.A.2.B) reads.
+- **Every real map built** (2026-11-29, `../maps`'s eleven projects, each
+  built from a project of its own beside it): none has an error, and
+  each `war3map.j` the build makes checks clean as strict JASS over the
+  game's `common.j`, `Blizzard.j` (UJAPI's for The Castle). A map with
+  no triggers and no project's code (a protected one: LastGuards, LiA,
+  Edemium, Castle Revival and Diablo Reforged in Lua) keeps its own
+  script, the `war3map.wct` left in it not built; Edemium's own has its
+  author's return-bug casts.
 - **Extended declarations of functions, with `native-rs`** (a project
   to come). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.

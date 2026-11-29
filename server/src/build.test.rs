@@ -360,3 +360,39 @@ fn cjass_standard_library_built() {
     let script = std::fs::read_to_string(&b.out).unwrap();
     assert!(script.contains("851971") && script.contains("call DisplayTimedTextToPlayer(GetLocalPlayer(), 0., 0., 60., \"order \" + I2S(o) + \", \" + cj_sprintf_b2s(true) + \", \" + GetPlayerName(Player(0)))"), "{script}");
 }
+
+/// A protected map with its `war3map.wct` left and no `war3map.wtg`: the
+/// custom script can't be told whose, what's left of the triggers taken
+/// out; the map's own script is kept, as with none.
+#[test]
+fn a_protected_maps_custom_script_left_is_not_built() {
+    let tmp = crate::project::tests::TempDir::new("protected-wct");
+    let root = &tmp.0;
+    let info = w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap();
+    let script = b"function main takes nothing returns nothing\n    call TheRealCode()\nendfunction\n".to_vec();
+    let wct = wct_rs::CustomText { header: wct_rs::Code::new(b"function SaveLoad takes nothing returns nothing\r\n    set udg_Gone = 1\r\nendfunction\r\n"), ..wct_rs::CustomText::default() };
+    crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info), ("war3map.j", script.clone()), ("war3map.wct", wct.to_bytes().unwrap())]);
+    std::fs::write(root.join("wc3.bni"), "[map]\nroot=base.w3x\n[build]\n").unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    assert!(b.notes.iter().any(|n| n.contains("its own script (war3map.j) is kept as it is")), "{:?}", b.notes);
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert_eq!(a.read_file("war3map.j").unwrap(), script);
+}
+
+/// A Lua map with no triggers (a protected one): its `war3map.lua` kept,
+/// no `war3map.j` made beside it.
+#[test]
+fn a_protected_lua_maps_own_script_is_kept() {
+    let tmp = crate::project::tests::TempDir::new("protected-lua");
+    let root = &tmp.0;
+    let info = w3i_rs::Info { version: 28, script: 1, ..Default::default() }.to_bytes().unwrap();
+    let script = b"function main()\n    TheRealCode()\nend\n".to_vec();
+    crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info), ("war3map.lua", script.clone())]);
+    std::fs::write(root.join("wc3.bni"), "[map]\nroot=base.w3x\n[build]\n").unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.notes.iter().any(|n| n.contains("its own script (war3map.lua) is kept as it is")), "{:?}", b.notes);
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert_eq!(a.read_file("war3map.lua").unwrap(), script);
+    assert!(a.read_file("war3map.j").is_err());
+}
