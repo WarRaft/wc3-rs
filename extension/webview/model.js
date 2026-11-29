@@ -97,6 +97,12 @@
     $('speed').addEventListener('change', () => setSpeed(Number($('speed').value)))
     $('hours').addEventListener('input', () => light.setHours(Number($('hours').value), performance.now() / 1000))
     $('tileset').addEventListener('change', () => vscode.postMessage({type: 'tileset', letter: $('tileset').value}))
+    $('graphics').addEventListener('change', () => setGraphics($('graphics').value))
+    /** The file as it is (''), or the game's SD or HD model of its name. */
+    function setGraphics(g) {
+        $('graphics').value = g
+        vscode.postMessage({type: 'graphics', graphics: g})
+    }
     $('camera').addEventListener('change', () => {
         show.camera = Number($('camera').value)
         say()
@@ -212,6 +218,8 @@
 
     function setMode(mode) {
         const was = state.mode
+        // What's changed is the file's: the game's model left.
+        if (mode !== 'view' && state.info?.graphics) setGraphics('')
         state.mode = mode
         document.body.classList.toggle('editing', mode === 'edit')
         document.body.classList.toggle('animating', mode === 'animate')
@@ -1018,7 +1026,7 @@ void main() { color = v_color; }`
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
-            sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
+            graphics: i?.graphics ?? '', gameModel: i?.gameModel ?? null, shownFrom: i?.shown ?? '', sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
         })
     }
 
@@ -1156,6 +1164,7 @@ void main() { color = v_color; }`
                 points.dirty = true
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
+            if (data.graphics !== undefined) setGraphics(data.graphics)
             if (data.layers) {
                 layers = data.layers
                 $('layers').hidden = false
@@ -1238,6 +1247,15 @@ void main() { color = v_color; }`
         $('export-classic').disabled = info.version <= 800
         $('export-reforged').disabled = info.version > 800
         if (!$('layers').hidden && !$('layers').contains(document.activeElement)) showLayers()
+        const g = $('graphics')
+        g.value = info.graphics ?? ''
+        g.options[1].disabled = !info.gameModel
+        g.options[2].disabled = !info.gameModel || !info.reforged
+        g.disabled = !info.gameModel
+        g.title = info.gameModel ? `The game's ${info.gameModel}` : "The game hasn't a model of its name"
+        $('game-shown').hidden = info.shown !== 'game'
+        $('game-shown').textContent = info.shown === 'game' ? `The game's ${info.graphics.toUpperCase()} ${info.gameModel}: shown, not this file (Graphics: This file to edit it)` : ''
+        $('edit').disabled = $('animate').disabled = info.shown === 'game'
         light.set({terrain: new Float32Array(0), units: new Float32Array(info.light ?? []), fog: null})
         $('tileset').innerHTML = (info.tilesets ?? []).map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('')
         $('tileset').value = info.tileset

@@ -360,3 +360,9 @@ body.with-materials #materials {
 #layers .w, #layers .note {
     color: var(--vscode-descriptionForeground);
 }
+
+#game-shown {
+    padding: 4px 12px;
+    color: var(--vscode-editorInfo-foreground, var(--vscode-foreground));
+    background: var(--vscode-inputValidation-infoBackground, transparent);
+}

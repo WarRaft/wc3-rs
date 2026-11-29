@@ -84,8 +84,9 @@ item's details are in its section below):
   - Done too: the trees' and cliffs' replaceable textures of the tileset
     picked (`viewer::replaceables`: `DestructableData.slk`'s texFile by
     texID, `CliffTypes.slk`);
-  - WhiteoutFlakes: SD and HD of a
-    Reforged model, frames exported (PNG), a storage explorer with
+  - Done too: SD and HD (the viewer's Graphics: the game's model of the
+    file's name of Reforged's SD or HD files, `viewer::game_name`);
+  - WhiteoutFlakes: frames exported (PNG), a storage explorer with
     thumbnails;
   - Retera's: texture animations, particle emitters, ribbons, lights
     and attachments edited, cameras edited, sequences added and their

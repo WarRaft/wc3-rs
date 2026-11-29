@@ -212,7 +212,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     function ask(view) {
         const id = String(++next)
         byId.set(id, view)
-        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? [])))
+        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? []), view.graphics ?? ''))
     }
 
     const provider = {
@@ -260,11 +260,13 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <label title="The events' sounds (the game's AnimSounds), as the animation passes them"><input type="checkbox" id="show-sounds">Sounds</label>
 <label title="Their volume"><i class="fa-solid fa-volume-high"></i> <input type="range" id="volume" min="0" max="1" step="0.05"></label>
 <label title="The game's light of the day for things on a tileset, rather than the view's own"><input type="checkbox" id="show-gameLight">Game light</label>
+<label title="The model as this file has it, or the game's model of its name (Units\\Human\\Footman\\Footman.mdx) of its SD or HD files, as Reforged's graphics setting has it">Graphics <select id="graphics"><option value="">This file</option><option value="sd">Game's SD</option><option value="hd">Game's HD</option></select></label>
 <label title="The tileset: its light of the day, and its trees' and cliffs' textures (a tree's, a cliff's replaceable one)">Tileset <select id="tileset"></select></label>
 <label title="The time of day"><i class="fa-solid fa-clock"></i> <input type="range" id="hours" min="0" max="24" step="0.25" value="12"></label>
 <label title="The day going round"><input type="checkbox" id="show-cycle">Day and night</label>
 </div>
 <div id="error" hidden></div>
+<div id="game-shown" hidden></div>
 <div class="panel"><span id="picked"></span>
 <button id="do-all" title="Every one (Ctrl+A)">All</button><button id="do-none" title="None (Escape)">None</button>
 <span class="edit-only"><button id="pick-bones" title="Pick bones, not vertices (B)"><i class="fa-solid fa-bone"></i> Bones</button></span>
@@ -311,6 +313,9 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                         process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
                     })
                     panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
+                } else if (msg.type === 'graphics') {
+                    view.graphics = msg.graphics
+                    ask(view)
                 } else if (msg.type === 'layers') {
                     view.layers = msg.layers
                     ask(view)

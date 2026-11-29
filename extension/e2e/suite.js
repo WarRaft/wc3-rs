@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-tileset']
+const CURRENT = ['model-graphics']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,22 +83,31 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-tileset', run: async () => {
-            log("a tree's replaceable texture the tileset's, as the World Editor has it (DestructableData's texFile by texID): Lordaeron's tree in summer, then in winter")
-            const file = path.join(root, 'LordaeronTree.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Doodads/Terrain/LordaeronTree/LordaeronTree0.mdx', file)
+        {name: 'model-graphics', run: async () => {
+            log("a model's SD and HD, as Reforged's graphics setting has them: a Footman under Units\\Human\\Footman in a project of Reforged's storage, the game's HD Footman shown, then its SD one, then the file again")
+            const dir = path.join(root, 'reforged')
+            fs.mkdirSync(path.join(dir, 'Units', 'Human', 'Footman'), {recursive: true})
+            fs.writeFileSync(path.join(dir, 'wc3.bni'), '[project]\ngame="/Volumes/TrascendSSD/Warcraft III"\nhd=0\n')
+            const file = path.join(dir, 'Units', 'Human', 'Footman', 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the tree drawn', 120000)
+            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 180000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            check(v.info.replaceable.length === 1 && /LordaeronSummerTree/.test(v.info.replaceable[0].file) && v.rendered.missing.length === 0, `Lordaeron Summer: ${JSON.stringify(v.info.replaceable)}; ${v.rendered.textures} textures drawn`)
-            await shot('tileset-summer')
-            await test({tileset: 'W'})
-            await until(() => v.info.tileset === 'W', 'winter', 30000)
-            check(/LordaeronWinterTree/.test(v.info.replaceable[0]?.file), `Lordaeron Winter: ${JSON.stringify(v.info.replaceable)}`)
-            await shot('tileset-winter')
+            check(v.info.gameModel && v.info.reforged && v.info.version === 800, `the game's of its name: ${v.info.gameModel}; this file's version ${v.info.version}`)
+            await test({graphics: 'hd'})
+            await until(() => v.info.graphics === 'hd' && v.info.shown === 'game', "the game's HD", 180000)
+            check(v.info.version > 800 && v.rendered.missing.length === 0, `HD: version ${v.info.version}, ${v.info.triangles} triangles, ${v.rendered.textures} textures`)
+            await shot('graphics-hd')
+            await test({graphics: 'sd'})
+            await until(() => v.info.graphics === 'sd' && v.info.shown === 'game', "the game's SD", 180000)
+            check(v.info.triangles < 1000, `SD: version ${v.info.version}, ${v.info.triangles} triangles`)
+            await shot('graphics-sd')
+            await test({graphics: ''})
+            await until(() => v.info.shown === 'file' && v.info.version === 800, 'the file again', 60000)
+            check(true, 'the file again')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file, {force: true})
+            fs.rmSync(dir, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

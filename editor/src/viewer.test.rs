@@ -112,7 +112,7 @@ fn attachments_events_and_cameras_said() {
     // Its parent's matrix at 500: moved up 5.
     assert!(info.contains("\"extras\":[1,0,0,0,0,1,0,0,0,0,1,5]"), "{info}");
     assert!(info.contains("\"cameras\":[{\"name\":\"Portrait\",\"position\":[100.0, 0.0, 80.0],\"target\":[0.0, 0.0, 60.0]"), "{info}");
-    assert!(info.contains("\"tileset\":\"L\",\"replaceable\":[],\"light\":[]"), "{info}");
+    assert!(info.contains("\"tileset\":\"L\",\"graphics\":\"\",\"gameModel\":null,\"shown\":\"file\",\"reforged\":false,\"replaceable\":[],\"light\":[]"), "{info}");
 }
 
 #[test]
@@ -208,5 +208,27 @@ fn trees_and_cliffs_of_the_tileset() {
     assert_eq!(v.replaceables(&file, 'N', &[31, 11]), [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronSnowTree".to_string()), (11, "ReplaceableTextures\\Cliff\\Cliff2".to_string())]);
     // A tileset without a tree of it: another's.
     assert_eq!(v.replaceables(&file, 'L', &[32]), [(32, "ReplaceableTextures\\AshenvaleTree\\AshenTree".to_string())]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_games_model_of_its_name() {
+    let dir = std::env::temp_dir().join(format!("wc3-viewer-graphics-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(game.join("Units").join("X")).unwrap();
+    std::fs::create_dir_all(dir.join("work").join("Units").join("X")).unwrap();
+    let named = |n: &str| MDL.replace("Model \"Box\"", &format!("Model \"{n}\""));
+    let theirs = mdx_rs::mdl::to_mdx(named("Theirs").as_bytes()).unwrap();
+    std::fs::write(game.join("Units/X/X.mdx"), theirs).unwrap();
+    std::fs::write(dir.join("wc3.bni"), format!("[project]\ngame=\"{}\"\n", game.display())).unwrap();
+    let file = dir.join("work/Units/X/X.mdl");
+    let mine = named("Mine");
+    let mut v = Viewer::default();
+    let (info, _) = v.view(&file, mine.as_bytes(), -1, 64);
+    assert!(info.contains("\"name\":\"Mine\"") && info.contains("\"graphics\":\"\",\"gameModel\":\"Units\\\\X\\\\X.mdl\",\"shown\":\"file\""), "{info}");
+    v.hd = Some(true);
+    let (info, _) = v.view(&file, mine.as_bytes(), -1, 64);
+    v.hd = None;
+    assert!(info.contains("\"name\":\"Theirs\"") && info.contains("\"graphics\":\"hd\"") && info.contains("\"shown\":\"game\""), "{info}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

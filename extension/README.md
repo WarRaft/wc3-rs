@@ -78,7 +78,11 @@ imports in their editors, and every file of it as text too.
   replaceable textures as the World Editor has them: a tree's (31 on) a
   destructable's `texFile` of that `texID` (`Units\DestructableData.slk`:
   the tileset's own first), a cliff's (11) its tileset's cliff type's
-  (`TerrainArt\CliffTypes.slk`). **Export**: a glTF binary (`.glb`: geosets,
+  (`TerrainArt\CliffTypes.slk`). Graphics (View), as Reforged's setting: the file as it
+  is, or the game's SD or HD model of its name (the longest end of its
+  path the game has: `Units\Human\Footman\Footman.mdx`), its textures of
+  those files too; shown, not edited (Edit and Animate go back to the
+  file). **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,

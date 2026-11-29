@@ -23,7 +23,10 @@ use crate::protocol::{ObjectsMsg, ServerMsg};
 /// bytes, the frame to show still (empty: the animation played), the
 /// tileset whose light it's in (its letter; `L` without it), then the
 /// animations played over it (JSON: `[{"sequence": 4, "weight": 1,
-/// "root": "Bone_Chest", "looping": true}]`, `anim::Layer`; none empty).
+/// "root": "Bone_Chest", "looping": true}]`, `anim::Layer`; none empty),
+/// then the graphics: empty the file as it is, `sd` or `hd` the game's
+/// model of its name (`Units\\Human\\Footman\\Footman.mdx`) of Reforged's
+/// SD or HD files, its textures too.
 pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
@@ -127,6 +130,11 @@ pub struct Viewer {
     tilesets: HashMap<Lookup, Vec<(char, String)>>,
     /// The things' light through the day, by tileset (`light::load`).
     lights: HashMap<(Lookup, char), Vec<f32>>,
+    /// While a view is made: the game's SD (`false`) or HD files (`true`)
+    /// over the project's `hd=` (View's Graphics).
+    hd: Option<bool>,
+    /// Each file's model in the game's files (its name there), once found.
+    game_names: HashMap<(std::path::PathBuf, Lookup), Option<String>>,
 }
 
 impl Viewer {
@@ -141,7 +149,13 @@ impl Viewer {
         let at = text(5).parse::<u32>().ok();
         let tileset = text(6).chars().next().unwrap_or('L');
         let layers = text(7);
+        self.hd = match text(8).as_str() {
+            "sd" => Some(false),
+            "hd" => Some(true),
+            _ => None,
+        };
         let (info, objects) = self.view_layered(Path::new(&file), bytes, sequence, cap, at, tileset, &layers);
+        self.hd = None;
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
@@ -293,15 +307,7 @@ impl Viewer {
 
     /// The game's files `file` is read with.
     fn game(&mut self, file: &Path) -> (&Game, String) {
-        let found = wc3_server::project::find_manifest(file).and_then(|m| {
-            let src = std::fs::read_to_string(&m).ok()?;
-            let root = m.parent()?.to_path_buf();
-            Some((wc3_server::project::load(&root, &src).0, m))
-        });
-        let (lookup, project) = match &found {
-            Some((project, manifest)) => (Lookup::for_file(project, file), manifest.parent().map(|p| p.display().to_string()).unwrap_or_default()),
-            None => (Lookup::default(), String::new()),
-        };
+        let (lookup, project) = self.lookup_and_project(file);
         let game = self.games.entry(lookup.clone()).or_insert_with(|| lookup.open().0);
         (game, project)
     }
@@ -385,13 +391,43 @@ impl Viewer {
 
     /// Where `file`'s files are looked up.
     fn lookup_of(&self, file: &Path) -> Lookup {
-        wc3_server::project::find_manifest(file)
+        self.lookup_and_project(file).0
+    }
+
+    /// Where `file`'s files are looked up (the game's SD or HD files when
+    /// a view says), and its project's folder.
+    fn lookup_and_project(&self, file: &Path) -> (Lookup, String) {
+        let (mut lookup, project) = wc3_server::project::find_manifest(file)
             .and_then(|m| {
                 let src = std::fs::read_to_string(&m).ok()?;
                 let root = m.parent()?.to_path_buf();
-                Some(Lookup::for_file(&wc3_server::project::load(&root, &src).0, file))
+                Some((Lookup::for_file(&wc3_server::project::load(&root, &src).0, file), root.display().to_string()))
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(hd) = self.hd {
+            lookup.hd = hd;
+        }
+        (lookup, project)
+    }
+
+    /// `file`'s model in the game's files: the longest end of its path the
+    /// game has as a model (`...\\Units\\Human\\Footman\\Footman.mdx`), or none.
+    fn game_name(&mut self, file: &Path) -> Option<String> {
+        let lookup = self.lookup_of(file);
+        let key = (file.to_path_buf(), lookup.clone());
+        if let Some(n) = self.game_names.get(&key) {
+            return n.clone();
+        }
+        let (game, _) = self.game(file);
+        let parts: Vec<String> = file.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let found = (parts.len().saturating_sub(6)..parts.len()).map(|i| parts[i..].join("\\")).find(|name| crate::placed::read_model(game, name).is_some());
+        self.game_names.insert(key, found.clone());
+        found
+    }
+
+    /// Does `file`'s game have Reforged's storage (its SD and HD files)?
+    fn reforged(&self, file: &Path) -> bool {
+        self.lookup_of(file).game.iter().any(|f| wc3_server::casc::is_storage(f))
     }
 
     /// What a model is (JSON) and how it's drawn, its animation played.
@@ -416,6 +452,18 @@ impl Viewer {
     #[allow(clippy::too_many_arguments)]
     pub fn view_layered(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>, tileset: char, layers: &str) -> (String, ObjectsMsg) {
         let path = file.display().to_string();
+        // The game's SD or HD model of its name (View's Graphics), else the file.
+        let graphics = self.hd;
+        let reforged = self.reforged(file);
+        let game_name = self.game_name(file);
+        let game_bytes = match (graphics, &game_name) {
+            (Some(_), Some(name)) => {
+                let (game, _) = self.game(file);
+                crate::placed::read_model(game, name).map(|(_, b)| b)
+            }
+            _ => None,
+        };
+        let bytes = game_bytes.as_deref().unwrap_or(bytes);
         let m = match mdx_rs::parse_file(bytes) {
             Ok(m) => m,
             Err(e) => {
@@ -603,7 +651,7 @@ impl Viewer {
         let light_json: Vec<String> = light.iter().map(|v| format!("{v}")).collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -621,6 +669,13 @@ impl Viewer {
             list(&cameras),
             list(&tilesets_json),
             json(&tileset.to_string()),
+            json(match graphics {
+                Some(true) => "hd",
+                Some(false) => "sd",
+                None => "",
+            }),
+            game_name.as_deref().map_or("null".to_string(), json),
+            json(if game_bytes.is_some() { "game" } else { "file" }),
             list(&replaceable.iter().map(|(id, f)| format!("{{\"id\":{id},\"file\":{}}}", json(f))).collect::<Vec<_>>()),
             light_json.join(","),
             list(&texs),
