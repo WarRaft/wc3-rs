@@ -327,7 +327,7 @@ enable=0
 | `[external]` | a tool's name | its program and first arguments, comma-separated BNI strings (`"wine","tools/ObjectMerger.exe"`; a program with a `/` relative to the project root) | the tool JassHelper's `//! external NAME` runs on the map built (see below) |
 | `[test]`    | `build`   | a `[build]`'s name                       | the build Test Map runs; the default without it |
 | `[test]`    | `game`    | a path, relative to the project root     | the game's folder Test Map copies the map into and runs the game in (a wrapper's); the last `[project] game` with `War3.exe` without it |
-| `[test]`    | `window`  | `1` or `0`                               | the game in a window (`-window`); `0` without it |
+| `[test]`    | `window`  | `1` or `0`                               | the game in a window (`-window`; Reforged's `-windowmode windowed`); left out, a window on macOS and Linux (Wine, Reforged on a Mac), the whole screen on Windows |
 | `[test]`    | `command` | its program and arguments, comma-separated BNI strings; `{exe}` (the game's `War3.exe`), `{game}` (its folder), `{map}` (`Maps\Test\WorldEditTestMap.w3x`) filled in | what runs the game with the map; on Windows `{exe} -loadfile {map}` without it, elsewhere needed (`"wine","{exe}","-loadfile","{map}"`, a wrapper's) |
 
 - **`[external]`: JassHelper's tools.** A build runs each `//! external
@@ -379,7 +379,8 @@ enable=0
   unquarantine it unasked). Our own place for it is looked in too,
   `~/Library/Application Support/wc3/wine` (where the user had Gcenx's
   wine-devel 11.21 unpacked, 2026-11-29: Test Map of CruiserCommand on
-  1.26a started the game through it, its prefix made on the first run).
+  1.26a started the game through it, its prefix made on the first run;
+  in a window, the map loaded).
   Reforged on macOS needs none of it.
 - **Languages.** A file's language and dialect come from the language
   sections, its header's settings over them (see [Languages](#languages)):

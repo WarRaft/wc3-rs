@@ -13,7 +13,7 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     // The last folder with War3.exe, in any case.
     assert_eq!(game_folder(&project), Some(game.clone()));
     let exe = game.join("war3.EXE").to_string_lossy().into_owned();
-    // Windows: the game's own command line.
+    // Windows: the game's own command line, the whole screen.
     let l = launch(&project, &game, true).unwrap();
     assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (exe.as_str(), vec!["-loadfile".to_string(), TEST_MAP.to_string()], game.clone()));
     // Elsewhere: Wine found by itself (here `WC3_WINE`, a stand-in), else said.
@@ -26,7 +26,7 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     unsafe { std::env::set_var("WC3_WINE", &wine) };
     let l = launch_with(&project, &game, false, true, &none).unwrap();
     unsafe { std::env::remove_var("WC3_WINE") };
-    assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (wine.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into()], game.clone()));
+    assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (wine.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()], game.clone()));
     let src = format!("{src}[test]\nwindow=1\nbuild=release\ncommand=\"wine\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
     let (project, issues) = crate::project::load(&dir, &src);
     assert!(issues.iter().all(|i| i.level != parser_rs::Level::Error), "{issues:?}");

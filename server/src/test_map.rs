@@ -127,7 +127,7 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
     {
         let map = map_path(game, home, macos);
         let mut args: Vec<String> = vec!["-launch".into(), "-loadfile".into(), map.to_string_lossy().into_owned()];
-        if project.test.window {
+        if project.test.window.unwrap_or(!windows) {
             args.extend(["-windowmode".into(), "windowed".into()]);
         }
         return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf() });
@@ -143,7 +143,7 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
     } else {
         return Err("Test Map runs the Windows game, which this system can't run by itself: install Wine (WC3: Set Up Test Map… says how), or say how in wc3.bni, [test] command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\"".into());
     };
-    if project.test.window {
+    if project.test.window.unwrap_or(!windows) {
         argv.push("-window".into());
     }
     let program = argv.remove(0);

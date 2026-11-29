@@ -120,8 +120,10 @@ pub struct Test {
     /// in (a wrapper's: Porting Kit's `drive_c`), resolved against the
     /// root; the last of `[project] game=` with `War3.exe` when left out.
     pub game: Option<PathBuf>,
-    /// `window=1|0`: the game in a window (`-window`); 0 by default.
-    pub window: bool,
+    /// `window=1|0`: the game in a window (`-window`, Reforged's
+    /// `-windowmode windowed`); left out, a window on macOS and Linux (Wine,
+    /// Reforged on a Mac), the whole screen on Windows.
+    pub window: Option<bool>,
     /// `command="program","arg",...`: what runs the game, its `{game}`
     /// (the game's folder), `{exe}` (its `War3.exe`) and `{map}` (the map
     /// as the game's folder has it: `Maps\Test\WorldEditTestMap.w3x`)
@@ -541,8 +543,8 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         "build" => project.test.build = one(),
                         "game" => project.test.game = one().map(|g| root.join(g.trim_matches('"'))),
                         "window" => match one().as_deref() {
-                            Some("1") => project.test.window = true,
-                            Some("0") => project.test.window = false,
+                            Some("1") => project.test.window = Some(true),
+                            Some("0") => project.test.window = Some(false),
                             _ => issues.push(at_name(key, Level::Error, "'window' is 1 or 0".into())),
                         },
                         "command" => {
