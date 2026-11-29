@@ -100,8 +100,11 @@ item's details are in its section below):
     imports; `null.mdl`, `dammi.mdl`: a model left out on purpose);
   - done: `code_format`, a file formatted as the editor does
     (`format::edits`, the project's dialect), written or shown;
-  - `blp_image` (BLP, DDS, TGA to PNG) and
-    `blp_write` (PNG to BLP, libjpeg-turbo's JPEG); `trg_jass` in Lua and
+  - done: `blp_image` (BLP, DDS, TGA, `.shd` to PNG, by the server's
+    `texture` decoder; from disk, a map, or the layers as the game finds
+    a texture) and `blp_write` (PNG, JPEG, GIF, TGA, BLP, DDS to a BLP1
+    JPEG, blp-rs with libjpeg-turbo; alpha when there is any, mips);
+  - `trg_jass` in Lua and
     AngelScript (the server's `TriggerLua`, `TriggerAngelScript`); FDF
     tools (`fdf_check`, its frames and their types); `test_map` (only
     when asked: it runs the game).
