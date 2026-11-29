@@ -64,6 +64,7 @@ pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, chang
         let (answer, archives) = match msg {
             ClientMsg::Fs { request, op, path, to, flags, data } => fs_answer(&mut mapfs, request, op, path, to, flags, data),
             ClientMsg::Texture { request, name, data } => (ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) }, Vec::new()),
+            ClientMsg::Convert { request, name, to, quality, mips, data } => (converted(request, &name, &to, quality, mips, &data), Vec::new()),
             _ => continue,
         };
         if out.write_all(&answer.encode()).and_then(|()| out.flush()).is_err() {
@@ -72,6 +73,15 @@ pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, chang
         if !archives.is_empty() && changed.send(Event::Disk(archives)).is_err() {
             return;
         }
+    }
+}
+
+/// A picture written as another format (`ClientMsg::Convert`).
+fn converted(request: u32, name: &str, to: &str, quality: u8, mips: u8, data: &[u8]) -> ServerMsg {
+    let result = crate::texture::Target::of(to, quality, mips).ok_or_else(|| format!("can't write a .{to}: BLP, PNG, JPEG or TGA")).and_then(|t| crate::texture::convert(name, data, t));
+    match result {
+        Ok(data) => ServerMsg::Converted { request, error: String::new(), data },
+        Err(error) => ServerMsg::Converted { request, error, data: Vec::new() },
     }
 }
 
@@ -137,7 +147,7 @@ pub(crate) fn read_events_routed(mut input: impl Read, events: &Sender<Event>, f
     loop {
         match read_frame(&mut input) {
             Ok(Some((kind, body))) => match ClientMsg::decode(kind, &body) {
-                Ok(Some(msg @ (ClientMsg::Fs { .. } | ClientMsg::Texture { .. }))) if files.is_some() => {
+                Ok(Some(msg @ (ClientMsg::Fs { .. } | ClientMsg::Texture { .. } | ClientMsg::Convert { .. }))) if files.is_some() => {
                     if files.is_some_and(|f| f.send(msg).is_err()) {
                         return;
                     }
@@ -172,7 +182,7 @@ pub struct Server<W: Write> {
     queries: Vec<Query>,
     /// Maps as folders, for `Fs` messages.
     mapfs: crate::mapfs::MapFs,
-    /// Answers to send that don't wait for analysis: `Fs`, `Texture`,
+    /// Answers to send that don't wait for analysis: `Fs`, `Texture`, `Converted`,
     /// `Objects`.
     answers: Vec<ServerMsg>,
 }
@@ -277,6 +287,10 @@ impl<W: Write> Server<W> {
             ClientMsg::Texture { request, name, data } => {
                 let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));
                 self.answers.push(ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) });
+            }
+            ClientMsg::Convert { request, name, to, quality, mips, data } => {
+                let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));
+                self.answers.push(converted(request, &name, &to, quality, mips, &data));
             }
             ClientMsg::Objects { request, op, name, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));

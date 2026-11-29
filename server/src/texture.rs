@@ -1,7 +1,9 @@
 //! Pictures for the editor's viewer: a BLP decoded with `blp-rs` into what
 //! the page draws, its header and every mip as RGBA (a DDS, Reforged's,
 //! with `blp-rs`'s `dds` too); a TGA (map previews,
-//! loading screens, model textures) with the `image` crate; and a pathing map
+//! loading screens, model textures) as the game reads it; any other picture
+//! (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, PSD) with `blp-rs`'s `AnyImage`,
+//! its first frame; and a pathing map
 //! (`war3map.wpm`, `wpm-rs`), which has no text, drawn as the game's
 //! pathing textures draw pathing, with each cell's flags for the page to
 //! show one flag at a time and name under the cursor.
@@ -9,6 +11,9 @@
 //! The editor reads the file itself (from disk or from inside a map) and
 //! sends its bytes in a `Texture` message; the answer carries everything,
 //! so the page never asks again to switch mips.
+//!
+//! [`convert`] writes a picture as another format (BLP, PNG, JPEG, TGA)
+//! for the viewer's and the Explorer's conversions.
 
 use blp::Blp;
 
@@ -129,7 +134,7 @@ pub fn decode(bytes: &[u8]) -> Texture {
         return tga(bytes);
     }
     if !<Blp as blp::FormatDetector>::detect(bytes) {
-        return failed("This isn't a BLP file: it doesn't start with BLP0, BLP1 or BLP2.".into());
+        return picture(bytes);
     }
     let (blp, frames) = match Blp::parse(bytes) {
         Ok(parsed) => parsed,
@@ -165,6 +170,103 @@ pub fn decode(bytes: &[u8]) -> Texture {
         cells: Vec::new(),
         flags: Vec::new(),
     }
+}
+
+/// Any other picture: its format's name, its first frame.
+fn picture(bytes: &[u8]) -> Texture {
+    let format = if bytes.starts_with(b"8BPS") {
+        "PSD".to_string()
+    } else {
+        match image::guess_format(bytes) {
+            Ok(f) => f.extensions_str().first().map_or_else(|| format!("{f:?}"), |e| e.to_ascii_uppercase()),
+            Err(_) => return Texture { error: "This isn't a picture this reads: not BLP, DDS, TGA, PNG, JPEG, GIF, WebP, BMP, TIFF, ICO or PSD.".into(), ..Default::default() },
+        }
+    };
+    let format = if format == "JPG" { "JPEG".to_string() } else { format };
+    let image = match blp::AnyImage::from_buffer(bytes).and_then(|i| i.decode_frame(0)) {
+        Ok(i) => i,
+        Err(e) => return Texture { error: format!("Can't read this {format}: {e}"), ..Default::default() },
+    };
+    let (width, height) = image.dimensions();
+    let alpha = image.pixels().any(|p| p.0[3] != 255);
+    Texture {
+        version: format,
+        encoding: if alpha { "RGBA" } else { "RGB" }.into(),
+        alpha_bits: if alpha { 8 } else { 0 },
+        width,
+        height,
+        mips: vec![Mip { width, height, error: String::new(), rgba: image.into_raw() }],
+        ..Default::default()
+    }
+}
+
+/// What [`convert`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// BLP1 JPEG at `quality` (1–100) with `mips` mips (0: all of them),
+    /// its sides scaled up to powers of two: the game's own textures.
+    Blp { quality: u8, mips: u8 },
+    Png,
+    /// At `quality` (1–100); no alpha.
+    Jpeg { quality: u8 },
+    /// Uncompressed, 32-bit with 8 alpha bits when there's any alpha,
+    /// else 24-bit, top row first.
+    Tga,
+}
+
+impl Target {
+    /// By extension (`blp`, `png`, `jpg`/`jpeg`, `tga`), `quality` and
+    /// `mips` for the ones that take them.
+    pub fn of(ext: &str, quality: u8, mips: u8) -> Option<Target> {
+        let quality = quality.clamp(1, 100);
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "blp" => Target::Blp { quality, mips },
+            "png" => Target::Png,
+            "jpg" | "jpeg" => Target::Jpeg { quality },
+            "tga" => Target::Tga,
+            _ => return None,
+        })
+    }
+}
+
+/// The picture `name` with bytes `bytes` (anything [`decode_file`] reads:
+/// its base mip, or its first frame) written as `to`.
+pub fn convert(name: &str, bytes: &[u8], to: Target) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let t = decode_file(name, bytes);
+    if !t.error.is_empty() {
+        return Err(t.error);
+    }
+    let mip = t.mips.iter().find(|m| !m.rgba.is_empty()).ok_or("no mip of it decodes")?;
+    let (w, h, rgba) = (mip.width, mip.height, &mip.rgba);
+    let mut out = Vec::new();
+    match to {
+        Target::Blp { quality, mips } => {
+            let options = (mips > 0).then(|| blp::EncodeMipOptions { mip_count: Some(mips as usize), ..Default::default() });
+            let image = blp::AnyImage::from_rgba(rgba.clone(), w, h).map_err(|e| e.to_string())?;
+            return image.encode(&blp::EncodeOptions::Blp { quality, mip_options: options, raw: None }).map_err(|e| e.to_string());
+        }
+        Target::Png => image::codecs::png::PngEncoder::new(&mut out).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?,
+        Target::Jpeg { quality } => {
+            let rgb: Vec<u8> = rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).write_image(&rgb, w, h, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+        }
+        Target::Tga => {
+            let (wide, high) = (u16::try_from(w).map_err(|_| "wider than a TGA can be")?, u16::try_from(h).map_err(|_| "taller than a TGA can be")?);
+            let alpha = rgba.chunks(4).any(|p| p[3] != 255);
+            out.extend([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend(wide.to_le_bytes());
+            out.extend(high.to_le_bytes());
+            out.extend(if alpha { [32, 0x28] } else { [24, 0x20] });
+            for p in rgba.chunks(4) {
+                out.extend([p[2], p[1], p[0]]);
+                if alpha {
+                    out.push(p[3]);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// A DDS (Reforged's textures: `blp::dds`), every mip.

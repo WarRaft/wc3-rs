@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['new-map']
+const CURRENT = ['images']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,25 +83,36 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'new-map', run: async () => {
-            log("A new map: a project with no root asked one; a folder made its root with a new map's files (World Editor's, 64 by 64 of Northrend's snow), drawn")
-            const project = path.join(root, 'new-map')
-            fs.rmSync(project, {recursive: true, force: true})
-            fs.mkdirSync(project, {recursive: true})
-            fs.writeFileSync(path.join(project, 'wc3.bni'), fs.readFileSync(manifest.fsPath, 'utf8').replace(/\[map\][^[]*/, ''))
-            const we = await vscode.commands.executeCommand('wc3.editor.open', {root: project})
-            we.test = {pick: items => items.find(i => i.create), create: path.join(project, 'map'), tileset: 'N', fill: 'Nsnw', size: 64}
-            await until(() => we.drawn || we.error && we.asked > 1, 'the new map drawn', 180000)
-            check(!!we.drawn, `drawn: ${we.map?.name} ${we.map?.width}x${we.map?.height}`)
-            check(/root=map/.test(fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')), 'the folder its root')
-            const made = fs.readdirSync(path.join(project, 'map')).sort()
-            check(['war3map.doo', 'war3map.w3e', 'war3map.w3i', 'war3map.wts', 'war3mapUnits.doo'].every(n => made.includes(n)), `its files: ${made.join(', ')}`)
-            const w3e = fs.readFileSync(path.join(project, 'map', 'war3map.w3e'))
-            check(String.fromCharCode(w3e[8]) === 'N' && w3e.includes(Buffer.from('Nsnw')) && w3e.includes(Buffer.from('CNsn')), "Northrend's tiles and cliffs")
-            await sleep(1500)
-            await shot('new-map')
-            await vscode.commands.executeCommand('wc3.editor.close', {root: project})
-            fs.rmSync(project, {recursive: true, force: true})
+        {name: 'images', run: async () => {
+            log('Pictures: a folder converted (TGA to PNG), a PNG picked to BLP, the folder to TGA again with what is there skipped; BLP and PNG open in the one viewer')
+            const dir = path.join(root, 'pictures')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(path.join(dir, 'deep'), {recursive: true})
+            // 64x64 TGA, top row first: a red to blue gradient, half clear at the bottom.
+            const tga = Buffer.alloc(18 + 64 * 64 * 4)
+            tga.set([0, 0, 2], 0)
+            tga.writeUInt16LE(64, 12)
+            tga.writeUInt16LE(64, 14)
+            tga.set([32, 0x28], 16)
+            for (let i = 0; i < 64 * 64; i++) tga.set([(i % 64) * 4, 64, 255 - (i % 64) * 4, i < 64 * 32 ? 255 : 128], 18 + i * 4)
+            fs.writeFileSync(path.join(dir, 'deep', 'Gradient.tga'), tga)
+            const folder = vscode.Uri.file(dir)
+            let r = await vscode.commands.executeCommand('wc3.image.convert', folder, [folder], {to: 'png'})
+            check(r.converted.length === 1 && fs.existsSync(path.join(dir, 'deep', 'Gradient.png')), `the folder's TGA to PNG: ${r.converted.map(f => path.basename(f))}`)
+            const png = vscode.Uri.file(path.join(dir, 'deep', 'Gradient.png'))
+            r = await vscode.commands.executeCommand('wc3.image.convert', png, [png], {to: 'blp', quality: 90, mips: 0})
+            const blp = path.join(dir, 'deep', 'Gradient.blp')
+            check(r.converted.length === 1 && fs.readFileSync(blp).subarray(0, 4).toString() === 'BLP1', 'the PNG picked to BLP1')
+            r = await vscode.commands.executeCommand('wc3.image.convert', folder, [folder], {to: 'tga', existing: 'skip'})
+            check(r.converted.length === 0 && r.skipped.length === 3 && r.failed.length === 0, `the folder to TGA: the TGA itself and the two that would write over it left alone (${r.skipped.length})`)
+            for (const file of [blp, png.fsPath]) {
+                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+                const tab = await until(() => vscode.window.tabGroups.activeTabGroup.activeTab, 'a tab')
+                check(tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'wc3.image', `${path.basename(file)} in the image viewer`)
+                await shot(path.basename(file).replace('.', '-'))
+            }
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

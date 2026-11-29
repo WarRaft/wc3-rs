@@ -36,6 +36,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "wc3.image.convert",
+        "title": "Convert Images…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.showServerLog",
         "title": "Show Server Log",
         "category": "WC3"
@@ -229,14 +234,41 @@
         "priority": "default"
       },
       {
-        "viewType": "wc3.blp",
-        "displayName": "BLP and TGA Image, Pathing and Shadow Map",
+        "viewType": "wc3.image",
+        "displayName": "Image (BLP, DDS, TGA, PNG ...), Pathing and Shadow Map",
         "selector": [
           {
             "filenamePattern": "*.{blp,BLP}"
           },
           {
+            "filenamePattern": "*.{dds,DDS}"
+          },
+          {
             "filenamePattern": "*.{tga,TGA}"
+          },
+          {
+            "filenamePattern": "*.{png,PNG}"
+          },
+          {
+            "filenamePattern": "*.{jpg,JPG,jpeg,JPEG}"
+          },
+          {
+            "filenamePattern": "*.{gif,GIF}"
+          },
+          {
+            "filenamePattern": "*.{webp,WEBP}"
+          },
+          {
+            "filenamePattern": "*.{bmp,BMP}"
+          },
+          {
+            "filenamePattern": "*.{tif,TIF,tiff,TIFF}"
+          },
+          {
+            "filenamePattern": "*.{ico,ICO}"
+          },
+          {
+            "filenamePattern": "*.{psd,PSD}"
           },
           {
             "filenamePattern": "*.{wpm,WPM}"
@@ -487,6 +519,11 @@
         }
       ],
       "explorer/context": [
+        {
+          "command": "wc3.image.convert",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
+          "group": "7_modification"
+        },
         {
           "command": "wc3.build",
           "when": "resourceFilename == wc3.bni",
@@ -2322,6 +2359,24 @@
       }
     ],
     "configurationDefaults": {
+      "workbench.editorAssociations": {
+        "*.png": "wc3.image",
+        "*.PNG": "wc3.image",
+        "*.jpg": "wc3.image",
+        "*.JPG": "wc3.image",
+        "*.jpeg": "wc3.image",
+        "*.JPEG": "wc3.image",
+        "*.gif": "wc3.image",
+        "*.GIF": "wc3.image",
+        "*.webp": "wc3.image",
+        "*.WEBP": "wc3.image",
+        "*.bmp": "wc3.image",
+        "*.BMP": "wc3.image",
+        "*.ico": "wc3.image",
+        "*.ICO": "wc3.image",
+        "*.tif": "wc3.image",
+        "*.tiff": "wc3.image"
+      },
       "[jass]": {
         "editor.semanticHighlighting.enabled": true
       },

@@ -47,12 +47,13 @@ serde_json = "1"
 casc-rs = { path = "../../casc-rs" }
 # Building a project's map (`build`).
 wc3-build = { path = "../../wc3-build" }
-# Decoding here; the editor writes BLP too (`encode`: libjpeg-turbo, a
-# C build), the game's own format.
-blp = { path = "../../blp-rs", default-features = false }
-# TGA for the viewer (map previews, loading screens), and PNG for the
-# trigger editor's icons: the `image` crate blp-rs already uses, pure Rust.
-image = { version = "0.25.8", default-features = false, features = ["tga", "png"] }
+# Decoding, and writing BLP for the image viewer's conversions (`encode`:
+# libjpeg-turbo, a C build: the game's own format); Photoshop documents.
+blp = { path = "../../blp-rs", default-features = false, features = ["encode", "psd"] }
+# Every picture the viewer opens and converts to (the `image` crate blp-rs
+# already uses): the game's TGA, and the formats people draw in. TGA is
+# read by our own reader (`texture::tga`), written by `image`'s too.
+image = { version = "0.25.8", default-features = false, features = ["tga", "png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 notify = "8.2.0"
 
 # The parsers do the heavy work: optimize them even in debug builds, so a

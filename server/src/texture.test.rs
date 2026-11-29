@@ -165,3 +165,36 @@ fn base64_and_icons() {
     ));
     assert_eq!(png_data_url(b"not a picture"), None);
 }
+
+#[test]
+fn any_picture_decodes_and_converts_to_the_games_formats_and_back() {
+    // A PNG of 2x2: red, half-clear green; blue, white.
+    let rgba = [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 255, 255];
+    let png = convert("x.tga", &convert("x.png", &tga_of(&rgba), Target::Png).unwrap(), Target::Png).unwrap();
+    let t = decode(&png);
+    assert_eq!((t.error.as_str(), t.version.as_str(), t.width, t.height, t.alpha_bits), ("", "PNG", 2, 2, 8));
+    assert_eq!(t.mips[0].rgba, rgba);
+    // TGA written, read by our reader: the same pixels.
+    let tga = convert("x.png", &png, Target::Tga).unwrap();
+    assert_eq!(decode(&tga).mips[0].rgba, rgba);
+    // BLP: JPEG, so close; every mip of 2x2 by default, or as many as asked.
+    let blp = convert("x.png", &png, Target::of("BLP", 100, 0).unwrap()).unwrap();
+    let b = decode(&blp);
+    assert_eq!((b.version.as_str(), b.width, b.height, b.alpha_bits), ("BLP1", 2, 2, 8));
+    assert_eq!(b.mips.iter().filter(|m| !m.rgba.is_empty()).count(), 2);
+    assert!(b.mips[0].rgba.iter().zip(rgba).all(|(a, b)| a.abs_diff(b) < 24));
+    let one = decode(&convert("x.png", &png, Target::Blp { quality: 90, mips: 1 }).unwrap());
+    assert_eq!(one.mips.iter().filter(|m| !m.rgba.is_empty()).count(), 1);
+    // JPEG has no alpha.
+    let jpg = decode(&convert("x.blp", &blp, Target::Jpeg { quality: 90 }).unwrap());
+    assert_eq!((jpg.version.as_str(), jpg.alpha_bits), ("JPEG", 0));
+    assert!(Target::of("webp", 1, 0).is_none());
+    assert!(convert("x", b"nothing", Target::Png).is_err());
+}
+
+/// A 2x2 TGA, top row first, of `rgba`.
+fn tga_of(rgba: &[u8]) -> Vec<u8> {
+    let mut t = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28];
+    t.extend(rgba.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
+    t
+}

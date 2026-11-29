@@ -220,15 +220,20 @@ imports in their editors, and every file of it as text too.
   (some protected ones) are read-only. Search (Ctrl+Shift+F, Ctrl+P)
   doesn't look inside maps: VS Code only offers that to its own file
   systems.
-- Textures: a `.blp` (on disk or inside a map) opens in a viewer that
-  decodes it with [`blp-rs`](https://github.com/WarRaft/blp-rs): every
-  kind Warcraft III and World of Warcraft use (JPEG, palette, DXT1/3/5,
-  raw). Pick a mip; show RGBA, RGB or the alpha alone, on a checkerboard,
+- Pictures: every image (on disk or inside a map) opens in one viewer:
+  the game's textures — `.blp` decoded with
+  [`blp-rs`](https://github.com/WarRaft/blp-rs), every kind Warcraft III
+  and World of Warcraft use (JPEG, palette, DXT1/3/5, raw), `.dds`,
+  `.tga` — and PNG, JPEG, GIF, WebP, BMP, TIFF, ICO and PSD. Pick a mip; show RGBA, RGB or the alpha alone, on a checkerboard,
   black or white; zoom (Fit, 1:1, +/−, Ctrl/Cmd + wheel, keys `0` `1`
   `+` `-`, `[` `]` for the mips), read the pixel under the cursor, save
-  the mip as PNG. It reloads when the file changes. A `.tga` (map
-  previews, loading screens) opens there too, and a pathing map
-  (`.wpm`) as a picture.
+  the mip as PNG. It reloads when the file changes. A pathing map
+  (`.wpm`) and a shadow map (`.shd`) open there as pictures.
+- Convert Images… (the viewer's Convert…, or the Explorer's menu on any
+  number of pictures and folders): each picture written beside itself as
+  BLP (JPEG at a quality, every mip or as many as asked), PNG, TGA or
+  JPEG; what's already there written over or skipped, asked once; with a
+  progress that can be cancelled.
 - File icons: every kind of Warcraft III file has its own, in one style
   (`icons/`, see `icons/README.md`): scripts, data tables, object data,
   a map's parts, maps and campaigns, images, models, sounds, replays.

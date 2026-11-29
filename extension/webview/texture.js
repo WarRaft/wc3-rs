@@ -2,7 +2,7 @@
 'use strict'
 
 /**
- * The texture viewer, a webview page (`extension.js`, `registerTextures`).
+ * The image viewer, a webview page (`images.js`).
  * The extension posts the decoded texture: the header, and every mip as
  * RGBA. Everything here is drawing: which mip, which channels, on what
  * background, how big; the pixel under the cursor; saving a mip as PNG
@@ -14,7 +14,8 @@
  * cell's flags under the cursor.
  *
  * Messages in: `{type: 'texture', size, texture}`, `{type: 'error', message}`.
- * Messages out: `{type: 'ready'}`, `{type: 'save', mip, png}`.
+ * Messages out: `{type: 'ready'}`, `{type: 'save', mip, png}`, `{type: 'convert'}`
+ * (Convert Images… on this picture).
  */
 
 // @ts-ignore: provided by VS Code
@@ -288,6 +289,8 @@ $('zoom-in').onclick = () => zoomBy(ZOOM_STEP)
 $('zoom-out').onclick = () => zoomBy(1 / ZOOM_STEP)
 $('zoom-fit').onclick = () => setZoom('fit')
 $('zoom-1').onclick = () => setZoom(1)
+
+$('convert').onclick = () => vscode.postMessage({type: 'convert'})
 
 $('save').onclick = () => {
     const mip = currentMip()

@@ -125,6 +125,11 @@ pub enum ClientMsg {
     /// file's name (its extension says what it holds), `data`. Answered at
     /// once by `Objects`.
     Objects { request: u32, op: u8, name: String, data: Vec<u8> },
+    /// Kind 10. A picture to write as another format (`texture::convert`):
+    /// its path (what it is), the target's extension (`blp`, `png`, `jpg`,
+    /// `tga`), `u8` quality (BLP, JPEG), `u8` mips (BLP; 0: all), `data`.
+    /// Answered at once by `Converted`.
+    Convert { request: u32, name: String, to: String, quality: u8, mips: u8, data: Vec<u8> },
 }
 
 /// The operations of `ClientMsg::Fs`, in wire order.
@@ -222,6 +227,9 @@ pub enum ServerMsg {
     /// error (empty if it converted), then the result (the text as UTF-8,
     /// or the file's bytes).
     Objects { request: u32, error: String, data: Vec<u8> },
+    /// Kind 135. The answer to `ClientMsg::Convert` number `request`:
+    /// error (empty if it converted), then the file's bytes.
+    Converted { request: u32, error: String, data: Vec<u8> },
     /// Kind 134. What the server is busy with (`status`): its steps, the
     /// outermost first (a list of strings); empty when it's done. Sent
     /// when it changes, and only for work that lasts.
@@ -302,6 +310,7 @@ mod kind {
     pub const FS: u8 = 7;
     pub const TEXTURE: u8 = 8;
     pub const OBJECTS: u8 = 9;
+    pub const CONVERT: u8 = 10;
     pub const FILE: u8 = 128;
     pub const LEGEND: u8 = 129;
     pub const ANSWER: u8 = 130;
@@ -309,6 +318,7 @@ mod kind {
     pub const TEXTURE_ANSWER: u8 = 132;
     pub const OBJECTS_ANSWER: u8 = 133;
     pub const STATUS: u8 = 134;
+    pub const CONVERTED: u8 = 135;
 }
 
 /// Reads one frame: `Ok(None)` at a clean end of input (between frames).
@@ -385,6 +395,7 @@ impl ClientMsg {
             },
             kind::TEXTURE => ClientMsg::Texture { request: r.u32()?, name: r.string()?, data: r.bytes()? },
             kind::OBJECTS => ClientMsg::Objects { request: r.u32()?, op: r.u8()?, name: r.string()?, data: r.bytes()? },
+            kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, mips: r.u8()?, data: r.bytes()? },
             _ => return Ok(None),
         };
         Ok(Some(msg))
@@ -455,6 +466,15 @@ impl ClientMsg {
                 w.string(name);
                 w.bytes(data);
                 kind::OBJECTS
+            }
+            ClientMsg::Convert { request, name, to, quality, mips, data } => {
+                w.u32(*request);
+                w.string(name);
+                w.string(to);
+                w.u8(*quality);
+                w.u8(*mips);
+                w.bytes(data);
+                kind::CONVERT
             }
         };
         w.frame(kind)
@@ -580,6 +600,12 @@ impl ServerMsg {
                 w.bytes(data);
                 kind::OBJECTS_ANSWER
             }
+            ServerMsg::Converted { request, error, data } => {
+                w.u32(*request);
+                w.string(error);
+                w.bytes(data);
+                kind::CONVERTED
+            }
             ServerMsg::Status { steps } => {
                 w.list(steps, |w, s| w.string(s));
                 kind::STATUS
@@ -669,6 +695,7 @@ impl ServerMsg {
                 },
             },
             kind::OBJECTS_ANSWER => ServerMsg::Objects { request: r.u32()?, error: r.string()?, data: r.bytes()? },
+            kind::CONVERTED => ServerMsg::Converted { request: r.u32()?, error: r.string()?, data: r.bytes()? },
             kind::STATUS => ServerMsg::Status { steps: r.list(|r| r.string())? },
             _ => return Ok(None),
         };

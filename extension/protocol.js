@@ -27,12 +27,14 @@ const KIND = {
     FS: 7,
     TEXTURE: 8,
     OBJECTS: 9,
+    CONVERT: 10,
     FILE: 128,
     LEGEND: 129,
     ANSWER: 130,
     FS_ANSWER: 131,
     TEXTURE_ANSWER: 132,
     OBJECTS_ANSWER: 133,
+    CONVERTED: 135,
     STATUS: 134,
 }
 
@@ -310,6 +312,26 @@ const encode = {
         w.bytes(data)
         return w.frame(KIND.OBJECTS)
     },
+
+    /**
+     * A picture to write as another format (`texture::convert`).
+     * @param {number} request
+     * @param {string} name  its path: what it is
+     * @param {string} to  the target's extension: blp, png, jpg, tga
+     * @param {number} quality  1–100 (BLP, JPEG)
+     * @param {number} mips  BLP's mips, 0 for all of them
+     * @param {Uint8Array} data
+     */
+    convert(request, name, to, quality, mips, data) {
+        const w = new Writer()
+        w.u32(request)
+        w.string(name)
+        w.string(to)
+        w.u8(quality)
+        w.u8(mips)
+        w.bytes(data)
+        return w.frame(KIND.CONVERT)
+    },
 }
 
 /** Reads the fields of one frame's body in order. */
@@ -392,6 +414,7 @@ class Reader {
  *         | {kind: 'fs', request: number, error: string | null, message: string, stat: FsStat | null, entries: [string, 'file' | 'dir'][], data: Uint8Array}
  *         | {kind: 'texture', request: number, texture: Texture}
  *         | {kind: 'objects', request: number, error: string, data: Uint8Array}
+ *         | {kind: 'converted', request: number, error: string, data: Uint8Array}
  *         | {kind: 'status', steps: string[]}} ServerMessage
  * @typedef {{error: string, version: string, encoding: string, alphaBits: number, width: number, height: number, mips: TextureMip[], cells: Uint8Array, flags: {bit: number, name: string}[]}} Texture
  * @typedef {{width: number, height: number, error: string, rgba: Uint8Array}} TextureMip
@@ -466,6 +489,8 @@ function decode(kind, body) {
         }
         case KIND.OBJECTS_ANSWER:
             return {kind: 'objects', request: r.u32(), error: r.string(), data: r.bytes()}
+        case KIND.CONVERTED:
+            return {kind: 'converted', request: r.u32(), error: r.string(), data: r.bytes()}
         case KIND.STATUS:
             return {kind: 'status', steps: r.strings()}
         default:

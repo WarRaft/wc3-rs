@@ -1452,8 +1452,13 @@ problems rule by rule at 64% to 76% of their size.
 
 ## Textures
 
-A `.blp` opens in the editor's texture viewer, from disk or from inside a
-map, and so does a `.tga` (map previews, loading screens, model
+Every picture opens in one viewer (`extension/images.js`), from disk or
+from inside a map: a `.blp`, a `.dds`, a `.tga`, and PNG, JPEG, GIF,
+WebP, BMP, TIFF, ICO and PSD (`blp-rs`'s `AnyImage`, the first frame).
+Convert Images… writes pictures as BLP (JPEG at a quality, the mips
+asked), PNG, TGA or JPEG beside themselves, one or many (a folder's at
+any depth): `texture::convert`, `ClientMsg::Convert` (kind 10) answered by
+`Converted` (135) on the files' thread. A `.tga` (map previews, loading screens, model
 textures: read as the game reads them, by the server's own reader:
 color-mapped, true-color and grayscale, plain or RLE, a run going on
 past a row's end, either corner the origin; the descriptor's alpha bits
@@ -1461,8 +1466,7 @@ don't decide alpha (maps' palette previews say 8 over a 24-bit palette),
 a color past the color map is black. Every one of 1594 reads: 1.26's
 archives and maps, Reforged's storage, the maps in `Work/maps`;
 `server/examples/tga_check.rs` checks a set again). The server decodes it with [`blp-rs`](../blp-rs/README.md)
-(`server/src/texture.rs`) without its encoder, so the server stays pure
-Rust: every BLP1 and BLP2 kind (JPEG, palette with 0/1/4/8-bit alpha,
+(`server/src/texture.rs`; its encoder, libjpeg-turbo, writes BLP): every BLP1 and BLP2 kind (JPEG, palette with 0/1/4/8-bit alpha,
 DXT1/3/5, raw BGRA) and every mip, each on its own, so a damaged or
 missing mip leaves the others viewable. BLP0, the Warcraft III beta's
 format, keeps its mips in separate `.b00`… files, and isn't shown.
