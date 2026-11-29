@@ -103,6 +103,9 @@ pub struct Names {
     /// the trigger editor's and `UI\AIEditorData.txt`'s `[AIFunctions]`
     /// (`wai_rs::functions`), to read a `.wai` with.
     pub ai_functions: wtg_rs::TriggerData,
+    /// What the AI editor's script writes its conditions with: functions'
+    /// argument types, presets' script text (`wai_rs::script::Words`).
+    pub ai_words: wai_rs::script::Words,
     /// What the trigger editor shows for a trigger: its categories,
     /// presets and phrases (`UI\TriggerData.txt`, `UI\TriggerStrings.txt`,
     /// with the editor's strings), for the view of a `.trg`.
@@ -296,7 +299,9 @@ impl Names {
         }
         let data = read("UI\\TriggerData.txt");
         let triggers = data.as_deref().map(wtg_rs::TriggerData::parse).unwrap_or_default();
-        let ai_functions = wai_rs::functions(data.as_deref().unwrap_or(""), read("UI\\AIEditorData.txt").as_deref().unwrap_or(""));
+        let ai_data = read("UI\\AIEditorData.txt");
+        let ai_functions = wai_rs::functions(data.as_deref().unwrap_or(""), ai_data.as_deref().unwrap_or(""));
+        let ai_words = wai_rs::script::Words::parse(data.as_deref().unwrap_or(""), ai_data.as_deref().unwrap_or(""));
         let trigger_ui = match (&data, read("UI\\TriggerStrings.txt")) {
             (Some(data), strings) => wtg_rs::ui::Ui::parse(data, strings.as_deref().unwrap_or(""), &|k| names.resolve(k)),
             (None, _) => wtg_rs::ui::Ui::default(),
@@ -320,7 +325,7 @@ impl Names {
                 }
             }
         }
-        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, trigger_ui, trigger_icons, ..names }
+        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, ai_words, trigger_ui, trigger_icons, ..names }
     }
 
     /// `text` with a key in it replaced by the string it names, and so on

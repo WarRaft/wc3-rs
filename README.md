@@ -39,9 +39,11 @@ item's details are in its section below):
     `wai_text`, `wai_write`); (3) the AI Editor's panel in the World
     Editor (heroes and skills, build, harvest, targets, groups and
     waves, conditions as the trigger editor's phrases); (4) the script
-    it makes (`.ai` over `common.ai`), as World Editor's Export: the
-    user's exports of Blizzard's two (`../wai-rs/tests/blizzard`) to
-    fit.
+    it makes (`.ai` over `common.ai`), as World Editor's Export: done
+    in `wai_rs::script` (byte for byte as World Editor 1.26 exported
+    Blizzard's two, the user's exports in `../wai-rs/tests/blizzard`,
+    but the date; `Names::ai_words`; MCP `wai_script`); what neither
+    export has is made as the rest suggests (`../wai-rs` README).
 - **Languages as sections** (see [Languages](#languages)): done. The
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
   `enable`, `[jass] strict` and `file=`), a file's header settings, lint
