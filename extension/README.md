@@ -38,7 +38,8 @@ imports in their editors, and every file of it as text too.
   material, and each `LITE` light's kind, attenuation, colours and
   intensities (Reforged's shadows and falloff), and each `ATCH`
   attachment point's name (the game's names offered), parent, pivot and
-  model, a new one under a bone, and each camera's name, position,
+  model, a new one under a bone (each of them deleted too: the nodes
+  after it renumbered), and each camera's name, position,
   target, field of view, near and far (one taken from the view, looked
   through, copied, deleted, a new one where the view is), the same way
   (the panel **Effects**);
@@ -66,7 +67,9 @@ imports in their editors, and every file of it as text too.
   team colour under them, makes their geosets' normals again or flips
   them, gives them to a bone; with **Bones** (B) it picks bones, and W,
   E, R move their pivots, the panel adds a bone (at the picked
-  vertices' middle, under the bone picked) and puts bones under another.
+  vertices' middle, under the bone picked), puts bones under another,
+  deletes the picked ones (their vertices their parents', the nodes
+  after them renumbered).
   **Animate**: an animation at a frame (its line; Left and Right step),
   the bones where they are then; Q picks bones, W, E, R set their
   translation, rotation, scaling keys at the frame (from their values

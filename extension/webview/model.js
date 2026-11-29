@@ -209,7 +209,7 @@
     $('animate').addEventListener('click', () => setMode(state.mode === 'animate' ? 'view' : 'animate'))
     for (const tool of ['select', 'move', 'rotate', 'scale']) $(`tool-${tool}`).addEventListener('click', () => setTool(tool))
     $('pick-bones').addEventListener('click', () => setPickBones(!state.bones))
-    for (const [id, what] of [['do-delete', 'delete'], ['do-split', 'split'], ['do-team', 'team'], ['do-normals', 'normals'], ['do-flip', 'flip'], ['do-rig', 'rig'], ['do-add-bone', 'addBone'], ['do-parent', 'parent'], ['do-key-delete', 'keyDelete']]) {
+    for (const [id, what] of [['do-delete', 'delete'], ['do-split', 'split'], ['do-team', 'team'], ['do-normals', 'normals'], ['do-flip', 'flip'], ['do-rig', 'rig'], ['do-add-bone', 'addBone'], ['do-parent', 'parent'], ['do-delete-bones', 'deleteBones'], ['do-key-delete', 'keyDelete']]) {
         $(id).addEventListener('click', () => run(what))
     }
     $('do-all').addEventListener('click', () => pickAll())
@@ -565,6 +565,10 @@
             const parent = $('parent-bone').value || null
             for (const node of bones) if (node !== parent) ops.push({op: 'set_parent', node, parent})
             keep = true
+        } else if (what === 'deleteBones') {
+            // Each by name: the ids after it change with each.
+            for (const node of bones) ops.push({op: 'delete_node', name: node, rebind: true})
+            state.pickedBones.clear()
         } else if (what === 'keyDelete') {
             const {frame: f} = now()
             for (const node of bones) ops.push({op: 'key_delete', node, frame: f})
@@ -1309,7 +1313,7 @@ void main() { color = v_color; }`
 <div class="row">${three(e, 'alphas', 1)}</div><div class="row">${three(e, 'scaling', 1)}</div>
 <div class="row">${three(e, 'head_intervals', 1)}</div><div class="row">${three(e, 'tail_intervals', 1)}</div>
 <div class="row">${flag(e, 'unshaded', 'Unshaded')}${flag(e, 'unfogged', 'Unfogged')}${flag(e, 'squirt', 'Squirt')}${flag(e, 'line_emitter', 'Line')}${flag(e, 'model_space', 'Model space')}${flag(e, 'xy_quad', 'XY quad')}${flag(e, 'sort_far_z', 'Sort far Z')}</div>
-<div class="row"><button data-copy="${esc(e.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+<div class="row"><button data-copy="${esc(e.name)}" title="Another as it, at the same place">Copy</button> <button data-del-node="${esc(e.name)}" title="Delete it (the nodes after it renumbered)"><i class="fa-solid fa-trash"></i></button></div></details>`
         }
         const bones = (info.bones ?? []).map(b => `<option value="${esc(b.name)}">${esc(b.name)}</option>`).join('')
         html += `<h3>New</h3><div class="row"><input type="text" id="emitter-name" placeholder="Name"> under <select id="emitter-parent"><option value="">(at the top)</option>${bones}</select> <button id="emitter-add">+ Emitter</button><button id="ribbon-add">+ Ribbon</button></div>`
@@ -1323,7 +1327,7 @@ void main() { color = v_color; }`
 <div class="row"><label>colour${r.keyed.includes('color') ? ' <i class="fa-solid fa-key"></i>' : ''} <input type="color" data-r="${esc(r.name)}" data-k="color" value="${hex(r.color)}"></label>
 <label>material <select data-r="${esc(r.name)}" data-k="material">${info.materials.map((_, i) => `<option value="${i}"${i === r.material ? ' selected' : ''}>Material ${i}</option>`).join('')}</select></label></div>
 <div class="row">${rnum(r, 'rows')}${rnum(r, 'columns')}${rnum(r, 'texture_slot', 1, 'The cell of the texture shown')}</div>
-<div class="row"><button data-copy-ribbon="${esc(r.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+<div class="row"><button data-copy-ribbon="${esc(r.name)}" title="Another as it, at the same place">Copy</button> <button data-del-node="${esc(r.name)}" title="Delete it (the nodes after it renumbered)"><i class="fa-solid fa-trash"></i></button></div></details>`
         }
         // The lights (Retera's): each its kind, attenuation, colours and
         // intensities; Reforged's shadows and falloff by the version.
@@ -1339,7 +1343,7 @@ void main() { color = v_color; }`
 ${info.version >= 1300 ? `<div class="row"><label><input type="checkbox" data-li="${esc(l.name)}" data-k="shadows"${l.shadows ? ' checked' : ''}>Casts shadows</label>${lnum(l, 'shadow_start')}${lnum(l, 'shadow_end')}</div>` : ''}
 ${info.version >= 1200 ? `<div class="row">${lnum(l, 'shadow_intensity', 0.1)}</div>` : ''}
 ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<input type="number" step="0.01" data-li="${esc(l.name)}" data-k="falloff" data-i="${i}" value="${v}" class="small">`).join('')}</div>` : ''}
-<div class="row"><button data-copy-light="${esc(l.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+<div class="row"><button data-copy-light="${esc(l.name)}" title="Another as it, at the same place">Copy</button> <button data-del-node="${esc(l.name)}" title="Delete it (the nodes after it renumbered)"><i class="fa-solid fa-trash"></i></button></div></details>`
         }
         html += `<div class="row"><button id="light-add" title="A white omnidirectional light, under the bone picked above">+ Light</button></div>`
         // The attachment points (Retera's): each its name (where things
@@ -1352,7 +1356,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
 <div class="row"><label>name <input type="text" list="attach-names" data-at="${esc(a.name)}" data-k="rename" value="${esc(a.name)}" title="Where things attach (Enter)"></label></div>
 <div class="row"><label>under <select data-at="${esc(a.name)}" data-k="parent">${parents(a.parent)}</select></label></div>
 <div class="row">pivot ${a.pivot.map((v, i) => `<input type="number" step="1" data-at="${esc(a.name)}" data-k="pivot" data-i="${i}" value="${Math.round(v * 1000) / 1000}" class="small">`).join('')}</div>
-<div class="row"><label>model <input type="text" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div></details>`
+<div class="row"><label>model <input type="text" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div>
+<div class="row"><button data-del-node="${esc(a.name)}" title="Delete it (the nodes after it renumbered)"><i class="fa-solid fa-trash"></i></button></div></details>`
         }
         html += `<div class="row"><input type="text" id="attach-name" list="attach-names" placeholder="Origin Ref"> <button id="attach-add" title="An attachment point under the bone picked above, at its pivot">+ Attachment</button></div>`
         // The cameras (Retera's; the portrait's): each its place, target,
@@ -1465,6 +1470,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             let n = 2
             while (state.info.lights.some(x => x.name === `${from}${n}`)) n++
             change({op: 'add_light', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.closest('[data-del-node]')) {
+            change({op: 'delete_node', name: e.target.closest('[data-del-node]').dataset.delNode})
         } else if (e.target.closest('[data-cam-look]')) {
             show.camera = Number(e.target.closest('[data-cam-look]').dataset.camLook)
             $('camera').value = String(show.camera)

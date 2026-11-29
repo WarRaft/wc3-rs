@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-extents']
+const CURRENT = ['model-delete-nodes']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,8 +83,8 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-extents', run: async () => {
-            log("a model's animations' extents measured from their frames in the viewer's Animations: the footman's (each about Blizzard's own), one animation alone, then all; an animation added empty measured as it stands; each an edit of the text, undone by VS Code")
+        {name: 'model-delete-nodes', run: async () => {
+            log("a model's nodes deleted, the rest renumbered: the footman's left hand bone (its vertices its parent's, what was under it under its parent), an attachment point, by the edit mode's Bones button and the Effects panel; the model drawn and read as before; each an edit of the text, undone by VS Code")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
@@ -93,27 +93,27 @@ async function steps(only) {
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const theirs = v.info.sequences.map(q => q.radius)
-            await test({sequences: true})
-            await test({change: [{op: 'add_sequence', name: 'Spell Slam', length: 1000}]})
-            await until(() => v.info.sequences.length === theirs.length + 1, 'an empty one', 30000)
-            const attack = v.info.sequences.findIndex(q => q.name === 'Attack - 1')
-            await test({change: [{op: 'measure_extents', sequence: attack}]})
-            await until(() => v.info.sequences[attack].radius !== theirs[attack], 'Attack - 1 measured', 30000)
-            check(Math.abs(v.info.sequences[attack].radius - theirs[attack]) < theirs[attack] * 0.1, `${v.rendered.said}; Blizzard's ${theirs[attack].toFixed(1)}`)
-            await test({change: [{op: 'measure_extents'}]})
-            const stand2 = v.info.sequences.findIndex(q => q.name === 'Stand - 2')
-            await until(() => v.info.sequences[stand2].radius !== theirs[stand2], 'all measured', 30000)
-            const ours = v.info.sequences.map(q => q.radius)
-            const off = theirs.map((r, i) => Math.abs(ours[i] - r) / r)
-            const near = off.filter(x => x < 0.1).length
-            check(near >= theirs.length - 1, `${near} of ${theirs.length} within a tenth of Blizzard's: ${v.info.sequences.slice(0, theirs.length).map((q, i) => `${q.name} ${theirs[i].toFixed(1)} → ${ours[i].toFixed(1)}`).join(', ')}`)
-            const slam = v.info.sequences[theirs.length]
-            const stand = v.info.sequences.find(q => q.name === 'Stand - 1')
-            check(slam.radius > 0, `the empty one, as it stands: ${slam.radius.toFixed(1)} (Stand - 1 ${stand.radius.toFixed(1)})`)
-            await sleep(800)
-            await shot('extents')
-            for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
+            const nodes = v.info.nodes
+            const ids = () => v.info.bones.map(b => b.id).sort((a, b) => a - b)
+            const hand = v.info.bones.find(b => b.name === 'Bone_Hand_L') ?? v.info.bones.find(b => /hand/i.test(b.name))
+            const under = v.info.bones.filter(b => b.parent === hand.name).map(b => b.name)
+            check(!!hand, `${hand.name} (id ${hand.id}, under ${hand.parent}); under it: ${under.join(', ') || 'nothing'}; ${nodes} bones and helpers`)
+            await test({change: [{op: 'delete_node', name: hand.name}]})
+            await sleep(1500)
+            check(/bound to it/.test(v.rendered.said ?? '') || v.info.nodes === nodes, `without rebind: refused (${v.rendered.said})`)
+            await test({change: [{op: 'delete_node', name: hand.name, rebind: true}]})
+            await until(() => v.info.nodes === nodes - 1, 'deleted', 30000)
+            const now = ids()
+            check(now.every((id, i) => i === 0 || id > now[i - 1]) && under.every(n => v.info.bones.find(b => b.name === n)?.parent === hand.parent), `${v.rendered.said}; ids still one each, ${under.join(', ') || 'nothing'} under ${hand.parent}`)
+            const point = v.info.extras.find(e => e.kind === 'attachment')
+            await test({particles: true, openAttachments: true})
+            await test({change: [{op: 'delete_node', name: point.name}]})
+            await until(() => !v.info.extras.some(e => e.name === point.name), 'the point deleted', 30000)
+            check(v.info.extras.filter(e => e.kind === 'attachment').length >= 1, `${v.rendered.said}`)
+            await test({show: {bones: true, attachments: true}})
+            await sleep(1000)
+            await shot('nodes-deleted')
+            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')

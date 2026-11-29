@@ -344,7 +344,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="do-flip" title="Their geosets turned inside out">Flip</button>
 <label>Bone <select id="rig-bone"></select></label><button id="do-rig" title="Give them to this bone">Rig</button></span>
 <span class="edit-only"><input id="bone-name" placeholder="Bone_New" title="The new bone's name" size="10"><button id="do-add-bone" title="A bone at the picked vertices' middle, under the bone picked">Add bone</button>
-<label>Parent <select id="parent-bone"></select></label><button id="do-parent" title="The picked bones under this one">Set</button></span>
+<label>Parent <select id="parent-bone"></select></label><button id="do-parent" title="The picked bones under this one">Set</button><button id="do-delete-bones" title="The picked bones deleted: what's under them under their parents, their vertices their parents', the nodes after them renumbered"><i class="fa-solid fa-trash"></i> Bones</button></span>
 <span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
 <button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>

@@ -108,7 +108,9 @@ item's details are in its section below):
     `AddSequence`, `Model::copy_frames`), their extents measured from
     their frames (`editor::extents`, `measure_extents`; about Blizzard's
     own: the Footman's Decay Bone theirs bigger, something of the flesh
-    counted).
+    counted);
+  - nodes deleted with the rest renumbered (`DeleteNode`; the edit
+    mode's picked bones, the Effects' items).
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,
