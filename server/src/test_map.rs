@@ -6,6 +6,14 @@
 //! Kit's `drive_c`). `[test]` says which build, whether in a window, and
 //! on a system that can't run the game itself (macOS, Linux) the command
 //! that does (`command="wine","{exe}","-loadfile","{map}"`).
+//!
+//! Reforged (1.32 and on: a folder with `_retail_/x86_64/`) runs on macOS
+//! and Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
+//! III.exe` on Windows) with `-launch -loadfile <map>` (`-launch` past its
+//! launcher; `-windowmode windowed` for `window=1`), the map in the user's
+//! own maps (`~/Library/Application Support/Blizzard/Warcraft III/Maps` on
+//! macOS, `Documents\Warcraft III\Maps` on Windows) as `Test/
+//! WorldEditTestMap.w3x`, as Reforged's World Editor puts it.
 
 use std::path::{Path, PathBuf};
 
@@ -23,12 +31,37 @@ pub struct Launch {
 }
 
 /// The game's folder: `[test] game`, else the last of the project's
-/// that has `War3.exe`.
+/// that has `War3.exe` or a Reforged this system runs ([`reforged_in`]).
 pub fn game_folder(project: &Project) -> Option<PathBuf> {
+    let runs = |g: &Path| exe_in(g).is_some() || reforged_in(g, cfg!(target_os = "macos")).is_some();
     if let Some(g) = &project.test.game {
-        return exe_in(g).map(|_| g.clone());
+        return runs(g).then(|| g.clone());
     }
-    project.game.iter().rev().find(|g| exe_in(g).is_some()).cloned()
+    project.game.iter().rev().find(|g| runs(g)).cloned()
+}
+
+/// Reforged's program in its folder `folder`, the one this system runs
+/// (`macos`: `_retail_/x86_64/Warcraft III.app/Contents/MacOS/Warcraft III`;
+/// else `_retail_/x86_64/Warcraft III.exe`).
+pub fn reforged_in(folder: &Path, macos: bool) -> Option<PathBuf> {
+    let bin = folder.join("_retail_").join("x86_64");
+    let program = if macos { bin.join("Warcraft III.app").join("Contents").join("MacOS").join("Warcraft III") } else { bin.join("Warcraft III.exe") };
+    program.is_file().then_some(program)
+}
+
+/// Where Reforged's own maps are, the user's (`home` their folder).
+pub fn reforged_maps(home: &Path, macos: bool) -> PathBuf {
+    if macos { home.join("Library").join("Application Support").join("Blizzard").join("Warcraft III").join("Maps") } else { home.join("Documents").join("Warcraft III").join("Maps") }
+}
+
+/// Where the test map goes for the game in `game`: Reforged's own maps'
+/// `Test` folder, or the classic game's `Maps\Test`.
+pub fn map_path(game: &Path, home: &Path, macos: bool) -> PathBuf {
+    if exe_in(game).is_none() && reforged_in(game, macos).is_some() {
+        reforged_maps(home, macos).join("Test").join("WorldEditTestMap.w3x")
+    } else {
+        game.join(TEST_MAP.replace('\\', std::path::MAIN_SEPARATOR_STR))
+    }
 }
 
 /// `War3.exe` in `folder`, in any case.
@@ -40,7 +73,30 @@ fn exe_in(folder: &Path) -> Option<PathBuf> {
 /// filled in, else (on Windows) `War3.exe -loadfile`; `-window` with
 /// `window=1`. `windows`: whether this system runs the game itself.
 pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, String> {
-    let exe = exe_in(game).ok_or_else(|| format!("{}: no War3.exe", game.display()))?;
+    launch_with(project, game, windows, cfg!(target_os = "macos"), &home())
+}
+
+/// The user's folder.
+fn home() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+/// [`launch`] on a system that is or isn't macOS (`macos`), for the user
+/// whose folder is `home`.
+pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, home: &Path) -> Result<Launch, String> {
+    // Reforged, on a system it runs on itself, unless the project says how.
+    if exe_in(game).is_none()
+        && project.test.command.is_empty()
+        && let Some(program) = reforged_in(game, macos)
+    {
+        let map = map_path(game, home, macos);
+        let mut args: Vec<String> = vec!["-launch".into(), "-loadfile".into(), map.to_string_lossy().into_owned()];
+        if project.test.window {
+            args.extend(["-windowmode".into(), "windowed".into()]);
+        }
+        return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf() });
+    }
+    let exe = exe_in(game).ok_or_else(|| format!("{}: no War3.exe, no Reforged", game.display()))?;
     let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", TEST_MAP);
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
         project.test.command.iter().map(|a| fill(a)).collect()
@@ -67,15 +123,15 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
     let text = std::fs::read(&manifest).map(crate::document::decode).map_err(|e| vec![format!("{}: {e}", manifest.display())])?;
     let (project, _) = crate::project::load(&root, &text);
     let game = game_folder(&project).ok_or_else(|| match &project.test.game {
-        Some(g) => vec![format!("{}: no War3.exe ([test] game=)", g.display())],
-        None => vec![format!("No game folder of {} has War3.exe ([project] game=)", manifest.display())],
+        Some(g) => vec![format!("{}: no War3.exe, no Reforged ([test] game=)", g.display())],
+        None => vec![format!("No game folder of {} has War3.exe or Reforged ([project] game=)", manifest.display())],
     })?;
     let launch = launch(&project, &game, cfg!(windows)).map_err(|e| vec![e])?;
     let built = crate::build::build_at(&root, name.or(project.test.build.as_deref()))?;
     if !built.errors.is_empty() {
         return Err(built.errors.iter().map(|e| format!("the script: {e}")).collect());
     }
-    let to = game.join(TEST_MAP.replace('\\', std::path::MAIN_SEPARATOR_STR));
+    let to = map_path(&game, &home(), cfg!(target_os = "macos"));
     std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| vec![format!("{}: {e}", to.display())])?;
     std::fs::copy(&built.out, &to).map_err(|e| vec![format!("{} → {}: {e}", built.out.display(), to.display())])?;
     std::process::Command::new(&launch.program)

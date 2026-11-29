@@ -345,6 +345,17 @@ enable=0
   where World Editor puts it, and the game run with it, the game's own
   command line (`War3.exe -loadfile Maps\Test\WorldEditTestMap.w3x`,
   run in its folder, not waited for). A script with errors isn't run.
+  Reforged (a game folder with `_retail_/x86_64/`) runs on macOS and
+  Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
+  III.exe` on Windows) with `-launch -loadfile <map>` (`-windowmode
+  windowed` for `window=1`), the map in the user's own maps
+  (`~/Library/Application Support/Blizzard/Warcraft III/Maps/Test` on
+  macOS, `Documents\Warcraft III\Maps\Test`) as `WorldEditTestMap.w3x`
+  (`test_map::reforged_in`, `map_path`). Run for real on macOS
+  (2026-11-29, Diablo Reforged, a Lua map): built, copied, the game
+  started with it (its log opens the map); it asks for a Battle.net
+  login first (and, the game on an external drive, macOS's leave to
+  read it), the user's to give.
   `wc3 test [name] [--project <path>]`, the extension's Test Map (the
   button over `wc3.bni`; the World Editor's Test map, which saves
   first). macOS and Linux can't run the Windows game by themselves:

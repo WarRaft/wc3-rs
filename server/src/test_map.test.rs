@@ -35,3 +35,25 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     assert_eq!(issues.len(), 2, "{issues:?}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn reforged_run_by_itself() {
+    let dir = std::env::temp_dir().join(format!("wc3-test-map-reforged-{}", std::process::id()));
+    let game = dir.join("Warcraft III");
+    let mac = game.join("_retail_/x86_64/Warcraft III.app/Contents/MacOS");
+    std::fs::create_dir_all(&mac).unwrap();
+    std::fs::write(mac.join("Warcraft III"), b"").unwrap();
+    std::fs::write(game.join("_retail_/x86_64/Warcraft III.exe"), b"").unwrap();
+    let home = dir.join("home");
+    let (project, _) = crate::project::load(&dir, &format!("[project]\ngame={}\n[test]\nwindow=1\n", game.display()));
+    let map = home.join("Library/Application Support/Blizzard/Warcraft III/Maps/Test/WorldEditTestMap.w3x");
+    let l = launch_with(&project, &game, false, true, &home).unwrap();
+    assert_eq!((l.program, l.args), (mac.join("Warcraft III").to_string_lossy().into_owned(), vec!["-launch".to_string(), "-loadfile".into(), map.to_string_lossy().into_owned(), "-windowmode".into(), "windowed".into()]));
+    assert_eq!(map_path(&game, &home, true), map);
+    // On Windows: its .exe, the map in Documents.
+    let l = launch_with(&project, &game, true, false, &home).unwrap();
+    assert!(l.program.ends_with("Warcraft III.exe") && l.args[2].contains("Documents"), "{l:?}");
+    // The game's folder is it.
+    assert_eq!(game_folder(&project).is_some(), cfg!(any(target_os = "macos", windows)));
+    std::fs::remove_dir_all(&dir).ok();
+}
