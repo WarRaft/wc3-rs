@@ -119,6 +119,12 @@
         "icon": "$(symbol-event)"
       },
       {
+        "command": "wc3.ai.open",
+        "title": "Open in AI Editor",
+        "category": "WC3",
+        "icon": "$(hubot)"
+      },
+      {
         "command": "wc3.wtg.extract",
         "title": "Extract Triggers…",
         "category": "WC3",
@@ -286,6 +292,16 @@
         "priority": "default"
       },
       {
+        "viewType": "wc3.ai",
+        "displayName": "Warcraft III AI Editor",
+        "selector": [
+          {
+            "filenamePattern": "*.{wai,WAI}"
+          }
+        ],
+        "priority": "option"
+      },
+      {
         "viewType": "wc3.wtgTriggers",
         "displayName": "Warcraft III Triggers",
         "selector": [
@@ -357,6 +373,10 @@
         {
           "command": "wc3.wtg.openVisual",
           "when": "(editorLangId == wtg || editorLangId == wct && resourceFilename =~ /^war3map\\.wct$/i) && !activeCustomEditorId"
+        },
+        {
+          "command": "wc3.ai.open",
+          "when": "editorLangId == wai && !activeCustomEditorId"
         },
         {
           "command": "wc3.wtg.extract",
@@ -516,6 +536,11 @@
         {
           "command": "wc3.wtg.openVisual",
           "when": "(editorLangId == wtg || editorLangId == wct && resourceFilename =~ /^war3map\\.wct$/i) && !activeCustomEditorId",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.ai.open",
+          "when": "editorLangId == wai && !activeCustomEditorId",
           "group": "navigation"
         },
         {

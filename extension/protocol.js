@@ -91,6 +91,7 @@ const QUERY = {
     TRIGGER_ANGELSCRIPT: 23,
     COMPLETION: 24,
     FORMAT: 25,
+    OBJECT_NAMES: 26,
 }
 
 /** Symbol kinds, in wire order (`parser_rs::SymbolKind`). */

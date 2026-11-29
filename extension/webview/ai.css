@@ -1,0 +1,162 @@
+body {
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    color: var(--vscode-foreground);
+    background: var(--vscode-editor-background);
+    margin: 0;
+}
+
+.top {
+    position: sticky;
+    top: 0;
+    background: var(--vscode-editor-background);
+    border-bottom: 1px solid var(--vscode-panel-border, #444);
+    padding: 8px 16px 0;
+    z-index: 1;
+}
+
+.top h2 {
+    font-size: 1.2em;
+    font-weight: 600;
+    margin: 0 0 6px;
+}
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+.tabs button, button {
+    background: transparent;
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border, #555);
+    padding: 3px 10px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.tabs button.on {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.as-text {
+    position: absolute;
+    right: 16px;
+    top: 8px;
+}
+
+.page {
+    padding: 12px 16px 32px;
+}
+
+.field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+}
+
+.field > span:first-child {
+    min-width: 11em;
+    color: var(--vscode-descriptionForeground);
+}
+
+input, select {
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, #555);
+    padding: 2px 4px;
+    font: inherit;
+}
+
+input[type=number] {
+    width: 5em;
+}
+
+input.id {
+    width: 4.5em;
+    font-family: var(--vscode-editor-font-family);
+}
+
+input.test {
+    width: 40em;
+    font-family: var(--vscode-editor-font-family);
+}
+
+.idbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.name {
+    color: var(--vscode-descriptionForeground);
+}
+
+.options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14em, 1fr));
+    gap: 4px 12px;
+}
+
+.orders {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.skills {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 3px 0;
+}
+
+.skills > span {
+    min-width: 14em;
+    color: var(--vscode-descriptionForeground);
+}
+
+h3 {
+    font-size: 1em;
+    font-weight: 600;
+    margin: 16px 0 6px;
+}
+
+table.rows {
+    border-collapse: collapse;
+}
+
+table.rows th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--vscode-descriptionForeground);
+    padding: 2px 8px 4px 0;
+}
+
+table.rows td {
+    padding: 2px 8px 2px 0;
+    vertical-align: middle;
+}
+
+td.tools button {
+    padding: 0 6px;
+    margin-left: 2px;
+}
+
+.add {
+    margin-top: 6px;
+}
+
+.group {
+    border: 1px solid var(--vscode-panel-border, #444);
+    padding: 8px;
+    margin: 8px 0;
+}
+
+.group-name {
+    font-weight: 600;
+    margin-bottom: 6px;
+}

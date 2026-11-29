@@ -153,6 +153,7 @@ fn a_rawcode_where_an_objects_id_goes() {
     assert_eq!(a.locations.iter().map(|l| (l.name.as_str(), l.container.as_str())).collect::<Vec<_>>(), [("hfoo", "Hat · item of the map's")]);
     // Not in a string; not where no object goes.
     assert_eq!(rawcode_typed(&ws, &main, Position::new(6, 15)).map(|t| t.0), None);
+    assert_eq!(object_names("hfoo, zzzz,", &names), r#"{"hfoo":["Hat","item"]}"#);
     let missing = rawcode_argument(&ws, &main, Position::new(6, 24)).unwrap();
     assert!(rawcode_hover(&missing, &names).contains("**no such object**: neither the game's nor the map's unit or item"));
 }

@@ -371,7 +371,15 @@ impl<W: Write> Server<W> {
                 let names = self.workspace.names(Path::new(&q.id));
                 index::rawcode_completion(&arg, range, &names)
             });
+            // Objects' names: the project's.
+            let named = (q.kind == Some(index::QueryKind::ObjectNames)).then(|| {
+                // A text form's document (a URI): the file it's of.
+                let path = self.workspace.file(&q.id).and_then(|(d, _)| d.path.clone()).unwrap_or_else(|| std::path::PathBuf::from(&q.id));
+                let names = self.workspace.names(&path);
+                index::Answer { locations: Vec::new(), text: index::object_names(&q.text, &names) }
+            });
             let answer = match q.kind {
+                _ if named.is_some() => named.unwrap_or_default(),
                 _ if rawcode.is_some() => index::Answer { locations: Vec::new(), text: rawcode.unwrap_or_default() },
                 _ if typed.is_some() => typed.unwrap_or_default(),
                 Some(kind) => index::answer(&self.workspace, kind, &q.id, q.pos, &q.text),

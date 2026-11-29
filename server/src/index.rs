@@ -111,6 +111,11 @@ pub enum QueryKind {
     /// `range` a line's indentation and its `name` the new one
     /// (`format::format`). Lines are only moved, never added or removed.
     Format,
+    /// The names of the objects whose ids `query` lists (comma-separated):
+    /// JSON, each id to its name and kind (`{"hfoo": ["Footman", "unit"]}`),
+    /// the game's and the map's objects (`names::Names::objects`); the
+    /// server answers it ([`object_names`]), needing the project's names.
+    ObjectNames,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -358,6 +363,8 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
+        // The server answers it, with the project's names (`object_names`).
+        QueryKind::ObjectNames => return Answer::default(),
         // Anywhere but a manifest: paths to the files the file sees.
         QueryKind::PathLinks if !ws.file(id).and_then(|(d, _)| d.path.as_deref()).is_some_and(crate::project::is_manifest) => return file_links(ws, id),
         QueryKind::PathCompletion | QueryKind::PathLinks => return manifest_paths(ws, kind, id, pos),
@@ -1034,6 +1041,22 @@ pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> Stri
         None => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),
         Some(None) => format!("`'{code}'`: **no such object**: neither the game's nor the map's {}\n\n*`{param}` of `{function}`: {what}*", kinds_words(arg)),
     }
+}
+
+/// [`QueryKind::ObjectNames`]'s answer: each of `ids` (comma-separated)
+/// that's an object's, its name (as World Editor shows it) and kind, the
+/// first kind that has it in `objdata`'s order.
+pub fn object_names(ids: &str, names: &crate::names::Names) -> String {
+    use w3abdhqtu_rs::Kind;
+    const KINDS: [(Kind, &str); 7] = [(Kind::Unit, "unit"), (Kind::Item, "item"), (Kind::Destructable, "destructable"), (Kind::Doodad, "doodad"), (Kind::Ability, "ability"), (Kind::Buff, "buff"), (Kind::Upgrade, "upgrade")];
+    let json = crate::objects::json_string;
+    let mut out = Vec::new();
+    for id in ids.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        if let Some((n, k)) = KINDS.iter().find_map(|(k, word)| names.objects.of.get(k).and_then(|m| m.get(id)).map(|n| (n, *word))) {
+            out.push(format!("{}:[{},{}]", json(id), json(&n.shown()), json(k)));
+        }
+    }
+    format!("{{{}}}", out.join(","))
 }
 
 /// The jassdoc folder `folder` read, once while its `common.j` is

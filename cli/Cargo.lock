@@ -1184,6 +1184,7 @@ dependencies = [
  "w3o-rs",
  "w3r-rs",
  "w3s-rs",
+ "wai-rs",
  "wc3-build",
  "wc3-editor",
  "wc3-server",

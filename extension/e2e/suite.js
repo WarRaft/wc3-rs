@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['wai']
+const CURRENT = ['ai-editor']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,39 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'ai-editor', run: async () => {
+            log("an AI file opened in the AI Editor: its tabs over its text, the objects named; a change on the page into the text, and the text's into the page")
+            const file = path.join(root, 'GruntMaster.wai')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/AI Scripts/GruntMaster.wai', file)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const st = await until(() => api.aiEditors.get(key)?.rendered && api.aiEditors.get(key), 'the AI Editor shown', 60000)
+            check(st.rendered.name === 'Grunt Master', `shown: ${st.rendered.name}`)
+            const named = await until(() => st.rendered.named >= 4 && st.rendered, 'the objects named', 60000)
+            check(named.named >= 4, `named: ${named.named} ids`)
+            st.panel.webview.postMessage({type: 'page', page: 'building'})
+            await until(() => st.rendered.page === 'building', 'the building tab')
+            check(st.rendered.rows === 71, `build priorities: ${st.rendered.rows - 1}`)
+            await shot('ai-editor-building')
+            st.panel.webview.postMessage({type: 'page', page: 'attacking'})
+            await until(() => st.rendered.page === 'attacking', 'the attacking tab')
+            await shot('ai-editor-attacking')
+            // The page's change: into the text, saved into the file.
+            st.panel.webview.postMessage({type: 'setName', name: 'Grunt Boss'})
+            await until(() => st.document.getText().includes('name="Grunt Boss"'), 'the name in the text')
+            await st.document.save()
+            check(fs.readFileSync(file).includes(Buffer.from('Grunt Boss\0')), 'saved into the file')
+            // The text's change: on the page.
+            const edit = new vscode.WorkspaceEdit()
+            const text = st.document.getText()
+            const at = text.indexOf('name="Grunt Boss"')
+            edit.replace(st.document.uri, new vscode.Range(st.document.positionAt(at), st.document.positionAt(at + 17)), 'name="Grunt King"')
+            await vscode.workspace.applyEdit(edit)
+            await until(() => st.rendered.name === 'Grunt King', 'the text\'s change on the page')
+            check(true, 'the text\'s change shown')
+            await vscode.commands.executeCommand('workbench.action.files.revert')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'wai', run: async () => {
             log("an AI editor's file (.wai) shown as text, its conditions as a trigger's lines; an edit saved back into the file")
             const file = path.join(root, 'GruntMaster.wai')

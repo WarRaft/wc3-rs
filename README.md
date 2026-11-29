@@ -36,9 +36,20 @@ item's details are in its section below):
     the server's `ai.rs`, the functions' parameter counts from the
     layers' `TriggerData.txt` and `AIEditorData.txt`, `Names::
     ai_functions`; VS Code shows and saves it, e2e `wai`; MCP
-    `wai_text`, `wai_write`); (3) the AI Editor's panel in the World
-    Editor (heroes and skills, build, harvest, targets, groups and
-    waves, conditions as the trigger editor's phrases); (4) the script
+    `wai_text`, `wai_write`); (3) done: the AI Editor (`wc3.ai`,
+    `extension/ai-editor.js`, `webview/ai.js`): a `.wai` opens in it
+    (WC3: Open in AI Editor over its text), World Editor's tabs over its
+    text form: General (name, race, workers and buildings, the options),
+    Heroes (three, the chances of their orders, skills), Conditions,
+    Building, Harvesting, Targets, Attacking (minimum forces, delay,
+    repeat, waves, groups and their units); every change written back
+    into the text as `wai_rs::text` writes it (the page's own reading and
+    writing give Blizzard's two back unchanged), the text's own changes
+    on the page at once; objects named beside their ids (the server's
+    `OBJECT_NAMES` query, the project's game and map), the AI's heroes
+    (`1HIA`) by theirs. A condition's test is typed as a trigger's line
+    for now (the trigger editor's phrases for it are next). e2e
+    `ai-editor`; (4) the script
     it makes (`.ai` over `common.ai`), as World Editor's Export: done
     in `wai_rs::script` (byte for byte as World Editor 1.26 exported
     Blizzard's two, the user's exports in `../wai-rs/tests/blizzard`,
