@@ -207,7 +207,9 @@ imports in their editors, and every file of it as text too.
   (`A/Map.w3x` into `A/Map`; a folder there that isn't empty: written
   over, or another place), and its project takes that folder as its root
   in the map's place; while some of its files have no name the map stays
-  a root under the folder, for them. The map itself isn't changed.
+  a root under the folder, for them, unchanged. With every file named it
+  has nothing the folder hasn't: it's moved to the trash, out of the
+  roots (and of the workspace's folders).
 - Maps as folders: **Open Map as Folder** (in the Explorer's context
   menu of a `.w3x` / `.w3m`, on the page a map file opens in, or from the
   WC3 Maps list) adds the map to the workspace as a folder. Its files are

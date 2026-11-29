@@ -1372,8 +1372,10 @@ vscode.postMessage({type: 'ready'})
      * `A/Map`), which its project (the `wc3.bni` above it, the map one of
      * its roots) takes as a root in the map's place; the map is kept under
      * it while some of its files have no name (Restore (listfile) finds
-     * them), since a folder can't hold a file by its hash. The map itself
-     * isn't changed. A folder there that isn't empty: asked whether to
+     * them), since a folder can't hold a file by its hash; with every file
+     * named, the map has nothing left the folder hasn't: it goes (to the
+     * trash), out of the roots and of the workspace's folders. A folder
+     * there that isn't empty: asked whether to
      * write over it or where else. `options` for the tests: `{to,
      * overwrite}`. What was done, or null.
      */
@@ -1391,7 +1393,7 @@ vscode.postMessage({type: 'ready'})
         if (!options.to) {
             const go = await window.showInformationMessage(
                 `Convert ${path.basename(map)} to a folder?`,
-                {modal: true, detail: `Its files are written into ${workspace.asRelativePath(folder)}, beside it${project ? `, and the project takes that folder as its root in the map's place` : ''}. A map is always worked on as one root: a file in the folder is the map's file. Files without a name (a protected map's) can't be written into a folder: the map stays under the folder for them. ${path.basename(map)} itself isn't changed.`},
+                {modal: true, detail: `Its files are written into ${workspace.asRelativePath(folder)}, beside it${project ? `, and the project takes that folder as its root in the map's place` : ''}. A map is always worked on as one root: a file in the folder is the map's file. Files without a name (a protected map's) can't be written into a folder: the map stays under the folder for them, unchanged. With every file named, ${path.basename(map)} is moved to the trash.`},
                 'Convert',
             )
             if (go !== 'Convert') return null
@@ -1424,12 +1426,26 @@ vscode.postMessage({type: 'ready'})
             window.showErrorMessage(`WC3: ${path.basename(map)} not converted: ${e.message}`)
             return {error: e.message}
         }
-        const rooted = project ? roots.folderForMap(project, map, folder, said.unnamed > 0) : false
-        const result = {...said, folder, rooted, kept: said.unnamed > 0}
+        const kept = said.unnamed > 0
+        const rooted = project ? roots.folderForMap(project, map, folder, kept) : false
+        // Nothing left in it the folder hasn't: it goes.
+        let removed = false
+        if (!kept) {
+            const asFolder = (workspace.workspaceFolders ?? []).findIndex(f => f.uri.toString() === mapFolderUri(map).toString())
+            if (asFolder >= 0) workspace.updateWorkspaceFolders(asFolder, 1)
+            try {
+                await workspace.fs.delete(Uri.file(map), {useTrash: !options.noTrash})
+                removed = true
+            } catch (e) {
+                window.showWarningMessage(`WC3: ${path.basename(map)} couldn't be moved to the trash: ${e.message}`)
+            }
+        }
+        const result = {...said, folder, rooted, kept, removed}
         const where = workspace.asRelativePath(folder)
         window.showInformationMessage(
             `WC3: ${said.written} files of ${path.basename(map)} written into ${where}` +
-            (rooted ? (said.unnamed ? `, the project's root over the map; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : said.unnamed ? `; ${said.unnamed} files without a name stay only in the map.` : '.'),
+            (rooted ? (kept ? `, the project's root over the map; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : kept ? `; ${said.unnamed} files without a name stay only in the map.` : '.') +
+            (removed ? ` ${path.basename(map)} moved to the trash.` : ''),
             'Reveal',
         ).then(c => c && commands.executeCommand('revealInExplorer', Uri.file(folder)))
         return result

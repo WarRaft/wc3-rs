@@ -92,13 +92,16 @@ async function steps(only) {
                 const file = path.join(project, 'Map.w3x')
                 fs.copyFileSync(from, file)
                 fs.writeFileSync(path.join(project, 'wc3.bni'), `${base}\n[map]\nroot=Map.w3x\n`)
-                const result = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map')})
+                const result = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map'), noTrash: true})
                 const bni = fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')
                 check(result && !result.error && result.written > 0, `${name}: ${result?.written} files written, ${result?.unnamed} without a name${result?.error ? ` ERROR ${result.error}` : ''}`)
                 check(result.kept ? /root=Map\.w3x\nroot=Map\n/.test(bni) : /root=Map\n/.test(bni) && !/Map\.w3x/.test(bni), `${name}: the roots ${JSON.stringify(bni.slice(bni.indexOf('[map]')))}`)
                 check(fs.existsSync(path.join(project, 'Map', 'war3map.w3e')), `${name}: war3map.w3e in the folder`)
-                const again = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map'), overwrite: true})
-                check(again.written === result.written, `${name}: written over when asked`)
+                check(fs.existsSync(file) === result.kept, `${name}: the map ${result.kept ? 'kept for its files without a name' : 'gone, nothing left in it'}`)
+                if (result.kept) {
+                    const again = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map'), overwrite: true})
+                    check(again.written === result.written, `${name}: written over when asked`)
+                }
             }
             await vscode.commands.executeCommand('workbench.view.explorer')
             await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(path.join(root, 'to-folder-protected', 'Map', 'war3map.w3e')))
