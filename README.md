@@ -87,11 +87,17 @@ item's details are in its section below):
     `war3mapMap.blp` and `war3map.mmp` (`wc3_editor::minimap`), through
     `Session::derive` (save's own code). On three Blizzard maps: the
     icons byte for byte, the pathing 99.3–99.6% of cells;
-  - `game_read` / `game_find`: a file as the project's layers find it
-    (`game=` and roots, last found wins: `game::Lookup`), and whether a
-    path is there and where from; then a check of the paths a map names
-    (models, icons, sounds in object data and code) that neither its
-    imports nor the game have;
+  - done: `game_read` / `game_find`, a file as the project's layers find
+    it (`game=` and roots, last found wins: `game::Lookup`; with a kind
+    as the game looks a resource up, `resource::find`), whether paths
+    are there and where from, the names matching a mask; `game_missing`,
+    the paths a map names that neither its files nor the game's have:
+    the object data's models, icons and textures (a doodad's or
+    destructable's model of variations its first, `Name0`; `.mdl`
+    alone, the "no model" way, not a path), the sounds' files, the
+    script's string literals with a resource's extension. On the
+    projects' maps what it finds is missing indeed (Diablo's stripped
+    imports; `null.mdl`, `dammi.mdl`: a model left out on purpose);
   - `code_format` (`format.rs`); `blp_image` (BLP, DDS, TGA to PNG) and
     `blp_write` (PNG to BLP, libjpeg-turbo's JPEG); `trg_jass` in Lua and
     AngelScript (the server's `TriggerLua`, `TriggerAngelScript`); FDF
