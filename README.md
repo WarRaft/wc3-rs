@@ -112,7 +112,9 @@ item's details are in its section below):
     layers have, with its text) and `code_check` saying it checks frame
     files too (the workspace's `check_frames`: the sources' `.fdf` and
     `.toc`);
-  - `test_map` (only when asked: it runs the game).
+  - done: `test_map` (`test_map::run`, as `wc3 test`; its description
+    tells the model to run it only when the user asks: it starts the
+    game).
 - **vJASS's names, what's left** (`jass-rs`'s Symbols, `names`):
   - done: a struct's members are its struct's (two structs' `path` two
     symbols, in navigation and rename alike), by the type a use is on
