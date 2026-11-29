@@ -109,6 +109,14 @@ async function steps(only) {
             st.panel.webview.postMessage({type: 'setParam', index: 12, path: '2', kind: 'value', value: '300'})
             await until(() => st.document.getText().includes('test=OperatorCompareInteger(GetWood(), OperatorLess, "300")'), 'the parameter in the text')
             check(true, 'a parameter set through the phrase')
+            // Its script, as World Editor exports it (byte for byte but the date).
+            const out = path.join(root, 'GruntMaster.ai')
+            await vscode.commands.executeCommand('wc3.ai.export', {uri: vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString(), to: out})
+            await until(() => st.exported === out, 'the script exported', 30000)
+            const ours = fs.readFileSync(out, 'utf8').replace(/Date: .*\r\n/, '')
+            const theirs = fs.readFileSync('/Volumes/TrascendSSD/Work/wai-rs/tests/blizzard/GruntMaster.ai', 'utf8').replace(/Date: .*\r\n/, '')
+            const changedWood = theirs.replace('( GetWood(  ) < 400 )', '( GetWood(  ) < 300 )')
+            check(ours === changedWood, `exported: ${ours.length} chars, as World Editor's (its Wood Low 300 now)`)
             // The page's change: into the text, saved into the file.
             st.panel.webview.postMessage({type: 'setName', name: 'Grunt Boss'})
             await until(() => st.document.getText().includes('name="Grunt Boss"'), 'the name in the text')

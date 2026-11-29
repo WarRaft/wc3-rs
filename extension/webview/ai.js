@@ -588,11 +588,13 @@
             }
             return b
         }))
-        const asText = el('button', {className: 'as-text', textContent: 'Open as Text'})
+        const asText = el('button', {textContent: 'Open as Text'})
         asText.onclick = () => vscode.postMessage({type: 'openText'})
+        const exported = el('button', {textContent: 'Export AI Script', title: 'The .ai World Editor exports of it'})
+        exported.onclick = () => vscode.postMessage({type: 'export'})
         const body = PAGES.find(p => p[0] === page)[2]()
         const scroll = document.scrollingElement.scrollTop
-        root.replaceChildren(el('div', {className: 'top'}, el('h2', {textContent: `${model.head.name || file}`}), tabs, asText), el('div', {className: 'page'}, body))
+        root.replaceChildren(el('div', {className: 'top'}, el('h2', {textContent: `${model.head.name || file}`}), tabs, el('div', {className: 'top-buttons'}, exported, asText)), el('div', {className: 'page'}, body))
         document.scrollingElement.scrollTop = scroll
         // What's shown, for the tests.
         vscode.postMessage({type: 'rendered', page, name: model.head.name, rows: root.querySelectorAll('table.rows tr').length, named: root.querySelectorAll('.name:not(:empty)').length})

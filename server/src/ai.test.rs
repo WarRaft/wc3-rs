@@ -48,3 +48,11 @@ fn a_condition_through_the_trigger_editor() {
     assert!(condition(op::CATALOG, test, &names).contains("OperatorCompareInteger"));
     assert!(condition(op::EDIT, &format!("{test}\n{}\n9\nvalue\n1", crate::triggers::op::SET_PARAM), &names).contains("error"));
 }
+
+#[test]
+fn the_script_of_the_text() {
+    let names = crate::names::Names::default();
+    let answer = condition(op::SCRIPT, &format!("Sun Nov 29 10:44:57 2026\n{TEXT}"), &names);
+    assert!(answer.starts_with("{\"script\":\"//====") && answer.contains("//   Date: Sun Nov 29 10:44:57 2026") && answer.contains("set gCond_Many = "), "{answer}");
+    assert!(condition(op::SCRIPT, "now\n[wai]\nrace=x\n", &names).contains("isn't a number"));
+}

@@ -55,8 +55,12 @@ item's details are in its section below):
     its choices, edited, the condition line it then has), with the AI
     editor's functions among the calls (`Names::ai_ui`:
     `[AIFunctions]`, `[AIFunctionStrings]`, `wai_rs::trigger_data_with_ai`,
-    `trigger_strings_with_ai`); objects' ids in it named. e2e
-    `ai-editor`; (4) the script
+    `trigger_strings_with_ai`); objects' ids in it named. Export AI
+    Script: the `.ai` World Editor exports of the text as it is now
+    (`ai::condition`'s `op::SCRIPT`, `wai_rs::script`, the date local
+    time as World Editor writes it), saved where the user picks (beside
+    the file by default). e2e `ai-editor` (the export as World Editor's
+    byte for byte but the date); (4) the script
     it makes (`.ai` over `common.ai`), as World Editor's Export: done
     in `wai_rs::script` (byte for byte as World Editor 1.26 exported
     Blizzard's two, the user's exports in `../wai-rs/tests/blizzard`,

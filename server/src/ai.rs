@@ -59,6 +59,10 @@ pub mod op {
     pub const CHOICES: u32 = 1;
     pub const EDIT: u32 = 2;
     pub const CATALOG: u32 = 3;
+    /// The AI's script (`.ai`), of the whole text form (the query's lines
+    /// after the first, which is the date World Editor writes in it):
+    /// `{"script": "..."}` or `{"error": "..."}`.
+    pub const SCRIPT: u32 = 4;
 }
 
 /// A test as a trigger of one condition, for the trigger editor's
@@ -77,6 +81,17 @@ fn as_trigger(test: &str) -> (String, usize) {
 /// `op::CATALOG` the condition functions (`triggers::catalog`).
 pub fn condition(op: u32, query: &str, names: &crate::names::Names) -> String {
     let js = crate::objects::json_string;
+    if op == op::SCRIPT {
+        let (date, text) = query.split_once('\n').unwrap_or(("", query));
+        let parsed = wai_rs::text::from_text(text);
+        return match parsed.ai {
+            Some(ai) => format!("{{\"script\":{}}}", js(&wai_rs::script::script(&ai, &names.ai_words, date.trim()))),
+            None => {
+                let e = &parsed.errors[0];
+                format!("{{\"error\":{}}}", js(&format!("line {}: {}", e.line, e.message)))
+            }
+        };
+    }
     let (test, rest) = query.split_once('\n').unwrap_or((query, ""));
     let (text, line) = as_trigger(test.trim());
     let ui = &names.ai_ui;

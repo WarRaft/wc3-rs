@@ -24,6 +24,39 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open editors, by their document's URI, for the tests. */
     const editors = new Map()
+
+    /**
+     * The AI's script (`.ai`), as World Editor exports it, of the text as
+     * it is now: written to `to`, else where the user picks (beside the
+     * file, its name `.ai`). Where it went, or why not.
+     */
+    async function exportScript(state, to) {
+        const {document} = state
+        // World Editor's date, local time: `Sun Nov 29 10:44:57 2026`.
+        const d = new Date()
+        const two = n => String(n).padStart(2, '0')
+        const date = `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${String(d.getDate()).padStart(2, ' ')} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${d.getFullYear()}`
+        const answer = await query(QUERY.AI_CONDITION, idOf(document), {line: 0, character: 4}, `${date}\n${document.getText()}`)
+        let parsed = {}
+        try {
+            parsed = JSON.parse(answer?.text || '{}')
+        } catch {}
+        if (!parsed.script) {
+            window.showErrorMessage(`WC3: can't export the AI script: ${parsed.error ?? 'no answer from the server'}`)
+            return null
+        }
+        const file = document.uri.fsPath
+        const target = to ? Uri.file(to) : await window.showSaveDialog({
+            defaultUri: Uri.file(path.join(path.dirname(file), path.basename(file).replace(/\.wai$/i, '') + '.ai')),
+            filters: {'AI script': ['ai']},
+            title: 'Export AI Script',
+        })
+        if (!target) return null
+        await workspace.fs.writeFile(target, Buffer.from(parsed.script, 'utf8'))
+        state.exported = target.fsPath
+        window.setStatusBarMessage(`WC3: AI script exported to ${path.basename(target.fsPath)}`, 5000)
+        return target.fsPath
+    }
     const editor = {
         resolveCustomTextEditor(document, panel) {
             const {webview} = panel
@@ -67,6 +100,8 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
                         parsed = JSON.parse(answer?.text || '{}')
                     } catch {}
                     webview.postMessage({type: 'condition', id: msg.id, answer: parsed})
+                } else if (msg.type === 'export') {
+                    await exportScript(state, msg.to)
                 } else if (msg.type === 'openText') {
                     await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
                 } else if (msg.type === 'shown') {
@@ -85,6 +120,11 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
     }
     context.subscriptions.push(
         window.registerCustomEditorProvider('wc3.ai', editor, {supportsMultipleEditorsPerDocument: true, webviewOptions: {retainContextWhenHidden: true}}),
+        // For the tests: export without a dialog (`{uri, to}`: the text's URI, the file).
+        commands.registerCommand('wc3.ai.export', async ({uri, to}) => {
+            const state = editors.get(uri)
+            return state ? exportScript(state, to) : null
+        }),
         commands.registerCommand('wc3.ai.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
             if (file) commands.executeCommand('vscode.openWith', Uri.file(file.fsPath).with({scheme: OBJECTS_SCHEME}), 'wc3.ai')

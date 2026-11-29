@@ -41,10 +41,12 @@ body {
     color: var(--vscode-button-foreground);
 }
 
-.as-text {
+.top-buttons {
     position: absolute;
     right: 16px;
     top: 8px;
+    display: flex;
+    gap: 4px;
 }
 
 .page {
