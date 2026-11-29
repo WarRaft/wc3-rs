@@ -84,18 +84,20 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'new-map', run: async () => {
-            log("A new map: a project with no root asked one; a folder made its root with a new map's files (World Editor's 64 by 64 Lordaeron Summer), drawn")
+            log("A new map: a project with no root asked one; a folder made its root with a new map's files (World Editor's, 64 by 64 of Northrend's snow), drawn")
             const project = path.join(root, 'new-map')
             fs.rmSync(project, {recursive: true, force: true})
             fs.mkdirSync(project, {recursive: true})
             fs.writeFileSync(path.join(project, 'wc3.bni'), fs.readFileSync(manifest.fsPath, 'utf8').replace(/\[map\][^[]*/, ''))
             const we = await vscode.commands.executeCommand('wc3.editor.open', {root: project})
-            we.test = {pick: items => items.find(i => i.create), create: path.join(project, 'map'), size: 64}
+            we.test = {pick: items => items.find(i => i.create), create: path.join(project, 'map'), tileset: 'N', fill: 'Nsnw', size: 64}
             await until(() => we.drawn || we.error && we.asked > 1, 'the new map drawn', 180000)
             check(!!we.drawn, `drawn: ${we.map?.name} ${we.map?.width}x${we.map?.height}`)
             check(/root=map/.test(fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')), 'the folder its root')
             const made = fs.readdirSync(path.join(project, 'map')).sort()
             check(['war3map.doo', 'war3map.w3e', 'war3map.w3i', 'war3map.wts', 'war3mapUnits.doo'].every(n => made.includes(n)), `its files: ${made.join(', ')}`)
+            const w3e = fs.readFileSync(path.join(project, 'map', 'war3map.w3e'))
+            check(String.fromCharCode(w3e[8]) === 'N' && w3e.includes(Buffer.from('Nsnw')) && w3e.includes(Buffer.from('CNsn')), "Northrend's tiles and cliffs")
             await sleep(1500)
             await shot('new-map')
             await vscode.commands.executeCommand('wc3.editor.close', {root: project})

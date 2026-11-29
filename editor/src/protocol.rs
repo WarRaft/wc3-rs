@@ -75,7 +75,7 @@
 //! | 53 | `GroupRotate` | things each turned where it stands: the things, `f32` radians; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
-//! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells; answered as `Reload` |
+//! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells, the tileset's letter, the ground tile it's of; answered as `Reload` |
 //! | 59 | `SaveInto` | the files a `Save` found in none of the roots (`Missing`) saved into this root (a path: a folder or a map); answered as `Save` |
 //! | 58 | `ObjectImport` | `u8` kind, a path on disk: object data read from there in place of the kind's; answered by `ObjectList` and `State` |
 //! | 55 | `ConstantsAsk` | `u8` which (0 the gameplay constants, 1 the game interface: `constants::BOOKS`); answered by `Constants` |
@@ -117,7 +117,7 @@
 //! | 156 | `SoundFiles` | the sound files of the game's and the map's layers (`.wav`, `.mp3`, `.flac`, `.ogg`): a list of names, sorted |
 //! | 157 | `MapName` | its kind, the name (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...; empty: none), what was picked or why none |
 //! | 158 | `MapFound` | the name, `u8` what it is (0 nothing, 1 a thing placed, 2 a region, 3 a camera), `u8` a thing's file, `u32` its index (or the region's, the camera's), `f32` where (the game's units, x, y, z), what it is in words or why nothing |
-//! | 161 | `Missing` | what isn't in the map's roots: a list of (what, value): `open` and a file the map can't be opened without (none: it has no root), `save` and a file a `Save` found in none of them (kept unsaved: `SaveInto` puts it in one), `root` and each root, first first |
+//! | 161 | `Missing` | what isn't in the map's roots: a list of (what, value): `open` and a file the map can't be opened without (none: it has no root), `save` and a file a `Save` found in none of them (kept unsaved: `SaveInto` puts it in one), `root` and each root, first first; for `open`, `tileset` and each tileset a new map may be of (`newmap::tilesets`): its letter, name and its ground tiles' ids and names, tab-separated |
 //! | 160 | `Constants` | the gameplay constants or the game interface: `u8` which, `u8` the map's own (`war3mapMisc.txt`, `war3mapSkin.txt`), a list of (id, name, key, type, value, the game's value, min, max), all text |
 //! | 159 | `Pasted` | the things a `Paste` made: a list of (`u8` file, `u32` index) |
 //! | 141 | `Icons` | a list of (`u8` kind, id, `u32` width, height, RGBA; 0 by 0 for none) |
@@ -355,7 +355,7 @@ pub enum ClientMsg {
     /// Kind 59.
     SaveInto { root: String },
     /// Kind 60.
-    NewMap { root: String, width: u32, height: u32 },
+    NewMap { root: String, width: u32, height: u32, tileset: String, fill: String },
 }
 
 /// A tile the tile setter offers: its id, name, tileset's letter (its
@@ -831,7 +831,7 @@ impl ClientMsg {
             kind::OBJECT_NEW => Some(ClientMsg::ObjectNew { kind: r.u8()?, base: r.string()? }),
             kind::OBJECT_DELETE => Some(ClientMsg::ObjectDelete { kind: r.u8()?, id: r.string()? }),
             kind::SAVE_INTO => Some(ClientMsg::SaveInto { root: r.string()? }),
-            kind::NEW_MAP => Some(ClientMsg::NewMap { root: r.string()?, width: r.u32()?, height: r.u32()? }),
+            kind::NEW_MAP => Some(ClientMsg::NewMap { root: r.string()?, width: r.u32()?, height: r.u32()?, tileset: r.string()?, fill: r.string()? }),
             kind::SOUND_NEW => Some(ClientMsg::SoundNew { file: r.string()? }),
             kind::SOUND_SET => Some(ClientMsg::SoundSet { index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
@@ -1084,10 +1084,12 @@ impl ClientMsg {
                 w.string(root);
                 kind::SAVE_INTO
             }
-            ClientMsg::NewMap { root, width, height } => {
+            ClientMsg::NewMap { root, width, height, tileset, fill } => {
                 w.string(root);
                 w.u32(*width);
                 w.u32(*height);
+                w.string(tileset);
+                w.string(fill);
                 kind::NEW_MAP
             }
             ClientMsg::SoundNew { file } => {

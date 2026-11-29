@@ -1,6 +1,7 @@
 //! A new map's files, as World Editor makes them (HiveWE's New Map, its
-//! values checked against Blizzard's maps): a flat Lordaeron Summer
-//! terrain of grass at layer 2 (`war3map.w3e`), its info (`war3map.w3i`:
+//! values checked against Blizzard's maps): a flat terrain of a tileset
+//! (its ground tiles and cliffs as World Editor gives a new map: see
+//! [`tilesets`]), of one tile at layer 2 (`war3map.w3e`), its info (`war3map.w3i`:
 //! the playable area inside World Editor's boundary of 6, 6, 4 and 8
 //! cells left, right, bottom, top; the camera bounds 4 and 2 cells in
 //! from it; one player, one force), its strings (`war3map.wts`) and no
@@ -14,7 +15,7 @@ use parser_rs::bin::Rawcode;
 pub const BOUNDARY: [i32; 4] = [6, 6, 4, 8];
 
 /// What a new map is.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct NewMap {
     /// In cells (the terrain has a point more each way).
     pub width: u32,
@@ -22,6 +23,97 @@ pub struct NewMap {
     /// For Reforged (1.32 and later: `war3map.w3i` 31, skins in the
     /// placement files), else the classic game's (1.26: 25).
     pub reforged: bool,
+    /// The tileset's letter, its ground tiles and cliffs ([`tilesets`]),
+    /// and the tile the ground is of (one of `ground`).
+    pub tileset: u8,
+    pub ground: Vec<String>,
+    pub cliffs: Vec<String>,
+    pub fill: String,
+}
+
+impl NewMap {
+    /// World Editor's first map: Lordaeron Summer, grass (HiveWE's).
+    pub fn lordaeron(width: u32, height: u32, reforged: bool) -> NewMap {
+        NewMap {
+            width,
+            height,
+            reforged,
+            tileset: b'L',
+            ground: ["Ldrt", "Ldro", "Ldrg", "Lrok", "Lgrs", "Lgrd"].map(String::from).to_vec(),
+            cliffs: ["CLdi", "CLgr"].map(String::from).to_vec(),
+            fill: "Lgrs".into(),
+        }
+    }
+}
+
+/// A tileset a new map may be of: its letter and name, its ground tiles
+/// (id, name) and cliffs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TilesetChoice {
+    pub letter: char,
+    pub name: String,
+    pub ground: Vec<(String, String)>,
+    pub cliffs: Vec<String>,
+}
+
+/// The tilesets of the game's `UI\WorldEditData.txt` `[TileSets]`, in
+/// its order, each with the ground tiles World Editor gives a new map of
+/// it (the ones `[TileSets]` lists after its blight when it does, else
+/// `TerrainArt\Terrain.slk`'s of its letter, in the table's order: 16 at
+/// most) and the cliffs whose ground is one of them
+/// (`TerrainArt\CliffTypes.slk`). Lordaeron Summer so: `Ldrt Ldro Ldrg
+/// Lrok Lgrs Lgrd`, `CLdi CLgr`.
+pub fn tilesets(game: &wc3_server::game::Game) -> Vec<TilesetChoice> {
+    let names = wc3_server::names::Names::load(game);
+    let ordered = |name: &str| -> Vec<Vec<String>> {
+        let Some((bytes, _)) = game.read(name) else { return Vec::new() };
+        let table = slk_rs::Table::new(&slk_rs::parse(&String::from_utf8_lossy(&bytes)));
+        (1..=table.rows()).map(|r| (1..=table.cols()).map(|c| table.text(r, c).trim().to_string()).collect()).collect()
+    };
+    let column = |rows: &[Vec<String>], name: &str| rows.first().and_then(|h| h.iter().position(|c| c.eq_ignore_ascii_case(name)));
+    let terrain = ordered("TerrainArt\\Terrain.slk");
+    let cliff_rows = ordered("TerrainArt\\CliffTypes.slk");
+    let ground_col = column(&cliff_rows, "groundTile");
+    let letters: Vec<(char, Vec<String>)> = game
+        .read_patched("UI\\WorldEditData.txt")
+        .map(|text| {
+            let doc = bni_rs::parse(&text);
+            doc.section("TileSets")
+                .map(|s| {
+                    s.items
+                        .iter()
+                        .filter_map(|i| {
+                            let key = i.key.as_ref()?.text.trim().to_string();
+                            let letter = key.chars().next().filter(|_| key.len() == 1)?;
+                            let listed = i.fields.iter().skip(2).map(|f| f.text().trim().trim_matches('"').to_string()).filter(|t| t.len() == 4).collect();
+                            Some((letter, listed))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    letters
+        .into_iter()
+        .map(|(letter, listed)| {
+            let mut ground: Vec<String> = if listed.is_empty() {
+                terrain.iter().skip(1).filter_map(|r| r.first()).filter(|id| id.len() == 4 && id.starts_with(letter)).cloned().collect()
+            } else {
+                listed
+            };
+            ground.truncate(16);
+            let cliffs = ground_col
+                .map(|g| cliff_rows.iter().skip(1).filter(|r| r.get(g).is_some_and(|t| ground.contains(t))).filter_map(|r| r.first().cloned()).collect())
+                .unwrap_or_default();
+            TilesetChoice {
+                letter,
+                name: names.tilesets.get(&letter).cloned().unwrap_or_else(|| letter.to_string()),
+                ground: ground.iter().map(|id| (id.clone(), names.ground.get(id).cloned().unwrap_or_else(|| id.clone()))).collect(),
+                cliffs,
+            }
+        })
+        .filter(|t| !t.ground.is_empty())
+        .collect()
 }
 
 /// World Editor's ground variations and their chances out of 570 (the
@@ -46,12 +138,12 @@ fn variation(draw: u32) -> u8 {
 }
 
 /// The terrain: every point at height 0 (`0x2000`), water at its level
-/// 0, the boundary's points marked the map's edge, grass with World
+/// 0, the boundary's points marked the map's edge, its tile with World
 /// Editor's random variations (the same every time for a size), layer 2,
 /// no cliff texture.
 pub fn terrain(n: &NewMap) -> w3e_rs::Terrain {
-    let ground: Vec<Rawcode> = ["Ldrt", "Ldro", "Ldrg", "Lrok", "Lgrs", "Lgrd"].iter().map(|s| Rawcode::parse(s).expect("four characters")).collect();
-    let grass = 4;
+    let ground: Vec<Rawcode> = n.ground.iter().filter_map(|s| Rawcode::parse(s)).collect();
+    let fill = n.ground.iter().position(|g| *g == n.fill).unwrap_or(0) as u16;
     let (w, h) = (n.width + 1, n.height + 1);
     let [left, right, bottom, top] = BOUNDARY.map(|b| b as u32);
     let mut seed: u32 = 0x9E37_79B9 ^ (n.width << 16 | n.height);
@@ -67,7 +159,7 @@ pub fn terrain(n: &NewMap) -> w3e_rs::Terrain {
             let mut p = w3e_rs::Point { height: w3e_rs::ZERO_HEIGHT, water: 0, flags: 0, variation: 0, layer: 0 };
             p.set_water_height(w3e_rs::ZERO_HEIGHT);
             p.set_edge(edge);
-            p.set_texture(w3e_rs::Version::of(11), grass);
+            p.set_texture(w3e_rs::Version::of(11), fill);
             p.set_ground_variation(variation(seed % 570));
             p.set_layer_height(2);
             p.set_cliff_texture(15);
@@ -76,10 +168,10 @@ pub fn terrain(n: &NewMap) -> w3e_rs::Terrain {
     }
     w3e_rs::Terrain {
         version: 11,
-        tileset: b'L',
+        tileset: n.tileset,
         custom_tilesets: 1,
         ground,
-        cliffs: ["CLdi", "CLgr"].iter().map(|s| Rawcode::parse(s).expect("four characters")).collect(),
+        cliffs: n.cliffs.iter().filter_map(|s| Rawcode::parse(s)).collect(),
         width: w,
         height: h,
         offset_x: -(n.width as f32) * 64.0,
@@ -126,7 +218,7 @@ pub fn info(n: &NewMap) -> w3i_rs::Info {
     i.playable_width = w - left - right;
     i.playable_height = h - bottom - top;
     i.flags = 0x10 | 0x400 | 0x800 | 0x1000 | 0x4000 | 0x8000;
-    i.tileset = b'L';
+    i.tileset = n.tileset;
     i.fog = w3i_rs::Fog { style: 0, start_z: 3000.0, end_z: 5000.0, density: 0.5, color: [0, 0, 0, 255] };
     i.water_color = [255, 255, 255, 255];
     i.camera_distance = [1250, 1250];
@@ -143,6 +235,9 @@ pub fn strings() -> String {
 
 /// Every file of a new map `n`, by its name in the map.
 pub fn files(n: &NewMap) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    if n.ground.is_empty() || !n.ground.contains(&n.fill) {
+        return Err(format!("the ground tile {} isn't one of the tileset's", n.fill));
+    }
     if n.width < 32 || n.height < 32 || n.width > 480 || n.height > 480 || n.width % 32 != 0 || n.height % 32 != 0 {
         return Err(format!("a map is 32 to 480 cells each way, a multiple of 32 ({} by {} isn't)", n.width, n.height));
     }

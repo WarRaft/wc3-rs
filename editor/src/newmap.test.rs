@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_new_map_as_world_editor_makes_it() {
-    let n = NewMap { width: 64, height: 64, reforged: false };
+    let n = NewMap::lordaeron(64, 64, false);
     let made = files(&n).unwrap();
     let names: Vec<&str> = made.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, ["war3map.w3e", "war3map.w3i", "war3map.wts", "war3map.doo", "war3mapUnits.doo"]);
@@ -33,21 +33,55 @@ fn a_new_map_as_world_editor_makes_it() {
         assert!(counts[&v] > 500, "{counts:?}");
     }
     // Reforged's: info 31, the placement files with skins.
-    let r = files(&NewMap { width: 96, height: 128, reforged: true }).unwrap();
+    let r = files(&NewMap::lordaeron(96, 128, true)).unwrap();
     assert_eq!(w3i_rs::parse(&r[1].1).unwrap().version, 31);
-    assert!(files(&NewMap { width: 50, height: 64, reforged: false }).is_err());
+    assert!(files(&NewMap::lordaeron(50, 64, false)).is_err());
 }
 
 #[test]
 fn a_new_map_written_into_a_root_opens() {
     let dir = crate::testdir::TestDir::new("newmap");
     dir.write("wc3.bni", b"[map]\nroot=map\n");
-    write(&dir.path().join("map"), &NewMap { width: 32, height: 32, reforged: false }).unwrap();
+    write(&dir.path().join("map"), &NewMap::lordaeron(32, 32, false)).unwrap();
     let s = crate::session::Session::open(dir.path()).unwrap();
     let crate::protocol::ServerMsg::Map(m) = s.map_msg() else { panic!() };
     assert_eq!((m.name.as_str(), m.width, m.height), ("Just another Warcraft III map", 33, 33), "the points: a cell more");
     // Made only where there's none: a file there is kept.
     std::fs::write(dir.path().join("map/war3map.wts"), "STRING 1\n{\nMine\n}\n").unwrap();
-    write(&dir.path().join("map"), &NewMap { width: 64, height: 64, reforged: false }).unwrap();
+    write(&dir.path().join("map"), &NewMap::lordaeron(64, 64, false)).unwrap();
     assert!(std::fs::read_to_string(dir.path().join("map/war3map.wts")).unwrap().contains("Mine"));
+}
+
+#[test]
+fn a_tilesets_ground_and_cliffs_from_the_games_tables() {
+    let dir = crate::testdir::TestDir::new("newmap-tilesets");
+    dir.write("game/UI/WorldEditData.txt", b"[TileSets]\nL=WESTRING_LOCALE_LORDAERON_SUMMER,TerrainArt\\Blight\\Lords_Blight\nX=Listed,TerrainArt\\Blight\\B,Xaaa,Xbbb\nE=Empty,TerrainArt\\Blight\\B\n");
+    dir.write("game/UI/WorldEditStrings.txt", b"[WorldEditStrings]\nWESTRING_LOCALE_LORDAERON_SUMMER=Lordaeron Summer\n");
+    dir.write("game/TerrainArt/Terrain.slk", &crate::testdir::slk(&[&["tileID", "dir", "file"], &["Ldrt", "T", "a"], &["Fdrt", "T", "b"], &["Lgrs", "T", "c"], &["Xaaa", "T", "d"]]));
+    dir.write("game/TerrainArt/CliffTypes.slk", &crate::testdir::slk(&[&["cliffID", "groundTile"], &["CLdi", "Ldrt"], &["CFdi", "Fdrt"], &["CLgr", "Lgrs"]]));
+    let (game, _) = wc3_server::game::Game::open(&[dir.path().join("game")]);
+    let t = tilesets(&game);
+    // Listed ones as listed; the rest by letter, in the table's order; none: left out.
+    assert_eq!(t.iter().map(|t| t.letter).collect::<Vec<_>>(), ['L', 'X']);
+    assert_eq!(t[0].ground.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["Ldrt", "Lgrs"]);
+    assert_eq!(t[0].cliffs, ["CLdi", "CLgr"]);
+    assert_eq!(t[0].name, "Lordaeron Summer");
+    assert_eq!(t[1].ground.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["Xaaa", "Xbbb"]);
+}
+
+/// The classic game's (`WC3_GAME`, its folder): Lordaeron Summer as
+/// HiveWE's New Map has it, every tileset with ground and cliffs.
+#[test]
+#[ignore]
+fn the_games_tilesets() {
+    let folder = std::env::var("WC3_GAME").expect("WC3_GAME");
+    let (game, _) = wc3_server::game::Game::open(&[folder.into()]);
+    let t = tilesets(&game);
+    let l = t.iter().find(|t| t.letter == 'L').unwrap();
+    assert_eq!(l.ground.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["Ldrt", "Ldro", "Ldrg", "Lrok", "Lgrs", "Lgrd"]);
+    assert_eq!(l.cliffs, ["CLdi", "CLgr"]);
+    for t in &t {
+        println!("{} {}: {:?} {:?}", t.letter, t.name, t.ground, t.cliffs);
+        assert!(!t.ground.is_empty() && !t.cliffs.is_empty(), "{}", t.letter);
+    }
 }

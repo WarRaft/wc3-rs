@@ -2454,10 +2454,15 @@ water colours, the camera); none of its code is taken as is.
   (`Missing`, `SaveInto`): the first root, another, or a folder or map
   made a root (added to `wc3.bni`). A project without a root, or whose
   roots have no `war3map.w3e`, is asked a root the same way, and opened
-  again; or a new map is made in a root (`NewMap`, `editor/src/newmap.rs`:
-  World Editor's, as HiveWE's New Map with its values checked against
-  Blizzard's maps: a flat Lordaeron Summer of grass at layer 2 with World
-  Editor's ground variations, the boundary of 6, 6, 4 and 8 cells marked
+  again; or a new map is made in a folder root (`NewMap`,
+  `editor/src/newmap.rs`; in development a map is files, for version
+  control, not an archive): World Editor's, as HiveWE's New Map with its
+  values checked against Blizzard's maps: of the tileset picked (its
+  ground tiles those `UI\WorldEditData.txt` `[TileSets]` lists, else
+  `TerrainArt\Terrain.slk`'s of its letter in the table's order, its
+  cliffs `CliffTypes.slk`'s on them: Lordaeron Summer's as World Editor's
+  `Ldrt Ldro Ldrg Lrok Lgrs Lgrd`, `CLdi CLgr`), flat, of the tile picked
+  at layer 2 with World Editor's ground variations, the boundary of 6, 6, 4 and 8 cells marked
   the map's edge, its info's playable area and camera bounds inside it,
   one player and one force, its strings, no doodads or units; `w3i` 25
   for the classic game, 31 for Reforged; the pathing, shadows and minimap

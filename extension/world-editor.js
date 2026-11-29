@@ -52,14 +52,19 @@ function frame(kind, ...strings) {
     return Buffer.concat([head, body])
 }
 
-/** `NewMap`'s frame: the root, the width and height in cells. */
-function newMapFrame(root, width, height) {
-    const text = Buffer.from(root, 'utf8')
-    const body = Buffer.alloc(4 + text.length + 8)
-    body.writeUInt32LE(text.length, 0)
-    text.copy(body, 4)
-    body.writeUInt32LE(width, 4 + text.length)
-    body.writeUInt32LE(height, 8 + text.length)
+/** `NewMap`'s frame: the root, the width and height in cells, the tileset's letter, the ground tile. */
+function newMapFrame(root, width, height, tileset, fill) {
+    const str = s => {
+        const b = Buffer.from(s, 'utf8')
+        const out = Buffer.alloc(4 + b.length)
+        out.writeUInt32LE(b.length, 0)
+        b.copy(out, 4)
+        return out
+    }
+    const size = Buffer.alloc(8)
+    size.writeUInt32LE(width, 0)
+    size.writeUInt32LE(height, 4)
+    const body = Buffer.concat([str(root), size, str(tileset), str(fill)])
     const head = Buffer.alloc(5)
     head.writeUInt32LE(body.length, 0)
     head[4] = KIND.NEW_MAP
@@ -346,6 +351,13 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         const what = rows[0]?.[0]
         const names = rows.filter(([w, v]) => w === what && v).map(([, v]) => v)
         const roots = rows.filter(([w]) => w === 'root').map(([, v]) => v)
+        // The tilesets a new map may be of: letter, name, then its ground tiles' ids and names.
+        const tilesets = rows.filter(([w]) => w === 'tileset').map(([, v]) => {
+            const [letter, name, ...ground] = v.split('\t')
+            const tiles = []
+            for (let i = 0; i + 1 < ground.length; i += 2) tiles.push({id: ground[i], name: ground[i + 1]})
+            return {letter, name, tiles}
+        })
         const rel = p => path.relative(editor.root, p) || '.'
         const items = []
         // No terrain (or no root): a new map's files, World Editor's, in a root.
@@ -353,7 +365,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         if (what === 'save') {
             roots.forEach((r, i) => items.push({label: `$(folder) Create in ${rel(r)}`, description: i === 0 ? 'the first root' : '', root: r}))
         } else if (names.length) {
-            roots.forEach((r, i) => items.push({label: `$(new-file) Create a new map in ${rel(r)}`, description: i === 0 ? 'the first root' : '', root: r, newMap: true}))
+            // In a folder only: in development a map is files, for version control, not an archive.
+            roots.filter(r => !/\.w3[xm]$/i.test(r)).forEach((r, i) => items.push({label: `$(new-file) Create a new map in ${rel(r)}`, description: i === 0 ? 'the first folder root' : '', root: r, newMap: true}))
         }
         items.push({label: '$(folder-opened) Choose a folder or map as a new root…', choose: true})
         items.push({label: newMap ? '$(new-folder) Create a folder as a new root, with a new map…' : '$(new-folder) Create a folder as a new root…', create: true, newMap})
@@ -380,18 +393,32 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 }
             }
             if (!root) return
-            // A new map: its size, World Editor's choices (Lordaeron Summer, grass).
+            // A new map: its tileset, the tile its ground is of, its size.
             let size = null
+            let tileset = 'L'
+            let fill = ''
+            if (picked.newMap && tilesets.length) {
+                // Lordaeron Summer first, as World Editor offers it.
+                const sets = [...tilesets].sort((a, b) => (b.letter === 'L') - (a.letter === 'L')).map(t => ({label: t.name, description: t.tiles.map(x => x.name).join(', '), t}))
+                const set = editor.test?.tileset ? sets.find(x => x.t.letter === editor.test.tileset) : await window.showQuickPick(sets, {title: 'WC3: a new map', placeHolder: 'Its tileset', ignoreFocusOut: true})
+                if (!set) return
+                tileset = set.t.letter
+                // Grass first: World Editor's first map is of it.
+                const tiles = [...set.t.tiles].sort((a, b) => /grass/i.test(b.name) - /grass/i.test(a.name)).map(x => ({label: x.name, description: x.id, id: x.id}))
+                const tile = editor.test?.fill ? tiles.find(x => x.id === editor.test.fill) : await window.showQuickPick(tiles, {title: `WC3: a new map of ${set.t.name}`, placeHolder: 'The tile its ground is of', ignoreFocusOut: true})
+                if (!tile) return
+                fill = tile.id
+            }
             if (picked.newMap) {
                 const sizes = [64, 32, 96, 128, 160, 192, 224, 256, 320, 384, 480].map(n => ({label: `${n} × ${n}`, description: n === 64 ? "World Editor's" : '', n}))
-                const chosen = editor.test?.size ? sizes.find(x => x.n === editor.test.size) : await window.showQuickPick(sizes, {title: 'WC3: a new map', placeHolder: 'Its size in cells (Lordaeron Summer, grass, the boundary World Editor leaves)', ignoreFocusOut: true})
+                const chosen = editor.test?.size ? sizes.find(x => x.n === editor.test.size) : await window.showQuickPick(sizes, {title: 'WC3: a new map', placeHolder: 'Its size in cells (with the boundary World Editor leaves)', ignoreFocusOut: true})
                 if (!chosen) return
                 size = chosen.n
             }
             const added = !roots.some(r => path.resolve(r) === path.resolve(root))
             if (added) addRoot(editor.root, root)
             if (size) {
-                editor.child?.stdin.write(newMapFrame(root, size, size))
+                editor.child?.stdin.write(newMapFrame(root, size, size, tileset, fill))
                 editor.savedInto = root
                 return
             }
