@@ -343,7 +343,7 @@ button:hover {
     gap: 2px;
 }
 
-.object-kinds button {
+.object-kinds button, .object-random button {
     background: transparent;
     color: var(--vscode-foreground);
     border: 1px solid var(--vscode-panel-border, #555);
@@ -351,7 +351,16 @@ button:hover {
     font-size: .95em;
 }
 
-.object-kinds button.on {
+.object-random {
+    display: flex;
+    gap: 2px;
+}
+
+.object-random[hidden] {
+    display: none;
+}
+
+.object-kinds button.on, .object-random button.on {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
 }

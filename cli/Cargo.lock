@@ -1145,9 +1145,11 @@ dependencies = [
 name = "wc3-mcp"
 version = "0.1.0"
 dependencies = [
+ "blp",
  "bni-rs",
  "casc-rs",
  "doo-rs",
+ "fdf-rs",
  "flate2",
  "imp-rs",
  "jass-rs",

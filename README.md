@@ -29,8 +29,6 @@ item's details are in its section below):
   What's left of it, beyond the steps:
   - the Ripple height tool (World Editor's last one not here: how it
     works there to be found out first);
-  - the doodad palette's random rotation and scale (World Editor's
-    `DP_RandomRotation`, `DP_RandomScale...` buttons);
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
@@ -2434,7 +2432,16 @@ step), this list updated.
      a unit's race, a doodad's category, an item's class; those it
      hides left out), a search, the owner of a unit; Place lays the
      type where a click meets the ground (facing 270°, a doodad's
-     variation by chance, a number no other has); the thing picked is
+     variation by chance, a number no other has); a doodad or
+     destructable as World Editor's doodad palette places it (as
+     HiveWE, and the game's tables, have it): its type's `fixedRot`
+     when that's 0 or more, a quarter turn at a time when its pathing
+     texture isn't square or one colour, sized its `defScale`; the
+     palette's buttons Random Rotation and Random Scale (symmetric, Z
+     only, XY only: one at most; World Editor's `DP_RandomRotation`,
+     `DP_RandomScale...`) face it anywhere by chance and size it by
+     chance between `minScale` and `maxScale` where `canPlaceRandScale`
+     isn't 0 (`session::Random`, a byte of `Place`); the thing picked is
      dragged to move it, Q and E turn it, Delete takes it away; each
      an undo (a drag one), with the terrain's in one list
      (`edit::Snapshot`: the terrain, the doodads, the units); Save

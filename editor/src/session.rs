@@ -2933,23 +2933,67 @@ impl Session {
         out
     }
 
+    /// A doodad's or destructable's facing as World Editor places it (as
+    /// HiveWE has it): its type's `fixedRot` when that's 0 or more; else
+    /// `wanted` (270° without the palette's Random Rotation), a quarter
+    /// turn at a time when its pathing texture isn't square or isn't one
+    /// colour all over (it can't lie at any angle).
+    fn doodad_facing(&mut self, kind: w3abdhqtu_rs::Kind, id: &str, wanted: f32) -> f32 {
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        if let Some(fixed) = types.number(kind, id, "fixedRot").filter(|r| *r >= 0.0) {
+            return fixed.to_radians();
+        }
+        let quarters = types.get(kind, id, "pathTex").filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("none")).and_then(|p| crate::textures::capped(&self.game, p, 1 << 16).ok()).is_some_and(|(w, h, rgba)| {
+            let first = rgba.get(..4).unwrap_or(&[]);
+            w != h || rgba.chunks(4).any(|px| px != first)
+        });
+        if !quarters {
+            return wanted;
+        }
+        let quarter = std::f32::consts::FRAC_PI_2;
+        (((wanted + quarter / 2.0) / quarter).floor().rem_euclid(4.0)) * quarter
+    }
+
     /// A thing of type `id` (`kind`: 0 doodad, 1 destructable, 2 unit, 3
     /// item) placed where the ray meets the ground, facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
-    /// of its type's, by chance.
-    pub fn place(&mut self, kind: u8, id: &str, player: u32, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    /// of its type's, by chance. A doodad or destructable as the doodad
+    /// palette's `random` buttons say (`Random`): facing anywhere, scaled
+    /// by chance between its type's `minScale` and `maxScale` (where its
+    /// `canPlaceRandScale` isn't 0; else, and without the buttons, its
+    /// `defScale`); its `fixedRot` kept all the same.
+    pub fn place(&mut self, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         let Some([x, y, z]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
         let file = if kind < 2 { 0 } else { 1 };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
         let variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
-        let angle = 270f32.to_radians();
+        let mut angle = 270f32.to_radians();
+        let mut scale = [1.0; 3];
+        if file == 0 {
+            let wanted = if random.rotation { chance() * std::f32::consts::TAU } else { angle };
+            angle = self.doodad_facing(k, id, wanted);
+            let types = self.types.as_ref().expect("loaded");
+            let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
+            let (low, high) = (low.min(high), low.max(high));
+            let by_chance = low + (high - low) * chance();
+            // Its own size: a doodad's `defScale` (a destructable has
+            // none); by chance only where its type allows it.
+            let own = types.number(k, id, "defScale").unwrap_or(1.0);
+            let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
+            scale = match if allowed { random.scale } else { Scale::Fixed } {
+                Scale::Fixed => [own; 3],
+                Scale::Symmetric => [by_chance; 3],
+                Scale::Z => [1.0, 1.0, by_chance],
+                Scale::Xy => [by_chance, by_chance, 1.0],
+            };
+        }
         self.things_edit(file, |files| {
             if file == 0 {
                 let list = &mut files.doodads.as_mut().unwrap().doodads;
                 let mut placement = doo_rs::Placement::new(code, x, y);
-                (placement.z, placement.angle, placement.variation) = (z, angle, variation);
+                (placement.z, placement.angle, placement.variation, placement.scale) = (z, angle, variation, scale);
                 let number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
                 list.push(doo_rs::Doodad { placement, flags: 2, life: 100, item_table: -1, item_sets: Vec::new(), number, reforged: Default::default() });
             } else {
@@ -3752,4 +3796,51 @@ enum ThingList {
     Abilities(Vec<(parser_rs::bin::Rawcode, u32, u32)>),
     Drops(Vec<doo_rs::ItemSet>),
     Random(doo_rs::Random),
+}
+
+/// The doodad palette's buttons for a doodad or destructable placed
+/// (World Editor's `DP_RandomRotation`, `DP_RandomScaleSym`, `...Z`,
+/// `...XY`): facing anywhere by chance, and how it's scaled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Random {
+    pub rotation: bool,
+    pub scale: Scale,
+}
+
+/// How a doodad placed is scaled: 1 (within its type's bounds), or by
+/// chance between its type's `minScale` and `maxScale`: all three ways
+/// alike, its height alone, or across alone (x and y alike).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scale {
+    #[default]
+    Fixed,
+    Symmetric,
+    Z,
+    Xy,
+}
+
+impl Random {
+    /// From its byte: bit 0 rotation, bits 1 and 2 the scale (0 fixed,
+    /// 1 symmetric, 2 Z, 3 XY).
+    pub fn from_byte(b: u8) -> Random {
+        let scale = match (b >> 1) & 3 {
+            1 => Scale::Symmetric,
+            2 => Scale::Z,
+            3 => Scale::Xy,
+            _ => Scale::Fixed,
+        };
+        Random { rotation: b & 1 != 0, scale }
+    }
+
+    pub fn to_byte(self) -> u8 {
+        self.rotation as u8 | (self.scale as u8) << 1
+    }
+}
+
+/// A number in [0, 1) by chance (each call another: std's hasher keys).
+fn chance() -> f32 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
+    (h.finish() >> 40) as f32 / (1u64 << 24) as f32
 }

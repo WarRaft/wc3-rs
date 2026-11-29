@@ -941,7 +941,10 @@
     const pickNone = () => pickThings([])
     let objectEntries = []
     const KINDS = ['Doodads', 'Destructables', 'Units', 'Items']
-    const placing = {kind: 2, id: '', player: 0, filter: '', ...(vscode.getState()?.placing ?? {})}
+    // The doodad palette's Random Rotation and Random Scale (symmetric, Z
+    // only, XY only: one of them at most), as World Editor's.
+    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, ...(vscode.getState()?.placing ?? {})}
+    const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
     const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
     for (const [k, label] of KINDS.entries()) {
         const b = document.createElement('button')
@@ -970,6 +973,15 @@
         placing.player = Number($('object-player').value)
         keepPlacing()
     }
+    for (const b of $('object-random').children) {
+        b.onclick = () => {
+            const r = b.dataset.random
+            if (r === 'rotation') placing.rotation = !placing.rotation
+            else placing.scale = placing.scale === Number(r) ? 0 : Number(r)
+            keepPlacing()
+            showObjectList()
+        }
+    }
     function showObjectPalette(entries) {
         objectEntries = entries
         showObjectList()
@@ -977,6 +989,11 @@
     function showObjectList() {
         for (const b of $('object-kinds').children) b.classList.toggle('on', Number(b.dataset.kind) === placing.kind)
         $('object-player').hidden = placing.kind !== 2
+        $('object-random').hidden = placing.kind > 1
+        for (const b of $('object-random').children) {
+            const r = b.dataset.random
+            b.classList.toggle('on', r === 'rotation' ? placing.rotation : placing.scale === Number(r))
+        }
         const words = placing.filter.toLowerCase().split(/\s+/).filter(Boolean)
         const shown = objectEntries
             .filter(e => e.kind === placing.kind)
@@ -1038,7 +1055,7 @@
     canvas.addEventListener('click', e => {
         if (brush.tool !== 'place' || !placing.id || !terrain?.ready) return
         const {origin, dir} = rayAt(e.clientX, e.clientY)
-        send(encode.place(placing.kind, placing.id, placing.player, origin, dir))
+        send(encode.place(placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
     })
     // Select: a drag of the thing picked moves it.
     let thingDrag = null
@@ -1919,7 +1936,7 @@
             // A type placed at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.place(msg.kind, msg.id, msg.player ?? 0, origin, dir))
+            send(encode.place(msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
         } else if (msg.type === 'copy' && selected) {
             // The thing picked copied or cut (`cut`): for the tests.
             copy(!!msg.cut)

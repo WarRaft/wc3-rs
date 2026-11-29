@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['expand-macros']
+const CURRENT = ['random-doodads']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,30 +83,35 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'expand-macros', run: async () => {
-            log("A vJASS file read through its textmacros: Expand Macros shows what they make; hover on a runtextmacro shows its lines; what a macro declares is seen")
-            const dir = path.join(root, 'src')
-            fs.mkdirSync(dir, {recursive: true})
-            fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
-            fs.writeFileSync(path.join(dir, 'macros.j'), '//! textmacro Getter takes NAME\nfunction Get$NAME$ takes nothing returns integer\n    return 7\nendfunction\n//! endtextmacro\n')
-            const gold = path.join(dir, 'gold.j')
-            fs.writeFileSync(gold, '//! runtextmacro Getter("Gold")\nfunction Use takes nothing returns integer\n    return GetGold()\nendfunction\n')
-            const doc = await vscode.workspace.openTextDocument(gold)
-            await vscode.window.showTextDocument(doc)
-            // GetGold, declared by the macro, is known.
-            await until(() => vscode.languages.getDiagnostics(doc.uri).length === 0 && api.serverStatus.steps().length === 0, 'no problems in gold.j', 60000)
-            check(true, 'GetGold is known: no problems')
-            const hovers = await until(async () => {
-                const h = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(0, 6))
-                return h && h.length && h
-            }, 'a hover on the runtextmacro', 30000)
-            const text = hovers.flatMap(h => h.contents.map(c => c.value ?? String(c))).join('\n')
-            check(text.includes('textmacro **Getter**') && text.includes('function GetGold takes nothing returns integer'), `the hover: ${text.split('\n')[0]}`)
-            await vscode.commands.executeCommand('wc3.expandMacros', doc.uri)
-            const shown = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3expanded'), 'the expanded file')
-            check(shown.getText().startsWith('function GetGold takes nothing returns integer'), `expanded: ${shown.getText().split('\n')[0]}`)
-            await shot('expand-macros')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        {name: 'random-doodads', editor: true, run: async () => {
+            log("the doodad palette's Random Rotation and Random Scale: a doodad placed three times, each facing and sized by chance within its type's bounds")
+            await we.panel.webview.postMessage({type: 'look', x: 40, y: 40, distance: 12, horizontal: 0, vertical: -1.5})
+            await we.panel.webview.postMessage({type: 'tool', tool: 'place'})
+            await sleep(300)
+            for (const x of [-0.3, 0, 0.3]) {
+                we.state = undefined
+                // Bit 0 rotation, scale 1 (symmetric): 1 | 1 << 1.
+                await we.panel.webview.postMessage({type: 'place', kind: 0, id: 'AOhs', player: 0, random: 3, x, y: 0})
+                await until(() => we.state?.undo && we.state.dirty, 'placed')
+            }
+            // The last placed picked (the newest of war3map.doo), the two before it by their numbers.
+            we.picked = undefined
+            await we.panel.webview.postMessage({type: 'click', x: 0.3, y: 0})
+            const last = await until(() => we.picked !== undefined && we.picked, 'picked')
+            check(/\(AOhs\)/.test(last), `picked: ${last}`)
+            const n = Number(/#(\d+)/.exec(last)[1])
+            await we.panel.webview.postMessage({type: 'tool', tool: 'select'})
+            const seen = []
+            for (const index of [n - 2, n - 1, n]) {
+                we.thing = undefined
+                await we.panel.webview.postMessage({type: 'select', file: 0, index})
+                const f = await until(() => we.thing?.fields?.length && new Map(we.thing.fields), `doodad #${index}'s fields`)
+                seen.push([f.get('facing'), f.get('scale_x'), f.get('scale_z')])
+            }
+            log(`placed: ${JSON.stringify(seen)}`)
+            check(seen.every(([, x, z]) => x >= 0.8 && x <= 1.2 && x === z), 'each scaled alike all ways, within 0.8 to 1.2')
+            check(new Set(seen.map(([a]) => a)).size > 1, 'facing by chance: not all alike')
+            await shot('random-doodads')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

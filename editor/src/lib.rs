@@ -216,7 +216,7 @@ impl Editor {
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),
-                    ClientMsg::Place { kind, id, player, origin, dir } => s.place(kind, &id, player, origin, dir),
+                    ClientMsg::Place { kind, id, player, random, origin, dir } => s.place(kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),
                     ClientMsg::Delete { file, index } => s.delete(file, index),

@@ -200,6 +200,12 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="object-kinds" class="object-kinds"></div>
     <input id="object-search" type="search" placeholder="Search">
     <select id="object-player"></select>
+    <div id="object-random" class="object-random">
+      <button data-random="rotation" data-tip="Random Rotation"><i class="fa-solid fa-rotate"></i></button>
+      <button data-random="1" data-tip="Random Scale - Symmetric"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
+      <button data-random="2" data-tip="Random Scale - Z only"><i class="fa-solid fa-arrows-up-down"></i></button>
+      <button data-random="3" data-tip="Random Scale - XY only"><i class="fa-solid fa-arrows-left-right"></i></button>
+    </div>
     <div id="object-list" class="object-list"></div>
   </div>
   <div id="used-by" class="used-by" hidden></div>

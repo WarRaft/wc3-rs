@@ -172,6 +172,50 @@ fn a_terrain_from_the_game_saves_into_the_top_root() {
 }
 
 #[test]
+fn the_doodad_palettes_random_rotation_and_scale() {
+    use crate::session::{Random, Scale};
+    let dir = TestDir::new("session-random");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    // A free one, one of a fixed rotation, one whose pathing isn't square.
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[
+        &["doodID", "file", "numVar", "fixedRot", "minScale", "maxScale", "pathTex", "defScale", "canPlaceRandScale"],
+        &["LTrc", "Doodads\\Rock", "1", "-1", "0.8", "1.2", "", "1", "1"],
+        &["LTfx", "Doodads\\Rock", "1", "90", "0.8", "1.2", "", "1.1", "0"],
+        &["LTwl", "Doodads\\Rock", "1", "-1", "1", "1", "Wall.tga", "1", "1"],
+    ]));
+    dir.write("map/Wall.tga", &testdir::tga(2, 1, |_, _| [255; 4]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let all = Random { rotation: true, scale: Scale::Symmetric };
+    let quarter = std::f32::consts::FRAC_PI_2;
+    for _ in 0..8 {
+        s.place(0, "LTrc", 0, all, [1.0, 0.5, 10.0], down);
+        s.place(0, "LTfx", 0, all, [1.0, 0.5, 10.0], down);
+        s.place(0, "LTwl", 0, all, [1.0, 0.5, 10.0], down);
+    }
+    let d = &s.placed.doodads.as_ref().unwrap().doodads;
+    let of = |id: &'static str| d.iter().filter(move |x| x.placement.id.to_string() == id).map(|x| x.placement);
+    assert!(of("LTrc").all(|p| (0.8..=1.2).contains(&p.scale[0]) && p.scale[0] == p.scale[2] && (0.0..std::f32::consts::TAU).contains(&p.angle)));
+    // By chance: not all alike.
+    assert!(of("LTrc").map(|p| p.angle.to_bits()).collect::<std::collections::HashSet<_>>().len() > 1);
+    // A fixed rotation; its scale its own (`defScale`), no chance allowed.
+    assert!(of("LTfx").all(|p| (p.angle - quarter).abs() < 1e-5 && p.scale == [1.1; 3]));
+    assert!(of("LTwl").all(|p| ((p.angle / quarter) - (p.angle / quarter).round()).abs() < 1e-4));
+    // Without the buttons: 270°, its own size; Z alone and XY alone.
+    s.place(0, "LTrc", 0, Random::default(), [1.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Random { rotation: false, scale: Scale::Z }, [1.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Random { rotation: false, scale: Scale::Xy }, [1.0, 0.5, 10.0], down);
+    let d = &s.placed.doodads.as_ref().unwrap().doodads;
+    let n = d.len();
+    assert_eq!((d[n - 3].placement.angle, d[n - 3].placement.scale), (270f32.to_radians(), [1.0; 3]));
+    assert_eq!(d[n - 2].placement.scale[..2], [1.0, 1.0]);
+    assert!(d[n - 1].placement.scale[2] == 1.0 && d[n - 1].placement.scale[0] == d[n - 1].placement.scale[1]);
+    assert_eq!(Random::from_byte(all.to_byte()), all);
+}
+
+#[test]
 fn things_placed_moved_turned_deleted_undone_and_saved() {
     let dir = TestDir::new("session-things");
     dir.write("wc3.bni", b"[map]\nroot=map\n");
@@ -181,7 +225,7 @@ fn things_placed_moved_turned_deleted_undone_and_saved() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // Placed at (1, 0.5) cells: (0, 0) in the game's units.
-    let msgs = s.place(0, "LTrc", 0, [1.0, 0.5, 10.0], down);
+    let msgs = s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.dirty && st.undo && st.message.is_empty()), "{msgs:?}");
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[0].placement.x, d[0].placement.y, d[0].number), (1, 0.0, 0.0, 0));
@@ -605,12 +649,12 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     let mut s = Session::open(dir.path()).unwrap();
     s.draw();
     let down = [0.0, 0.0, -1.0];
-    s.place(0, "LTrc", 0, [1.0, 0.5, 10.0], down);
-    s.place(1, "LTbr", 0, [2.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place(1, "LTbr", 0, Default::default(), [2.0, 0.5, 10.0], down);
     for id in ["hfoo", "Hpal", "ngol"] {
-        s.place(2, id, 3, [1.0, 0.5, 10.0], down);
+        s.place(2, id, 3, Default::default(), [1.0, 0.5, 10.0], down);
     }
-    s.place(3, "ratc", 0, [1.0, 0.5, 10.0], down);
+    s.place(3, "ratc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let names = |s: &Session, file, index| s.thing(file, index).fields.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(" ");
     let value = |s: &Session, file, index, name: &str| s.thing(file, index).fields.into_iter().find(|(n, _)| n == name).map(|(_, v)| v);
     let common = "x y facing scale_x scale_y scale_z";
@@ -678,8 +722,8 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     s.undo(false);
     assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001");
     // A random unit and a random item: how they're random.
-    s.place(2, "uDNR", 0, [1.0, 0.5, 10.0], down);
-    s.place(3, "iDNR", 0, [1.0, 0.5, 10.0], down);
+    s.place(2, "uDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place(3, "iDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert_eq!(texts(&s, 1, 4), "random=any:0 random_groups= drops= script_name=gg_unit_uDNR_0004");
     assert_eq!(texts(&s, 1, 5), "random=any:0:0 script_name=gg_item_iDNR_0005");
     assert_eq!(said(s.thing_set_text(1, 4, "random", "table:hfoo:50,hkni:50")), "");
@@ -1080,7 +1124,7 @@ fn the_scripts_names_of_what_a_click_on_the_map_picks_for_a_triggers_parameter()
     };
     assert_eq!(find(&s, "gg_rct_My_Spawn_1"), (2, 0, [0.0, 0.0, 0.0], "My Spawn 1".to_string()));
     assert_eq!(find(&s, "gg_cam_Intro_Cam_u").0, 3);
-    s.place(2, "hfoo", 0, [1.0, 0.5, 10.0], down);
+    s.place(2, "hfoo", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let n = s.placed.units.as_ref().unwrap().units[0].number;
     assert_eq!(find(&s, &format!("gg_unit_hfoo_{n:04}")).0, 1);
     assert!(find(&s, "gg_unit_hfoo_0999").3.contains("no gg_unit_hfoo_0999"));
@@ -1132,10 +1176,10 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     let down = [0.0, 0.0, -1.0];
     let said = |msgs: &[ServerMsg]| msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
     assert_eq!(said(&s.paste([1.0, 0.5, 10.0], down)), "Nothing copied to paste.");
-    s.place(0, "LTrc", 0, [1.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     s.thing_set(0, 0, "variation", 2.0);
     s.thing_set(0, 0, "scale_z", 2.5);
-    s.place(2, "hfoo", 3, [1.0, 0.5, 10.0], down);
+    s.place(2, "hfoo", 3, Default::default(), [1.0, 0.5, 10.0], down);
     s.thing_set_text(1, 0, "abilities", "AHhb:2:0");
     // A doodad: its variation, scale kept; where the ray meets, a number of its own.
     assert_eq!(said(&s.copy(&[(0, 0)])), "");
@@ -1153,7 +1197,7 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     // An undo each; a start location not copied.
     s.undo(false);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
-    s.place(2, "sloc", 0, [1.0, 0.5, 10.0], down);
+    s.place(2, "sloc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert!(said(&s.copy(&[(1, 0)])).contains("start location"));
     assert!(said(&s.copy(&[(0, 9)])).contains("no thing 9"));
 }
@@ -1168,8 +1212,8 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // A doodad at (0, 0), a footman at (128, 0): the game's units.
-    s.place(0, "LTrc", 0, [1.0, 0.5, 10.0], down);
-    s.place(2, "hfoo", 0, [2.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place(2, "hfoo", 0, Default::default(), [2.0, 0.5, 10.0], down);
     let both = [(0, 0), (1, 0)];
     let at = |s: &Session| {
         let d = &s.placed.doodads.as_ref().unwrap().doodads;

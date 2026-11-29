@@ -247,12 +247,16 @@ const EditorProtocol = (() => {
         redo: () => new Writer().frame(KIND.REDO),
         save: () => new Writer().frame(KIND.SAVE),
         reload: () => new Writer().frame(KIND.RELOAD),
-        /** A thing placed: kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the ray. */
-        place(kind, id, player, origin, dir) {
+        /**
+         * A thing placed: kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the doodad
+         * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), the ray.
+         */
+        place(kind, id, player, random, origin, dir) {
             const w = new Writer()
             w.u8(kind)
             w.string(id)
             w.u32(player)
+            w.u8(random)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE)
         },

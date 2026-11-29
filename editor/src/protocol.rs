@@ -29,7 +29,7 @@
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
 //! | 7 | `Save` | the files changed written where they came from; answered by `State` (where, or why not) |
-//! | 8 | `Place` | a thing placed: `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, the ray; answered by `Objects` (new models), `Instances`, `State` |
+//! | 8 | `Place` | a thing placed: `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), the ray; answered by `Objects` (new models), `Instances`, `State` |
 //! | 9 | `Move` | a thing moved where a ray meets the ground: `u8` a drag's first, `u8` file (0 `war3map.doo`, 1 `war3mapUnits.doo`), `u32` index, the ray; answered the same |
 //! | 10 | `Rotate` | `u8` file, `u32` index, `f32` radians; answered the same |
 //! | 11 | `Delete` | `u8` file, `u32` index; answered the same |
@@ -244,7 +244,7 @@ pub enum ClientMsg {
     /// Kind 7.
     Save,
     /// Kind 8.
-    Place { kind: u8, id: String, player: u32, origin: [f32; 3], dir: [f32; 3] },
+    Place { kind: u8, id: String, player: u32, random: u8, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 9.
     Move { start: bool, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 10.
@@ -741,6 +741,7 @@ impl ClientMsg {
                 kind: r.u8()?,
                 id: r.string()?,
                 player: r.u32()?,
+                random: r.u8()?,
                 origin: [r.f32()?, r.f32()?, r.f32()?],
                 dir: [r.f32()?, r.f32()?, r.f32()?],
             }),
@@ -853,10 +854,11 @@ impl ClientMsg {
             ClientMsg::Undo => kind::UNDO,
             ClientMsg::Redo => kind::REDO,
             ClientMsg::Save => kind::SAVE,
-            ClientMsg::Place { kind, id, player, origin, dir } => {
+            ClientMsg::Place { kind, id, player, random, origin, dir } => {
                 w.u8(*kind);
                 w.string(id);
                 w.u32(*player);
+                w.u8(*random);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::PLACE
             }
