@@ -105,8 +105,10 @@ item's details are in its section below):
   - Done too: cameras edited (Effects; `SetCamera`, `AddCamera`,
     `DeleteCamera`);
   - Done too: animations added, empty or copied (Animations;
-    `AddSequence`, `Model::copy_frames`). Left: each animation's extents
-    measured from its frames (they're the model's or the copied one's).
+    `AddSequence`, `Model::copy_frames`), their extents measured from
+    their frames (`editor::extents`, `measure_extents`; about Blizzard's
+    own: the Footman's Decay Bone theirs bigger, something of the flesh
+    counted).
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

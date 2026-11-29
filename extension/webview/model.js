@@ -1519,13 +1519,13 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
         if (!info?.sequences || root.hidden) return
         if (root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return
         const top = root.scrollTop
-        let html = `<h3>Animations (${info.sequences.length})</h3>`
+        let html = `<h3>Animations (${info.sequences.length})</h3><div class="row"><button id="sequences-measure" title="Every animation's extents measured from its frames (the vertices moved by their bones; the geosets shown), the model's too">Measure all extents</button></div>`
         info.sequences.forEach((q, i) => {
             const at = (k, step = 1) => `<input type="number" step="${step}" data-q="${i}" data-k="${k}" value="${q[k]}">`
             html += `<div class="emitter${i === info.sequence ? ' current' : ''}"><div class="row"><input type="text" data-q="${i}" data-k="name" value="${esc(q.name)}" title="Its name (Enter)"> ${i === info.sequence ? '<span class="dim">(shown)</span>' : `<button data-q-show="${i}">Show</button>`}</div>
 <div class="row"><label>from ${at('start')}</label><label>to ${at('end')}</label></div>
 <div class="row"><label><input type="checkbox" data-q="${i}" data-k="looping"${q.looping ? ' checked' : ''}>Looping</label><label>move speed ${at('moveSpeed')}</label><label>rarity ${at('rarity')}</label></div>
-<div class="row"><button data-q-copy="${i}" title="A copy after the last: every key of its frames with it">Copy</button> <button data-q-del="${i}" title="Delete it (its keys stay in the frames)"><i class="fa-solid fa-trash"></i></button></div></div>`
+<div class="row"><span class="dim" title="Its extent's radius">radius ${Math.round(q.radius * 10) / 10}</span> <button data-q-measure="${i}" title="Its extents measured from its frames">Measure</button> <button data-q-copy="${i}" title="A copy after the last: every key of its frames with it">Copy</button> <button data-q-del="${i}" title="Delete it (its keys stay in the frames)"><i class="fa-solid fa-trash"></i></button></div></div>`
         })
         html += `<h3>New</h3><div class="row"><input type="text" id="sequence-name" placeholder="Stand - 2"> <label>frames <input type="number" id="sequence-length" value="1000" step="100"></label> <button id="sequence-add" title="An empty animation after the last">+ Animation</button></div>`
         root.innerHTML = html
@@ -1555,6 +1555,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             while (state.info.sequences.some(q => q.name === `${base} - ${n}`)) n++
             change({op: 'add_sequence', name: `${base} - ${n}`, copy_of: i})
         } else if (t.dataset.qDel !== undefined) change({op: 'delete_sequence', index: Number(t.dataset.qDel)})
+        else if (t.dataset.qMeasure !== undefined) change({op: 'measure_extents', sequence: Number(t.dataset.qMeasure)})
+        else if (t.id === 'sequences-measure') change({op: 'measure_extents'})
         else if (t.id === 'sequence-add') {
             const name = $('sequence-name').value.trim() || 'Stand'
             change({op: 'add_sequence', name, length: Math.max(1, Math.round(Number($('sequence-length').value) || 1000))})

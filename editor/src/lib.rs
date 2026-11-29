@@ -14,6 +14,7 @@ pub mod anim;
 pub mod cliffs;
 pub mod constants;
 pub mod edit;
+pub mod extents;
 pub mod light;
 pub mod lock;
 pub mod minimap;

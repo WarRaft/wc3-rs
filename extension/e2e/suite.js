@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-sequences']
+const CURRENT = ['model-extents']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,8 +83,8 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-sequences', run: async () => {
-            log("a model's animations added in the viewer's Animations, as Retera's: the footman's Walk copied (every key of its frames with it, the events' too) and shown playing, an empty one added, one renamed and deleted; each an edit of the text, undone by VS Code")
+        {name: 'model-extents', run: async () => {
+            log("a model's animations' extents measured from their frames in the viewer's Animations: the footman's (each about Blizzard's own), one animation alone, then all; an animation added empty measured as it stands; each an edit of the text, undone by VS Code")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
@@ -93,30 +93,26 @@ async function steps(only) {
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const n = v.info.sequences.length
-            const walk = v.info.sequences.findIndex(q => /^walk/i.test(q.name))
-            check(walk >= 0, `its animations: ${v.info.sequences.map(q => `${q.name} ${q.start}-${q.end}`).join(', ')}`)
+            const theirs = v.info.sequences.map(q => q.radius)
             await test({sequences: true})
-            await test({change: [{op: 'add_sequence', name: 'Walk Fast', copy_of: walk, move_speed: 400}]})
-            await until(() => v.info.sequences.length === n + 1, 'Walk copied', 30000)
-            const copy = v.info.sequences[n]
-            const w = v.info.sequences[walk]
-            check(copy.end - copy.start === w.end - w.start && copy.moveSpeed === 400, `${v.rendered.said}`)
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: n})
-            await until(() => v.info.sequence === n, 'the copy shown', 30000)
-            // Its skeleton moves as Walk's: the frames baked differ.
-            const pts = v.info.skeleton.points
-            const frames = v.info.skeleton.frames
-            const per = pts.length / frames
-            check(frames > 1 && pts.slice(0, per).some((x, i) => Math.abs(x - pts[per * Math.floor(frames / 2) + i]) > 0.5), `the copy moves: ${frames} frames baked, the bones not where they were halfway`)
-            await sleep(1500)
-            await shot('sequences-walk-fast')
-            await test({change: [{op: 'add_sequence', name: 'Spell Slam', length: 1500}]})
-            await until(() => v.info.sequences.length === n + 2, 'an empty one', 30000)
-            check(v.info.sequences[n + 1].end - v.info.sequences[n + 1].start === 1500, `${v.rendered.said}`)
-            await test({change: [{op: 'set_sequence', index: n + 1, name: 'Spell Throw'}, {op: 'delete_sequence', index: n + 1}]})
-            await until(() => v.info.sequences.length === n + 1, 'renamed, deleted', 30000)
-            check(true, `renamed and deleted: ${v.rendered.said}`)
+            await test({change: [{op: 'add_sequence', name: 'Spell Slam', length: 1000}]})
+            await until(() => v.info.sequences.length === theirs.length + 1, 'an empty one', 30000)
+            const attack = v.info.sequences.findIndex(q => q.name === 'Attack - 1')
+            await test({change: [{op: 'measure_extents', sequence: attack}]})
+            await until(() => v.info.sequences[attack].radius !== theirs[attack], 'Attack - 1 measured', 30000)
+            check(Math.abs(v.info.sequences[attack].radius - theirs[attack]) < theirs[attack] * 0.1, `${v.rendered.said}; Blizzard's ${theirs[attack].toFixed(1)}`)
+            await test({change: [{op: 'measure_extents'}]})
+            const stand2 = v.info.sequences.findIndex(q => q.name === 'Stand - 2')
+            await until(() => v.info.sequences[stand2].radius !== theirs[stand2], 'all measured', 30000)
+            const ours = v.info.sequences.map(q => q.radius)
+            const off = theirs.map((r, i) => Math.abs(ours[i] - r) / r)
+            const near = off.filter(x => x < 0.1).length
+            check(near >= theirs.length - 1, `${near} of ${theirs.length} within a tenth of Blizzard's: ${v.info.sequences.slice(0, theirs.length).map((q, i) => `${q.name} ${theirs[i].toFixed(1)} → ${ours[i].toFixed(1)}`).join(', ')}`)
+            const slam = v.info.sequences[theirs.length]
+            const stand = v.info.sequences.find(q => q.name === 'Stand - 1')
+            check(slam.radius > 0, `the empty one, as it stands: ${slam.radius.toFixed(1)} (Stand - 1 ${stand.radius.toFixed(1)})`)
+            await sleep(800)
+            await shot('extents')
             for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')

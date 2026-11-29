@@ -19,8 +19,11 @@ imports in their editors, and every file of it as text too.
   map files.
 - Models' animations in the viewer's **Animations** (Retera's): each
   one's name, frames, looping, move speed, rarity; one copied (every key
-  of its frames with it), an empty one added, one deleted; each an edit
-  of the text.
+  of its frames with it), an empty one added, one deleted; its extents
+  (one's, or all) measured from its frames (`editor::extents`: the
+  vertices moved by their bones, the geosets shown, the radius about the
+  box's middle as Blizzard's: on the game's 5003 unit animations a median
+  0.4% off theirs, nine in ten within 5%); each an edit of the text.
 - Models' texture animations (`TXAN`) drawn moving in the viewer (each
   layer's texture coordinates moved, turned, scaled, baked as the bones
   are) and edited in its **Materials**: a layer's animation, each

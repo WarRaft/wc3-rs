@@ -398,6 +398,12 @@ impl Viewer {
         };
         let mut said = Vec::new();
         for (i, o) in list.iter().enumerate() {
+            // The extents measured from the frames: the editor's.
+            if o.get("op").and_then(serde_json::Value::as_str) == Some("measure_extents") {
+                let only = mdx_rs::edit::json::index(o, "sequence").map_err(|e| format!("operation {i}: {e}"))?.map(|i| i as usize);
+                said.push(serde_json::Value::String(crate::extents::measure(&mut m, only).map_err(|e| format!("operation {i}: {e}"))?));
+                continue;
+            }
             let ops = match o.get("op").and_then(serde_json::Value::as_str) {
                 Some("key_move" | "key_turn" | "key_scale") => pose_key(&m, o).map(|op| vec![op]),
                 Some("key_delete") => keys_at(&m, o),
@@ -636,7 +642,7 @@ impl Viewer {
         let list = |v: &[String]| format!("[{}]", v.join(","));
         let sequences: Vec<String> = seqs
             .iter()
-            .map(|s| format!("{{\"name\":{},\"start\":{},\"end\":{},\"looping\":{},\"moveSpeed\":{},\"rarity\":{}}}", json(&s.name.text()), s.start, s.end, s.flags & 1 == 0, s.move_speed, s.rarity))
+            .map(|s| format!("{{\"name\":{},\"start\":{},\"end\":{},\"looping\":{},\"moveSpeed\":{},\"rarity\":{},\"radius\":{}}}", json(&s.name.text()), s.start, s.end, s.flags & 1 == 0, s.move_speed, s.rarity, s.extent.radius))
             .collect();
         let texs: Vec<String> = m
             .textures()
