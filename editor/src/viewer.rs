@@ -35,6 +35,13 @@ pub const EDITED: u8 = 4;
 /// How often a played animation is sampled (frames a second, the most
 /// frames): finer than the World Editor's, one model being drawn.
 pub const RATE: crate::anim::Rate = crate::anim::Rate::Play(60.0, 1800);
+/// An export's question: strings `id`, the file, the format (`gltf`:
+/// `gltf::export`; `classic`: `mdx_rs::convert::to_classic`, as a `.mdx`),
+/// then the model's text.
+pub const EXPORT: u8 = 5;
+/// Its answer: strings `id`, `1` and the file's bytes, or `0` and why
+/// not; then what was left out (a JSON list of strings).
+pub const EXPORTED: u8 = 6;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -48,8 +55,12 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT), body))) => {
-                let frames = if kind == VIEW { viewer.answer(&body) } else { vec![viewer.edit_answer(&body)] };
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT), body))) => {
+                let frames = match kind {
+                    VIEW => viewer.answer(&body),
+                    EDIT => vec![viewer.edit_answer(&body)],
+                    _ => vec![viewer.export_answer(&body)],
+                };
                 for f in frames {
                     if output.write_all(&f).is_err() {
                         return 1;
@@ -130,6 +141,34 @@ impl Viewer {
         match self.edit(Path::new(&file), &ops, p.get(3).copied().unwrap_or_default()) {
             Ok((text, said)) => frame(EDITED, &[id.as_bytes(), b"1", text.as_bytes(), said.as_bytes()]),
             Err(e) => frame(EDITED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
+        }
+    }
+
+    /// The answer to an [`EXPORT`] body.
+    pub fn export_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, file, format) = (text(0), text(1), text(2));
+        match self.export(Path::new(&file), &format, p.get(3).copied().unwrap_or_default()) {
+            Ok((bytes, notes)) => frame(EXPORTED, &[id.as_bytes(), b"1", &bytes, serde_json::Value::from(notes).to_string().as_bytes()]),
+            Err(e) => frame(EXPORTED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
+        }
+    }
+
+    /// The model `bytes` of `file` as `format` (`gltf`, `classic`): the
+    /// file's bytes and what was left out.
+    pub fn export(&mut self, file: &Path, format: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+        let m = mdx_rs::parse_file(bytes).map_err(|e| e.to_string())?;
+        match format {
+            "gltf" => {
+                let (game, _) = self.game(file);
+                crate::gltf::export(&m, game)
+            }
+            "classic" => {
+                let (c, notes) = mdx_rs::convert::to_classic(&m)?;
+                Ok((c.to_bytes().map_err(|e| e.to_string())?, notes))
+            }
+            other => Err(format!("no format {other:?}: gltf, classic")),
         }
     }
 

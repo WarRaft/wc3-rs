@@ -63,7 +63,11 @@ imports in their editors, and every file of it as text too.
   frames), the collision shapes; the model's own camera (a portrait's);
   how fast it plays, a non-looping animation held at its end or played
   round; the game's light of a tileset's day (its tilesets from the
-  game, its time, the day going round) rather than the view's own. Each is an
+  game, its time, the day going round) rather than the view's own. **Export**: a glTF binary (`.glb`: geosets,
+  materials with their textures as PNGs, the skeleton with the
+  attachments named, the skin, every animation; `editor/src/gltf.rs`),
+  or a Reforged model saved as classic (version 800,
+  `mdx_rs::convert::to_classic`); what was left out said. Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one

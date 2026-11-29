@@ -21,6 +21,8 @@ const VIEW = 1
 const INFO = 2
 const EDIT = 3
 const EDITED = 4
+const EXPORT = 5
+const EXPORTED = 6
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
@@ -57,6 +59,37 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const byId = new Map()
     /** The edits asked, by id: each one's answer's taker. */
     const edits = new Map()
+    /** The exports asked, by id. */
+    const exports = new Map()
+
+    /**
+     * `view`'s model as `format` (`gltf`: a .glb; `classic`: an 800 .mdx),
+     * written to `to`, else where the user picks (beside the file). Where
+     * it went and what was left out, or why not.
+     */
+    async function exportModel(view, format, to) {
+        const file = view.document.uri.fsPath
+        const base = file.replace(/\.(mdx|mdl)$/i, '')
+        const target = to ? Uri.file(to) : await window.showSaveDialog({
+            defaultUri: Uri.file(format === 'gltf' ? `${base}.glb` : `${base}_classic.mdx`),
+            filters: format === 'gltf' ? {'glTF binary': ['glb']} : {'Warcraft III model': ['mdx']},
+            title: format === 'gltf' ? 'Export glTF' : 'Save As Classic',
+        })
+        if (!target) return null
+        const id = String(++next)
+        const answer = await new Promise(resolve => {
+            exports.set(id, resolve)
+            process().stdin.write(frame(EXPORT, id, file, format, Buffer.from(view.document.getText(), 'utf8')))
+        })
+        if (!answer.ok) {
+            window.showErrorMessage(`WC3: can't export ${path.basename(file)}: ${answer.data.toString('utf8')}`)
+            return {ok: false, error: answer.data.toString('utf8')}
+        }
+        await workspace.fs.writeFile(target, answer.data)
+        const said = answer.notes.length ? `; ${answer.notes.join('; ')}` : ''
+        window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(target.fsPath)}${said}`, 8000)
+        return {ok: true, to: target.fsPath, bytes: answer.data.length, notes: answer.notes}
+    }
     let next = 0
 
     /**
@@ -103,7 +136,15 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 const kind = pending[4]
                 const body = pending.subarray(5, 5 + len)
                 pending = pending.subarray(5 + len)
-                if (kind === EDITED) {
+                if (kind === EXPORTED) {
+                    const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
+                    const [id, a] = read(0)
+                    const [ok, b] = read(a)
+                    const [data, c] = read(b)
+                    const [notes] = read(c)
+                    exports.get(id.toString('utf8'))?.({ok: ok.toString('utf8') === '1', data: Buffer.from(data), notes: JSON.parse(notes.toString('utf8') || '[]')})
+                    exports.delete(id.toString('utf8'))
+                } else if (kind === EDITED) {
                     const read = at => [body.toString('utf8', at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
                     const [id, a] = read(0)
                     const [ok, b] = read(a)
@@ -175,6 +216,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <span class="spacer"></span>
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
+<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800)">Classic MDX…</button></span></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="view-options" hidden>
@@ -229,6 +271,9 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                     view.sequence = msg.index
                     view.at = null
                     ask(view)
+                } else if (msg.type === 'export') {
+                    const r = await exportModel(view, msg.format)
+                    if (r) panel.webview.postMessage({type: 'exported', ...r})
                 } else if (msg.type === 'tileset') {
                     view.tileset = msg.letter
                     ask(view)
@@ -271,6 +316,11 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
             if (!view) return false
             view.panel.webview.postMessage({type: 'test', ...what})
             return true
+        }),
+        // For the tests: an export without a dialog (`{uri, format, to}`).
+        commands.registerCommand('wc3.model.export', async ({uri, format, to}) => {
+            const view = views.get(uri)
+            return view ? exportModel(view, format, to) : null
         }),
         // For the tests: another animation, as the page's list picks it.
         commands.registerCommand('wc3.model.sequence', ({uri, index}) => {

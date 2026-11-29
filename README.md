@@ -64,9 +64,12 @@ item's details are in its section below):
   shapes, the model's cameras (`Model::cameras`), speed, non-looping held
   or looped, the game's light of a tileset's day and its time. Next, the
   rest of the best of the two:
-  - WhiteoutFlakes: export to glTF (mesh, skin, animations, textures as
-    PNG; an MCP tool too), Save As classic from Reforged (800: HD layers
-    to SD, the skin to matrix groups) and the other way, animations
+  - Done: export to glTF (`editor/src/gltf.rs`, the viewer's Export,
+    wc3-mcp's `mdx_export`), Save As classic (`mdx_rs::convert`; every
+    HD model of the storage converts). Next: classic's textures with it
+    (the HD ones as BLP, their paths made the model's), Save As Reforged
+    from classic;
+  - WhiteoutFlakes: animations
     layered (tracks with weights and priorities), events' sounds played
     (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and
     cliffs' replaceable textures of the tileset picked, SD and HD of a

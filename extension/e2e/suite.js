@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-view']
+const CURRENT = ['model-export']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,41 +83,43 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-view', run: async () => {
-            log("the model viewer's View, as WhiteoutFlakes': the grid, the bones, the attachments and events named where they are, the collision shapes; the game's light of a tileset's day, its time; the speed; the model's own camera (a portrait's)")
+        {name: 'model-export', run: async () => {
+            log("a model exported from the viewer, as WhiteoutFlakes' and Retera's Save As: a glTF binary (.glb) of the classic Footman; a Reforged Footman (out of the game's storage) saved as classic, and that drawn")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const view = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
-            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            await test({show: {grid: true, bones: true, attachments: true, events: true, collisions: true}})
-            await until(async () => {
-                await test({})
-                await sleep(100)
-                return view.rendered.show?.attachments && view.rendered.labels > 0
-            }, 'named', 30000)
-            const kinds = view.info.extras.reduce((n, e) => ({...n, [e.kind]: (n[e.kind] ?? 0) + 1}), {})
-            check(kinds.attachment > 3 && kinds.event > 0, `its extras: ${JSON.stringify(kinds)}, ${view.rendered.labels} named`)
-            check(view.info.tilesets.length > 10 && view.info.light.length === 480, `tilesets: ${view.info.tilesets.length} (${view.info.tilesets.slice(0, 3).map(t => t[1]).join(', ')} …); the light of ${view.info.tileset}: ${view.info.light.length} floats`)
-            await shot('view-options')
-            await test({tileset: 'N', show: {speed: 0.25, gameLight: true}})
-            await until(() => view.info.tileset === 'N', 'Northrend', 30000)
-            check(view.info.light.length === 480 && view.rendered.show.speed === 0.25, `Northrend's light; at ×${view.rendered.show.speed}`)
-            await shot('view-northrend')
+            await until(() => api.modelViews.get(key)?.rendered, 'the model drawn', 120000)
+            const glb = path.join(root, 'Footman.glb')
+            const g = await vscode.commands.executeCommand('wc3.model.export', {uri: key, format: 'gltf', to: glb})
+            const head = fs.readFileSync(glb)
+            check(g?.ok && head.subarray(0, 4).toString() === 'glTF', `glTF: ${g?.bytes} bytes; ${g?.notes?.join('; ')}`)
+            const doc = JSON.parse(head.subarray(20, 20 + head.readUInt32LE(12)).toString())
+            check(doc.animations.length === 13 && doc.images.length >= 1 && doc.skins[0].joints.length > 20, `${doc.animations.length} animations, ${doc.images.length} textures, ${doc.skins[0].joints.length} joints`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            // A portrait: its camera.
-            const portrait = path.join(root, 'Footman_Portrait.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman_Portrait.mdx', portrait)
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(portrait))
-            const pkey = vscode.Uri.file(portrait).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const pv = await until(() => api.modelViews.get(pkey)?.rendered && api.modelViews.get(pkey), 'the portrait drawn', 120000)
-            check(pv.rendered.cameras.length > 0, `its cameras: ${pv.rendered.cameras.join(', ')}`)
-            await vscode.commands.executeCommand('wc3.model.test', {uri: pkey, show: {camera: 0, grid: false}})
-            await until(() => pv.rendered.show.camera === 0, 'through its camera')
-            await shot('view-portrait-camera')
+            // A Reforged one, out of the storage (the MCP's casc_read), saved as classic.
+            const hd = path.join(root, 'FootmanHD.mdx')
+            const bin = path.join(__dirname, '..', 'bin', 'wc3-macos')
+            const mcp = require('child_process').spawnSync(bin, ['mcp'], {input: [
+                JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}),
+                JSON.stringify({jsonrpc: '2.0', id: 2, method: 'tools/call', params: {name: 'casc_read', arguments: {game: '/Volumes/TrascendSSD/Warcraft III', name: 'War3.w3mod:_HD.w3mod:Units/Human/Footman/Footman.mdx', out: hd}}}),
+            ].join('\n') + '\n'})
+            check(fs.existsSync(hd), `Reforged's Footman out of the storage: ${fs.existsSync(hd) ? fs.statSync(hd).size : mcp.stdout.toString().slice(-300)}`)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(hd))
+            const hkey = vscode.Uri.file(hd).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const hv = await until(() => api.modelViews.get(hkey)?.rendered && api.modelViews.get(hkey), 'the Reforged one drawn', 180000)
+            check(hv.info.version > 800, `version ${hv.info.version}`)
+            const classic = path.join(root, 'FootmanClassic.mdx')
+            const c = await vscode.commands.executeCommand('wc3.model.export', {uri: hkey, format: 'classic', to: classic})
+            check(c?.ok && fs.readFileSync(classic).subarray(0, 4).toString() === 'MDLX', `classic: ${c?.bytes} bytes; ${c?.notes?.join('; ')}`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            for (const f of [file, portrait]) fs.rmSync(f, {force: true})
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(classic))
+            const ckey = vscode.Uri.file(classic).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const cv = await until(() => api.modelViews.get(ckey)?.rendered && api.modelViews.get(ckey), 'the classic one drawn', 120000)
+            check(cv.info.version === 800 && cv.rendered.geosets > 0, `drawn as classic: version ${cv.info.version}, ${cv.rendered.geosets} geosets`)
+            await shot('export-classic')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            for (const f of [file, glb, hd, classic]) fs.rmSync(f, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

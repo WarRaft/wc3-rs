@@ -96,6 +96,13 @@
         show.camera = Number($('camera').value)
         say()
     })
+    $('export-open').addEventListener('click', () => ($('export-menu').hidden = !$('export-menu').hidden))
+    for (const format of ['gltf', 'classic']) {
+        $(`export-${format}`).addEventListener('click', () => {
+            $('export-menu').hidden = true
+            vscode.postMessage({type: 'export', format})
+        })
+    }
     $('view-open').addEventListener('click', () => {
         $('view-options').hidden = !$('view-options').hidden
         $('view-open').classList.toggle('on', !$('view-options').hidden)
@@ -1030,6 +1037,12 @@ void main() { color = v_color; }`
             say()
             return
         }
+        if (data.type === 'exported') {
+            state.said = data.ok ? `Written to ${data.to}${data.notes?.length ? `: ${data.notes.join('; ')}` : ''}` : data.error
+            $('said').textContent = state.said
+            say()
+            return
+        }
         if (data.type === 'edited') {
             state.busy = false
             state.said = data.ok ? data.said.join('; ') : data.error
@@ -1062,6 +1075,7 @@ void main() { color = v_color; }`
             el.innerHTML = (none ? `<option value="">${none}</option>` : '') + (info.bones ?? []).map(b => `<option value="${esc(b.name)}">${esc(b.name)}${b.kind === 'helper' ? ' (helper)' : ''}</option>`).join('')
             if ([...el.options].some(o => o.value === kept)) el.value = kept
         }
+        $('export-classic').disabled = info.version <= 800
         light.set({terrain: new Float32Array(0), units: new Float32Array(info.light ?? []), fog: null})
         $('tileset').innerHTML = (info.tilesets ?? []).map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('')
         $('tileset').value = info.tileset

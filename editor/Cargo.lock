@@ -1121,6 +1121,7 @@ dependencies = [
  "bni-rs",
  "doo-rs",
  "fdf-rs",
+ "flate2",
  "imp-rs",
  "mdx-rs",
  "mmp-rs",

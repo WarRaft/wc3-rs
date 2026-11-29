@@ -295,3 +295,30 @@ body.with-materials #materials {
     color: #ffff60;
     font-weight: 600;
 }
+
+/* Export's menu: under its button. */
+.menu {
+    position: relative;
+}
+
+#export-menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+    border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border, transparent));
+}
+
+#export-menu[hidden] {
+    display: none;
+}
+
+#export-menu button {
+    white-space: nowrap;
+    text-align: left;
+}

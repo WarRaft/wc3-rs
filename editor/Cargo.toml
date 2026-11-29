@@ -19,6 +19,7 @@ wts-rs = { path = "../../wts-rs" }
 slk-rs = { path = "../../slk-rs" }
 mdx-rs = { path = "../../mdx-rs", features = ["json"] }
 serde_json = "1"
+flate2 = "1.1.11"
 doo-rs = { path = "../../doo-rs" }
 w3abdhqtu-rs = { path = "../../w3abdhqtu-rs" }
 wpm-rs = { path = "../../wpm-rs" }

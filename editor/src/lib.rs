@@ -23,6 +23,8 @@ pub mod pathing;
 pub mod particles;
 pub mod picture;
 pub mod placed;
+pub mod png;
+pub mod gltf;
 pub mod protocol;
 pub mod resize;
 pub mod session;

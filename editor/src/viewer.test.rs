@@ -114,3 +114,13 @@ fn attachments_events_and_cameras_said() {
     assert!(info.contains("\"cameras\":[{\"name\":\"Portrait\",\"position\":[100.0, 0.0, 80.0],\"target\":[0.0, 0.0, 60.0]"), "{info}");
     assert!(info.contains("\"tileset\":\"L\",\"light\":[]"), "{info}");
 }
+
+#[test]
+fn exported_as_gltf_and_classic() {
+    let mut v = Viewer::default();
+    let (glb, _) = v.export(Path::new("/nowhere/Box.mdl"), "gltf", MDL.as_bytes()).unwrap();
+    assert_eq!(&glb[..4], b"glTF");
+    let (mdx, notes) = v.export(Path::new("/nowhere/Box.mdl"), "classic", MDL.as_bytes()).unwrap();
+    assert_eq!((&mdx[..4], notes), (&b"MDLX"[..], vec!["already classic (800)".to_string()]));
+    assert!(v.export(Path::new("/nowhere/Box.mdl"), "obj", MDL.as_bytes()).is_err());
+}
