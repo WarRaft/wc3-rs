@@ -385,7 +385,15 @@ enable=0
   `~/Library/Application Support/wc3/wine` (where the user had Gcenx's
   wine-devel 11.21 unpacked, 2026-11-29: Test Map of CruiserCommand on
   1.26a started the game through it, its prefix made on the first run;
-  in a window, the map loaded).
+  in a window, the map loaded). Wine found by itself runs quiet
+  (`WINEDEBUG=-all`: its debug output was made and thrown away) and,
+  on macOS, with `WINEMSYNC=1` (Gcenx's builds' fast synchronization).
+  The user finds 1.26 slow under it (2026-11-29): the game near a core
+  at the menu, `wineserver` idle (not synchronization); the profile
+  mostly waits and copies memory (frames, likely: Direct3D 8 through
+  Wine's `wined3d` onto macOS's OpenGL); the game's own `-opengl` is out
+  (the user's call); Wine's Vulkan renderer (`WINE_D3D_CONFIG=
+  renderer=vulkan`, MoltenVK) didn't start it. Not settled.
   Reforged on macOS needs none of it.
 - **Languages.** A file's language and dialect come from the language
   sections, its header's settings over them (see [Languages](#languages)):

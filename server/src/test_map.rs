@@ -30,6 +30,10 @@ pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    /// The environment it gets besides: Wine found by itself, quiet
+    /// (`WINEDEBUG=-all`: no debug output made to be thrown away) and with
+    /// macOS's fast synchronization (`WINEMSYNC=1`, Gcenx's builds).
+    pub env: Vec<(String, String)>,
 }
 
 /// The game's folder: `[test] game`, else the last of the project's
@@ -130,15 +134,20 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         if project.test.window.unwrap_or(!windows) {
             args.extend(["-windowmode".into(), "windowed".into()]);
         }
-        return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf() });
+        return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf(), env: Vec::new() });
     }
     let exe = exe_in(game).ok_or_else(|| format!("{}: no War3.exe, no Reforged", game.display()))?;
     let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", TEST_MAP);
+    let mut env = Vec::new();
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
         project.test.command.iter().map(|a| fill(a)).collect()
     } else if windows {
         vec![exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
     } else if let Some(wine) = find_wine(home, macos) {
+        env = vec![("WINEDEBUG".into(), "-all".into())];
+        if macos {
+            env.push(("WINEMSYNC".into(), "1".into()));
+        }
         vec![wine.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
     } else {
         return Err("Test Map runs the Windows game, which this system can't run by itself: install Wine (WC3: Set Up Test Map… says how), or say how in wc3.bni, [test] command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\"".into());
@@ -147,7 +156,7 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         argv.push("-window".into());
     }
     let program = argv.remove(0);
-    Ok(Launch { program, args: argv, cwd: game.to_path_buf() })
+    Ok(Launch { program, args: argv, cwd: game.to_path_buf(), env })
 }
 
 /// Test Map of the project at `path`: built (`name`, else `[test] build`,
@@ -175,6 +184,7 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
     std::process::Command::new(&launch.program)
         .args(&launch.args)
         .current_dir(&launch.cwd)
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
