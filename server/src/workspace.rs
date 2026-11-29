@@ -533,6 +533,7 @@ impl Workspace {
             ((*id).clone(), entry.doc.version, a)
         });
         let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
+        let built: HashSet<String> = ids.iter().filter(|id| self.files.get(*id).is_some_and(|e| is_built_script(&e.doc, self.map_of(id).is_some()))).cloned().collect();
         let mut roots: HashMap<String, Option<Arc<Project>>> = jobs.iter().map(|(id, _, p, _)| ((*id).clone(), p.clone())).collect();
         let mut objects: HashMap<String, Option<Arc<Metadata>>> =
             jobs.iter().map(|(id, _, _, o)| ((*id).clone(), o.clone())).collect();
@@ -556,6 +557,13 @@ impl Workspace {
                     && analysis::jass_dialect(&entry.doc, entry.settings.as_deref()) == jass_rs::Dialect::Strict;
                 if entry.game || quiet.contains(&id) || self.included.contains(&id) {
                     a.diagnostics.clear();
+                }
+                // A map's own script (`war3map.j` inside a map): World
+                // Editor's (or a build's) writing, not the user's to tidy:
+                // its style isn't said (empty branches World Editor always
+                // writes, locals it leaves unused); what's wrong still is.
+                if built.contains(&id) {
+                    a.diagnostics.retain(|d| !matches!(d.rule, parser_rs::rule::EMPTY_BRANCH | parser_rs::rule::UNUSED_LOCAL));
                 }
                 changed |= entry.declarations != a.declarations;
                 entry.program = a.program;
@@ -870,7 +878,8 @@ impl Workspace {
     /// ends with it (any case, either separator), the project's over the
     /// game's.
     pub fn file_at(&self, id: &str, path: &str) -> Option<&str> {
-        let norm = |p: &str| p.replace('\\', "/").to_lowercase();
+        // (A storage's file is `<folder>/War3.w3mod:UI\\...`: its `:` a separator too.)
+        let norm = |p: &str| p.replace(['\\', ':'], "/").to_lowercase();
         let tail = format!("/{}", norm(path).trim_start_matches('/'));
         self.scope(id).map(|(fid, _, _)| fid).filter(|fid| norm(fid).ends_with(&tail)).min_by_key(|fid| self.is_game(fid))
     }
@@ -1814,6 +1823,11 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Ve
             .collect();
         handles.into_iter().flat_map(|h| h.join().expect("analysis panicked")).collect()
     })
+}
+
+/// Is `doc` a map's own script, `war3map.j` inside a map (`in_map`)?
+fn is_built_script(doc: &Document, in_map: bool) -> bool {
+    in_map && doc.path.as_deref().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("war3map.j"))
 }
 
 #[cfg(test)]

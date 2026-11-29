@@ -1006,17 +1006,17 @@ fn frame_files_link_to_each_other_and_the_games() {
         ("UI\\FrameDef\\GlobalStrings.fdf", STRINGS),
         ("UI\\FrameDef\\UI\\Dialog.fdf", DIALOG),
         ("UI\\FrameDef\\UI\\Templates.fdf", TEMPLATES),
-        ("UI\\FrameDef\\UI\\Unlisted.fdf", TEMPLATES),
+        ("UI\\FrameDef\\UI\\Unlisted.fdf", "Frame \"TEXT\" \"OtherTemplate\" {\n}\n"),
     ]);
     let mut ws = init(&tmp.0);
     let reported = reports(&mut ws);
     let in_game = |name: &str| path_id(&patch.join(name));
     let mine = path_id(&tmp.0.join("p/UI/FrameDef/My.fdf"));
-    // The game's: the listed ones and what they include, not the others.
-    for name in ["UI/FrameDef/GlobalStrings.fdf", "UI/FrameDef/UI/Dialog.fdf", "UI/FrameDef/UI/Templates.fdf"] {
+    // The game's: the listed ones and what they include, and the others
+    // under UI\FrameDef too (a map's file may include one the list doesn't).
+    for name in ["UI/FrameDef/GlobalStrings.fdf", "UI/FrameDef/UI/Dialog.fdf", "UI/FrameDef/UI/Templates.fdf", "UI/FrameDef/UI/Unlisted.fdf"] {
         assert!(ws.is_game(&in_game(name)), "{name}");
     }
-    assert!(ws.file(&in_game("UI/FrameDef/UI/Unlisted.fdf")).is_none());
     // One problem: the frame inherited that's declared nowhere.
     assert_eq!(reported.iter().find(|r| r.0 == mine).map(|r| r.2), Some(1), "{reported:?}");
     let ask = |kind: QueryKind, line: u32, character: u32| answer(&ws, kind, &mine, Position::new(line, character), "");
@@ -1042,7 +1042,7 @@ fn frame_files_link_to_each_other_and_the_games() {
     // In a string: every frame and key, once, replacing the string's text.
     let completion = ask(QueryKind::Completion, 1, 46);
     let names: Vec<&str> = completion.locations.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["ButtonTemplate", "Dialog", "MyBack", "MyButton", "OK"]);
+    assert_eq!(names, ["ButtonTemplate", "Dialog", "MyBack", "MyButton", "OK", "OtherTemplate"]);
     let r = completion.locations[0].range;
     assert_eq!((r.start.line, r.start.character, r.end.character), (1, 44, 58));
     // Not in a string, or in a comment: nothing.
@@ -1604,4 +1604,20 @@ fn files_and_frames_where_a_declaration_says_one_goes() {
         (9, "'Units\\Gone.mdx' is neither the project's nor the game's (`path` of `Load`: a file's path)".to_string()),
         (11, "frame 'Nope' is declared nowhere: the project's or the game's frame files (`name` of `Make`)".to_string()),
     ]);
+}
+
+#[test]
+fn a_maps_own_script_without_its_style_said() {
+    let tmp = project("ws-built-script", &[("p/wc3.bni", "[map]\nroot=Map.w3x\n")]);
+    let script = "function F takes nothing returns nothing\n    local integer unused = 0\n    if true then\n        call Nope()\n    else\n    endif\nendfunction\n";
+    crate::map::tests::make_map(&tmp.0.join("p/Map.w3x"), &[("war3map.j", script)]);
+    let mut ws = init(&tmp.0.join("p"));
+    let rules: Vec<String> = ws
+        .take_reports()
+        .into_iter()
+        .filter_map(|m| if let ServerMsg::File { id, diagnostics, .. } = m { id.ends_with("war3map.j").then_some(diagnostics) } else { None })
+        .flatten()
+        .map(|d| d.rule.to_string())
+        .collect();
+    assert!(!rules.iter().any(|r| r == parser_rs::rule::EMPTY_BRANCH || r == parser_rs::rule::UNUSED_LOCAL), "{rules:?}");
 }

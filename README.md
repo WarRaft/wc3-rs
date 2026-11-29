@@ -20,6 +20,23 @@ item's details are in its section below):
     `tests/manual.rs`): all of it is read and built (`//! external` runs
     its tool on the map: `[external]`); what its examples still fail on
     is the manual's own (typos, errors shown on purpose, fragments).
+    Gone through again (2026-11-29): 92 of 121 blocks clean, each of the
+    29 others the manual's (an undeclared `pair`, `B.msg()` for `A`, `set
+    B.deleg`, `return s=`, a Zinc `;` left out, a `globals` of a struct's
+    `.create()` it calls illegal ...); interfaces' and `stub` operators and
+    index space past 8190 (`struct X[10000]`, `extends array [20000]`,
+    Zinc's `struct[20000]`) built. Fixed then: a `constant key` needs no
+    value (`constant-without-value`), and an instance's array field
+    without a size is said as JassHelper says it (`Expected [size].`:
+    it needs one), not as something not built yet.
+  - The code checked over the real projects (2026-11-29): a map's own
+    script (`war3map.j` in a map: World Editor's or a build's) has its
+    style left unsaid (`empty-branch`, `unused-local`: thousands of
+    World Editor's empty `else`s, CruiserCommand's 1254), what's wrong
+    still said; a Reforged storage's frame files found by the path a
+    map's names (`file_at`: the `:` after `War3.w3mod` a separator), and
+    the game's `.fdf` files under `UI\FrameDef` the list doesn't name
+    read too (a map's may include them: `InfoPanelTemplates.fdf`).
   - Lua runs in the game (2026-11-29: Diablo Reforged's Lua map loaded
     in Reforged on macOS, Test Map); AngelScript not yet (UjAPI, 1.26:
     through Wine, now there). JassHelper's own manual is in

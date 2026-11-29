@@ -119,10 +119,14 @@ pub fn scripts(lookup: &Lookup) -> Vec<(PathBuf, crate::document::Document)> {
     };
     let mut out: Vec<(PathBuf, Document)> = SCRIPTS.iter().filter_map(|name| read(name, Language::Jass)).collect();
     // The list itself too (a `.toc`), the files it names after it.
-    out.extend(frame_names(|name| {
-        let language = if name.eq_ignore_ascii_case(FRAME_FILES) { Language::Toc } else { Language::Fdf };
-        read(name, language).map(|(p, d)| (d.text.clone(), (p, d)))
-    }));
+    let all = game.names();
+    out.extend(frame_names(
+        |name| {
+            let language = if name.eq_ignore_ascii_case(FRAME_FILES) { Language::Toc } else { Language::Fdf };
+            read(name, language).map(|(p, d)| (d.text.clone(), (p, d)))
+        },
+        &all,
+    ));
     out
 }
 
@@ -132,9 +136,12 @@ pub const FRAME_FILES: &str = "UI\\FrameDef\\FrameDef.toc";
 /// The game's frame definitions, as the game loads them: the list
 /// [`FRAME_FILES`] itself first, the files it lists, and every `.fdf` path their strings name
 /// (`IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf"`), once each, in
-/// the order they're found. `read` gives a file's text and what's kept
+/// the order they're found; then the other `.fdf` files under
+/// `UI\FrameDef\` of `all` (every file the game's layers have): a map's
+/// own frame file may include one the list doesn't (Reforged's
+/// `InfoPanelTemplates.fdf`). `read` gives a file's text and what's kept
 /// of it.
-pub fn frame_names<T>(read: impl Fn(&str) -> Option<(String, T)>) -> Vec<T> {
+pub fn frame_names<T>(read: impl Fn(&str) -> Option<(String, T)>, all: &[String]) -> Vec<T> {
     let Some((toc, list)) = read(FRAME_FILES) else { return Vec::new() };
     let mut queue: std::collections::VecDeque<String> = fdf_rs::toc::parse(&toc).files.into_iter().map(|f| f.text).collect();
     let mut seen = std::collections::HashSet::new();
@@ -147,6 +154,14 @@ pub fn frame_names<T>(read: impl Fn(&str) -> Option<(String, T)>) -> Vec<T> {
         let doc = fdf_rs::parse(&text);
         queue.extend(fdf_rs::paths(&doc).into_iter().map(|p| p.text).filter(|p| p.to_ascii_lowercase().ends_with(".fdf")));
         out.push(kept);
+    }
+    for name in all.iter().filter(|n| {
+        let l = n.to_ascii_lowercase().replace('/', "\\");
+        l.starts_with("ui\\framedef\\") && l.ends_with(".fdf") && !seen.contains(&l)
+    }) {
+        if let Some((_, kept)) = read(name) {
+            out.push(kept);
+        }
     }
     out
 }
