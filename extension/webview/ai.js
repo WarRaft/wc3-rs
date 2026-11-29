@@ -202,6 +202,120 @@
     const WHAT = [[0, 'Unit'], [1, 'Upgrade'], [2, 'Expansion']]
     const ORDERS = ['1 2 3', '1 3 2', '2 1 3', '2 3 1', '3 1 2', '3 2 1']
 
+    // ------------------------------------------------------- phrases
+
+    // A test through the trigger editor's machinery (the server's
+    // `ai::condition`): its phrase, a parameter's choices, an edit.
+    const OP = {VIEW: 0, CHOICES: 1, EDIT: 2, CATALOG: 3}
+    const SET_PARAM = 6
+    const REPLACE = 9
+    let nextAsk = 0
+    const waiting = new Map()
+    function ask(op, query) {
+        const id = ++nextAsk
+        vscode.postMessage({type: 'condition', id, op, query})
+        return new Promise(resolve => waiting.set(id, resolve))
+    }
+    /** Each test's view, asked once. */
+    const views = new Map()
+
+    function spans(list, pick) {
+        return list.map(s => {
+            if (typeof s === 'string') return document.createTextNode(s)
+            // A value typed in that's an object's id: its name, as World Editor shows it.
+            const id = s.r === 'l' && s.s?.length === 1 && typeof s.s[0] === 'string' && s.s[0].length === 4 ? s.s[0] : null
+            const inner = id && names[id] ? [document.createTextNode(names[id][0])] : spans(s.s ?? [], pick)
+            const e = el('span', {className: `val r-${s.r}`, title: id ? `Change (${id})` : 'Change'}, ...inner)
+            e.onclick = ev => {
+                ev.stopPropagation()
+                pick(s.p, e)
+            }
+            return e
+        })
+    }
+
+    /** A list to pick from under `anchor`, filtered as typed; `typed` a value of its own when given. */
+    function picker(anchor, title, entries, choose, typed) {
+        document.querySelector('.picker')?.remove()
+        const box = el('div', {className: 'picker'})
+        const filter = el('input', {placeholder: 'Search', spellcheck: false})
+        const items = el('div', {className: 'items'})
+        const show = () => {
+            const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean)
+            items.replaceChildren(...entries.filter(e => words.every(w => e.label.toLowerCase().includes(w))).slice(0, 300).map(e => {
+                const row = el('div', {className: 'item', textContent: e.label})
+                row.onclick = () => {
+                    box.remove()
+                    choose(e.arg)
+                }
+                return row
+            }))
+        }
+        filter.oninput = show
+        const close = el('button', {textContent: '×', title: 'Close'})
+        close.onclick = () => box.remove()
+        box.append(el('div', {className: 'picker-head'}, el('b', {textContent: title}), close), filter)
+        if (typed) {
+            const value = el('input', {value: typed.current ?? '', spellcheck: false})
+            const ok = el('button', {textContent: 'Set'})
+            ok.onclick = () => {
+                box.remove()
+                choose(typed.arg(value.value))
+            }
+            box.append(el('div', {className: 'typed'}, value, ok))
+        }
+        box.append(items)
+        const r = anchor.getBoundingClientRect()
+        box.style.left = `${r.left + window.scrollX}px`
+        box.style.top = `${r.bottom + window.scrollY + 2}px`
+        document.body.append(box)
+        show()
+        filter.focus()
+    }
+
+    /** `test` as its phrase; a change to it given to `set` as the test it makes. */
+    function phrase(test, set) {
+        const box = el('span', {className: 'phrase'})
+        const edit = async (code, arg) => {
+            const a = await ask(OP.EDIT, `${test}\n${code}\n${arg}`)
+            if (a.test) set(a.test)
+        }
+        const fill = view => {
+            const node = view.node
+            const fn = el('button', {className: 'fn', textContent: 'ƒ', title: 'Another condition function'})
+            fn.onclick = async () => {
+                const list = await ask(OP.CATALOG, test)
+                picker(fn, 'Condition', list.map(([name, title, category]) => ({label: `${category} - ${title}`, arg: name})), name => edit(REPLACE, name))
+            }
+            const raw = el('button', {className: 'fn', textContent: '✎', title: 'As text'})
+            raw.onclick = () => box.replaceChildren(text(test, set, {className: 'test'}))
+            const words = node ? spans(node.text, async (path, anchor) => {
+                const c = await ask(OP.CHOICES, `${test}\n${path}`)
+                if (c.error) return
+                const entries = [
+                    ...(c.presets ?? []).map(([key, name]) => ({label: name, arg: `${path}\npreset\n${key}`})),
+                    ...(c.objects ?? []).map(([id, name]) => ({label: `${name} (${id})`, arg: `${path}\nvalue\n${id}`})),
+                    ...(c.calls ?? []).map(([name, title, category]) => ({label: `${category ? category + ' - ' : ''}${title}`, arg: `${path}\ncall\n${name}`})),
+                ]
+                const current = c.current?.kind === 'value' ? c.current.value : ''
+                picker(anchor, c.type_name ?? c.type ?? 'Value', entries, arg => edit(SET_PARAM, arg), c.value ? {current, arg: v => `${path}\nvalue\n${v}`} : null)
+            }) : [document.createTextNode(test)]
+            const errors = (view.errors ?? []).map(e => e[1]).join('; ')
+            box.replaceChildren(fn, raw, el('span', {className: errors ? 'words bad' : 'words', title: errors}, ...words))
+            // What's shown, for the tests.
+            vscode.postMessage({type: 'phrase', test, words: box.querySelector('.words').textContent})
+        }
+        if (views.has(test)) fill(views.get(test))
+        else {
+            box.textContent = test
+            ask(OP.VIEW, test).then(view => {
+                views.set(test, view)
+                fill(view)
+            })
+        }
+        return box
+    }
+
     /** A thing's condition: none, its own, or the list's; its own test after it. */
     function conditionCells(x) {
         const options = [[-1, 'None'], [-2, 'Its own'], ...model.conditions.map(c => [c.index, c.name])]
@@ -210,10 +324,10 @@
             if (v === -2 && !x.test) x.test = 'OperatorCompareInteger(GetGold(), OperatorGreaterEq, "0")'
             changed()
         })]
-        if (x.condition === -2) cells.push(text(x.test ?? '', v => {
+        if (x.condition === -2) cells.push(phrase(x.test ?? '', v => {
             x.test = v
             changed()
-        }, {className: 'test', title: "Its test, as a trigger's line"}))
+        }))
         return cells
     }
 
@@ -309,10 +423,10 @@
                 c.name = v
                 changed()
             }),
-            text(c.test ?? '', v => {
+            phrase(c.test ?? '', v => {
                 c.test = v
                 changed()
-            }, {className: 'test'}),
+            }),
         ], () => ({index: Math.max(-1, ...model.conditions.map(c => c.index)) + 1, name: 'New condition', test: 'OperatorCompareInteger(GetGold(), OperatorGreaterEq, "0")'}))
     }
 
@@ -451,7 +565,10 @@
     /** Every id the model has, for their names. */
     function ids() {
         const h = model.head
-        const all = [...(h.workers ?? []), ...(h.heroes ?? []), ...h.skills.flat(), ...model.build.map(b => b.id), ...model.groups.flatMap(g => g.units.map(u => u.id))]
+        // The tests' four-character strings may be objects' ids too.
+        const tests = [model.conditions, model.build, model.harvest, model.targets, model.groups.flatMap(g => g.units)].flat().map(x => x.test ?? '').join(' ')
+        const quoted = [...tests.matchAll(/"([^"\\]{4})"/g)].map(m => m[1])
+        const all = [...(h.workers ?? []), ...(h.heroes ?? []), ...h.skills.flat(), ...model.build.map(b => b.id), ...model.groups.flatMap(g => g.units.map(u => u.id)), ...quoted]
         return [...new Set(all)].filter(i => i && i.length === 4 && i !== 'none' && !asked.has(i))
     }
 
@@ -489,10 +606,24 @@
             render()
         } else if (msg.type === 'names') {
             Object.assign(names, msg.names)
+            // The phrases again, with the names.
+            views.clear()
             render()
         } else if (msg.type === 'page') {
             page = msg.page
             render()
+        } else if (msg.type === 'condition') {
+            waiting.get(msg.id)?.(msg.answer)
+            waiting.delete(msg.id)
+        } else if (msg.type === 'setParam' && model) {
+            // For the tests: condition `index`'s parameter at `path` set.
+            const c = model.conditions[msg.index]
+            ask(OP.EDIT, `${c.test}\n${SET_PARAM}\n${msg.path}\n${msg.kind}\n${msg.value}`).then(a => {
+                if (a.test) {
+                    c.test = a.test
+                    changed()
+                }
+            })
         } else if (msg.type === 'setName' && model) {
             // For the tests: the name typed.
             model.head.name = msg.name

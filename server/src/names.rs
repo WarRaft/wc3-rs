@@ -106,6 +106,9 @@ pub struct Names {
     /// What the AI editor's script writes its conditions with: functions'
     /// argument types, presets' script text (`wai_rs::script::Words`).
     pub ai_words: wai_rs::script::Words,
+    /// The trigger editor's data with the AI editor's functions among its
+    /// calls: the AI editor's conditions as phrases.
+    pub ai_ui: wtg_rs::ui::Ui,
     /// What the trigger editor shows for a trigger: its categories,
     /// presets and phrases (`UI\TriggerData.txt`, `UI\TriggerStrings.txt`,
     /// with the editor's strings), for the view of a `.trg`.
@@ -302,8 +305,18 @@ impl Names {
         let ai_data = read("UI\\AIEditorData.txt");
         let ai_functions = wai_rs::functions(data.as_deref().unwrap_or(""), ai_data.as_deref().unwrap_or(""));
         let ai_words = wai_rs::script::Words::parse(data.as_deref().unwrap_or(""), ai_data.as_deref().unwrap_or(""));
-        let trigger_ui = match (&data, read("UI\\TriggerStrings.txt")) {
+        let trigger_strings = read("UI\\TriggerStrings.txt");
+        let trigger_ui = match (&data, &trigger_strings) {
             (Some(data), strings) => wtg_rs::ui::Ui::parse(data, strings.as_deref().unwrap_or(""), &|k| names.resolve(k)),
+            (None, _) => wtg_rs::ui::Ui::default(),
+        };
+        // The AI editor's: its functions among the calls.
+        let ai_ui = match (&data, &trigger_strings) {
+            (Some(data), strings) => wtg_rs::ui::Ui::parse(
+                &wai_rs::trigger_data_with_ai(data, ai_data.as_deref().unwrap_or("")),
+                &wai_rs::trigger_strings_with_ai(strings.as_deref().unwrap_or("")),
+                &|k| names.resolve(k),
+            ),
             (None, _) => wtg_rs::ui::Ui::default(),
         };
         // The icons, once: a few dozen small textures, only for a project
@@ -325,7 +338,7 @@ impl Names {
                 }
             }
         }
-        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, ai_words, trigger_ui, trigger_icons, ..names }
+        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, ai_words, ai_ui, trigger_ui, trigger_icons, ..names }
     }
 
     /// `text` with a key in it replaced by the string it names, and so on

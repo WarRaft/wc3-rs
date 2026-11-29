@@ -116,6 +116,11 @@ pub enum QueryKind {
     /// the game's and the map's objects (`names::Names::objects`); the
     /// server answers it ([`object_names`]), needing the project's names.
     ObjectNames,
+    /// An AI editor's condition's test (the query's first line) through
+    /// the trigger editor's machinery: `ai::condition`, the op the
+    /// position's character; the server answers it, with the project's
+    /// names.
+    AiCondition,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -364,7 +369,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
         // The server answers it, with the project's names (`object_names`).
-        QueryKind::ObjectNames => return Answer::default(),
+        QueryKind::ObjectNames | QueryKind::AiCondition => return Answer::default(),
         // Anywhere but a manifest: paths to the files the file sees.
         QueryKind::PathLinks if !ws.file(id).and_then(|(d, _)| d.path.as_deref()).is_some_and(crate::project::is_manifest) => return file_links(ws, id),
         QueryKind::PathCompletion | QueryKind::PathLinks => return manifest_paths(ws, kind, id, pos),

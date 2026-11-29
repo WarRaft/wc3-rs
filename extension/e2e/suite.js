@@ -100,6 +100,15 @@ async function steps(only) {
             st.panel.webview.postMessage({type: 'page', page: 'attacking'})
             await until(() => st.rendered.page === 'attacking', 'the attacking tab')
             await shot('ai-editor-attacking')
+            // The conditions as the trigger editor's phrases; a parameter changed.
+            st.panel.webview.postMessage({type: 'page', page: 'conditions'})
+            const phrases = await until(() => Object.keys(st.phrases ?? {}).length >= 15 && st.phrases, 'the conditions as phrases', 60000)
+            const wood = Object.entries(phrases).find(([t]) => t === 'OperatorCompareInteger(GetWood(), OperatorLess, "400")')
+            check(!!wood && /Current lumber amount/i.test(wood[1]) && wood[1].includes('400'), `Wood Low: ${wood && wood[1]}`)
+            await shot('ai-editor-conditions')
+            st.panel.webview.postMessage({type: 'setParam', index: 12, path: '2', kind: 'value', value: '300'})
+            await until(() => st.document.getText().includes('test=OperatorCompareInteger(GetWood(), OperatorLess, "300")'), 'the parameter in the text')
+            check(true, 'a parameter set through the phrase')
             // The page's change: into the text, saved into the file.
             st.panel.webview.postMessage({type: 'setName', name: 'Grunt Boss'})
             await until(() => st.document.getText().includes('name="Grunt Boss"'), 'the name in the text')

@@ -51,6 +51,98 @@ pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document, text: &str) -> V
     wai_rs::text::from_text(text).errors.into_iter().filter(|e| !bni.contains(e)).collect()
 }
 
+/// What the AI editor asks of a condition's test (`ObjectNames`' sibling
+/// query `AiCondition`, its op): its view as the trigger editor's phrase,
+/// a parameter's choices, an edit, the condition functions to pick from.
+pub mod op {
+    pub const VIEW: u32 = 0;
+    pub const CHOICES: u32 = 1;
+    pub const EDIT: u32 = 2;
+    pub const CATALOG: u32 = 3;
+}
+
+/// A test as a trigger of one condition, for the trigger editor's
+/// machinery; its condition's line (from 1).
+fn as_trigger(test: &str) -> (String, usize) {
+    (format!("[trigger]\nname=\"AI\"\ncondition={test}\n"), 3)
+}
+
+/// A condition's test (`query`'s first line, as a trigger's line writes
+/// it) through the trigger editor's machinery, with the AI editor's
+/// functions (`Names::ai_ui`): `op::VIEW` its node and problems
+/// (`triggers::condition_view`); `op::CHOICES` a parameter's (the second
+/// line its path; `triggers::choices`); `op::EDIT` an edit (the second line
+/// the trigger editor's op, the rest its argument: `triggers::edit`),
+/// answered `{"test": "..."}` the test it makes, or `{"error": "..."}`;
+/// `op::CATALOG` the condition functions (`triggers::catalog`).
+pub fn condition(op: u32, query: &str, names: &crate::names::Names) -> String {
+    let js = crate::objects::json_string;
+    let (test, rest) = query.split_once('\n').unwrap_or((query, ""));
+    let (text, line) = as_trigger(test.trim());
+    let ui = &names.ai_ui;
+    match op {
+        op::VIEW => crate::triggers::condition_view(&text, ui, &names.ai_functions),
+        op::CHOICES => crate::triggers::choices(&text, line, rest.trim(), ui, &[]),
+        op::CATALOG => crate::triggers::catalog(1, ui),
+        _ => {
+            let (code, arg) = rest.split_once('\n').unwrap_or((rest, ""));
+            let answer = crate::triggers::edit(&text, code.trim().parse().unwrap_or(u32::MAX), line, arg, ui);
+            // The edit is of whole lines: applied, the condition's line again.
+            match edited(&text, &answer) {
+                Some(new) => match parser_rs::lines::lines(&new).find_map(|l| l.strip_prefix("condition=")) {
+                    Some(t) => format!("{{\"test\":{}}}", js(t.trim())),
+                    None => format!("{{\"error\":{}}}", js("the edit left no condition")),
+                },
+                None => answer,
+            }
+        }
+    }
+}
+
+/// `text` with the edits of `answer` (`{"edits": [[startLine, startChar,
+/// endLine, endChar, "text"]]}`, whole lines) applied; `None` for an
+/// answer without them (an error).
+fn edited(text: &str, answer: &str) -> Option<String> {
+    let at = answer.find("\"edits\":[")? + "\"edits\":[".len();
+    let rest = &answer[at..];
+    if rest.starts_with(']') {
+        return Some(text.to_string());
+    }
+    // `[a,b,c,d,"..."]`: the numbers, then the JSON string.
+    let inner = rest.strip_prefix('[')?;
+    let mut parts = inner.splitn(5, ',');
+    let nums: Vec<usize> = (0..4).map(|_| parts.next().and_then(|n| n.trim().parse().ok())).collect::<Option<_>>()?;
+    let replacement = json_string_at(parts.next()?)?;
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
+    let mut out: String = lines[..nums[0].min(lines.len())].concat();
+    out += &replacement;
+    out += &lines[nums[2].min(lines.len())..].concat();
+    Some(out)
+}
+
+/// The JSON string at the start of `s`, its escapes undone.
+fn json_string_at(s: &str) -> Option<String> {
+    let mut chars = s.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                c => out.push(c),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 #[path = "ai.test.rs"]
 mod tests;

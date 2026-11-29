@@ -364,6 +364,20 @@ fn sees_locals(doc: &Doc, mut i: usize) -> bool {
     }
 }
 
+/// The first condition of the trigger `text` as the view shows a node
+/// (`view`'s), with the problems the text has (`[[line, message]]`), as
+/// `{"node": node or null, "errors": [...]}`: for what keeps a single
+/// condition (the AI editor's, `ai.rs`), read with `ui`.
+pub fn condition_view(text: &str, ui: &wtg_rs::ui::Ui, data: &wtg_rs::TriggerData) -> String {
+    let js = crate::objects::json_string;
+    let p = wtg_rs::text::trigger_from_text(text, Some(data));
+    let errors: Vec<String> = p.errors.iter().map(|e| format!("[{},{}]", e.line, js(&e.message))).collect();
+    let t = wtg_rs::text::trigger_from_text(text, None).trigger.unwrap_or_default();
+    let v = ui.render(&t, &wtg_rs::text::trigger_from_text(text, None).lines);
+    let node = v.conditions.first().map_or("null".into(), |n| node_json(n, &HashMap::new()));
+    format!("{{\"node\":{node},\"errors\":[{}]}}", errors.join(","))
+}
+
 fn node_json(n: &wtg_rs::ui::Node, code: &HashMap<usize, ScriptCode>) -> String {
     let js = crate::objects::json_string;
     let blocks: Vec<String> = n

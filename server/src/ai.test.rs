@@ -19,3 +19,32 @@ fn text_to_bytes_and_back() {
     assert_eq!(diagnostics(Some(Path::new("a.wai")), &doc, &bad).len(), 1);
     assert!(diagnostics(Some(Path::new("a.ini")), &doc, &bad).is_empty());
 }
+
+#[test]
+fn a_condition_through_the_trigger_editor() {
+    let data = concat!(
+        "[TriggerTypes]\ninteger=0,1,1,WESTRING_TRIGTYPE_integer\nComparisonOperator=0,0,0,WESTRING_TRIGTYPE_ComparisonOperator\n",
+        "[TriggerParams]\nOperatorGreaterEq=0,ComparisonOperator,\">=\",WESTRING_GE\nOperatorLess=0,ComparisonOperator,\"<\",WESTRING_LT\n",
+        "[TriggerConditions]\nOperatorCompareInteger=0,integer,ComparisonOperator,integer\n_OperatorCompareInteger_Defaults=0,OperatorGreaterEq,0\n",
+    );
+    let ai = "[AIFunctions]\nGetGold=1,0,integer\nGetWood=1,0,integer\n";
+    let strings = "[TriggerConditionStrings]\nOperatorCompareInteger=\"Integer Comparison\"\nOperatorCompareInteger=~Value,\" \",~Operator,\" \",~Value\n[AIFunctionStrings]\nGetGold=\"Current Gold Amount\"\nGetGold=\"Current gold amount\"\nGetWood=\"Current Lumber Amount\"\nGetWood=\"Current lumber amount\"\n";
+    let names = crate::names::Names {
+        ai_ui: wtg_rs::ui::Ui::parse(&wai_rs::trigger_data_with_ai(data, ai), &wai_rs::trigger_strings_with_ai(strings), &|k| k.to_string()),
+        ai_functions: wai_rs::functions(data, ai),
+        ..Default::default()
+    };
+    let test = "OperatorCompareInteger(GetGold(), OperatorGreaterEq, \"500\")";
+    let view = condition(op::VIEW, test, &names);
+    assert!(view.contains("Current gold amount") && view.contains("\"errors\":[]"), "{view}");
+    // The first parameter's choices: the AI editor's functions among the calls.
+    let choices = condition(op::CHOICES, &format!("{test}\n0"), &names);
+    assert!(choices.contains("GetWood") && choices.contains("Current Lumber Amount"), "{choices}");
+    // An edit: the parameter becomes another call; the test it makes.
+    let edit = condition(op::EDIT, &format!("{test}\n{}\n0\ncall\nGetWood", crate::triggers::op::SET_PARAM), &names);
+    assert_eq!(edit, r#"{"test":"OperatorCompareInteger(GetWood(), OperatorGreaterEq, \"500\")"}"#);
+    let edit = condition(op::EDIT, &format!("{test}\n{}\n2\nvalue\n100", crate::triggers::op::SET_PARAM), &names);
+    assert_eq!(edit, r#"{"test":"OperatorCompareInteger(GetGold(), OperatorGreaterEq, \"100\")"}"#);
+    assert!(condition(op::CATALOG, test, &names).contains("OperatorCompareInteger"));
+    assert!(condition(op::EDIT, &format!("{test}\n{}\n9\nvalue\n1", crate::triggers::op::SET_PARAM), &names).contains("error"));
+}

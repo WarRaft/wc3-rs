@@ -47,8 +47,15 @@ item's details are in its section below):
     writing give Blizzard's two back unchanged), the text's own changes
     on the page at once; objects named beside their ids (the server's
     `OBJECT_NAMES` query, the project's game and map), the AI's heroes
-    (`1HIA`) by theirs. A condition's test is typed as a trigger's line
-    for now (the trigger editor's phrases for it are next). e2e
+    (`1HIA`) by theirs. A condition's test is the trigger editor's
+    phrase: its values clicked to pick a preset, an object, a call or a
+    value typed, `ƒ` another condition function, `✎` its line as text;
+    through the trigger editor's own machinery (`ai::condition`, the
+    `AI_CONDITION` query: the test as a trigger of one condition, viewed,
+    its choices, edited, the condition line it then has), with the AI
+    editor's functions among the calls (`Names::ai_ui`:
+    `[AIFunctions]`, `[AIFunctionStrings]`, `wai_rs::trigger_data_with_ai`,
+    `trigger_strings_with_ai`); objects' ids in it named. e2e
     `ai-editor`; (4) the script
     it makes (`.ai` over `common.ai`), as World Editor's Export: done
     in `wai_rs::script` (byte for byte as World Editor 1.26 exported

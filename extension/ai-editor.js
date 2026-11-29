@@ -59,10 +59,20 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
                         names = JSON.parse(answer?.text || '{}')
                     } catch {}
                     webview.postMessage({type: 'names', names})
+                } else if (msg.type === 'condition') {
+                    // A test through the trigger editor's machinery (`ai::condition`).
+                    const answer = await query(QUERY.AI_CONDITION, idOf(document), {line: 0, character: msg.op}, msg.query)
+                    let parsed = {}
+                    try {
+                        parsed = JSON.parse(answer?.text || '{}')
+                    } catch {}
+                    webview.postMessage({type: 'condition', id: msg.id, answer: parsed})
                 } else if (msg.type === 'openText') {
                     await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
                 } else if (msg.type === 'shown') {
                     state.page = msg.page
+                } else if (msg.type === 'phrase') {
+                    state.phrases = {...state.phrases, [msg.test]: msg.words}
                 } else if (msg.type === 'rendered') {
                     state.rendered = msg
                 }

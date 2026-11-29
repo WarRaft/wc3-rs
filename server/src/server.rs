@@ -372,11 +372,12 @@ impl<W: Write> Server<W> {
                 index::rawcode_completion(&arg, range, &names)
             });
             // Objects' names: the project's.
-            let named = (q.kind == Some(index::QueryKind::ObjectNames)).then(|| {
+            let named = matches!(q.kind, Some(index::QueryKind::ObjectNames | index::QueryKind::AiCondition)).then(|| {
                 // A text form's document (a URI): the file it's of.
                 let path = self.workspace.file(&q.id).and_then(|(d, _)| d.path.clone()).unwrap_or_else(|| std::path::PathBuf::from(&q.id));
                 let names = self.workspace.names(&path);
-                index::Answer { locations: Vec::new(), text: index::object_names(&q.text, &names) }
+                let text = if q.kind == Some(index::QueryKind::AiCondition) { crate::ai::condition(q.pos.character, &q.text, &names) } else { index::object_names(&q.text, &names) };
+                index::Answer { locations: Vec::new(), text }
             });
             let answer = match q.kind {
                 _ if named.is_some() => named.unwrap_or_default(),

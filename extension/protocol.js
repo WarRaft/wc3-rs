@@ -92,6 +92,7 @@ const QUERY = {
     COMPLETION: 24,
     FORMAT: 25,
     OBJECT_NAMES: 26,
+    AI_CONDITION: 27,
 }
 
 /** Symbol kinds, in wire order (`parser_rs::SymbolKind`). */
