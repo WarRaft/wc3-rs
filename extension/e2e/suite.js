@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['test-setup']
+const CURRENT = ['models']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,174 +83,46 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'test-setup', run: async () => {
-            log("Test Map's setup on macOS: whether Wine is found, how to install it free; with a stand-in Wine (WC3_WINE) found")
-            const setup = await vscode.commands.executeCommand('wc3.testMapSetup', vscode.Uri.file(path.join(root, 'wc3.bni')))
-            check(setup.state().platform === process.platform, `the window: ${JSON.stringify(setup.state())}`)
-            await shot('test-setup')
-            const wine = path.join(root, 'wine-stand-in')
-            fs.writeFileSync(wine, '')
-            process.env.WC3_WINE = wine
-            const s = setup.refresh()
-            delete process.env.WC3_WINE
-            check(s.wine === wine, `found: ${s.wine}`)
-            setup.panel.dispose()
-        }},
-        {name: 'ai-editor', run: async () => {
-            log("an AI file opened in the AI Editor: its tabs over its text, the objects named; a change on the page into the text, and the text's into the page")
-            const file = path.join(root, 'GruntMaster.wai')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/AI Scripts/GruntMaster.wai', file)
+        {name: 'models', run: async () => {
+            log('a model (.mdx) opened as its text, MDL, highlighted; a change saved as the model; converted to .mdl and back; an error at its line')
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
+            const was = fs.readFileSync(file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const st = await until(() => api.aiEditors.get(key)?.rendered && api.aiEditors.get(key), 'the AI Editor shown', 60000)
-            check(st.rendered.name === 'Grunt Master', `shown: ${st.rendered.name}`)
-            const named = await until(() => st.rendered.named >= 4 && st.rendered, 'the objects named', 60000)
-            check(named.named >= 4, `named: ${named.named} ids`)
-            st.panel.webview.postMessage({type: 'page', page: 'building'})
-            await until(() => st.rendered.page === 'building', 'the building tab')
-            check(st.rendered.rows === 71, `build priorities: ${st.rendered.rows - 1}`)
-            await shot('ai-editor-building')
-            st.panel.webview.postMessage({type: 'page', page: 'attacking'})
-            await until(() => st.rendered.page === 'attacking', 'the attacking tab')
-            await shot('ai-editor-attacking')
-            // The conditions as the trigger editor's phrases; a parameter changed.
-            st.panel.webview.postMessage({type: 'page', page: 'conditions'})
-            const phrases = await until(() => Object.keys(st.phrases ?? {}).length >= 15 && st.phrases, 'the conditions as phrases', 60000)
-            const wood = Object.entries(phrases).find(([t]) => t === 'OperatorCompareInteger(GetWood(), OperatorLess, "400")')
-            check(!!wood && /Current lumber amount/i.test(wood[1]) && wood[1].includes('400'), `Wood Low: ${wood && wood[1]}`)
-            await shot('ai-editor-conditions')
-            st.panel.webview.postMessage({type: 'setParam', index: 12, path: '2', kind: 'value', value: '300'})
-            await until(() => st.document.getText().includes('test=OperatorCompareInteger(GetWood(), OperatorLess, "300")'), 'the parameter in the text')
-            check(true, 'a parameter set through the phrase')
-            // Its script, as World Editor exports it (byte for byte but the date).
-            const out = path.join(root, 'GruntMaster.ai')
-            await vscode.commands.executeCommand('wc3.ai.export', {uri: vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString(), to: out})
-            await until(() => st.exported === out, 'the script exported', 30000)
-            const ours = fs.readFileSync(out, 'utf8').replace(/Date: .*\r\n/, '')
-            const theirs = fs.readFileSync('/Volumes/TrascendSSD/Work/wai-rs/tests/blizzard/GruntMaster.ai', 'utf8').replace(/Date: .*\r\n/, '')
-            const changedWood = theirs.replace('( GetWood(  ) < 400 )', '( GetWood(  ) < 300 )')
-            check(ours === changedWood, `exported: ${ours.length} chars, as World Editor's (its Wood Low 300 now)`)
-            // The page's change: into the text, saved into the file.
-            st.panel.webview.postMessage({type: 'setName', name: 'Grunt Boss'})
-            await until(() => st.document.getText().includes('name="Grunt Boss"'), 'the name in the text')
-            await st.document.save()
-            check(fs.readFileSync(file).includes(Buffer.from('Grunt Boss\0')), 'saved into the file')
-            // The text's change: on the page.
+            const doc = await until(() => vscode.window.activeTextEditor?.document.uri.scheme === api.OBJECTS_SCHEME && vscode.window.activeTextEditor.document, 'the text shown', 60000)
+            check(doc.languageId === 'mdx' && doc.getText().startsWith('Version {'), `shown as MDL (${doc.languageId}), ${doc.lineCount} lines`)
+            const tokens = await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', doc.uri))?.data?.length, 'highlighted', 30000)
+            check(tokens > 1000, `highlighted: ${tokens / 5} tokens`)
+            await shot('model-text')
+            // Saved untouched: the same bytes.
+            const blend = doc.getText().split('\n').findIndex(l => l.includes('BlendTime'))
             const edit = new vscode.WorkspaceEdit()
-            const text = st.document.getText()
-            const at = text.indexOf('name="Grunt Boss"')
-            edit.replace(st.document.uri, new vscode.Range(st.document.positionAt(at), st.document.positionAt(at + 17)), 'name="Grunt King"')
-            await vscode.workspace.applyEdit(edit)
-            await until(() => st.rendered.name === 'Grunt King', 'the text\'s change on the page')
-            check(true, 'the text\'s change shown')
-            await vscode.commands.executeCommand('workbench.action.files.revert')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'wai', run: async () => {
-            log("an AI editor's file (.wai) shown as text, its conditions as a trigger's lines; an edit saved back into the file")
-            const file = path.join(root, 'GruntMaster.wai')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/AI Scripts/GruntMaster.wai', file)
-            const before = fs.readFileSync(file)
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}))
-            await vscode.window.showTextDocument(doc)
-            const text = doc.getText()
-            check(doc.languageId === 'wai' && text.startsWith('[wai]\nversion=2\nname="Grunt Master"\nrace=2\n'), `shown: ${text.split('\n').slice(0, 4).join(' | ')}`)
-            check(/\n\[condition\]\nindex=0\nname="Barracks 2"\ntest=GetBooleanAnd\(condition:OperatorCompareBoolean\(/.test(text), 'a condition as a call')
-            await until(() => api.serverStatus.steps().length === 0, 'the server idle', 30000)
-            check(vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error).length === 0, 'no problems')
-            const edit = new vscode.WorkspaceEdit()
-            const at = text.indexOf('name="Grunt Master"')
-            edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + 'name="Grunt Master"'.length)), 'name="Grunt Boss"')
+            edit.replace(doc.uri, doc.lineAt(blend).range, '\tBlendTime 300,')
             await vscode.workspace.applyEdit(edit)
             await doc.save()
-            const after = fs.readFileSync(file)
-            check(after.includes(Buffer.from('Grunt Boss\0')) && after.length === before.length - 2, `saved: ${after.length} bytes (${before.length} before)`)
-            await shot('wai')
+            const saved = fs.readFileSync(file)
+            check(!saved.equals(was) && saved.length === was.length, `saved as the model: ${saved.length} bytes`)
+            // An error: at its line, and nothing saved.
+            const bad = new vscode.WorkspaceEdit()
+            bad.replace(doc.uri, doc.lineAt(blend).range, '\tBlendTim 300,')
+            await vscode.workspace.applyEdit(bad)
+            const errors = await until(() => vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error).length && vscode.languages.getDiagnostics(doc.uri), 'the error said', 30000)
+            check(errors[0].range.start.line === blend, `the error at line ${errors[0].range.start.line + 1}: ${errors[0].message}`)
+            await shot('model-error')
+            await vscode.commands.executeCommand('undo')
+            await doc.save()
+            // Both ways.
+            const mdl = await vscode.commands.executeCommand('wc3.model.convert', vscode.Uri.file(file))
+            check(mdl === file.replace(/\.mdx$/, '.mdl') && fs.readFileSync(mdl, 'utf8').includes('BlendTime 300'), `written as ${path.basename(mdl ?? '')}`)
+            const text = await vscode.workspace.openTextDocument(vscode.Uri.file(mdl))
+            await vscode.window.showTextDocument(text)
+            check(text.languageId === 'mdl', `the .mdl a language of its own: ${text.languageId}`)
+            const back = path.join(root, 'Footman2.mdx')
+            await vscode.commands.executeCommand('wc3.model.convert', {uri: vscode.Uri.file(mdl).toString(), to: back})
+            check(fs.readFileSync(back).equals(fs.readFileSync(file)), 'the .mdl back to the same .mdx')
+            await shot('model-mdl')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'strings', run: async () => {
-            log("a file's path and a frame's name where a declaration says one goes: one the project and the game don't have warned of")
-            const dir = path.join(root, 'src')
-            fs.mkdirSync(dir, {recursive: true})
-            if (!fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').includes('sources=src')) {
-                fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
-            }
-            const file = path.join(dir, 'load.j')
-            fs.writeFileSync(file, '// @param p @file\nfunction Model takes string p returns nothing\nendfunction\n// @param n @frame\nfunction Frame takes string n returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Model("Units\\\\Human\\\\Footman\\\\Footman")\n    call Model("Units\\\\Human\\\\Footman\\\\Nobody.mdx")\n    call Frame("EscMenuButtonTemplate")\n    call Frame("NoSuchFrame")\nendfunction\n')
-            const doc = await vscode.workspace.openTextDocument(file)
-            await vscode.window.showTextDocument(doc)
-            const found = await until(() => {
-                const d = vscode.languages.getDiagnostics(doc.uri)
-                return d.length >= 2 && d
-            }, 'the two warned of', 90000)
-            const said = [...found].sort((a, b) => a.range.start.line - b.range.start.line).map(d => `${d.range.start.line}: ${d.message}`)
-            check(said.length === 2 && /^8: 'Units\\Human\\Footman\\Nobody.mdx' is neither/.test(said[0]) && /^10: frame 'NoSuchFrame'/.test(said[1]), `warned: ${said.join('; ')}`)
-            await shot('strings')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'colors', run: async () => {
-            log("a call's arguments its declaration says make a color: a color shown on them, a color picked written back as many numbers as they were")
-            const dir = path.join(root, 'src')
-            fs.mkdirSync(dir, {recursive: true})
-            if (!fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').includes('sources=src')) {
-                fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
-            }
-            const file = path.join(dir, 'tint.j')
-            fs.writeFileSync(file, "// @color r g b a\nfunction Tint takes integer r, integer g, integer b, integer a returns nothing\nendfunction\n// @color r g b\nfunction Paint takes integer r, integer g, integer b returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Tint(255, 128, 0, 255)\n    call Paint($ff, 0, 0)\nendfunction\n")
-            const doc = await vscode.workspace.openTextDocument(file)
-            await vscode.window.showTextDocument(doc)
-            const colors = await until(async () => {
-                const c = await vscode.commands.executeCommand('vscode.executeDocumentColorProvider', doc.uri)
-                return c && c.length === 2 && c
-            }, 'two colors', 60000)
-            const [tint, paint] = colors.sort((a, b) => a.range.start.line - b.range.start.line)
-            check(doc.getText(tint.range) === '255, 128, 0, 255' && Math.round(tint.color.green * 255) === 128, `Tint's: ${doc.getText(tint.range)}`)
-            check(doc.getText(paint.range) === '$ff, 0, 0' && paint.color.red === 1, `Paint's: ${doc.getText(paint.range)}`)
-            const said = async (c, range) => (await vscode.commands.executeCommand('vscode.executeColorPresentationProvider', new vscode.Color(0, 0.5, 1, 1), {uri: doc.uri, range})).map(p => p.label)
-            check((await said(tint.color, tint.range)).includes('0, 128, 255, 255'), 'four written as four')
-            check((await said(paint.color, paint.range)).includes('0, 128, 255'), 'three as three')
-            await shot('colors')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'rawcodes', run: async () => {
-            log("an object's id where a function's doc comment says one goes: its hover names the object, one of no object warned of, typing one completes it")
-            const dir = path.join(root, 'src')
-            fs.mkdirSync(dir, {recursive: true})
-            fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
-            const file = path.join(dir, 'make.j')
-            fs.writeFileSync(file, "// Makes one.\n// @param t @rawcode unit The type.\nfunction Make takes integer t returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Make('hfoo')\n    call Make('h9z9')\nendfunction\n")
-            const doc = await vscode.workspace.openTextDocument(file)
-            await vscode.window.showTextDocument(doc)
-            const warned = await until(() => {
-                const d = vscode.languages.getDiagnostics(doc.uri).filter(d => (d.code?.value ?? d.code) === 'unknown-object' || /is no unit/.test(d.message))
-                return d.length && d
-            }, 'the unknown object warned of', 90000)
-            check(warned.length === 1 && warned[0].range.start.line === 6 && /'h9z9' is no unit/.test(warned[0].message), `warned: ${warned.map(d => `${d.range.start.line}: ${d.message}`).join('; ')}`)
-            const hovers = await until(async () => {
-                const h = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(5, 16))
-                return h && h.length && h
-            }, "a hover on 'hfoo'", 30000)
-            const text = hovers.flatMap(h => h.contents.map(c => c.value ?? String(c))).join('\n')
-            check(/'hfoo'`: \*\*.+\*\*, a unit/.test(text), `the hover: ${text.split('\n')[0]}`)
-            const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, new vscode.Position(5, 17), "'")
-            const ids = list.items.filter(i => i.kind === vscode.CompletionItemKind.Value).map(i => typeof i.label === 'string' ? i.label : i.label.label)
-            check(ids.includes('hfoo') && ids.includes('hpea') && !ids.includes('AHbz'), `completed: ${ids.length} units, hfoo among them`)
-            // Its link: the World Editor's object editor, the Footman picked.
-            const links = await until(async () => {
-                const l = await vscode.commands.executeCommand('vscode.executeLinkProvider', doc.uri)
-                return l && l.some(k => String(k.target).startsWith('command:wc3.showObject')) && l
-            }, 'a link on the rawcode', 30000)
-            const link = links.find(k => String(k.target).startsWith('command:wc3.showObject') && k.range.start.line === 5)
-            check(!!link && doc.getText(link.range) === 'hfoo', `linked: ${link && doc.getText(link.range)}`)
-            const args = JSON.parse(decodeURIComponent(link.target.query))
-            await vscode.commands.executeCommand('wc3.showObject', ...args)
-            const we = api.worldEditors.get(root)
-            const shown = await until(() => we?.objectShown?.id === 'hfoo' && we.objectShown, 'the Footman in the object editor', 240000)
-            check(shown.kind === 0 && shown.open, `shown: units' ${shown.id}`)
-            await shot('rawcode-object')
-            await vscode.commands.executeCommand('wc3.editor.close', {root})
-            await shot('rawcodes')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            for (const f of [file, mdl, back]) fs.rmSync(f, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

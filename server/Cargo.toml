@@ -15,6 +15,7 @@ name = "wc3-server"
 path = "src/main.rs"
 
 [dependencies]
+mdx-rs = { path = "../../mdx-rs" }
 parser-rs = { path = "../../parser-rs" }
 jass-rs = { path = "../../jass-rs" }
 native-rs = { path = "../../native-rs" }

@@ -19,9 +19,14 @@ item's details are in its section below):
   the whole model scaled or moved, the extents recalculated; what can't
   be done changes nothing), and wc3-mcp's `mdx_edit` (those, in order)
   and `mdx_write` (MDL text, whole or lines of the model's replaced:
-  everything else, vertices and keys included). Next, of Retera's: the
-  keys (add, set, delete one at a frame; a track added or taken off),
-  bones added and a geoset's vertices rigged to them, a geoset or an
+  everything else, vertices and keys included). Then the keys (a node's
+  translation, rotation in Euler degrees or a quaternion, scaling: one
+  set or deleted at a frame, a track's interpolation and global
+  sequence, a track deleted: `mdx_edit`'s `set_key` ...), and the
+  editor's text mode: a `.mdx` opens as MDL (the server's `models`, the
+  objects' scheme: saved back as the model), a `.mdl` as itself, both the
+  language `mdl` (highlighted, its errors at their lines), and **Convert
+  Model** both ways. Next, of Retera's: bones added and a geoset's vertices rigged to them, a geoset or an
   animation taken from another model (its `ImportPanel`), team colour
   added, normals flipped or recalculated, a geoset split, then the
   editor's own view of a model (VS Code: the World Editor's renderer).

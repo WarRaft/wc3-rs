@@ -38,6 +38,7 @@
 pub mod analysis;
 pub mod build;
 pub mod cameras;
+pub mod models;
 pub mod terrain;
 pub mod mapinfo;
 pub mod names;

@@ -17,6 +17,15 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
+- Models: a `.mdx` opens as its text form, MDL (as Retera's Model
+  Studio and HiveWE read it; written back into the same bytes), and
+  saving the text saves the model; a `.mdl` is the language `mdl` by
+  itself. Both highlighted by the server (sections and key blocks,
+  fields, flags and values, numbers, strings, comments) and checked: what
+  stops the text being a model is an error at its line, and such a text
+  isn't saved. **Convert Model (MDX ⇄ MDL)** (the editor's title bar,
+  the explorer's menu) writes a `.mdx` as the `.mdl` beside it and a
+  `.mdl` (as it is now, saved or not) as the `.mdx`.
 - JASS syntax highlighting (`.j`, `.pld`, `.ai`): comments, string/rawcode
   literals, bracket matching, indent-on-keyword rules for
   `function`/`if`/`loop`/`globals` blocks.

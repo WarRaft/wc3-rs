@@ -546,6 +546,19 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
             let lint = project::apply_lint(fdf_rs::toc::lint(&fdf_rs::toc::parse(text)), project, &[]);
             return (lint.into_iter().map(|d| out.lint(d)).collect(), Vec::new());
         }
+        Language::Mdl => {
+            // What stops it being written as a model: its line.
+            let diags = match mdx_rs::mdl::parse(text.as_bytes()) {
+                Ok(_) => Vec::new(),
+                Err(e) => {
+                    // The whole line (the reader knows only it).
+                    let line = (e.line as usize).max(1);
+                    let width = parser_rs::lines::lines(text).nth(line - 1).map_or(0, |l| l.chars().count());
+                    vec![out.error(&ParseError { message: e.message, line, col: 1, end_col: width + 1 })]
+                }
+            };
+            return (diags, Vec::new());
+        }
         Language::Txt2 => {
             let mut diags: Vec<Diagnostic> = txt2_rs::parse(text).errors.iter().map(|e| out.error(e)).collect();
             diags.sort_by_key(|d| d.range.start.line);
@@ -958,6 +971,7 @@ pub fn semantic_tokens(doc: &Document, project: Option<&Project>) -> Vec<u32> {
         Language::Txt2 => txt2_rs::semantic::encoded_semantic_tokens(text),
         Language::Fdf => fdf_rs::encoded_semantic_tokens(text),
         Language::Toc => fdf_rs::toc::encoded_semantic_tokens(text),
+        Language::Mdl => mdx_rs::mdl::encoded_semantic_tokens(text),
     }
 }
 

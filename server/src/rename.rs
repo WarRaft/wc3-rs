@@ -244,7 +244,7 @@ fn spec(language: Language) -> Option<&'static LexSpec> {
         Language::Zinc => Some(&zinc_rs::lexer::SPEC),
         Language::Lua => Some(&lua_rs::lexer::SPEC),
         Language::AngelScript => Some(&as_rs::lexer::SPEC),
-        Language::Bni | Language::Slk | Language::Wts | Language::Txt2 | Language::Fdf | Language::Toc => None,
+        Language::Bni | Language::Slk | Language::Wts | Language::Txt2 | Language::Fdf | Language::Toc | Language::Mdl => None,
     }
 }
 
@@ -260,6 +260,7 @@ fn label(language: Language) -> &'static str {
         Language::Txt2 => "txt2",
         Language::Fdf => "FDF",
         Language::Toc => "TOC",
+        Language::Mdl => "MDL",
     }
 }
 

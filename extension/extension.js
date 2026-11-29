@@ -181,10 +181,10 @@ const PIECE_SCHEME = 'wc3code'
  * (`w3r`), sounds (`w3s`) and the custom script (`wct`, whose text is
  * code: JASS, or Lua in a Lua map). As `wc3obj:` text they're BNI; a file opened as is is binary,
  * not text. */
-const OBJECT_LANGUAGES = new Set(['w3a', 'w3b', 'w3d', 'w3h', 'w3q', 'w3t', 'w3u', 'w3c', 'w3e', 'w3i', 'w3r', 'w3s', 'wai', 'wct', 'imp', 'mmp', 'doo', 'wc3-units', 'wtg', 'w3o'])
+const OBJECT_LANGUAGES = new Set(['w3a', 'w3b', 'w3d', 'w3h', 'w3q', 'w3t', 'w3u', 'w3c', 'w3e', 'w3i', 'w3r', 'w3s', 'wai', 'wct', 'imp', 'mmp', 'doo', 'wc3-units', 'wtg', 'w3o', 'mdx'])
 
 /** Language ids the server analyzes (its `Language::from_id`). */
-const LANGUAGES = new Set(['jass', 'zinc', 'lua', 'angelscript', 'bni', 'slk', 'wts', 'txt2', 'fdf', 'wc3-toc', 'trg', ...OBJECT_LANGUAGES])
+const LANGUAGES = new Set(['jass', 'zinc', 'lua', 'angelscript', 'bni', 'slk', 'wts', 'txt2', 'fdf', 'wc3-toc', 'trg', 'mdl', ...OBJECT_LANGUAGES])
 
 /** How long highlighting waits for the server to analyze a new version. */
 const TOKENS_WAIT_MS = 1000
@@ -1628,6 +1628,31 @@ h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForegrou
         }),
         workspace.registerFileSystemProvider(OBJECTS_SCHEME, provider, {isCaseSensitive: process.platform === 'linux'}),
         window.registerCustomEditorProvider('wc3.objects', editor, {supportsMultipleEditorsPerDocument: true}),
+        // A model the other way: a .mdx written as the .mdl beside it, a
+        // .mdl (its text as it is now, saved or not) as the .mdx. For the
+        // tests: `{uri, to}`, the file and where to write it.
+        commands.registerCommand('wc3.model.convert', async arg => {
+            const given = arg instanceof Uri ? arg : arg?.uri ? Uri.parse(arg.uri) : window.activeTextEditor?.document.uri
+            if (!given) return null
+            const file = given.fsPath
+            const toMdl = /\.mdx$/i.test(file)
+            const target = arg?.to ? Uri.file(arg.to) : Uri.file(file.replace(/\.(mdx|mdl)$/i, toMdl ? '.mdl' : '.mdx'))
+            try {
+                let data
+                if (toMdl) data = await objectsRequest(OBJECTS_OP.TO_TEXT, file, await workspace.fs.readFile(source(Uri.file(file))))
+                else {
+                    const open = workspace.textDocuments.find(d => d.uri.scheme !== OBJECTS_SCHEME && d.uri.fsPath === file)
+                    const text = open ? Buffer.from(open.getText(), 'utf8') : await workspace.fs.readFile(source(Uri.file(file)))
+                    data = await objectsRequest(OBJECTS_OP.TO_BYTES, target.fsPath, text)
+                }
+                await workspace.fs.writeFile(inMap(target.fsPath) ? target.with({scheme: MAP_SCHEME}) : target, data)
+                window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(target.fsPath)}`, 5000)
+                return target.fsPath
+            } catch (e) {
+                window.showErrorMessage(`WC3: can't convert ${path.basename(file)}: ${e instanceof Error ? e.message : e}`)
+                return null
+            }
+        }),
     )
 }
 

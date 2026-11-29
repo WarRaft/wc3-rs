@@ -119,6 +119,12 @@
         "icon": "$(symbol-event)"
       },
       {
+        "command": "wc3.model.convert",
+        "title": "Convert Model (MDX ⇄ MDL)",
+        "category": "WC3",
+        "icon": "$(arrow-swap)"
+      },
+      {
         "command": "wc3.ai.open",
         "title": "Open in AI Editor",
         "category": "WC3",
@@ -277,6 +283,9 @@
           },
           {
             "filenamePattern": "*.{w3o,W3O}"
+          },
+          {
+            "filenamePattern": "*.{mdx,MDX}"
           }
         ],
         "priority": "default"
@@ -462,6 +471,11 @@
           "group": "navigation"
         },
         {
+          "command": "wc3.model.convert",
+          "when": "resourceExtname =~ /^\\.(mdx|mdl)$/i",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.txt2.preview",
           "when": "resourceExtname == .txt2",
           "group": "navigation"
@@ -541,6 +555,11 @@
         {
           "command": "wc3.ai.open",
           "when": "editorLangId == wai && !activeCustomEditorId",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.model.convert",
+          "when": "editorLangId == mdl || editorLangId == mdx",
           "group": "navigation"
         },
         {
@@ -827,13 +846,27 @@
           "Warcraft III Model"
         ],
         "extensions": [
-          ".mdx",
+          ".mdx"
+        ],
+        "icon": {
+          "light": "./icons/mdx.svg",
+          "dark": "./icons/mdx.svg"
+        },
+        "configuration": "./syntaxes/mdl.language-configuration.json"
+      },
+      {
+        "id": "mdl",
+        "aliases": [
+          "Warcraft III Model (MDL)"
+        ],
+        "extensions": [
           ".mdl"
         ],
         "icon": {
           "light": "./icons/mdx.svg",
           "dark": "./icons/mdx.svg"
-        }
+        },
+        "configuration": "./syntaxes/mdl.language-configuration.json"
       },
       {
         "id": "slk",

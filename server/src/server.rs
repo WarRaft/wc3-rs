@@ -241,7 +241,9 @@ impl<W: Write> Server<W> {
             }
             ClientMsg::Objects { request, op, name, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));
-                let converted = if crate::cameras::is_camera_file(Path::new(&name)) {
+                let converted = if crate::models::is_model_file(Path::new(&name)) {
+                    crate::models::convert(op, &name, &data)
+                } else if crate::cameras::is_camera_file(Path::new(&name)) {
                     crate::cameras::convert(op, &name, &data)
                 } else if crate::terrain::is_terrain_file(Path::new(&name)) {
                     crate::terrain::convert(op, &name, &data)

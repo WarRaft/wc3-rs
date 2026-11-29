@@ -51,6 +51,9 @@ pub enum Language {
     Fdf,
     /// Lists of frame definition files (`.toc`), via `fdf_rs::toc`.
     Toc,
+    /// A model's text form (`.mdl`; a `.mdx` shown as it: see `models`),
+    /// via `mdx_rs::mdl`.
+    Mdl,
 }
 
 impl Language {
@@ -66,6 +69,8 @@ impl Language {
             "txt2" => Language::Txt2,
             "fdf" => Language::Fdf,
             "wc3-toc" => Language::Toc,
+            // A model: a `.mdl`, or a `.mdx` in its text form.
+            "mdl" | "mdx" => Language::Mdl,
             // Object data, which the editor shows in its BNI text form
             // (see `objects`).
             "w3a" | "w3b" | "w3d" | "w3h" | "w3q" | "w3t" | "w3u" => Language::Bni,
@@ -93,6 +98,7 @@ impl Language {
             Language::Txt2 => "txt2",
             Language::Fdf => "fdf",
             Language::Toc => "wc3-toc",
+            Language::Mdl => "mdl",
         }
     }
 
@@ -126,6 +132,7 @@ impl Language {
             "txt2" => Language::Txt2,
             "fdf" => Language::Fdf,
             "toc" => Language::Toc,
+            "mdl" => Language::Mdl,
             // A trigger of its own, as text (see `triggers`).
             "trg" => Language::Bni,
             // Not object data (`.w3a` ...): the files are binary. Only
