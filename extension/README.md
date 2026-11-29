@@ -31,7 +31,10 @@ imports in their editors, and every file of it as text too.
   material, and each `LITE` light's kind, attenuation, colours and
   intensities (Reforged's shadows and falloff), and each `ATCH`
   attachment point's name (the game's names offered), parent, pivot and
-  model, a new one under a bone, the same way (the panel **Effects**);
+  model, a new one under a bone, and each camera's name, position,
+  target, field of view, near and far (one taken from the view, looked
+  through, copied, deleted, a new one where the view is), the same way
+  (the panel **Effects**);
   each an edit of the text.
 - Models: a `.mdx` opens in the **model viewer** (its first line the
   model's name and what's in it, as the World Editor's has the map's;

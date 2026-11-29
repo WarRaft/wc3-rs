@@ -102,7 +102,9 @@ item's details are in its section below):
     first: Waric's);
   - Done too: attachment points edited (Effects; `SetAttachment`,
     `AddAttachment`);
-  - Retera's: cameras edited, sequences added and their
+  - Done too: cameras edited (Effects; `SetCamera`, `AddCamera`,
+    `DeleteCamera`);
+  - Retera's: sequences added and their
     extents.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's

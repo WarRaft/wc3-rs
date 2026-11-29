@@ -1354,11 +1354,40 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
 <div class="row"><label>model <input type="text" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div></details>`
         }
         html += `<div class="row"><input type="text" id="attach-name" list="attach-names" placeholder="Origin Ref"> <button id="attach-add" title="An attachment point under the bone picked above, at its pivot">+ Attachment</button></div>`
+        // The cameras (Retera's; the portrait's): each its place, target,
+        // field of view, near and far; taken from the view, looked through.
+        const cams = info.cameras ?? []
+        const deg = r => Math.round(r * 180 / Math.PI * 100) / 100
+        html += `<h3>Cameras (${cams.length})</h3>`
+        cams.forEach((c, ci) => {
+            const v3 = k => c[k].map((x, i) => `<input type="number" step="1" data-cam="${esc(c.name)}" data-k="${k}" data-i="${i}" value="${Math.round(x * 1000) / 1000}" class="small">`).join('')
+            html += `<details class="emitter" data-name="cam:${esc(c.name)}"${state.openEmitters?.has('cam:' + c.name) ? ' open' : ''}><summary><b>${esc(c.name)}</b>${show.camera === ci ? ' <span class="dim">(looked through)</span>' : ''}</summary>
+<div class="row"><label>name <input type="text" data-cam="${esc(c.name)}" data-k="rename" value="${esc(c.name)}" title="(Enter)"></label></div>
+<div class="row">position ${v3('position')}</div><div class="row">target ${v3('target')}</div>
+<div class="row"><label>field of view <input type="number" step="1" data-cam="${esc(c.name)}" data-k="fov" value="${deg(c.fov)}" title="Degrees"></label>°</div>
+<div class="row"><label>near <input type="number" step="1" data-cam="${esc(c.name)}" data-k="near" value="${c.near}"></label><label>far <input type="number" step="10" data-cam="${esc(c.name)}" data-k="far" value="${c.far}"></label></div>
+<div class="row"><button data-cam-look="${ci}" title="See through it (the view's camera menu)">Look through</button> <button data-cam-take="${esc(c.name)}" title="Its position and target the view's now">From the view</button> <button data-cam-copy="${esc(c.name)}">Copy</button> <button data-cam-del="${esc(c.name)}" title="Delete it"><i class="fa-solid fa-trash"></i></button></div></details>`
+        })
+        html += `<div class="row"><input type="text" id="camera-name" placeholder="Portrait"> <button id="camera-add" title="A camera where the view is now, looking where it looks">+ Camera</button></div>`
         root.innerHTML = html
         root.scrollTop = top
     }
     const onParticles = e => {
         const el = e.target
+        // A camera's field.
+        if (el.dataset.cam && e.type === 'change') {
+            const k = el.dataset.k
+            const c = state.info.cameras.find(x => x.name === el.dataset.cam)
+            if (k === 'position' || k === 'target') {
+                const v = c[k].slice()
+                v[Number(el.dataset.i)] = Number(el.value)
+                change({op: 'set_camera', name: c.name, [k]: v})
+            } else if (k === 'fov') change({op: 'set_camera', name: c.name, field_of_view: Number(el.value) * Math.PI / 180})
+            else if (k === 'rename') {
+                if (el.value.trim() && el.value.trim() !== c.name) change({op: 'set_camera', name: c.name, rename: el.value.trim()})
+            } else change({op: 'set_camera', name: c.name, [k]: Number(el.value)})
+            return
+        }
         // An attachment point's field.
         if (el.dataset.at && e.type === 'change') {
             const k = el.dataset.k
@@ -1435,6 +1464,26 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             let n = 2
             while (state.info.lights.some(x => x.name === `${from}${n}`)) n++
             change({op: 'add_light', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.closest('[data-cam-look]')) {
+            show.camera = Number(e.target.closest('[data-cam-look]').dataset.camLook)
+            $('camera').value = String(show.camera)
+            say()
+            particles()
+        } else if (e.target.closest('[data-cam-take]')) {
+            const name = e.target.closest('[data-cam-take]').dataset.camTake
+            change({op: 'set_camera', name, position: eye(), target: [...state.target]})
+        } else if (e.target.closest('[data-cam-copy]')) {
+            const from = e.target.closest('[data-cam-copy]').dataset.camCopy
+            let n = 2
+            while (state.info.cameras.some(x => x.name === `${from}${n}`)) n++
+            change({op: 'add_camera', name: `${from}${n}`, like: from})
+        } else if (e.target.closest('[data-cam-del]')) {
+            const name = e.target.closest('[data-cam-del]').dataset.camDel
+            if (state.info.cameras[show.camera]?.name === name) show.camera = -1
+            change({op: 'delete_camera', name})
+        } else if (e.target.id === 'camera-add') {
+            const name = $('camera-name').value.trim() || 'Portrait'
+            change({op: 'add_camera', name, position: eye(), target: [...state.target], field_of_view: 60 * Math.PI / 180, near: Math.max(state.distance / 1000, 1), far: state.distance * 20 + 1000})
         } else if (e.target.id === 'attach-add') {
             const name = $('attach-name').value.trim() || 'Origin Ref'
             const parent = $('emitter-parent').value || null
@@ -1520,6 +1569,16 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 sendLayers()
             }
             if (data.change) change(...data.change)
+            if (data.camera !== undefined) {
+                show.camera = data.camera
+                $('camera').value = String(show.camera)
+                say()
+            }
+            if (data.openCameras) {
+                state.openEmitters ??= new Set()
+                for (const c of state.info.cameras ?? []) state.openEmitters.add('cam:' + c.name)
+                particles()
+            }
             if (data.openLight || data.openAttachments) {
                 state.openEmitters ??= new Set()
                 for (const l of data.openLight ? state.info.lights ?? [] : (state.info.extras ?? []).filter(e => e.kind === 'attachment')) state.openEmitters.add(l.name)

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-attachments']
+const CURRENT = ['model-cameras']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,33 +83,31 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-attachments', run: async () => {
-            log("a model's attachment points edited in the viewer's Effects, as Retera's: the footman's, one renamed, moved and given a model, one new under a bone; each an edit of the text (ATCH, its visibility kept), undone by VS Code")
-            const file = path.join(root, 'Footman.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
+        {name: 'model-cameras', run: async () => {
+            log("a model's cameras edited in the viewer's Effects, as Retera's: the footman's portrait's, its field of view and place set, one new where the view is and looked through, one deleted; each an edit of the text (CAMS, its tracks kept), undone by VS Code")
+            const file = path.join(root, 'Footman_Portrait.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman_Portrait.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const atch = () => v.info.extras.filter(e => e.kind === 'attachment')
-            const first = atch().find(a => a.name === 'Overhead Ref') ?? atch()[0]
-            check(atch().length > 0, `its attachment points: ${atch().map(a => `${a.name}${a.parent ? ` (under ${a.parent})` : ''}`).join(', ')}`)
-            await test({particles: true, show: {attachments: true, bones: true}})
-            await test({change: [{op: 'set_attachment', name: first.name, rename: 'Sprite First Ref', pivot: [first.pivot[0], first.pivot[1], first.pivot[2] + 60], path: 'Abilities\\Spells\\Other\\TalkToMe\\TalkToMe.mdx'}]})
-            await until(() => atch().some(a => a.name === 'Sprite First Ref'), 'renamed, moved, a model on it', 30000)
-            const moved = atch().find(a => a.name === 'Sprite First Ref')
-            check(Math.abs(moved.pivot[2] - first.pivot[2] - 60) < 0.01 && moved.path.endsWith('TalkToMe.mdx'), `${first.name}: ${v.rendered.said}; now at ${moved.pivot.map(x => x.toFixed(1))}, ${moved.path}`)
-            const bone = v.info.bones.find(b => /hand/i.test(b.name)) ?? v.info.bones[0]
-            await test({change: [{op: 'add_attachment', name: 'Sprite Second Ref', parent: bone.name, pivot: bone.pivot}]})
-            await until(() => atch().some(a => a.name === 'Sprite Second Ref'), 'a new one', 30000)
-            const added = atch().find(a => a.name === 'Sprite Second Ref')
-            check(added.parent === bone.name, `added under ${bone.name} (${bone.kind} ${bone.id}): its parent ${added.parent}, ${v.rendered.said}`)
-            await test({openAttachments: true})
+            const c = v.info.cameras[0]
+            check(!!c, `its cameras: ${v.info.cameras.map(x => `${x.name} at ${x.position.map(n => n.toFixed(0))} looking at ${x.target.map(n => n.toFixed(0))}, ${(x.fov * 180 / Math.PI).toFixed(1)}°`).join('; ')}`)
+            await test({particles: true})
+            await test({change: [{op: 'set_camera', name: c.name, field_of_view: c.fov * 1.5, position: [c.position[0] * 1.2, c.position[1] * 1.2, c.position[2]]}]})
+            await until(() => Math.abs(v.info.cameras[0].fov - c.fov * 1.5) < 1e-5, 'wider, further', 30000)
+            check(true, `${c.name}: ${v.rendered.said}`)
+            await test({change: [{op: 'add_camera', name: 'Front', position: [c.target[0] + 120, c.target[1], c.target[2] + 10], target: c.target, field_of_view: Math.PI / 3, near: 8, far: 3000}]})
+            await until(() => v.info.cameras.length === 2, 'a new one', 30000)
+            await test({camera: 1, openCameras: true})
             await sleep(1000)
-            await shot('attachments')
-            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
+            await shot('cameras-front')
+            await test({change: [{op: 'delete_camera', name: 'Front'}]})
+            await until(() => v.info.cameras.length === 1, 'deleted', 30000)
+            check(true, `Front added, looked through, deleted: ${v.rendered.said}`)
+            for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
