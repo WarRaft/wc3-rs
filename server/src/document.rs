@@ -250,6 +250,7 @@ impl Document {
 
 /// The byte offset where each line starts, so a position converts without
 /// rescanning the file.
+#[derive(Debug, Clone)]
 pub struct LineIndex {
     starts: Vec<usize>,
 }

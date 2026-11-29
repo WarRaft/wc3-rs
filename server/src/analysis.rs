@@ -57,9 +57,26 @@ pub struct Expanded {
     pub me: String,
     /// What cJass's preprocessor found wrong, each where.
     pub errors: Vec<(parser_rs::expand::Spelling, String)>,
-    /// Where each line of the text made starts, found once: a problem
-    /// without a span looks its line up ([`Expanded::line`]).
-    pub starts: std::sync::OnceLock<Vec<usize>>,
+    /// The lines of the text made, found once: a problem without a span
+    /// looks its line up there.
+    pub lines: LinesOnce,
+}
+
+/// [`LineIndex`] of a text, made when first asked for; no part of what
+/// it's in (two are equal, whether made or not).
+#[derive(Debug, Clone, Default)]
+pub struct LinesOnce(std::sync::OnceLock<LineIndex>);
+
+impl PartialEq for LinesOnce {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl LinesOnce {
+    pub fn of(&self, text: &str) -> &LineIndex {
+        self.0.get_or_init(|| LineIndex::new(text))
+    }
 }
 
 /// An expansion as a message says it: a textmacro's by its name
@@ -95,18 +112,6 @@ impl Expanded {
     /// A problem of the text made said where it's caused: at the macro when
     /// every character of it is the body of one expansion; else back in
     /// the file ([`Expanded::back_diagnostic`]).
-    /// Line `n` (from 1) of the text made, without its break.
-    fn line(&self, n: usize) -> Option<&str> {
-        let text = &self.map.text;
-        let starts = self.starts.get_or_init(|| parser_rs::lines::line_starts(text));
-        let start = *starts.get(n.checked_sub(1)?)?;
-        if start >= text.len() {
-            return None;
-        }
-        let end = starts.get(n).copied().unwrap_or(text.len());
-        Some(text[start..end].trim_end_matches(['\r', '\n']))
-    }
-
     pub fn route(&self, d: parser_rs::Diagnostic) -> Back {
         match self.body_only(&d) {
             Some(m) => Back::Macro(m),
@@ -122,7 +127,7 @@ impl Expanded {
         let s = match d.span {
             Some(s) => s,
             None => {
-                let text = self.line(d.line)?;
+                let text = self.lines.of(&self.map.text).line(&self.map.text, d.line.checked_sub(1)?);
                 let lead = text.chars().take_while(|c| c.is_whitespace()).count();
                 let len = text.trim_end().chars().count();
                 if len <= lead {
@@ -301,7 +306,7 @@ pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], 
     let imports = !wc3_build::preprocess::imports(text, false).is_empty();
     if !text.contains("runtextmacro") && !imports {
         let (map, errors) = base?;
-        return Some(Expanded { map, me: me.to_string(), errors, starts: Default::default() });
+        return Some(Expanded { map, me: me.to_string(), errors, lines: Default::default() });
     }
     // The text cJass made, named apart from the file as written.
     let inner_name = format!("{me}\u{0}cjass");
@@ -321,8 +326,8 @@ pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], 
     let (made, _) = wc3_build::preprocess::expand_lenient(&files, &import);
     let mine = made.into_iter().find(|e| e.name == name)?;
     Some(match base {
-        Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors, starts: Default::default() },
-        None => Expanded { map: mine.map, me: me.to_string(), errors: Vec::new(), starts: Default::default() },
+        Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors, lines: Default::default() },
+        None => Expanded { map: mine.map, me: me.to_string(), errors: Vec::new(), lines: Default::default() },
     })
 }
 
@@ -487,7 +492,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
                 let file = Path::new(&at.file).file_name().map_or(at.file.clone(), |n| n.to_string_lossy().into_owned());
                 (outer, format!("{message} ({file}:{})", at.line))
             };
-            let len = parser_rs::lines::line(text, place.line).map_or(1, |l| l.trim_end().chars().count().max(1));
+            let len = lines.line(text, place.line.saturating_sub(1)).trim_end().chars().count().max(1);
             lost.push(out.make(lines.range(text, place.line, place.col, len + 1), Level::Error, message, ""));
         }
     }
@@ -496,7 +501,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
     {
         for (line, import) in imports(text) {
             if import_target(path, &import, project.map(|p| p.root.as_path())).is_none() {
-                let at = parser_rs::lines::line(text, line).unwrap_or("");
+                let at = lines.line(text, line.saturating_sub(1));
                 let col = at.find('"').map_or(1, |b| at[..b].chars().count() + 1);
                 let range = lines.range(text, line, col, col + import.chars().count() + 2);
                 lost.push(out.make(range, Level::Warning, format!("`//! import`: no file \"{import}\" beside this one or at the project's root (a build looks in the game's files too)"), ""));
@@ -639,7 +644,7 @@ fn features_off(doc: &Document, settings: &parser_rs::settings::Settings, projec
         } else {
             (format!("cJass is off (cjass.enable=0), and this is its {feature} ({what}): {times}"), "cjass.enable".to_string())
         };
-        let len = parser_rs::lines::line(&doc.text, at.line).map_or(1, |l| l.trim_end().chars().count().max(at.col));
+        let len = out.lines.line(&doc.text, at.line.saturating_sub(1)).trim_end().chars().count().max(at.col);
         let mut d = out.make(out.lines.range(&doc.text, at.line, at.col, len + 1), Level::Error, message, "");
         let start = out.lines.range(&doc.text, 1, 1, 1);
         d.fix = Some(Fix { title: format!("Turn it on for this file (// @{key}=1)"), edits: vec![(start, format!("// @{key}=1\n"))] });
