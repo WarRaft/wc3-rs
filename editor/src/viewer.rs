@@ -636,7 +636,7 @@ impl Viewer {
         let list = |v: &[String]| format!("[{}]", v.join(","));
         let sequences: Vec<String> = seqs
             .iter()
-            .map(|s| format!("{{\"name\":{},\"start\":{},\"end\":{},\"looping\":{},\"moveSpeed\":{}}}", json(&s.name.text()), s.start, s.end, s.flags & 1 == 0, s.move_speed))
+            .map(|s| format!("{{\"name\":{},\"start\":{},\"end\":{},\"looping\":{},\"moveSpeed\":{},\"rarity\":{}}}", json(&s.name.text()), s.start, s.end, s.flags & 1 == 0, s.move_speed, s.rarity))
             .collect();
         let texs: Vec<String> = m
             .textures()

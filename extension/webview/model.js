@@ -236,6 +236,7 @@
         showPicked()
         materials()
         particles()
+        sequencesPanel()
         if (layers.length) {
             sendLayers()
             showLayers()
@@ -1506,6 +1507,64 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             change({op: 'add_emitter', name, parent, pivot})
         }
     })
+    /**
+     * The animations' panel (Animations, Retera's): each animation's name,
+     * frames, looping, move speed, rarity; one copied (every key of its
+     * frames with it) or added empty, one deleted. Each an operation on
+     * the text.
+     */
+    function sequencesPanel() {
+        const root = $('sequences')
+        const info = state.info
+        if (!info?.sequences || root.hidden) return
+        if (root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return
+        const top = root.scrollTop
+        let html = `<h3>Animations (${info.sequences.length})</h3>`
+        info.sequences.forEach((q, i) => {
+            const at = (k, step = 1) => `<input type="number" step="${step}" data-q="${i}" data-k="${k}" value="${q[k]}">`
+            html += `<div class="emitter${i === info.sequence ? ' current' : ''}"><div class="row"><input type="text" data-q="${i}" data-k="name" value="${esc(q.name)}" title="Its name (Enter)"> ${i === info.sequence ? '<span class="dim">(shown)</span>' : `<button data-q-show="${i}">Show</button>`}</div>
+<div class="row"><label>from ${at('start')}</label><label>to ${at('end')}</label></div>
+<div class="row"><label><input type="checkbox" data-q="${i}" data-k="looping"${q.looping ? ' checked' : ''}>Looping</label><label>move speed ${at('moveSpeed')}</label><label>rarity ${at('rarity')}</label></div>
+<div class="row"><button data-q-copy="${i}" title="A copy after the last: every key of its frames with it">Copy</button> <button data-q-del="${i}" title="Delete it (its keys stay in the frames)"><i class="fa-solid fa-trash"></i></button></div></div>`
+        })
+        html += `<h3>New</h3><div class="row"><input type="text" id="sequence-name" placeholder="Stand - 2"> <label>frames <input type="number" id="sequence-length" value="1000" step="100"></label> <button id="sequence-add" title="An empty animation after the last">+ Animation</button></div>`
+        root.innerHTML = html
+        root.scrollTop = top
+    }
+    $('sequences').addEventListener('change', e => {
+        const el = e.target
+        if (el.dataset.q === undefined) return
+        const index = Number(el.dataset.q)
+        const k = el.dataset.k
+        if (k === 'name') {
+            if (el.value.trim()) change({op: 'set_sequence', index, name: el.value.trim()})
+        } else if (k === 'looping') change({op: 'set_sequence', index, looping: el.checked})
+        else if (k === 'moveSpeed') change({op: 'set_sequence', index, move_speed: Number(el.value)})
+        else change({op: 'set_sequence', index, [k]: Math.max(0, Math.round(Number(el.value)))})
+    })
+    $('sequences').addEventListener('click', e => {
+        const t = e.target.closest('button')
+        if (!t) return
+        if (t.dataset.qShow !== undefined) {
+            $('sequence').value = t.dataset.qShow
+            vscode.postMessage({type: 'sequence', index: Number(t.dataset.qShow)})
+        } else if (t.dataset.qCopy !== undefined) {
+            const i = Number(t.dataset.qCopy)
+            const base = state.info.sequences[i].name.replace(/\s*-\s*\d+$/, '')
+            let n = 2
+            while (state.info.sequences.some(q => q.name === `${base} - ${n}`)) n++
+            change({op: 'add_sequence', name: `${base} - ${n}`, copy_of: i})
+        } else if (t.dataset.qDel !== undefined) change({op: 'delete_sequence', index: Number(t.dataset.qDel)})
+        else if (t.id === 'sequence-add') {
+            const name = $('sequence-name').value.trim() || 'Stand'
+            change({op: 'add_sequence', name, length: Math.max(1, Math.round(Number($('sequence-length').value) || 1000))})
+        }
+    })
+    $('sequences-open').addEventListener('click', () => {
+        $('sequences').hidden = !$('sequences').hidden
+        $('sequences-open').classList.toggle('on', !$('sequences').hidden)
+        sequencesPanel()
+    })
     $('particles-open').addEventListener('click', () => {
         $('particles').hidden = !$('particles').hidden
         document.body.classList.toggle('with-particles', !$('particles').hidden)
@@ -1569,6 +1628,10 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 sendLayers()
             }
             if (data.change) change(...data.change)
+            if (data.sequences !== undefined) {
+                $('sequences').hidden = !data.sequences
+                sequencesPanel()
+            }
             if (data.camera !== undefined) {
                 show.camera = data.camera
                 $('camera').value = String(show.camera)
@@ -1706,6 +1769,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             state.framed = true
         }
         particles()
+        sequencesPanel()
         // Playing: from its start; still: at the frame it was (asked for exactly).
         if (state.playing && (info.at === null || info.at === undefined) && state.whenPlayed) {
             state.whenPlayed()

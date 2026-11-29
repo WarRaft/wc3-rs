@@ -17,6 +17,10 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
+- Models' animations in the viewer's **Animations** (Retera's): each
+  one's name, frames, looping, move speed, rarity; one copied (every key
+  of its frames with it), an empty one added, one deleted; each an edit
+  of the text.
 - Models' texture animations (`TXAN`) drawn moving in the viewer (each
   layer's texture coordinates moved, turned, scaled, baked as the bones
   are) and edited in its **Materials**: a layer's animation, each

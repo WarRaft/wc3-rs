@@ -104,8 +104,9 @@ item's details are in its section below):
     `AddAttachment`);
   - Done too: cameras edited (Effects; `SetCamera`, `AddCamera`,
     `DeleteCamera`);
-  - Retera's: sequences added and their
-    extents.
+  - Done too: animations added, empty or copied (Animations;
+    `AddSequence`, `Model::copy_frames`). Left: each animation's extents
+    measured from its frames (they're the model's or the copied one's).
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

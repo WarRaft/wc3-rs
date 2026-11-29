@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-cameras']
+const CURRENT = ['model-sequences']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,30 +83,40 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-cameras', run: async () => {
-            log("a model's cameras edited in the viewer's Effects, as Retera's: the footman's portrait's, its field of view and place set, one new where the view is and looked through, one deleted; each an edit of the text (CAMS, its tracks kept), undone by VS Code")
-            const file = path.join(root, 'Footman_Portrait.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman_Portrait.mdx', file)
+        {name: 'model-sequences', run: async () => {
+            log("a model's animations added in the viewer's Animations, as Retera's: the footman's Walk copied (every key of its frames with it, the events' too) and shown playing, an empty one added, one renamed and deleted; each an edit of the text, undone by VS Code")
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            const c = v.info.cameras[0]
-            check(!!c, `its cameras: ${v.info.cameras.map(x => `${x.name} at ${x.position.map(n => n.toFixed(0))} looking at ${x.target.map(n => n.toFixed(0))}, ${(x.fov * 180 / Math.PI).toFixed(1)}°`).join('; ')}`)
-            await test({particles: true})
-            await test({change: [{op: 'set_camera', name: c.name, field_of_view: c.fov * 1.5, position: [c.position[0] * 1.2, c.position[1] * 1.2, c.position[2]]}]})
-            await until(() => Math.abs(v.info.cameras[0].fov - c.fov * 1.5) < 1e-5, 'wider, further', 30000)
-            check(true, `${c.name}: ${v.rendered.said}`)
-            await test({change: [{op: 'add_camera', name: 'Front', position: [c.target[0] + 120, c.target[1], c.target[2] + 10], target: c.target, field_of_view: Math.PI / 3, near: 8, far: 3000}]})
-            await until(() => v.info.cameras.length === 2, 'a new one', 30000)
-            await test({camera: 1, openCameras: true})
-            await sleep(1000)
-            await shot('cameras-front')
-            await test({change: [{op: 'delete_camera', name: 'Front'}]})
-            await until(() => v.info.cameras.length === 1, 'deleted', 30000)
-            check(true, `Front added, looked through, deleted: ${v.rendered.said}`)
+            const n = v.info.sequences.length
+            const walk = v.info.sequences.findIndex(q => /^walk/i.test(q.name))
+            check(walk >= 0, `its animations: ${v.info.sequences.map(q => `${q.name} ${q.start}-${q.end}`).join(', ')}`)
+            await test({sequences: true})
+            await test({change: [{op: 'add_sequence', name: 'Walk Fast', copy_of: walk, move_speed: 400}]})
+            await until(() => v.info.sequences.length === n + 1, 'Walk copied', 30000)
+            const copy = v.info.sequences[n]
+            const w = v.info.sequences[walk]
+            check(copy.end - copy.start === w.end - w.start && copy.moveSpeed === 400, `${v.rendered.said}`)
+            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: n})
+            await until(() => v.info.sequence === n, 'the copy shown', 30000)
+            // Its skeleton moves as Walk's: the frames baked differ.
+            const pts = v.info.skeleton.points
+            const frames = v.info.skeleton.frames
+            const per = pts.length / frames
+            check(frames > 1 && pts.slice(0, per).some((x, i) => Math.abs(x - pts[per * Math.floor(frames / 2) + i]) > 0.5), `the copy moves: ${frames} frames baked, the bones not where they were halfway`)
+            await sleep(1500)
+            await shot('sequences-walk-fast')
+            await test({change: [{op: 'add_sequence', name: 'Spell Slam', length: 1500}]})
+            await until(() => v.info.sequences.length === n + 2, 'an empty one', 30000)
+            check(v.info.sequences[n + 1].end - v.info.sequences[n + 1].start === 1500, `${v.rendered.said}`)
+            await test({change: [{op: 'set_sequence', index: n + 1, name: 'Spell Throw'}, {op: 'delete_sequence', index: n + 1}]})
+            await until(() => v.info.sequences.length === n + 1, 'renamed, deleted', 30000)
+            check(true, `renamed and deleted: ${v.rendered.said}`)
             for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
