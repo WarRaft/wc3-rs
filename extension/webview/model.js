@@ -797,7 +797,7 @@ void main() { color = v_color; }`
         gl.enableVertexAttribArray(1)
         gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0)
         gl.bindVertexArray(null)
-        const me = {dirty: true, lines: 0, points: 0, index: -1, labels: []}
+        const me = {dirty: true, lines: 0, grid: 0, points: 0, index: -1, labels: []}
         me.build = () => {
             const lp = []
             const lc = []
@@ -822,6 +822,8 @@ void main() { color = v_color; }`
                     line([-r, k, 0], [r, k, 0], c)
                 }
             }
+            // The grid's lines first: drawn behind what's nearer.
+            const gridVertices = lp.length / 3
             const about = state.drag ? middle() : null
             const t = state.drag ? transformOf(state.drag) : null
             const moving = !!t && !pickingBones()
@@ -869,6 +871,7 @@ void main() { color = v_color; }`
             }
             me.labels = labels
             me.lines = lp.length / 3
+            me.grid = gridVertices
             me.points = pp.length / 3
             gl.bindBuffer(gl.ARRAY_BUFFER, pos)
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...lp, ...pp]), gl.DYNAMIC_DRAW)
@@ -889,13 +892,14 @@ void main() { color = v_color; }`
             gl.uniform1f(u.size, 3 * (window.devicePixelRatio || 1))
             gl.bindVertexArray(vao)
             gl.disable(gl.BLEND)
-            // The grid behind the model; the rest over it.
-            if (show.grid && me.lines) {
+            // The grid as deep as it is (the model over it); the skeleton,
+            // the shapes and the points over everything.
+            if (me.grid) {
                 gl.enable(gl.DEPTH_TEST)
-                gl.drawArrays(gl.LINES, 0, me.lines)
+                gl.drawArrays(gl.LINES, 0, me.grid)
             }
             gl.disable(gl.DEPTH_TEST)
-            gl.drawArrays(gl.LINES, 0, me.lines)
+            gl.drawArrays(gl.LINES, me.grid, me.lines - me.grid)
             gl.drawArrays(gl.POINTS, me.lines, me.points)
             gl.enable(gl.DEPTH_TEST)
             gl.bindVertexArray(null)

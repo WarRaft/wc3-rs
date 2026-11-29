@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-particles']
+const CURRENT = ['model-particles', 'model-grid']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,21 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'model-grid', run: async () => {
+            log("the grid behind the model (as deep as it is), the skeleton over it")
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
+            await until(() => api.modelViews.get(key)?.rendered, 'the model drawn', 120000)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {grid: true, bones: true}})
+            await vscode.commands.executeCommand('wc3.model.test', {uri: key})
+            api.modelViews.get(key).panel.webview.postMessage({type: 'turn', yaw: 0.5, pitch: 0.6})
+            await sleep(800)
+            await shot('grid-behind')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file, {force: true})
+        }},
         {name: 'model-particles', run: async () => {
             log("a model's particle emitters edited in the viewer, as Retera's particle editor: the fireball's, their rate and colours set, one copied; each an edit of the text, undone by VS Code")
             const file = path.join(root, 'FireBallMissile.mdx')
