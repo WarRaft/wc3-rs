@@ -672,22 +672,39 @@ pub struct RawcodeArgument {
     pub function: String,
 }
 
-/// The rawcode literal at `pos` of JASS file `id`, when it's an argument
-/// a function's doc comment says is an object's id (`@param unitid
-/// @rawcode unit`, `native_rs`; the game's by the project's jassdoc).
-pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<RawcodeArgument> {
-    let (doc, _) = ws.file(id)?;
-    if doc.language != Language::Jass {
-        return None;
+/// The starts (char indexes, at the opening quote) of `line`'s rawcode
+/// literals of four characters, outside strings and a `//` comment.
+fn rawcode_literals(line: &[char]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < line.len() {
+        match line[i] {
+            '"' => {
+                i += 1;
+                while i < line.len() && line[i] != '"' {
+                    i += if line[i] == '\\' { 2 } else { 1 };
+                }
+            }
+            '/' if line.get(i + 1) == Some(&'/') => break,
+            '\'' => {
+                if line.get(i + 5) == Some(&'\'') && line[i + 1..i + 5].iter().all(|c| *c != '\'') {
+                    out.push(i);
+                    i += 5;
+                } else {
+                    // Not one: past its closing quote.
+                    i += line[i + 1..].iter().position(|c| *c == '\'').map_or(line.len(), |p| p + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
     }
-    let lines = LineIndex::new(&doc.text);
-    let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
-    let at = pos.character as usize;
-    // The literal under the cursor: four characters between quotes.
-    let start = (0..=at.min(line.len().saturating_sub(1))).rev().find(|&i| line[i] == '\'' && line.get(i + 5) == Some(&'\'') && at <= i + 5)?;
-    let code: String = line[start + 1..start + 5].iter().collect();
-    // The call it's an argument of: the `(` it's inside, the commas before
-    // it at that depth.
+    out
+}
+
+/// The call the literal at `start` is an argument of: the function's name
+/// and the argument's index.
+fn call_of(line: &[char], start: usize) -> Option<(String, usize)> {
     let (mut depth, mut commas, mut open) = (0i32, 0usize, None);
     let mut in_string = false;
     for i in (0..start).rev() {
@@ -708,30 +725,87 @@ pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<Rawco
     let open = open?;
     let end = (0..open).rev().find(|&i| !line[i].is_whitespace())? + 1;
     let begin = (0..end).rev().find(|&i| !(line[i].is_alphanumeric() || line[i] == '_')).map_or(0, |i| i + 1);
-    let function: String = line[begin..end].iter().collect();
-    // Its declaration and the argument's name there.
+    (begin < end).then(|| (line[begin..end].iter().collect(), commas))
+}
+
+/// What file `id` sees of `function`: its arguments' names and its doc
+/// comment (its own, else a game's by the project's jassdoc).
+type Callee = Option<(Vec<String>, native_rs::Doc)>;
+
+fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
     let (decl_id, decl_doc, decl) = ws
         .scope(id)
         .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
         .find(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native))?;
     let decl_line = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
-    let param = takes.split(',').nth(commas)?.split_whitespace().nth(1)?.to_string();
+    let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
     let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
-    let described = native_rs::comment_above(&decl_doc.text, decl.line)
+    let doc = native_rs::comment_above(&decl_doc.text, decl.line)
         .map(|c| native_rs::parse(&c))
         .filter(|d| !d.params.is_empty() || !d.text.is_empty())
-        .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(&function)))?;
-    let Some(native_rs::Meaning::Rawcode(kinds)) = described.meaning(&param) else { return None };
-    Some(RawcodeArgument { code, kinds: kinds.clone(), param, function })
+        .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(function)))?;
+    Some((params, doc))
 }
 
-/// [`rawcode_argument`]'s hover: the object's name and kind (`names`'
-/// objects: the game's, the map's object data over them), or that no
-/// object of those kinds has it.
-pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> String {
-    let RawcodeArgument { code, kinds, param, function } = arg;
-    let kind_of = |k: native_rs::ObjectKind| match k {
+/// The literal at `start` of `line`, when it's an argument the callee's
+/// doc says is an object's id; `memo` keeps each callee looked up.
+fn argument_at(ws: &Workspace, id: &str, line: &[char], start: usize, memo: &mut HashMap<String, Callee>) -> Option<RawcodeArgument> {
+    let (function, index) = call_of(line, start)?;
+    let (params, doc) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref()?;
+    let param = params.get(index)?;
+    let Some(native_rs::Meaning::Rawcode(kinds)) = doc.meaning(param) else { return None };
+    Some(RawcodeArgument { code: line[start + 1..start + 5].iter().collect(), kinds: kinds.clone(), param: param.clone(), function })
+}
+
+/// The rawcode literal at `pos` of JASS file `id`, when it's an argument
+/// a function's doc comment says is an object's id (`@param unitid
+/// @rawcode unit`, `native_rs`; the game's by the project's jassdoc).
+pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<RawcodeArgument> {
+    let (doc, _) = ws.file(id)?;
+    if doc.language != Language::Jass {
+        return None;
+    }
+    let lines = LineIndex::new(&doc.text);
+    let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
+    let at = pos.character as usize;
+    let start = rawcode_literals(&line).into_iter().find(|&s| s <= at && at <= s + 5)?;
+    argument_at(ws, id, &line, start, &mut HashMap::new())
+}
+
+/// Every such literal of JASS file `id`: its line (from 1), its column
+/// (from 1, at the opening quote) and what it is.
+pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, RawcodeArgument)> {
+    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return Vec::new() };
+    let mut memo = HashMap::new();
+    let mut out = Vec::new();
+    for (n, line) in parser_rs::lines::lines(&doc.text).enumerate() {
+        if !line.contains('\'') {
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        for start in rawcode_literals(&chars) {
+            if let Some(arg) = argument_at(ws, id, &chars, start, &mut memo) {
+                out.push((n + 1, start + 1, arg));
+            }
+        }
+    }
+    out
+}
+
+/// The object `arg` names, of its kinds, among `names`' objects: `None`
+/// when the objects aren't known (no game files), `Some(None)` when none
+/// has it.
+pub fn object_of<'a>(arg: &RawcodeArgument, names: &'a crate::names::Names) -> Option<Option<(native_rs::ObjectKind, &'a w3abdhqtu_rs::names::Named)>> {
+    if names.objects.of.is_empty() {
+        return None;
+    }
+    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    Some(wanted.into_iter().find_map(|k| names.objects.of.get(&object_kind(k)).and_then(|m| m.get(arg.code.as_str())).map(|n| (k, n))))
+}
+
+fn object_kind(k: native_rs::ObjectKind) -> w3abdhqtu_rs::Kind {
+    match k {
         native_rs::ObjectKind::Unit => w3abdhqtu_rs::Kind::Unit,
         native_rs::ObjectKind::Item => w3abdhqtu_rs::Kind::Item,
         native_rs::ObjectKind::Ability => w3abdhqtu_rs::Kind::Ability,
@@ -739,17 +813,28 @@ pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> Stri
         native_rs::ObjectKind::Upgrade => w3abdhqtu_rs::Kind::Upgrade,
         native_rs::ObjectKind::Destructable => w3abdhqtu_rs::Kind::Destructable,
         native_rs::ObjectKind::Doodad => w3abdhqtu_rs::Kind::Doodad,
-    };
-    let wanted: Vec<native_rs::ObjectKind> = if kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { kinds.clone() };
-    let found = wanted.iter().find_map(|k| names.objects.of.get(&kind_of(*k)).and_then(|m| m.get(code.as_str())).map(|n| (k, n)));
+    }
+}
+
+/// The kinds `arg` may be, in words: `unit or item`.
+pub fn kinds_words(arg: &RawcodeArgument) -> String {
+    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    wanted.iter().map(|k| k.name()).collect::<Vec<_>>().join(" or ")
+}
+
+/// [`rawcode_argument`]'s hover: the object's name and kind (`names`'
+/// objects: the game's, the map's object data over them), or that no
+/// object of those kinds has it.
+pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> String {
+    let RawcodeArgument { code, kinds, param, function } = arg;
     let what = native_rs::Meaning::Rawcode(kinds.clone()).words();
-    match found {
-        Some((k, n)) => {
+    match object_of(arg, names) {
+        Some(Some((k, n))) => {
             let article = if k.name().starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
             format!("`'{code}'`: **{}**, {article} {}{}\n\n*`{param}` of `{function}`: {what}*", n.shown(), k.name(), if n.custom { " of the map's" } else { "" })
         }
-        None if names.objects.of.is_empty() => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),
-        None => format!("`'{code}'`: **no such object**: neither the game's nor the map's {}\n\n*`{param}` of `{function}`: {what}*", wanted.iter().map(|k| k.name()).collect::<Vec<_>>().join(" or ")),
+        None => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),
+        Some(None) => format!("`'{code}'`: **no such object**: neither the game's nor the map's {}\n\n*`{param}` of `{function}`: {what}*", kinds_words(arg)),
     }
 }
 

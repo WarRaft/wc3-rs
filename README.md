@@ -83,8 +83,11 @@ item's details are in its section below):
     the object's name and kind, the game's or the map's, or that no
     object of those kinds has it (`index::rawcode_argument`, the call
     and argument found on the line; `rawcode_hover` with the project's
-    objects' names, read only then). Next: a warning for an id of no
-    such object, completion of ids, a link to the object; colors;
+    objects' names, read only then); a warning, `unknown-object`, for
+    one no object of those kinds has (the workspace's `check_objects`,
+    with the names' check: `index::rawcode_arguments` over the file, each
+    callee looked up once; a code check of CruiserCommand as fast as
+    before). Next: completion of ids, a link to the object; colors;
     strings as files and frames. The game's natives say nothing of
     rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
     `@color`, `@file`, `@frame`) added, in the copy or upstream.

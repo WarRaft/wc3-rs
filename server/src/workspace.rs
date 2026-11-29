@@ -620,6 +620,13 @@ impl Workspace {
         drop(_busy);
         let _busy = crate::status::busy(format!("Checking names in {} files", recheck.len()));
         let mut named = self.check_names(&recheck);
+        // Objects' ids where a declaration says one goes: of an object?
+        for (id, found) in self.check_objects(&recheck) {
+            match named.iter_mut().find(|n| n.0 == id) {
+                Some(n) => n.1.extend(found),
+                None => named.push((id, found, Vec::new())),
+            }
+        }
         drop(_busy);
         // Code's strings that name a frame or a key: again for the code
         // analyzed, and for all of it when what's declared may have
@@ -749,6 +756,35 @@ impl Workspace {
     /// project (what its files see), so each string costs O(1). What a
     /// literal means by where it's passed (a function's declaration
     /// saying so) is for later.
+    /// The JASS files `ids`' rawcodes passed where a declaration's doc
+    /// comment says an object's id goes (`index::rawcode_arguments`) that
+    /// no object of those kinds has, the game's or the map's (the
+    /// project's objects' names, read only for a file that has such a
+    /// rawcode): `unknown-object`.
+    fn check_objects(&mut self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+        let mut out = Vec::new();
+        for id in ids {
+            let args = crate::index::rawcode_arguments(self, id);
+            if args.is_empty() {
+                continue;
+            }
+            let Some(path) = self.files.get(id).and_then(|e| e.doc.path.clone()) else { continue };
+            let names = self.names(&path);
+            let found: Vec<parser_rs::Diagnostic> = args
+                .iter()
+                .filter(|(_, _, a)| crate::index::object_of(a, &names) == Some(None))
+                .map(|(line, col, a)| {
+                    let message = format!("'{}' is no {} of the game's or the map's (`{}` of `{}`)", a.code, crate::index::kinds_words(a), a.param, a.function);
+                    let span = parser_rs::Span { start_line: *line, start_col: *col, end_line: *line, end_col: col + 6 };
+                    parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_OBJECT, message, *line).at(span)
+                })
+                .collect();
+            let e = &self.files[id];
+            out.push((id.clone(), analysis::lint_found(&e.doc, e.settings.as_deref(), found)));
+        }
+        out
+    }
+
     fn link_strings(&mut self, ids: &[String]) {
         let mut names: HashMap<Option<PathBuf>, HashSet<String>> = HashMap::new();
         let mut links: Vec<(String, Vec<Occurrence>)> = Vec::new();

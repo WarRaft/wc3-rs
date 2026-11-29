@@ -1553,3 +1553,27 @@ fn a_module_s_bare_names_of_another_file_s_struct_are_known() {
     let m = all.get(&path_id(&tmp.0.join("src/m.j"))).cloned().unwrap_or_default();
     assert!(m.iter().all(|d| d.level != Level::Error), "{m:?}");
 }
+
+#[test]
+fn an_objects_id_that_no_object_has() {
+    let unit_data = "ID;PWXL;N;E\nC;X1;Y1;K\"unitID\"\nC;X1;Y2;K\"hfoo\"\nE\n";
+    let main = "// @param t @rawcode unit\nfunction Make takes integer t returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Make('hfoo')\n    call Make('h999') // '0000'\n    call Make(\"'h998'\")\nendfunction\n";
+    let tmp = project("ws-objects", &[
+        ("game/UI/TriggerData.txt", "[TriggerActions]\nDoNothing=0,nothing\n"),
+        ("game/Units/UnitData.slk", unit_data),
+        ("game/Units/HumanUnitStrings.txt", "[hfoo]\nName=Footman\n"),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
+        ("p/main.j", main),
+    ]);
+    let mut ws = init(&tmp.0.join("p"));
+    let main_id = path_id(&tmp.0.join("p/main.j"));
+    let found: Vec<(u32, u32, String)> = ws
+        .take_reports()
+        .into_iter()
+        .filter_map(|m| if let ServerMsg::File { id, diagnostics, .. } = m { (id == main_id).then_some(diagnostics) } else { None })
+        .flatten()
+        .filter(|d| d.rule == parser_rs::rule::UNKNOWN_OBJECT)
+        .map(|d| (d.range.start.line, d.range.start.character, d.message))
+        .collect();
+    assert_eq!(found, [(5, 14, "'h999' is no unit of the game's or the map's (`t` of `Make`)".to_string())]);
+}
