@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-particles', 'model-grid']
+const CURRENT = ['model-ribbons']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,43 +83,27 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-grid', run: async () => {
-            log("the grid behind the model (as deep as it is), the skeleton over it")
-            const file = path.join(root, 'Footman.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            await until(() => api.modelViews.get(key)?.rendered, 'the model drawn', 120000)
-            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {grid: true, bones: true}})
-            await vscode.commands.executeCommand('wc3.model.test', {uri: key})
-            api.modelViews.get(key).panel.webview.postMessage({type: 'turn', yaw: 0.5, pitch: 0.6})
-            await sleep(800)
-            await shot('grid-behind')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file, {force: true})
-        }},
-        {name: 'model-particles', run: async () => {
-            log("a model's particle emitters edited in the viewer, as Retera's particle editor: the fireball's, their rate and colours set, one copied; each an edit of the text, undone by VS Code")
-            const file = path.join(root, 'FireBallMissile.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Abilities/Weapons/FireBallMissile/FireBallMissile.mdx', file)
+        {name: 'model-ribbons', run: async () => {
+            log("a model's ribbon emitters edited in the viewer, as Retera's: the searing arrow's, its colour and heights set, it copied; each an edit of the text, undone by VS Code")
+            const file = path.join(root, 'SearingArrowMissile.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Abilities/Weapons/SearingArrow/SearingArrowMissile.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = v.document
             const before = doc.getText()
-            check(v.info.emitters.length === 3, `its emitters: ${v.info.emitters.map(e => `${e.name} (${e.emission_rate} a second${e.keyed.length ? `; keyed: ${e.keyed.join(', ')}` : ''})`).join('; ')}`)
+            const r = v.info.ribbons[0]
+            check(!!r, `its ribbons: ${v.info.ribbons.map(x => `${x.name} (${x.height_above} above, ${x.emission_rate} a second${x.keyed.length ? `; keyed: ${x.keyed.join(', ')}` : ''})`).join('; ')}`)
             await test({particles: true})
-            await shot('particles-panel')
-            const e = v.info.emitters.find(x => x.name === 'BlizParticle01')
-            await test({change: [{op: 'set_emitter', name: 'BlizParticle01', emission_rate: e.emission_rate * 4, colors: [[0, 1, 0], [0, 1, 0], [0, 0.5, 0]]}]})
-            await until(() => v.info.emitters.find(x => x.name === 'BlizParticle01')?.colors[0][1] === 1, 'green, four times the rate', 30000)
-            check(v.info.emitters.find(x => x.name === 'BlizParticle01').emission_rate === e.emission_rate * 4, `BlizParticle01: ${v.rendered.said}`)
-            await test({change: [{op: 'add_emitter', name: 'BlizParticle01b', like: 'BlizParticle01', parent: e.parent, pivot: [e.pivot[0], e.pivot[1], e.pivot[2] + 40]}]})
-            await until(() => v.info.emitters.length === 4, 'copied', 30000)
+            await test({change: [{op: 'set_ribbon', name: r.name, color: [0, 1, 0], height_above: r.height_above * 2, height_below: r.height_below * 2}]})
+            await until(() => v.info.ribbons[0]?.color[1] === 1, 'green, twice as high', 30000)
+            check(v.info.ribbons[0].height_above === r.height_above * 2, `${r.name}: ${v.rendered.said}`)
+            await test({change: [{op: 'add_ribbon', name: `${r.name}b`, like: r.name, parent: r.parent, pivot: [r.pivot[0], r.pivot[1], r.pivot[2] + 30]}]})
+            await until(() => v.info.ribbons.length === 2, 'copied', 30000)
             check(true, `copied: ${v.rendered.said}`)
             await sleep(1500)
-            await shot('particles-green')
+            await shot('ribbons-green')
             for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')

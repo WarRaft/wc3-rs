@@ -1226,6 +1226,7 @@ void main() { color = v_color; }`
         const root = $('particles')
         const info = state.info
         if (!info?.emitters || root.hidden) return
+        // (Ribbons and particle emitters alike.)
         if (root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return
         const top = root.scrollTop
         const num = (e, k, step = 1, title = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${e.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}" data-e="${esc(e.name)}" data-k="${k}" value="${e[k]}"></label>`
@@ -1248,12 +1249,30 @@ void main() { color = v_color; }`
 <div class="row"><button data-copy="${esc(e.name)}" title="Another as it, at the same place">Copy</button></div></details>`
         }
         const bones = (info.bones ?? []).map(b => `<option value="${esc(b.name)}">${esc(b.name)}</option>`).join('')
-        html += `<h3>New</h3><div class="row"><input type="text" id="emitter-name" placeholder="Emitter name"> under <select id="emitter-parent"><option value="">(at the top)</option>${bones}</select> <button id="emitter-add">+ Emitter</button></div>`
+        html += `<h3>New</h3><div class="row"><input type="text" id="emitter-name" placeholder="Name"> under <select id="emitter-parent"><option value="">(at the top)</option>${bones}</select> <button id="emitter-add">+ Emitter</button><button id="ribbon-add">+ Ribbon</button></div>`
+        // The ribbon emitters (Retera's): each its fields, its colour.
+        const rnum = (r, k, step = 1, title = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${r.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}" data-r="${esc(r.name)}" data-k="${k}" value="${r[k]}"></label>`
+        html += `<h3>Ribbon emitters (${(info.ribbons ?? []).length})</h3>`
+        for (const r of info.ribbons ?? []) {
+            html += `<details class="emitter" data-name="${esc(r.name)}"${state.openEmitters?.has(r.name) ? ' open' : ''}><summary><b>${esc(r.name)}</b>${r.parent ? ` <span class="dim">under ${esc(r.parent)}</span>` : ''}</summary>
+<div class="row">${rnum(r, 'height_above')}${rnum(r, 'height_below')}${rnum(r, 'gravity')}</div>
+<div class="row">${rnum(r, 'emission_rate', 1, 'Segments a second')}${rnum(r, 'life_span', 0.1, 'Seconds')}${rnum(r, 'alpha', 0.05)}</div>
+<div class="row"><label>colour${r.keyed.includes('color') ? ' <i class="fa-solid fa-key"></i>' : ''} <input type="color" data-r="${esc(r.name)}" data-k="color" value="${hex(r.color)}"></label>
+<label>material <select data-r="${esc(r.name)}" data-k="material">${info.materials.map((_, i) => `<option value="${i}"${i === r.material ? ' selected' : ''}>Material ${i}</option>`).join('')}</select></label></div>
+<div class="row">${rnum(r, 'rows')}${rnum(r, 'columns')}${rnum(r, 'texture_slot', 1, 'The cell of the texture shown')}</div>
+<div class="row"><button data-copy-ribbon="${esc(r.name)}" title="Another as it, at the same place">Copy</button></div></details>`
+        }
         root.innerHTML = html
         root.scrollTop = top
     }
     const onParticles = e => {
         const el = e.target
+        // A ribbon's field.
+        if (el.dataset.r && e.type === 'change') {
+            const k = el.dataset.k
+            change({op: 'set_ribbon', name: el.dataset.r, [k]: k === 'color' ? rgb(el.value) : Number(el.value)})
+            return
+        }
         const name = el.dataset.e
         if (e.type === 'toggle' || !name) return
         const k = el.dataset.k
@@ -1284,6 +1303,17 @@ void main() { color = v_color; }`
             let n = 2
             while (state.info.emitters.some(x => x.name === `${copy}${n}`)) n++
             change({op: 'add_emitter', name: `${copy}${n}`, like: copy, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.closest('[data-copy-ribbon]')) {
+            const from = e.target.closest('[data-copy-ribbon]').dataset.copyRibbon
+            const src = state.info.ribbons.find(x => x.name === from)
+            let n = 2
+            while (state.info.ribbons.some(x => x.name === `${from}${n}`)) n++
+            change({op: 'add_ribbon', name: `${from}${n}`, like: from, parent: src.parent, pivot: src.pivot})
+        } else if (e.target.id === 'ribbon-add') {
+            const name = $('emitter-name').value.trim() || 'Ribbon'
+            const parent = $('emitter-parent').value || null
+            const pivot = (state.info.bones ?? []).find(b => b.name === parent)?.pivot ?? [...state.target]
+            change({op: 'add_ribbon', name, parent, pivot})
         } else if (e.target.id === 'emitter-add') {
             const name = $('emitter-name').value.trim() || 'Emitter'
             const parent = $('emitter-parent').value || null

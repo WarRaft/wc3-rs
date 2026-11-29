@@ -791,9 +791,35 @@ impl Viewer {
                 .to_string()
             })
             .collect();
+        // The ribbon emitters, every field (`set_ribbon`'s names).
+        let ribbons: Vec<String> = m
+            .ribbons()
+            .iter()
+            .map(|r| {
+                let keyed: Vec<&str> = r.tracks.iter().filter_map(|(t, _)| match t {
+                    b"KRHA" => Some("height_above"),
+                    b"KRHB" => Some("height_below"),
+                    b"KRAL" => Some("alpha"),
+                    b"KRCO" => Some("color"),
+                    b"KRTX" => Some("texture_slot"),
+                    b"KRVS" => Some("visibility"),
+                    _ => None,
+                }).collect();
+                serde_json::json!({
+                    "name": r.node.name.text(),
+                    "parent": (r.node.parent_id != u32::MAX).then(|| named(r.node.parent_id)).flatten(),
+                    "pivot": pivots.get(r.node.object_id as usize).copied().unwrap_or_default(),
+                    "height_above": r.height_above, "height_below": r.height_below, "alpha": r.alpha, "color": r.color,
+                    "life_span": r.life_span, "texture_slot": r.texture_slot, "emission_rate": r.emission_rate,
+                    "rows": r.rows, "columns": r.columns, "material": r.material_id, "gravity": r.gravity,
+                    "keyed": keyed,
+                })
+                .to_string()
+            })
+            .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"emitters\":{},\"ribbons\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"graphics\":{},\"gameModel\":{},\"shown\":{},\"reforged\":{reforged},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -808,6 +834,7 @@ impl Viewer {
             list(&geoset_materials),
             list(&visibility),
             list(&emitters),
+            list(&ribbons),
             list(&extras_json),
             list(&cameras),
             list(&tilesets_json),
