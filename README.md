@@ -77,7 +77,17 @@ item's details are in its section below):
     arguments with their meanings, notes, bugs, patch, async; a game's
     native or function (its scripts have no comments) by its name in
     the project's jassdoc (`index::jassdoc`, read once while its
-    `common.j` is unchanged), MCP `jass_natives` too.
+    `common.j` is unchanged), MCP `jass_natives` too;
+  - done: a rawcode literal passed where a declaration's doc comment
+    says an object's id goes (`@param t @rawcode unit|item`): its hover
+    the object's name and kind, the game's or the map's, or that no
+    object of those kinds has it (`index::rawcode_argument`, the call
+    and argument found on the line; `rawcode_hover` with the project's
+    objects' names, read only then). Next: a warning for an id of no
+    such object, completion of ids, a link to the object; colors;
+    strings as files and frames. The game's natives say nothing of
+    rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
+    `@color`, `@file`, `@frame`) added, in the copy or upstream.
 - **MCP: what the editor can do and the agent can't yet** (see
   [MCP](#mcp); navigation, `code_definition` / `code_references` /
   `code_symbols`, is done). In order:

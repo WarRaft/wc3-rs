@@ -357,7 +357,14 @@ impl<W: Write> Server<W> {
                 Some(kind) => format!("Answering {kind:?} in {}", status::name(Path::new(&q.id))),
                 None => "Answering".to_string(),
             });
+            // A rawcode where a function's doc comment says an object's id
+            // goes: its object, by the project's objects' names.
+            let rawcode = (q.kind == Some(index::QueryKind::Hover)).then(|| index::rawcode_argument(&self.workspace, &q.id, q.pos)).flatten().map(|arg| {
+                let names = self.workspace.names(Path::new(&q.id));
+                index::rawcode_hover(&arg, &names)
+            });
             let answer = match q.kind {
+                _ if rawcode.is_some() => index::Answer { locations: Vec::new(), text: rawcode.unwrap_or_default() },
                 Some(kind) => index::answer(&self.workspace, kind, &q.id, q.pos, &q.text),
                 None => index::Answer::default(),
             };

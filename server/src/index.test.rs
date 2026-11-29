@@ -129,6 +129,24 @@ fn a_games_native_described_by_the_projects_jassdoc() {
 }
 
 #[test]
+fn a_rawcode_where_an_objects_id_goes() {
+    let src = "// Makes one.\n// @param t @rawcode unit|item The type.\nfunction Make takes integer n, integer t returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Make(Max(1, 2), 'hfoo')\n    call Make('hfoo', 'zzzz')\nendfunction\nfunction Max takes integer a, integer b returns integer\n    return a\nendfunction\n";
+    let (tmp, ws) = workspace("index-rawcode", &[("main.j", src)]);
+    let main = id(&tmp, "main.j");
+    let arg = rawcode_argument(&ws, &main, Position::new(5, 27)).unwrap();
+    assert_eq!((arg.code.as_str(), arg.param.as_str(), arg.function.as_str()), ("hfoo", "t", "Make"));
+    // The first argument isn't one; nor is anything but a literal.
+    assert_eq!(rawcode_argument(&ws, &main, Position::new(6, 15)), None);
+    assert_eq!(rawcode_argument(&ws, &main, Position::new(5, 15)), None);
+    let mut names = crate::names::Names::default();
+    let named = |name: &str, custom| w3abdhqtu_rs::names::Named { name: name.into(), suffix: String::new(), custom, hero: false };
+    names.objects.of.insert(w3abdhqtu_rs::Kind::Item, [("hfoo".to_string(), named("Hat", true))].into());
+    assert!(rawcode_hover(&arg, &names).starts_with("`'hfoo'`: **Hat**, an item of the map's"), "{}", rawcode_hover(&arg, &names));
+    let missing = rawcode_argument(&ws, &main, Position::new(6, 24)).unwrap();
+    assert!(rawcode_hover(&missing, &names).contains("**no such object**: neither the game's nor the map's unit or item"));
+}
+
+#[test]
 fn nothing_under_the_cursor_is_an_empty_answer() {
     let (tmp, ws) = workspace("index-empty", &[("main.j", MAIN)]);
     assert_eq!(ask(&ws, &tmp, QueryKind::Definition, 3, 0), Answer::default()); // `function`

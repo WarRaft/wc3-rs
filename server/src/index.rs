@@ -662,6 +662,97 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
     parts.join("\n\n---\n\n")
 }
 
+/// A rawcode literal (`'hfoo'`) passed where a function's doc comment
+/// says an object's id goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawcodeArgument {
+    pub code: String,
+    pub kinds: Vec<native_rs::ObjectKind>,
+    pub param: String,
+    pub function: String,
+}
+
+/// The rawcode literal at `pos` of JASS file `id`, when it's an argument
+/// a function's doc comment says is an object's id (`@param unitid
+/// @rawcode unit`, `native_rs`; the game's by the project's jassdoc).
+pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<RawcodeArgument> {
+    let (doc, _) = ws.file(id)?;
+    if doc.language != Language::Jass {
+        return None;
+    }
+    let lines = LineIndex::new(&doc.text);
+    let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
+    let at = pos.character as usize;
+    // The literal under the cursor: four characters between quotes.
+    let start = (0..=at.min(line.len().saturating_sub(1))).rev().find(|&i| line[i] == '\'' && line.get(i + 5) == Some(&'\'') && at <= i + 5)?;
+    let code: String = line[start + 1..start + 5].iter().collect();
+    // The call it's an argument of: the `(` it's inside, the commas before
+    // it at that depth.
+    let (mut depth, mut commas, mut open) = (0i32, 0usize, None);
+    let mut in_string = false;
+    for i in (0..start).rev() {
+        match line[i] {
+            '"' => in_string = !in_string,
+            _ if in_string => {}
+            ')' | ']' => depth += 1,
+            '(' | '[' if depth > 0 => depth -= 1,
+            '(' => {
+                open = Some(i);
+                break;
+            }
+            '[' => return None,
+            ',' if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let end = (0..open).rev().find(|&i| !line[i].is_whitespace())? + 1;
+    let begin = (0..end).rev().find(|&i| !(line[i].is_alphanumeric() || line[i] == '_')).map_or(0, |i| i + 1);
+    let function: String = line[begin..end].iter().collect();
+    // Its declaration and the argument's name there.
+    let (decl_id, decl_doc, decl) = ws
+        .scope(id)
+        .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
+        .find(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native))?;
+    let decl_line = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
+    let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
+    let param = takes.split(',').nth(commas)?.split_whitespace().nth(1)?.to_string();
+    let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
+    let described = native_rs::comment_above(&decl_doc.text, decl.line)
+        .map(|c| native_rs::parse(&c))
+        .filter(|d| !d.params.is_empty() || !d.text.is_empty())
+        .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(&function)))?;
+    let Some(native_rs::Meaning::Rawcode(kinds)) = described.meaning(&param) else { return None };
+    Some(RawcodeArgument { code, kinds: kinds.clone(), param, function })
+}
+
+/// [`rawcode_argument`]'s hover: the object's name and kind (`names`'
+/// objects: the game's, the map's object data over them), or that no
+/// object of those kinds has it.
+pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> String {
+    let RawcodeArgument { code, kinds, param, function } = arg;
+    let kind_of = |k: native_rs::ObjectKind| match k {
+        native_rs::ObjectKind::Unit => w3abdhqtu_rs::Kind::Unit,
+        native_rs::ObjectKind::Item => w3abdhqtu_rs::Kind::Item,
+        native_rs::ObjectKind::Ability => w3abdhqtu_rs::Kind::Ability,
+        native_rs::ObjectKind::Buff => w3abdhqtu_rs::Kind::Buff,
+        native_rs::ObjectKind::Upgrade => w3abdhqtu_rs::Kind::Upgrade,
+        native_rs::ObjectKind::Destructable => w3abdhqtu_rs::Kind::Destructable,
+        native_rs::ObjectKind::Doodad => w3abdhqtu_rs::Kind::Doodad,
+    };
+    let wanted: Vec<native_rs::ObjectKind> = if kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { kinds.clone() };
+    let found = wanted.iter().find_map(|k| names.objects.of.get(&kind_of(*k)).and_then(|m| m.get(code.as_str())).map(|n| (k, n)));
+    let what = native_rs::Meaning::Rawcode(kinds.clone()).words();
+    match found {
+        Some((k, n)) => {
+            let article = if k.name().starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+            format!("`'{code}'`: **{}**, {article} {}{}\n\n*`{param}` of `{function}`: {what}*", n.shown(), k.name(), if n.custom { " of the map's" } else { "" })
+        }
+        None if names.objects.of.is_empty() => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),
+        None => format!("`'{code}'`: **no such object**: neither the game's nor the map's {}\n\n*`{param}` of `{function}`: {what}*", wanted.iter().map(|k| k.name()).collect::<Vec<_>>().join(" or ")),
+    }
+}
+
 /// The jassdoc folder `folder` read, once while its `common.j` is
 /// unchanged.
 pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<native_rs::Base> {
