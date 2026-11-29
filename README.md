@@ -28,9 +28,10 @@ item's details are in its section below):
   language `mdl` (highlighted, its errors at their lines), and **Convert
   Model** both ways. Then bones added (`add_bone`, `set_parent`,
   `set_pivot`) and vertices rigged to them (`rig`: all, by index, in a
-  box, or a bone's; matrix groups, Reforged's skin weights). Next, of
-  Retera's: a geoset or an
-  animation taken from another model (its `ImportPanel`), team colour
+  box, or a bone's; matrix groups, Reforged's skin weights), and a
+  geoset or an animation taken from another model (`import_geoset`,
+  `import_sequence`, as its `ImportPanel`; visibility not yet). Next, of
+  Retera's: team colour
   added, normals flipped or recalculated, a geoset split, then the
   editor's own view of a model (VS Code: the World Editor's renderer).
   Everything after this item is **low
