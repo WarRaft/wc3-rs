@@ -864,9 +864,12 @@ const frameNames = {
     provideCompletionItems: async (doc, pos) => {
         const answer = await query(QUERY.COMPLETION, idOf(doc), pos)
         return (answer?.locations ?? []).map(l => {
-            const item = new CompletionItem(l.name, l.kind === 'key' ? CompletionItemKind.Constant : CompletionItemKind.Class)
+            // An object's id (`constant`): its name and kind beside it.
+            const object = l.kind === 'constant'
+            const item = new CompletionItem(object ? {label: l.name, description: l.container} : l.name, object ? CompletionItemKind.Value : l.kind === 'key' ? CompletionItemKind.Constant : CompletionItemKind.Class)
             item.range = new Range(...l.range)
-            item.detail = `${l.kind} · ${l.container}`
+            item.detail = object ? l.container : `${l.kind} · ${l.container}`
+            if (object) item.filterText = `${l.name} ${l.container}`
             return item
         })
     },
@@ -951,7 +954,7 @@ function registerQueries(context) {
         // in code's strings too (they link by their text alone), asked for
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
-        languages.registerCompletionItemProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames),
+        languages.registerCompletionItemProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames, "'"),
         // A path to a file the project sees opens it: a frame file's
         // strings (`IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf"`), a
         // list's lines (`.toc`), code's strings (`BlzLoadTOCFile("...toc")`).

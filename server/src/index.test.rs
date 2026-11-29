@@ -142,6 +142,13 @@ fn a_rawcode_where_an_objects_id_goes() {
     let named = |name: &str, custom| w3abdhqtu_rs::names::Named { name: name.into(), suffix: String::new(), custom, hero: false };
     names.objects.of.insert(w3abdhqtu_rs::Kind::Item, [("hfoo".to_string(), named("Hat", true))].into());
     assert!(rawcode_hover(&arg, &names).starts_with("`'hfoo'`: **Hat**, an item of the map's"), "{}", rawcode_hover(&arg, &names));
+    // Typed: the objects of its kinds, over what's typed (not the closing quote).
+    let (typed, range) = rawcode_typed(&ws, &main, Position::new(5, 28)).unwrap();
+    assert_eq!((typed.code.as_str(), range.start.character, range.end.character), ("hf", 26, 30));
+    let a = rawcode_completion(&typed, range, &names);
+    assert_eq!(a.locations.iter().map(|l| (l.name.as_str(), l.container.as_str())).collect::<Vec<_>>(), [("hfoo", "Hat · item of the map's")]);
+    // Not in a string; not where no object goes.
+    assert_eq!(rawcode_typed(&ws, &main, Position::new(6, 15)).map(|t| t.0), None);
     let missing = rawcode_argument(&ws, &main, Position::new(6, 24)).unwrap();
     assert!(rawcode_hover(&missing, &names).contains("**no such object**: neither the game's nor the map's unit or item"));
 }

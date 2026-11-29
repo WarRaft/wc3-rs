@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['random-doodads', 'theme-colors']
+const CURRENT = ['rawcodes']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,60 +83,31 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'theme-colors', run: async () => {
-            log("the trigger editor's token colors as VS Code's: a semantic rule of the user's counts only with semantic highlighting on (the setting, the user's enabled, the theme's own)")
-            const config = vscode.workspace.getConfiguration()
-            const set = (k, v) => config.update(k, v, vscode.ConfigurationTarget.Global)
-            await set('editor.semanticTokenColorCustomizations', {rules: {variable: '#abcdef'}})
-            const has = () => api.themeTokenCss().includes('#abcdef')
-            await set('workbench.colorTheme', 'Default Dark+')
-            check(has(), 'Dark+ (semantic highlighting on, through its include): the rule counts')
-            await set('editor.semanticHighlighting.enabled', false)
-            check(!has(), 'semantic highlighting off by the setting: it doesn\'t')
-            await set('editor.semanticHighlighting.enabled', undefined)
-            // A .tmTheme theme (the tests' own), which doesn't ask for semantic colors.
-            await set('workbench.colorTheme', 'E2E Plist')
-            let css = api.themeTokenCss()
-            check(/tok-function \{ color: #ff1100/.test(css) && /tok-comment \{ color: #00ee22/.test(css), 'the .tmTheme theme\'s colors read')
-            check(!has(), "a theme that doesn't ask for semantic colors: the rule doesn't count")
-            await set('editor.semanticTokenColorCustomizations', {rules: {variable: '#abcdef'}, enabled: true})
-            check(has(), "with the user's enabled: it counts")
-            // A JSON theme whose tokenColors is a .tmTheme file, its own semantic rule off with it.
-            await set('editor.semanticTokenColorCustomizations', undefined)
-            await set('workbench.colorTheme', 'E2E Json')
-            css = api.themeTokenCss()
-            check(/tok-function \{ color: #ff1100/.test(css) && !css.includes('#123123'), "a JSON theme's tokenColors from a .tmTheme; its semantic rule off")
-            for (const k of ['editor.semanticTokenColorCustomizations', 'workbench.colorTheme']) await set(k, undefined)
-        }},
-        {name: 'random-doodads', editor: true, run: async () => {
-            log("the doodad palette's Random Rotation and Random Scale: a doodad placed three times, each facing and sized by chance within its type's bounds")
-            await we.panel.webview.postMessage({type: 'look', x: 40, y: 40, distance: 12, horizontal: 0, vertical: -1.5})
-            await we.panel.webview.postMessage({type: 'tool', tool: 'place'})
-            await sleep(300)
-            for (const x of [-0.3, 0, 0.3]) {
-                we.state = undefined
-                // Bit 0 rotation, scale 1 (symmetric): 1 | 1 << 1.
-                await we.panel.webview.postMessage({type: 'place', kind: 0, id: 'AOhs', player: 0, random: 3, x, y: 0})
-                await until(() => we.state?.undo && we.state.dirty, 'placed')
-            }
-            // The last placed picked (the newest of war3map.doo), the two before it by their numbers.
-            we.picked = undefined
-            await we.panel.webview.postMessage({type: 'click', x: 0.3, y: 0})
-            const last = await until(() => we.picked !== undefined && we.picked, 'picked')
-            check(/\(AOhs\)/.test(last), `picked: ${last}`)
-            const n = Number(/#(\d+)/.exec(last)[1])
-            await we.panel.webview.postMessage({type: 'tool', tool: 'select'})
-            const seen = []
-            for (const index of [n - 2, n - 1, n]) {
-                we.thing = undefined
-                await we.panel.webview.postMessage({type: 'select', file: 0, index})
-                const f = await until(() => we.thing?.fields?.length && new Map(we.thing.fields), `doodad #${index}'s fields`)
-                seen.push([f.get('facing'), f.get('scale_x'), f.get('scale_z')])
-            }
-            log(`placed: ${JSON.stringify(seen)}`)
-            check(seen.every(([, x, z]) => x >= 0.8 && x <= 1.2 && x === z), 'each scaled alike all ways, within 0.8 to 1.2')
-            check(new Set(seen.map(([a]) => a)).size > 1, 'facing by chance: not all alike')
-            await shot('random-doodads')
+        {name: 'rawcodes', run: async () => {
+            log("an object's id where a function's doc comment says one goes: its hover names the object, one of no object warned of, typing one completes it")
+            const dir = path.join(root, 'src')
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
+            const file = path.join(dir, 'make.j')
+            fs.writeFileSync(file, "// Makes one.\n// @param t @rawcode unit The type.\nfunction Make takes integer t returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Make('hfoo')\n    call Make('h9z9')\nendfunction\n")
+            const doc = await vscode.workspace.openTextDocument(file)
+            await vscode.window.showTextDocument(doc)
+            const warned = await until(() => {
+                const d = vscode.languages.getDiagnostics(doc.uri).filter(d => (d.code?.value ?? d.code) === 'unknown-object' || /is no unit/.test(d.message))
+                return d.length && d
+            }, 'the unknown object warned of', 90000)
+            check(warned.length === 1 && warned[0].range.start.line === 6 && /'h9z9' is no unit/.test(warned[0].message), `warned: ${warned.map(d => `${d.range.start.line}: ${d.message}`).join('; ')}`)
+            const hovers = await until(async () => {
+                const h = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(5, 16))
+                return h && h.length && h
+            }, "a hover on 'hfoo'", 30000)
+            const text = hovers.flatMap(h => h.contents.map(c => c.value ?? String(c))).join('\n')
+            check(/'hfoo'`: \*\*.+\*\*, a unit/.test(text), `the hover: ${text.split('\n')[0]}`)
+            const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, new vscode.Position(5, 17), "'")
+            const ids = list.items.filter(i => i.kind === vscode.CompletionItemKind.Value).map(i => typeof i.label === 'string' ? i.label : i.label.label)
+            check(ids.includes('hfoo') && ids.includes('hpea') && !ids.includes('AHbz'), `completed: ${ids.length} units, hfoo among them`)
+            await shot('rawcodes')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

@@ -363,8 +363,14 @@ impl<W: Write> Server<W> {
                 let names = self.workspace.names(Path::new(&q.id));
                 index::rawcode_hover(&arg, &names)
             });
+            // An object's id being typed there: the objects.
+            let typed = (q.kind == Some(index::QueryKind::Completion)).then(|| index::rawcode_typed(&self.workspace, &q.id, q.pos)).flatten().map(|(arg, range)| {
+                let names = self.workspace.names(Path::new(&q.id));
+                index::rawcode_completion(&arg, range, &names)
+            });
             let answer = match q.kind {
                 _ if rawcode.is_some() => index::Answer { locations: Vec::new(), text: rawcode.unwrap_or_default() },
+                _ if typed.is_some() => typed.unwrap_or_default(),
                 Some(kind) => index::answer(&self.workspace, kind, &q.id, q.pos, &q.text),
                 None => index::Answer::default(),
             };

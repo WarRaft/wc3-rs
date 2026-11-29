@@ -773,6 +773,55 @@ pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<Rawco
     argument_at(ws, id, &line, start, &mut HashMap::new())
 }
 
+/// The rawcode being typed at `pos` of JASS file `id` (`'h`, `'hf|oo'`:
+/// a quote, at most four characters to the cursor), when it's an argument
+/// a function's doc comment says is an object's id: what it is (`code`
+/// what's typed) and the range its characters take (the closing quote's
+/// not in it).
+pub fn rawcode_typed(ws: &Workspace, id: &str, pos: Position) -> Option<(RawcodeArgument, Range)> {
+    let (doc, _) = ws.file(id)?;
+    if doc.language != Language::Jass {
+        return None;
+    }
+    let lines = LineIndex::new(&doc.text);
+    let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
+    let at = (pos.character as usize).min(line.len());
+    // The quote opening it: no other quote, no string's, between.
+    let quote = (at.saturating_sub(5)..at).rev().find(|&i| line[i] == '\'')?;
+    if line[quote + 1..at].iter().any(|c| *c == '\'' || *c == '"') || line[..quote].iter().filter(|c| **c == '\'').count() % 2 == 1 || line[..quote].iter().filter(|c| **c == '"').count() % 2 == 1 {
+        return None;
+    }
+    let end = (at..(quote + 6).min(line.len())).find(|&i| line[i] == '\'').unwrap_or(at);
+    let (function, index) = call_of(&line, quote)?;
+    let (params, d) = callee(ws, id, &function)?;
+    let param = params.get(index)?;
+    let Some(native_rs::Meaning::Rawcode(kinds)) = d.meaning(param) else { return None };
+    let typed: String = line[quote + 1..at].iter().collect();
+    let range = Range::new(Position::new(pos.line, (quote + 1) as u32), Position::new(pos.line, end as u32));
+    Some((RawcodeArgument { code: typed, kinds: kinds.clone(), param: param.clone(), function }, range))
+}
+
+/// [`rawcode_typed`]'s completion: every object of its kinds (`names`':
+/// the game's, the map's object data over them), each its id, its name and
+/// kind as the container.
+pub fn rawcode_completion(arg: &RawcodeArgument, range: Range, names: &crate::names::Names) -> Answer {
+    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    let mut locations = Vec::new();
+    for k in wanted {
+        let Some(objects) = names.objects.of.get(&object_kind(k)) else { continue };
+        for (code, n) in objects {
+            locations.push(Location {
+                id: String::new(),
+                range,
+                name: code.clone(),
+                kind: parser_rs::SymbolKind::Constant,
+                container: format!("{} · {}{}", n.shown(), k.name(), if n.custom { " of the map's" } else { "" }),
+            });
+        }
+    }
+    Answer { locations, text: String::new() }
+}
+
 /// Every such literal of JASS file `id`: its line (from 1), its column
 /// (from 1, at the opening quote) and what it is.
 pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, RawcodeArgument)> {
@@ -830,7 +879,8 @@ pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> Stri
     let what = native_rs::Meaning::Rawcode(kinds.clone()).words();
     match object_of(arg, names) {
         Some(Some((k, n))) => {
-            let article = if k.name().starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+            // (`unit` and `upgrade` begin alike but sound otherwise.)
+            let article = if matches!(k, native_rs::ObjectKind::Item | native_rs::ObjectKind::Ability | native_rs::ObjectKind::Upgrade) { "an" } else { "a" };
             format!("`'{code}'`: **{}**, {article} {}{}\n\n*`{param}` of `{function}`: {what}*", n.shown(), k.name(), if n.custom { " of the map's" } else { "" })
         }
         None => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),

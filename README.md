@@ -87,7 +87,12 @@ item's details are in its section below):
     one no object of those kinds has (the workspace's `check_objects`,
     with the names' check: `index::rawcode_arguments` over the file, each
     callee looked up once; a code check of CruiserCommand as fast as
-    before). Next: completion of ids, a link to the object; colors;
+    before); typing one (after `'`) completes it with the objects of
+    those kinds, each its id and name (`index::rawcode_typed`,
+    `rawcode_completion`). As the names' check, a file that doesn't
+    parse isn't checked, and the objects changed are seen when the code
+    is checked again. e2e `rawcodes` (the Diablo map: Footman, 899
+    units). Next: a link to the object; colors;
     strings as files and frames. The game's natives say nothing of
     rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
     `@color`, `@file`, `@frame`) added, in the copy or upstream.
