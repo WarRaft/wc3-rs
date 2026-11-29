@@ -229,7 +229,12 @@ item's details are in its section below):
     snow, bluer there: how World Editor lights the ground it renders;
   - **the minimap's icons** (`war3map.mmp`): World Editor's exactly in
     96 of the 108 maps, the rest a pixel off here and there on a
-    shorter side: its rounding there.
+    shorter side: its rounding there. Looked into (2026-11-29): the 12
+    are off only along the playable area's shorter side (y on wide maps,
+    x on SavageStorm and ScorchedBasin), only near its ends, World
+    Editor's a pixel nearer the middle. Tried and worse: one scale for
+    both sides, the shorter side centred unrounded (86 alike); its size
+    rounded down (93) or to the nearest (90) instead of up.
 - **The campaign editor: the lowest priority.** The work is aimed at
   multiplayer; today's maps make campaigns for several players, and
   tools to carry data between maps exist already. Not before everything
