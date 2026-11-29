@@ -22,6 +22,7 @@ const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {window, workspace, commands, env, Uri, ViewColumn, EventEmitter, TreeItem, TreeItemCollapsibleState, ThemeIcon, ThemeColor, WorkspaceEdit, Range} = require('vscode')
 const {FrameReader} = require('./protocol.js')
+const {addRoot} = require('./roots.js')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -64,30 +65,6 @@ function strings(body, n, list = false) {
     const count = body.readUInt32LE(0)
     at = 4
     return Array.from({length: count}, () => Array.from({length: n}, one))
-}
-
-/**
- * Adds `root` (a folder or a map) to the project at `project` as its last
- * `[map] root=`: after the others, in the section (made when missing).
- */
-function addRoot(project, root) {
-    const manifest = path.join(project, 'wc3.bni')
-    const text = fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8') : ''
-    const rel = path.relative(project, root).split(path.sep).join('/') || '.'
-    const value = /^[\w./-]+$/.test(rel) ? rel : `"${rel.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-    const lines = text.split(/\r?\n/)
-    const header = lines.findIndex(l => /^\s*\[map\]\s*$/i.test(l))
-    if (header < 0) {
-        const sep = text === '' || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
-        fs.writeFileSync(manifest, `${text}${sep}[map]\nroot=${value}\n`)
-        return
-    }
-    let end = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l))
-    if (end < 0) end = lines.length
-    let at = header + 1
-    for (let i = header + 1; i < end; i++) if (/^\s*root\s*=/i.test(lines[i])) at = i + 1
-    lines.splice(at, 0, `root=${value}`)
-    fs.writeFileSync(manifest, lines.join('\n'))
 }
 
 /** `wc3_editor::EXIT_LOCKED`: another window has the project's editor. */

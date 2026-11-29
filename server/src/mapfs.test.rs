@@ -215,3 +215,20 @@ fn the_projects_layers_name_the_maps_files() {
     let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
     assert_eq!(info["unnamed"].as_u64(), Some(0));
 }
+
+#[test]
+fn a_maps_named_files_written_into_a_folder() {
+    let (tmp, map, mut fs) = setup("mapfs-extract");
+    let folder = tmp.0.join("Test");
+    let said: serde_json::Value = serde_json::from_slice(&fs.extract(&map, &folder, false).unwrap()).unwrap();
+    assert_eq!((said["written"].as_u64(), said["unnamed"].as_u64()), (Some(4), Some(0)));
+    assert_eq!(std::fs::read(folder.join("UI/Sub/b.txt")).unwrap(), b"b");
+    assert_eq!(std::fs::read(folder.join("war3map.j")).unwrap(), b"// j\n");
+    // Not empty now: only overwritten when asked, the rest kept.
+    std::fs::write(folder.join("mine.txt"), "mine").unwrap();
+    std::fs::write(folder.join("war3map.j"), "changed").unwrap();
+    assert_eq!(fs.extract(&map, &folder, false), Err(FsError::Exists));
+    fs.extract(&map, &folder, true).unwrap();
+    assert_eq!(std::fs::read(folder.join("war3map.j")).unwrap(), b"// j\n");
+    assert_eq!(std::fs::read(folder.join("mine.txt")).unwrap(), b"mine");
+}

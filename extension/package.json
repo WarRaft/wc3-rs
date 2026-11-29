@@ -68,6 +68,12 @@
         "icon": "$(list-tree)"
       },
       {
+        "command": "wc3.map.toFolder",
+        "title": "Convert Map to Folder",
+        "category": "WC3",
+        "icon": "$(file-directory)"
+      },
+      {
         "command": "wc3.slk.openTable",
         "title": "Open as Table",
         "category": "WC3",
@@ -503,6 +509,11 @@
         },
         {
           "command": "wc3.map.restoreNames",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i || resourceScheme == wc3map && explorerResourceIsRoot",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.map.toFolder",
           "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i || resourceScheme == wc3map && explorerResourceIsRoot",
           "group": "navigation"
         },

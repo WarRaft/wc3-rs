@@ -55,6 +55,8 @@ const FS_OP = {
     INFO: 7,
     /** Its files' names found again; CREATE: written as its (listfile) (JSON). */
     RESTORE_NAMES: 8,
+    /** Its named files written into the folder `to`; OVERWRITE: one not empty too (JSON). */
+    EXTRACT: 9,
 }
 
 /** Flags of a file system operation. */

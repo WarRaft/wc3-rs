@@ -370,6 +370,35 @@ impl MapFs {
         .into_bytes())
     }
 
+    /// The map's named files (its listing, see the module docs) written
+    /// into `folder` at their paths (`Units\a.txt` as `Units/a.txt`), as
+    /// JSON: how many (`written`), how many of its files have no name and
+    /// stay only in it (`unnamed`). A folder that isn't empty only with
+    /// `overwrite` (its files of the same names replaced, the rest kept).
+    pub fn extract(&mut self, path: &Path, folder: &Path, overwrite: bool) -> FsResult<Vec<u8>> {
+        let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
+        let busy = std::fs::read_dir(folder).map(|mut d| d.next().is_some()).unwrap_or(false);
+        if busy && !overwrite {
+            return Err(FsError::Exists);
+        }
+        let listing = self.listing(&archive)?;
+        let names = listing.names.clone();
+        let unnamed = listing.unnamed;
+        let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
+        let mut written = 0;
+        for name in &names {
+            // A name that would leave the folder isn't written.
+            let Some(to) = storm_rs::archive::extract_path(folder, name) else { continue };
+            let bytes = mpq.read_file(name).map_err(|e| FsError::Other(format!("can't read {name}: {e}")))?;
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| FsError::Other(format!("{}: {e}", parent.display())))?;
+            }
+            std::fs::write(&to, bytes).map_err(|e| FsError::Other(format!("{}: {e}", to.display())))?;
+            written += 1;
+        }
+        Ok(serde_json::json!({"written": written, "unnamed": unnamed}).to_string().into_bytes())
+    }
+
     pub fn read(&mut self, path: &Path) -> FsResult<Vec<u8>> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
         let Some(name) = self.file(&archive, &inner)? else {
@@ -683,6 +712,7 @@ pub fn answer(fs: &mut MapFs, op: Option<FsOp>, path: &Path, to: &Path, flags: u
         Some(FsOp::Rename) => fs.rename(path, to, flag(fs_flags::OVERWRITE)),
         Some(FsOp::CreateDir) => fs.create_dir(path),
         Some(FsOp::Info) => fs.info(path).map(|d| out.data = d),
+        Some(FsOp::Extract) => fs.extract(path, to, flag(fs_flags::OVERWRITE)).map(|d| out.data = d),
         Some(FsOp::RestoreNames) => fs.restore_names(path, flag(fs_flags::CREATE), flag(fs_flags::DEEP)).map(|d| out.data = d),
     };
     out.changed = done.is_ok() && (matches!(op, Some(FsOp::Write | FsOp::Delete | FsOp::Rename)) || (op == Some(FsOp::RestoreNames) && flag(fs_flags::CREATE)));

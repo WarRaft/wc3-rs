@@ -1120,6 +1120,7 @@ const MAP_GLOB = '**/*.{w3x,w3m,W3X,W3M}'
 /** The command that opens a map as a workspace folder. */
 const OPEN_MAP = 'wc3.openMapAsFolder'
 const RESTORE_NAMES = 'wc3.map.restoreNames'
+const TO_FOLDER = 'wc3.map.toFolder'
 /** The pages of maps open (`registerMaps`), by the map's path: for the tests. */
 const mapPages = new Map()
 
@@ -1284,7 +1285,7 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
-<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and write them as its (listfile)">Restore (listfile)</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
+<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and write them as its (listfile)">Restore (listfile)</button><button id="folder" disabled title="Its files written into a folder beside it, which the project takes as its root in its place">Convert to Folder</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
 <p id="status" class="note"></p>
 <div id="names"></div>
 <script>
@@ -1296,7 +1297,8 @@ const colored = s => esc(s).replace(/\\|n/gi, '<br>').replace(/\\|c[0-9a-f]{2}([
 $('open').onclick = () => vscode.postMessage({type: 'open'})
 $('restore').onclick = () => vscode.postMessage({type: 'restore'})
 $('deep').onclick = () => vscode.postMessage({type: 'restore', deep: true})
-const enable = on => { $('restore').disabled = !on; $('deep').disabled = !on }
+$('folder').onclick = () => vscode.postMessage({type: 'folder'})
+const enable = on => { $('restore').disabled = !on; $('deep').disabled = !on; $('folder').disabled = !on }
 window.addEventListener('message', ({data: m}) => {
     if (m.type === 'info') {
         const i = m.info, h = i.header
@@ -1357,10 +1359,80 @@ vscode.postMessage({type: 'ready'})
                 if (m.type === 'ready') showInfo()
                 else if (m.type === 'open') openMap(document.uri)
                 else if (m.type === 'restore') me.restore(!!m.deep)
+                else if (m.type === 'folder') commands.executeCommand(TO_FOLDER, document.uri)
             })
             mapPages.set(map, me)
             panel.onDidDispose(() => mapPages.delete(map))
         },
+    }
+
+    /**
+     * A map turned into a folder, the way a project works with one: its
+     * named files written into a folder beside it (`A/Map.w3x` into
+     * `A/Map`), which its project (the `wc3.bni` above it, the map one of
+     * its roots) takes as a root in the map's place; the map is kept under
+     * it while some of its files have no name (Restore (listfile) finds
+     * them), since a folder can't hold a file by its hash. The map itself
+     * isn't changed. A folder there that isn't empty: asked whether to
+     * write over it or where else. `options` for the tests: `{to,
+     * overwrite}`. What was done, or null.
+     */
+    const toFolder = async (target, options = {}) => {
+        const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+        if (!map || !MAP_NAME.test(map)) return null
+        let folder = options.to ?? path.join(path.dirname(map), path.basename(map, path.extname(map)))
+        const roots = require('./roots.js')
+        const project = (() => {
+            for (let dir = path.dirname(map); ; dir = path.dirname(dir)) {
+                if (fs.existsSync(path.join(dir, 'wc3.bni'))) return dir
+                if (path.dirname(dir) === dir) return null
+            }
+        })()
+        if (!options.to) {
+            const go = await window.showInformationMessage(
+                `Convert ${path.basename(map)} to a folder?`,
+                {modal: true, detail: `Its files are written into ${workspace.asRelativePath(folder)}, beside it${project ? `, and the project takes that folder as its root in the map's place` : ''}. A map is always worked on as one root: a file in the folder is the map's file. Files without a name (a protected map's) can't be written into a folder: the map stays under the folder for them. ${path.basename(map)} itself isn't changed.`},
+                'Convert',
+            )
+            if (go !== 'Convert') return null
+        }
+        let overwrite = !!options.overwrite
+        const busy = dir => {
+            try {
+                return fs.readdirSync(dir).length > 0
+            } catch {
+                return false
+            }
+        }
+        while (busy(folder) && !overwrite) {
+            const choice = await window.showWarningMessage(
+                `${workspace.asRelativePath(folder)} already exists and isn't empty.`,
+                {modal: true, detail: "Overwrite: the map's files written over those of the same names (the folder's other files kept). Or choose another place for the folder."},
+                'Overwrite', 'Choose Another Place…',
+            )
+            if (choice === 'Overwrite') overwrite = true
+            else if (choice === 'Choose Another Place…') {
+                const uri = await window.showSaveDialog({defaultUri: Uri.file(folder), saveLabel: 'Convert here', title: `The folder ${path.basename(map)} becomes`})
+                if (!uri) return null
+                folder = uri.fsPath
+            } else return null
+        }
+        let said
+        try {
+            said = json(await fsRequest(FS_OP.EXTRACT, mapFolderUri(map), {to: Uri.file(folder), flags: overwrite ? FS_FLAG.OVERWRITE : 0}))
+        } catch (e) {
+            window.showErrorMessage(`WC3: ${path.basename(map)} not converted: ${e.message}`)
+            return {error: e.message}
+        }
+        const rooted = project ? roots.folderForMap(project, map, folder, said.unnamed > 0) : false
+        const result = {...said, folder, rooted, kept: said.unnamed > 0}
+        const where = workspace.asRelativePath(folder)
+        window.showInformationMessage(
+            `WC3: ${said.written} files of ${path.basename(map)} written into ${where}` +
+            (rooted ? (said.unnamed ? `, the project's root over the map; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : said.unnamed ? `; ${said.unnamed} files without a name stay only in the map.` : '.'),
+            'Reveal',
+        ).then(c => c && commands.executeCommand('revealInExplorer', Uri.file(folder)))
+        return result
     }
 
     // The list of maps in the workspace; a click opens one as a folder.
@@ -1415,6 +1487,8 @@ vscode.postMessage({type: 'ready'})
         window.createTreeView(MAPS_VIEW, {treeDataProvider: list}),
         commands.registerCommand(OPEN_MAP, openMap),
         commands.registerCommand('wc3.maps.refresh', listRefresh),
+        // A map turned into a folder (see `toFolder`).
+        commands.registerCommand(TO_FOLDER, (target, options) => toFolder(target, options)),
         // A map's names found again: its page opened, and asked there.
         commands.registerCommand(RESTORE_NAMES, async (target, deep = false) => {
             const map = target instanceof Uri ? target.fsPath : target?.map ?? target

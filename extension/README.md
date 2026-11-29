@@ -202,6 +202,12 @@ imports in their editors, and every file of it as text too.
   folders' files): a file moved out of the map into a root folder names
   its twin left in it, so a map can be emptied of the files that have a
   name, keeping the rest.
+  **Convert to Folder** (on the page, or the Explorer's menu of a map or
+  a map's folder) writes the map's named files into the folder beside it
+  (`A/Map.w3x` into `A/Map`; a folder there that isn't empty: written
+  over, or another place), and its project takes that folder as its root
+  in the map's place; while some of its files have no name the map stays
+  a root under the folder, for them. The map itself isn't changed.
 - Maps as folders: **Open Map as Folder** (in the Explorer's context
   menu of a `.w3x` / `.w3m`, on the page a map file opens in, or from the
   WC3 Maps list) adds the map to the workspace as a folder. Its files are

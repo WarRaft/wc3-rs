@@ -103,7 +103,8 @@ pub enum ClientMsg {
     /// Kind 7. A file system operation inside a map (see `mapfs`), answered
     /// at once by `Fs`: `u8` op (0 stat, 1 read folder, 2 read, 3 write,
     /// 4 delete, 5 rename, 6 make folder, 7 a map's info, 8 its files'
-    /// names found again: the answer's data JSON), `path`, `to` (rename's target),
+    /// names found again, 9 its named files written into the folder `to`:
+    /// the answer's data JSON), `path`, `to` (rename's target),
     /// `u8` flags (1 create, 2 overwrite, 4 recursive), `data` (write's
     /// bytes: `u32` length, then the bytes).
     Fs {
@@ -142,9 +143,12 @@ pub enum FsOp {
     /// flag 1 (create) written as its `(listfile)`, with flag 8 (deep)
     /// its every string tried with every extension too.
     RestoreNames,
+    /// Its named files written into a folder (`to`; flag 2, overwrite: one
+    /// that isn't empty too, its files of the same names replaced).
+    Extract,
 }
 
-const FS_OPS: [FsOp; 9] = [FsOp::Stat, FsOp::ReadDir, FsOp::Read, FsOp::Write, FsOp::Delete, FsOp::Rename, FsOp::CreateDir, FsOp::Info, FsOp::RestoreNames];
+const FS_OPS: [FsOp; 10] = [FsOp::Stat, FsOp::ReadDir, FsOp::Read, FsOp::Write, FsOp::Delete, FsOp::Rename, FsOp::CreateDir, FsOp::Info, FsOp::RestoreNames, FsOp::Extract];
 
 pub mod fs_flags {
     pub const CREATE: u8 = 1;
