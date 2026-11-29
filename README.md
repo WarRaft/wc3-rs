@@ -10,7 +10,22 @@ item's details are in its section below):
 
 - **Now: editing models** (`.mdx`, `.mdl`), after Retera's Model Studio
   (`../ReterasModelStudio-master`), aimed at MCP: tools a model (an AI
-  agent) edits them with. Everything after this item is **low
+  agent) edits them with. Done (2026-11-29): `mdx-rs`'s `edit` (one
+  operation at a time, as Retera's actions: a model's name and blend
+  time, a texture's path and replaceable id and wraps, a material's
+  priority plane, a layer's filter mode, texture, alpha, unshaded and
+  two-sided, an animation's name, interval, speed, rarity, looping and
+  its deletion, a node renamed, a geoset deleted with what refers to it,
+  the whole model scaled or moved, the extents recalculated; what can't
+  be done changes nothing), and wc3-mcp's `mdx_edit` (those, in order)
+  and `mdx_write` (MDL text, whole or lines of the model's replaced:
+  everything else, vertices and keys included). Next, of Retera's: the
+  keys (add, set, delete one at a frame; a track added or taken off),
+  bones added and a geoset's vertices rigged to them, a geoset or an
+  animation taken from another model (its `ImportPanel`), team colour
+  added, normals flipped or recalculated, a geoset split, then the
+  editor's own view of a model (VS Code: the World Editor's renderer).
+  Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,
   the campaign editor.
