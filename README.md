@@ -13,9 +13,9 @@ item's details are in its section below):
     `tests/manual.rs`): all of it is read and built (`//! external` runs
     its tool on the map: `[external]`); what its examples still fail on
     is the manual's own (typos, errors shown on purpose, fragments).
-  - Neither Lua nor AngelScript is run in the game yet (only `luac`, a
-    test's `lua`, `as-rs`): the work is on macOS, where neither a game
-    of 1.31 and later is run from here nor UjAPI (Windows). JassHelper's own manual is in
+  - Lua runs in the game (2026-11-29: Diablo Reforged's Lua map loaded
+    in Reforged on macOS, Test Map); AngelScript not yet (UjAPI, 1.26:
+    through Wine, now there). JassHelper's own manual is in
     `../JassHelper-manual/Writerside/topics`: what's left of vJASS is
     checked against it.
 - **The World Editor** (see [World Editor](#world-editor)): its steps,
@@ -32,7 +32,7 @@ item's details are in its section below):
     dropped: the user's choice, 2026-11-29); Reforged on macOS runs (a
     Lua map loaded: Diablo Reforged); AngelScript (UjAPI, 1.26) next,
     through Wine;
-  - the AI editor, in steps: (1) done: `../wai-rs` reads and writes
+  - done: the AI editor, in steps: (1) done: `../wai-rs` reads and writes
     `.wai` (Blizzard's two byte for byte; the community's layout
     corrected on them); (2) done: its text form, as the other files
     have (`wai_rs::text`: BNI, a condition's test as a trigger's line;
