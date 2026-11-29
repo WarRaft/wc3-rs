@@ -31,6 +31,7 @@ pub mod textures;
 pub mod tiles;
 pub mod tileset;
 pub mod types;
+pub mod viewer;
 
 use std::io::{self, Write};
 use std::path::Path;

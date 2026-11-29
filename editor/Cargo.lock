@@ -1135,6 +1135,7 @@ dependencies = [
  "imp-rs",
  "jass-rs",
  "lua-rs",
+ "mdx-rs",
  "mmp-rs",
  "native-rs",
  "notify",

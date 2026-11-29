@@ -668,20 +668,32 @@ fn load_model(
     textures: &mut Vec<Texture>,
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
+    match mdx_rs::parse_file(bytes) {
+        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256),
+        Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
+    }
+}
+
+/// A model read, as the page draws it: its geosets and layers, its
+/// textures (added to `textures`, each once by `texture_of`; `cap` pixels
+/// a side at most), its `Stand` baked, its particles.
+pub fn load_parsed(
+    path: &str,
+    m: &mdx_rs::Model,
+    replaceable: Option<&(u32, String)>,
+    game: &Game,
+    textures: &mut Vec<Texture>,
+    texture_of: &mut HashMap<String, usize>,
+    cap: u32,
+) -> Model {
     let mut model = Model { path: path.to_string(), ..Default::default() };
-    let m = match mdx_rs::parse_file(bytes) {
-        Ok(m) => m,
-        Err(e) => {
-            model.error = format!("{path}: {e}");
-            return model;
-        }
-    };
+    let m = m.clone();
     let mut texture = |file: &str| -> i32 {
         let key = file.to_ascii_lowercase();
         if let Some(&i) = texture_of.get(&key) {
             return i as i32;
         }
-        let t = match crate::textures::capped(game, file, 256) {
+        let t = match crate::textures::capped(game, file, cap) {
             Ok((width, height, rgba)) => Texture { path: file.to_string(), width, height, rgba, error: String::new() },
             Err(error) => Texture { path: file.to_string(), error, ..Default::default() },
         };

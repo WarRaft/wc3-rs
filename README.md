@@ -33,9 +33,14 @@ item's details are in its section below):
   `import_sequence`, as its `ImportPanel`; visibility not yet), a
   geoset split, team colour added under it (or some of its triangles),
   normals flipped or made again (`split_geoset`, `add_team_color`,
-  `flip_normals`, `recalculate_normals`). Next: the editor's own view of
-  a model (VS Code: the World Editor's renderer), then geosets'
-  visibility on import and the rest of Retera's.
+  `flip_normals`, `recalculate_normals`). And the model viewer: a
+  `.mdx` opens drawn (`wc3 model`, `editor/src/viewer.rs`: the World
+  Editor's `placed::load_parsed` of the model with the animation picked
+  as its only one, its textures through the file's project, up to 1024
+  pixels a side; the page `webview/model.js` over `editor/objects.js`
+  and `particles.js`), following its MDL text live. Next: geosets'
+  visibility on import, the rest of Retera's (picking vertices and bones
+  in the view, its editing there).
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

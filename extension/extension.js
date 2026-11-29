@@ -1555,6 +1555,8 @@ function registerObjects(context) {
                 if (doc.languageId === 'wtg') await commands.executeCommand('vscode.openWith', text, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
                 // An AI file: as World Editor's AI Editor shows it (Open as Text for the text).
                 else if (doc.languageId === 'wai') await commands.executeCommand('vscode.openWith', text, 'wc3.ai', {viewColumn: panel.viewColumn, preview: false})
+                // A model: drawn, in the model viewer (Open as Text for the text).
+                else if (doc.languageId === 'mdx') await commands.executeCommand('vscode.openWith', text, 'wc3.model', {viewColumn: panel.viewColumn, preview: false})
                 else if (triggers) await commands.executeCommand('vscode.openWith', triggers.uri, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
                 else await window.showTextDocument(doc, {viewColumn: panel.viewColumn, preview: false})
                 panel.dispose()
@@ -2998,6 +3000,7 @@ module.exports = {
         registerGenerated(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
+        const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)
 
         sendRoots()
         context.subscriptions.push(
@@ -3008,7 +3011,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, aiEditors, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

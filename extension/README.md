@@ -17,9 +17,19 @@ imports in their editors, and every file of it as text too.
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other
   map files.
-- Models: a `.mdx` opens as its text form, MDL (as Retera's Model
-  Studio and HiveWE read it; written back into the same bytes), and
-  saving the text saves the model; a `.mdl` is the language `mdl` by
+- Models: a `.mdx` opens in the **model viewer**: drawn as the World
+  Editor draws what a map places (its layers blended as the game does,
+  its bones moving it, its particles; its textures looked up through the
+  file's project), turned about with the mouse (left drag turns, right
+  drag or Shift moves, the wheel nears, a double click shows all of it),
+  any of its animations played, in any player's colour. The viewer
+  follows the model's text as it is now (saved or not): an edit shows a
+  moment after, a text that isn't a model is said over the last one
+  drawn. **Open as Text** opens that text, its form MDL (as Retera's
+  Model Studio and HiveWE read it; written back into the same bytes),
+  and saving the text saves the model; **Open in Model Viewer** shows a
+  `.mdl` (or the text) drawn. The work is `wc3 model`'s
+  (`editor/src/viewer.rs`), one process for the window; a `.mdl` is the language `mdl` by
   itself. Both highlighted by the server (sections and key blocks,
   fields, flags and values, numbers, strings, comments) and checked: what
   stops the text being a model is an error at its line, and such a text

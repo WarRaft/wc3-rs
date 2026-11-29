@@ -1,0 +1,76 @@
+/* The model viewer's page (`model.js`): a bar over the view. */
+html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    /* The view's background, as numbers for the page's GL. */
+    --view-background: 0.11, 0.12, 0.13;
+}
+
+body.vscode-light {
+    --view-background: 0.78, 0.8, 0.82;
+}
+
+.bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+    flex-wrap: wrap;
+}
+
+.bar select, .bar button {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+    padding: 2px 6px;
+}
+
+.bar button {
+    cursor: pointer;
+    background: var(--vscode-button-secondaryBackground, var(--vscode-dropdown-background));
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+}
+
+.bar button:hover {
+    background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
+}
+
+#about {
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+#error {
+    padding: 4px 12px;
+    color: var(--vscode-errorForeground);
+    background: var(--vscode-inputValidation-errorBackground, transparent);
+}
+
+#view {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    display: block;
+    cursor: grab;
+}
+
+#view:active {
+    cursor: grabbing;
+}

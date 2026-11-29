@@ -119,6 +119,12 @@
         "icon": "$(symbol-event)"
       },
       {
+        "command": "wc3.model.open",
+        "title": "Open in Model Viewer",
+        "category": "WC3",
+        "icon": "$(eye)"
+      },
+      {
         "command": "wc3.model.convert",
         "title": "Convert Model (MDX ⇄ MDL)",
         "category": "WC3",
@@ -301,6 +307,19 @@
         "priority": "default"
       },
       {
+        "viewType": "wc3.model",
+        "displayName": "WC3 Model Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.{mdx,MDX}"
+          },
+          {
+            "filenamePattern": "*.{mdl,MDL}"
+          }
+        ],
+        "priority": "option"
+      },
+      {
         "viewType": "wc3.ai",
         "displayName": "Warcraft III AI Editor",
         "selector": [
@@ -476,6 +495,11 @@
           "group": "navigation"
         },
         {
+          "command": "wc3.model.open",
+          "when": "resourceExtname =~ /^\\.mdl$/i",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.txt2.preview",
           "when": "resourceExtname == .txt2",
           "group": "navigation"
@@ -560,6 +584,11 @@
         {
           "command": "wc3.model.convert",
           "when": "editorLangId == mdl || editorLangId == mdx",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.model.open",
+          "when": "(editorLangId == mdl || editorLangId == mdx) && !activeCustomEditorId",
           "group": "navigation"
         },
         {

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['models']
+const CURRENT = ['model-viewer']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,46 +83,44 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'models', run: async () => {
-            log('a model (.mdx) opened as its text, MDL, highlighted; a change saved as the model; converted to .mdl and back; an error at its line')
+        {name: 'model-viewer', run: async () => {
+            log('a model (.mdx) opened in the model viewer: drawn with its textures, its animations; another one played; its text edited: the view follows, an error said; the text opened')
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
-            const was = fs.readFileSync(file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            const doc = await until(() => vscode.window.activeTextEditor?.document.uri.scheme === api.OBJECTS_SCHEME && vscode.window.activeTextEditor.document, 'the text shown', 60000)
-            check(doc.languageId === 'mdx' && doc.getText().startsWith('Version {'), `shown as MDL (${doc.languageId}), ${doc.lineCount} lines`)
-            const tokens = await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', doc.uri))?.data?.length, 'highlighted', 30000)
-            check(tokens > 1000, `highlighted: ${tokens / 5} tokens`)
-            await shot('model-text')
-            // Saved untouched: the same bytes.
-            const blend = doc.getText().split('\n').findIndex(l => l.includes('BlendTime'))
-            const edit = new vscode.WorkspaceEdit()
-            edit.replace(doc.uri, doc.lineAt(blend).range, '\tBlendTime 300,')
-            await vscode.workspace.applyEdit(edit)
-            await doc.save()
-            const saved = fs.readFileSync(file)
-            check(!saved.equals(was) && saved.length === was.length, `saved as the model: ${saved.length} bytes`)
-            // An error: at its line, and nothing saved.
+            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
+            const view = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
+            const r = view.rendered
+            check(r.webgl && r.geosets === 2 && r.textures >= 2, `drawn (Stand shows 2 of its 5 geosets): ${r.geosets} geosets, ${r.textures} textures${r.missing.length ? `, not found: ${r.missing.join(', ')}` : ''}`)
+            check(r.sequences.length === 13 && r.sequences[r.sequence].startsWith('Stand'), `its animations: ${r.sequences.length}, shown ${r.sequences[r.sequence]}`)
+            await shot('model-stand')
+            // From its left and from behind.
+            view.panel.webview.postMessage({type: 'turn', yaw: Math.PI / 2, pitch: 0.2})
+            await shot('model-left')
+            view.panel.webview.postMessage({type: 'turn', yaw: Math.PI, pitch: 0.2})
+            await shot('model-back')
+            const walk = r.sequences.indexOf('Walk')
+            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: walk})
+            await until(() => view.rendered.sequence === walk, 'Walk played')
+            check(true, 'Walk played')
+            await shot('model-walk')
+            // The text edited, not saved: the view follows; a mistake said.
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(key))
+            const line = doc.getText().split('\n').findIndex(l => l.startsWith('Geoset {'))
             const bad = new vscode.WorkspaceEdit()
-            bad.replace(doc.uri, doc.lineAt(blend).range, '\tBlendTim 300,')
+            bad.replace(doc.uri, doc.lineAt(line).range, 'Geosett {')
             await vscode.workspace.applyEdit(bad)
-            const errors = await until(() => vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error).length && vscode.languages.getDiagnostics(doc.uri), 'the error said', 30000)
-            check(errors[0].range.start.line === blend, `the error at line ${errors[0].range.start.line + 1}: ${errors[0].message}`)
+            await until(() => view.rendered.error, 'the error said', 30000)
+            check(/line/.test(view.rendered.error), `said: ${view.rendered.error}`)
             await shot('model-error')
-            await vscode.commands.executeCommand('undo')
+            const fix = new vscode.WorkspaceEdit()
+            fix.replace(doc.uri, doc.lineAt(line).range, 'Geoset {')
+            await vscode.workspace.applyEdit(fix)
+            await until(() => !view.rendered.error, 'drawn again', 30000)
+            check(view.rendered.geosets === 2, 'drawn again from the text')
             await doc.save()
-            // Both ways.
-            const mdl = await vscode.commands.executeCommand('wc3.model.convert', vscode.Uri.file(file))
-            check(mdl === file.replace(/\.mdx$/, '.mdl') && fs.readFileSync(mdl, 'utf8').includes('BlendTime 300'), `written as ${path.basename(mdl ?? '')}`)
-            const text = await vscode.workspace.openTextDocument(vscode.Uri.file(mdl))
-            await vscode.window.showTextDocument(text)
-            check(text.languageId === 'mdl', `the .mdl a language of its own: ${text.languageId}`)
-            const back = path.join(root, 'Footman2.mdx')
-            await vscode.commands.executeCommand('wc3.model.convert', {uri: vscode.Uri.file(mdl).toString(), to: back})
-            check(fs.readFileSync(back).equals(fs.readFileSync(file)), 'the .mdl back to the same .mdx')
-            await shot('model-mdl')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            for (const f of [file, mdl, back]) fs.rmSync(f, {force: true})
+            fs.rmSync(file, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
