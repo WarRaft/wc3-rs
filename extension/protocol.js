@@ -93,6 +93,9 @@ const QUERY = {
     FORMAT: 25,
     OBJECT_NAMES: 26,
     AI_CONDITION: 27,
+    /** No kind of the server's: answered empty, and only once the
+     * changes before it are analyzed (the projects loaded). */
+    LOADED: 255,
 }
 
 /** Symbol kinds, in wire order (`parser_rs::SymbolKind`). */

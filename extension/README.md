@@ -355,9 +355,16 @@ dependencies besides the VS Code API.
   `answer`): definition, references, hover, document and workspace
   symbols, rename, answered from the server's symbol index after every earlier
   change is analyzed.
-- **What the server is busy with.** The server is one thread, so while it
-  loads projects, reads maps or analyzes files every request waits (a
-  map's folder in the Explorer too). Work that may take long holds a step
+- **What the server is busy with.** The server's model is one thread, so
+  while it loads projects, reads maps or analyzes files every request
+  about code waits; a map's folder in the Explorer and a texture are
+  answered on a thread of their own (`serve_files` in
+  `server/src/server.rs`), so the Explorer lists every folder at once.
+  A workspace folder with a project has a badge in the Explorer while the
+  server loads it (`…`) and once it has (`✓`): the answer to a query sent
+  after the folders (`QUERY.LOADED`, which the server doesn't know and
+  answers empty, after everything before it is analyzed;
+  `loading-badges.js`). Work that may take long holds a step
   (`server/src/status.rs`: a guard, the steps nest); a thread of the
   server sends the steps (`status`, kind 134) when they change, only for
   work that has lasted 300 ms. The status bar shows the innermost step

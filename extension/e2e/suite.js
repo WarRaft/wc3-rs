@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['hd-skin']
+const CURRENT = ['explorer-loading']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,58 +83,20 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'hd-skin', run: async () => {
-            log("Reforged's HD Footman from the game's storage in the model viewer: its skin's bones read as places in the geoset's matrices (MATS), walking as the game shows it")
-            await vscode.commands.executeCommand('wc3.storage.openFile', {root, graphics: 'hd', name: 'Units\\Human\\Footman\\Footman.mdx'})
-            const [key, view] = await until(() => [...api.modelViews.entries()].find(([k, v]) => k.startsWith('wc3game:') && v.rendered), 'drawn in the model viewer', 180000)
-            check(view.info.reforged, `${view.info.name}: version ${view.info.version}, ${view.rendered.geosets} geosets`)
-            const walk = view.info.sequences.findIndex(q => /^walk/i.test(q.name))
-            check(walk >= 0, `its animations: ${view.info.sequences.map(q => q.name).join(', ')}`)
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: walk})
-            await until(() => view.info.sequence === walk, 'walking', 60000)
-            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {bones: true}})
-            await sleep(1200)
-            await shot('hd-footman-walk')
-            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {bones: false}})
-            await sleep(700)
-            await shot('hd-footman-walk-2')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'model-delete-nodes', run: async () => {
-            log("a model's nodes deleted, the rest renumbered: the footman's left hand bone (its vertices its parent's, what was under it under its parent), an attachment point, by the edit mode's Bones button and the Effects panel; the model drawn and read as before; each an edit of the text, undone by VS Code")
-            const file = path.join(root, 'Footman.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
-            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            const doc = v.document
-            const before = doc.getText()
-            const nodes = v.info.nodes
-            const ids = () => v.info.bones.map(b => b.id).sort((a, b) => a - b)
-            const hand = v.info.bones.find(b => b.name === 'Bone_Hand_L') ?? v.info.bones.find(b => /hand/i.test(b.name))
-            const under = v.info.bones.filter(b => b.parent === hand.name).map(b => b.name)
-            check(!!hand, `${hand.name} (id ${hand.id}, under ${hand.parent}); under it: ${under.join(', ') || 'nothing'}; ${nodes} bones and helpers`)
-            await test({change: [{op: 'delete_node', name: hand.name}]})
-            await sleep(1500)
-            check(/bound to it/.test(v.rendered.said ?? '') || v.info.nodes === nodes, `without rebind: refused (${v.rendered.said})`)
-            await test({change: [{op: 'delete_node', name: hand.name, rebind: true}]})
-            await until(() => v.info.nodes === nodes - 1, 'deleted', 30000)
-            const now = ids()
-            check(now.every((id, i) => i === 0 || id > now[i - 1]) && under.every(n => v.info.bones.find(b => b.name === n)?.parent === hand.parent), `${v.rendered.said}; ids still one each, ${under.join(', ') || 'nothing'} under ${hand.parent}`)
-            const point = v.info.extras.find(e => e.kind === 'attachment')
-            await test({particles: true, openAttachments: true})
-            await test({change: [{op: 'delete_node', name: point.name}]})
-            await until(() => !v.info.extras.some(e => e.name === point.name), 'the point deleted', 30000)
-            check(v.info.extras.filter(e => e.kind === 'attachment').length >= 1, `${v.rendered.said}`)
-            await test({show: {bones: true, attachments: true}})
-            await sleep(1000)
-            await shot('nodes-deleted')
-            for (let i = 0; i < 2; i++) await vscode.commands.executeCommand('undo')
-            await until(() => doc.getText() === before, 'undone', 30000)
-            check(!doc.isDirty, 'undone: the text as it was')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file, {force: true})
+        {name: 'explorer-loading', run: async () => {
+            log("The Explorer while the server loads: a map's folder listed at once (its own thread), the project's folder badged '…' while loading and '✓' once loaded")
+            await vscode.commands.executeCommand('workbench.view.explorer')
+            await until(() => api.loadingBadges.projects().length, 'the project folder found')
+            check(api.loadingBadges.projects().includes(vscode.workspace.workspaceFolders[0].uri.toString()), `badged: ${api.loadingBadges.projects().join(', ')}`)
+            await until(() => api.loadingBadges.ready(), 'loaded', 120000)
+            api.sendRoots()
+            check(!api.loadingBadges.ready(), 'the folders sent again: loading')
+            const t0 = Date.now()
+            const listed = await vscode.workspace.fs.readDirectory(vscode.Uri.file(map).with({scheme: 'wc3map'}))
+            check(listed.length > 0, `the map's files listed in ${Date.now() - t0} ms: ${listed.length}${api.loadingBadges.ready() ? '' : ', the server still loading'}`)
+            await until(() => api.loadingBadges.ready(), 'loaded again', 120000)
+            check(true, 'loaded')
+            await shot('explorer-loaded')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

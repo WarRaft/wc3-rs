@@ -4,9 +4,10 @@
  * What the language server is busy with, in the status bar, and a log of
  * it in the "WC3 Server" output (with what the server writes to stderr).
  *
- * The server is one thread: while it loads projects, reads maps or
- * analyzes files, every request waits, a map's folder in the Explorer
- * too. It says what it's on (`Status` messages, `server/src/status.rs`):
+ * The server's model is one thread: while it loads projects, reads maps
+ * or analyzes files, every request about code waits (a map's folder in
+ * the Explorer and a texture don't: they're answered on a thread of their
+ * own). It says what it's on (`Status` messages, `server/src/status.rs`):
  * its steps, the outermost first, only for work that has lasted 300 ms
  * or more, and none when it's done. The item shows the innermost step and
  * for how long the work has gone on; its tooltip, all the steps and how

@@ -407,12 +407,26 @@ function supported(doc) {
     return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || SHOWN.some(s => s.scheme === doc.uri.scheme)
 }
 
+/** The Explorer's badges of the projects loading (`loading-badges.js`). */
+let loadingBadges = null
+
+/** Sends the folders, then waits for the server to have loaded them. */
 function sendRoots() {
     const roots = (workspace.workspaceFolders || [])
         .filter(f => f.uri.scheme === 'file')
         .map(f => f.uri.fsPath)
     send(encode.init(roots))
+    if (!server || !loadingBadges) return
+    loadingBadges.loading()
+    const request = nextRequest = (nextRequest + 1) >>> 0
+    loadedRequest = request
+    pendingQueries.set(request, () => {
+        if (loadedRequest === request) loadingBadges.loaded()
+    })
+    send(encode.query(request, QUERY.LOADED, '', {line: 0, character: 0}, ''))
 }
+/** The latest `QUERY.LOADED` sent: an earlier one's answer is not the end. */
+let loadedRequest = 0
 
 /** @param {import('vscode').TextDocument} doc */
 function onOpen(doc) {
@@ -3003,6 +3017,7 @@ module.exports = {
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)
         const storageExplorers = require('./storage-explorer').registerStorageExplorer(context, modelViews.storage, pickManifest)
 
+        loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
         sendRoots()
         context.subscriptions.push(
             workspace.onDidChangeWorkspaceFolders(sendRoots),
@@ -3012,7 +3027,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

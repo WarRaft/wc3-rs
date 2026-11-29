@@ -57,6 +57,9 @@ pub struct Expanded {
     pub me: String,
     /// What cJass's preprocessor found wrong, each where.
     pub errors: Vec<(parser_rs::expand::Spelling, String)>,
+    /// Where each line of the text made starts, found once: a problem
+    /// without a span looks its line up ([`Expanded::line`]).
+    pub starts: std::sync::OnceLock<Vec<usize>>,
 }
 
 /// An expansion as a message says it: a textmacro's by its name
@@ -73,7 +76,7 @@ impl Expanded {
     pub fn back(&self, line: usize, col: usize) -> (usize, usize, Option<String>) {
         let origin = self.map.origin(line, col).or_else(|| {
             // Past a line's last piece (its end): the line's first.
-            let first = self.map.pieces.iter().find(|p| p.line == line)?;
+            let first = self.map.pieces.get(self.map.pieces.partition_point(|p| p.line < line)).filter(|p| p.line == line)?;
             Some((first.from.clone(), first.expansion))
         });
         let Some((spelled, expansion)) = origin else { return (line, col, None) };
@@ -92,6 +95,18 @@ impl Expanded {
     /// A problem of the text made said where it's caused: at the macro when
     /// every character of it is the body of one expansion; else back in
     /// the file ([`Expanded::back_diagnostic`]).
+    /// Line `n` (from 1) of the text made, without its break.
+    fn line(&self, n: usize) -> Option<&str> {
+        let text = &self.map.text;
+        let starts = self.starts.get_or_init(|| parser_rs::lines::line_starts(text));
+        let start = *starts.get(n.checked_sub(1)?)?;
+        if start >= text.len() {
+            return None;
+        }
+        let end = starts.get(n).copied().unwrap_or(text.len());
+        Some(text[start..end].trim_end_matches(['\r', '\n']))
+    }
+
     pub fn route(&self, d: parser_rs::Diagnostic) -> Back {
         match self.body_only(&d) {
             Some(m) => Back::Macro(m),
@@ -107,7 +122,7 @@ impl Expanded {
         let s = match d.span {
             Some(s) => s,
             None => {
-                let text = parser_rs::lines::line(&self.map.text, d.line)?;
+                let text = self.line(d.line)?;
                 let lead = text.chars().take_while(|c| c.is_whitespace()).count();
                 let len = text.trim_end().chars().count();
                 if len <= lead {
@@ -286,7 +301,7 @@ pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], 
     let imports = !wc3_build::preprocess::imports(text, false).is_empty();
     if !text.contains("runtextmacro") && !imports {
         let (map, errors) = base?;
-        return Some(Expanded { map, me: me.to_string(), errors });
+        return Some(Expanded { map, me: me.to_string(), errors, starts: Default::default() });
     }
     // The text cJass made, named apart from the file as written.
     let inner_name = format!("{me}\u{0}cjass");
@@ -306,8 +321,8 @@ pub fn read_through(doc: &Document, me: &str, macro_files: &[(String, String)], 
     let (made, _) = wc3_build::preprocess::expand_lenient(&files, &import);
     let mine = made.into_iter().find(|e| e.name == name)?;
     Some(match base {
-        Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors },
-        None => Expanded { map: mine.map, me: me.to_string(), errors: Vec::new() },
+        Some((inner, errors)) => Expanded { map: parser_rs::expand::Mapped::compose(&mine.map, &inner, &inner_name), me: me.to_string(), errors, starts: Default::default() },
+        None => Expanded { map: mine.map, me: me.to_string(), errors: Vec::new(), starts: Default::default() },
     })
 }
 

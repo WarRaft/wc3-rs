@@ -227,3 +227,22 @@ fn fs_messages_change_maps_and_the_model_follows() {
         "function main takes nothing returns nothing\n"
     );
 }
+
+#[test]
+fn the_maps_file_system_goes_to_its_own_thread() {
+    let fs = ClientMsg::Fs { request: 7, op: Some(crate::protocol::FsOp::Stat), path: "/nowhere/x.w3x".into(), to: String::new(), flags: 0, data: Vec::new() };
+    let mut input = fs.encode();
+    input.extend(ClientMsg::Close { id: "b".into() }.encode());
+    let (tx, rx) = mpsc::channel();
+    let (files_tx, files_rx) = mpsc::channel();
+    read_events_routed(&input[..], &tx, Some(&files_tx));
+    drop(files_tx);
+    let got: Vec<_> = rx.try_iter().collect();
+    assert!(matches!(&got[..], [Event::Client(ClientMsg::Close { .. }), Event::Exit]));
+    // Answered there at once, without the project model.
+    let mut out = Vec::new();
+    serve_files(files_rx, &mut out, tx);
+    let mut reader = &out[..];
+    let (kind, body) = crate::protocol::read_frame(&mut reader).unwrap().unwrap();
+    assert!(matches!(ServerMsg::decode(kind, &body), Ok(Some(ServerMsg::Fs { request: 7, error: Some(_), .. }))));
+}

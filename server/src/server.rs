@@ -6,6 +6,9 @@
 //!
 //! Synchronous on purpose: the work is CPU-bound parsing (a 440 KB
 //! `Blizzard.j` takes ~15 ms), so one thread fed by a channel is enough.
+//! What doesn't need the model, the maps' file system and textures, is
+//! answered on a thread of its own ([`serve_files`]), so the Explorer
+//! isn't kept waiting while the projects load.
 
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -36,15 +39,57 @@ pub enum Event {
 /// closes, i.e. until the editor goes away: what `wc3 server` does.
 pub fn run_stdio() {
     let (events, inbox) = std::sync::mpsc::channel();
+    let (files, files_inbox) = std::sync::mpsc::channel();
     let reader = events.clone();
-    std::thread::spawn(move || read_events(std::io::stdin().lock(), &reader));
+    std::thread::spawn(move || read_events_routed(std::io::stdin().lock(), &reader, Some(&files)));
     let out = SharedOut(Arc::new(Mutex::new(std::io::BufWriter::new(std::io::stdout()))));
     let status = out.clone();
     std::thread::spawn(move || send_status(status));
+    let (file_out, changed) = (out.clone(), events.clone());
+    std::thread::spawn(move || serve_files(files_inbox, file_out, changed));
     if let Err(err) = Server::new(out, Some(events)).run(inbox) {
         // Most likely the editor stopped reading: nothing left to do.
         eprintln!("wc3 server: {err}");
     }
+}
+
+/// Answers the maps' file system (`Fs`) and texture decoding on a thread
+/// of their own, each answer sent at once: neither needs the project
+/// model, so the Explorer shows a map's folder and a texture opens while
+/// the loop loads the projects or analyzes. A map changed through it is
+/// told to the loop as a change on disk.
+pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, changed: Sender<Event>) {
+    let mut mapfs = crate::mapfs::MapFs::default();
+    while let Ok(msg) = inbox.recv() {
+        let (answer, archives) = match msg {
+            ClientMsg::Fs { request, op, path, to, flags, data } => fs_answer(&mut mapfs, request, op, path, to, flags, data),
+            ClientMsg::Texture { request, name, data } => (ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) }, Vec::new()),
+            _ => continue,
+        };
+        if out.write_all(&answer.encode()).and_then(|()| out.flush()).is_err() {
+            return;
+        }
+        if !archives.is_empty() && changed.send(Event::Disk(archives)).is_err() {
+            return;
+        }
+    }
+}
+
+/// A map file system request answered, and the maps it changed.
+fn fs_answer(mapfs: &mut crate::mapfs::MapFs, request: u32, op: Option<crate::protocol::FsOp>, path: String, to: String, flags: u8, data: Vec<u8>) -> (ServerMsg, Vec<PathBuf>) {
+    let path = PathBuf::from(path);
+    let _busy = busy(match op {
+        Some(op) => format!("Map file system: {op:?} {}", path.display()),
+        None => format!("Map file system: {}", path.display()),
+    });
+    let answer = crate::mapfs::answer(mapfs, op, &path, Path::new(&to), flags, data);
+    let archives = if answer.changed {
+        [crate::mapfs::locate(&path), crate::mapfs::locate(Path::new(&to))].into_iter().flatten().map(|(a, _)| a).collect()
+    } else {
+        Vec::new()
+    };
+    let msg = ServerMsg::Fs { request, error: answer.error, stat: answer.stat, entries: answer.entries, data: answer.data };
+    (msg, archives)
 }
 
 /// The output, shared by the loop and the status thread. Each write is
@@ -82,10 +127,21 @@ fn send_status(mut out: SharedOut) {
     }
 }
 
-pub fn read_events(mut input: impl Read, events: &Sender<Event>) {
+pub fn read_events(input: impl Read, events: &Sender<Event>) {
+    read_events_routed(input, events, None)
+}
+
+/// [`read_events`], the maps' file system and textures sent to `files`
+/// when given (see [`serve_files`]).
+pub(crate) fn read_events_routed(mut input: impl Read, events: &Sender<Event>, files: Option<&Sender<ClientMsg>>) {
     loop {
         match read_frame(&mut input) {
             Ok(Some((kind, body))) => match ClientMsg::decode(kind, &body) {
+                Ok(Some(msg @ (ClientMsg::Fs { .. } | ClientMsg::Texture { .. }))) if files.is_some() => {
+                    if files.is_some_and(|f| f.send(msg).is_err()) {
+                        return;
+                    }
+                }
                 Ok(Some(msg)) => {
                     if events.send(Event::Client(msg)).is_err() {
                         return;
@@ -210,30 +266,13 @@ impl<W: Write> Server<W> {
                 self.queries.push(Query { request, kind, id, pos, text })
             }
             ClientMsg::Fs { request, op, path, to, flags, data } => {
-                let path = PathBuf::from(path);
-                let _busy = busy(match op {
-                    Some(op) => format!("Map file system: {op:?} {}", path.display()),
-                    None => format!("Map file system: {}", path.display()),
-                });
-                let answer = crate::mapfs::answer(&mut self.mapfs, op, &path, std::path::Path::new(&to), flags, data);
+                let (answer, archives) = fs_answer(&mut self.mapfs, request, op, path, to, flags, data);
                 // A change to a map is a change to the model's files in it,
                 // right away rather than when the watcher notices.
-                if answer.changed {
-                    for archive in [crate::mapfs::locate(&path), crate::mapfs::locate(std::path::Path::new(&to))]
-                        .into_iter()
-                        .flatten()
-                        .map(|(a, _)| a)
-                    {
-                        ws.disk_changed(&[archive]);
-                    }
+                if !archives.is_empty() {
+                    ws.disk_changed(&archives);
                 }
-                self.answers.push(ServerMsg::Fs {
-                    request,
-                    error: answer.error,
-                    stat: answer.stat,
-                    entries: answer.entries,
-                    data: answer.data,
-                });
+                self.answers.push(answer);
             }
             ClientMsg::Texture { request, name, data } => {
                 let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));

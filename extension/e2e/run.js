@@ -73,8 +73,12 @@ fs.writeFileSync(path.join(themes, 'package.json'), JSON.stringify({
 const rule = (scope, color) => `<dict><key>scope</key><string>${scope}</string><key>settings</key><dict><key>foreground</key><string>${color}</string></dict></dict>`
 fs.writeFileSync(path.join(themes, 'plist.tmTheme'), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>name</key><string>E2E Plist</string><key>settings</key><array><dict><key>settings</key><dict><key>background</key><string>#101010</string></dict></dict>${rule('entity.name.function, support.function', '#ff1100')}${rule('comment', '#00ee22')}</array></dict></plist>\n`)
 fs.writeFileSync(path.join(themes, 'json-color-theme.json'), JSON.stringify({name: 'E2E Json', type: 'dark', tokenColors: './plist.tmTheme', semanticTokenColors: {parameter: '#123123'}}))
+// As a workspace of several folders (as a project's usually is): the
+// project's, and its map opened as a folder.
+const workspaceFile = path.join(out, 'e2e.code-workspace')
+fs.writeFileSync(workspaceFile, JSON.stringify({folders: [{path: workspace}, {name: 'map.w3x', uri: `wc3map:${path.join(workspace, 'map.w3x')}`}]}))
 const args = [
-    workspace,
+    workspaceFile,
     `--extensionDevelopmentPath=${ext}`,
     `--extensionDevelopmentPath=${themes}`,
     `--extensionTestsPath=${path.join(__dirname, process.env.E2E_SUITE || 'suite.js')}`,
