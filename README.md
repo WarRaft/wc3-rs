@@ -111,6 +111,10 @@ item's details are in its section below):
     counted);
   - nodes deleted with the rest renumbered (`DeleteNode`; the edit
     mode's picked bones, the Effects' items).
+  - Reforged's skin read right: its bones places in the geoset's
+    matrices (`MATS`), not node ids (mdx-rs `Geoset::skin_of`); the HD
+    models drawn, exported (glTF, classic), rigged and their nodes
+    deleted by it.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

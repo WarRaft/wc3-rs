@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-delete-nodes']
+const CURRENT = ['hd-skin']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,23 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'hd-skin', run: async () => {
+            log("Reforged's HD Footman from the game's storage in the model viewer: its skin's bones read as places in the geoset's matrices (MATS), walking as the game shows it")
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, graphics: 'hd', name: 'Units\\Human\\Footman\\Footman.mdx'})
+            const [key, view] = await until(() => [...api.modelViews.entries()].find(([k, v]) => k.startsWith('wc3game:') && v.rendered), 'drawn in the model viewer', 180000)
+            check(view.info.reforged, `${view.info.name}: version ${view.info.version}, ${view.rendered.geosets} geosets`)
+            const walk = view.info.sequences.findIndex(q => /^walk/i.test(q.name))
+            check(walk >= 0, `its animations: ${view.info.sequences.map(q => q.name).join(', ')}`)
+            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: walk})
+            await until(() => view.info.sequence === walk, 'walking', 60000)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {bones: true}})
+            await sleep(1200)
+            await shot('hd-footman-walk')
+            await vscode.commands.executeCommand('wc3.model.test', {uri: key, show: {bones: false}})
+            await sleep(700)
+            await shot('hd-footman-walk-2')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'model-delete-nodes', run: async () => {
             log("a model's nodes deleted, the rest renumbered: the footman's left hand bone (its vertices its parent's, what was under it under its parent), an attachment point, by the edit mode's Bones button and the Effects panel; the model drawn and read as before; each an edit of the text, undone by VS Code")
             const file = path.join(root, 'Footman.mdx')

@@ -158,10 +158,11 @@ fn a_geoset_hidden_halfway_its_colour_as_its_animation_says() {
 #[test]
 fn a_reforged_skins_bones_and_weights() {
     // The first vertex: bone 1 alone; the second: bones 0 and 1, by the
-    // skin's weights, not halves.
+    // skin's weights, not halves. The skin names places in the geoset's
+    // matrices ([0, 0, 1]): bone 1 is place 2.
     let mut m = model(vec![], vec![]);
     if let Some(Chunk::Geosets(g)) = m.chunks.iter_mut().find(|c| matches!(c, Chunk::Geosets(_))) {
-        g[0].skin = Some(vec![1, 0, 0, 0, 255, 0, 0, 0, 0, 1, 0, 0, 200, 55, 0, 0]);
+        g[0].skin = Some(vec![2, 0, 0, 0, 255, 0, 0, 0, 0, 2, 0, 0, 200, 55, 0, 0]);
     }
     let sk = Skeleton::of(&m);
     let s = skin(&m.geosets()[0], &sk.slots, 1100);
