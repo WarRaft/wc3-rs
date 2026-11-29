@@ -145,6 +145,11 @@ item's details are in its section below):
     it, any file's (`jass_rs::Around`, the workspace's `module_around`;
     a change to such a struct reads the files declaring modules again),
     in navigation and the names' check alike.
+- **Low priority: native-rs grown by the user.** The base of the natives
+  becomes the user's own project: translated (not every player reads
+  English: Chinese among them), with a website of its own where the
+  natives are shown and commented on; the editor reading a local copy
+  of it, as it reads jassdoc's now (`[project] jassdoc=`).
 - **Low priority, needing research.** What World Editor makes on save
   by a way of its own that isn't known; each needs that way found out
   (from Blizzard's maps in the game's folder, not maps edited by hand)
