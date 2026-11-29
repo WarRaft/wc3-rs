@@ -366,3 +366,27 @@ body.with-materials #materials {
     color: var(--vscode-editorInfo-foreground, var(--vscode-foreground));
     background: var(--vscode-inputValidation-infoBackground, transparent);
 }
+
+#frames-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em 1em;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+#frames-options[hidden] {
+    display: none;
+}
+
+#frames-options select, #frames-options button {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+}
+
+#frames-said {
+    color: var(--vscode-descriptionForeground);
+}

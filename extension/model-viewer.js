@@ -25,6 +25,8 @@ const EXPORT = 5
 const EXPORTED = 6
 const SOUND = 7
 const SOUNDED = 8
+const PACK = 9
+const PACKED = 10
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
@@ -65,6 +67,8 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const exports = new Map()
     /** The sounds asked, by id. */
     const sounds = new Map()
+    /** The frames written, by id. */
+    const packs = new Map()
 
     /**
      * `view`'s model as `format` (`gltf`: a .glb; `classic`: an 800 .mdx),
@@ -147,7 +151,22 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 const kind = pending[4]
                 const body = pending.subarray(5, 5 + len)
                 pending = pending.subarray(5 + len)
-                if (kind === SOUNDED) {
+                if (kind === PACKED) {
+                    const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
+                    const [id, a] = read(0)
+                    const [ok, b] = read(a)
+                    const [said, c] = read(b)
+                    const files = []
+                    for (let at = c; at < body.length;) {
+                        const [n, e] = read(at)
+                        const [d, g] = read(e)
+                        files.push({name: n.toString('utf8'), data: Buffer.from(d)})
+                        at = g
+                    }
+                    const isOk = ok.toString('utf8') === '1'
+                    packs.get(id.toString('utf8'))?.(isOk ? {ok: true, notes: JSON.parse(said.toString('utf8')), files} : {ok: false, error: said.toString('utf8')})
+                    packs.delete(id.toString('utf8'))
+                } else if (kind === SOUNDED) {
                     const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
                     const [id, a] = read(0)
                     const [ok, b] = read(a)
@@ -243,10 +262,20 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="layers-open" title="Animations played over the one shown: each its weight, on a bone and what's under it"><i class="fa-solid fa-layer-group"></i> Layers</button>
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
 <button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
-<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
+<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-frames" title="The animation's frames: PNGs, a sheet or a GIF (WhiteoutFlakes' frames)">Frames…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="layers" hidden></div>
+<div id="frames-options" hidden>
+<label>Frames as <select id="frames-format"><option value="png">PNGs</option><option value="sheet">A sheet</option><option value="gif">A GIF</option></select></label>
+<label>Size <select id="frames-size"><option value="view">The view's</option><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select></label>
+<label>A second <select id="frames-fps"><option>10</option><option selected>15</option><option>24</option><option>30</option></select></label>
+<label title="Round the model, one after another (a sheet's rows)">Angles <select id="frames-angles"><option>1</option><option>4</option><option>8</option></select></label>
+<label><input type="checkbox" id="frames-transparent" checked>Transparent</label>
+<label title="Cut to the box they all draw in"><input type="checkbox" id="frames-crop" checked>Crop</label>
+<button id="frames-go"><i class="fa-solid fa-film"></i> Export…</button><button id="frames-cancel">Close</button>
+<span id="frames-said"></span>
+</div>
 <div id="view-options" hidden>
 <label><input type="checkbox" id="show-grid">Grid</label>
 <label><input type="checkbox" id="show-particles">Particles</label>
@@ -313,6 +342,49 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                         process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
                     })
                     panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
+                } else if (msg.type === 'framesStart') {
+                    // Where the frames go: a folder (or the tests' own).
+                    let dir = msg.to
+                    if (!dir) {
+                        const picked = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, defaultUri: Uri.file(path.dirname(document.uri.fsPath)), openLabel: 'Write the frames here'})
+                        dir = picked?.[0]?.fsPath
+                    }
+                    if (!dir) return
+                    view.frames = {dir, name: msg.name, options: msg.options, list: []}
+                    panel.webview.postMessage({type: 'framesGo', options: msg.options})
+                } else if (msg.type === 'framesFrame') {
+                    view.frames?.list.push(msg)
+                } else if (msg.type === 'framesEnd') {
+                    const f = view.frames
+                    view.frames = null
+                    if (!f || msg.error) {
+                        panel.webview.postMessage({type: 'framesDone', ok: false, error: msg.error ?? 'no frames'})
+                        return
+                    }
+                    const id = String(++next)
+                    const o = f.options
+                    const frames = f.list.map(x => {
+                        const head = Buffer.alloc(8)
+                        head.writeUInt32LE(x.width, 0)
+                        head.writeUInt32LE(x.height, 4)
+                        return Buffer.concat([head, Buffer.from(x.rgba.buffer ?? x.rgba, x.rgba.byteOffset ?? 0, x.rgba.byteLength ?? x.rgba.length)])
+                    })
+                    const r = await new Promise(resolve => {
+                        packs.set(id, resolve)
+                        process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), ...frames))
+                    })
+                    if (!r.ok) {
+                        panel.webview.postMessage({type: 'framesDone', ok: false, error: r.error})
+                        return
+                    }
+                    const written = []
+                    for (const file of r.files) {
+                        const at = path.join(f.dir, file.name)
+                        await workspace.fs.writeFile(Uri.file(at), file.data)
+                        written.push(at)
+                    }
+                    view.framesWritten = written
+                    panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: r.notes})
                 } else if (msg.type === 'graphics') {
                     view.graphics = msg.graphics
                     ask(view)

@@ -24,6 +24,7 @@ pub mod particles;
 pub mod picture;
 pub mod placed;
 pub mod png;
+pub mod capture;
 pub mod classic;
 pub mod gltf;
 pub mod protocol;

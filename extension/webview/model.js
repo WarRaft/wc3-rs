@@ -365,13 +365,13 @@
     function matrix() {
         const cam = state.info?.cameras?.[show.camera]
         if (cam) {
-            const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1)
+            const aspect = state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1)
             const projection = mat4.perspective(cam.fov, aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
             return mat4.multiply(projection, mat4.lookAt(cam.position, cam.target, [0, 0, 1]))
         }
         const {eye: e} = basis()
         const near = Math.max(state.distance / 1000, 0.1)
-        const projection = mat4.perspective(60 * Math.PI / 180, canvas.clientWidth / Math.max(canvas.clientHeight, 1), near, state.distance * 20 + 1000)
+        const projection = mat4.perspective(60 * Math.PI / 180, state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1), near, state.distance * 20 + 1000)
         return mat4.multiply(projection, mat4.lookAt(e, state.target, [0, 0, 1]))
     }
 
@@ -986,8 +986,92 @@ void main() { color = v_color; }`
         }
     }
 
+    /**
+     * The animation's frames, as WhiteoutFlakes' viewer exports them: drawn
+     * apart from the view (`width` by `height`, through the view's camera
+     * or the model's), each `1 / fps` of a second on from the animation's
+     * start, round the model at `angles` angles (one after another), on a
+     * transparent background or the view's; each frame's pixels sent to
+     * the extension, which has the viewer's process write them (PNGs, a
+     * sheet, a GIF; cut to what they draw).
+     */
+    async function captureFrames(o) {
+        const q = state.info?.sequences?.[state.info.sequence]
+        if (!gl || !objects?.models.length) return {error: 'nothing drawn'}
+        // Played (not a frame still): the animation baked through.
+        if (!state.playing || (state.info.at !== null && state.info.at !== undefined)) {
+            setPlaying(true)
+            await new Promise(resolve => (state.whenPlayed = resolve))
+        }
+        const length = q ? Math.max(0, q.end - q.start) : 0
+        const per = Math.max(1, Math.round(length / 1000 * o.fps) + (q && !q.looping ? 1 : 0))
+        const [w, h] = o.size === 'view' ? [canvas.width, canvas.height] : [Number(o.size), Number(o.size)]
+        const fb = gl.createFramebuffer()
+        const tex = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, tex)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        const depth = gl.createRenderbuffer()
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
+        state.capturing = true
+        const yaw = state.yaw
+        state.aspect = w / h
+        const bg = getComputedStyle(document.body).getPropertyValue('--view-background').trim().split(',').map(Number)
+        const pixels = new Uint8Array(w * h * 4)
+        let sent = 0
+        try {
+            for (let a = 0; a < o.angles; a++) {
+                state.yaw = yaw + a * 2 * Math.PI / o.angles
+                for (let k = 0; k < per; k++) {
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+                    gl.viewport(0, 0, w, h)
+                    if (o.transparent) gl.clearColor(0, 0, 0, 0)
+                    else gl.clearColor(bg[0] ?? 0.1, bg[1] ?? 0.1, bg[2] ?? 0.1, 1)
+                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+                    const {forward, right, up, eye: e} = basis()
+                    // (Its end a millisecond before: the frame after it is the first again.)
+                    const seconds = Math.min(k / o.fps, Math.max(0, length - 1) / 1000)
+                    objects.draw(matrix(), seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, light.now(performance.now() / 1000, false))
+                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+                    // Top to bottom.
+                    const rgba = new Uint8Array(w * h * 4)
+                    for (let y = 0; y < h; y++) rgba.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
+                    vscode.postMessage({type: 'framesFrame', width: w, height: h, rgba})
+                    sent++
+                    $('frames-said').textContent = `frame ${sent} of ${per * o.angles}`
+                    await new Promise(r => setTimeout(r, 0))
+                }
+            }
+        } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+            gl.deleteFramebuffer(fb)
+            gl.deleteTexture(tex)
+            gl.deleteRenderbuffer(depth)
+            state.yaw = yaw
+            state.aspect = undefined
+            state.capturing = false
+        }
+        return {frames: sent, width: w, height: h}
+    }
+    $('export-frames').addEventListener('click', () => {
+        $('export-menu').hidden = true
+        $('frames-options').hidden = false
+    })
+    $('frames-cancel').addEventListener('click', () => ($('frames-options').hidden = true))
+    $('frames-go').addEventListener('click', () => {
+        const o = framesOptions()
+        vscode.postMessage({type: 'framesStart', options: o, name: `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_')})
+    })
+    function framesOptions() {
+        return {format: $('frames-format').value, size: $('frames-size').value, fps: Number($('frames-fps').value), angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: $('frames-crop').checked}
+    }
+
     function draw(time) {
         requestAnimationFrame(draw)
+        if (state.capturing) return
         const dpr = window.devicePixelRatio || 1
         const w = Math.max(1, Math.round(canvas.clientWidth * dpr))
         const h = Math.max(1, Math.round(canvas.clientHeight * dpr))
@@ -1026,7 +1110,7 @@ void main() { color = v_color; }`
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
-            graphics: i?.graphics ?? '', gameModel: i?.gameModel ?? null, shownFrom: i?.shown ?? '', sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
+            frames: state.framesSaid ?? null, graphics: i?.graphics ?? '', gameModel: i?.gameModel ?? null, shownFrom: i?.shown ?? '', sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
         })
     }
 
@@ -1165,6 +1249,14 @@ void main() { color = v_color; }`
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
             if (data.graphics !== undefined) setGraphics(data.graphics)
+            if (data.frames) {
+                for (const [k, v] of Object.entries(data.frames)) {
+                    const el = $(`frames-${k}`)
+                    if (el.type === 'checkbox') el.checked = v
+                    else el.value = String(v)
+                }
+                vscode.postMessage({type: 'framesStart', options: framesOptions(), name: 'test', to: data.to})
+            }
             if (data.layers) {
                 layers = data.layers
                 $('layers').hidden = false
@@ -1182,6 +1274,16 @@ void main() { color = v_color; }`
                 if (data.name !== undefined) $('bone-name').value = data.name
                 run(data.run)
             }
+            say()
+            return
+        }
+        if (data.type === 'framesGo') {
+            captureFrames(data.options).then(r => vscode.postMessage({type: 'framesEnd', ...r}))
+            return
+        }
+        if (data.type === 'framesDone') {
+            state.framesSaid = data
+            $('frames-said').textContent = data.ok ? `${data.files.length} file(s) written: ${data.notes.join('; ')}` : data.error
             say()
             return
         }
@@ -1279,6 +1381,10 @@ void main() { color = v_color; }`
             state.framed = true
         }
         // Playing: from its start; still: at the frame it was (asked for exactly).
+        if (state.playing && (info.at === null || info.at === undefined) && state.whenPlayed) {
+            state.whenPlayed()
+            state.whenPlayed = null
+        }
         if (state.playing) state.start = performance.now()
         else if (bounds()) {
             state.paused = Math.min(state.paused, bounds().end - bounds().start)

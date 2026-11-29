@@ -86,8 +86,9 @@ item's details are in its section below):
     texID, `CliffTypes.slk`);
   - Done too: SD and HD (the viewer's Graphics: the game's model of the
     file's name of Reforged's SD or HD files, `viewer::game_name`);
-  - WhiteoutFlakes: frames exported (PNG), a storage explorer with
-    thumbnails;
+  - Done too: frames exported (PNGs, a sheet, a GIF; angles, transparent,
+    cut: `editor/src/capture.rs`);
+  - WhiteoutFlakes: a storage explorer with thumbnails;
   - Retera's: texture animations, particle emitters, ribbons, lights
     and attachments edited, cameras edited, sequences added and their
     extents.

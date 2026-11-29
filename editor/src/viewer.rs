@@ -55,6 +55,14 @@ pub const SOUND: u8 = 7;
 /// Its answer: strings `id`, `1` and its bytes (as the game has it:
 /// `.flac`, `.wav` ...), or `0` and why not.
 pub const SOUNDED: u8 = 8;
+/// Frames to write: strings `id`, the files' base name, the format (`png`,
+/// `sheet`, `gif`), frames a second, `1` to cut them to what they draw,
+/// the angles; then each frame: its width and height (`u32`s) and its
+/// pixels (RGBA, top to bottom).
+pub const PACK: u8 = 9;
+/// Its answer: strings `id`, `1` and what was done (JSON), or `0` and why
+/// not; then each file, its name and its bytes.
+pub const PACKED: u8 = 10;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -68,11 +76,12 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK), body))) => {
                 let frames = match kind {
                     VIEW => viewer.answer(&body),
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
+                    PACK => vec![pack_answer(&body)],
                     _ => vec![viewer.export_answer(&body)],
                 };
                 for f in frames {
@@ -91,6 +100,37 @@ pub fn run() -> i32 {
                 return 1;
             }
         }
+    }
+}
+
+/// The answer to a [`PACK`] body.
+pub fn pack_answer(body: &[u8]) -> Vec<u8> {
+    let p = parts(body);
+    let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+    let id = text(0);
+    let answer = (|| -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
+        let format = crate::capture::Format::of(&text(2)).ok_or(format!("no format {:?}: png, sheet, gif", text(2)))?;
+        let o = crate::capture::Options { format, fps: text(3).parse().unwrap_or(15), crop: text(4) == "1", angles: text(5).parse().unwrap_or(1) };
+        let frames = p[6.min(p.len())..]
+            .iter()
+            .map(|f| {
+                let u = |i: usize| f.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().expect("4"))).ok_or("a frame's size");
+                Ok(crate::capture::Frame { width: u(0)?, height: u(4)?, rgba: f.get(8..).ok_or("a frame's pixels")?.to_vec() })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        crate::capture::pack(frames, &text(1), o)
+    })();
+    match answer {
+        Ok((files, notes)) => {
+            let notes = serde_json::Value::from(notes).to_string();
+            let mut out: Vec<&[u8]> = vec![id.as_bytes(), b"1", notes.as_bytes()];
+            for (name, b) in &files {
+                out.push(name.as_bytes());
+                out.push(b);
+            }
+            frame(PACKED, &out)
+        }
+        Err(e) => frame(PACKED, &[id.as_bytes(), b"0", e.as_bytes()]),
     }
 }
 
