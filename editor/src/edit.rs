@@ -8,6 +8,11 @@
 //!   cosine falloff), `strength` layers a step there.
 //! - **Plateau**: to the height the stroke started on.
 //! - **Smooth**: each point toward the average of it and its neighbours.
+//! - **Ripple**: rings of waves around the brush's middle, a crest and a
+//!   trough every half of its radius, `strength` layers high in the
+//!   middle and less to its edge (the falloff's); a stroke dragged
+//!   leaves the ground in waves. World Editor's own Ripple isn't known
+//!   (HiveWE has none either): this is ours.
 //! - **Texture**: the points' ground texture, a tile id of the palette's
 //!   (added to the terrain's list when it isn't there and there's room),
 //!   its variation `variation`, or (-1) one at random as World Editor
@@ -57,10 +62,13 @@ pub enum Tool {
     /// World Editor's Apply Height Noise: each point up or down at random,
     /// `strength` layers at most in the middle (the falloff's).
     Noise,
+    /// Rings of waves around the middle (ours: World Editor's Ripple isn't
+    /// known).
+    Ripple,
 }
 
 /// The tools by their code on the wire.
-pub const TOOLS: [Tool; 18] = [
+pub const TOOLS: [Tool; 19] = [
     Tool::Raise,
     Tool::Lower,
     Tool::Plateau,
@@ -79,6 +87,7 @@ pub const TOOLS: [Tool; 18] = [
     Tool::BoundaryOn,
     Tool::BoundaryOff,
     Tool::Noise,
+    Tool::Ripple,
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +326,12 @@ impl Edits {
                         // Up or down at random, as far as the step at most.
                         let n = self.roll(2 * step.max(0) as u32 + 1) as i32 - step.max(0);
                         p.height = (p.height as i32 + n).clamp(0, 0xFFFF) as u16;
+                    }
+                    Tool::Ripple => {
+                        // A wave of length half the radius (a cell at least).
+                        let length = (r / 2.0).max(1.0);
+                        let wave = (std::f32::consts::TAU * d / length).cos();
+                        p.height = (p.height as i32 + (step as f32 * wave).round() as i32).clamp(0, 0xFFFF) as u16;
                     }
                     Tool::Plateau => p.height = start_value.clamp(0, 0xFFFF) as u16,
                     Tool::Smooth => {

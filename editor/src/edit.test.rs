@@ -262,6 +262,17 @@ fn variations_at_random_as_world_editors_or_the_brushs_own() {
 }
 
 #[test]
+fn ripple_rings_of_waves() {
+    let mut t = flat(41);
+    let mut e = Edits::default();
+    e.apply(&mut t, 20.0, 20.0, &Brush { size: 16.0, ..brush(Tool::Ripple) }, true).unwrap();
+    let d = |x: u32| t.point(x, 20).unwrap().height as i32 - 0x2000;
+    // Radius 8, a wave every 4: up in the middle, down at 2, up at 4 (less), nothing past 8.
+    assert!(d(20) > 0 && d(22) < 0 && d(24) > 0 && d(24) < d(20), "{:?}", (16..=28).map(d).collect::<Vec<_>>());
+    assert_eq!((d(18), d(29)), (d(22), 0));
+}
+
+#[test]
 fn noise_up_and_down_at_random_and_a_square_brush_to_its_corners() {
     let mut t = flat(21);
     let mut e = Edits::default();

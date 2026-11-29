@@ -476,6 +476,7 @@
         {tool: 'plateau', label: 'Plateau'},
         {tool: 'smooth', label: 'Smooth'},
         {tool: 'noise', label: 'Noise'},
+        {tool: 'ripple', label: 'Ripple'},
         {tool: 'texture', label: 'Texture'},
         {tool: 'cliffUp', label: 'Cliff +'},
         {tool: 'cliffDown', label: 'Cliff −'},

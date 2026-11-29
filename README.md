@@ -27,8 +27,6 @@ item's details are in its section below):
   a (the storage), b (the game's layers), c (`.dds`), d (its
   models), e (the HD shaders), f (2.0's mods and HD terrain).
   What's left of it, beyond the steps:
-  - the Ripple height tool (World Editor's last one not here: how it
-    works there to be found out first);
   - Test Map on macOS run for real: its Porting Kit setup is tested on
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor (not started).
@@ -2424,7 +2422,11 @@ step), this list updated.
      cell's bottom left corner's; the game's highest below it when a
      shape has fewer). Noise (World Editor's Apply Height Noise, after
      the object data's export): each corner up or down at random, as
-     far as the strength's step at most (the falloff's). The brush's
+     far as the strength's step at most (the falloff's). Ripple, our
+     own (World Editor's isn't known, HiveWE has none; the user's
+     memory of it: ground made rough while dragged): rings of waves
+     around the middle, a wave every half of the radius, the step high
+     in the middle and less to the edge; MCP `w3e_brush` `ripple`. The brush's
      shape (World Editor's Circle and Square): a square `size` across
      (`Brush::distance`: the larger of the two), for every tool, the
      ring drawn square (its half size negative). The tests' `brush`
