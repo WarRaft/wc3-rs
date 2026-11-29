@@ -151,7 +151,7 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
             .map(|l| fdf_rs::Named { text: l.text.clone(), span: l.span })
             .collect(),
     };
-    let locations = paths
+    let mut locations: Vec<Location> = paths
         .into_iter()
         .filter_map(|p| {
             let target = ws.file_at(id, &p.text)?;
@@ -164,6 +164,18 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
             })
         })
         .collect();
+    // An object's id where a declaration says one goes: to the object
+    // (the World Editor's object editor): its id the name, its kinds
+    // (`unit,item`; none: any) after `object:`.
+    for (line, col, arg) in rawcode_arguments(ws, id) {
+        locations.push(Location {
+            id: String::new(),
+            range: lines.range(text, line, col + 1, col + 5),
+            name: arg.code,
+            kind: SymbolKind::Constant,
+            container: format!("object:{}", arg.kinds.iter().map(|k| k.name()).collect::<Vec<_>>().join(",")),
+        });
+    }
     Answer { locations, text: String::new() }
 }
 

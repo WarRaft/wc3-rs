@@ -1864,6 +1864,7 @@
             if (infoPanel.isOpen && !$('info-panel').contains(document.activeElement)) infoPanel.render()
         } else if (msg.kind === 'objectFields') {
             objectsPanel.setFields(msg)
+            vscode.postMessage({type: 'objectShown', object: {kind: objectsPanel.kind, id: objectsPanel.picked, open: objectsPanel.isOpen}})
         } else if (msg.kind === 'sounds') {
             sounds = msg.sounds
             if (selectNewSound) {
@@ -2043,6 +2044,9 @@
             else if (msg.action === 'move') send(encode.importSet(importsPanel.picked, msg.path))
             else if (msg.action === 'delete') importsPanel.deleteButton.onclick()
             else if (msg.action === 'close') importsPanel.close()
+        } else if (msg.type === 'showObject') {
+            // An object by its id, of the first of `kinds` (KINDS' indexes) that has it.
+            objectsPanel.showObject(msg.kinds, msg.id)
         } else if (msg.type === 'object') {
             // The object editor's, for the tests: `open`, `kind` (`k`),
             // `pick` (`id`), a `field` typed (`field`, `level`, `value`),

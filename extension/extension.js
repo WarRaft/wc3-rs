@@ -962,6 +962,14 @@ function registerQueries(context) {
             provideDocumentLinks: async doc => {
                 const answer = await query(QUERY.PATH_LINKS, idOf(doc), {line: 0, character: 0})
                 return (answer?.locations ?? []).map(l => {
+                    // An object's id: to it in the World Editor's object editor.
+                    if (l.container.startsWith('object:')) {
+                        const kinds = l.container.slice('object:'.length).split(',').filter(Boolean)
+                        const args = encodeURIComponent(JSON.stringify([{file: doc.uri.fsPath, kinds, id: l.name}]))
+                        const link = new DocumentLink(new Range(...l.range), Uri.parse(`command:wc3.showObject?${args}`))
+                        link.tooltip = `Show '${l.name}' in the object editor`
+                        return link
+                    }
                     const link = new DocumentLink(new Range(...l.range), uriOf(l.id))
                     link.tooltip = `Open ${l.id}`
                     return link

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['strings']
+const CURRENT = ['rawcodes']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -150,6 +150,20 @@ async function steps(only) {
             const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, new vscode.Position(5, 17), "'")
             const ids = list.items.filter(i => i.kind === vscode.CompletionItemKind.Value).map(i => typeof i.label === 'string' ? i.label : i.label.label)
             check(ids.includes('hfoo') && ids.includes('hpea') && !ids.includes('AHbz'), `completed: ${ids.length} units, hfoo among them`)
+            // Its link: the World Editor's object editor, the Footman picked.
+            const links = await until(async () => {
+                const l = await vscode.commands.executeCommand('vscode.executeLinkProvider', doc.uri)
+                return l && l.some(k => String(k.target).startsWith('command:wc3.showObject')) && l
+            }, 'a link on the rawcode', 30000)
+            const link = links.find(k => String(k.target).startsWith('command:wc3.showObject') && k.range.start.line === 5)
+            check(!!link && doc.getText(link.range) === 'hfoo', `linked: ${link && doc.getText(link.range)}`)
+            const args = JSON.parse(decodeURIComponent(link.target.query))
+            await vscode.commands.executeCommand('wc3.showObject', ...args)
+            const we = api.worldEditors.get(root)
+            const shown = await until(() => we?.objectShown?.id === 'hfoo' && we.objectShown, 'the Footman in the object editor', 240000)
+            check(shown.kind === 0 && shown.open, `shown: units' ${shown.id}`)
+            await shot('rawcode-object')
+            await vscode.commands.executeCommand('wc3.editor.close', {root})
             await shot('rawcodes')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},

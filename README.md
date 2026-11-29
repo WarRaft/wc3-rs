@@ -108,7 +108,11 @@ item's details are in its section below):
     game's frame files are seen (`unknown-name`): the workspace's
     `check_arguments`, with the objects' ids'; `index::string_arguments`.
     A code check of CruiserCommand as fast as before. e2e `strings`.
-    Next: a link from an id to its object. The game's natives say nothing of
+    - done: a link on an id there (`file_links`: `object:<kinds>`) to
+    its object in the World Editor's object editor: the file's project's
+    editor opened (`wc3.showObject`), the object of the first kind that
+    has it picked and scrolled to (`Panel::showObject`). e2e `rawcodes`.
+    The game's natives say nothing of
     rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
     `@color`, `@file`, `@frame`) added, in the copy or upstream.
 - **MCP: what the editor can do and the agent can't yet** (see

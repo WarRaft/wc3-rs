@@ -142,6 +142,10 @@ fn a_rawcode_where_an_objects_id_goes() {
     let named = |name: &str, custom| w3abdhqtu_rs::names::Named { name: name.into(), suffix: String::new(), custom, hero: false };
     names.objects.of.insert(w3abdhqtu_rs::Kind::Item, [("hfoo".to_string(), named("Hat", true))].into());
     assert!(rawcode_hover(&arg, &names).starts_with("`'hfoo'`: **Hat**, an item of the map's"), "{}", rawcode_hover(&arg, &names));
+    // Its link, to the object: its id, its kinds.
+    let links = answer(&ws, QueryKind::PathLinks, &main, Position::new(0, 0), "");
+    let objects: Vec<(u32, u32, &str, &str)> = links.locations.iter().map(|l| (l.range.start.line, l.range.start.character, l.name.as_str(), l.container.as_str())).collect();
+    assert_eq!(objects, [(5, 26, "hfoo", "object:unit,item"), (6, 23, "zzzz", "object:unit,item")]);
     // Typed: the objects of its kinds, over what's typed (not the closing quote).
     let (typed, range) = rawcode_typed(&ws, &main, Position::new(5, 28)).unwrap();
     assert_eq!((typed.code.as_str(), range.start.character, range.end.character), ("hf", 26, 30));

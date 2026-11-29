@@ -179,12 +179,45 @@ const EditorObjectEditor = (() => {
         pick(id) {
             this.picked = id
             this.renderList()
+            this.list.querySelector('.obj-row.on')?.scrollIntoView({block: 'center'})
             this.send(this.encode.objectAsk(this.kind, id))
+        }
+
+        /**
+         * Object `id` shown and picked, of the first of `kinds` (the
+         * kinds' indexes, in order) whose list has it: the lists not
+         * here yet asked for first.
+         */
+        showObject(kinds, id) {
+            this.open()
+            this.wanted = {kinds, id}
+            for (const k of kinds) if (!this.lists.has(k)) this.send(this.encode.objectList(k))
+            this.showWanted()
+        }
+
+        /** The object `showObject` wants, once the lists before it are here. */
+        showWanted() {
+            if (!this.wanted) return
+            const {kinds, id} = this.wanted
+            for (const k of kinds) {
+                const list = this.lists.get(k)
+                if (!list) return
+                if (list.some(o => o.id === id)) {
+                    this.wanted = null
+                    this.filter = ''
+                    this.search.value = ''
+                    this.showKind(k)
+                    this.pick(id)
+                    return
+                }
+            }
+            this.wanted = null
         }
 
         /** A kind's objects (`objectList`): shown; the picked one's fields asked again. */
         setList(msg) {
             this.lists.set(msg.objectKind, msg.objects)
+            this.showWanted()
             this.picker?.update()
             if (msg.objectKind !== this.kind) return
             this.objects = msg.objects
@@ -193,8 +226,10 @@ const EditorObjectEditor = (() => {
                 this.fields = null
             }
             this.renderList()
-            if (this.picked) this.send(this.encode.objectAsk(this.kind, this.picked))
-            else this.renderFields()
+            if (this.picked) {
+                this.list.querySelector('.obj-row.on')?.scrollIntoView({block: 'center'})
+                this.send(this.encode.objectAsk(this.kind, this.picked))
+            } else this.renderFields()
         }
 
         renderList() {

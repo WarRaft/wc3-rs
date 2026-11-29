@@ -419,6 +419,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 editor.drawn = msg.terrain
             } else if (msg.type === 'picked') {
                 editor.picked = msg.text
+            } else if (msg.type === 'objectShown') {
+                editor.objectShown = msg.object
             } else if (msg.type === 'flicker') {
                 editor.flicker = msg.flicker
             } else if (msg.type === 'focused') {
@@ -609,6 +611,20 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         window.createTreeView(VIEW, {treeDataProvider: list}),
         commands.registerCommand('wc3.editor.open', arg => open(arg).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.editor.close', close),
+        // An object by its id (a link on a rawcode in code): the World
+        // Editor of the file's project opened, its object editor showing
+        // the object, of the first of `kinds` (unit, item ...; none: any)
+        // that has it.
+        commands.registerCommand('wc3.showObject', async ({file, kinds, id}) => {
+            const manifest = await pickManifest(Uri.file(file), 'Show the object in which project?')
+            if (!manifest) return
+            const editor = await open({root: path.dirname(manifest)})
+            if (!editor) return
+            for (let waited = 0; !editor.map && !editor.error && waited < 120000; waited += 200) await new Promise(r => setTimeout(r, 200))
+            const ORDER = ['unit', 'item', 'destructable', 'doodad', 'ability', 'buff', 'upgrade']
+            const ks = (kinds?.length ? kinds : ORDER).map(k => ORDER.indexOf(k)).filter(k => k >= 0)
+            editor.panel.webview.postMessage({type: 'showObject', kinds: ks, id})
+        }),
         commands.registerCommand('wc3.editors.refresh', refresh),
         {dispose: () => editors.forEach(e => e.panel.dispose())},
     )
