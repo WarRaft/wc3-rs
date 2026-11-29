@@ -104,7 +104,7 @@ fn unknown_sections_and_keys_are_warnings() {
     assert_eq!(
         messages,
         vec![
-            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external] or [test])"),
+            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test] or [icons])"),
             (4, "unknown setting 'source' in [project] (expected 'game', 'hd', 'de' or 'locale')"),
             (5, "setting without a name"),
         ]
@@ -549,4 +549,15 @@ fn what_a_map_holds_is_compiled() {
     assert!(!Project::is_generated(p, &at("A/B/C/Models/x.pld")));
     assert!(!Project::is_compiled(p, &at("A/B/C/Models/lib.j")));
     assert!(!Project::is_compiled(p, &at("src/elf.ai")));
+}
+
+#[test]
+fn icons_section() {
+    let root = Path::new("/p");
+    let (p, issues) = load(root, "[icons]\nsource=art/icons\nset=rare\nquality=75\n");
+    assert_eq!(issues, []);
+    assert_eq!((p.icons.source.as_path(), p.icons.set.as_str(), p.icons.quality), (Path::new("/p/art/icons"), "rare", 75));
+    let (p, issues) = load(root, "[icons]\nquality=0\nwhat=1\n");
+    assert_eq!(p.icons, Icons::new(root));
+    assert_eq!(issues.len(), 2);
 }

@@ -1549,6 +1549,31 @@ function textureRequest(name, data) {
 }
 
 /**
+ * Asks the server to show a picture as an icon (`images.js`): every set's
+ * variants made from it, as `icons::preview`'s JSON.
+ *
+ * @param {string} name  the picture's path
+ * @param {string} settings  its `.bni`'s text
+ * @param {Uint8Array} data
+ * @returns {Promise<any>}
+ */
+function iconsRequest(name, settings, data) {
+    if (!server) return Promise.reject(new Error('The WC3 server isn\'t running.'))
+    const request = nextRequest = (nextRequest + 1) >>> 0
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            pendingQueries.delete(request)
+            reject(new Error('The WC3 server didn\'t answer in time.'))
+        }, FS_TIMEOUT_MS)
+        pendingQueries.set(request, answer => {
+            clearTimeout(timer)
+            resolve(JSON.parse(answer.json))
+        })
+        send(encode.icons(request, name, settings, data))
+    })
+}
+
+/**
  * Asks the server to write a picture as another format (`images.js`);
  * resolves with the file's bytes, rejects with the server's reason.
  *
@@ -1902,7 +1927,7 @@ function startServer(command, context) {
             const msg = decode(kind, body)
             if (!msg) continue
             if (msg.kind === 'file') onFile(msg)
-            else if (msg.kind === 'answer' || msg.kind === 'fs' || msg.kind === 'texture' || msg.kind === 'objects' || msg.kind === 'converted') {
+            else if (msg.kind === 'answer' || msg.kind === 'fs' || msg.kind === 'texture' || msg.kind === 'objects' || msg.kind === 'converted' || msg.kind === 'icons') {
                 const done = pendingQueries.get(msg.request)
                 pendingQueries.delete(msg.request)
                 if (done) done(msg)
@@ -3120,7 +3145,7 @@ module.exports = {
         registerFixes(context)
         registerManifestPaths(context)
         registerMaps(context)
-        require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, mapScheme: MAP_SCHEME, mapOf})
+        const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, mapScheme: MAP_SCHEME, mapOf})
         registerObjects(context)
         registerSlk(context)
         const triggers = registerTrigger(context)
@@ -3146,7 +3171,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {imageViews, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

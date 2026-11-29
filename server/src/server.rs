@@ -65,6 +65,7 @@ pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, chang
             ClientMsg::Fs { request, op, path, to, flags, data } => fs_answer(&mut mapfs, request, op, path, to, flags, data),
             ClientMsg::Texture { request, name, data } => (ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) }, Vec::new()),
             ClientMsg::Convert { request, name, to, quality, mips, data } => (converted(request, &name, &to, quality, mips, &data), Vec::new()),
+            ClientMsg::Icons { request, name, settings, data } => (ServerMsg::Icons { request, json: crate::icons::preview(Path::new(&name), &data, &settings).to_string() }, Vec::new()),
             _ => continue,
         };
         if out.write_all(&answer.encode()).and_then(|()| out.flush()).is_err() {
@@ -147,7 +148,7 @@ pub(crate) fn read_events_routed(mut input: impl Read, events: &Sender<Event>, f
     loop {
         match read_frame(&mut input) {
             Ok(Some((kind, body))) => match ClientMsg::decode(kind, &body) {
-                Ok(Some(msg @ (ClientMsg::Fs { .. } | ClientMsg::Texture { .. } | ClientMsg::Convert { .. }))) if files.is_some() => {
+                Ok(Some(msg @ (ClientMsg::Fs { .. } | ClientMsg::Texture { .. } | ClientMsg::Convert { .. } | ClientMsg::Icons { .. }))) if files.is_some() => {
                     if files.is_some_and(|f| f.send(msg).is_err()) {
                         return;
                     }
@@ -287,6 +288,9 @@ impl<W: Write> Server<W> {
             ClientMsg::Texture { request, name, data } => {
                 let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));
                 self.answers.push(ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) });
+            }
+            ClientMsg::Icons { request, name, settings, data } => {
+                self.answers.push(ServerMsg::Icons { request, json: crate::icons::preview(Path::new(&name), &data, &settings).to_string() });
             }
             ClientMsg::Convert { request, name, to, quality, mips, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));

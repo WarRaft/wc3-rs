@@ -1,0 +1,41 @@
+// Classic (SD) command buttons: 64x64 BLP, the frame drawn into the
+// picture. The disabled ones as the game's are: half the colour
+// (desaturate=0.5), then a frame that darkens the rest to about half.
+// PASBTN, DISPASBTN: the game's passive buttons; ATC, DISATC: autocast,
+// the community's names (the game has none of its own).
+[set]
+name=classic
+title=Classic
+
+[BTN]
+path=ReplaceableTextures\CommandButtons\BTN%name%.blp
+fit=64
+overlay=BTN.png
+
+[DISBTN]
+path=ReplaceableTextures\CommandButtonsDisabled\DISBTN%name%.blp
+fit=64
+desaturate=0.5
+overlay=DISBTN.png
+
+[PASBTN]
+path=ReplaceableTextures\PassiveButtons\PASBTN%name%.blp
+fit=64
+overlay=PAS.png
+
+[DISPASBTN]
+path=ReplaceableTextures\CommandButtonsDisabled\DISPASBTN%name%.blp
+fit=64
+desaturate=0.5
+overlay=DISPAS.png
+
+[ATC]
+path=ReplaceableTextures\CommandButtons\ATC%name%.blp
+fit=64
+overlay=ATC.png
+
+[DISATC]
+path=ReplaceableTextures\CommandButtonsDisabled\DISATC%name%.blp
+fit=64
+desaturate=0.5
+overlay=DISATC.png

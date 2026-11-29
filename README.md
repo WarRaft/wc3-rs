@@ -1450,6 +1450,32 @@ its name, and the build says why. Done (`wc3-build`'s `uglify`,
 `wc3-mcp`'s `jass_build` with `uglify`): three maps' scripts keep their
 problems rule by rule at 64% to 76% of their size.
 
+## Icons
+
+An icon is kept as its source alone: a picture in the project's icons
+folder (`[icons] source=`, `icons` by default; never built into a map)
+and, when it isn't made the default way, a `.bni` of the same name
+beside it (`Fireball.png`, `Fireball.bni`: `[icon]` `set=` and the set's
+parameters). A set makes its variants from it (`server/src/icons.rs`):
+the built-in `classic` (64×64 BLP with the frames drawn in: `BTN`,
+`DISBTN`, `PASBTN`, `DISPASBTN` as the game names them, `ATC`, `DISATC`;
+the disabled ones as the game's are, half the colour and half as bright,
+checked on its buttons) and `reforged` (256×256, no frame, in the map's
+`_hd.w3mod`: not yet checked in the game), and a project's own, folders
+with a `set.bni` in the icons folder. A set names its variants, each its
+path in the map and its steps (`fit`, `resize`, `crop`, `key`, `mask`,
+`overlay`, `underlay`, `desaturate`, `brightness`, `contrast`, `opacity`,
+`tint`), declares parameters its icons set (`%param%` in paths and the
+steps' files), and may extend another: its variants and parameters,
+then its own, a file of its own in the other's place (so frames alone
+make a set). `[icons] set=` is the default set, `quality=` BLP's.
+
+The image viewer's As Icon shows every set's variants of a picture, and
+changes its `.bni` (`[icon]`'s lines, in its editor when it's open),
+the preview following the text (`ClientMsg::Icons`, kind 11, answered
+by `Icons`, 136). Next: the variants a map names made when looked up
+(the game's lookup, the editor, Test Map, a build), kept in `.wc3/`.
+
 ## Textures
 
 Every picture opens in one viewer (`extension/images.js`), from disk or

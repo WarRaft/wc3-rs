@@ -44,6 +44,7 @@ fn client_messages_round_trip() {
         },
         ClientMsg::Texture { request: 4, name: "x/war3map.shd".into(), data: b"BLP1".to_vec() },
         ClientMsg::Objects { request: 5, op: 1, name: "/m/war3map.w3u".into(), data: b"[w3u]".to_vec() },
+        ClientMsg::Icons { request: 7, name: "/p/icons/Fire.png".into(), settings: "[icon]\nset=classic\n".into(), data: b"PNG".to_vec() },
         ClientMsg::Convert { request: 6, name: "/m/a.png".into(), to: "blp".into(), quality: 85, mips: 0, data: b"PNG".to_vec() },
     ];
     for msg in messages {

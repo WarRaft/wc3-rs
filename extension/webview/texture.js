@@ -13,9 +13,17 @@
  * its picture, or one flag at a time (white where it's set), and names a
  * cell's flags under the cursor.
  *
- * Messages in: `{type: 'texture', size, texture}`, `{type: 'error', message}`.
+ * As Icon shows, in the picture's place, every set's variants made from
+ * it (`icons::preview`), and its own settings — the set it's made with
+ * and the sets' parameters — to change: each change is a line of its
+ * `.bni`, which the extension writes, and which the preview follows.
+ *
+ * Messages in: `{type: 'texture', size, texture}`, `{type: 'error', message}`,
+ * `{type: 'icons', preview}`, `{type: 'view', view}` (the picture or its icons).
  * Messages out: `{type: 'ready'}`, `{type: 'save', mip, png}`, `{type: 'convert'}`
- * (Convert Images… on this picture).
+ * (Convert Images… on this picture), `{type: 'icons'}` (the preview
+ * asked), `{type: 'iconSetting', key, value}` (a line of the `.bni`;
+ * an empty value takes it out).
  */
 
 // @ts-ignore: provided by VS Code
@@ -31,7 +39,7 @@ const ZOOM_MAX = 64
 const ZOOM_STEP = 1.25
 
 /** What the page remembers across reloads of the same editor. */
-const state = Object.assign({mip: 0, channels: 'rgba', background: 'checker', zoom: 'fit', flag: 0}, vscode.getState() || {})
+const state = Object.assign({mip: 0, channels: 'rgba', background: 'checker', zoom: 'fit', flag: 0, view: 'picture'}, vscode.getState() || {})
 
 /** Is the texture a pathing map: has it cells? */
 function isPathing() {
@@ -182,6 +190,9 @@ function show(/** @type {Texture} */ t, /** @type {number} */ size) {
     // A texture without alpha has nothing for the A view to show.
     if (t.alphaBits === 0 && state.channels !== 'rgba') state.channels = 'rgba'
     $('channels').hidden = t.alphaBits === 0 && !isPathing()
+    // A pathing or shadow map isn't an icon's picture.
+    $('as-icon').hidden = isPathing() || t.version === 'Shadows'
+    if ($('as-icon').hidden) state.view = 'picture'
 
     const kind = !isPathing()
         ? (t.alphaBits ? `alpha ${t.alphaBits} bit` : 'no alpha')
@@ -292,6 +303,77 @@ $('zoom-1').onclick = () => setZoom(1)
 
 $('convert').onclick = () => vscode.postMessage({type: 'convert'})
 
+/** The picture or its icons (`state.view`), the bar's picture tools with the picture. */
+function setView(/** @type {string} */ view) {
+    state.view = view
+    save()
+    const icon = view === 'icon'
+    $('icons').hidden = !icon
+    stage.hidden = icon
+    for (const id of ['mips', 'channels', 'background']) $(id).classList.toggle('off', icon)
+    document.querySelectorAll('.zoom').forEach(e => e.classList.toggle('off', icon))
+    $('as-icon').setAttribute('aria-pressed', String(icon))
+    if (icon) vscode.postMessage({type: 'icons'})
+}
+
+$('as-icon').onclick = () => setView(state.view === 'icon' ? 'picture' : 'icon')
+
+const el = (/** @type {string} */ tag, /** @type {Record<string, any>} */ props = {}, /** @type {(Node | string)[]} */ ...kids) => {
+    const e = Object.assign(document.createElement(tag), props)
+    e.append(...kids)
+    return e
+}
+
+/** The icons of every set (see the header). */
+function showIcons(/** @type {any} */ p) {
+    const box = $('icons')
+    box.replaceChildren()
+    if (p.error) {
+        box.append(el('p', {className: 'note warn', textContent: `Can't make icons of it: ${p.error}`}))
+        return
+    }
+    box.append(el('p', {
+        className: p.inSource ? 'note' : 'note warn',
+        textContent: p.inSource
+            ? `${p.name}: made with the set marked, as the maps of the project ask for them; its settings are in ${p.name}.bni beside it.`
+            : `${p.name} isn't in the project's icons folder${p.source ? ` (${p.source})` : ''}: what it would be made as, but no map gets it.`,
+    }))
+    for (const set of p.sets) {
+        const current = set.name === p.set
+        const head = el('h3', {},
+            el('input', {type: 'radio', name: 'set', checked: current, title: `Make ${p.name} with ${set.title}`, onchange: () => vscode.postMessage({type: 'iconSetting', key: 'set', value: set.name})}),
+            el('span', {textContent: set.title}),
+            el('span', {className: 'own', textContent: set.own ? `the project's (${set.name})` : `built in (${set.name})`}))
+        const section = el('section', {className: current ? 'icon-set current' : 'icon-set'}, head)
+        for (const issue of set.issues) section.append(el('p', {className: 'issue', textContent: issue}))
+        if (set.params.length) {
+            const params = el('div', {className: 'params'})
+            for (const param of set.params) {
+                const value = param.value || param.default
+                const send = (/** @type {string} */ v) => vscode.postMessage({type: 'iconSetting', key: param.name, value: v === param.default ? '' : v})
+                const input = param.values.length
+                    ? el('select', {onchange: (/** @type {Event} */ e) => send(/** @type {HTMLSelectElement} */ (e.target).value)}, ...param.values.map((/** @type {string} */ v) => el('option', {value: v, textContent: v, selected: v === value})))
+                    : el('input', {type: 'text', value, placeholder: param.default, onchange: (/** @type {Event} */ e) => send(/** @type {HTMLInputElement} */ (e.target).value)})
+                params.append(el('label', {}, `${param.name}`, input))
+            }
+            section.append(params)
+        }
+        const variants = el('div', {className: 'variants'})
+        for (const v of set.variants) {
+            const figure = el('figure', {title: v.path})
+            if (v.png) {
+                // Shown no bigger than 128: Reforged's 256 at half.
+                const shown = Math.min(128, v.width)
+                figure.append(el('img', {src: v.png, width: shown, height: Math.round(v.height * shown / v.width), alt: v.name}))
+            } else figure.append(el('span', {className: 'error', textContent: v.error}))
+            figure.append(el('figcaption', {textContent: v.name}))
+            variants.append(figure)
+        }
+        section.append(variants)
+        box.append(section)
+    }
+}
+
 $('save').onclick = () => {
     const mip = currentMip()
     if (!mip || !mip.rgba.length) return
@@ -326,6 +408,11 @@ window.addEventListener('message', e => {
     if (msg.type === 'texture') {
         if (msg.texture.error) fail(msg.texture.error)
         else show(msg.texture, msg.size)
+        if (state.view === 'icon') setView('icon')
+    } else if (msg.type === 'view') {
+        setView(msg.view)
+    } else if (msg.type === 'icons') {
+        if (state.view === 'icon') showIcons(msg.preview)
     } else if (msg.type === 'error') {
         fail(msg.message)
     }

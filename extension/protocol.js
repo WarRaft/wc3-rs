@@ -28,6 +28,7 @@ const KIND = {
     TEXTURE: 8,
     OBJECTS: 9,
     CONVERT: 10,
+    ICONS: 11,
     FILE: 128,
     LEGEND: 129,
     ANSWER: 130,
@@ -35,6 +36,7 @@ const KIND = {
     TEXTURE_ANSWER: 132,
     OBJECTS_ANSWER: 133,
     CONVERTED: 135,
+    ICONS_ANSWER: 136,
     STATUS: 134,
 }
 
@@ -332,6 +334,22 @@ const encode = {
         w.bytes(data)
         return w.frame(KIND.CONVERT)
     },
+
+    /**
+     * A picture shown as an icon (`icons::preview`).
+     * @param {number} request
+     * @param {string} name  its path
+     * @param {string} settings  its `.bni`'s text, as edited ('' without one)
+     * @param {Uint8Array} data
+     */
+    icons(request, name, settings, data) {
+        const w = new Writer()
+        w.u32(request)
+        w.string(name)
+        w.string(settings)
+        w.bytes(data)
+        return w.frame(KIND.ICONS)
+    },
 }
 
 /** Reads the fields of one frame's body in order. */
@@ -415,6 +433,7 @@ class Reader {
  *         | {kind: 'texture', request: number, texture: Texture}
  *         | {kind: 'objects', request: number, error: string, data: Uint8Array}
  *         | {kind: 'converted', request: number, error: string, data: Uint8Array}
+ *         | {kind: 'icons', request: number, json: string}
  *         | {kind: 'status', steps: string[]}} ServerMessage
  * @typedef {{error: string, version: string, encoding: string, alphaBits: number, width: number, height: number, mips: TextureMip[], cells: Uint8Array, flags: {bit: number, name: string}[]}} Texture
  * @typedef {{width: number, height: number, error: string, rgba: Uint8Array}} TextureMip
@@ -489,6 +508,8 @@ function decode(kind, body) {
         }
         case KIND.OBJECTS_ANSWER:
             return {kind: 'objects', request: r.u32(), error: r.string(), data: r.bytes()}
+        case KIND.ICONS_ANSWER:
+            return {kind: 'icons', request: r.u32(), json: r.string()}
         case KIND.CONVERTED:
             return {kind: 'converted', request: r.u32(), error: r.string(), data: r.bytes()}
         case KIND.STATUS:

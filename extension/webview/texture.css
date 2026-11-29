@@ -215,3 +215,112 @@ canvas {
 [hidden] {
     display: none !important;
 }
+
+/* As Icon: every set's variants of the picture */
+
+.icons {
+    flex: 1;
+    overflow: auto;
+    padding: 12px 16px 24px;
+}
+
+.icons .note {
+    margin: 0 0 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.icons .note.warn {
+    color: var(--vscode-editorWarning-foreground);
+}
+
+.icon-set {
+    border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+    border-radius: 4px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+}
+
+.icon-set.current {
+    border-color: var(--vscode-focusBorder);
+}
+
+.icon-set h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+    font-size: 1em;
+    font-weight: 600;
+}
+
+.icon-set h3 .own {
+    font-weight: normal;
+    color: var(--vscode-descriptionForeground);
+}
+
+.icon-set .params {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-bottom: 10px;
+}
+
+.icon-set .params label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.icon-set select, .icon-set input[type=text] {
+    font: inherit;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    padding: 1px 4px;
+}
+
+.icon-set .issue {
+    color: var(--vscode-editorError-foreground);
+    margin: 0 0 6px;
+}
+
+.variants {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.variants figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    max-width: 140px;
+}
+
+.variants img {
+    image-rendering: pixelated;
+    background-color: var(--checker-b);
+    background-image:
+        linear-gradient(45deg, var(--checker-a) 25%, transparent 25%, transparent 75%, var(--checker-a) 75%),
+        linear-gradient(45deg, var(--checker-a) 25%, transparent 25%, transparent 75%, var(--checker-a) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+}
+
+.variants figcaption {
+    font-size: 0.85em;
+    text-align: center;
+    word-break: break-all;
+}
+
+.variants .error {
+    color: var(--vscode-editorError-foreground);
+    font-size: 0.85em;
+}
+
+.off {
+    display: none !important;
+}

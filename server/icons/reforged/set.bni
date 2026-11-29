@@ -1,0 +1,26 @@
+// Reforged (HD) command buttons: 256x256, no frame (the game draws it),
+// in the map's _hd.w3mod, which Reforged's HD graphics read before the
+// rest. Disabled ones darker and greyer, as the SD ones are.
+[set]
+name=reforged
+title=Reforged
+
+[BTN]
+path=_hd.w3mod\ReplaceableTextures\CommandButtons\BTN%name%.blp
+fit=256
+
+[DISBTN]
+path=_hd.w3mod\ReplaceableTextures\CommandButtonsDisabled\DISBTN%name%.blp
+fit=256
+desaturate=0.5
+brightness=0.5
+
+[PASBTN]
+path=_hd.w3mod\ReplaceableTextures\PassiveButtons\PASBTN%name%.blp
+fit=256
+
+[DISPASBTN]
+path=_hd.w3mod\ReplaceableTextures\CommandButtonsDisabled\DISPASBTN%name%.blp
+fit=256
+desaturate=0.5
+brightness=0.5

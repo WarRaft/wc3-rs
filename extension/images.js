@@ -18,10 +18,49 @@
  * (`texture::convert`). A picture already of that format is left alone; a
  * file the conversion would write over is written over or skipped, asked
  * once. It runs with a progress that can be cancelled between pictures.
+ *
+ * As Icon (the viewer's) shows every set's icons made from the picture
+ * (`server/src/icons.rs`), and the icon's settings in its `.bni` (the
+ * picture's name, `.bni`): the page's changes are lines of that file's
+ * `[icon]` section — written in its editor when it's open (not saved),
+ * else on disk — and the preview follows the file's text as edited.
  */
 
 const path = require('path')
-const {window, workspace, commands, Uri, RelativePattern, ProgressLocation, FileType} = require('vscode')
+const {window, workspace, commands, Uri, RelativePattern, ProgressLocation, FileType, WorkspaceEdit, Range} = require('vscode')
+
+/**
+ * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
+ * line there written over, else added at the section's end (the section
+ * added when there's none); an empty value takes the line out. The rest
+ * of the text as it is.
+ * @param {string} text
+ * @param {string} key
+ * @param {string} value
+ */
+function withSetting(text, key, value) {
+    const lines = text.length ? text.replace(/\r?\n$/, '').split(/\r?\n/) : []
+    let head = lines.findIndex(l => /^\s*\[icon\]\s*$/i.test(l))
+    if (head < 0) {
+        if (!value) return text
+        if (lines.length && lines[lines.length - 1].trim()) lines.push('')
+        lines.push('[icon]')
+        head = lines.length - 1
+    }
+    let end = lines.findIndex((l, i) => i > head && /^\s*\[/.test(l))
+    if (end < 0) end = lines.length
+    const at = lines.findIndex((l, i) => i > head && i < end && new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`, 'i').test(l))
+    if (!value) {
+        if (at >= 0) lines.splice(at, 1)
+    } else if (at >= 0) lines[at] = `${key}=${value}`
+    else {
+        // After the section's last line that isn't empty.
+        let last = end
+        while (last - 1 > head && !lines[last - 1].trim()) last--
+        lines.splice(last, 0, `${key}=${value}`)
+    }
+    return lines.join('\n') + '\n'
+}
 
 /** Every picture the viewer opens and Convert Images… reads. */
 const PICTURE = /\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i
@@ -44,10 +83,11 @@ const TARGETS = [
  * @param {object} deps
  * @param {(name: string, data: Uint8Array) => Promise<any>} deps.texture  the server's decoding
  * @param {(name: string, to: string, quality: number, mips: number, data: Uint8Array) => Promise<Uint8Array>} deps.convert  the server's conversion
+ * @param {(name: string, settings: string, data: Uint8Array) => Promise<any>} deps.icons  the server's icons of a picture
  * @param {string} deps.mapScheme  maps opened as folders
  * @param {(file: string) => string | null} deps.mapOf  the map a path inside one is in
  */
-function registerImages(context, {texture, convert, mapScheme, mapOf}) {
+function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
 
     /** The page, its script and style from `webview/`. */
@@ -55,7 +95,7 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
         const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('texture.css')}">
 </head><body>
 <div id="loading" class="message"><p>Decoding…</p></div>
@@ -65,7 +105,7 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
     <div class="group" id="mips"><span class="label">Mip</span></div>
     <div class="group" id="channels"><span class="label" id="channels-label">Channels</span></div>
     <div class="group" id="background"><span class="label">Background</span></div>
-    <div class="group">
+    <div class="group zoom">
       <button id="zoom-out" title="Zoom out (−)">−</button>
       <span id="zoom-value" class="zoom-value"></span>
       <button id="zoom-in" title="Zoom in (+)">+</button>
@@ -74,6 +114,7 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
     </div>
     <div class="spacer"></div>
     <span id="info" class="info"></span>
+    <button id="as-icon" title="Every set's icons made from this picture, and its own settings (its .bni)">As Icon</button>
     <button id="convert" title="Write this picture as BLP, PNG, TGA or JPEG beside it">Convert…</button>
     <button id="save" title="Save this mip as PNG">Save PNG</button>
   </div>
@@ -81,6 +122,7 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
     <div id="frame" class="frame checker"><canvas id="canvas"></canvas></div>
     <div id="missing" class="message" hidden><p id="missing-text"></p></div>
   </div>
+  <div id="icons" class="icons" hidden></div>
   <div class="status">
     <span id="pixel" class="pixel" hidden>
       <span id="pos"></span><span id="swatch" class="swatch"></span><span id="rgba"></span><span id="hex"></span>
@@ -105,6 +147,10 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
         window.setStatusBarMessage(`Saved ${workspace.asRelativePath(target)}`, 3000)
     }
 
+    /** The open viewers by their file's URI (for the tests): the last
+     * icons shown, and the page's messages as if it sent them. */
+    const views = new Map()
+
     const editor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         resolveCustomEditor(document, panel) {
@@ -115,6 +161,44 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
             const icon = ['wpm', 'tga', 'shd', 'blp'].includes(ext) ? ext : 'blp'
             panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', `${icon}.svg`)
             webview.html = html(webview)
+            const view = {preview: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v})}
+            views.set(uri.toString(), view)
+
+            const settingsUri = uri.with({path: uri.path.replace(/\.[^./]+$/, '.bni')})
+            /** The `.bni`'s text as edited: its open editor's, else the disk's, else none. */
+            const settingsText = async () => {
+                const open = workspace.textDocuments.find(d => d.uri.toString() === settingsUri.toString())
+                if (open) return open.getText()
+                try {
+                    return Buffer.from(await workspace.fs.readFile(settingsUri)).toString('utf8')
+                } catch {
+                    return ''
+                }
+            }
+            const preview = async () => {
+                try {
+                    const data = await workspace.fs.readFile(uri)
+                    view.preview = await icons(uri.fsPath, await settingsText(), data)
+                    webview.postMessage({type: 'icons', preview: view.preview})
+                } catch (e) {
+                    webview.postMessage({type: 'icons', preview: {error: e instanceof Error ? e.message : String(e)}})
+                }
+            }
+            /** A line of the `.bni`'s `[icon]` (see the header). */
+            const setSetting = async (key, value) => {
+                const before = await settingsText()
+                const after = withSetting(before, key, value)
+                if (after === before) return
+                const open = workspace.textDocuments.find(d => d.uri.toString() === settingsUri.toString())
+                if (open) {
+                    const edit = new WorkspaceEdit()
+                    edit.replace(settingsUri, new Range(0, 0, open.lineCount, 0), after)
+                    await workspace.applyEdit(edit)
+                } else {
+                    await workspace.fs.writeFile(settingsUri, Buffer.from(after, 'utf8'))
+                }
+                await preview()
+            }
 
             const load = async () => {
                 try {
@@ -127,17 +211,31 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
             const dir = uri.with({path: path.posix.dirname(uri.path)})
             const watcher = workspace.createFileSystemWatcher(new RelativePattern(dir, path.posix.basename(uri.path)))
             const fail = e => window.showErrorMessage(`WC3: ${e instanceof Error ? e.message : e}`)
+            const settingsWatcher = workspace.createFileSystemWatcher(new RelativePattern(dir, path.posix.basename(settingsUri.path)))
             const subscriptions = [
                 watcher,
+                settingsWatcher,
                 watcher.onDidChange(load),
                 watcher.onDidCreate(load),
-                webview.onDidReceiveMessage(msg => {
-                    if (msg.type === 'ready') load()
-                    else if (msg.type === 'save') saveMip(uri, msg.mip, msg.png).catch(fail)
-                    else if (msg.type === 'convert') commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
-                }),
+                settingsWatcher.onDidChange(preview),
+                settingsWatcher.onDidCreate(preview),
+                settingsWatcher.onDidDelete(preview),
+                workspace.onDidChangeTextDocument(e => e.document.uri.toString() === settingsUri.toString() && preview()),
+                webview.onDidReceiveMessage(msg => onMessage(msg)),
             ]
-            panel.onDidDispose(() => subscriptions.forEach(d => d.dispose()))
+            /** The page's message; what it starts, to wait on. */
+            function onMessage(msg) {
+                if (msg.type === 'ready') return load()
+                if (msg.type === 'save') return saveMip(uri, msg.mip, msg.png).catch(fail)
+                if (msg.type === 'convert') return commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
+                if (msg.type === 'icons') return preview()
+                if (msg.type === 'iconSetting') return setSetting(msg.key, msg.value).catch(fail)
+                return undefined
+            }
+            panel.onDidDispose(() => {
+                views.delete(uri.toString())
+                subscriptions.forEach(d => d.dispose())
+            })
         },
     }
 
@@ -251,6 +349,7 @@ function registerImages(context, {texture, convert, mapScheme, mapOf}) {
         window.registerCustomEditorProvider('wc3.image', editor, {supportsMultipleEditorsPerDocument: true}),
         commands.registerCommand('wc3.image.convert', convertImages),
     )
+    return views
 }
 
-module.exports = {registerImages, PICTURE}
+module.exports = {registerImages, withSetting, PICTURE}

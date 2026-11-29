@@ -109,6 +109,37 @@ pub struct Project {
     pub externals: Vec<(String, Vec<String>)>,
     /// `[test]`: how Test Map runs the game with the map (`crate::test_map`).
     pub test: Test,
+    /// `[icons]`: icons made from their sources (`crate::icons`).
+    pub icons: Icons,
+}
+
+/// `[icons]`: where the icons' sources are, and how they're made
+/// (`crate::icons`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Icons {
+    /// `source=`: the folder of the icons' sources (pictures, each with a
+    /// `.bni` of the same name, and the project's sets, folders with a
+    /// `set.bni`), resolved against the project's folder; `icons` when left
+    /// out. Never built into the map.
+    pub source: PathBuf,
+    /// `set=`: the set an icon is made with when its own `.bni` doesn't
+    /// say: a set's name; `classic` when left out.
+    pub set: String,
+    /// `quality=`: BLP's JPEG quality, 1 to 100; 90 when left out.
+    pub quality: u8,
+}
+
+impl Icons {
+    /// The defaults for a project in `root`.
+    pub fn new(root: &Path) -> Icons {
+        Icons { source: root.join("icons"), set: "classic".into(), quality: 90 }
+    }
+}
+
+impl Default for Icons {
+    fn default() -> Icons {
+        Icons::new(Path::new(""))
+    }
 }
 
 /// `[test]`: Test Map's settings.
@@ -394,6 +425,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
     let mut build_places: Vec<(usize, usize, usize)> = Vec::new();
     let mut project = Project {
         root: root.to_path_buf(),
+        icons: Icons::new(root),
         ..Project::default()
     };
     let mut issues = Vec::new();
@@ -559,12 +591,32 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
+            "icons" => {
+                for item in items {
+                    let Some(name) = key_of(item, &mut issues) else { continue };
+                    let key = item.key.as_ref().expect("a key");
+                    let one = match item.fields.as_slice() {
+                        [f] => Some(f.text().trim().to_string()),
+                        _ => None,
+                    };
+                    match (name, one) {
+                        ("source", Some(v)) if !v.is_empty() => project.icons.source = resolve(root, &v),
+                        ("set", Some(v)) if !v.is_empty() => project.icons.set = v,
+                        ("quality", Some(v)) => match v.parse::<u8>() {
+                            Ok(q @ 1..=100) => project.icons.quality = q,
+                            _ => issues.push(at_name(key, Level::Error, "'quality' is a number from 1 to 100".into())),
+                        },
+                        ("source" | "set", _) => issues.push(at_name(key, Level::Error, format!("'{name}' takes one value"))),
+                        _ => unknown_key(item, "icons", &mut issues),
+                    }
+                }
+            }
             // An empty name is already a bni-rs lint warning.
             "" => {}
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external] or [test])"),
+                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test] or [icons])"),
             )),
         }
     }
@@ -614,6 +666,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "map" => "root",
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window' or 'command",
+        "icons" => "source', 'set' or 'quality",
         _ => "?",
     };
     issues.push(at_name(

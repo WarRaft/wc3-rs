@@ -130,6 +130,10 @@ pub enum ClientMsg {
     /// `tga`), `u8` quality (BLP, JPEG), `u8` mips (BLP; 0: all), `data`.
     /// Answered at once by `Converted`.
     Convert { request: u32, name: String, to: String, quality: u8, mips: u8, data: Vec<u8> },
+    /// Kind 11. A picture shown as an icon (`icons::preview`): its path,
+    /// its `.bni`'s text (as edited, maybe not saved; empty without one),
+    /// `data`. Answered at once by `Icons`.
+    Icons { request: u32, name: String, settings: String, data: Vec<u8> },
 }
 
 /// The operations of `ClientMsg::Fs`, in wire order.
@@ -230,6 +234,9 @@ pub enum ServerMsg {
     /// Kind 135. The answer to `ClientMsg::Convert` number `request`:
     /// error (empty if it converted), then the file's bytes.
     Converted { request: u32, error: String, data: Vec<u8> },
+    /// Kind 136. The answer to `ClientMsg::Icons` number `request`: JSON
+    /// (`icons::preview`).
+    Icons { request: u32, json: String },
     /// Kind 134. What the server is busy with (`status`): its steps, the
     /// outermost first (a list of strings); empty when it's done. Sent
     /// when it changes, and only for work that lasts.
@@ -311,6 +318,7 @@ mod kind {
     pub const TEXTURE: u8 = 8;
     pub const OBJECTS: u8 = 9;
     pub const CONVERT: u8 = 10;
+    pub const ICONS: u8 = 11;
     pub const FILE: u8 = 128;
     pub const LEGEND: u8 = 129;
     pub const ANSWER: u8 = 130;
@@ -319,6 +327,7 @@ mod kind {
     pub const OBJECTS_ANSWER: u8 = 133;
     pub const STATUS: u8 = 134;
     pub const CONVERTED: u8 = 135;
+    pub const ICONS_ANSWER: u8 = 136;
 }
 
 /// Reads one frame: `Ok(None)` at a clean end of input (between frames).
@@ -395,6 +404,7 @@ impl ClientMsg {
             },
             kind::TEXTURE => ClientMsg::Texture { request: r.u32()?, name: r.string()?, data: r.bytes()? },
             kind::OBJECTS => ClientMsg::Objects { request: r.u32()?, op: r.u8()?, name: r.string()?, data: r.bytes()? },
+            kind::ICONS => ClientMsg::Icons { request: r.u32()?, name: r.string()?, settings: r.string()?, data: r.bytes()? },
             kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, mips: r.u8()?, data: r.bytes()? },
             _ => return Ok(None),
         };
@@ -475,6 +485,13 @@ impl ClientMsg {
                 w.u8(*mips);
                 w.bytes(data);
                 kind::CONVERT
+            }
+            ClientMsg::Icons { request, name, settings, data } => {
+                w.u32(*request);
+                w.string(name);
+                w.string(settings);
+                w.bytes(data);
+                kind::ICONS
             }
         };
         w.frame(kind)
@@ -606,6 +623,11 @@ impl ServerMsg {
                 w.bytes(data);
                 kind::CONVERTED
             }
+            ServerMsg::Icons { request, json } => {
+                w.u32(*request);
+                w.string(json);
+                kind::ICONS_ANSWER
+            }
             ServerMsg::Status { steps } => {
                 w.list(steps, |w, s| w.string(s));
                 kind::STATUS
@@ -695,6 +717,7 @@ impl ServerMsg {
                 },
             },
             kind::OBJECTS_ANSWER => ServerMsg::Objects { request: r.u32()?, error: r.string()?, data: r.bytes()? },
+            kind::ICONS_ANSWER => ServerMsg::Icons { request: r.u32()?, json: r.string()? },
             kind::CONVERTED => ServerMsg::Converted { request: r.u32()?, error: r.string()?, data: r.bytes()? },
             kind::STATUS => ServerMsg::Status { steps: r.list(|r| r.string())? },
             _ => return Ok(None),

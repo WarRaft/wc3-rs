@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['images']
+const CURRENT = ['icons']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,36 +83,62 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'images', run: async () => {
-            log('Pictures: a folder converted (TGA to PNG), a PNG picked to BLP, the folder to TGA again with what is there skipped; BLP and PNG open in the one viewer')
-            const dir = path.join(root, 'pictures')
-            fs.rmSync(dir, {recursive: true, force: true})
-            fs.mkdirSync(path.join(dir, 'deep'), {recursive: true})
-            // 64x64 TGA, top row first: a red to blue gradient, half clear at the bottom.
-            const tga = Buffer.alloc(18 + 64 * 64 * 4)
+        {name: 'icons', run: async () => {
+            log('As Icon: a picture of the icons folder, every set made of it; a set of the project extending classic with a parameter; the settings changed on the page written into its .bni, the preview following')
+            const icons = path.join(root, 'icons')
+            fs.rmSync(icons, {recursive: true, force: true})
+            fs.mkdirSync(path.join(icons, 'sets', 'gilded'), {recursive: true})
+            // A 128x128 TGA: rings of colour; written as PNG by Convert Images.
+            const tga = Buffer.alloc(18 + 128 * 128 * 4)
             tga.set([0, 0, 2], 0)
-            tga.writeUInt16LE(64, 12)
-            tga.writeUInt16LE(64, 14)
+            tga.writeUInt16LE(128, 12)
+            tga.writeUInt16LE(128, 14)
             tga.set([32, 0x28], 16)
-            for (let i = 0; i < 64 * 64; i++) tga.set([(i % 64) * 4, 64, 255 - (i % 64) * 4, i < 64 * 32 ? 255 : 128], 18 + i * 4)
-            fs.writeFileSync(path.join(dir, 'deep', 'Gradient.tga'), tga)
-            const folder = vscode.Uri.file(dir)
-            let r = await vscode.commands.executeCommand('wc3.image.convert', folder, [folder], {to: 'png'})
-            check(r.converted.length === 1 && fs.existsSync(path.join(dir, 'deep', 'Gradient.png')), `the folder's TGA to PNG: ${r.converted.map(f => path.basename(f))}`)
-            const png = vscode.Uri.file(path.join(dir, 'deep', 'Gradient.png'))
-            r = await vscode.commands.executeCommand('wc3.image.convert', png, [png], {to: 'blp', quality: 90, mips: 0})
-            const blp = path.join(dir, 'deep', 'Gradient.blp')
-            check(r.converted.length === 1 && fs.readFileSync(blp).subarray(0, 4).toString() === 'BLP1', 'the PNG picked to BLP1')
-            r = await vscode.commands.executeCommand('wc3.image.convert', folder, [folder], {to: 'tga', existing: 'skip'})
-            check(r.converted.length === 0 && r.skipped.length === 3 && r.failed.length === 0, `the folder to TGA: the TGA itself and the two that would write over it left alone (${r.skipped.length})`)
-            for (const file of [blp, png.fsPath]) {
-                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-                const tab = await until(() => vscode.window.tabGroups.activeTabGroup.activeTab, 'a tab')
-                check(tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'wc3.image', `${path.basename(file)} in the image viewer`)
-                await shot(path.basename(file).replace('.', '-'))
+            for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+                const r = Math.hypot(x - 64, y - 64)
+                tga.set([40 + (r * 3) % 200, 120, 255 - (r * 4) % 255, 255], 18 + (y * 128 + x) * 4)
             }
+            fs.writeFileSync(path.join(icons, 'Fireball.tga'), tga)
+            await vscode.commands.executeCommand('wc3.image.convert', vscode.Uri.file(icons), [vscode.Uri.file(path.join(icons, 'Fireball.tga'))], {to: 'png'})
+            fs.rmSync(path.join(icons, 'Fireball.tga'))
+            // A gold border for the project's own set.
+            const frame = Buffer.alloc(18 + 64 * 64 * 4)
+            frame.set([0, 0, 2], 0)
+            frame.writeUInt16LE(64, 12)
+            frame.writeUInt16LE(64, 14)
+            frame.set([32, 0x28], 16)
+            for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+                const edge = Math.min(x, y, 63 - x, 63 - y) < 5
+                frame.set(edge ? [0, 190, 255, 255] : [0, 0, 0, 0], 18 + (y * 64 + x) * 4)
+            }
+            fs.writeFileSync(path.join(icons, 'sets', 'gilded', 'gold.tga'), frame)
+            fs.writeFileSync(path.join(icons, 'sets', 'gilded', 'set.bni'), '[set]\nname=gilded\ntitle=Gilded\nextends=classic\n\n[params]\nshine=1,1,1.6\n\n[BTN]\npath=ReplaceableTextures\\CommandButtons\\BTN%name%.blp\nfit=64\nbrightness=%shine%\noverlay=gold.tga\n')
+            const picture = vscode.Uri.file(path.join(icons, 'Fireball.png'))
+            await vscode.commands.executeCommand('vscode.open', picture)
+            const view = await until(() => api.imageViews.get(picture.toString()), 'the viewer open')
+            await sleep(1500)
+            await view.receive({type: 'icons'})
+            const p = view.preview
+            check(p && p.inSource && p.set === 'classic', `in the icons folder, made with classic by default: ${JSON.stringify({inSource: p?.inSource, set: p?.set, error: p?.error})}`)
+            check(p.sets.map(s => s.name).join(',') === 'classic,reforged,gilded', `the sets: ${p.sets.map(s => s.name)}`)
+            check(p.sets.every(s => s.issues.length === 0 && s.variants.every(v => v.png)), 'every variant of every set made')
+            check(p.sets[2].variants.map(v => v.name).join(',') === 'BTN,DISBTN,PASBTN,DISPASBTN,ATC,DISATC', "gilded's BTN in classic's place")
+            await view.receive({type: 'iconSetting', key: 'set', value: 'gilded'})
+            await view.receive({type: 'iconSetting', key: 'shine', value: '1.6'})
+            const bni = fs.readFileSync(path.join(icons, 'Fireball.bni'), 'utf8')
+            check(bni === '[icon]\nset=gilded\nshine=1.6\n', `Fireball.bni written: ${JSON.stringify(bni)}`)
+            check(view.preview.set === 'gilded' && view.preview.sets[2].params[0].value === '1.6', 'the preview follows it')
+            // The page itself in As Icon: the button.
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(dir, {recursive: true, force: true})
+            await vscode.commands.executeCommand('vscode.open', picture)
+            const again = await until(() => api.imageViews.get(picture.toString()), 'the viewer open again')
+            await sleep(1500)
+            again.show('icon')
+            await until(() => again.preview, 'the page asked for its icons')
+            await sleep(1500)
+            await shot('icons')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(icons, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

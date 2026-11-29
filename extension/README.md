@@ -229,6 +229,10 @@ imports in their editors, and every file of it as text too.
   `+` `-`, `[` `]` for the mips), read the pixel under the cursor, save
   the mip as PNG. It reloads when the file changes. A pathing map
   (`.wpm`) and a shadow map (`.shd`) open there as pictures.
+- As Icon (the viewer's): every icon set's variants of the picture
+  (classic's BTN, DISBTN, PASBTN …, Reforged's, the project's own sets
+  from the icons folder), the set and its parameters picked there and
+  written into the picture's `.bni` of the same name.
 - Convert Images… (the viewer's Convert…, or the Explorer's menu on any
   number of pictures and folders): each picture written beside itself as
   BLP (JPEG at a quality, every mip or as many as asked), PNG, TGA or
