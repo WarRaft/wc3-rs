@@ -108,13 +108,14 @@ item's details are in its section below):
     game's frame files are seen (`unknown-name`): the workspace's
     `check_arguments`, with the objects' ids'; `index::string_arguments`.
     A code check of CruiserCommand as fast as before. e2e `strings`.
-    - done: a link on an id there (`file_links`: `object:<kinds>`) to
-    its object in the World Editor's object editor: the file's project's
-    editor opened (`wc3.showObject`), the object of the first kind that
-    has it picked and scrolled to (`Panel::showObject`). e2e `rawcodes`.
-    The game's natives say nothing of
-    rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
-    `@color`, `@file`, `@frame`) added, in the copy or upstream.
+  - done: a link on an object's id there (`file_links`:
+    `object:<kinds>`) to the object in the World Editor's object editor:
+    the file's project's editor opened (`wc3.showObject`), the object of
+    the first kind that has it picked and scrolled to
+    (`Panel::showObject`). e2e `rawcodes`.
+  - The game's natives say nothing of rawcodes, colors, files or frames
+    yet: jassdoc has no such tags; they come with the user's own base of
+    the natives (low priority, above).
 - **MCP: what the editor can do and the agent can't yet** (see
   [MCP](#mcp); navigation, `code_definition` / `code_references` /
   `code_symbols`, is done). In order:
