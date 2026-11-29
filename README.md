@@ -31,13 +31,17 @@ item's details are in its section below):
     stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
   - the AI editor, in steps: (1) done: `../wai-rs` reads and writes
     `.wai` (Blizzard's two byte for byte; the community's layout
-    corrected on them); (2) its text form, as the other files have
-    (BNI in VS Code, MCP tools); (3) the AI Editor's panel in the World
+    corrected on them); (2) done: its text form, as the other files
+    have (`wai_rs::text`: BNI, a condition's test as a trigger's line;
+    the server's `ai.rs`, the functions' parameter counts from the
+    layers' `TriggerData.txt` and `AIEditorData.txt`, `Names::
+    ai_functions`; VS Code shows and saves it, e2e `wai`; MCP
+    `wai_text`, `wai_write`); (3) the AI Editor's panel in the World
     Editor (heroes and skills, build, harvest, targets, groups and
     waves, conditions as the trigger editor's phrases); (4) the script
-    it makes (`.ai` over `common.ai`), as World Editor's Export: needs
-    scripts World Editor made to fit (Blizzard's `Scripts\*.ai` are
-    written by hand, not exported).
+    it makes (`.ai` over `common.ai`), as World Editor's Export: the
+    user's exports of Blizzard's two (`../wai-rs/tests/blizzard`) to
+    fit.
 - **Languages as sections** (see [Languages](#languages)): done. The
   sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
   `enable`, `[jass] strict` and `file=`), a file's header settings, lint
