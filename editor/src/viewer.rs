@@ -63,6 +63,21 @@ pub const PACK: u8 = 9;
 /// Its answer: strings `id`, `1` and what was done (JSON), or `0` and why
 /// not; then each file, its name and its bytes.
 pub const PACKED: u8 = 10;
+/// The game's files (the storage explorer): strings `id`, a file of the
+/// project (its `wc3.bni` ...), the graphics (empty the project's, `sd`,
+/// `hd`). Its answer ([`LISTED`]): `id`, every file's name (`\\n` apart).
+pub const LIST: u8 = 11;
+pub const LISTED: u8 = 12;
+/// A file of the game's: `id`, a file of the project, the graphics, its
+/// name, `mdl` for a model as its text form (MDL). Its answer ([`READ_ANSWER`]): `id`, `1` and its bytes, or `0`
+/// and why not.
+pub const READ: u8 = 13;
+pub const READ_ANSWER: u8 = 14;
+/// A texture's picture, small: `id`, a file of the project, the graphics,
+/// its name, its largest side. Its answer ([`THUMBED`]): `id`, `1` and a
+/// PNG, or `0` and why not.
+pub const THUMB: u8 = 15;
+pub const THUMBED: u8 = 16;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -76,8 +91,9 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB), body))) => {
                 let frames = match kind {
+                    LIST | READ | THUMB => vec![viewer.storage_answer(kind, &body)],
                     VIEW => viewer.answer(&body),
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
@@ -208,6 +224,57 @@ impl Viewer {
             Ok((text, said)) => frame(EDITED, &[id.as_bytes(), b"1", text.as_bytes(), said.as_bytes()]),
             Err(e) => frame(EDITED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
         }
+    }
+
+    /// The answer to a [`LIST`], [`READ`] or [`THUMB`] body: the game's
+    /// files of the project, its SD or HD ones when said.
+    pub fn storage_answer(&mut self, kind: u8, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, file) = (text(0), text(1));
+        self.hd = match text(2).as_str() {
+            "sd" => Some(false),
+            "hd" => Some(true),
+            _ => None,
+        };
+        let (game, _) = self.game(Path::new(&file));
+        let out = match kind {
+            LIST => {
+                let mut names = game.names();
+                names.sort_unstable_by_key(|n| n.to_ascii_lowercase());
+                names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                frame(LISTED, &[id.as_bytes(), names.join("\n").as_bytes()])
+            }
+            READ => match game.read(&text(3)) {
+                Some((bytes, _)) if text(4) == "mdl" => match mdx_rs::parse_file(&bytes).map_err(|e| e.to_string()).and_then(|m| mdx_rs::mdl::to_mdl(&m)) {
+                    Ok(t) => frame(READ_ANSWER, &[id.as_bytes(), b"1", t.as_bytes()]),
+                    Err(e) => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{}: {e}", text(3)).as_bytes()]),
+                },
+                Some((bytes, _)) => frame(READ_ANSWER, &[id.as_bytes(), b"1", &bytes]),
+                None => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{} isn't in the game's files", text(3)).as_bytes()]),
+            },
+            _ => {
+                let size: u32 = text(4).parse().unwrap_or(96);
+                match crate::textures::capped(game, &text(3), size) {
+                    Ok((w, h, rgba)) => {
+                        // Down to `size` at most (the mip under it may be bigger than asked when it's the smallest).
+                        let k = (w.max(h) as f32 / size as f32).ceil().max(1.0) as u32;
+                        let (sw, sh) = ((w / k).max(1), (h / k).max(1));
+                        let mut small = Vec::with_capacity((sw * sh * 4) as usize);
+                        for y in 0..sh {
+                            for x in 0..sw {
+                                let at = (((y * k) * w + x * k) * 4) as usize;
+                                small.extend_from_slice(&rgba[at..at + 4]);
+                            }
+                        }
+                        frame(THUMBED, &[id.as_bytes(), b"1", &crate::png::encode(sw, sh, &small)])
+                    }
+                    Err(e) => frame(THUMBED, &[id.as_bytes(), b"0", e.as_bytes()]),
+                }
+            }
+        };
+        self.hd = None;
+        out
     }
 
     /// The answer to a [`SOUND`] body.

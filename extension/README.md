@@ -108,6 +108,17 @@ imports in their editors, and every file of it as text too.
   isn't saved. **Convert Model (MDX ⇄ MDL)** (the editor's title bar,
   the explorer's menu) writes a `.mdx` as the `.mdl` beside it and a
   `.mdl` (as it is now, saved or not) as the `.mdx`.
+- **Explore the Game's Files** (a `wc3.bni`'s menu, the palette), as
+  WhiteoutFlakes' storage explorer: a project's game files (its game
+  folders' archives or Reforged's storage, its roots; the SD or HD ones)
+  as folders of tiles, each texture and model pictured as it comes into
+  view (a texture made small by the viewer's process, a model drawn by
+  the page with the model viewer's renderer, cut to what it draws), a
+  search over every name (`*` any letters). A file opens read-only
+  (`wc3game:`, the game's files as a file system: a model as MDL in the
+  model viewer, its textures and SD or HD found as for the project's own;
+  a texture in the texture viewer), and is copied into the project to be
+  changed (`viewer::LIST`, `READ`, `THUMB`).
 - JASS syntax highlighting (`.j`, `.pld`, `.ai`): comments, string/rawcode
   literals, bracket matching, indent-on-keyword rules for
   `function`/`if`/`loop`/`globals` blocks.

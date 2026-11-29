@@ -27,6 +27,11 @@ const SOUND = 7
 const SOUNDED = 8
 const PACK = 9
 const PACKED = 10
+/** The storage explorer's: `viewer::LIST`, `READ`, `THUMB` and their answers. */
+const LIST = 11
+const READ = 13
+const THUMB = 15
+const STORAGE_ANSWERS = new Set([12, 14, 16])
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
@@ -69,6 +74,24 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const sounds = new Map()
     /** The frames written, by id. */
     const packs = new Map()
+    /** The storage explorer's requests, by id: each its answer's parts. */
+    const requests = new Map()
+    /** A request of `kind` with `parts` (its id first): its answer's parts but the id. */
+    function request(kind, ...parts) {
+        const id = String(++next)
+        return new Promise(resolve => {
+            requests.set(id, resolve)
+            process().stdin.write(frame(kind, id, ...parts))
+        })
+    }
+    /** A model drawn apart from a view: its info and its objects' frame. */
+    function viewModel(file, bytes, graphics, cap = 128) {
+        const id = String(++next)
+        return new Promise(resolve => {
+            byId.set(id, (info, body) => resolve({info, body}))
+            process().stdin.write(frame(VIEW, id, file, '-1', String(cap), bytes, '', '', '', graphics ?? ''))
+        })
+    }
 
     /**
      * `view`'s model as `format` (`gltf`: a .glb; `classic`: an 800 .mdx),
@@ -151,7 +174,18 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 const kind = pending[4]
                 const body = pending.subarray(5, 5 + len)
                 pending = pending.subarray(5 + len)
-                if (kind === PACKED) {
+                if (STORAGE_ANSWERS.has(kind)) {
+                    // Its parts: id, then the rest.
+                    const out = []
+                    for (let at = 0; at < body.length;) {
+                        const len = body.readUInt32LE(at)
+                        out.push(Buffer.from(body.subarray(at + 4, at + 4 + len)))
+                        at += 4 + len
+                    }
+                    const id = out.shift().toString('utf8')
+                    requests.get(id)?.(out)
+                    requests.delete(id)
+                } else if (kind === PACKED) {
                     const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
                     const [id, a] = read(0)
                     const [ok, b] = read(a)
@@ -207,7 +241,9 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 } else if (kind === OBJECTS && answering) {
                     const {view, info} = answering
                     answering = null
-                    if (view && !view.disposed) {
+                    // A model asked for apart from a view (the storage explorer's thumbnails).
+                    if (typeof view === 'function') view(info, new Uint8Array(body))
+                    else if (view && !view.disposed) {
                         view.info = info
                         view.panel.webview.postMessage({type: 'view', info, body: new Uint8Array(body)})
                     }
@@ -449,6 +485,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         }),
         {dispose: () => child?.kill()},
     )
+    views.storage = {request, viewModel, LIST, READ, THUMB}
     return views
 }
 

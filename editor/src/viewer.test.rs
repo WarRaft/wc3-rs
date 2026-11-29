@@ -232,3 +232,38 @@ fn the_games_model_of_its_name() {
     assert!(info.contains("\"name\":\"Theirs\"") && info.contains("\"graphics\":\"hd\"") && info.contains("\"shown\":\"game\""), "{info}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+
+#[test]
+fn the_games_files_listed_read_and_shown_small() {
+    let dir = std::env::temp_dir().join(format!("wc3-viewer-storage-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(game.join("Textures")).unwrap();
+    std::fs::write(game.join("Textures/Red.tga"), {
+        let mut t = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 0, 100, 0, 32, 8];
+        t.extend(std::iter::repeat_n([0u8, 0, 255, 255], 200 * 100).flatten());
+        t
+    })
+    .unwrap();
+    std::fs::write(game.join("Units.txt"), b"[x]").unwrap();
+    std::fs::write(dir.join("wc3.bni"), format!("[project]\ngame=\"{}\"\n", game.display())).unwrap();
+    let manifest = dir.join("wc3.bni");
+    let ask = |v: &mut Viewer, kind: u8, more: &[&[u8]]| {
+        let mut body = Vec::new();
+        for p in [&b"1"[..], manifest.to_string_lossy().as_bytes(), b""].iter().chain(more) {
+            body.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            body.extend_from_slice(p);
+        }
+        let f = v.storage_answer(kind, &body);
+        (f[4], parts(&f[5..]).into_iter().map(|p| p.to_vec()).collect::<Vec<_>>())
+    };
+    let mut v = Viewer::default();
+    let (k, p) = ask(&mut v, LIST, &[]);
+    assert_eq!((k, String::from_utf8_lossy(&p[1]).into_owned()), (LISTED, "Textures\\Red.tga\nUnits.txt".to_string()));
+    let (k, p) = ask(&mut v, READ, &[b"Units.txt"]);
+    assert_eq!((k, p[1].as_slice(), p[2].as_slice()), (READ_ANSWER, &b"1"[..], &b"[x]"[..]));
+    // 200 by 100, at most 64: 50 by 25.
+    let (k, p) = ask(&mut v, THUMB, &[b"Textures\\Red.tga", b"64"]);
+    assert_eq!((k, &p[2][16..24]), (THUMBED, &[0, 0, 0, 50, 0, 0, 0, 25][..]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

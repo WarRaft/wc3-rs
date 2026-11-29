@@ -88,7 +88,11 @@ item's details are in its section below):
     file's name of Reforged's SD or HD files, `viewer::game_name`);
   - Done too: frames exported (PNGs, a sheet, a GIF; angles, transparent,
     cut: `editor/src/capture.rs`);
-  - WhiteoutFlakes: a storage explorer with thumbnails;
+  - Done too: the storage explorer (`extension/storage-explorer.js`:
+    the game's files as tiles with pictures, `wc3game:` read-only, copied
+    into the project): everything of WhiteoutFlakes' for Warcraft III
+    taken but its renderer's own lighting (IBL, shadows, bloom, depth of
+    field) and its other games;
   - Retera's: texture animations, particle emitters, ribbons, lights
     and attachments edited, cameras edited, sequences added and their
     extents.

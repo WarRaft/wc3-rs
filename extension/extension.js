@@ -3001,6 +3001,7 @@ module.exports = {
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)
+        const storageExplorers = require('./storage-explorer').registerStorageExplorer(context, modelViews.storage, pickManifest)
 
         sendRoots()
         context.subscriptions.push(
@@ -3011,7 +3012,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

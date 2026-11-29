@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-frames']
+const CURRENT = ['storage']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,42 +83,35 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-frames', run: async () => {
-            log("an animation's frames exported, as WhiteoutFlakes': Footman's Walk as PNGs cut to what they draw, as a sheet of 4 angles, and as a GIF")
-            const file = path.join(root, 'Footman.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
-            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: v.rendered.sequences.indexOf('Walk')})
-            await until(() => v.info.sequences[v.info.sequence]?.name === 'Walk', 'walking')
-            const out = path.join(root, 'frames')
-            fs.mkdirSync(out, {recursive: true})
-            const run = async (frames, what) => {
-                v.framesWritten = null
-                await test({frames, to: out})
-                await until(() => v.framesWritten, what, 120000)
-                return v.framesWritten
-            }
-            const pngs = await run({format: 'png', size: '256', fps: '15', angles: '1', transparent: true, crop: true}, 'PNGs written')
-            const size = f => {
-                const b = fs.readFileSync(f)
-                return [b.readUInt32BE(16), b.readUInt32BE(20)]
-            }
-            check(pngs.length === 12 && pngs.every(f => fs.readFileSync(f).subarray(1, 4).toString() === 'PNG'), `Walk (0.8 s) at 15 a second: ${pngs.length} PNGs, ${size(pngs[0]).join('x')} (cut)`)
-            const sheet = await run({format: 'sheet', size: '256', fps: '10', angles: '4', transparent: true, crop: false}, 'a sheet written')
-            const [sw, sh] = size(sheet[0])
-            check(sheet.length === 1 && sw === 256 * 8 && sh === 256 * 4, `a sheet of 4 angles: ${sw}x${sh}`)
-            const gif = await run({format: 'gif', size: '256', fps: '15', angles: '1', transparent: false, crop: true}, 'a GIF written')
-            check(fs.readFileSync(gif[0]).subarray(0, 6).toString() === 'GIF89a', `a GIF: ${path.basename(gif[0])}, ${fs.statSync(gif[0]).size} bytes`)
-            // The sheet, to look at.
+        {name: 'storage', run: async () => {
+            log("the storage explorer, as WhiteoutFlakes': the project's game files as folders of tiles, models and textures pictured; one opened read-only in the model viewer, one copied into the project")
+            const ex = await vscode.commands.executeCommand('wc3.storage.open', manifest.fsPath)
+            check(!!ex, 'opened')
+            const s = () => api.storageExplorers.get(root)?.state
+            await until(() => s()?.names > 1000, 'its files listed', 120000)
+            check(true, `${s().names} files`)
+            await vscode.commands.executeCommand('wc3.storage.test', {root, folder: 'Units\\Human\\Footman'})
+            await until(() => s()?.folder === 'Units\\Human\\Footman' && s().drawn >= 2, 'its models drawn', 120000)
+            check(true, `Units\\Human\\Footman: ${s().shown} tiles, ${s().drawn} models drawn`)
+            await shot('storage-footman')
+            const drawn = s().thumbs
+            await vscode.commands.executeCommand('wc3.storage.test', {root, folder: 'ReplaceableTextures\\TeamColor'})
+            await until(() => s()?.folder === 'ReplaceableTextures\\TeamColor' && s().thumbs >= drawn + 5, 'its textures pictured', 120000)
+            check(true, `ReplaceableTextures\\TeamColor: ${s().shown} tiles, ${s().thumbs - drawn} textures pictured`)
+            await shot('storage-textures')
+            await vscode.commands.executeCommand('wc3.storage.test', {root, search: 'footman*.mdx'})
+            await until(() => s()?.search === 'footman*.mdx' && s().shown >= 2, 'found')
+            check(true, `“footman*.mdx”: ${s().shown} found`)
+            // Opened from the game's files: the model viewer, read-only.
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Human\\Footman\\Footman.mdx'})
+            const view = await until(() => [...api.modelViews.entries()].find(([k, v]) => k.startsWith('wc3game:') && v.rendered)?.[1], 'drawn in the model viewer', 120000)
+            check(view.rendered.geosets === 2 && view.rendered.missing.length === 0, `the game's Footman in the model viewer: ${view.rendered.geosets} geosets, ${view.rendered.textures} textures`)
+            await shot('storage-opened')
+            const to = path.join(root, 'FootmanCopy.mdx')
+            const copied = await vscode.commands.executeCommand('wc3.storage.copy', {root, name: 'Units\\Human\\Footman\\Footman.mdx', to})
+            check(copied === to && fs.readFileSync(to).subarray(0, 4).toString() === 'MDLX', `copied into the project: ${path.basename(to)}`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(sheet[0]))
-            await shot('frames-sheet')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(out, {recursive: true, force: true})
-            fs.rmSync(file, {force: true})
+            fs.rmSync(to, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
