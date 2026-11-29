@@ -36,8 +36,15 @@ imports in their editors, and every file of it as text too.
   the view, R scales them (a drag each, shown as it goes), Delete
   deletes them with their triangles; the panel splits them off, puts
   team colour under them, makes their geosets' normals again or flips
-  them, gives them to a bone. Each is an `mdx-rs` operation done by the
-  viewer's process on the text, whose changed lines are replaced: the
+  them, gives them to a bone; with **Bones** (B) it picks bones, and W,
+  E, R move their pivots, the panel adds a bone (at the picked
+  vertices' middle, under the bone picked) and puts bones under another.
+  **Animate**: an animation at a frame (its line; Left and Right step),
+  the bones where they are then; Q picks bones, W, E, R set their
+  translation, rotation, scaling keys at the frame (from their values
+  there, in their parents' space, worked out by the viewer's process as
+  the animation is), Delete deletes their keys there. Each is an
+  `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one
   process for the window; a `.mdl` is the language `mdl` by

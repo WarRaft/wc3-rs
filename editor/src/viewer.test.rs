@@ -60,3 +60,32 @@ fn edited_by_operations() {
     let parts = parts(&f[5..]);
     assert_eq!((f[4], parts[0], parts[1]), (EDITED, &b"9"[..], &b"1"[..]));
 }
+
+/// Root turned 90 degrees about Z all through Stand (0-1000); Arm under
+/// it, its pivot at x 10.
+const ARM: &str = "Version {\n\tFormatVersion 800,\n}\nModel \"Arm\" {\n\tBlendTime 150,\n}\nSequences 1 {\n\tAnim \"Stand\" {\n\t\tInterval { 0, 1000 },\n\t}\n}\nBone \"Root\" {\n\tObjectId 0,\n\tRotation 2 {\n\t\tLinear,\n\t\t0: { 0, 0, 0.70710677, 0.70710677 },\n\t\t1000: { 0, 0, 0.70710677, 0.70710677 },\n\t}\n\tGeosetId None,\n\tGeosetAnimId None,\n}\nBone \"Arm\" {\n\tObjectId 1,\n\tParent 0,\n\tGeosetId None,\n\tGeosetAnimId None,\n}\nPivotPoints 2 {\n\t{ 0, 0, 0 },\n\t{ 10, 0, 0 },\n}\n";
+
+#[test]
+fn keys_set_by_drags_in_the_parents_space() {
+    let mut v = Viewer::default();
+    // Arm, turned with Root, is at (0, 10, 0) in the world.
+    let (info, _) = v.view(Path::new("/nowhere/Arm.mdl"), ARM.as_bytes(), 0, 64);
+    assert!(info.contains("\"skeleton\":{\"frames\":20,\"start\":0,\"end\":1000,\"step\":50,\"points\":[0,0,0,"), "{info}");
+    // Moved +10 along the world's x at 500: its key, in Root's turned space, is (0, -10, 0).
+    let (text, _) = v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_move", "node": "Arm", "frame": 500, "by": [10, 0, 0]}]"#, ARM.as_bytes()).unwrap();
+    let m = mdx_rs::mdl::parse(text.as_bytes()).unwrap();
+    let t = m.bones()[1].node.translation().unwrap();
+    let k = &t.keys[0];
+    assert!(k.frame == 500 && k.value[0].abs() < 1e-4 && (k.value[1] + 10.0).abs() < 1e-4, "{:?}", k);
+    // Turned 90 about the world's z, and scaled twice.
+    let (text, said) = v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_turn", "node": "Root", "frame": 500, "axis": [0, 0, 1], "angle": 90}, {"op": "key_scale", "node": "Arm", "frame": 500, "factor": 2}]"#, ARM.as_bytes()).unwrap();
+    let m = mdx_rs::mdl::parse(text.as_bytes()).unwrap();
+    let r = m.bones()[0].node.rotation().unwrap().keys.iter().find(|k| k.frame == 500).unwrap().value;
+    assert!((r[2] - 1.0).abs() < 1e-4 && r[3].abs() < 1e-4, "{r:?} {said}");
+    assert_eq!(m.bones()[1].node.scaling().unwrap().keys[0].value, [2.0; 3]);
+    assert!(v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_move", "node": "Arm", "frame": 5000, "by": [1, 0, 0]}]"#, ARM.as_bytes()).unwrap_err().contains("in no animation"));
+    // The keys at a frame deleted: whichever tracks have one.
+    let (text, said) = v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_delete", "node": "Root", "frame": 1000}]"#, ARM.as_bytes()).unwrap();
+    assert_eq!(mdx_rs::mdl::parse(text.as_bytes()).unwrap().bones()[0].node.rotation().unwrap().keys.len(), 1, "{said}");
+    assert!(v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_delete", "node": "Arm", "frame": 1000}]"#, ARM.as_bytes()).unwrap_err().contains("no key at 1000"));
+}

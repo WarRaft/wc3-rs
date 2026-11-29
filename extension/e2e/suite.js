@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-editing']
+const CURRENT = ['model-bones']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,43 +83,53 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-editing', run: async () => {
-            log('editing in the model viewer: the model as its file has it, its vertices and bones; a box of vertices picked, moved, given to a bone, deleted; each an edit of the text, undone by VS Code')
+        {name: 'model-bones', run: async () => {
+            log('bones and keys in the model viewer: a bone picked and its pivot moved, a bone added under it and put at the top; animating, a frame of Stand, a bone turned and moved there (its keys), its keys there deleted; all of it undone by VS Code')
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const view = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            await test({editing: true})
-            await until(() => view.rendered.editing && view.rendered.sequence === -2 && view.rendered.vertices > 500, 'editing: as the file has it', 30000)
-            check(view.rendered.geosets === 5 && view.rendered.bones === 40, `editing: ${view.rendered.geosets} geosets, ${view.rendered.vertices} vertices, ${view.rendered.bones} bones and helpers`)
-            await shot('editing')
-            // The upper part of the picture: the head.
             const doc = view.document
-            await test({box: [0, 0, 4000, 440]})
-            await until(() => view.rendered.picked > 0, 'vertices picked')
-            const picked = view.rendered.picked
-            check(picked > 10 && picked < 300, `picked: ${picked}`)
-            await shot('editing-picked')
             const before = doc.getText()
-            await test({drag: {tool: 'move', dx: 0, dy: -60}})
-            await until(() => view.rendered.said && !view.rendered.busy && doc.getText() !== before, 'moved', 30000)
-            check(/vertices .*moved by/.test(view.rendered.said), `moved: ${view.rendered.said.slice(0, 120)}`)
-            check(doc.isDirty, 'the text changed, not saved')
-            await until(() => view.rendered.picked === picked, 'still picked')
-            await shot('editing-moved')
-            await test({run: 'rig', bone: 'Bone_Head'})
-            await until(() => /given to Bone_Head/.test(view.rendered.said), 'rigged', 30000)
-            check(true, `rigged: ${view.rendered.said.slice(0, 120)}`)
-            const triangles = () => view.info?.triangles ?? 0
-            const had = triangles()
-            await test({run: 'delete'})
-            await until(() => /deleted/.test(view.rendered.said) && triangles() < had, 'deleted', 30000)
-            check(view.rendered.picked === 0, `deleted: ${had - triangles()} triangles; ${view.rendered.said.slice(0, 120)}`)
-            await shot('editing-deleted')
-            // VS Code's undo takes each back.
-            for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
+            const said = async (re, what) => {
+                await until(() => re.test(view.rendered.said) && !view.rendered.busy, what, 30000)
+                check(true, `${what}: ${view.rendered.said.slice(0, 140)}`)
+            }
+            const bone = name => view.info.bones.find(b => b.name === name)
+            // Editing: a bone's pivot moved.
+            await test({editing: true, pickBones: true})
+            await until(() => view.rendered.editing && view.rendered.sequence === -2, 'editing', 30000)
+            await test({boneNames: ['Bone_Head']})
+            const was = bone('Bone_Head').pivot
+            await test({drag: {tool: 'move', dx: 0, dy: -40}})
+            await said(/Bone_Head.*pivot/, 'its pivot moved')
+            await until(() => bone('Bone_Head').pivot[2] > was[2] + 1, 'drawn there')
+            check(true, `pivot: ${was.map(Math.round)} → ${bone('Bone_Head').pivot.map(Math.round)}`)
+            await shot('bones-pivot')
+            // A bone added under it, then put at the top.
+            await test({run: 'addBone', name: 'Bone_Plume'})
+            await said(/Bone_Plume.*added/, 'a bone added')
+            await until(() => bone('Bone_Plume')?.parent === 'Bone_Head', 'under Bone_Head')
+            await test({boneNames: ['Bone_Plume'], run: 'parent', parent: ''})
+            await said(/at the top/, 'at the top')
+            await until(() => bone('Bone_Plume')?.parent === null, 'drawn at the top')
+            check(true, 'its parent: none')
+            // Animating: Stand at 700; Bone_Head turned and moved there.
+            await test({mode: 'animate'})
+            await until(() => view.rendered.mode === 'animate' && view.rendered.sequence >= 0 && view.info.skeleton, 'animating', 30000)
+            await test({frame: 700, boneNames: ['Bone_Head']})
+            await until(() => view.rendered.frame === 700, 'at 700')
+            await test({drag: {tool: 'rotate', dx: 80, dy: 0}})
+            await said(/Bone_Head" Rotation: the key at 700/, 'turned there')
+            await test({drag: {tool: 'move', dx: 30, dy: 0}})
+            await said(/Bone_Head" Translation: the key at 700/, 'moved there')
+            check(view.rendered.frame === 700 && !view.rendered.playing, 'still at 700')
+            await shot('bones-key')
+            await test({run: 'keyDelete'})
+            await said(/key at 700 deleted/, 'its keys there deleted')
+            for (let i = 0; i < 6; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')

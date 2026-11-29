@@ -169,19 +169,25 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <select id="team" title="The player's colour"></select>
 <button id="frame" title="All of it in view (or a double click)"><i class="fa-solid fa-expand"></i></button>
 <button id="edit" title="Edit: the model as its file has it, its vertices and bones shown"><i class="fa-solid fa-pen"></i> Edit</button>
+<button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i> Animate</button>
 <span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
 <span id="about"></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="error" hidden></div>
 <div class="panel"><span id="picked"></span>
-<button id="do-all" title="Every vertex (Ctrl+A)">All</button><button id="do-none" title="None (Escape)">None</button>
-<button id="do-delete" title="Delete them and their triangles (Delete)"><i class="fa-solid fa-trash"></i> Delete</button>
+<button id="do-all" title="Every one (Ctrl+A)">All</button><button id="do-none" title="None (Escape)">None</button>
+<span class="edit-only"><button id="pick-bones" title="Pick bones, not vertices (B)"><i class="fa-solid fa-bone"></i> Bones</button></span>
+<span class="vertex-only"><button id="do-delete" title="Delete them and their triangles (Delete)"><i class="fa-solid fa-trash"></i> Delete</button>
 <button id="do-split" title="Their triangles into a geoset of their own">Split off</button>
 <button id="do-team" title="Team colour under their triangles">Team colour</button>
 <button id="do-normals" title="Their geosets' normals made again">Normals</button>
 <button id="do-flip" title="Their geosets turned inside out">Flip</button>
-<label>Bone <select id="rig-bone"></select></label><button id="do-rig" title="Give them to this bone">Rig</button>
+<label>Bone <select id="rig-bone"></select></label><button id="do-rig" title="Give them to this bone">Rig</button></span>
+<span class="edit-only"><input id="bone-name" placeholder="Bone_New" title="The new bone's name" size="10"><button id="do-add-bone" title="A bone at the picked vertices' middle, under the bone picked">Add bone</button>
+<label>Parent <select id="parent-bone"></select></label><button id="do-parent" title="The picked bones under this one">Set</button></span>
+<span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
+<button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>
 <div class="view"><canvas id="view"></canvas><div id="box" hidden></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>

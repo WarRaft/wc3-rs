@@ -141,8 +141,15 @@ impl Viewer {
         };
         let mut said = Vec::new();
         for (i, o) in list.iter().enumerate() {
-            let op = mdx_rs::edit::json::op(o, &other).map_err(|e| format!("operation {i}: {e}"))?;
-            said.push(serde_json::Value::String(mdx_rs::edit::apply(&mut m, &op).map_err(|e| format!("operation {i}: {e}"))?));
+            let ops = match o.get("op").and_then(serde_json::Value::as_str) {
+                Some("key_move" | "key_turn" | "key_scale") => pose_key(&m, o).map(|op| vec![op]),
+                Some("key_delete") => keys_at(&m, o),
+                _ => mdx_rs::edit::json::op(o, &other).map(|op| vec![op]),
+            }
+            .map_err(|e| format!("operation {i}: {e}"))?;
+            for op in ops {
+                said.push(serde_json::Value::String(mdx_rs::edit::apply(&mut m, &op).map_err(|e| format!("operation {i}: {e}"))?));
+            }
         }
         let text = mdx_rs::mdl::to_mdl(&m)?;
         Ok((text, serde_json::Value::Array(said).to_string()))
@@ -230,9 +237,31 @@ impl Viewer {
                 format!("{{\"name\":{},\"kind\":\"{kind}\",\"id\":{},\"parent\":{parent},\"pivot\":{:?}}}", json(&n.name.text()), n.object_id, pivot)
             })
             .collect();
+        // Where each bone and helper is at each frame baked (the
+        // animation's), in the list's order: x, y, z each.
+        let skeleton = match (bind, chosen) {
+            (false, Some(_)) => {
+                let sk = crate::anim::Skeleton::of(&shown);
+                let tl = crate::anim::Timeline::of(&shown);
+                let order: Vec<&mdx_rs::Node> = m.bones().iter().map(|b| &b.node).chain(m.helpers()).collect();
+                let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
+                for f in 0..tl.frames {
+                    let world = sk.world(&shown, &tl, f);
+                    for n in &order {
+                        let p = pivots.get(n.object_id as usize).copied().unwrap_or_default();
+                        let w = world.get(&n.object_id).copied().unwrap_or_else(crate::anim::identity);
+                        for k in 0..3 {
+                            points.push(format!("{}", w[k] * p[0] + w[4 + k] * p[1] + w[8 + k] * p[2] + w[12 + k]));
+                        }
+                    }
+                }
+                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"points\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, points.join(","))
+            }
+            _ => "null".to_string(),
+        };
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -264,6 +293,119 @@ fn only(m: &mdx_rs::Model, chosen: Option<usize>) -> mdx_rs::Model {
         }
     }
     out
+}
+
+/// A key set by a drag in the view (the viewer's own operations, made
+/// `set_key`s here): `node` at `frame` of the animation it's in, its
+/// translation moved by `by` (`key_move`: the world's x, y, z), its
+/// rotation turned about `axis` (the world's) by `angle` degrees
+/// (`key_turn`), its scaling times `factor` (`key_scale`); each from its
+/// value there, in its parent's space as the frame has it.
+fn pose_key(m: &mdx_rs::Model, o: &serde_json::Value) -> Result<mdx_rs::edit::Op, String> {
+    use mdx_rs::edit::json::{number, numbers, string};
+    use mdx_rs::edit::{Op, TrackKind};
+    let name = string(o, "node")?.ok_or("`node` is needed")?;
+    let frame = number(o, "frame")?.ok_or("`frame` is needed")?.round() as u32;
+    let seq = m.sequences().iter().find(|s| s.start <= frame && frame <= s.end).ok_or(format!("frame {frame} is in no animation"))?;
+    let node = m.bones().iter().map(|b| &b.node).chain(m.helpers()).find(|n| n.name.text() == name).ok_or(format!("no bone or helper named {name:?}"))?;
+    let globals = m.global_sequences();
+    let since = frame - seq.start;
+    // Its parent's matrix at the frame.
+    let only = only(m, m.sequences().iter().position(|s| std::ptr::eq(s, seq)));
+    let sk = crate::anim::Skeleton::of(&only);
+    let tl = crate::anim::Timeline::of(&only);
+    let world = sk.world_at(&only, &tl, frame, since);
+    let parent = node.parent().and_then(|p| world.get(&p)).copied().unwrap_or_else(crate::anim::identity);
+    let inv = inverse3(&parent);
+    let to_parent = |v: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| inv[r][0] * v[0] + inv[r][1] * v[1] + inv[r][2] * v[2]) };
+    let at = |track: TrackKind| -> Result<(), String> {
+        let global = match track {
+            TrackKind::Translation => node.translation().is_some_and(|t| t.global_sequence >= 0),
+            TrackKind::Rotation => node.rotation().is_some_and(|t| t.global_sequence >= 0),
+            TrackKind::Scaling => node.scaling().is_some_and(|t| t.global_sequence >= 0),
+        };
+        if global { Err(format!("{name:?}'s keys of it are a global sequence's: not set in an animation")) } else { Ok(()) }
+    };
+    let (track, value) = match o.get("op").and_then(serde_json::Value::as_str) {
+        Some("key_move") => {
+            at(TrackKind::Translation)?;
+            let by = numbers(o, "by")?.filter(|v| v.len() == 3).ok_or("`by`: [x, y, z]")?;
+            let t = crate::anim::value_at(node.translation(), [0.0; 3], frame, seq.start, seq.end, since, globals);
+            let d = to_parent([by[0], by[1], by[2]]);
+            (TrackKind::Translation, vec![t[0] + d[0], t[1] + d[1], t[2] + d[2]])
+        }
+        Some("key_turn") => {
+            at(TrackKind::Rotation)?;
+            let axis = numbers(o, "axis")?.filter(|v| v.len() == 3).ok_or("`axis`: [x, y, z]")?;
+            let angle = number(o, "angle")?.ok_or("`angle` is needed (degrees)")? as f32;
+            let a = to_parent([axis[0], axis[1], axis[2]]);
+            let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+            if l == 0.0 {
+                return Err("`axis`: not [0, 0, 0]".into());
+            }
+            let (s, c) = (angle.to_radians() / 2.0).sin_cos();
+            let d = [a[0] / l * s, a[1] / l * s, a[2] / l * s, c];
+            let q = crate::anim::value_at(node.rotation(), [0.0, 0.0, 0.0, 1.0], frame, seq.start, seq.end, since, globals);
+            // d · q: turned in the parent's space after its own turn.
+            let r = [
+                d[3] * q[0] + d[0] * q[3] + d[1] * q[2] - d[2] * q[1],
+                d[3] * q[1] - d[0] * q[2] + d[1] * q[3] + d[2] * q[0],
+                d[3] * q[2] + d[0] * q[1] - d[1] * q[0] + d[2] * q[3],
+                d[3] * q[3] - d[0] * q[0] - d[1] * q[1] - d[2] * q[2],
+            ];
+            let n = r.iter().map(|x| x * x).sum::<f32>().sqrt();
+            (TrackKind::Rotation, r.iter().map(|x| x / n).collect())
+        }
+        _ => {
+            at(TrackKind::Scaling)?;
+            let f = number(o, "factor")?.ok_or("`factor` is needed")? as f32;
+            if !(f.is_finite() && f > 0.0) {
+                return Err(format!("the factor {f}: above 0"));
+            }
+            let s = crate::anim::value_at(node.scaling(), [1.0; 3], frame, seq.start, seq.end, since, globals);
+            (TrackKind::Scaling, s.iter().map(|x| x * f).collect())
+        }
+    };
+    Ok(Op::SetKey { node: name, track, frame: frame as i32, value, in_tan: None, out_tan: None })
+}
+
+/// `key_delete`: `node`'s keys at `frame`, of whichever tracks have one
+/// there; an error when none has.
+fn keys_at(m: &mdx_rs::Model, o: &serde_json::Value) -> Result<Vec<mdx_rs::edit::Op>, String> {
+    use mdx_rs::edit::json::{number, string};
+    use mdx_rs::edit::{Op, TrackKind};
+    let name = string(o, "node")?.ok_or("`node` is needed")?;
+    let frame = number(o, "frame")?.ok_or("`frame` is needed")?.round() as i32;
+    let node = m.bones().iter().map(|b| &b.node).chain(m.helpers()).find(|n| n.name.text() == name).ok_or(format!("no bone or helper named {name:?}"))?;
+    let has = |keys: Option<Vec<i32>>| keys.is_some_and(|k| k.contains(&frame));
+    let ops: Vec<Op> = [
+        (TrackKind::Translation, has(node.translation().map(|t| t.keys.iter().map(|k| k.frame).collect()))),
+        (TrackKind::Rotation, has(node.rotation().map(|t| t.keys.iter().map(|k| k.frame).collect()))),
+        (TrackKind::Scaling, has(node.scaling().map(|t| t.keys.iter().map(|k| k.frame).collect()))),
+    ]
+    .into_iter()
+    .filter(|(_, has)| *has)
+    .map(|(track, _)| Op::DeleteKey { node: name.clone(), track, frame })
+    .collect();
+    if ops.is_empty() {
+        return Err(format!("{name:?} has no key at {frame}"));
+    }
+    Ok(ops)
+}
+
+/// The inverse of a matrix's 3 by 3 part (rows); the identity when it has none.
+fn inverse3(m: &crate::anim::Mat) -> [[f32; 3]; 3] {
+    let a = |r: usize, c: usize| m[c * 4 + r];
+    let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1)) - a(0, 1) * (a(1, 0) * a(2, 2) - a(1, 2) * a(2, 0)) + a(0, 2) * (a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0));
+    if det.abs() < 1e-12 {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let i = 1.0 / det;
+    [
+        [(a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1)) * i, (a(0, 2) * a(2, 1) - a(0, 1) * a(2, 2)) * i, (a(0, 1) * a(1, 2) - a(0, 2) * a(1, 1)) * i],
+        [(a(1, 2) * a(2, 0) - a(1, 0) * a(2, 2)) * i, (a(0, 0) * a(2, 2) - a(0, 2) * a(2, 0)) * i, (a(0, 2) * a(1, 0) - a(0, 0) * a(1, 2)) * i],
+        [(a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0)) * i, (a(0, 1) * a(2, 0) - a(0, 0) * a(2, 1)) * i, (a(0, 0) * a(1, 1) - a(0, 1) * a(1, 0)) * i],
+    ]
 }
 
 /// `m` as its file has it, still: no animations, every geoset shown (no

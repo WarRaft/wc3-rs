@@ -42,9 +42,14 @@ item's details are in its section below):
   vertices picked by a box, moved, turned, scaled by a drag, deleted,
   split off, team colour, normals, rigged to a bone; each an `mdx-rs`
   operation the viewer's process does on the text, `viewer::EDIT`, the
-  changed lines replaced, VS Code's undo taking it back). Next: geosets'
-  visibility on import; in the viewer, bones picked and moved (pivots),
-  keys set at a frame of an animation, materials and textures edited.
+  changed lines replaced, VS Code's undo taking it back). Then bones in
+  the viewer (picked, their pivots moved, added, put under another) and
+  keys (Animate: an animation at a frame, the bones there from
+  `anim::Skeleton` in the view's JSON, `skeleton`; a drag a key of the
+  frame: `key_move`, `key_turn`, `key_scale` worked out in the parent's
+  space by `viewer::pose_key`, `key_delete`). Next: geosets' visibility
+  on import; in the viewer, materials and textures edited, geosets'
+  visibility keyed.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

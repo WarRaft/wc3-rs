@@ -80,12 +80,34 @@ body.vscode-light {
     display: none;
 }
 
-body.editing .tools {
+body.editing .tools, body.animating .tools {
     display: inline-flex;
     gap: 2px;
 }
 
-body.editing .panel {
+.edit-only, .anim-only, .vertex-only {
+    display: none;
+    align-items: center;
+    gap: 0.5em;
+}
+
+body.editing .edit-only, body.animating .anim-only, body.editing:not(.bones) .vertex-only {
+    display: inline-flex;
+}
+
+#timeline {
+    width: 16em;
+}
+
+.panel input[type="text"], .panel input:not([type]) {
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+    font: inherit;
+    padding: 2px 4px;
+}
+
+body.editing .panel, body.animating .panel {
     display: flex;
     align-items: center;
     gap: 0.5em;
