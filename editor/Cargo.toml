@@ -17,7 +17,8 @@ w3e-rs = { path = "../../w3e-rs" }
 w3i-rs = { path = "../../w3i-rs" }
 wts-rs = { path = "../../wts-rs" }
 slk-rs = { path = "../../slk-rs" }
-mdx-rs = { path = "../../mdx-rs" }
+mdx-rs = { path = "../../mdx-rs", features = ["json"] }
+serde_json = "1"
 doo-rs = { path = "../../doo-rs" }
 w3abdhqtu-rs = { path = "../../w3abdhqtu-rs" }
 wpm-rs = { path = "../../wpm-rs" }

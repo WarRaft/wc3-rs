@@ -33,3 +33,30 @@ fn asked_and_answered_in_frames() {
     assert_eq!(parts[0], b"7");
 }
 
+
+#[test]
+fn the_bind_pose_and_its_bones() {
+    let mut v = Viewer::default();
+    let (info, objects) = v.view(Path::new("/nowhere/Box.mdl"), MDL.as_bytes(), BIND_POSE, 256);
+    assert!(info.contains("\"sequence\":-2") && info.contains("\"bones\":[{\"name\":\"Root\",\"kind\":\"bone\",\"id\":0,\"parent\":null,\"pivot\":[0.0, 0.0, 0.0]}]"), "{info}");
+    assert!(objects.models[0].anim.is_none());
+}
+
+#[test]
+fn edited_by_operations() {
+    let mut v = Viewer::default();
+    let (text, said) = v.edit(Path::new("/nowhere/Box.mdl"), r#"[{"op": "transform_vertices", "geoset": 0, "vertices": [1], "translate": [0, 0, 7]}]"#, MDL.as_bytes()).unwrap();
+    assert!(text.contains("{ 100, 0, 7 }"), "{text}");
+    assert!(said.contains("1 vertices"), "{said}");
+    let e = v.edit(Path::new("/nowhere/Box.mdl"), r#"[{"op": "delete_geoset", "index": 3}]"#, MDL.as_bytes()).unwrap_err();
+    assert!(e.contains("operation 0") && e.contains("no geoset 3"), "{e}");
+    // In frames.
+    let mut body = Vec::new();
+    for p in [&b"9"[..], b"/nowhere/Box.mdl", br#"[{"op": "flip_normals"}]"#, MDL.as_bytes()] {
+        body.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        body.extend_from_slice(p);
+    }
+    let f = v.edit_answer(&body);
+    let parts = parts(&f[5..]);
+    assert_eq!((f[4], parts[0], parts[1]), (EDITED, &b"9"[..], &b"1"[..]));
+}

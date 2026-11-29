@@ -38,9 +38,13 @@ item's details are in its section below):
   Editor's `placed::load_parsed` of the model with the animation picked
   as its only one, its textures through the file's project, up to 1024
   pixels a side; the page `webview/model.js` over `editor/objects.js`
-  and `particles.js`), following its MDL text live. Next: geosets'
-  visibility on import, the rest of Retera's (picking vertices and bones
-  in the view, its editing there).
+  and `particles.js`), following its MDL text live; and edited there (Edit: the bind pose,
+  vertices picked by a box, moved, turned, scaled by a drag, deleted,
+  split off, team colour, normals, rigged to a bone; each an `mdx-rs`
+  operation the viewer's process does on the text, `viewer::EDIT`, the
+  changed lines replaced, VS Code's undo taking it back). Next: geosets'
+  visibility on import; in the viewer, bones picked and moved (pivots),
+  keys set at a frame of an animation, materials and textures edited.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,

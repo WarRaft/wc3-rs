@@ -492,6 +492,7 @@ name = "mdx-rs"
 version = "0.1.0"
 dependencies = [
  "parser-rs",
+ "serde_json",
 ]
 
 [[package]]
@@ -1142,6 +1143,7 @@ dependencies = [
  "mmp-rs",
  "notify",
  "parser-rs",
+ "serde_json",
  "shd-rs",
  "slk-rs",
  "w3abdhqtu-rs",

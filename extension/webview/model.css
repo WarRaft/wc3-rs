@@ -74,3 +74,72 @@ body.vscode-light {
 #view:active {
     cursor: grabbing;
 }
+
+/* Editing: its tools and panel shown only then. */
+.tools, .panel {
+    display: none;
+}
+
+body.editing .tools {
+    display: inline-flex;
+    gap: 2px;
+}
+
+body.editing .panel {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 4px 12px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.panel button, .panel select {
+    background: var(--vscode-button-secondaryBackground, var(--vscode-dropdown-background));
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+    padding: 2px 6px;
+    cursor: pointer;
+}
+
+.panel button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.bar button.on {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+#picked {
+    color: var(--vscode-descriptionForeground);
+}
+
+#said {
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+#said.bad {
+    color: var(--vscode-errorForeground);
+}
+
+.view {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+}
+
+#box {
+    position: absolute;
+    border: 1px solid var(--vscode-focusBorder, #39f);
+    background: color-mix(in srgb, var(--vscode-focusBorder, #39f) 15%, transparent);
+    pointer-events: none;
+}

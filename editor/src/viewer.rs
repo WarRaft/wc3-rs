@@ -25,6 +25,15 @@ pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
 pub const INFO: u8 = 2;
+/// An edit's question: strings `id`, the file, the operations (a JSON
+/// list, `mdx_rs::edit::json`), then the model's text.
+pub const EDIT: u8 = 3;
+/// Its answer: strings `id`, `1` and the model's new text (MDL), or `0`
+/// and why not; then what each did (a JSON list of strings).
+pub const EDITED: u8 = 4;
+/// The animation that's none: the model as its file has it, every
+/// geoset shown, nothing moving (where it's edited).
+pub const BIND_POSE: i64 = -2;
 
 /// Runs until stdin closes: 0, or 1 when stdio fails.
 pub fn run() -> i32 {
@@ -35,8 +44,8 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((VIEW, body))) => {
-                let frames = viewer.answer(&body);
+            Ok(Some((kind @ (VIEW | EDIT), body))) => {
+                let frames = if kind == VIEW { viewer.answer(&body) } else { vec![viewer.edit_answer(&body)] };
                 for f in frames {
                     if output.write_all(&f).is_err() {
                         return 1;
@@ -102,6 +111,43 @@ impl Viewer {
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
+    /// The answer to an [`EDIT`] body.
+    pub fn edit_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, file, ops) = (text(0), text(1), text(2));
+        match self.edit(Path::new(&file), &ops, p.get(3).copied().unwrap_or_default()) {
+            Ok((text, said)) => frame(EDITED, &[id.as_bytes(), b"1", text.as_bytes(), said.as_bytes()]),
+            Err(e) => frame(EDITED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
+        }
+    }
+
+    /// The operations `ops` (JSON) done on the model `bytes` of `file`:
+    /// its text then (MDL), and what each did (JSON); or why not.
+    pub fn edit(&mut self, file: &Path, ops: &str, bytes: &[u8]) -> Result<(String, String), String> {
+        let list: serde_json::Value = serde_json::from_str(ops).map_err(|e| format!("the operations: {e}"))?;
+        let list = list.as_array().ok_or("the operations: a list")?;
+        let mut m = mdx_rs::parse_file(bytes).map_err(|e| e.to_string())?;
+        let game = self.game(file).0;
+        // An import's other model: on disk (beside the file too), or the game's.
+        let other = |o: &serde_json::Value| -> Result<Box<mdx_rs::Model>, String> {
+            let from = mdx_rs::edit::json::string(o, "from")?.ok_or("`from` is needed: the model to import from")?;
+            let near = file.parent().map(|d| d.join(&from));
+            let bytes = match std::fs::read(&from).or_else(|e| near.as_ref().map_or(Err(e), std::fs::read)) {
+                Ok(b) => b,
+                Err(_) => crate::placed::read_model(game, &from).map(|(_, b)| b).ok_or(format!("{from}: not on disk, nor in the game's files"))?,
+            };
+            mdx_rs::parse_file(&bytes).map(Box::new).map_err(|e| format!("{from}: {e}"))
+        };
+        let mut said = Vec::new();
+        for (i, o) in list.iter().enumerate() {
+            let op = mdx_rs::edit::json::op(o, &other).map_err(|e| format!("operation {i}: {e}"))?;
+            said.push(serde_json::Value::String(mdx_rs::edit::apply(&mut m, &op).map_err(|e| format!("operation {i}: {e}"))?));
+        }
+        let text = mdx_rs::mdl::to_mdl(&m)?;
+        Ok((text, serde_json::Value::Array(said).to_string()))
+    }
+
     /// The game's files `file` is read with.
     fn game(&mut self, file: &Path) -> (&Game, String) {
         let found = wc3_server::project::find_manifest(file).and_then(|m| {
@@ -133,10 +179,20 @@ impl Viewer {
         } else {
             seqs.iter().position(|s| s.name.text().to_ascii_lowercase().starts_with("stand")).or((!seqs.is_empty()).then_some(0))
         };
-        let shown = only(&m, chosen);
+        let bind = sequence == BIND_POSE;
+        let shown = if bind { still(&m) } else { only(&m, chosen) };
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
         let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap);
+        if bind {
+            // As the file has it: nothing baked, no particles.
+            model.anim = None;
+            model.emitters.clear();
+            model.ribbons.clear();
+            for g in &mut model.geosets {
+                g.skin.clear();
+            }
+        }
         // One, where the model is, as it is: red's team colour.
         let mut one = vec![0.0f32; crate::placed::INSTANCE];
         one[4..7].copy_from_slice(&[1.0, 1.0, 1.0]);
@@ -161,16 +217,30 @@ impl Viewer {
         let vertices: usize = geosets.iter().map(|g| g.vertices.len()).sum();
         let triangles: usize = geosets.iter().map(|g| g.faces.len() / 3).sum();
         let nodes = m.bones().len() + m.helpers().len();
+        let pivots = m.pivots();
+        let named = |id: u32| m.bones().iter().map(|b| &b.node).chain(m.helpers()).find(|n| n.object_id == id).map(|n| n.name.text());
+        let bones: Vec<String> = m
+            .bones()
+            .iter()
+            .map(|b| (&b.node, "bone"))
+            .chain(m.helpers().iter().map(|n| (n, "helper")))
+            .map(|(n, kind)| {
+                let pivot = pivots.get(n.object_id as usize).copied().unwrap_or_default();
+                let parent = if n.parent_id == u32::MAX { "null".to_string() } else { named(n.parent_id).map_or("null".into(), |p| json(&p)) };
+                format!("{{\"name\":{},\"kind\":\"{kind}\",\"id\":{},\"parent\":{parent},\"pivot\":{:?}}}", json(&n.name.text()), n.object_id, pivot)
+            })
+            .collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
             m.version(),
-            chosen.map_or(-1, |c| c as i64),
+            if bind { BIND_POSE } else { chosen.map_or(-1, |c| c as i64) },
             list(&sequences),
             geosets.len(),
+            list(&bones),
             list(&texs),
             min,
             max,
@@ -193,6 +263,14 @@ fn only(m: &mdx_rs::Model, chosen: Option<usize>) -> mdx_rs::Model {
             }
         }
     }
+    out
+}
+
+/// `m` as its file has it, still: no animations, every geoset shown (no
+/// geoset animations).
+fn still(m: &mdx_rs::Model) -> mdx_rs::Model {
+    let mut out = m.clone();
+    out.chunks.retain(|c| !matches!(c, mdx_rs::Chunk::Sequences(_) | mdx_rs::Chunk::GeosetAnimations(_)));
     out
 }
 

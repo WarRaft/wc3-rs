@@ -28,8 +28,19 @@ imports in their editors, and every file of it as text too.
   drawn. **Open as Text** opens that text, its form MDL (as Retera's
   Model Studio and HiveWE read it; written back into the same bytes),
   and saving the text saves the model; **Open in Model Viewer** shows a
-  `.mdl` (or the text) drawn. The work is `wc3 model`'s
-  (`editor/src/viewer.rs`), one process for the window; a `.mdl` is the language `mdl` by
+  `.mdl` (or the text) drawn. **Edit** (as Retera's Model Studio): the
+  model as its file has it, every geoset, its vertices as points and
+  its bones and helpers with lines to their parents; Q picks vertices (a
+  box; Shift adds, Alt takes off; a click the nearest; Ctrl+A all,
+  Escape none), W moves them in the picture's plane, E turns them about
+  the view, R scales them (a drag each, shown as it goes), Delete
+  deletes them with their triangles; the panel splits them off, puts
+  team colour under them, makes their geosets' normals again or flips
+  them, gives them to a bone. Each is an `mdx-rs` operation done by the
+  viewer's process on the text, whose changed lines are replaced: the
+  view draws the text again, VS Code's undo takes it back, saving saves
+  the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one
+  process for the window; a `.mdl` is the language `mdl` by
   itself. Both highlighted by the server (sections and key blocks,
   fields, flags and values, numbers, strings, comments) and checked: what
   stops the text being a model is an error at its line, and such a text

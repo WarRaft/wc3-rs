@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-viewer']
+const CURRENT = ['model-editing']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,42 +83,45 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-viewer', run: async () => {
-            log('a model (.mdx) opened in the model viewer: drawn with its textures, its animations; another one played; its text edited: the view follows, an error said; the text opened')
+        {name: 'model-editing', run: async () => {
+            log('editing in the model viewer: the model as its file has it, its vertices and bones; a box of vertices picked, moved, given to a bone, deleted; each an edit of the text, undone by VS Code')
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const view = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
-            const r = view.rendered
-            check(r.webgl && r.geosets === 2 && r.textures >= 2, `drawn (Stand shows 2 of its 5 geosets): ${r.geosets} geosets, ${r.textures} textures${r.missing.length ? `, not found: ${r.missing.join(', ')}` : ''}`)
-            check(r.sequences.length === 13 && r.sequences[r.sequence].startsWith('Stand'), `its animations: ${r.sequences.length}, shown ${r.sequences[r.sequence]}`)
-            await shot('model-stand')
-            // From its left and from behind.
-            view.panel.webview.postMessage({type: 'turn', yaw: Math.PI / 2, pitch: 0.2})
-            await shot('model-left')
-            view.panel.webview.postMessage({type: 'turn', yaw: Math.PI, pitch: 0.2})
-            await shot('model-back')
-            const walk = r.sequences.indexOf('Walk')
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: walk})
-            await until(() => view.rendered.sequence === walk, 'Walk played')
-            check(true, 'Walk played')
-            await shot('model-walk')
-            // The text edited, not saved: the view follows; a mistake said.
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(key))
-            const line = doc.getText().split('\n').findIndex(l => l.startsWith('Geoset {'))
-            const bad = new vscode.WorkspaceEdit()
-            bad.replace(doc.uri, doc.lineAt(line).range, 'Geosett {')
-            await vscode.workspace.applyEdit(bad)
-            await until(() => view.rendered.error, 'the error said', 30000)
-            check(/line/.test(view.rendered.error), `said: ${view.rendered.error}`)
-            await shot('model-error')
-            const fix = new vscode.WorkspaceEdit()
-            fix.replace(doc.uri, doc.lineAt(line).range, 'Geoset {')
-            await vscode.workspace.applyEdit(fix)
-            await until(() => !view.rendered.error, 'drawn again', 30000)
-            check(view.rendered.geosets === 2, 'drawn again from the text')
-            await doc.save()
+            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
+            await test({editing: true})
+            await until(() => view.rendered.editing && view.rendered.sequence === -2 && view.rendered.vertices > 500, 'editing: as the file has it', 30000)
+            check(view.rendered.geosets === 5 && view.rendered.bones === 40, `editing: ${view.rendered.geosets} geosets, ${view.rendered.vertices} vertices, ${view.rendered.bones} bones and helpers`)
+            await shot('editing')
+            // The upper part of the picture: the head.
+            const doc = view.document
+            await test({box: [0, 0, 4000, 440]})
+            await until(() => view.rendered.picked > 0, 'vertices picked')
+            const picked = view.rendered.picked
+            check(picked > 10 && picked < 300, `picked: ${picked}`)
+            await shot('editing-picked')
+            const before = doc.getText()
+            await test({drag: {tool: 'move', dx: 0, dy: -60}})
+            await until(() => view.rendered.said && !view.rendered.busy && doc.getText() !== before, 'moved', 30000)
+            check(/vertices .*moved by/.test(view.rendered.said), `moved: ${view.rendered.said.slice(0, 120)}`)
+            check(doc.isDirty, 'the text changed, not saved')
+            await until(() => view.rendered.picked === picked, 'still picked')
+            await shot('editing-moved')
+            await test({run: 'rig', bone: 'Bone_Head'})
+            await until(() => /given to Bone_Head/.test(view.rendered.said), 'rigged', 30000)
+            check(true, `rigged: ${view.rendered.said.slice(0, 120)}`)
+            const triangles = () => view.info?.triangles ?? 0
+            const had = triangles()
+            await test({run: 'delete'})
+            await until(() => /deleted/.test(view.rendered.said) && triangles() < had, 'deleted', 30000)
+            check(view.rendered.picked === 0, `deleted: ${had - triangles()} triangles; ${view.rendered.said.slice(0, 120)}`)
+            await shot('editing-deleted')
+            // VS Code's undo takes each back.
+            for (let i = 0; i < 3; i++) await vscode.commands.executeCommand('undo')
+            await until(() => doc.getText() === before, 'undone', 30000)
+            check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file, {force: true})
         }},

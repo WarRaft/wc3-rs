@@ -7,16 +7,20 @@
  * that isn't a model is said over the last one drawn. The work is the
  * viewer's process's (`wc3 model`, `editor/src/viewer.rs`): one for the
  * window, started at the first view, its textures looked up through the
- * file's project.
+ * file's project. Editing in the view (`webview/model.js`) is operations
+ * of `mdx-rs`'s done by the process on the text: their text replaces the
+ * lines that changed, so VS Code's undo takes an edit back.
  */
 const path = require('path')
 const crypto = require('crypto')
 const {spawn} = require('child_process')
-const {window, workspace, commands, Uri} = require('vscode')
+const {window, workspace, commands, Uri, Range, WorkspaceEdit, EndOfLine} = require('vscode')
 
-/** `viewer::VIEW`, `viewer::INFO`, the editor's `OBJECTS`. */
+/** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
 const INFO = 2
+const EDIT = 3
+const EDITED = 4
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
@@ -51,7 +55,42 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     /** The view whose INFO came last: the OBJECTS frame after it is its. */
     let answering = null
     const byId = new Map()
+    /** The edits asked, by id: each one's answer's taker. */
+    const edits = new Map()
     let next = 0
+
+    /**
+     * The operations `ops` done on `view`'s text: the lines that changed
+     * replaced. What they did, or why not.
+     */
+    async function edit(view, ops) {
+        const id = String(++next)
+        const {document} = view
+        const before = document.getText()
+        const answer = await new Promise(resolve => {
+            edits.set(id, resolve)
+            process().stdin.write(frame(EDIT, id, document.uri.fsPath, JSON.stringify(ops), Buffer.from(before, 'utf8')))
+        })
+        if (!answer.ok) return {ok: false, error: answer.text}
+        if (document.getText() !== before) return {ok: false, error: 'the text changed meanwhile: do it again'}
+        // Only the lines between what's the same at both ends.
+        const eol = document.eol === EndOfLine.CRLF ? '\r\n' : '\n'
+        const old = before.split(/\r?\n/)
+        const now = answer.text.split('\n')
+        let top = 0
+        while (top < old.length && top < now.length && old[top] === now[top]) top++
+        let end = 0
+        while (end < old.length - top && end < now.length - top && old[old.length - 1 - end] === now[now.length - 1 - end]) end++
+        const change = new WorkspaceEdit()
+        if (end > 0) {
+            // Each line between ends with its break (the last, the same, is after).
+            change.replace(document.uri, new Range(top, 0, old.length - end, 0), now.slice(top, now.length - end).map(l => l + eol).join(''))
+        } else {
+            change.replace(document.uri, new Range(top, 0, document.lineCount, 0), now.slice(top).join(eol))
+        }
+        await workspace.applyEdit(change)
+        return {ok: true, said: answer.said}
+    }
 
     function process() {
         if (child) return child
@@ -64,7 +103,15 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 const kind = pending[4]
                 const body = pending.subarray(5, 5 + len)
                 pending = pending.subarray(5 + len)
-                if (kind === INFO) {
+                if (kind === EDITED) {
+                    const read = at => [body.toString('utf8', at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
+                    const [id, a] = read(0)
+                    const [ok, b] = read(a)
+                    const [text, c] = read(b)
+                    const [said] = read(c)
+                    edits.get(id)?.({ok: ok === '1', text, said: JSON.parse(said || '[]')})
+                    edits.delete(id)
+                } else if (kind === INFO) {
                     const idLen = body.readUInt32LE(0)
                     const id = body.toString('utf8', 4, 4 + idLen)
                     const at = 4 + idLen
@@ -121,11 +168,22 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="play" title="Play or pause"><i class="fa-solid fa-pause"></i></button>
 <select id="team" title="The player's colour"></select>
 <button id="frame" title="All of it in view (or a double click)"><i class="fa-solid fa-expand"></i></button>
+<button id="edit" title="Edit: the model as its file has it, its vertices and bones shown"><i class="fa-solid fa-pen"></i> Edit</button>
+<span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
 <span id="about"></span>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="error" hidden></div>
-<canvas id="view"></canvas>
+<div class="panel"><span id="picked"></span>
+<button id="do-all" title="Every vertex (Ctrl+A)">All</button><button id="do-none" title="None (Escape)">None</button>
+<button id="do-delete" title="Delete them and their triangles (Delete)"><i class="fa-solid fa-trash"></i> Delete</button>
+<button id="do-split" title="Their triangles into a geoset of their own">Split off</button>
+<button id="do-team" title="Team colour under their triangles">Team colour</button>
+<button id="do-normals" title="Their geosets' normals made again">Normals</button>
+<button id="do-flip" title="Their geosets turned inside out">Flip</button>
+<label>Bone <select id="rig-bone"></select></label><button id="do-rig" title="Give them to this bone">Rig</button>
+<span id="said"></span></div>
+<div class="view"><canvas id="view"></canvas><div id="box" hidden></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>
@@ -150,6 +208,10 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                     await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
                 } else if (msg.type === 'rendered') {
                     view.rendered = msg
+                } else if (msg.type === 'edit') {
+                    const r = await edit(view, msg.ops).catch(e => ({ok: false, error: String(e?.message ?? e)}))
+                    view.lastEdit = r
+                    panel.webview.postMessage({type: 'edited', ok: r.ok, said: r.said ?? [], error: r.error ?? ''})
                 }
             })
             panel.onDidDispose(() => {
@@ -168,6 +230,13 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
             if (!file) return
             const target = /\.mdx$/i.test(file.fsPath) ? Uri.file(file.fsPath).with({scheme: OBJECTS_SCHEME}) : Uri.file(file.fsPath)
             return commands.executeCommand('vscode.openWith', target, 'wc3.model')
+        }),
+        // For the tests: what the page's mouse and panel do (`webview/model.js`'s `test`).
+        commands.registerCommand('wc3.model.test', ({uri, ...what}) => {
+            const view = views.get(uri)
+            if (!view) return false
+            view.panel.webview.postMessage({type: 'test', ...what})
+            return true
         }),
         // For the tests: another animation, as the page's list picks it.
         commands.registerCommand('wc3.model.sequence', ({uri, index}) => {
