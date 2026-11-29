@@ -1454,7 +1454,13 @@ problems rule by rule at 64% to 76% of their size.
 
 A `.blp` opens in the editor's texture viewer, from disk or from inside a
 map, and so does a `.tga` (map previews, loading screens, model
-textures: decoded with the `image` crate, every one of the game's 383). The server decodes it with [`blp-rs`](../blp-rs/README.md)
+textures: read as the game reads them, by the server's own reader:
+color-mapped, true-color and grayscale, plain or RLE, a run going on
+past a row's end, either corner the origin; the descriptor's alpha bits
+don't decide alpha (maps' palette previews say 8 over a 24-bit palette),
+a color past the color map is black. Every one of 1594 reads: 1.26's
+archives and maps, Reforged's storage, the maps in `Work/maps`;
+`server/examples/tga_check.rs` checks a set again). The server decodes it with [`blp-rs`](../blp-rs/README.md)
 (`server/src/texture.rs`) without its encoder, so the server stays pure
 Rust: every BLP1 and BLP2 kind (JPEG, palette with 0/1/4/8-bit alpha,
 DXT1/3/5, raw BGRA) and every mip, each on its own, so a damaged or

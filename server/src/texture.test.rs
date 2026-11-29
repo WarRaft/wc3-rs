@@ -79,6 +79,35 @@ fn a_tga_decodes_bottom_up_or_top_down() {
     assert!(decode(&tga[..20]).error.starts_with("Can't read this TGA"));
 }
 
+#[test]
+fn a_palette_tga_saying_alpha_bits_reads_its_palette_opaque() {
+    // Maps' previews: 2x1 color-mapped, a 24-bit palette of 2 entries
+    // (red, blue), 8-bit indices, the descriptor saying 8 alpha bits.
+    let mut tga = vec![0, 1, 1, 0, 0, 2, 0, 24, 0, 0, 0, 0, 2, 0, 1, 0, 8, 8];
+    tga.extend([0, 0, 255, 255, 0, 0]);
+    tga.extend([1, 0]);
+    let t = decode(&tga);
+    assert_eq!(t.error, "");
+    assert_eq!((t.encoding.as_str(), t.alpha_bits), ("Color-mapped 8-bit", 8));
+    assert_eq!(t.mips[0].rgba, [0, 0, 255, 255, 255, 0, 0, 255]);
+    // A color past the palette is black.
+    let mut past = tga.clone();
+    past[24] = 7;
+    assert_eq!(decode(&past).mips[0].rgba, [0, 0, 0, 255, 255, 0, 0, 255]);
+}
+
+#[test]
+fn a_tga_run_goes_on_past_the_end_of_a_row() {
+    // 2x2, 32-bit RLE, top-down: one run of 3 reds, then a raw blue.
+    let mut tga = vec![0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28];
+    tga.extend([0x82, 0, 0, 255, 128]);
+    tga.extend([0x00, 255, 0, 0, 255]);
+    let t = decode(&tga);
+    assert_eq!(t.error, "");
+    assert_eq!(t.mips[0].rgba, [255, 0, 0, 128, 255, 0, 0, 128, 255, 0, 0, 128, 0, 0, 255, 255]);
+    assert!(decode(&tga[..tga.len() - 2]).error.contains("cut short"));
+}
+
 /// Every `.tga` under the folder `WC3_TGA` names decodes.
 #[test]
 #[ignore]

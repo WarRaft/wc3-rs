@@ -194,7 +194,13 @@ pub fn looks_like_tga(bytes: &[u8]) -> bool {
         && matches!(bytes[16], 8 | 15 | 16 | 24 | 32)
 }
 
-/// A TGA: its one image, as the `image` crate reads it.
+/// A TGA: its one image, read as the game reads it. The descriptor's
+/// alpha bits say nothing about the pixels (maps' palette previews say 8
+/// over a 24-bit palette): a 32-bit pixel's or palette entry's fourth
+/// byte is its alpha, a 16-bit one's top bit only when the descriptor
+/// gives alpha bits, nothing else has any; a color past the color map
+/// is black. RLE packets run on across the
+/// ends of rows; the origin is the descriptor's corner.
 fn tga(bytes: &[u8]) -> Texture {
     let kind = match bytes[2] {
         1 => "Color-mapped",
@@ -205,24 +211,116 @@ fn tga(bytes: &[u8]) -> Texture {
         _ => "Grayscale, RLE",
     };
     let alpha_bits = bytes[17] & 0x0F;
-    match image::load_from_memory_with_format(bytes, image::ImageFormat::Tga) {
-        Ok(img) => {
-            let rgba = img.into_rgba8();
-            let (width, height) = rgba.dimensions();
-            Texture {
-                error: String::new(),
-                version: "TGA".into(),
-                encoding: format!("{kind} {}-bit", bytes[16]),
-                alpha_bits,
-                width,
-                height,
-                mips: vec![Mip { width, height, error: String::new(), rgba: rgba.into_raw() }],
-                cells: Vec::new(),
-                flags: Vec::new(),
-            }
-        }
+    match tga_rgba(bytes) {
+        Ok((width, height, rgba)) => Texture {
+            error: String::new(),
+            version: "TGA".into(),
+            encoding: format!("{kind} {}-bit", bytes[16]),
+            alpha_bits,
+            width,
+            height,
+            mips: vec![Mip { width, height, error: String::new(), rgba }],
+            cells: Vec::new(),
+            flags: Vec::new(),
+        },
         Err(err) => Texture { error: format!("Can't read this TGA: {err}"), ..Default::default() },
     }
+}
+
+/// One TGA color of `depth` bits from `b` as RGBA (BGR order in the file).
+fn tga_color(b: &[u8], depth: u8, alpha16: bool) -> [u8; 4] {
+    match depth {
+        8 => [b[0], b[0], b[0], 255],
+        15 | 16 => {
+            let v = u16::from_le_bytes([b[0], b[1]]);
+            let c = |s: u16| (((v >> s) & 31) as u32 * 255 / 31) as u8;
+            [c(10), c(5), c(0), if depth == 16 && alpha16 && v & 0x8000 == 0 { 0 } else { 255 }]
+        }
+        24 => [b[2], b[1], b[0], 255],
+        _ => [b[2], b[1], b[0], b[3]],
+    }
+}
+
+/// A TGA's size and pixels, top row first.
+fn tga_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]) as usize;
+    let (id_len, map_type, image_type) = (bytes[0] as usize, bytes[1], bytes[2]);
+    let (map_first, map_len, map_depth) = (u16_at(3), u16_at(5), bytes[7]);
+    let (width, height, depth, desc) = (u16_at(12), u16_at(14), bytes[16], bytes[17]);
+    if width == 0 || height == 0 {
+        return Err("its size is 0".into());
+    }
+    let mapped = image_type & 7 == 1;
+    let alpha16 = desc & 0x0F > 0;
+    let mut at = 18 + id_len;
+    let mut palette = Vec::new();
+    if map_type == 1 {
+        if !matches!(map_depth, 15 | 16 | 24 | 32) {
+            return Err(format!("its color map has {map_depth}-bit entries"));
+        }
+        let entry = (map_depth as usize).div_ceil(8);
+        let end = at + map_len * entry;
+        let map = bytes.get(at..end).ok_or("its color map is cut short")?;
+        palette = map.chunks(entry).map(|c| tga_color(c, map_depth, alpha16)).collect();
+        at = end;
+    } else if mapped {
+        return Err("it's color-mapped and has no color map".into());
+    }
+    let size = (depth as usize).div_ceil(8);
+    let fits = match image_type & 7 {
+        1 => size <= 2,
+        3 => depth == 8,
+        _ => depth != 8,
+    };
+    if !fits {
+        return Err(format!("a {depth}-bit pixel doesn't go with its image type {image_type}"));
+    }
+    let pixel = |b: &[u8]| -> [u8; 4] {
+        if mapped {
+            let i = if size == 2 { u16::from_le_bytes([b[0], b[1]]) as usize } else { b[0] as usize };
+            // A color the map leaves out is black (a palette of every index,
+            // the map's entries in it: LastGuards' loading screen gives 251
+            // and its darkest pixels use the 252nd).
+            i.checked_sub(map_first).and_then(|i| palette.get(i)).copied().unwrap_or([0, 0, 0, 255])
+        } else {
+            tga_color(b, depth, alpha16)
+        }
+    };
+    let count = width * height;
+    let mut pixels: Vec<[u8; 4]> = Vec::with_capacity(count);
+    if image_type & 8 == 0 {
+        let data = bytes.get(at..at + count * size).ok_or("its pixels are cut short")?;
+        for b in data.chunks(size) {
+            pixels.push(pixel(b));
+        }
+    } else {
+        while pixels.len() < count {
+            let head = *bytes.get(at).ok_or("its pixels are cut short")?;
+            at += 1;
+            let n = (head & 0x7F) as usize + 1;
+            if head & 0x80 != 0 {
+                let p = pixel(bytes.get(at..at + size).ok_or("its pixels are cut short")?);
+                at += size;
+                pixels.extend(std::iter::repeat_n(p, n));
+            } else {
+                for b in bytes.get(at..at + n * size).ok_or("its pixels are cut short")?.chunks(size) {
+                    pixels.push(pixel(b));
+                }
+                at += n * size;
+            }
+        }
+        pixels.truncate(count);
+    }
+    let (right_to_left, top_down) = (desc & 0x10 != 0, desc & 0x20 != 0);
+    let mut rgba = Vec::with_capacity(count * 4);
+    for y in 0..height {
+        let row = if top_down { y } else { height - 1 - y };
+        for x in 0..width {
+            let col = if right_to_left { width - 1 - x } else { x };
+            rgba.extend(pixels[row * width + col]);
+        }
+    }
+    Ok((width as u32, height as u32, rgba))
 }
 
 /// A pathing map: its picture (red: no walking, green: no flying, blue:
