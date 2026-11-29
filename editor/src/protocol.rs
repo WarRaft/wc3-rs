@@ -75,6 +75,7 @@
 //! | 53 | `GroupRotate` | things each turned where it stands: the things, `f32` radians; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
+//! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells; answered as `Reload` |
 //! | 59 | `SaveInto` | the files a `Save` found in none of the roots (`Missing`) saved into this root (a path: a folder or a map); answered as `Save` |
 //! | 58 | `ObjectImport` | `u8` kind, a path on disk: object data read from there in place of the kind's; answered by `ObjectList` and `State` |
 //! | 55 | `ConstantsAsk` | `u8` which (0 the gameplay constants, 1 the game interface: `constants::BOOKS`); answered by `Constants` |
@@ -134,7 +135,7 @@ use std::io::{self, Read};
 
 pub use wc3_server::protocol::{HEADER, MAX_BODY};
 
-mod kind {
+pub(crate) mod kind {
     pub const HELLO: u8 = 1;
     pub const PICK: u8 = 2;
     pub const BRUSH: u8 = 3;
@@ -206,6 +207,7 @@ mod kind {
     pub const OBJECT_EXPORT: u8 = 57;
     pub const OBJECT_IMPORT: u8 = 58;
     pub const SAVE_INTO: u8 = 59;
+    pub const NEW_MAP: u8 = 60;
     pub const MISSING: u8 = 161;
     pub const PASTED: u8 = 159;
     pub const MAP_FOUND: u8 = 158;
@@ -352,6 +354,8 @@ pub enum ClientMsg {
     ObjectDelete { kind: u8, id: String },
     /// Kind 59.
     SaveInto { root: String },
+    /// Kind 60.
+    NewMap { root: String, width: u32, height: u32 },
 }
 
 /// A tile the tile setter offers: its id, name, tileset's letter (its
@@ -827,6 +831,7 @@ impl ClientMsg {
             kind::OBJECT_NEW => Some(ClientMsg::ObjectNew { kind: r.u8()?, base: r.string()? }),
             kind::OBJECT_DELETE => Some(ClientMsg::ObjectDelete { kind: r.u8()?, id: r.string()? }),
             kind::SAVE_INTO => Some(ClientMsg::SaveInto { root: r.string()? }),
+            kind::NEW_MAP => Some(ClientMsg::NewMap { root: r.string()?, width: r.u32()?, height: r.u32()? }),
             kind::SOUND_NEW => Some(ClientMsg::SoundNew { file: r.string()? }),
             kind::SOUND_SET => Some(ClientMsg::SoundSet { index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
@@ -1078,6 +1083,12 @@ impl ClientMsg {
             ClientMsg::SaveInto { root } => {
                 w.string(root);
                 kind::SAVE_INTO
+            }
+            ClientMsg::NewMap { root, width, height } => {
+                w.string(root);
+                w.u32(*width);
+                w.u32(*height);
+                kind::NEW_MAP
             }
             ClientMsg::SoundNew { file } => {
                 w.string(file);

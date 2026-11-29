@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-to-folder']
+const CURRENT = ['new-map']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,31 +83,23 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'map-to-folder', run: async () => {
-            log("Convert Map to Folder: a map's files written into the folder beside it, the project's root in its place; a protected map's kept under the folder for its files without a name; a folder not empty written over only when asked")
-            const base = fs.readFileSync(manifest.fsPath, 'utf8').replace(/\[map\][^[]*/, '')
-            for (const [name, from] of [['plain', map], ['protected', '/Volumes/TrascendSSD/Work/maps/TD Space War/TD_Space_War_v1.2c.w3x']]) {
-                const project = path.join(root, `to-folder-${name}`)
-                fs.mkdirSync(project, {recursive: true})
-                const file = path.join(project, 'Map.w3x')
-                fs.copyFileSync(from, file)
-                fs.writeFileSync(path.join(project, 'wc3.bni'), `${base}\n[map]\nroot=Map.w3x\n`)
-                const result = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map'), noTrash: true})
-                const bni = fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')
-                check(result && !result.error && result.written > 0, `${name}: ${result?.written} files written, ${result?.unnamed} without a name${result?.error ? ` ERROR ${result.error}` : ''}`)
-                check(result.kept ? /root=Map\.w3x\nroot=Map\n/.test(bni) : /root=Map\n/.test(bni) && !/Map\.w3x/.test(bni), `${name}: the roots ${JSON.stringify(bni.slice(bni.indexOf('[map]')))}`)
-                check(fs.existsSync(path.join(project, 'Map', 'war3map.w3e')), `${name}: war3map.w3e in the folder`)
-                check(fs.existsSync(file) === result.kept, `${name}: the map ${result.kept ? 'kept for its files without a name' : 'gone, nothing left in it'}`)
-                if (result.kept) {
-                    const again = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(file), {to: path.join(project, 'Map'), overwrite: true})
-                    check(again.written === result.written, `${name}: written over when asked`)
-                }
-            }
-            await vscode.commands.executeCommand('workbench.view.explorer')
-            await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(path.join(root, 'to-folder-protected', 'Map', 'war3map.w3e')))
-            await sleep(800)
-            await shot('map-to-folder')
-            for (const name of ['plain', 'protected']) fs.rmSync(path.join(root, `to-folder-${name}`), {recursive: true, force: true})
+        {name: 'new-map', run: async () => {
+            log("A new map: a project with no root asked one; a folder made its root with a new map's files (World Editor's 64 by 64 Lordaeron Summer), drawn")
+            const project = path.join(root, 'new-map')
+            fs.rmSync(project, {recursive: true, force: true})
+            fs.mkdirSync(project, {recursive: true})
+            fs.writeFileSync(path.join(project, 'wc3.bni'), fs.readFileSync(manifest.fsPath, 'utf8').replace(/\[map\][^[]*/, ''))
+            const we = await vscode.commands.executeCommand('wc3.editor.open', {root: project})
+            we.test = {pick: items => items.find(i => i.create), create: path.join(project, 'map'), size: 64}
+            await until(() => we.drawn || we.error && we.asked > 1, 'the new map drawn', 180000)
+            check(!!we.drawn, `drawn: ${we.map?.name} ${we.map?.width}x${we.map?.height}`)
+            check(/root=map/.test(fs.readFileSync(path.join(project, 'wc3.bni'), 'utf8')), 'the folder its root')
+            const made = fs.readdirSync(path.join(project, 'map')).sort()
+            check(['war3map.doo', 'war3map.w3e', 'war3map.w3i', 'war3map.wts', 'war3mapUnits.doo'].every(n => made.includes(n)), `its files: ${made.join(', ')}`)
+            await sleep(1500)
+            await shot('new-map')
+            await vscode.commands.executeCommand('wc3.editor.close', {root: project})
+            fs.rmSync(project, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

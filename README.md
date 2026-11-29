@@ -2454,7 +2454,14 @@ water colours, the camera); none of its code is taken as is.
   (`Missing`, `SaveInto`): the first root, another, or a folder or map
   made a root (added to `wc3.bni`). A project without a root, or whose
   roots have no `war3map.w3e`, is asked a root the same way, and opened
-  again (a new map's terrain can't be made yet). A change on disk (VS Code, git, the
+  again; or a new map is made in a root (`NewMap`, `editor/src/newmap.rs`:
+  World Editor's, as HiveWE's New Map with its values checked against
+  Blizzard's maps: a flat Lordaeron Summer of grass at layer 2 with World
+  Editor's ground variations, the boundary of 6, 6, 4 and 8 cells marked
+  the map's edge, its info's playable area and camera bounds inside it,
+  one player and one force, its strings, no doodads or units; `w3i` 25
+  for the classic game, 31 for Reforged; the pathing, shadows and minimap
+  made as it saves). A change on disk (VS Code, git, the
   language server) is read again. The editor's unsaved state and an
   open text form of the same file (`war3map.doo` as text ...) stay in
   step: what that means exactly is decided at step 7.

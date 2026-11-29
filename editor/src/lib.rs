@@ -28,6 +28,7 @@ pub mod png;
 pub mod capture;
 pub mod classic;
 pub mod gltf;
+pub mod newmap;
 pub mod protocol;
 pub mod resize;
 pub mod session;
@@ -188,6 +189,20 @@ impl Editor {
             }
         };
         match msg {
+            ClientMsg::NewMap { root: into, width, height } => {
+                // A new map's files in the root, then the map opened.
+                let made = std::fs::read_to_string(root.join("wc3.bni")).map_err(|e| e.to_string()).and_then(|src| {
+                    let (project, _) = wc3_server::project::load(root, &src);
+                    let reforged = project.game.iter().any(|g| wc3_server::casc::is_storage(g));
+                    newmap::write(std::path::Path::new(&into), &newmap::NewMap { width, height, reforged })
+                });
+                if let Err(message) = made {
+                    write(output, &ServerMsg::Error { message: format!("The new map wasn't made: {message}") })?;
+                    return Ok(());
+                }
+                *session = None;
+                return self.frame(crate::protocol::kind::RELOAD, &[], output);
+            }
             ClientMsg::Hello | ClientMsg::Reload => {
                 // The page (re)loaded: the map open, with its changes
                 // (unsaved ones too); the first time, or to drop them,
@@ -240,6 +255,8 @@ impl Editor {
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),
                     ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
+                    // Answered above.
+                    ClientMsg::NewMap { .. } => Vec::new(),
                     ClientMsg::Place { kind, id, player, random, origin, dir } => s.place(kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),

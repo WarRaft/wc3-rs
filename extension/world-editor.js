@@ -32,7 +32,7 @@ const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
  * pass between the process and the page as they are): the text forms of
  * the map's pieces, kept in step with the editor (`editor/src/protocol.rs`).
  */
-const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 59, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
+const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 59, NEW_MAP: 60, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
 /** The scheme text forms of binary files open under (`extension.js`). */
 const OBJECTS_SCHEME = 'wc3obj'
 
@@ -49,6 +49,20 @@ function frame(kind, ...strings) {
     const head = Buffer.alloc(5)
     head.writeUInt32LE(body.length, 0)
     head[4] = kind
+    return Buffer.concat([head, body])
+}
+
+/** `NewMap`'s frame: the root, the width and height in cells. */
+function newMapFrame(root, width, height) {
+    const text = Buffer.from(root, 'utf8')
+    const body = Buffer.alloc(4 + text.length + 8)
+    body.writeUInt32LE(text.length, 0)
+    text.copy(body, 4)
+    body.writeUInt32LE(width, 4 + text.length)
+    body.writeUInt32LE(height, 8 + text.length)
+    const head = Buffer.alloc(5)
+    head.writeUInt32LE(body.length, 0)
+    head[4] = KIND.NEW_MAP
     return Buffer.concat([head, body])
 }
 
@@ -334,16 +348,20 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         const roots = rows.filter(([w]) => w === 'root').map(([, v]) => v)
         const rel = p => path.relative(editor.root, p) || '.'
         const items = []
+        // No terrain (or no root): a new map's files, World Editor's, in a root.
+        const newMap = what === 'open'
         if (what === 'save') {
             roots.forEach((r, i) => items.push({label: `$(folder) Create in ${rel(r)}`, description: i === 0 ? 'the first root' : '', root: r}))
+        } else if (names.length) {
+            roots.forEach((r, i) => items.push({label: `$(new-file) Create a new map in ${rel(r)}`, description: i === 0 ? 'the first root' : '', root: r, newMap: true}))
         }
         items.push({label: '$(folder-opened) Choose a folder or map as a new root…', choose: true})
-        items.push({label: '$(new-folder) Create a folder as a new root…', create: true})
+        items.push({label: newMap ? '$(new-folder) Create a folder as a new root, with a new map…' : '$(new-folder) Create a folder as a new root…', create: true, newMap})
         const said = what === 'save'
             ? `${names.join(', ')}: in none of the map's roots. Where to create ${names.length === 1 ? 'it' : 'them'}?`
             : names.length
-                ? `${names.join(', ')}: in none of the map's roots (a map's terrain can't be made new yet). Add the folder or map that has it as a root?`
-                : 'The project names no map: its wc3.bni has no [map] root=. Add a folder or map as its root?'
+                ? `${names.join(', ')}: in none of the map's roots. Make a new map in one, or add the folder or map that has it as a root?`
+                : 'The project names no map: its wc3.bni has no [map] root=. Add a folder or map as its root, or make a new map?'
         editor.asking = true
         editor.missing = {what, names, roots}
         editor.asked = (editor.asked ?? 0) + 1
@@ -362,8 +380,21 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 }
             }
             if (!root) return
+            // A new map: its size, World Editor's choices (Lordaeron Summer, grass).
+            let size = null
+            if (picked.newMap) {
+                const sizes = [64, 32, 96, 128, 160, 192, 224, 256, 320, 384, 480].map(n => ({label: `${n} × ${n}`, description: n === 64 ? "World Editor's" : '', n}))
+                const chosen = editor.test?.size ? sizes.find(x => x.n === editor.test.size) : await window.showQuickPick(sizes, {title: 'WC3: a new map', placeHolder: 'Its size in cells (Lordaeron Summer, grass, the boundary World Editor leaves)', ignoreFocusOut: true})
+                if (!chosen) return
+                size = chosen.n
+            }
             const added = !roots.some(r => path.resolve(r) === path.resolve(root))
             if (added) addRoot(editor.root, root)
+            if (size) {
+                editor.child?.stdin.write(newMapFrame(root, size, size))
+                editor.savedInto = root
+                return
+            }
             if (what === 'save') editor.child?.stdin.write(frame(KIND.SAVE_INTO, root))
             // The project's layers changed (a root added), or the map can open now: read again.
             if (added || what === 'open') editor.child?.stdin.write(frame(KIND.RELOAD))
