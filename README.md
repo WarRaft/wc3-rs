@@ -8,6 +8,13 @@ The ultimate high-performance Rust ecosystem for Warcraft III map development, m
 What's known to be next, so work can pick up where it stopped (each
 item's details are in its section below):
 
+- **Now: editing models** (`.mdx`, `.mdl`), after Retera's Model Studio
+  (`../ReterasModelStudio-master`), aimed at MCP: tools a model (an AI
+  agent) edits them with. Everything after this item is **low
+  priority** (the user, 2026-11-29): AngelScript in the game, Wine's
+  slowness, the research items, vJASS's leftovers, native-rs's base,
+  the campaign editor.
+
 - **The build** (see [Building a map](#building-a-map)).
   - Of JassHelper's manual (its every example run by `wc3-build`'s
     `tests/manual.rs`): all of it is read and built (`//! external` runs
