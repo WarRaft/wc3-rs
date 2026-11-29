@@ -19,8 +19,8 @@ use wc3_server::game::{Game, Lookup};
 use crate::protocol::{ObjectsMsg, ServerMsg};
 
 /// A view's question (the page's): strings `id`, the file, the animation
-/// (its index, `-1` for Stand), the largest texture side, then the model's
-/// bytes.
+/// (its index, `-1` for Stand), the largest texture side, the model's
+/// bytes, then the frame to show still (empty: the animation played).
 pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
@@ -31,6 +31,9 @@ pub const EDIT: u8 = 3;
 /// Its answer: strings `id`, `1` and the model's new text (MDL), or `0`
 /// and why not; then what each did (a JSON list of strings).
 pub const EDITED: u8 = 4;
+/// How often a played animation is sampled (frames a second, the most
+/// frames): finer than the World Editor's, one model being drawn.
+pub const RATE: (f32, usize) = (60.0, 1800);
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -107,7 +110,8 @@ impl Viewer {
         let sequence: i64 = text(2).parse().unwrap_or(-1);
         let cap: u32 = text(3).parse().unwrap_or(1024);
         let bytes = p.get(4).copied().unwrap_or_default();
-        let (info, objects) = self.view(Path::new(&file), bytes, sequence, cap);
+        let at = text(5).parse::<u32>().ok();
+        let (info, objects) = self.view_at(Path::new(&file), bytes, sequence, cap, at);
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
@@ -170,8 +174,14 @@ impl Viewer {
         (game, project)
     }
 
-    /// What a model is (JSON) and how it's drawn.
+    /// What a model is (JSON) and how it's drawn, its animation played.
     pub fn view(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32) -> (String, ObjectsMsg) {
+        self.view_at(file, bytes, sequence, cap, None)
+    }
+
+    /// As [`view`](Self::view); with `at`, the animation's frame `at`
+    /// exactly, still (where its keys are set), rather than played.
+    pub fn view_at(&mut self, file: &Path, bytes: &[u8], sequence: i64, cap: u32, at: Option<u32>) -> (String, ObjectsMsg) {
         let path = file.display().to_string();
         let m = match mdx_rs::parse_file(bytes) {
             Ok(m) => m,
@@ -187,10 +197,21 @@ impl Viewer {
             seqs.iter().position(|s| s.name.text().to_ascii_lowercase().starts_with("stand")).or((!seqs.is_empty()).then_some(0))
         };
         let bind = sequence == BIND_POSE;
-        let shown = if bind { still(&m) } else { only(&m, chosen) };
+        // The frame within the animation, when one's asked for.
+        let at = at.filter(|_| !bind).and_then(|f| chosen.and_then(|c| seqs.get(c)).map(|s| f.clamp(s.start, s.end)));
+        let mut shown = if bind { still(&m) } else { only(&m, chosen) };
+        if let Some(f) = at {
+            for c in &mut shown.chunks {
+                if let mdx_rs::Chunk::Sequences(v) = c {
+                    for s in v {
+                        (s.start, s.end) = (f, f);
+                    }
+                }
+            }
+        }
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap);
+        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, RATE);
         if bind {
             // As the file has it: nothing baked, no particles.
             model.anim = None;
@@ -217,7 +238,7 @@ impl Viewer {
             .map(|t| {
                 let file = t.path.text();
                 let error = textures.iter().find(|x| x.path.eq_ignore_ascii_case(&file)).map(|x| x.error.clone()).unwrap_or_default();
-                format!("{{\"path\":{},\"replaceableId\":{},\"error\":{}}}", json(&file), t.replaceable_id, json(&error))
+                format!("{{\"path\":{},\"replaceableId\":{},\"flags\":{},\"error\":{}}}", json(&file), t.replaceable_id, t.flags, json(&error))
             })
             .collect();
         let geosets = m.geosets();
@@ -242,7 +263,7 @@ impl Viewer {
         let skeleton = match (bind, chosen) {
             (false, Some(_)) => {
                 let sk = crate::anim::Skeleton::of(&shown);
-                let tl = crate::anim::Timeline::of(&shown);
+                let tl = crate::anim::Timeline::of_rate(&shown, RATE.0, RATE.1);
                 let order: Vec<&mdx_rs::Node> = m.bones().iter().map(|b| &b.node).chain(m.helpers()).collect();
                 let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
                 for f in 0..tl.frames {
@@ -259,9 +280,22 @@ impl Viewer {
             }
             _ => "null".to_string(),
         };
+        let materials: Vec<String> = m
+            .materials()
+            .iter()
+            .map(|mat| {
+                let layers: Vec<String> = mat
+                    .layers
+                    .iter()
+                    .map(|l| format!("{{\"filterMode\":{},\"texture\":{},\"alpha\":{},\"shading\":{},\"hd\":{}}}", l.filter_mode, l.texture_id, l.alpha, l.shading, l.textures(m.version()).is_some_and(|t| t.len() > 1)))
+                    .collect();
+                format!("{{\"priorityPlane\":{},\"layers\":{}}}", mat.priority_plane, list(&layers))
+            })
+            .collect();
+        let geoset_materials: Vec<String> = geosets.iter().map(|g| g.material_id.to_string()).collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"materials\":{},\"geosetMaterials\":{},\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -270,6 +304,9 @@ impl Viewer {
             list(&sequences),
             geosets.len(),
             list(&bones),
+            at.map_or("null".to_string(), |f| f.to_string()),
+            list(&materials),
+            list(&geoset_materials),
             list(&texs),
             min,
             max,

@@ -115,6 +115,7 @@
         if (on) state.start = performance.now() - state.paused
         else state.paused = performance.now() - state.start
         $('play').innerHTML = on ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>'
+        askAt()
         say()
     }
 
@@ -123,34 +124,60 @@
         return state.info?.skeleton ?? null
     }
 
-    /** The frame baked shown now (its index), and the model's frame of it. */
+    /** The animation's first and last frames, or null. */
+    function bounds() {
+        const q = state.info?.sequences?.[state.info.sequence]
+        return q ? {start: q.start, end: q.end} : null
+    }
+
+    /**
+     * The frame shown now: its index among the frames the view has (one,
+     * when it's the frame exactly), and the model's frame.
+     */
     function now() {
+        const b = bounds()
         const tl = timeline()
-        if (!tl) return {index: 0, frame: 0}
-        const ms = state.playing ? performance.now() - state.start : state.paused
-        const fps = tl.step > 0 ? 1000 / tl.step : 20
+        if (!b || !tl) return {index: 0, frame: b?.start ?? 0}
+        if (!state.playing) {
+            const frame = Math.round(b.start + state.paused)
+            if (state.info.at !== null && state.info.at !== undefined) return {index: 0, frame}
+            const fps = tl.step > 0 ? 1000 / tl.step : 30
+            return {index: Math.min(tl.frames - 1, Math.floor(state.paused / 1000 * fps)), frame}
+        }
+        const ms = performance.now() - state.start
+        const fps = tl.step > 0 ? 1000 / tl.step : 30
         const index = ((Math.floor(ms / 1000 * fps) % tl.frames) + tl.frames) % tl.frames
-        const frame = state.playing ? Math.round(tl.start + index * tl.step) : Math.round(tl.start + ms)
-        return {index, frame}
+        return {index, frame: Math.round(tl.start + index * tl.step)}
+    }
+
+    /** Still: the frame shown asked for exactly; playing: the animation. */
+    let atTimer = null
+    function askAt() {
+        clearTimeout(atTimer)
+        atTimer = setTimeout(() => {
+            const b = bounds()
+            vscode.postMessage({type: 'at', frame: state.playing || !b || state.mode === 'edit' ? null : Math.round(b.start + state.paused)})
+        }, 60)
     }
 
     /** Shows the model's frame `f` of the animation, still. */
     function setFrame(f) {
-        const tl = timeline()
-        if (!tl) return
+        const b = bounds()
+        if (!b) return
         setPlaying(false)
-        state.paused = Math.max(0, Math.min(f, tl.end - 1) - tl.start)
+        state.paused = Math.max(0, Math.min(f, b.end) - b.start)
+        askAt()
         showFrame()
         points.dirty = true
     }
 
     function showFrame() {
-        const tl = timeline()
+        const b = bounds()
         const {frame: f} = now()
-        $('timeline').min = String(tl?.start ?? 0)
-        $('timeline').max = String(tl?.end ?? 0)
+        $('timeline').min = String(b?.start ?? 0)
+        $('timeline').max = String(b?.end ?? 0)
         if (!state.playing) $('timeline').value = String(f)
-        $('frame-at').textContent = tl ? `frame ${f}` : ''
+        $('frame-at').textContent = b ? `frame ${f}` : ''
     }
 
     /** The one model where it is, in the player's colour. */
@@ -653,7 +680,9 @@ void main() { color = v_color; }`
         if (!objects?.models.length) return
         const {forward, right, up, eye: e} = basis()
         const mvp = matrix()
-        const seconds = (state.playing ? time - state.start : state.paused) / 1000
+        // The frame exactly (the view's one): its start.
+        const exact = !state.playing && state.info?.at !== null && state.info?.at !== undefined
+        const seconds = exact ? 0 : (state.playing ? time - state.start : state.paused) / 1000
         objects.animate = true
         objects.draw(mvp, seconds, {right, up, forward, view: forward, eye: e}, null, 12)
         if (changing()) points.draw(mvp)
@@ -672,6 +701,94 @@ void main() { color = v_color; }`
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
         })
     }
+
+    /** The filter modes, as MDL names them. */
+    const FILTERS = ['None', 'Transparent', 'Blend', 'Additive', 'AddAlpha', 'Modulate', 'Modulate2x']
+    /** The game's replaceable textures a texture may be (0: its file). */
+    const REPLACEABLE = [[0, 'File'], [1, 'Team colour'], [2, 'Team glow'], [11, 'Cliff'], [31, 'Lordaeron tree'], [32, 'Ashenvale tree'], [33, 'Barrens tree'], [34, 'Northrend tree'], [35, 'Mushroom tree'], [36, 'Ruins tree'], [37, 'Outland mushroom tree']]
+
+    /** The operations of a change in the materials' panel, sent. */
+    function change(...ops) {
+        if (state.busy) return
+        state.busy = true
+        state.keep = true
+        vscode.postMessage({type: 'edit', ops})
+    }
+
+    /**
+     * The materials' panel (Materials): each geoset's material, each
+     * material's priority plane and layers (filter mode, texture, alpha,
+     * unshaded, two-sided; a layer added or deleted; a material copied),
+     * each texture (its file or the game's replaceable one, its wraps; one
+     * added). Each change is an operation on the text, as the rest.
+     */
+    function materials() {
+        const root = $('materials')
+        const info = state.info
+        if (!info?.materials || root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text') return
+        const top = root.scrollTop
+        const texName = (t, i) => `${i}: ${t.replaceableId ? (REPLACEABLE.find(r => r[0] === t.replaceableId)?.[1] ?? `replaceable ${t.replaceableId}`) : t.path.split(/[\\/]/).pop() || '(none)'}`
+        const texOptions = sel => info.textures.map((t, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(texName(t, i))}</option>`).join('')
+        const opts = (list, sel) => list.map(([v, n]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('')
+        let html = '<h3>Geosets</h3>'
+        html += info.geosetMaterials.map((mat, g) => `<div class="row">Geoset ${g} <select data-act="geoset" data-g="${g}">${opts(info.materials.map((_, i) => [i, `Material ${i}`]), mat)}</select></div>`).join('')
+        html += '<h3>Materials</h3>'
+        info.materials.forEach((m, mi) => {
+            html += `<div class="material"><div class="row"><b>Material ${mi}</b> <label>Priority <input type="number" data-act="priority" data-m="${mi}" value="${m.priorityPlane}" style="width:4em"></label> <button data-act="copy" data-m="${mi}" title="A copy of it">Copy</button> <button data-act="add-layer" data-m="${mi}" title="A layer on top: the first texture, blended">+ Layer</button></div>`
+            m.layers.forEach((l, li) => {
+                html += `<div class="layer"><div class="row">Layer ${li}${l.hd ? ' (HD)' : ''} <select data-act="filter" data-m="${mi}" data-l="${li}">${opts(FILTERS.map((f, i) => [i, f]), l.filterMode)}</select> <button data-act="del-layer" data-m="${mi}" data-l="${li}" title="Delete the layer"${m.layers.length < 2 ? ' disabled' : ''}><i class="fa-solid fa-trash"></i></button></div>`
+                html += `<div class="row"><select data-act="texture" data-m="${mi}" data-l="${li}">${texOptions(l.texture)}</select></div>`
+                html += `<div class="row"><label>Alpha <input type="number" min="0" max="1" step="0.05" data-act="alpha" data-m="${mi}" data-l="${li}" value="${l.alpha}" style="width:4em"></label> <label><input type="checkbox" data-act="unshaded" data-m="${mi}" data-l="${li}"${l.shading & 1 ? ' checked' : ''}>Unshaded</label> <label><input type="checkbox" data-act="two-sided" data-m="${mi}" data-l="${li}"${l.shading & 16 ? ' checked' : ''}>Two-sided</label></div></div>`
+            })
+            html += '</div>'
+        })
+        html += '<h3>Textures</h3>'
+        info.textures.forEach((t, ti) => {
+            html += `<div class="texture${t.error ? ' missing' : ''}" title="${esc(t.error)}"><div class="row">${ti}: <select data-act="replaceable" data-t="${ti}">${opts(REPLACEABLE, t.replaceableId)}</select> <label><input type="checkbox" data-act="wrap-w" data-t="${ti}"${t.flags & 1 ? ' checked' : ''}>Wrap W</label> <label><input type="checkbox" data-act="wrap-h" data-t="${ti}"${t.flags & 2 ? ' checked' : ''}>Wrap H</label></div>`
+            if (!t.replaceableId) html += `<div class="row"><input type="text" data-act="path" data-t="${ti}" value="${esc(t.path)}" title="The file (Enter)"></div>`
+            html += '</div>'
+        })
+        html += `<div class="row"><input type="text" id="new-texture" placeholder="Textures\\New.blp"> <button data-act="add-texture">+ Texture</button></div>`
+        root.innerHTML = html
+        root.scrollTop = top
+    }
+    const onMaterials = e => {
+        const el = e.target.closest('[data-act]')
+        if (!el) return
+        const {act} = el.dataset
+        const m = Number(el.dataset.m)
+        const l = Number(el.dataset.l)
+        const t = Number(el.dataset.t)
+        if (e.type === 'click' && el.tagName === 'BUTTON') {
+            if (act === 'copy') change({op: 'add_material', like: m})
+            else if (act === 'add-layer') change({op: 'add_layer', material: m, texture: 0, filter_mode: 2})
+            else if (act === 'del-layer') change({op: 'delete_layer', material: m, layer: l})
+            else if (act === 'add-texture') {
+                const path = $('new-texture').value.trim()
+                if (path) change({op: 'add_texture', path})
+            }
+            return
+        }
+        if (e.type !== 'change') return
+        if (act === 'geoset') change({op: 'set_geoset_material', geoset: Number(el.dataset.g), material: Number(el.value)})
+        else if (act === 'priority') change({op: 'set_material', index: m, priority_plane: Math.round(Number(el.value))})
+        else if (act === 'filter') change({op: 'set_layer', material: m, layer: l, filter_mode: Number(el.value)})
+        else if (act === 'texture') change({op: 'set_layer', material: m, layer: l, texture: Number(el.value)})
+        else if (act === 'alpha') change({op: 'set_layer', material: m, layer: l, alpha: Math.max(0, Math.min(1, Number(el.value)))})
+        else if (act === 'unshaded') change({op: 'set_layer', material: m, layer: l, unshaded: el.checked})
+        else if (act === 'two-sided') change({op: 'set_layer', material: m, layer: l, two_sided: el.checked})
+        else if (act === 'replaceable') change({op: 'set_texture', index: t, replaceable_id: Number(el.value), ...(Number(el.value) ? {path: ''} : {})})
+        else if (act === 'wrap-w') change({op: 'set_texture', index: t, wrap_width: el.checked})
+        else if (act === 'wrap-h') change({op: 'set_texture', index: t, wrap_height: el.checked})
+        else if (act === 'path') change({op: 'set_texture', index: t, path: el.value.trim()})
+    }
+    $('materials').addEventListener('click', onMaterials)
+    $('materials').addEventListener('change', onMaterials)
+    $('materials-open').addEventListener('click', () => {
+        document.body.classList.toggle('with-materials')
+        $('materials-open').classList.toggle('on', document.body.classList.contains('with-materials'))
+        materials()
+    })
 
     const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 
@@ -697,6 +814,11 @@ void main() { color = v_color; }`
             if (data.drag) {
                 const t = transformOf(data.drag)
                 if (t) run('transform', t)
+            }
+            if (data.change) change(...data.change)
+            if (data.materials !== undefined) {
+                document.body.classList.toggle('with-materials', data.materials)
+                materials()
             }
             if (data.run) {
                 if (data.bone) $('rig-bone').value = data.bone
@@ -752,9 +874,13 @@ void main() { color = v_color; }`
             frame()
             state.framed = true
         }
-        // Playing: from its start; still: at the frame it was.
+        // Playing: from its start; still: at the frame it was (asked for exactly).
         if (state.playing) state.start = performance.now()
-        else if (timeline()) state.paused = Math.min(state.paused, timeline().end - timeline().start)
+        else if (bounds()) {
+            state.paused = Math.min(state.paused, bounds().end - bounds().start)
+            if (state.mode !== 'edit' && info.at !== Math.round(bounds().start + state.paused)) askAt()
+        }
+        materials()
         showFrame()
         showPicked()
     })

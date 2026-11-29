@@ -10,7 +10,8 @@
  * with the depth kept. What's picked (`select`) is drawn lighter. A model
  * that moves (its Stand, baked by the editor: `anim::Baked`) has its
  * vertices moved on the GPU by its bones' matrices, a texture of them,
- * each one at its own place in the loop; a bone under a billboarded node
+ * each one at its own place in the loop, between the two frames baked
+ * about the time (smooth whatever the frames a second); a bone under a billboarded node
  * turned here to face the camera (or about one of its axes) about where
  * the node is.
  */
@@ -120,13 +121,18 @@ void main() {
     if (u_animated) {
         // Each one at its own place in the loop, by where it stands.
         float phase = fract(sin(dot(a_place.xy, vec2(12.9898, 78.233))) * 43758.5453) * float(u_frames);
-        int frame = u_still ? 0 : loopFrame(u_time * u_fps + phase, u_frames);
+        // Between two frames baked, as far on as the time is: smooth
+        // whatever the frames a second.
+        float at = u_time * u_fps + phase;
+        int frame = u_still ? 0 : loopFrame(at, u_frames);
+        int next = u_still || u_frames < 2 ? frame : (frame + 1) % u_frames;
+        float t = u_still ? 0.0 : fract(at);
         if (u_skinned) {
-            pos = skinned(vec4(a_pos, 1.0), frame);
-            normal = skinned(vec4(a_normal, 0.0), frame);
-            tangent = skinned(vec4(a_tangent.xyz, 0.0), frame);
+            pos = mix(skinned(vec4(a_pos, 1.0), frame), skinned(vec4(a_pos, 1.0), next), t);
+            normal = mix(skinned(vec4(a_normal, 0.0), frame), skinned(vec4(a_normal, 0.0), next), t);
+            tangent = mix(skinned(vec4(a_tangent.xyz, 0.0), frame), skinned(vec4(a_tangent.xyz, 0.0), next), t);
         }
-        if (u_geoset >= 0) v_geoset = texelFetch(u_matrices, ivec2(u_geoset, frame), 0);
+        if (u_geoset >= 0) v_geoset = mix(texelFetch(u_matrices, ivec2(u_geoset, frame), 0), texelFetch(u_matrices, ivec2(u_geoset, next), 0), t);
     }
     vec3 p = pos * a_scale;
     float c = cos(a_place.w);

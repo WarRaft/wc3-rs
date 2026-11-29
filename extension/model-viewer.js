@@ -145,7 +145,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     function ask(view) {
         const id = String(++next)
         byId.set(id, view)
-        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8')))
+        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at)))
     }
 
     const provider = {
@@ -172,6 +172,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i> Animate</button>
 <span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
 <span id="about"></span>
+<button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
 <button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
 </div>
 <div id="error" hidden></div>
@@ -189,7 +190,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
 <button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>
-<div class="view"><canvas id="view"></canvas><div id="box" hidden></div></div>
+<div class="view"><canvas id="view"></canvas><div id="box" hidden></div><div id="materials"></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>
@@ -209,7 +210,14 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 if (msg.type === 'ready') ask(view)
                 else if (msg.type === 'sequence') {
                     view.sequence = msg.index
+                    view.at = null
                     ask(view)
+                } else if (msg.type === 'at') {
+                    // Still: the frame exactly; playing: the animation.
+                    if (view.at !== msg.frame) {
+                        view.at = msg.frame
+                        ask(view)
+                    }
                 } else if (msg.type === 'openText') {
                     await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
                 } else if (msg.type === 'rendered') {

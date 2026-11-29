@@ -669,14 +669,15 @@ fn load_model(
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
     match mdx_rs::parse_file(bytes) {
-        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256),
+        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, (crate::anim::FPS, crate::anim::MAX_FRAMES)),
         Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
     }
 }
 
 /// A model read, as the page draws it: its geosets and layers, its
 /// textures (added to `textures`, each once by `texture_of`; `cap` pixels
-/// a side at most), its `Stand` baked, its particles.
+/// a side at most), its `Stand` baked (`rate`: frames a second, the most
+/// frames), its particles.
 pub fn load_parsed(
     path: &str,
     m: &mdx_rs::Model,
@@ -685,6 +686,7 @@ pub fn load_parsed(
     textures: &mut Vec<Texture>,
     texture_of: &mut HashMap<String, usize>,
     cap: u32,
+    rate: (f32, usize),
 ) -> Model {
     let mut model = Model { path: path.to_string(), ..Default::default() };
     let m = m.clone();
@@ -713,7 +715,7 @@ pub fn load_parsed(
             },
         })
         .collect();
-    model.anim = crate::anim::bake(&m);
+    model.anim = crate::anim::bake_rate(&m, rate.0, rate.1);
     model.emitters = crate::particles::emitters(&m, &mut |id, replaceable| match replaceable {
         1 => texture::TEAM_COLOR,
         0 => texs.get(id as usize).copied().unwrap_or(texture::NONE),

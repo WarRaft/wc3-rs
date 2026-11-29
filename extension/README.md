@@ -43,7 +43,15 @@ imports in their editors, and every file of it as text too.
   the bones where they are then; Q picks bones, W, E, R set their
   translation, rotation, scaling keys at the frame (from their values
   there, in their parents' space, worked out by the viewer's process as
-  the animation is), Delete deletes their keys there. Each is an
+  the animation is), Delete deletes their keys there. **Materials** opens
+  a panel at the view's right: each geoset's material, each material's
+  priority plane and layers (filter mode, texture, alpha, unshaded,
+  two-sided; a layer added on top or deleted; a material copied), each
+  texture (its file, or the game's replaceable one: team colour, glow,
+  cliff, trees; its wraps; one added; one not found in red). An
+  animation played is smooth: baked 60 times a second (`viewer::RATE`)
+  and drawn between its two frames about the time (`objects.js`, the
+  World Editor's too); still, the frame shown is worked out exactly. Each is an
   `mdx-rs` operation done by the viewer's process on the text, whose changed lines are replaced: the
   view draws the text again, VS Code's undo takes it back, saving saves
   the model. The work is `wc3 model`'s (`editor/src/viewer.rs`), one

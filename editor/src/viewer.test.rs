@@ -9,6 +9,7 @@ fn a_model_shown_by_its_text() {
     let (info, objects) = v.view(Path::new("/nowhere/Box.mdl"), MDL.as_bytes(), -1, 256);
     assert!(info.contains("\"sequence\":1") && info.contains("\"name\":\"Walk\"") && info.contains("\"looping\":false"), "{info}");
     assert!(info.contains("\"triangles\":1") && info.contains("\"replaceableId\":1"), "{info}");
+    assert!(info.contains("\"materials\":[{\"priorityPlane\":0,\"layers\":[{\"filterMode\":0,\"texture\":0,\"alpha\":1,\"shading\":0,\"hd\":false}]}]") && info.contains("\"geosetMaterials\":[0]"), "{info}");
     assert_eq!(objects.models.len(), 1);
     assert_eq!(objects.models[0].geosets.len(), 1);
     assert_eq!(objects.models[0].instances.len(), crate::placed::INSTANCE);
@@ -70,7 +71,11 @@ fn keys_set_by_drags_in_the_parents_space() {
     let mut v = Viewer::default();
     // Arm, turned with Root, is at (0, 10, 0) in the world.
     let (info, _) = v.view(Path::new("/nowhere/Arm.mdl"), ARM.as_bytes(), 0, 64);
-    assert!(info.contains("\"skeleton\":{\"frames\":20,\"start\":0,\"end\":1000,\"step\":50,\"points\":[0,0,0,"), "{info}");
+    assert!(info.contains("\"skeleton\":{\"frames\":60,\"start\":0,\"end\":1000,\"step\":16.666666,\"points\":[0,0,0,"), "{info}");
+    // At a frame exactly: one, there.
+    let (info, objects) = v.view_at(Path::new("/nowhere/Arm.mdl"), ARM.as_bytes(), 0, 64, Some(517));
+    assert!(info.contains("\"skeleton\":{\"frames\":1,\"start\":517,\"end\":517,") && info.contains("\"at\":517"), "{info}");
+    assert!(objects.models[0].anim.as_ref().is_none_or(|a| a.frames == 1));
     // Moved +10 along the world's x at 500: its key, in Root's turned space, is (0, -10, 0).
     let (text, _) = v.edit(Path::new("/nowhere/Arm.mdl"), r#"[{"op": "key_move", "node": "Arm", "frame": 500, "by": [10, 0, 0]}]"#, ARM.as_bytes()).unwrap();
     let m = mdx_rs::mdl::parse(text.as_bytes()).unwrap();

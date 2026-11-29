@@ -165,3 +165,66 @@ body.editing .panel, body.animating .panel {
     background: color-mix(in srgb, var(--vscode-focusBorder, #39f) 15%, transparent);
     pointer-events: none;
 }
+
+/* The materials' panel: at the right of the view. */
+#materials {
+    display: none;
+    width: 22em;
+    overflow-y: auto;
+    padding: 6px 10px;
+    border-left: 1px solid var(--vscode-panel-border, transparent);
+    background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+
+body.with-materials #materials {
+    display: block;
+}
+
+#materials h3 {
+    font-size: 1em;
+    margin: 0.8em 0 0.3em;
+    color: var(--vscode-descriptionForeground);
+}
+
+#materials .row {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    margin: 2px 0;
+    flex-wrap: wrap;
+}
+
+#materials .material {
+    margin-bottom: 0.6em;
+}
+
+#materials .layer {
+    margin-left: 1em;
+    padding-left: 0.5em;
+    border-left: 2px solid var(--vscode-panel-border, #444);
+}
+
+#materials .texture.missing {
+    color: var(--vscode-errorForeground);
+}
+
+#materials select, #materials input, #materials button {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    font: inherit;
+    padding: 1px 4px;
+}
+
+#materials input[type="text"] {
+    flex: 1;
+    min-width: 0;
+}
+
+#materials input[type="checkbox"] {
+    padding: 0;
+}
+
+#materials button {
+    cursor: pointer;
+}

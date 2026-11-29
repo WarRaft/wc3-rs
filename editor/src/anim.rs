@@ -236,11 +236,16 @@ pub struct Timeline {
 
 impl Timeline {
     pub fn of(m: &Model) -> Timeline {
+        Timeline::of_rate(m, FPS, MAX_FRAMES)
+    }
+
+    /// As [`of`](Self::of), sampled `fps` times a second, `max` frames at most.
+    pub fn of_rate(m: &Model, fps: f32, max: usize) -> Timeline {
         let seqs = m.sequences();
         let seq = seqs.iter().find(|s| s.name.text().to_ascii_lowercase().starts_with("stand")).or(seqs.first());
         let (start, end) = seq.map_or((0, 0), |s| (s.start, s.end.max(s.start)));
         let length = (end - start) as f32;
-        let frames = ((length / 1000.0 * FPS).ceil() as usize).clamp(1, MAX_FRAMES);
+        let frames = ((length / 1000.0 * fps).ceil() as usize).clamp(1, max);
         let step = if frames > 1 { length / frames as f32 } else { 0.0 };
         Timeline { start, end, frames, step }
     }
@@ -341,6 +346,11 @@ pub fn billboard(flags: u32) -> u32 {
 /// size, about the node's pivot (`S·(N⁻¹·B·v - pivot)`); the fourth
 /// texel the billboard and where the node's pivot is (`N·pivot`).
 pub fn bake(m: &Model) -> Option<Baked> {
+    bake_rate(m, FPS, MAX_FRAMES)
+}
+
+/// As [`bake`], sampled `fps` times a second, `max` frames at most.
+pub fn bake_rate(m: &Model, fps: f32, max: usize) -> Option<Baked> {
     let sk = Skeleton::of(m);
     if sk.slots.len() > 255 {
         return None;
@@ -365,7 +375,7 @@ pub fn bake(m: &Model) -> Option<Baked> {
     if !sk.moves() && anchors.is_empty() && !geosets_animated {
         return None;
     }
-    let tl = Timeline::of(m);
+    let tl = Timeline::of_rate(m, fps, max);
     let frames = if sk.moves() || tracks_move { tl.frames } else { 1 };
     let pivots = m.pivots();
     let geosets = m.geosets().len();

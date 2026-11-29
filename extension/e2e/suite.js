@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-bones']
+const CURRENT = ['model-materials']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,8 +83,8 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-bones', run: async () => {
-            log('bones and keys in the model viewer: a bone picked and its pivot moved, a bone added under it and put at the top; animating, a frame of Stand, a bone turned and moved there (its keys), its keys there deleted; all of it undone by VS Code')
+        {name: 'model-materials', run: async () => {
+            log("the model viewer's animation smooth (baked 60 a second, the shader between frames) and a still frame exact; its materials and textures edited in their panel, each an edit of the text, undone by VS Code")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
@@ -93,43 +93,33 @@ async function steps(only) {
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
             const doc = view.document
             const before = doc.getText()
+            check(view.info.skeleton.frames === 90, `Stand - 1 (1.5 s) baked: ${view.info.skeleton.frames} frames`)
+            // Still at 700: that frame exactly.
+            await test({mode: 'animate', frame: 700})
+            await until(() => view.info.at === 700, 'the frame exactly', 30000)
+            check(view.info.skeleton.frames === 1, 'at 700: one frame, exactly')
+            await test({mode: 'view'})
             const said = async (re, what) => {
                 await until(() => re.test(view.rendered.said) && !view.rendered.busy, what, 30000)
                 check(true, `${what}: ${view.rendered.said.slice(0, 140)}`)
             }
-            const bone = name => view.info.bones.find(b => b.name === name)
-            // Editing: a bone's pivot moved.
-            await test({editing: true, pickBones: true})
-            await until(() => view.rendered.editing && view.rendered.sequence === -2, 'editing', 30000)
-            await test({boneNames: ['Bone_Head']})
-            const was = bone('Bone_Head').pivot
-            await test({drag: {tool: 'move', dx: 0, dy: -40}})
-            await said(/Bone_Head.*pivot/, 'its pivot moved')
-            await until(() => bone('Bone_Head').pivot[2] > was[2] + 1, 'drawn there')
-            check(true, `pivot: ${was.map(Math.round)} → ${bone('Bone_Head').pivot.map(Math.round)}`)
-            await shot('bones-pivot')
-            // A bone added under it, then put at the top.
-            await test({run: 'addBone', name: 'Bone_Plume'})
-            await said(/Bone_Plume.*added/, 'a bone added')
-            await until(() => bone('Bone_Plume')?.parent === 'Bone_Head', 'under Bone_Head')
-            await test({boneNames: ['Bone_Plume'], run: 'parent', parent: ''})
-            await said(/at the top/, 'at the top')
-            await until(() => bone('Bone_Plume')?.parent === null, 'drawn at the top')
-            check(true, 'its parent: none')
-            // Animating: Stand at 700; Bone_Head turned and moved there.
-            await test({mode: 'animate'})
-            await until(() => view.rendered.mode === 'animate' && view.rendered.sequence >= 0 && view.info.skeleton, 'animating', 30000)
-            await test({frame: 700, boneNames: ['Bone_Head']})
-            await until(() => view.rendered.frame === 700, 'at 700')
-            await test({drag: {tool: 'rotate', dx: 80, dy: 0}})
-            await said(/Bone_Head" Rotation: the key at 700/, 'turned there')
-            await test({drag: {tool: 'move', dx: 30, dy: 0}})
-            await said(/Bone_Head" Translation: the key at 700/, 'moved there')
-            check(view.rendered.frame === 700 && !view.rendered.playing, 'still at 700')
-            await shot('bones-key')
-            await test({run: 'keyDelete'})
-            await said(/key at 700 deleted/, 'its keys there deleted')
-            for (let i = 0; i < 6; i++) await vscode.commands.executeCommand('undo')
+            await test({materials: true})
+            await shot('materials')
+            const layers = view.info.materials[0].layers.length
+            const [mats, texs] = [view.info.materials.length, view.info.textures.length]
+            await test({change: [{op: 'set_layer', material: 0, layer: layers - 1, filter_mode: 3}]})
+            await said(/Additive/, 'a layer additive')
+            await test({change: [{op: 'add_texture', path: 'Textures\\Knight.blp'}]})
+            await said(new RegExp(`texture ${texs} added`), 'a texture added')
+            await test({change: [{op: 'add_material', like: 0}]})
+            await said(/material \d+ added/, 'a material copied')
+            await until(() => view.info.materials.length === mats + 1 && view.info.textures.length === texs + 1, 'shown')
+            await test({change: [{op: 'add_layer', material: mats, texture: texs, filter_mode: 2}, {op: 'set_geoset_material', geoset: 0, material: mats}]})
+            await said(new RegExp(`geoset 0: material ${mats}`), 'a layer added and the body given the material')
+            await until(() => view.info.geosetMaterials[0] === mats, 'the body drawn with it')
+            check(true, `Textures\\Knight.blp: ${view.info.textures[texs].error || 'found'}`)
+            await shot('materials-changed')
+            for (let i = 0; i < 4; i++) await vscode.commands.executeCommand('undo')
             await until(() => doc.getText() === before, 'undone', 30000)
             check(!doc.isDirty, 'undone: the text as it was')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')

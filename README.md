@@ -47,9 +47,13 @@ item's details are in its section below):
   keys (Animate: an animation at a frame, the bones there from
   `anim::Skeleton` in the view's JSON, `skeleton`; a drag a key of the
   frame: `key_move`, `key_turn`, `key_scale` worked out in the parent's
-  space by `viewer::pose_key`, `key_delete`). Next: geosets' visibility
-  on import; in the viewer, materials and textures edited, geosets'
-  visibility keyed.
+  space by `viewer::pose_key`, `key_delete`). Then materials and
+  textures in the viewer (its Materials panel; `mdx-rs`'s `AddTexture`,
+  `AddMaterial`, `AddLayer`, `DeleteLayer`, `SetGeosetMaterial`), its
+  animation smooth (baked 60 a second, the shader between two frames,
+  the World Editor's too) and a still frame exact (`viewer::VIEW`'s
+  frame: the animation's interval that frame alone). Next: geosets'
+  visibility on import and keyed in the viewer.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
   slowness, the research items, vJASS's leftovers, native-rs's base,
