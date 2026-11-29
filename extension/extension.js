@@ -1119,6 +1119,9 @@ const MAP_GLOB = '**/*.{w3x,w3m,W3X,W3M}'
 
 /** The command that opens a map as a workspace folder. */
 const OPEN_MAP = 'wc3.openMapAsFolder'
+const RESTORE_NAMES = 'wc3.map.restoreNames'
+/** The pages of maps open (`registerMaps`), by the map's path: for the tests. */
+const mapPages = new Map()
 
 /** How long a file system operation may take: writing rebuilds a map. */
 const FS_TIMEOUT_MS = 60000
@@ -1237,12 +1240,18 @@ function registerMaps(context) {
         workspace.updateWorkspaceFolders(folders.length, 0, {uri, name: path.basename(map)})
     }
 
-    // A map file opens as a page that offers to open it as a folder.
+    // A map file opens as a page: what the game's lobby shows of it (its
+    // HM3W header: the game reads only that until the map starts, the
+    // rest of war3map.w3i and its script's config then), how many of its
+    // files have no name, a button that finds their names again and
+    // writes them as its (listfile), and one that opens it as a folder.
+    const json = answer => JSON.parse(Buffer.from(answer.data).toString('utf8'))
     const editor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         resolveCustomEditor(document, panel) {
             const map = document.uri.fsPath
-            const isOpen = (workspace.workspaceFolders ?? []).some(f => f.uri.toString() === mapFolderUri(map).toString())
+            const root = mapFolderUri(map)
+            const isOpen = () => (workspace.workspaceFolders ?? []).some(f => f.uri.toString() === root.toString())
             panel.webview.options = {enableScripts: true}
             panel.iconPath = mapIcon(map)
             const size = (() => {
@@ -1256,20 +1265,99 @@ function registerMaps(context) {
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 2em; }
+body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 2em; max-width: 60em; }
 h1 { font-size: 1.4em; font-weight: 600; margin: 0 0 .3em; }
-p { color: var(--vscode-descriptionForeground); margin: 0 0 1.5em; }
-button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 0; padding: .5em 1.2em; font: inherit; cursor: pointer; border-radius: 2px; }
+p { color: var(--vscode-descriptionForeground); margin: 0 0 1.2em; }
+button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 0; padding: .5em 1.2em; font: inherit; cursor: pointer; border-radius: 2px; margin-right: .6em; }
 button:hover { background: var(--vscode-button-hoverBackground); }
+button:disabled { opacity: .5; cursor: default; }
+table { border-collapse: collapse; margin: 0 0 1.4em; }
+td { padding: .2em 1.2em .2em 0; vertical-align: top; }
+td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.lobby { font-size: 1.1em; }
+.note { color: var(--vscode-descriptionForeground); }
+.warn { color: var(--vscode-editorWarning-foreground); }
+.err { color: var(--vscode-errorForeground); }
+#names { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); max-height: 50vh; overflow: auto; border: 1px solid var(--vscode-panel-border); padding: .5em .8em; margin-top: .8em; white-space: pre; }
+#names:empty { display: none; }
 </style></head><body>
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
-<button id="open">${isOpen ? 'Show in Explorer' : 'Open as Folder'}</button>
+<table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
+<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention and the game's names) and write them as its (listfile)">Restore (listfile)</button></div>
+<p id="status" class="note"></p>
+<div id="names"></div>
 <script>
 const vscode = acquireVsCodeApi()
-document.getElementById('open').onclick = () => vscode.postMessage('open')
+const $ = id => document.getElementById(id)
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
+// The game's colour codes (|cAARRGGBB ... |r) and line breaks (|n) as it draws them.
+const colored = s => esc(s).replace(/\\|n/gi, '<br>').replace(/\\|c[0-9a-f]{2}([0-9a-f]{6})(.*?)(?:\\|r|$)/gi, (_, rgb, t) => '<span style="color:#' + rgb + '">' + t + '</span>').replace(/\\|r/gi, '')
+$('open').onclick = () => vscode.postMessage({type: 'open'})
+$('restore').onclick = () => vscode.postMessage({type: 'restore'})
+window.addEventListener('message', ({data: m}) => {
+    if (m.type === 'info') {
+        const i = m.info, h = i.header
+        const rows = []
+        if (h) {
+            rows.push(['In the lobby', '<span class="lobby">' + colored(h.name) + '</span>' + (h.name !== '' && /\\|c/i.test(h.name) ? ' <span class="note">(' + esc(h.name) + ')</span>' : '')])
+            rows.push(['Players', esc(h.players)])
+            rows.push(['Flags', h.flagNames.length ? esc(h.flagNames.join(', ')) : '<span class="note">none</span>'])
+        } else rows.push(['Header', '<span class="warn">no HM3W header: the game lists no name for it</span>'])
+        rows.push(['Files', esc(i.files) + ' named' + (i.unnamed ? ', <span class="warn">' + esc(i.unnamed) + ' without a name</span>' : ', none without a name')])
+        if (i.readonly) rows.push(['Writing', '<span class="warn">' + esc(i.readonly) + '</span>'])
+        $('info').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('')
+        $('restore').disabled = false
+    } else if (m.type === 'busy') {
+        $('restore').disabled = true
+        $('status').className = 'note'
+        $('status').textContent = 'Looking for the names of the files...'
+    } else if (m.type === 'names') {
+        const r = m.result
+        $('restore').disabled = false
+        $('status').className = 'note'
+        $('status').innerHTML = (r.found.length ? esc(r.found.length) + ' names found' + (r.written ? ', written as its (listfile)' : r.readonly ? ', not written: ' + esc(r.readonly) : '') : "No names found that it doesn't list") + '; ' + (r.unnamed ? '<span class="warn">' + esc(r.unnamed) + ' files still without a name</span>' : 'every file has a name')
+        $('names').textContent = r.found.join('\\n')
+    } else if (m.type === 'error') {
+        $('restore').disabled = false
+        $('status').className = 'err'
+        $('status').textContent = m.message
+    }
+})
+vscode.postMessage({type: 'ready'})
 </script></body></html>`
-            panel.webview.onDidReceiveMessage(() => openMap(document.uri))
+            const me = {panel, info: null, result: null}
+            const post = m => panel.webview.postMessage(m)
+            const showInfo = async () => {
+                try {
+                    me.info = json(await fsRequest(FS_OP.INFO, root))
+                    post({type: 'info', info: me.info})
+                } catch (e) {
+                    post({type: 'error', message: e.message})
+                }
+            }
+            me.restore = async () => {
+                post({type: 'busy'})
+                try {
+                    me.result = json(await fsRequest(FS_OP.RESTORE_NAMES, root, {flags: me.info?.readonly ? 0 : FS_FLAG.CREATE}))
+                    post({type: 'names', result: me.result})
+                    if (me.result.written) {
+                        fire(FileChangeType.Changed, root)
+                        await showInfo()
+                    }
+                } catch (e) {
+                    me.result = {error: e.message}
+                    post({type: 'error', message: e.message})
+                }
+                return me.result
+            }
+            panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'ready') showInfo()
+                else if (m.type === 'open') openMap(document.uri)
+                else if (m.type === 'restore') me.restore()
+            })
+            mapPages.set(map, me)
+            panel.onDidDispose(() => mapPages.delete(map))
         },
     }
 
@@ -1325,6 +1413,18 @@ document.getElementById('open').onclick = () => vscode.postMessage('open')
         window.createTreeView(MAPS_VIEW, {treeDataProvider: list}),
         commands.registerCommand(OPEN_MAP, openMap),
         commands.registerCommand('wc3.maps.refresh', listRefresh),
+        // A map's names found again: its page opened, and asked there.
+        commands.registerCommand(RESTORE_NAMES, async target => {
+            const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+            if (!map || !MAP_NAME.test(map)) return null
+            await commands.executeCommand('vscode.openWith', Uri.file(map), 'wc3.map')
+            const page = await new Promise(resolve => {
+                const end = Date.now() + 10000
+                const look = () => (mapPages.get(map)?.info || Date.now() > end ? resolve(mapPages.get(map)) : setTimeout(look, 100))
+                look()
+            })
+            return page ? page.restore() : null
+        }),
         commands.registerCommand('wc3.maps.reveal', node => node?.map && commands.executeCommand('revealInExplorer', Uri.file(node.map))),
         watcher.onDidChange(mapChanged),
         watcher.onDidCreate(listRefresh),
@@ -3027,7 +3127,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

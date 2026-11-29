@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['explorer-loading']
+const CURRENT = ['map-restore-names']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,20 +83,28 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'explorer-loading', run: async () => {
-            log("The Explorer while the server loads: a map's folder listed at once (its own thread), the project's folder badged '…' while loading and '✓' once loaded")
-            await vscode.commands.executeCommand('workbench.view.explorer')
-            await until(() => api.loadingBadges.projects().length, 'the project folder found')
-            check(api.loadingBadges.projects().includes(vscode.workspace.workspaceFolders[0].uri.toString()), `badged: ${api.loadingBadges.projects().join(', ')}`)
-            await until(() => api.loadingBadges.ready(), 'loaded', 120000)
-            api.sendRoots()
-            check(!api.loadingBadges.ready(), 'the folders sent again: loading')
-            const t0 = Date.now()
-            const listed = await vscode.workspace.fs.readDirectory(vscode.Uri.file(map).with({scheme: 'wc3map'}))
-            check(listed.length > 0, `the map's files listed in ${Date.now() - t0} ms: ${listed.length}${api.loadingBadges.ready() ? '' : ', the server still loading'}`)
-            await until(() => api.loadingBadges.ready(), 'loaded again', 120000)
-            check(true, 'loaded')
-            await shot('explorer-loaded')
+        {name: 'map-restore-names', run: async () => {
+            log("A protected map's page: the lobby's header (HM3W), its files without a name; Restore (listfile) finds their names and writes them, the names shown")
+            for (const from of ['/Volumes/TrascendSSD/Work/maps/LostGram/lost_gram_ua.w3x', '/Volumes/TrascendSSD/Work/maps/TD Space War/TD_Space_War_v1.2c.w3x']) {
+                const file = path.join(root, path.basename(from))
+                fs.copyFileSync(from, file)
+                await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'wc3.map')
+                const page = await until(() => api.mapPages.get(file)?.info && api.mapPages.get(file), 'the page shows the map', 30000)
+                const {header, files, unnamed, readonly} = page.info
+                check(!!header, `${path.basename(file)}: in the lobby "${header?.name}", ${header?.players} players, flags ${header?.flagNames.join(', ')}; ${files} named, ${unnamed} without a name${readonly ? `; read-only: ${readonly}` : ''}`)
+                await shot(`map-page-${path.basename(file, '.w3x')}`)
+                const result = await vscode.commands.executeCommand('wc3.map.restoreNames', vscode.Uri.file(file))
+                check(result && !result.error && result.found.length > 0, `found ${result?.found?.length} names (${result?.found?.slice(0, 3).join(', ')} ...), ${result?.unnamed} still without; ${result?.written ? 'written' : `not written${result?.readonly ? `: ${result.readonly}` : ''}`}${result?.error ? ` ERROR ${result.error}` : ''}`)
+                if (result.written) {
+                    await until(() => page.info.unnamed === result.unnamed, 'the page counts again')
+                    const listed = await vscode.workspace.fs.readDirectory(vscode.Uri.file(file).with({scheme: 'wc3map'}))
+                    check(listed.length > 0, `the map's folder lists ${listed.length} entries`)
+                }
+                await sleep(500)
+                await shot(`map-names-${path.basename(file, '.w3x')}`)
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+                fs.rmSync(file, {force: true})
+            }
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

@@ -62,6 +62,12 @@
         "icon": "$(folder-opened)"
       },
       {
+        "command": "wc3.map.restoreNames",
+        "title": "Restore (listfile)",
+        "category": "WC3",
+        "icon": "$(list-tree)"
+      },
+      {
         "command": "wc3.slk.openTable",
         "title": "Open as Table",
         "category": "WC3",
@@ -493,6 +499,11 @@
         {
           "command": "wc3.openMapAsFolder",
           "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.map.restoreNames",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i || resourceScheme == wc3map && explorerResourceIsRoot",
           "group": "navigation"
         },
         {

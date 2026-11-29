@@ -152,3 +152,43 @@ fn real_maps_survive_a_write() {
         }
     }
 }
+
+#[test]
+fn a_maps_header_and_its_files_without_names() {
+    let tmp = TempDir::new("mapfs-names");
+    let map = tmp.0.join("Protected.w3x");
+    // A map whose (listfile) is gone, behind the lobby's header.
+    let bare = tmp.0.join("bare.mpq");
+    storm_rs::archive::MpqArchiveBuilder::new(&bare)
+        .options(storm_rs::archive::MpqCreateOptions::default().create_listfile(false))
+        .add_file("war3map.j", b"function main takes nothing returns nothing\ncall Preload(\"war3mapImported\\\\Hidden.txt\")\nendfunction\n".to_vec())
+        .add_file("war3mapImported\\Hidden.txt", b"found by what the script says".to_vec())
+        .add_file("Lost\\Nobody.txt", b"no one says my name".to_vec())
+        .build()
+        .unwrap();
+    let mut head = b"HM3W\0\0\0\0|cffff0000Red|r Map\0".to_vec();
+    head.extend(0x0004_8000u32.to_le_bytes());
+    head.extend(6u32.to_le_bytes());
+    head.resize(512, 0);
+    head.extend(std::fs::read(&bare).unwrap());
+    std::fs::write(&map, head).unwrap();
+
+    let mut fs = MapFs::default();
+    let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
+    assert_eq!(info["header"], serde_json::json!({"name": "|cffff0000Red|r Map", "flags": 0x48000, "flagNames": ["use item classification system", "use custom ability skins"], "players": 6}));
+    // war3map.j is known without a listfile; the other two aren't.
+    assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64()), (Some(1), Some(2)));
+    assert_eq!(dir(&mut fs, &map), vec!["war3map.j"]);
+
+    let found: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, false).unwrap()).unwrap();
+    assert_eq!(found["found"], serde_json::json!(["war3mapImported\\Hidden.txt"]));
+    assert_eq!((found["unnamed"].as_u64(), found["written"].as_bool()), (Some(1), Some(false)));
+    assert_eq!(dir(&mut fs, &map), vec!["war3map.j"], "only shown once written");
+
+    let written: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, true).unwrap()).unwrap();
+    assert_eq!(written["written"].as_bool(), Some(true));
+    assert_eq!(dir(&mut fs, &map), vec!["war3mapImported/", "war3map.j"]);
+    assert_eq!(fs.read(&map.join("war3mapImported/Hidden.txt")).unwrap(), b"found by what the script says");
+    let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
+    assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64(), info["header"]["players"].as_u64()), (Some(2), Some(1), Some(6)));
+}

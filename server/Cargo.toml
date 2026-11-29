@@ -43,6 +43,7 @@ w3o-rs = { path = "../../w3o-rs" }
 txt2-rs = { path = "../../txt2-rs" }
 fdf-rs = { path = "../../fdf-rs" }
 storm-rs = { path = "../../storm-rs" }
+serde_json = "1"
 casc-rs = { path = "../../casc-rs" }
 # Building a project's map (`build`).
 wc3-build = { path = "../../wc3-build" }

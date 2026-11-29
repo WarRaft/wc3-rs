@@ -62,7 +62,12 @@ const MAP_FILES: [&str; 31] = [
 const GAME_LISTFILE: &str = include_str!("war3.listfile.txt");
 
 /// The archive's own bookkeeping files, never shown.
-const SPECIAL: [&str; 4] = ["(listfile)", "(attributes)", "(signature)", "(user data)"];
+pub const SPECIAL: [&str; 4] = ["(listfile)", "(attributes)", "(signature)", "(user data)"];
+
+/// Is `name` one of an archive's own files (`(listfile)` ...)?
+pub fn is_special(name: &str) -> bool {
+    SPECIAL.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
 
 /// The names to look for in `archive`: what its `(listfile)` names, the
 /// map script names and the game's own file names; unsorted, repeats
@@ -73,6 +78,12 @@ fn candidates(archive: &MpqArchive) -> impl Iterator<Item = String> {
         .into_iter()
         .chain(SCRIPTS.iter().chain(&MAP_FILES).map(|s| s.to_string()))
         .chain(GAME_LISTFILE.lines().map(|l| l.trim().to_string()))
+}
+
+/// The names known without a map (its usual files', the game's), to
+/// look for in one whose `(listfile)` lacks them.
+pub fn dictionary() -> Vec<String> {
+    SCRIPTS.iter().chain(&MAP_FILES).map(|s| s.to_string()).chain(GAME_LISTFILE.lines().map(|l| l.trim().to_string())).filter(|l| !l.is_empty()).collect()
 }
 
 /// Is `path` named like a map?

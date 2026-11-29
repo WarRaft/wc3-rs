@@ -51,6 +51,10 @@ const FS_OP = {
     DELETE: 4,
     RENAME: 5,
     CREATE_DIR: 6,
+    /** A map's HM3W header and how many files have no name (JSON). */
+    INFO: 7,
+    /** Its files' names found again; CREATE: written as its (listfile) (JSON). */
+    RESTORE_NAMES: 8,
 }
 
 /** Flags of a file system operation. */

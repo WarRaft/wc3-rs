@@ -102,7 +102,8 @@ pub enum ClientMsg {
     },
     /// Kind 7. A file system operation inside a map (see `mapfs`), answered
     /// at once by `Fs`: `u8` op (0 stat, 1 read folder, 2 read, 3 write,
-    /// 4 delete, 5 rename, 6 make folder), `path`, `to` (rename's target),
+    /// 4 delete, 5 rename, 6 make folder, 7 a map's info, 8 its files'
+    /// names found again: the answer's data JSON), `path`, `to` (rename's target),
     /// `u8` flags (1 create, 2 overwrite, 4 recursive), `data` (write's
     /// bytes: `u32` length, then the bytes).
     Fs {
@@ -135,9 +136,14 @@ pub enum FsOp {
     Delete,
     Rename,
     CreateDir,
+    /// A map's `HM3W` header and how many of its files have no name.
+    Info,
+    /// Its files' names found again (`storm_rs::archive::names`); with
+    /// flag 1 (create) written as its `(listfile)`.
+    RestoreNames,
 }
 
-const FS_OPS: [FsOp; 7] = [FsOp::Stat, FsOp::ReadDir, FsOp::Read, FsOp::Write, FsOp::Delete, FsOp::Rename, FsOp::CreateDir];
+const FS_OPS: [FsOp; 9] = [FsOp::Stat, FsOp::ReadDir, FsOp::Read, FsOp::Write, FsOp::Delete, FsOp::Rename, FsOp::CreateDir, FsOp::Info, FsOp::RestoreNames];
 
 pub mod fs_flags {
     pub const CREATE: u8 = 1;

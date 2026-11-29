@@ -184,6 +184,17 @@ imports in their editors, and every file of it as text too.
 - Maps: the scripts inside a `.w3x` / `.w3m` that's a project's `[map] root=` (or that its `[code] sources=` matches) are project
   files too (`war3map.j`, `war3map.lua`, ...), analyzed and searchable
   like any other.
+- A map file opens as a page of what the game's lobby shows of it: its
+  `HM3W` header (the name, in the game's colours, the players, the
+  flags), all the game reads of a map until it's started (the rest of
+  `war3map.w3i` then, and the players and forces as its script's `config`
+  sets them). It counts the map's files without a name (a protected map
+  drops or falsifies its `(listfile)`); **Restore (listfile)** (on the
+  page, or the Explorer's menu of a map or a map's folder) finds their
+  names again (`storm_rs::archive::names`: what the map's files mention,
+  the game's names, what the nameless files say) and writes them as its
+  `(listfile)`, safely as any change to a map; the names found are listed
+  on their own, with how many files are still without one.
 - Maps as folders: **Open Map as Folder** (in the Explorer's context
   menu of a `.w3x` / `.w3m`, on the page a map file opens in, or from the
   WC3 Maps list) adds the map to the workspace as a folder. Its files are

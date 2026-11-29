@@ -78,12 +78,16 @@ struct Listing {
     written: HashMap<String, u64>,
     /// Why it can't be written, if it can't.
     readonly: Option<String>,
+    /// How many of its files no name opens.
+    unnamed: usize,
 }
 
 /// One change to an archive.
 enum Change {
     Put(String, Vec<u8>),
     Remove(String),
+    /// The `(listfile)` made these names.
+    Listfile(Vec<String>),
 }
 
 #[derive(Default)]
@@ -156,6 +160,13 @@ pub fn readonly(archive: &Path) -> Option<String> {
     }
 }
 
+/// How many of the files the archive's hash table leads to none of
+/// `names` (nor `(listfile)`, `(attributes)`, `(signature)`) opens.
+fn unnamed(mpq: &MpqArchive, names: &[String]) -> usize {
+    let named: HashSet<u32> = names.iter().map(|n| n.as_str()).chain(map::SPECIAL).filter_map(|n| mpq.block_of(n)).collect();
+    mpq.pointed_blocks().into_iter().filter(|b| !named.contains(b)).count()
+}
+
 /// Where the archive's file data ends, relative to the MPQ start.
 fn data_end(mpq: &MpqArchive) -> u64 {
     mpq.block_table
@@ -179,9 +190,10 @@ impl MapFs {
                 .map(|n| (lower(n), mpq.get_file_size(n).unwrap_or(0) as u64))
                 .collect();
             let readonly = readonly_reason(archive, &mpq);
+            let unnamed = unnamed(&mpq, &names);
             self.listings.insert(
                 archive.to_path_buf(),
-                Listing { stamp: now, base: ms(now.1), names, sizes, written: HashMap::new(), readonly },
+                Listing { stamp: now, base: ms(now.1), names, sizes, written: HashMap::new(), readonly, unnamed },
             );
         }
         Ok(self.listings.get_mut(archive).expect("just inserted"))
@@ -276,6 +288,60 @@ impl MapFs {
         }
         out.sort_by(|a, b| (a.1 == Kind::File).cmp(&(b.1 == Kind::File)).then_with(|| lower(&a.0).cmp(&lower(&b.0))));
         Ok(out)
+    }
+
+    /// What the map at `path` is (see `FsOp::Info`), as JSON: its
+    /// `HM3W` header (`header`: what the lobby shows, `null` without
+    /// one), how many files it has named and not (`files`, `unnamed`),
+    /// why it can't be written (`readonly`).
+    pub fn info(&mut self, path: &Path) -> FsResult<Vec<u8>> {
+        let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
+        let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
+        let header = mpq.map_header().map(|h| serde_json::json!({"name": h.name, "flags": h.flags, "flagNames": w3i_rs::flag_names(h.flags), "players": h.players}));
+        let listing = self.listing(&archive)?;
+        Ok(serde_json::json!({
+            "header": header,
+            "files": listing.names.len(),
+            "unnamed": listing.unnamed,
+            "readonly": listing.readonly,
+        })
+        .to_string()
+        .into_bytes())
+    }
+
+    /// The names of the map's files found again (`storm_rs::archive::names`)
+    /// that it doesn't list yet, as JSON (`found`, sorted; `unnamed`: the
+    /// files still without one); with `write`, its `(listfile)` made every
+    /// name (`written`), safely as any change (see the module docs).
+    pub fn restore_names(&mut self, path: &Path, write: bool) -> FsResult<Vec<u8>> {
+        let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
+        let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
+        let recovered = storm_rs::archive::names::recover(&mpq, &map::dictionary());
+        drop(mpq);
+        let listing = self.listing(&archive)?;
+        let known: HashSet<String> = listing.names.iter().map(|n| lower(n)).collect();
+        let found: Vec<String> = recovered
+            .names
+            .keys()
+            .filter(|n| !known.contains(&lower(n)) && !map::is_special(n))
+            .cloned()
+            .collect();
+        let readonly = listing.readonly.clone();
+        let mut written = false;
+        if write && !found.is_empty() {
+            let mut all: Vec<String> = listing.names.iter().chain(&found).cloned().collect();
+            all.sort_by_key(|n| lower(n));
+            self.apply(&archive, vec![Change::Listfile(all)])?;
+            written = true;
+        }
+        Ok(serde_json::json!({
+            "found": found,
+            "unnamed": recovered.unnamed.len(),
+            "written": written,
+            "readonly": readonly,
+        })
+        .to_string()
+        .into_bytes())
     }
 
     pub fn read(&mut self, path: &Path) -> FsResult<Vec<u8>> {
@@ -450,6 +516,7 @@ impl MapFs {
             .filter(|n| {
                 !changes.iter().any(|c| match c {
                     Change::Put(name, _) | Change::Remove(name) => name.eq_ignore_ascii_case(n),
+                    Change::Listfile(_) => false,
                 })
             })
             .cloned()
@@ -475,6 +542,7 @@ impl MapFs {
             match change {
                 Change::Put(name, _) => listing.written.insert(lower(name), now),
                 Change::Remove(name) => listing.written.remove(&lower(name)),
+                Change::Listfile(_) => None,
             };
         }
         // A folder that now holds a file isn't an empty one any more.
@@ -505,6 +573,10 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
         match change {
             Change::Put(name, data) => writer.add_file(name, data, &AddFileOptions::default()),
             Change::Remove(name) => writer.remove_file(name),
+            Change::Listfile(names) => {
+                writer.set_listfile(names);
+                Ok(())
+            }
         }
         .map_err(|e| fail("can't change the map", &e))?;
     }
@@ -531,6 +603,7 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
                 put.remove(&lower(name));
                 removed.insert(lower(name));
             }
+            Change::Listfile(_) => {}
         }
     }
     for change in changes {
@@ -546,6 +619,15 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
     }
     if let Some(name) = kept.iter().find(|n| !after.has_file(n)) {
         return Err(FsError::Other(format!("{name} went missing; nothing was changed")));
+    }
+    // A (listfile) made: it lists them all.
+    for change in changes {
+        if let Change::Listfile(names) = change {
+            let listed: HashSet<String> = after.known_filenames.iter().map(|n| lower(n)).collect();
+            if let Some(name) = names.iter().find(|n| !listed.contains(&lower(n)) || !after.has_file(n)) {
+                return Err(FsError::Other(format!("{name} isn't in the (listfile) written; nothing was changed")));
+            }
+        }
     }
     Ok(())
 }
@@ -574,8 +656,10 @@ pub fn answer(fs: &mut MapFs, op: Option<FsOp>, path: &Path, to: &Path, flags: u
         Some(FsOp::Delete) => fs.delete(path, flag(fs_flags::RECURSIVE)),
         Some(FsOp::Rename) => fs.rename(path, to, flag(fs_flags::OVERWRITE)),
         Some(FsOp::CreateDir) => fs.create_dir(path),
+        Some(FsOp::Info) => fs.info(path).map(|d| out.data = d),
+        Some(FsOp::RestoreNames) => fs.restore_names(path, flag(fs_flags::CREATE)).map(|d| out.data = d),
     };
-    out.changed = done.is_ok() && matches!(op, Some(FsOp::Write | FsOp::Delete | FsOp::Rename));
+    out.changed = done.is_ok() && (matches!(op, Some(FsOp::Write | FsOp::Delete | FsOp::Rename)) || (op == Some(FsOp::RestoreNames) && flag(fs_flags::CREATE)));
     out.error = done.err();
     out
 }
