@@ -1167,6 +1167,18 @@ impl Workspace {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
     }
 
+    /// Every struct, interface and module the files `id` sees declare
+    /// (their members, what they extend), its own too.
+    pub fn types_seen(&self, id: &str) -> jass_rs::names::Declarations {
+        let mut all = jass_rs::names::Declarations::default();
+        for (f, _, _) in self.scope(id) {
+            if let Some(d) = self.files[f].declarations.as_deref() {
+                all.extend(d);
+            }
+        }
+        all
+    }
+
     /// File `id`'s program as a build reads it: through its preprocessors
     /// when it has any (cJass's, textmacros: its expansion), with where its
     /// pieces are written; else its text.

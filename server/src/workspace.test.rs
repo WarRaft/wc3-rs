@@ -1476,3 +1476,30 @@ fn an_import_follows_its_file_s_edits() {
     take(&mut ws, &mut all);
     assert!(all[&a].iter().any(|d| d.message.contains("Helper")), "{:?}", all[&a]);
 }
+
+/// vJASS: a struct's member is its struct's: two structs' `path` are two
+/// symbols, told by what each is of; an interface's method and a struct's
+/// implementing it are one; across files.
+#[test]
+fn members_of_two_structs_are_two() {
+    use crate::document::Position;
+    use crate::index::{answer, QueryKind};
+    let tmp = project("ws-members", &[
+        ("wc3.bni", "[code]\nsources=src\n"),
+        ("src/types.j", "interface I\n    method go takes nothing returns nothing\nendinterface\nstruct A extends I\n    integer path\n    method go takes nothing returns nothing\n    endmethod\nendstruct\nstruct B\n    integer path\nendstruct\n"),
+        ("src/use.j", "function F takes A a, B b, I i returns nothing\n    set a.path = 1\n    set b.path = 2\n    call i.go()\nendfunction\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    reports(&mut ws);
+    let id = |f: &str| path_id(&tmp.0.join(f));
+    let refs = |file: &str, line: u32, character: u32| -> Vec<(String, u32)> {
+        let mut v: Vec<(String, u32)> = answer(&ws, QueryKind::References, &id(file), Position::new(line, character), "").locations.into_iter().map(|l| (l.id, l.range.start.line)).collect();
+        v.sort();
+        v
+    };
+    // `a.path`: A's alone (its declaration, line 4 of types.j).
+    assert_eq!(refs("src/use.j", 1, 11), [(id("src/types.j"), 4), (id("src/use.j"), 1)]);
+    assert_eq!(refs("src/use.j", 2, 11), [(id("src/types.j"), 9), (id("src/use.j"), 2)]);
+    // `i.go()`: I's and A's (A implements it).
+    assert_eq!(refs("src/use.j", 3, 12), [(id("src/types.j"), 1), (id("src/types.j"), 5), (id("src/use.j"), 3)]);
+}

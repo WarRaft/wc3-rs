@@ -573,9 +573,27 @@ pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(
             .flat_map(|(doc, symbols)| symbols.iter().map(move |o| (id, doc, o)))
             .filter(|(_, _, o)| o.same_symbol(target))
             .collect(),
-        // Members, and a data format's names (FDF's frames): by name across
-        // the files `id` sees.
-        Scope::Member | Scope::Data => ws
+        // A struct's member (vJASS): by name across the files `id` sees,
+        // of the same struct, as far as what each is of is told (the type
+        // it's on, the struct that declares it: `Workspace::member_owner`;
+        // an interface's and a struct's implementing it are one); one
+        // whose type isn't told is any of the name.
+        Scope::Member => {
+            let types = ws.types_seen(id);
+            let owner = |o: &Occurrence| (!o.namespace.is_empty()).then(|| jass_rs::names::member_owner(&types, &o.namespace, &o.name)).flatten();
+            let mine = owner(target);
+            ws.scope(id)
+                .flat_map(|(id, doc, symbols)| symbols.iter().map(move |o| (id, doc, o)))
+                .filter(|(_, _, o)| o.same_symbol(target))
+                .filter(|(_, _, o)| match (&mine, owner(o)) {
+                    (Some(a), Some(b)) => jass_rs::names::related_owners(&types, a, &b),
+                    _ => true,
+                })
+                .collect()
+        }
+        // A data format's names (FDF's frames): by name across the files
+        // `id` sees.
+        Scope::Data => ws
             .scope(id)
             .flat_map(|(id, doc, symbols)| symbols.iter().map(move |o| (id, doc, o)))
             .filter(|(_, _, o)| o.same_symbol(target))

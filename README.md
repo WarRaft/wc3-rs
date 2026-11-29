@@ -94,10 +94,11 @@ item's details are in its section below):
     tools (`fdf_check`, its frames and their types); `test_map` (only
     when asked: it runs the game).
 - **vJASS's names, what's left** (`jass-rs`'s Symbols, `names`):
-  - a struct's members are matched by their name (every `path` field of
-    every struct one symbol, in navigation and rename alike): telling
-    which struct a value is takes types (a local's declared type, a
-    method's `returns`, `thistype`);
+  - done: a struct's members are its struct's (two structs' `path` two
+    symbols, in navigation and rename alike), by the type a use is on
+    (a local's, a parameter's, a global's, a field's declared type,
+    `this`); after a call (a method's `returns`) the type isn't told and
+    the member is matched by its name;
   - a `public` name used as `Scope_name` outside its scope isn't linked
     to its declaration (`names` knows it, the symbols don't);
   - a module's methods see the members of the struct implementing it
@@ -3136,8 +3137,9 @@ game's files), in process, so they answer as the editor does:
 outline's): see the [`wc3-mcp` README](../wc3-mcp/README.md#code).
 Navigation knows what the symbol index knows (`jass-rs`'s Symbols
 table): vJASS's libraries, structs, methods and fields, a library's
-private names its own; a struct's members are matched by their name, as
-the editor matches them (what a value's struct is takes types).
+private names its own; a struct's members are its struct's, as the
+editor matches them (by the type a use is on, or by name where that
+isn't told).
 
 ## String tables
 
