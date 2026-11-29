@@ -5,7 +5,9 @@
 //! game=` that has `War3.exe`, or `[test] game=` (a wrapper's: Porting
 //! Kit's `drive_c`). `[test]` says which build, whether in a window, and
 //! on a system that can't run the game itself (macOS, Linux) the command
-//! that does (`command="wine","{exe}","-loadfile","{map}"`).
+//! that does (`command="wine","{exe}","-loadfile","{map}"`); without one,
+//! Wine found by itself ([`find_wine`]) runs `War3.exe` from the game's
+//! own folder, nothing copied, no wrapper.
 //!
 //! Reforged (1.32 and on: a folder with `_retail_/x86_64/`) runs on macOS
 //! and Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
@@ -76,6 +78,37 @@ pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, S
     launch_with(project, game, windows, cfg!(target_os = "macos"), &home())
 }
 
+/// Wine, where it is: `WC3_WINE`, else `wine` (or `wine64`) on the
+/// `PATH`, in `/usr/local/bin` or `/opt/homebrew/bin`, else on macOS a
+/// WineHQ (or Gcenx's) `Wine Devel`, `Wine Staging`, `Wine Stable` app in
+/// `/Applications` or `home`'s `Applications`.
+pub fn find_wine(home: &Path, macos: bool) -> Option<PathBuf> {
+    if let Some(w) = std::env::var_os("WC3_WINE").map(PathBuf::from).filter(|w| w.is_file()) {
+        return Some(w);
+    }
+    let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    places.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    for dir in &places {
+        for name in ["wine", "wine64"] {
+            let w = dir.join(name);
+            if w.is_file() {
+                return Some(w);
+            }
+        }
+    }
+    if macos {
+        for apps in [PathBuf::from("/Applications"), home.join("Applications")] {
+            for app in ["Wine Devel.app", "Wine Staging.app", "Wine Stable.app"] {
+                let w = apps.join(app).join("Contents/Resources/wine/bin/wine");
+                if w.is_file() {
+                    return Some(w);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The user's folder.
 fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map_or_else(|| PathBuf::from("."), PathBuf::from)
@@ -102,8 +135,10 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         project.test.command.iter().map(|a| fill(a)).collect()
     } else if windows {
         vec![exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
+    } else if let Some(wine) = find_wine(home, macos) {
+        vec![wine.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
     } else {
-        return Err("Test Map runs the Windows game, which this system can't run by itself: say how in wc3.bni, [test] command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\" (or your wrapper's)".into());
+        return Err("Test Map runs the Windows game, which this system can't run by itself: install Wine (WC3: Set Up Test Map… says how), or say how in wc3.bni, [test] command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\"".into());
     };
     if project.test.window {
         argv.push("-window".into());

@@ -27,8 +27,11 @@ item's details are in its section below):
   a (the storage), b (the game's layers), c (`.dds`), d (its
   models), e (the HD shaders), f (2.0's mods and HD terrain).
   What's left of it, beyond the steps:
-  - Test Map on macOS run for real: its Porting Kit setup is tested on
-    stand-ins alone (`test-setup` in the e2e); on Linux no way yet;
+  - Test Map with the classic (Windows) game on macOS and Linux run for
+    real: Wine found by itself, once the user installs it (Porting Kit
+    dropped: the user's choice, 2026-11-29); Reforged on macOS runs (a
+    Lua map loaded: Diablo Reforged); AngelScript (UjAPI, 1.26) next,
+    through Wine;
   - the AI editor, in steps: (1) done: `../wai-rs` reads and writes
     `.wai` (Blizzard's two byte for byte; the community's layout
     corrected on them); (2) done: its text form, as the other files
@@ -359,22 +362,21 @@ enable=0
   `wc3 test [name] [--project <path>]`, the extension's Test Map (the
   button over `wc3.bni`; the World Editor's Test map, which saves
   first). macOS and Linux can't run the Windows game by themselves:
-  `command=` says how, and `game=` where the game is (a wrapper's).
-  On macOS Set Up Test Map… (`wc3.testMapSetup`, offered when Test
-  Map can't run; `extension/test-setup.js`) does it in a window of
-  steps, each checked by itself (and every few seconds), a button for
-  what's left: Porting Kit (found in `/Applications`,
-  `~/Applications`; else its page opened to download it), a wrapper of
-  its (an `.app` with a `drive_c`: `Contents/SharedSupport/prefix` or
-  `Contents`, a level under those folders too; else Porting Kit
-  opened to make a port), the game in it (its `War3.exe`; else the
-  project's game folder copied into its `C:\Program Files\Warcraft
-  III`), the wrapper's Wine, then `[test]` written into `wc3.bni`
-  (`game=` the wrapper's game folder, `command="/usr/bin/env",
-  "WINEPREFIX=<its prefix>","<its wine>","{exe}","-loadfile","{map}"`,
-  `window=1`: the game's own DirectX, which the wrapper's Wine turns
-  into the Mac's) and Test Map run. On Linux a window says no
-  way has been found yet, and what to write by hand.
+  `command=` says how, and `game=` where the game is. Without one, Wine
+  found by itself (`test_map::find_wine`: `WC3_WINE`, `wine`/`wine64` on
+  the `PATH`, `/usr/local/bin`, `/opt/homebrew/bin`, on macOS the `Wine
+  Devel`, `Wine Staging`, `Wine Stable` apps in `/Applications` and
+  `~/Applications`) runs `War3.exe -loadfile` from the game's own folder:
+  nothing copied, no wrapper, nothing written into `wc3.bni`. Set Up Test
+  Map… (`wc3.testMapSetup`, offered when Test Map can't run;
+  `extension/test-setup.js`) says whether Wine is found (again every few
+  seconds) and when it isn't how to install it free: on macOS Gcenx's
+  builds of WineHQ's Wine (`brew tap gcenx/wine`, `brew install --cask
+  wine@devel`, or their releases' `Wine Devel.app`; Homebrew's own
+  `wine-stable` was disabled in 2026, failing Gatekeeper; Whisky is no
+  longer kept up; Porting Kit dropped), on Linux the distribution's
+  package; installing it is the user's (the assistant doesn't fetch and
+  unquarantine it). Reforged on macOS needs none of it.
 - **Languages.** A file's language and dialect come from the language
   sections, its header's settings over them (see [Languages](#languages)):
   a `.j` file is vJASS by default. **Code the game runs as it is is

@@ -2883,7 +2883,7 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
-        // Test Map's setup: Porting Kit's on macOS, the word on Linux.
+        // Test Map's setup: whether Wine is found, and how to install it (macOS, Linux).
         commands.registerCommand('wc3.testMapSetup', async arg => {
             const manifest = await pickManifest(arg, 'Set up Test Map for which project?')
             if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')

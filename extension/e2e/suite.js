@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['ai-editor']
+const CURRENT = ['test-setup']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,19 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'test-setup', run: async () => {
+            log("Test Map's setup on macOS: whether Wine is found, how to install it free; with a stand-in Wine (WC3_WINE) found")
+            const setup = await vscode.commands.executeCommand('wc3.testMapSetup', vscode.Uri.file(path.join(root, 'wc3.bni')))
+            check(setup.state().platform === process.platform, `the window: ${JSON.stringify(setup.state())}`)
+            await shot('test-setup')
+            const wine = path.join(root, 'wine-stand-in')
+            fs.writeFileSync(wine, '')
+            process.env.WC3_WINE = wine
+            const s = setup.refresh()
+            delete process.env.WC3_WINE
+            check(s.wine === wine, `found: ${s.wine}`)
+            setup.panel.dispose()
+        }},
         {name: 'ai-editor', run: async () => {
             log("an AI file opened in the AI Editor: its tabs over its text, the objects named; a change on the page into the text, and the text's into the page")
             const file = path.join(root, 'GruntMaster.wai')

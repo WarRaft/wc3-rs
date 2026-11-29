@@ -16,8 +16,17 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     // Windows: the game's own command line.
     let l = launch(&project, &game, true).unwrap();
     assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (exe.as_str(), vec!["-loadfile".to_string(), TEST_MAP.to_string()], game.clone()));
-    // Elsewhere: the project's command, said when it has none.
-    assert!(launch(&project, &game, false).unwrap_err().contains("[test] command="));
+    // Elsewhere: Wine found by itself (here `WC3_WINE`, a stand-in), else said.
+    let none = dir.join("home-without-wine");
+    if find_wine(&none, true).is_none() {
+        assert!(launch_with(&project, &game, false, true, &none).unwrap_err().contains("install Wine"));
+    }
+    let wine = dir.join("wine");
+    std::fs::write(&wine, b"").unwrap();
+    unsafe { std::env::set_var("WC3_WINE", &wine) };
+    let l = launch_with(&project, &game, false, true, &none).unwrap();
+    unsafe { std::env::remove_var("WC3_WINE") };
+    assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (wine.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into()], game.clone()));
     let src = format!("{src}[test]\nwindow=1\nbuild=release\ncommand=\"wine\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
     let (project, issues) = crate::project::load(&dir, &src);
     assert!(issues.iter().all(|i| i.level != parser_rs::Level::Error), "{issues:?}");
