@@ -23,6 +23,8 @@ const EDIT = 3
 const EDITED = 4
 const EXPORT = 5
 const EXPORTED = 6
+const SOUND = 7
+const SOUNDED = 8
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
@@ -61,6 +63,8 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const edits = new Map()
     /** The exports asked, by id. */
     const exports = new Map()
+    /** The sounds asked, by id. */
+    const sounds = new Map()
 
     /**
      * `view`'s model as `format` (`gltf`: a .glb; `classic`: an 800 .mdx),
@@ -143,7 +147,14 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 const kind = pending[4]
                 const body = pending.subarray(5, 5 + len)
                 pending = pending.subarray(5 + len)
-                if (kind === EXPORTED) {
+                if (kind === SOUNDED) {
+                    const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
+                    const [id, a] = read(0)
+                    const [ok, b] = read(a)
+                    const [data] = read(b)
+                    sounds.get(id.toString('utf8'))?.({ok: ok.toString('utf8') === '1', data: Buffer.from(data)})
+                    sounds.delete(id.toString('utf8'))
+                } else if (kind === EXPORTED) {
                     const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
                     const [id, a] = read(0)
                     const [ok, b] = read(a)
@@ -211,7 +222,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
             const nonce = crypto.randomBytes(16).toString('base64')
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">
 <style>
 @font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${asset('fontawesome/fa-solid-900.woff2')}") format("woff2"); }
@@ -246,6 +257,8 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <label>Camera <select id="camera"></select></label>
 <label>Speed <select id="speed"><option value="0.1">×0.1</option><option value="0.25">×0.25</option><option value="0.5">×0.5</option><option value="1">×1</option><option value="1.5">×1.5</option><option value="2">×2</option></select></label>
 <label title="A non-looping animation (an attack, a death) played round rather than held at its end"><input type="checkbox" id="show-loopAll">Loop all</label>
+<label title="The events' sounds (the game's AnimSounds), as the animation passes them"><input type="checkbox" id="show-sounds">Sounds</label>
+<label title="Their volume"><i class="fa-solid fa-volume-high"></i> <input type="range" id="volume" min="0" max="1" step="0.05"></label>
 <label title="The game's light of the day for things on a tileset, rather than the view's own"><input type="checkbox" id="show-gameLight">Game light</label>
 <label title="The tileset whose light it is">of <select id="tileset"></select></label>
 <label title="The time of day"><i class="fa-solid fa-clock"></i> <input type="range" id="hours" min="0" max="24" step="0.25" value="12"></label>
@@ -291,6 +304,13 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 } else if (msg.type === 'export') {
                     const r = await exportModel(view, msg.format)
                     if (r) panel.webview.postMessage({type: 'exported', ...r})
+                } else if (msg.type === 'sound') {
+                    const id = String(++next)
+                    const r = await new Promise(resolve => {
+                        sounds.set(id, resolve)
+                        process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
+                    })
+                    panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
                 } else if (msg.type === 'layers') {
                     view.layers = msg.layers
                     ask(view)

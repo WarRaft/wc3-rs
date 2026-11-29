@@ -150,3 +150,30 @@ fn an_animation_played_over_another() {
     let a = arm(&at(&mut v, r#"[{"sequence": 1, "weight": 1, "root": "Arm"}]"#));
     assert!(a[0].abs() < 1e-3 && (a[1] - 10.0).abs() < 1e-3, "{a:?}");
 }
+
+#[test]
+fn events_sounds_found_and_read() {
+    let dir = std::env::temp_dir().join(format!("wc3-viewer-sounds-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(game.join("UI").join("SoundInfo")).unwrap();
+    std::fs::create_dir_all(game.join("Units").join("Human").join("Footman")).unwrap();
+    std::fs::write(game.join("UI/SoundInfo/AnimLookups.slk"), "ID;P\nC;Y1;X1;K\"AnimSoundEvent\"\nC;X2;K\"SoundLabel\"\nC;Y2;X1;K\"DFOO\"\nC;X2;K\"FootmanDeath\"\nE\n").unwrap();
+    std::fs::write(game.join("UI/SoundInfo/AnimSounds.slk"), "ID;P\nC;Y1;X1;K\"SoundName\"\nC;X2;K\"FileNames\"\nC;X3;K\"DirectoryBase\"\nC;X4;K\"Volume\"\nC;X5;K\"Pitch\"\nC;X6;K\"PitchVariance\"\nC;Y2;X1;K\"FootmanDeath\"\nC;X2;K\"FootmanDeath.wav\"\nC;X3;K\"Units\\Human\\Footman\\\"\nC;X4;K127\nC;X5;K1\nC;X6;K0.1\nE\n").unwrap();
+    // As the game may have it: a .flac for the .wav it names.
+    std::fs::write(game.join("Units/Human/Footman/FootmanDeath.flac"), b"fLaC....").unwrap();
+    std::fs::write(dir.join("wc3.bni"), format!("[project]\ngame=\"{}\"\n", game.display())).unwrap();
+    let mdl = "Version {\n\tFormatVersion 800,\n}\nModel \"X\" {\n\tBlendTime 150,\n}\nSequences 1 {\n\tAnim \"Death\" {\n\t\tInterval { 0, 1000 },\n\t}\n}\nEventObject \"SNDxDFOO\" {\n\tObjectId 0,\n\tEventTrack 1 {\n\t\t100,\n\t}\n}\nPivotPoints 1 {\n\t{ 0, 0, 0 },\n}\n";
+    let model = dir.join("X.mdl");
+    let mut v = Viewer::default();
+    let (info, _) = v.view(&model, mdl.as_bytes(), -1, 64);
+    assert!(info.contains("\"sound\":{\"label\":\"FootmanDeath\",\"files\":[\"Units\\\\Human\\\\Footman\\\\FootmanDeath.wav\"],\"volume\":1,\"pitch\":1,\"variance\":0.1}"), "{info}");
+    let mut body = Vec::new();
+    for p in [&b"3"[..], model.to_string_lossy().as_bytes(), b"Units\\Human\\Footman\\FootmanDeath.wav"] {
+        body.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        body.extend_from_slice(p);
+    }
+    let f = v.sound_answer(&body);
+    let parts = parts(&f[5..]);
+    assert_eq!((f[4], parts[1], parts[2]), (SOUNDED, &b"1"[..], &b"fLaC...."[..]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -69,7 +69,12 @@ imports in their editors, and every file of it as text too.
   held; mixed as the bones are worked out (`anim::Layer`: translation and
   scaling between, rotation the nearer way round), so the view, its
   still frames and its skeleton all have them; off while editing or
-  animating. **Export**: a glTF binary (`.glb`: geosets,
+  animating. The events' sounds (View's Sounds, its volume): an `SNDx`
+  event (`SNDxDFOO`) is its code's row of the game's
+  `UI\SoundInfo\AnimLookups.slk` and `AnimSounds.slk` (its files, volume,
+  pitch and its variance), played as the animation passes its frame
+  (`viewer::SOUND`: the file read as the game finds it, `.flac`, `.wav`
+  ...; WebAudio). **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,

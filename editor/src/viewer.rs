@@ -46,6 +46,12 @@ pub const EXPORT: u8 = 5;
 /// not; what was left out (a JSON list of strings); then each texture
 /// written with it, its path in the model and its bytes.
 pub const EXPORTED: u8 = 6;
+/// A sound's question: strings `id`, the model's file (its game's files
+/// looked through), the sound's path (`Units\\Human\\Footman\\FootmanDeath.wav`).
+pub const SOUND: u8 = 7;
+/// Its answer: strings `id`, `1` and its bytes (as the game has it:
+/// `.flac`, `.wav` ...), or `0` and why not.
+pub const SOUNDED: u8 = 8;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -59,10 +65,11 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND), body))) => {
                 let frames = match kind {
                     VIEW => viewer.answer(&body),
                     EDIT => vec![viewer.edit_answer(&body)],
+                    SOUND => vec![viewer.sound_answer(&body)],
                     _ => vec![viewer.export_answer(&body)],
                 };
                 for f in frames {
@@ -147,6 +154,49 @@ impl Viewer {
             Ok((text, said)) => frame(EDITED, &[id.as_bytes(), b"1", text.as_bytes(), said.as_bytes()]),
             Err(e) => frame(EDITED, &[id.as_bytes(), b"0", e.as_bytes(), b"[]"]),
         }
+    }
+
+    /// The answer to a [`SOUND`] body.
+    pub fn sound_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, file, sound) = (text(0), text(1), text(2));
+        let (game, _) = self.game(Path::new(&file));
+        match game.find_resource(&sound, wc3_build::resource::Kind::Sound) {
+            Some((_, bytes, _)) => frame(SOUNDED, &[id.as_bytes(), b"1", &bytes]),
+            None => frame(SOUNDED, &[id.as_bytes(), b"0", format!("{sound} isn't in the game's files (as .flac, .wav, .ogg)").as_bytes()]),
+        }
+    }
+
+    /// Each event's sound (`SNDx` and its code: `UI\\SoundInfo\\AnimLookups.slk`
+    /// gives its label, `AnimSounds.slk` its files, volume, pitch), by the
+    /// event's name.
+    fn event_sounds(&mut self, file: &Path, events: &[String]) -> HashMap<String, String> {
+        let (game, _) = self.game(file);
+        let (Some(lookups), Some(sounds)) = (crate::tileset::Slk::read(game, "UI\\SoundInfo\\AnimLookups.slk"), crate::tileset::Slk::read(game, "UI\\SoundInfo\\AnimSounds.slk")) else {
+            return HashMap::new();
+        };
+        let mut out = HashMap::new();
+        for name in events {
+            if name.len() != 8 || !name[..3].eq_ignore_ascii_case("SND") {
+                continue;
+            }
+            let code = &name[4..];
+            let Some(label) = lookups.rows().find(|(id, _)| id.eq_ignore_ascii_case(code)).and_then(|(_, r)| r.get("soundlabel")).cloned() else { continue };
+            let Some((_, row)) = sounds.rows().find(|(id, _)| id.eq_ignore_ascii_case(&label)) else { continue };
+            let get = |k: &str| row.get(k).map(|v| v.trim_matches('"').to_string()).unwrap_or_default();
+            let dir = get("directorybase");
+            let files: Vec<String> = get("filenames").split(',').map(str::trim).filter(|f| !f.is_empty()).map(|f| format!("{dir}{f}")).collect();
+            if files.is_empty() {
+                continue;
+            }
+            let num = |k: &str, d: f32| get(k).parse::<f32>().unwrap_or(d);
+            out.insert(
+                name.clone(),
+                format!("{{\"label\":{},\"files\":[{}],\"volume\":{},\"pitch\":{},\"variance\":{}}}", json(&label), files.iter().map(|f| json(f)).collect::<Vec<_>>().join(","), num("volume", 127.0) / 127.0, num("pitch", 1.0), num("pitchvariance", 0.0)),
+            );
+        }
+        out
     }
 
     /// The answer to an [`EXPORT`] body.
@@ -471,6 +521,8 @@ impl Viewer {
                 format!("{{\"alpha\":{alpha},\"keys\":[{}],\"global\":{}}}", keys.join(","), track.is_some_and(|t| t.global_sequence >= 0))
             })
             .collect();
+        let event_names: Vec<String> = extras.iter().filter(|e| matches!(e.kind, mdx_rs::ExtraKind::Event { .. })).map(|e| e.node.name.text()).collect();
+        let sounds = self.event_sounds(file, &event_names);
         let extras_json: Vec<String> = extras
             .iter()
             .map(|e| {
@@ -478,7 +530,11 @@ impl Viewer {
                 let parent = if e.node.parent_id == u32::MAX { "null".to_string() } else { named(e.node.parent_id).map_or("null".into(), |p| json(&p)) };
                 let kind = match &e.kind {
                     mdx_rs::ExtraKind::Attachment { path, id } => format!("\"kind\":\"attachment\",\"path\":{},\"id\":{id}", json(path)),
-                    mdx_rs::ExtraKind::Event { frames, global_sequence } => format!("\"kind\":\"event\",\"frames\":{frames:?},\"global\":{}", *global_sequence >= 0),
+                    mdx_rs::ExtraKind::Event { frames, global_sequence } => format!(
+                        "\"kind\":\"event\",\"frames\":{frames:?},\"global\":{},\"sound\":{}",
+                        *global_sequence >= 0,
+                        sounds.get(&e.node.name.text()).map_or("null", String::as_str)
+                    ),
                     mdx_rs::ExtraKind::Collision { shape, vertices, radius } => format!("\"kind\":\"collision\",\"shape\":{shape},\"vertices\":{vertices:?},\"radius\":{radius}"),
                 };
                 format!("{{\"name\":{},\"parent\":{parent},\"pivot\":{pivot:?},{kind}}}", json(&e.node.name.text()))

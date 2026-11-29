@@ -79,9 +79,9 @@ item's details are in its section below):
   - Done too: animations layered (the viewer's Layers: each its weight,
     on a bone and what's under it; `anim::Layer`, mixed where the bones
     are worked out);
-  - WhiteoutFlakes: events' sounds played
-    (`SNDx` through `UI\SoundInfo\AnimSounds.slk`), the trees' and
-    cliffs' replaceable textures of the tileset picked, SD and HD of a
+  - Done too: events' sounds played (`SNDx` through the game's
+    `AnimLookups.slk` and `AnimSounds.slk`, as the animation passes them);
+  - WhiteoutFlakes: the trees' and cliffs' replaceable textures of the tileset picked, SD and HD of a
     Reforged model, frames exported (PNG), a storage explorer with
     thumbnails;
   - Retera's: texture animations, particle emitters, ribbons, lights

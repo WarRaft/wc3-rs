@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-layers']
+const CURRENT = ['model-sounds']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,31 +83,26 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-layers', run: async () => {
-            log("animations layered in the viewer, as WhiteoutFlakes' tracks: Footman walking, his attack over it on his chest and what's under it, then half of it, then taken off")
+        {name: 'model-sounds', run: async () => {
+            log("the model's events' sounds, as WhiteoutFlakes plays them: Footman's death passing its SNDx event, its sound (the game's AnimSounds) read and played")
             const file = path.join(root, 'Footman.mdx')
             fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
             const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            const walk = v.rendered.sequences.indexOf('Walk')
-            const attack = v.rendered.sequences.indexOf('Attack - 1')
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: walk})
-            await until(() => v.rendered.sequence === walk, 'walking')
-            const chest = v.info.bones.find(b => /chest/i.test(b.name))?.name
-            check(!!chest, `the chest: ${chest}`)
-            await test({layers: [{sequence: attack, weight: 1, root: chest, looping: true}], show: {bones: true}})
-            await until(() => v.info.layers === 1, 'attacking over it', 30000)
-            const pts = v.info.skeleton.points.slice()
-            check(v.info.sequence === walk, `walking, Attack - 1 over it on ${chest}`)
-            await shot('layers-attack-walk')
-            await test({layers: [{sequence: attack, weight: 0.5, root: chest, looping: true}]})
-            await until(() => v.info.layers === 1 && v.info.skeleton.points.some((p, i) => Math.abs(p - pts[i]) > 0.5), 'half of it', 30000)
-            check(true, 'half of it: the bones elsewhere')
-            await test({layers: []})
-            await until(() => v.info.layers === 0, 'taken off', 30000)
-            check(true, 'taken off')
+            const withSound = v.info.extras.filter(e => e.kind === 'event' && e.sound)
+            check(withSound.length > 0, `events with sounds: ${withSound.map(e => `${e.name} → ${e.sound.label} (${e.sound.files.join(', ')})`).join('; ')}`)
+            const death = v.rendered.sequences.indexOf('Death')
+            await test({show: {sounds: true, loopAll: true, events: true}})
+            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: death})
+            const played = await until(async () => {
+                await test({})
+                await sleep(200)
+                return v.rendered.sounds?.played > 0 && (v.rendered.sounds.decoded > 0 || v.rendered.sounds.failed) && v.rendered.sounds
+            }, 'its death sound played', 60000)
+            check(played.decoded > 0, `played ${played.played}, read ${played.asked}, decoded ${played.decoded}${played.failed ? `; ${played.failed}` : ''}`)
+            await shot('sounds-death')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file, {force: true})
         }},

@@ -66,7 +66,7 @@
      * shadow) or the view's own (from about the camera), the time of day
      * going round; how fast it plays; a non-looping animation played round.
      */
-    const show = {grid: true, particles: true, bones: false, attachments: false, events: false, collisions: false, gameLight: false, cycle: false, speed: 1, loopAll: false, camera: -1}
+    const show = {grid: true, particles: true, bones: false, attachments: false, events: false, collisions: false, gameLight: false, cycle: false, speed: 1, loopAll: false, camera: -1, sounds: true, volume: 0.5}
     try {
         Object.assign(show, JSON.parse(localStorage.getItem('wc3.model.show') ?? '{}'), {camera: -1})
     } catch {}
@@ -78,7 +78,7 @@
     /** The game's light of the day for things (the tileset's). */
     const light = new EditorLight.Light()
     light.setHours(12, 0)
-    for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll']) {
+    for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll', 'sounds']) {
         const el = $(`show-${key}`)
         el.checked = show[key]
         el.addEventListener('change', () => {
@@ -88,6 +88,11 @@
             say()
         })
     }
+    $('volume').value = String(show.volume)
+    $('volume').addEventListener('input', () => {
+        show.volume = Number($('volume').value)
+        remember()
+    })
     $('speed').value = String(show.speed)
     $('speed').addEventListener('change', () => setSpeed(Number($('speed').value)))
     $('hours').addEventListener('input', () => light.setHours(Number($('hours').value), performance.now() / 1000))
@@ -906,6 +911,73 @@ void main() { color = v_color; }`
         })
     }
 
+    /**
+     * The events' sounds (`SNDx`: the game's `AnimSounds.slk` row of
+     * them, the viewer's process says): each played as an animation
+     * played passes its frame, a file of its at random, its pitch varied
+     * as the row says, at its volume (times View's). The files asked for
+     * once each.
+     */
+    const sound = {ctx: null, buffers: new Map(), waiting: new Map(), last: null, played: 0, asked: 0, failed: ''}
+    function audio() {
+        if (!sound.ctx) {
+            try {
+                sound.ctx = new AudioContext()
+            } catch {
+                return null
+            }
+        }
+        if (sound.ctx.state === 'suspended') sound.ctx.resume().catch(() => {})
+        return sound.ctx
+    }
+    function bufferOf(file) {
+        if (sound.buffers.has(file)) return Promise.resolve(sound.buffers.get(file))
+        if (!sound.waiting.has(file)) {
+            sound.asked++
+            sound.waiting.set(file, new Promise(resolve => {
+                sound.resolve = sound.resolve ?? new Map()
+                sound.resolve.set(file, resolve)
+                vscode.postMessage({type: 'sound', path: file})
+            }))
+        }
+        return sound.waiting.get(file)
+    }
+    function play(e) {
+        const s = e.sound
+        const ctx = audio()
+        if (!s || !ctx) return
+        const file = s.files[Math.floor(Math.random() * s.files.length)]
+        sound.played++
+        bufferOf(file).then(buffer => {
+            if (!buffer) return
+            const src = ctx.createBufferSource()
+            src.buffer = buffer
+            src.playbackRate.value = Math.max(0.1, s.pitch * (1 + (Math.random() * 2 - 1) * s.variance))
+            const gain = ctx.createGain()
+            gain.gain.value = s.volume * show.volume
+            src.connect(gain).connect(ctx.destination)
+            src.start()
+        })
+    }
+    /** The events whose frames the animation went past since last time. */
+    function soundEvents() {
+        const q = state.info?.sequences?.[state.info.sequence]
+        if (!q || !state.playing || state.mode === 'edit' || !show.sounds) {
+            sound.last = null
+            return
+        }
+        const length = Math.max(1, q.end - q.start)
+        const now = elapsed() % (length + 1)
+        const last = sound.last
+        sound.last = now
+        if (last === null || now === last) return
+        const passed = f => (now > last ? f > last && f <= now : f > last || f <= now)
+        for (const e of state.info.extras ?? []) {
+            if (e.kind !== 'event' || !e.sound || e.global) continue
+            if (e.frames.some(f => f >= q.start && f <= q.end && passed(f - q.start))) play(e)
+        }
+    }
+
     function draw(time) {
         requestAnimationFrame(draw)
         const dpr = window.devicePixelRatio || 1
@@ -932,6 +1004,7 @@ void main() { color = v_color; }`
         if (show.cycle) $('hours').value = String(hours)
         objects.draw(mvp, seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, hours)
         points.draw(mvp)
+        soundEvents()
         if (state.mode === 'animate' && state.playing) showFrame()
         state.drawn++
     }
@@ -945,7 +1018,7 @@ void main() { color = v_color; }`
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
-            layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
+            sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
         })
     }
 
@@ -1079,7 +1152,7 @@ void main() { color = v_color; }`
             if (data.show) {
                 Object.assign(show, data.show)
                 if (data.show.speed) setSpeed(data.show.speed)
-                for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll']) $(`show-${key}`).checked = show[key]
+                for (const key of ['grid', 'particles', 'bones', 'attachments', 'events', 'collisions', 'gameLight', 'cycle', 'loopAll', 'sounds']) $(`show-${key}`).checked = show[key]
                 points.dirty = true
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
@@ -1101,6 +1174,27 @@ void main() { color = v_color; }`
                 run(data.run)
             }
             say()
+            return
+        }
+        if (data.type === 'soundData') {
+            const resolve = sound.resolve?.get(data.path)
+            if (!data.ok) {
+                sound.failed = data.error
+                sound.buffers.set(data.path, null)
+                resolve?.(null)
+                return
+            }
+            const ctx = audio()
+            const bytes = data.bytes.buffer.slice(data.bytes.byteOffset, data.bytes.byteOffset + data.bytes.byteLength)
+            ;(ctx ? ctx.decodeAudioData(bytes) : Promise.reject(new Error('no audio')))
+                .then(b => {
+                    sound.buffers.set(data.path, b)
+                    resolve?.(b)
+                }, err => {
+                    sound.failed = `${data.path}: ${err?.message ?? err}`
+                    sound.buffers.set(data.path, null)
+                    resolve?.(null)
+                })
             return
         }
         if (data.type === 'exported') {
