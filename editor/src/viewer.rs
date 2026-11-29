@@ -332,6 +332,57 @@ impl Viewer {
         (tilesets, light)
     }
 
+    /// The files of the replaceable textures `ids` on the tileset `letter`
+    /// (as the World Editor has them): a cliff's (11) its tileset's first
+    /// cliff type's (`TerrainArt\\CliffTypes.slk`: `C` and the letter,
+    /// `texDir\\texFile`); a tree's (31 on) a destructable's of that
+    /// `texID` (`Units\\DestructableData.slk`: `texFile`), of this tileset
+    /// alone first, else of it among others, else of any; each by its id
+    /// among equals.
+    fn replaceables(&mut self, file: &Path, letter: char, ids: &[u32]) -> Vec<(u32, String)> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let (game, _) = self.game(file);
+        let mut out = Vec::new();
+        let cliffs = crate::tileset::Slk::read(game, "TerrainArt\\CliffTypes.slk");
+        let destructables = crate::tileset::Slk::read(game, "Units\\DestructableData.slk");
+        for id in ids {
+            let found = if *id == 11 {
+                cliffs.as_ref().and_then(|c| {
+                    let mut rows: Vec<_> = c.rows().filter(|(cid, _)| cid.len() == 4 && cid.chars().nth(1).is_some_and(|l| l.eq_ignore_ascii_case(&letter))).collect();
+                    rows.sort_by_key(|(cid, _)| cid.to_string());
+                    let (_, r) = rows.first()?;
+                    Some(format!("{}\\{}", r.get("texdir")?.trim_end_matches('\\'), r.get("texfile")?))
+                })
+            } else {
+                destructables.as_ref().and_then(|d| {
+                    let mut rows: Vec<(u8, &String, &String)> = d
+                        .rows()
+                        .filter(|(_, r)| r.get("texid").and_then(|t| t.parse::<u32>().ok()) == Some(*id))
+                        .filter_map(|(did, r)| {
+                            let sets = r.get("tilesets")?;
+                            let rank = if sets.eq_ignore_ascii_case(&letter.to_string()) {
+                                0
+                            } else if sets.split(',').any(|t| t.trim().eq_ignore_ascii_case(&letter.to_string())) {
+                                1
+                            } else {
+                                2
+                            };
+                            Some((rank, did, r.get("texfile")?))
+                        })
+                        .collect();
+                    rows.sort();
+                    rows.first().map(|(_, _, f)| f.to_string())
+                })
+            };
+            if let Some(f) = found.filter(|f| !f.is_empty() && f != "_") {
+                out.push((*id, f));
+            }
+        }
+        out
+    }
+
     /// Where `file`'s files are looked up.
     fn lookup_of(&self, file: &Path) -> Lookup {
         wc3_server::project::find_manifest(file)
@@ -406,9 +457,12 @@ impl Viewer {
                 .collect()
         };
         let (tilesets, light) = self.light(file, tileset);
+        // Its replaceable textures (a tree's, a cliff's): the tileset's.
+        let ids: Vec<u32> = m.textures().iter().map(|t| t.replaceable_id).filter(|id| *id > 2).collect();
+        let replaceable = self.replaceables(file, tileset, &ids);
         let (game, project) = self.game(file);
         let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-        let mut model = crate::placed::load_parsed(&path, &shown, None, game, &mut textures, &mut texture_of, cap, rate, file.parent().filter(|d| d.is_dir()), &layers);
+        let mut model = crate::placed::load_parsed(&path, &shown, &replaceable, game, &mut textures, &mut texture_of, cap, rate, file.parent().filter(|d| d.is_dir()), &layers);
         if bind {
             // As the file has it: nothing baked, no particles.
             model.anim = None;
@@ -549,7 +603,7 @@ impl Viewer {
         let light_json: Vec<String> = light.iter().map(|v| format!("{v}")).collect();
         let (min, max) = if model.geosets.is_empty() { ([-50.0; 3], [50.0; 3]) } else { (model.min, model.max) };
         let info = format!(
-            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
+            "{{\"path\":{},\"project\":{},\"name\":{},\"version\":{},\"sequence\":{},\"sequences\":{},\"geosets\":{},\"vertices\":{vertices},\"triangles\":{triangles},\"nodes\":{nodes},\"bones\":{},\"skeleton\":{skeleton},\"at\":{},\"layers\":{},\"materials\":{},\"geosetMaterials\":{},\"visibility\":{},\"extras\":{},\"cameras\":{},\"tilesets\":{},\"tileset\":{},\"replaceable\":{},\"light\":[{}],\"textures\":{},\"min\":{:?},\"max\":{:?},\"error\":{}}}",
             json(&path),
             json(&project),
             json(&m.info().map(|i| i.name.text()).unwrap_or_default()),
@@ -567,6 +621,7 @@ impl Viewer {
             list(&cameras),
             list(&tilesets_json),
             json(&tileset.to_string()),
+            list(&replaceable.iter().map(|(id, f)| format!("{{\"id\":{id},\"file\":{}}}", json(f))).collect::<Vec<_>>()),
             light_json.join(","),
             list(&texs),
             min,

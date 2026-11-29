@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-sounds']
+const CURRENT = ['model-tileset']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,26 +83,20 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'model-sounds', run: async () => {
-            log("the model's events' sounds, as WhiteoutFlakes plays them: Footman's death passing its SNDx event, its sound (the game's AnimSounds) read and played")
-            const file = path.join(root, 'Footman.mdx')
-            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Units/Human/Footman/Footman.mdx', file)
+        {name: 'model-tileset', run: async () => {
+            log("a tree's replaceable texture the tileset's, as the World Editor has it (DestructableData's texFile by texID): Lordaeron's tree in summer, then in winter")
+            const file = path.join(root, 'LordaeronTree.mdx')
+            fs.copyFileSync('/Volumes/TrascendSSD/Work/War3.mpq/extract/Doodads/Terrain/LordaeronTree/LordaeronTree0.mdx', file)
             await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
             const key = vscode.Uri.file(file).with({scheme: api.OBJECTS_SCHEME}).toString()
-            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the model drawn', 120000)
+            const v = await until(() => api.modelViews.get(key)?.rendered && api.modelViews.get(key), 'the tree drawn', 120000)
             const test = what => vscode.commands.executeCommand('wc3.model.test', {uri: key, ...what})
-            const withSound = v.info.extras.filter(e => e.kind === 'event' && e.sound)
-            check(withSound.length > 0, `events with sounds: ${withSound.map(e => `${e.name} → ${e.sound.label} (${e.sound.files.join(', ')})`).join('; ')}`)
-            const death = v.rendered.sequences.indexOf('Death')
-            await test({show: {sounds: true, loopAll: true, events: true}})
-            await vscode.commands.executeCommand('wc3.model.sequence', {uri: key, index: death})
-            const played = await until(async () => {
-                await test({})
-                await sleep(200)
-                return v.rendered.sounds?.played > 0 && (v.rendered.sounds.decoded > 0 || v.rendered.sounds.failed) && v.rendered.sounds
-            }, 'its death sound played', 60000)
-            check(played.decoded > 0, `played ${played.played}, read ${played.asked}, decoded ${played.decoded}${played.failed ? `; ${played.failed}` : ''}`)
-            await shot('sounds-death')
+            check(v.info.replaceable.length === 1 && /LordaeronSummerTree/.test(v.info.replaceable[0].file) && v.rendered.missing.length === 0, `Lordaeron Summer: ${JSON.stringify(v.info.replaceable)}; ${v.rendered.textures} textures drawn`)
+            await shot('tileset-summer')
+            await test({tileset: 'W'})
+            await until(() => v.info.tileset === 'W', 'winter', 30000)
+            check(/LordaeronWinterTree/.test(v.info.replaceable[0]?.file), `Lordaeron Winter: ${JSON.stringify(v.info.replaceable)}`)
+            await shot('tileset-winter')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file, {force: true})
         }},

@@ -112,7 +112,7 @@ fn attachments_events_and_cameras_said() {
     // Its parent's matrix at 500: moved up 5.
     assert!(info.contains("\"extras\":[1,0,0,0,0,1,0,0,0,0,1,5]"), "{info}");
     assert!(info.contains("\"cameras\":[{\"name\":\"Portrait\",\"position\":[100.0, 0.0, 80.0],\"target\":[0.0, 0.0, 60.0]"), "{info}");
-    assert!(info.contains("\"tileset\":\"L\",\"light\":[]"), "{info}");
+    assert!(info.contains("\"tileset\":\"L\",\"replaceable\":[],\"light\":[]"), "{info}");
 }
 
 #[test]
@@ -175,5 +175,38 @@ fn events_sounds_found_and_read() {
     let f = v.sound_answer(&body);
     let parts = parts(&f[5..]);
     assert_eq!((f[4], parts[1], parts[2]), (SOUNDED, &b"1"[..], &b"fLaC...."[..]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn trees_and_cliffs_of_the_tileset() {
+    let dir = std::env::temp_dir().join(format!("wc3-viewer-replaceable-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(game.join("Units")).unwrap();
+    std::fs::create_dir_all(game.join("TerrainArt")).unwrap();
+    // Lordaeron Summer's tree (31, L alone), Winter's (W alone) and its snowy one (W and N); Ashenvale's (32).
+    std::fs::write(
+        game.join("Units/DestructableData.slk"),
+        "ID;P\nC;Y1;X1;K\"DestructableID\"\nC;X2;K\"tilesets\"\nC;X3;K\"texID\"\nC;X4;K\"texFile\"\n\
+         C;Y2;X1;K\"LTlt\"\nC;X2;K\"L\"\nC;X3;K31\nC;X4;K\"ReplaceableTextures\\LordaeronTree\\LordaeronSummerTree\"\n\
+         C;Y3;X1;K\"WTst\"\nC;X2;K\"W,N\"\nC;X3;K31\nC;X4;K\"ReplaceableTextures\\LordaeronTree\\LordaeronSnowTree\"\n\
+         C;Y4;X1;K\"WTtw\"\nC;X2;K\"W\"\nC;X3;K31\nC;X4;K\"ReplaceableTextures\\LordaeronTree\\LordaeronWinterTree\"\n\
+         C;Y5;X1;K\"ATtr\"\nC;X2;K\"A\"\nC;X3;K32\nC;X4;K\"ReplaceableTextures\\AshenvaleTree\\AshenTree\"\nE\n",
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("TerrainArt/CliffTypes.slk"),
+        "ID;P\nC;Y1;X1;K\"cliffID\"\nC;X2;K\"texDir\"\nC;X3;K\"texFile\"\nC;Y2;X1;K\"CLdi\"\nC;X2;K\"ReplaceableTextures\\Cliff\"\nC;X3;K\"Cliff0\"\nC;Y3;X1;K\"CNdi\"\nC;X2;K\"ReplaceableTextures\\Cliff\"\nC;X3;K\"Cliff2\"\nE\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("wc3.bni"), format!("[project]\ngame=\"{}\"\n", game.display())).unwrap();
+    let file = dir.join("Tree.mdl");
+    let mut v = Viewer::default();
+    assert_eq!(v.replaceables(&file, 'L', &[31, 11]), [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronSummerTree".to_string()), (11, "ReplaceableTextures\\Cliff\\Cliff0".to_string())]);
+    // Winter's own before the one it shares with Northrend.
+    assert_eq!(v.replaceables(&file, 'W', &[31]), [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronWinterTree".to_string())]);
+    assert_eq!(v.replaceables(&file, 'N', &[31, 11]), [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronSnowTree".to_string()), (11, "ReplaceableTextures\\Cliff\\Cliff2".to_string())]);
+    // A tileset without a tree of it: another's.
+    assert_eq!(v.replaceables(&file, 'L', &[32]), [(32, "ReplaceableTextures\\AshenvaleTree\\AshenTree".to_string())]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

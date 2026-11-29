@@ -260,7 +260,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
 <label title="The events' sounds (the game's AnimSounds), as the animation passes them"><input type="checkbox" id="show-sounds">Sounds</label>
 <label title="Their volume"><i class="fa-solid fa-volume-high"></i> <input type="range" id="volume" min="0" max="1" step="0.05"></label>
 <label title="The game's light of the day for things on a tileset, rather than the view's own"><input type="checkbox" id="show-gameLight">Game light</label>
-<label title="The tileset whose light it is">of <select id="tileset"></select></label>
+<label title="The tileset: its light of the day, and its trees' and cliffs' textures (a tree's, a cliff's replaceable one)">Tileset <select id="tileset"></select></label>
 <label title="The time of day"><i class="fa-solid fa-clock"></i> <input type="range" id="hours" min="0" max="24" step="0.25" value="12"></label>
 <label title="The day going round"><input type="checkbox" id="show-cycle">Day and night</label>
 </div>

@@ -81,7 +81,10 @@ item's details are in its section below):
     are worked out);
   - Done too: events' sounds played (`SNDx` through the game's
     `AnimLookups.slk` and `AnimSounds.slk`, as the animation passes them);
-  - WhiteoutFlakes: the trees' and cliffs' replaceable textures of the tileset picked, SD and HD of a
+  - Done too: the trees' and cliffs' replaceable textures of the tileset
+    picked (`viewer::replaceables`: `DestructableData.slk`'s texFile by
+    texID, `CliffTypes.slk`);
+  - WhiteoutFlakes: SD and HD of a
     Reforged model, frames exported (PNG), a storage explorer with
     thumbnails;
   - Retera's: texture animations, particle emitters, ribbons, lights

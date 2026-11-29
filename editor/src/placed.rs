@@ -669,12 +669,13 @@ fn load_model(
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
     match mdx_rs::parse_file(bytes) {
-        Ok(m) => load_parsed(path, &m, replaceable, game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None, &[]),
+        Ok(m) => load_parsed(path, &m, replaceable.map(std::slice::from_ref).unwrap_or(&[]), game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None, &[]),
         Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
     }
 }
 
-/// A model read, as the page draws it: its geosets and layers, its
+/// A model read, as the page draws it (`replaceable`: the files of its
+/// replaceable textures, by id: a tree's, a cliff's): its geosets and layers, its
 /// textures (added to `textures`, each once by `texture_of`; `cap` pixels
 /// a side at most; not in the game's files, looked for in `beside`, the
 /// model's folder), its `Stand` baked (as `rate` says, `layers` played
@@ -682,7 +683,7 @@ fn load_model(
 pub fn load_parsed(
     path: &str,
     m: &mdx_rs::Model,
-    replaceable: Option<&(u32, String)>,
+    replaceable: &[(u32, String)],
     game: &Game,
     textures: &mut Vec<Texture>,
     texture_of: &mut HashMap<String, usize>,
@@ -712,9 +713,9 @@ pub fn load_parsed(
         .map(|t| match t.replaceable_id {
             0 => texture(&t.path.text()),
             1 => texture::TEAM_COLOR,
-            id => match replaceable {
-                Some((r, file)) if *r == id => texture(file),
-                _ => texture::NONE,
+            id => match replaceable.iter().find(|(r, _)| *r == id) {
+                Some((_, file)) => texture(file),
+                None => texture::NONE,
             },
         })
         .collect();
@@ -769,9 +770,7 @@ pub fn load_parsed(
                         let mut slot = |n: u32| -> i32 {
                             let Some(t) = slots.iter().find(|t| t.slot == n) else { return texture::NONE };
                             let rid = m.textures().get(t.texture_id as usize).map_or(0, |x| x.replaceable_id);
-                            if let (true, Some((r, file)), Some(suffix)) = (hd && rid > 1, replaceable, ["_Diffuse", "_Normal", "_ORM", "_Emissive"].get(n as usize))
-                                && *r == rid
-                            {
+                            if let (true, Some((_, file)), Some(suffix)) = (hd && rid > 1, replaceable.iter().find(|(r, _)| *r == rid), ["_Diffuse", "_Normal", "_ORM", "_Emissive"].get(n as usize)) {
                                 return texture(&format!("{}{suffix}.blp", strip_extension(file)));
                             }
                             texs.get(t.texture_id as usize).copied().unwrap_or(texture::NONE)

@@ -74,7 +74,11 @@ imports in their editors, and every file of it as text too.
   `UI\SoundInfo\AnimLookups.slk` and `AnimSounds.slk` (its files, volume,
   pitch and its variance), played as the animation passes its frame
   (`viewer::SOUND`: the file read as the game finds it, `.flac`, `.wav`
-  ...; WebAudio). **Export**: a glTF binary (`.glb`: geosets,
+  ...; WebAudio). The tileset (View) gives a tree's and a cliff's
+  replaceable textures as the World Editor has them: a tree's (31 on) a
+  destructable's `texFile` of that `texID` (`Units\DestructableData.slk`:
+  the tileset's own first), a cliff's (11) its tileset's cliff type's
+  (`TerrainArt\CliffTypes.slk`). **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,
