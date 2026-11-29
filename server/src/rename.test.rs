@@ -251,3 +251,20 @@ fn a_maps_script_renames_in_itself_and_init_trig_follows_its_trigger() {
     let id = plain.join("war3map.j").to_string_lossy().into_owned();
     assert!(rename(&ws, &id, Position::new(1, 12), "udg_Total").text.is_empty());
 }
+
+/// vJASS: a library's public name renamed everywhere it's spelled: alone
+/// inside it, `Lib_` and it outside (`Lib_Start` to `Lib_Go`, its own part
+/// replaced); another library's `Start` left.
+#[test]
+fn a_public_name_renamed_with_its_library_s_spelling() {
+    let (tmp, ws) = workspace("rename-public", &[
+        ("lib.j", "library Lib\n    public function Start takes nothing returns nothing\n    endfunction\n    function Use takes nothing returns nothing\n        call Start()\n    endfunction\nendlibrary\nlibrary Other\n    public function Start takes nothing returns nothing\n    endfunction\nendlibrary\n"),
+        ("out.j", "function Out takes nothing returns nothing\n    call Lib_Start()\n    call Other_Start()\nendfunction\n"),
+    ]);
+    // From the use outside: its own part to edit.
+    let prep = prepare(&ws, &id(&tmp, "out.j"), Position::new(1, 12));
+    assert_eq!(prep.locations.iter().map(|l| (l.range.start.line, l.range.start.character, l.range.end.character)).collect::<Vec<_>>(), [(1, 13, 18)], "{}", prep.text);
+    let mut got: Vec<(String, u32, u32, u32)> = ren(&ws, &tmp, "out.j", 1, 12, "Go").locations.into_iter().map(|l| (file_name(&l.id).to_string(), l.range.start.line, l.range.start.character, l.range.end.character)).collect();
+    got.sort();
+    assert_eq!(got, [("lib.j".to_string(), 1, 20, 25), ("lib.j".to_string(), 4, 13, 18), ("out.j".to_string(), 1, 13, 18)]);
+}

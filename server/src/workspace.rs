@@ -762,6 +762,7 @@ impl Workspace {
                     scope: parser_rs::Scope::Data,
                     namespace: String::new(),
                     qualifier: None,
+                    public: None,
                 })
                 .collect();
             links.push((id.clone(), found));

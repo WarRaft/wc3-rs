@@ -6,9 +6,11 @@
 //! - **not ours**: the symbol has no declaration in the project (`print`,
 //!   or a native whose `common.j` isn't part of it), or it's a JASS
 //!   `native`, the game's own API;
-//! - **ambiguous member**: a field or method declared in several places
-//!   (two structs' `x`). Members are matched by name, so renaming one
-//!   would rename the others too;
+//! - **ambiguous member**: a field or method of several structs that
+//!   aren't one another's (two structs' `x`), gathered by its name where
+//!   the use's struct isn't told (after a call); one told, or a member
+//!   of one line of structs (an interface's and its implementation), is
+//!   renamed;
 //! - **invalid name**: not a plain name in every language the symbol is
 //!   used in. Each language's own lexer decides (a keyword doesn't lex as
 //!   a name), plus JASS and Zinc names start with a letter and JASS
@@ -47,9 +49,21 @@ pub fn prepare(ws: &Workspace, id: &str, pos: Position) -> Answer {
     }
     let mut out = Out::default();
     if let (Some((doc, _)), Some(o)) = (ws.file(id), at(ws, id, pos)) {
-        out.push(id, doc, o);
+        let found = plan(ws, id, pos).unwrap_or_default();
+        out.push(id, doc, &own_part(o, &found));
     }
     out.finish()
+}
+
+/// `o` as a rename replaces it: a vJASS public name written as it's known
+/// outside its library (`Lib_Start`) its own part alone (`Start`), its
+/// library's `Lib_` kept; any other as it is.
+fn own_part(o: &Occurrence, found: &[Found]) -> Occurrence {
+    let Some(decl) = found.iter().map(|f| f.2).find(|d| d.declaration && d.public.as_deref() == Some(o.name.as_str())) else {
+        return o.clone();
+    };
+    let prefix = o.name.chars().count() - decl.name.chars().count();
+    Occurrence { name: decl.name.clone(), col: o.col + prefix, ..o.clone() }
 }
 
 /// Every occurrence to replace with `new_name`, or why not.
@@ -75,8 +89,8 @@ pub fn rename(ws: &Workspace, id: &str, pos: Position, new_name: &str) -> Answer
         ));
     }
     let mut out = Out::default();
-    for (file, doc, o) in found {
-        out.push(file, doc, o);
+    for (file, doc, o) in &found {
+        out.push(file, doc, &own_part(o, &found));
     }
     out.finish()
 }
@@ -148,15 +162,24 @@ fn plan<'a>(ws: &'a Workspace, id: &'a str, pos: Position) -> Result<Vec<Found<'
             target.name
         ));
     }
+    // Declared more than once: one member (an interface's method and a
+    // struct's implementing it, a stub and its override) is renamed
+    // together; members of structs apart, gathered by their name (a use's
+    // struct not told), aren't.
     if target.scope == Scope::Member && decls.len() > 1 {
-        let places: Vec<String> = decls.iter().map(|f| format!("{}:{}", file_name(f.0), f.2.line)).collect();
-        return Err(format!(
-            "`{}` is declared {} times ({}). Fields and methods are matched by name, \
-             so renaming it would rename all of them.",
-            target.name,
-            decls.len(),
-            places.join(", ")
-        ));
+        let types = ws.types_seen(id);
+        let owners: Vec<Option<String>> = decls.iter().map(|f| jass_rs::names::member_owner(&types, &f.2.namespace, &f.2.name)).collect();
+        let one = owners.iter().all(|a| a.as_ref().is_some_and(|a| owners.iter().all(|b| b.as_ref().is_some_and(|b| jass_rs::names::related_owners(&types, a, b)))));
+        if !one {
+            let places: Vec<String> = decls.iter().map(|f| format!("{}:{}", file_name(f.0), f.2.line)).collect();
+            return Err(format!(
+                "`{}` is declared {} times ({}), members of structs that aren't one another's, \
+                 and what this use is of isn't told: rename it where it's declared, or where its struct is told.",
+                target.name,
+                decls.len(),
+                places.join(", ")
+            ));
+        }
     }
     Ok(found)
 }

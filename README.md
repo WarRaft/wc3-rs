@@ -99,8 +99,9 @@ item's details are in its section below):
     (a local's, a parameter's, a global's, a field's declared type,
     `this`); after a call (a method's `returns`) the type isn't told and
     the member is matched by its name;
-  - a `public` name used as `Scope_name` outside its scope isn't linked
-    to its declaration (`names` knows it, the symbols don't);
+  - done: a `public` name is one symbol wherever it's spelled, alone in
+    its library, `Lib_name` outside (`Occurrence::public`); a rename
+    changes its own part (`Lib_Start` to `Lib_Go`);
   - a module's methods see the members of the struct implementing it
     only when that struct is in the same file.
 - **The trigger editor's colors**: a theme of the old `.tmTheme` format
