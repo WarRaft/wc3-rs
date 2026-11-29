@@ -14,12 +14,16 @@
 //!   project, one per project, speaking the editor protocol over stdio
 //!   (`wc3_editor::run`);
 //! - `wc3 model`: the model viewer's backend, one for a window's model
-//!   views (`wc3_editor::viewer::run`).
+//!   views (`wc3_editor::viewer::run`);
+//! - `wc3 rmbg`: background removal for the extension (`rmbg`), started
+//!   when a picture's background is removed, killed to cancel.
 //!
 //! The server, MCP and the editor talk over stdin and stdout and end
 //! when stdin closes.
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  version  the version\n";
+mod rmbg;
+
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -29,6 +33,7 @@ fn main() {
         "build" => build(std::env::args().skip(2).collect()),
         "editor" => editor(std::env::args().skip(2).collect()),
         "model" => std::process::exit(wc3_editor::viewer::run()),
+        "rmbg" => rmbg::run(),
         "test" => test(std::env::args().skip(2).collect()),
         "version" | "--version" | "-V" => println!("wc3 {}", env!("CARGO_PKG_VERSION")),
         "help" | "--help" | "-h" => print!("{USAGE}"),

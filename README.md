@@ -1487,6 +1487,30 @@ one's disabled button, which the game asks for by itself
 (`CommandButtonsDisabled\DIS…`); the icons' folder is never built, even
 inside a root.
 
+## Background removal
+
+Remove Background (the image viewer's, the Explorer's on pictures and
+folders) writes each picture without its background beside it
+(`<name>.nobg.png`), on the user's machine, by a network the user picks
+(`extension/rmbg.js`, [`rmbg-rs`](../rmbg-rs/README.md)). Nothing of it is
+in the extension but the list (`extension/rmbg-models.json`):
+
+- ONNX Runtime: the official build for the system, the library of PyPI's
+  `onnxruntime` wheel (1.32; 1.23.2 for Intel Macs, its last), taken out
+  of the wheel by the extension, its SHA-256 checked;
+- the networks: U2-Netp, Silueta, U2-Net (and human), IS-Net (and
+  anime), BiRefNet (lite, general, portrait, massive), BEN2; each
+  downloaded when first used or in Background Removal Networks…, its hash
+  checked (rembg's MD5, Hugging Face's SHA-256), offered again when the
+  list's hash changes; the user's own `.onnx` in
+  `wc3.rmbg.customModels`, with how it's fed;
+- both kept in the extension's global storage (`rmbg/`).
+
+`wc3 rmbg` (`cli/src/rmbg.rs`) does a run: requests over stdio, the
+network opened once; cancelling kills it. `wc3.rmbg.model`,
+`wc3.rmbg.threshold`, `wc3.rmbg.binary` say which network and how its
+mask cuts.
+
 ## Textures
 
 Every picture opens in one viewer (`extension/images.js`), from disk or

@@ -116,6 +116,7 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
     <span id="info" class="info"></span>
     <button id="as-icon" title="Every set's icons made from this picture, and its own settings (its .bni)">As Icon</button>
     <button id="convert" title="Write this picture as BLP, PNG, TGA or JPEG beside it">Convert…</button>
+    <button id="remove-background" title="Write it without its background beside it (.nobg.png), by a network of your choice">Remove Background</button>
     <button id="save" title="Save this mip as PNG">Save PNG</button>
   </div>
   <div id="stage" class="stage">
@@ -228,6 +229,7 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
                 if (msg.type === 'ready') return load()
                 if (msg.type === 'save') return saveMip(uri, msg.mip, msg.png).catch(fail)
                 if (msg.type === 'convert') return commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
+                if (msg.type === 'removeBackground') return commands.executeCommand('wc3.image.removeBackground', uri).then(undefined, fail)
                 if (msg.type === 'icons') return preview()
                 if (msg.type === 'iconSetting') return setSetting(msg.key, msg.value).catch(fail)
                 return undefined

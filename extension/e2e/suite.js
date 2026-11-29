@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['icons']
+const CURRENT = ['rmbg']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -139,6 +139,35 @@ async function steps(only) {
             await shot('icons')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(icons, {recursive: true, force: true})
+        }},
+        {name: 'rmbg', run: async () => {
+            log('Remove Background: ONNX Runtime and U2-Netp downloaded into the extension\'s storage (hashes checked), a disc on white cut out beside itself as .nobg.png')
+            const dir = path.join(root, 'cutout')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir, {recursive: true})
+            // 256x256 TGA, top row first: a red disc on white.
+            const tga = Buffer.alloc(18 + 256 * 256 * 4)
+            tga.set([0, 0, 2], 0)
+            tga.writeUInt16LE(256, 12)
+            tga.writeUInt16LE(256, 14)
+            tga.set([32, 0x28], 16)
+            for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+                const inside = Math.hypot(x - 128, y - 128) < 70
+                tga.set(inside ? [30, 30, 220, 255] : [250, 250, 250, 255], 18 + (y * 256 + x) * 4)
+            }
+            const picture = vscode.Uri.file(path.join(dir, 'Disc.tga'))
+            fs.writeFileSync(picture.fsPath, tga)
+            const r = await vscode.commands.executeCommand('wc3.image.removeBackground', picture, [picture], {model: 'u2netp', existing: 'overwrite'})
+            check(r && r.written.length === 1 && r.failed.length === 0, `written: ${JSON.stringify(r)}`)
+            check(fs.readdirSync(path.join(api.rmbg.home, 'runtime')).length === 1 && fs.existsSync(path.join(api.rmbg.home, 'models', 'u2netp.onnx')), 'ONNX Runtime and the network kept in the extension\'s storage')
+            const out = vscode.Uri.file(path.join(dir, 'Disc.nobg.png'))
+            await vscode.commands.executeCommand('vscode.open', out)
+            const view = await until(() => api.imageViews.get(out.toString()), 'the result open')
+            await sleep(2500)
+            await shot('rmbg')
+            check(!!view, 'the picture without its background in the viewer')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

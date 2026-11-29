@@ -41,6 +41,16 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.image.removeBackground",
+        "title": "Remove Background",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.rmbg.models",
+        "title": "Background Removal Networks…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.showServerLog",
         "title": "Show Server Log",
         "category": "WC3"
@@ -521,6 +531,11 @@
       "explorer/context": [
         {
           "command": "wc3.image.convert",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
+          "group": "7_modification"
+        },
+        {
+          "command": "wc3.image.removeBackground",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
           "group": "7_modification"
         },
@@ -2412,6 +2427,65 @@
         "id": "wc3",
         "label": "WC3"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "WC3",
+      "properties": {
+        "wc3.rmbg.model": {
+          "type": "string",
+          "default": "",
+          "description": "The network Remove Background uses (its id: u2netp, silueta, u2net, u2net-human, isnet, isnet-anime, birefnet-lite, birefnet, birefnet-portrait, birefnet-massive, ben2, or one of wc3.rmbg.customModels); asked when empty. WC3: Background Removal Networks… downloads, updates and picks them."
+        },
+        "wc3.rmbg.threshold": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 255,
+          "description": "How the network's mask cuts: under it clear, the rest stretched to opaque; 0 keeps the mask's soft edges as they are."
+        },
+        "wc3.rmbg.binary": {
+          "type": "boolean",
+          "default": false,
+          "description": "Clear or opaque, nothing between (the mask over the threshold, or half)."
+        },
+        "wc3.rmbg.customModels": {
+          "type": "array",
+          "default": [],
+          "description": "Networks of your own: an .onnx file each and how it's fed (preprocess: u2net, isnet, isnet-anime or birefnet).",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "file",
+              "preprocess"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string",
+                "description": "The .onnx file"
+              },
+              "preprocess": {
+                "type": "string",
+                "enum": [
+                  "u2net",
+                  "isnet",
+                  "isnet-anime",
+                  "birefnet"
+                ]
+              },
+              "about": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

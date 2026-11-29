@@ -21,7 +21,7 @@
  * Messages in: `{type: 'texture', size, texture}`, `{type: 'error', message}`,
  * `{type: 'icons', preview}`, `{type: 'view', view}` (the picture or its icons).
  * Messages out: `{type: 'ready'}`, `{type: 'save', mip, png}`, `{type: 'convert'}`
- * (Convert Images… on this picture), `{type: 'icons'}` (the preview
+ * (Convert Images… on this picture), `{type: 'removeBackground'}`, `{type: 'icons'}` (the preview
  * asked), `{type: 'iconSetting', key, value}` (a line of the `.bni`;
  * an empty value takes it out).
  */
@@ -192,6 +192,7 @@ function show(/** @type {Texture} */ t, /** @type {number} */ size) {
     $('channels').hidden = t.alphaBits === 0 && !isPathing()
     // A pathing or shadow map isn't an icon's picture.
     $('as-icon').hidden = isPathing() || t.version === 'Shadows'
+    $('remove-background').hidden = $('as-icon').hidden
     if ($('as-icon').hidden) state.view = 'picture'
 
     const kind = !isPathing()
@@ -302,6 +303,7 @@ $('zoom-fit').onclick = () => setZoom('fit')
 $('zoom-1').onclick = () => setZoom(1)
 
 $('convert').onclick = () => vscode.postMessage({type: 'convert'})
+$('remove-background').onclick = () => vscode.postMessage({type: 'removeBackground'})
 
 /** The picture or its icons (`state.view`), the bar's picture tools with the picture. */
 function setView(/** @type {string} */ view) {
