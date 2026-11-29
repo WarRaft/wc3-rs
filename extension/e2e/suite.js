@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['rawcodes']
+const CURRENT = ['rawcodes', 'colors']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -83,6 +83,30 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'colors', run: async () => {
+            log("a call's arguments its declaration says make a color: a color shown on them, a color picked written back as many numbers as they were")
+            const dir = path.join(root, 'src')
+            fs.mkdirSync(dir, {recursive: true})
+            if (!fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').includes('sources=src')) {
+                fs.writeFileSync(path.join(root, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace('[map]', '[code]\nsources=src\n\n[map]'))
+            }
+            const file = path.join(dir, 'tint.j')
+            fs.writeFileSync(file, "// @color r g b a\nfunction Tint takes integer r, integer g, integer b, integer a returns nothing\nendfunction\n// @color r g b\nfunction Paint takes integer r, integer g, integer b returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Tint(255, 128, 0, 255)\n    call Paint($ff, 0, 0)\nendfunction\n")
+            const doc = await vscode.workspace.openTextDocument(file)
+            await vscode.window.showTextDocument(doc)
+            const colors = await until(async () => {
+                const c = await vscode.commands.executeCommand('vscode.executeDocumentColorProvider', doc.uri)
+                return c && c.length === 2 && c
+            }, 'two colors', 60000)
+            const [tint, paint] = colors.sort((a, b) => a.range.start.line - b.range.start.line)
+            check(doc.getText(tint.range) === '255, 128, 0, 255' && Math.round(tint.color.green * 255) === 128, `Tint's: ${doc.getText(tint.range)}`)
+            check(doc.getText(paint.range) === '$ff, 0, 0' && paint.color.red === 1, `Paint's: ${doc.getText(paint.range)}`)
+            const said = async (c, range) => (await vscode.commands.executeCommand('vscode.executeColorPresentationProvider', new vscode.Color(0, 0.5, 1, 1), {uri: doc.uri, range})).map(p => p.label)
+            check((await said(tint.color, tint.range)).includes('0, 128, 255, 255'), 'four written as four')
+            check((await said(paint.color, paint.range)).includes('0, 128, 255'), 'three as three')
+            await shot('colors')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'rawcodes', run: async () => {
             log("an object's id where a function's doc comment says one goes: its hover names the object, one of no object warned of, typing one completes it")
             const dir = path.join(root, 'src')

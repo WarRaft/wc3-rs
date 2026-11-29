@@ -1606,6 +1606,16 @@ h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForegrou
         // Code: a setting below a file's header sets nothing, and says so.
         languages.registerInlayHintsProvider(['jass', 'zinc', 'lua', 'angelscript'].map(language => ({language})), hints),
         languages.registerColorProvider(['w3r', 'mmp'].map(language => ({language, scheme: OBJECTS_SCHEME})), colors),
+        // Code: a call's arguments its declaration says make a color
+        // (`@color red green blue alpha`), written back as many as they were.
+        languages.registerColorProvider(['jass', 'wct'].map(language => ({language})), {
+            provideDocumentColors: colors.provideDocumentColors,
+            provideColorPresentations(color, {document, range}) {
+                const parts = document.getText(range).split(',').length
+                const bytes = [color.red, color.green, color.blue, color.alpha].map(byte).slice(0, parts >= 4 ? 4 : 3)
+                return [new ColorPresentation(bytes.join(', '))]
+            },
+        }),
         workspace.registerFileSystemProvider(OBJECTS_SCHEME, provider, {isCaseSensitive: process.platform === 'linux'}),
         window.registerCustomEditorProvider('wc3.objects', editor, {supportsMultipleEditorsPerDocument: true}),
     )

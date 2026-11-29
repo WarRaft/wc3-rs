@@ -154,6 +154,15 @@ fn a_rawcode_where_an_objects_id_goes() {
 }
 
 #[test]
+fn colors_of_calls_whose_declaration_says_so() {
+    let src = "// @color r g b a\nfunction Tint takes unit u, integer r, integer g, integer b, integer a returns nothing\nendfunction\n// @color r g b\nfunction Paint takes integer r, integer g, integer b returns nothing\nendfunction\nfunction Main takes nothing returns nothing\n    call Tint(null, 255, $80, 0x10, 128)\n    call Paint(1, 2, 3) // Paint(9, 9, 9)\n    call Tint(null, 255, x, 0, 0)\n    call Paint(300, 0, 0)\nendfunction\n";
+    let (tmp, ws) = workspace("index-colors", &[("main.j", src)]);
+    let main = id(&tmp, "main.j");
+    assert_eq!(code_colors(&ws, &main), "[[7,20,7,39,255,128,16,128],[8,15,8,22,1,2,3,255]]");
+    assert_eq!(answer(&ws, QueryKind::Colors, &main, Position::new(0, 0), "").text, code_colors(&ws, &main));
+}
+
+#[test]
 fn nothing_under_the_cursor_is_an_empty_answer() {
     let (tmp, ws) = workspace("index-empty", &[("main.j", MAIN)]);
     assert_eq!(ask(&ws, &tmp, QueryKind::Definition, 3, 0), Answer::default()); // `function`

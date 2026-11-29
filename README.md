@@ -92,7 +92,13 @@ item's details are in its section below):
     `rawcode_completion`). As the names' check, a file that doesn't
     parse isn't checked, and the objects changed are seen when the code
     is checked again. e2e `rawcodes` (the Diablo map: Footman, 899
-    units). Next: a link to the object; colors;
+    units);
+  - done: colors: a call's arguments its callee's doc comment says
+    make a color (`@color r g b a`, alpha optional), each a number
+    written (0-255; `$ff`, `0xff` too), side by side in their order:
+    VS Code's color square on them (the `Colors` query, `code_colors`),
+    a color picked written back as many numbers as there were. e2e
+    `colors`. Next: a link to the object;
     strings as files and frames. The game's natives say nothing of
     rawcodes in jassdoc yet: its comments need the tags (`@rawcode`,
     `@color`, `@file`, `@frame`) added, in the copy or upstream.

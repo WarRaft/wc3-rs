@@ -478,6 +478,9 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             return Answer { locations: Vec::new(), text };
         }
+        QueryKind::Colors if ws.file(id).is_some_and(|(d, _)| d.language == Language::Jass) => {
+            return Answer { locations: Vec::new(), text: code_colors(ws, id) };
+        }
         QueryKind::Colors => {
             let text = match ws.file(id) {
                 Some((doc, _)) => match doc.path.as_deref().filter(|p| crate::hints::has_colors(p)) {
@@ -743,7 +746,7 @@ fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
     let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
     let doc = native_rs::comment_above(&decl_doc.text, decl.line)
         .map(|c| native_rs::parse(&c))
-        .filter(|d| !d.params.is_empty() || !d.text.is_empty())
+        .filter(|d| !d.is_empty())
         .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(function)))?;
     Some((params, doc))
 }
@@ -820,6 +823,98 @@ pub fn rawcode_completion(arg: &RawcodeArgument, range: Range, names: &crate::na
         }
     }
     Answer { locations, text: String::new() }
+}
+
+/// The arguments of every call on `line` (char indexes): the function's
+/// name, and each argument's span (start, end), trimmed.
+fn calls(line: &[char]) -> Vec<(String, Vec<(usize, usize)>)> {
+    let mut out = Vec::new();
+    let mut in_string = false;
+    let mut i = 0;
+    while i < line.len() {
+        match line[i] {
+            '"' => in_string = !in_string,
+            '/' if !in_string && line.get(i + 1) == Some(&'/') => break,
+            '(' if !in_string => {
+                let end = (0..i).rev().find(|&k| !line[k].is_whitespace()).map_or(0, |k| k + 1);
+                let begin = (0..end).rev().find(|&k| !(line[k].is_alphanumeric() || line[k] == '_')).map_or(0, |k| k + 1);
+                if begin < end {
+                    // Its arguments, to its `)`.
+                    let (mut depth, mut start, mut args, mut quoted) = (0i32, i + 1, Vec::new(), false);
+                    let mut closed = false;
+                    for k in i + 1..line.len() {
+                        match line[k] {
+                            '"' => quoted = !quoted,
+                            _ if quoted => {}
+                            '(' | '[' => depth += 1,
+                            ')' | ']' if depth > 0 => depth -= 1,
+                            ',' if depth == 0 => {
+                                args.push((start, k));
+                                start = k + 1;
+                            }
+                            ')' => {
+                                args.push((start, k));
+                                closed = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if closed {
+                        let trimmed = args
+                            .into_iter()
+                            .map(|(a, b)| {
+                                let a = (a..b).find(|&k| !line[k].is_whitespace()).unwrap_or(b);
+                                let b = (a..b).rev().find(|&k| !line[k].is_whitespace()).map_or(a, |k| k + 1);
+                                (a, b)
+                            })
+                            .collect();
+                        out.push((line[begin..end].iter().collect(), trimmed));
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// JASS file `id`'s colors: each call whose callee's doc comment says
+/// some of its arguments make a color (`@color red green blue alpha`)
+/// with each of them a number written (0-255, decimal or hex: `$ff`,
+/// `0xff`), in their order and side by side: from the first to the last,
+/// and the color. As `hints::colors` gives them (JSON: line, character,
+/// end line, end character, red, green, blue, alpha), alpha 255 when the
+/// group has none.
+pub fn code_colors(ws: &Workspace, id: &str) -> String {
+    let Some((doc, _)) = ws.file(id) else { return "[]".into() };
+    let mut memo: HashMap<String, Callee> = HashMap::new();
+    let mut out = Vec::new();
+    let number = |t: &str| -> Option<u32> {
+        let t = t.trim();
+        let v = if let Some(h) = t.strip_prefix('$').or_else(|| t.strip_prefix("0x")).or_else(|| t.strip_prefix("0X")) { u32::from_str_radix(h, 16).ok() } else { t.parse().ok() };
+        v.filter(|v| *v <= 255)
+    };
+    for (n, text) in parser_rs::lines::lines(&doc.text).enumerate() {
+        if !text.contains('(') {
+            continue;
+        }
+        let line: Vec<char> = text.chars().collect();
+        for (function, args) in calls(&line) {
+            let Some((params, d)) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref() else { continue };
+            for group in &d.colors {
+                let at: Option<Vec<usize>> = group.iter().map(|g| params.iter().position(|p| p == g)).collect();
+                let Some(at) = at.filter(|a| a.len() >= 3 && a.windows(2).all(|w| w[1] == w[0] + 1)) else { continue };
+                let values: Option<Vec<u32>> = at.iter().map(|&i| args.get(i).and_then(|&(a, b)| number(&line[a..b].iter().collect::<String>()))).collect();
+                let Some(v) = values else { continue };
+                let (first, last) = (args[at[0]].0, args[*at.last().expect("three at least")].1);
+                let utf16 = |k: usize| line[..k].iter().map(|c| c.len_utf16()).sum::<usize>();
+                out.push(format!("[{n},{},{n},{},{},{},{},{}]", utf16(first), utf16(last), v[0], v[1], v[2], v.get(3).copied().unwrap_or(255)));
+            }
+        }
+    }
+    format!("[{}]", out.join(","))
 }
 
 /// Every such literal of JASS file `id`: its line (from 1), its column
