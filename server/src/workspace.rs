@@ -709,8 +709,12 @@ impl Workspace {
         let mut users: Vec<(&String, &Entry)> = self.files.iter().filter(|(_, e)| !e.macro_own.is_empty() || !e.macro_named.is_empty()).collect();
         users.sort_by_key(|(uid, _)| uid.as_str());
         for (uid, e) in users {
+            let mut found = e.macro_own.iter().chain(&e.macro_named).filter(|m| m.file == id).peekable();
+            if found.peek().is_none() {
+                continue;
+            }
             let user_lines = crate::document::LineIndex::new(&e.doc.text);
-            for m in e.macro_own.iter().chain(&e.macro_named).filter(|m| m.file == id) {
+            for m in found {
                 let range = lines.range(&me.doc.text, m.line, m.col, m.end_col);
                 let used = user_lines.range(&e.doc.text, m.used.line, m.used.col, m.used.col + m.macro_name.chars().count());
                 let place = analysis::Related { id: uid.clone(), range: used, message: format!("{} used here", analysis::what(&m.macro_name)) };

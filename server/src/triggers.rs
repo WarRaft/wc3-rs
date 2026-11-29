@@ -79,8 +79,9 @@ pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document, text: &str) -> V
         return Vec::new();
     }
     let mut errors: Vec<parser_rs::ParseError> = wtg_rs::text::from_bni(doc, text, None).errors.into_iter().filter(|e| !bni.contains(e)).collect();
+    let lines = crate::document::LineIndex::new(text);
     for i in script_lines(text) {
-        let width = parser_rs::lines::lines(&text).nth(i).map_or(1, |l| l.chars().count());
+        let width = lines.line(text, i).chars().count();
         errors.push(parser_rs::ParseError { message: ONE_LINE.into(), line: i + 1, col: 1, end_col: width + 1 });
     }
     errors

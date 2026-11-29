@@ -93,10 +93,11 @@ pub fn diagnostics(path: Option<&Path>, text: &str) -> Vec<parser_rs::ParseError
     let Err(errors) = wct_rs::text::from_text(text) else {
         return Vec::new();
     };
+    let lines = crate::document::LineIndex::new(text);
     errors
         .into_iter()
         .map(|e| {
-            let len = parser_rs::lines::lines(&text).nth(e.line - 1).map_or(1, |l| l.chars().count().max(1));
+            let len = lines.line(text, e.line.saturating_sub(1)).chars().count().max(1);
             parser_rs::ParseError { message: e.message, line: e.line, col: 1, end_col: len + 1 }
         })
         .collect()
