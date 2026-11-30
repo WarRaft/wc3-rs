@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-once', 'project-badge']
+const CURRENT = ['grid-cut']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -252,6 +252,45 @@ async function steps(only) {
             await vscode.commands.executeCommand('workbench.view.explorer')
             await sleep(1000)
             await shot('badge')
+        }},
+        {name: 'grid-cut', run: async () => {
+            log('Grid Cut: a sheet of 3x2 icons on black with margins, its grid guessed, the cells shown beside it, saved into a folder')
+            const dir = path.join(root, 'sheet')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir)
+            // 3 columns x 2 rows of 40x40 coloured squares, pitch 50, the first at 13,9; black around.
+            const [w, h] = [170, 120]
+            const tga = Buffer.alloc(18 + w * h * 4)
+            tga.set([0, 0, 2], 0)
+            tga.writeUInt16LE(w, 12)
+            tga.writeUInt16LE(h, 14)
+            tga.set([32, 0x28], 16)
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const [cx, cy] = [Math.floor((x - 13) / 50), Math.floor((y - 9) / 50)]
+                const inside = x >= 13 && y >= 9 && cx < 3 && cy < 2 && (x - 13) % 50 < 40 && (y - 9) % 50 < 40
+                tga.set(inside ? [60 * cx, 80 + 60 * cy, 200, 255] : [0, 0, 0, 255], 18 + (y * w + x) * 4)
+            }
+            const picture = vscode.Uri.file(path.join(dir, 'Sheet.tga'))
+            fs.writeFileSync(picture.fsPath, tga)
+            await vscode.commands.executeCommand('vscode.open', picture)
+            const view = await until(() => api.imageViews.get(picture.toString()), 'the viewer open')
+            await sleep(1500)
+            view.show('grid')
+            await sleep(1500)
+            await shot('grid-guessed')
+            view.overwriteCells()
+            view.grid({})
+            await until(() => view.cellsWritten, 'the cells written')
+            const cells = fs.readdirSync(path.join(dir, 'Sheet_cells')).sort()
+            check(cells.length === 6 && cells[0] === 'Sheet_1_1.png' && cells[5] === 'Sheet_2_3.png', `the guessed grid: 3x2 cells written: ${cells}`)
+            view.cellsWritten = 0
+            view.grid({ox: 0, cw: 85, oy: 0, ch: 60, skip: false, format: 'blp'})
+            await until(() => view.cellsWritten, 'the cells written again')
+            check(view.cellsWritten === 4 && fs.existsSync(path.join(dir, 'Sheet_cells', 'Sheet_2_2.blp')), `set by hand: 2x2 as BLP (${view.cellsWritten})`)
+            await sleep(800)
+            await shot('grid-set')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

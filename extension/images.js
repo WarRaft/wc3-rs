@@ -137,6 +137,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
     <span id="info" class="info"></span>
     <div class="group tools">
       ${icon('edit', 'crop-simple', 'Edit', 'Crop, trim, square, rotate, flip, resize; saved into the file or as another', '', 'E')}
+      ${icon('grid-cut', 'table-cells', 'Grid Cut', 'Cut it into cells: on each side an offset and a cell\'s size; the cells shown beside it, saved into a folder', '', 'G')}
       ${icon('remove-background', 'wand-magic-sparkles', 'Remove Background', 'A network finds what is in front: how strict, a hard edge, a sticker\'s outline, seen as you set them; Save writes .nobg.png', '', 'B')}
       ${icon('as-icon', 'icons', 'As Icon', 'Every set\'s icons made from this picture, and its own settings (its .bni)', '', 'I')}
       ${icon('convert', 'file-export', 'Convert…', 'Write it as BLP, PNG, TGA or JPEG beside it', '', 'C')}
@@ -145,9 +146,13 @@ ${kitHead(webview, context.extensionUri, nonce)}
   </div>
   <div id="cutout" class="cutout" hidden></div>
   <div id="edit-bar" class="cutout" hidden></div>
-  <div id="stage" class="stage">
-    <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div></div>
-    <div id="missing" class="message" hidden><p id="missing-text"></p></div>
+  <div id="grid-bar" class="cutout" hidden></div>
+  <div id="main" class="main">
+    <div id="stage" class="stage">
+      <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div><svg id="grid" class="grid" hidden></svg></div>
+      <div id="missing" class="message" hidden><p id="missing-text"></p></div>
+    </div>
+    <div id="cells" class="cells" hidden></div>
   </div>
   <div id="icons" class="icons" hidden></div>
   <div class="status">
@@ -189,7 +194,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             const icon = ['wpm', 'tga', 'shd', 'blp'].includes(ext) ? ext : 'blp'
             panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', `${icon}.svg`)
             webview.html = html(webview)
-            const view = {preview: null, cut: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v}), hover: id => webview.postMessage({type: 'hover', id})}
+            const view = {preview: null, cut: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v}), hover: id => webview.postMessage({type: 'hover', id}), grid: g => webview.postMessage({type: 'gridSet', grid: g})}
             /**
              * Edit's picture saved: into the file in its format (BLP at
              * quality 90 with every mip), or as another file and format
@@ -221,6 +226,43 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 window.setStatusBarMessage(`WC3: ${workspace.asRelativePath(target)} written`, 4000)
                 if (target.toString() !== uri.toString()) await commands.executeCommand('vscode.open', target)
             }
+            /**
+             * Grid Cut's cells written into a folder beside the picture
+             * (`<name>_cells`), each `<name>_<row>_<column>` in the format
+             * asked; a folder with files in it asked about first.
+             */
+            const saveCells = async ({format, cells}) => {
+                if (!cells?.length) return
+                const stem = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
+                const dir = uri.with({path: `${path.posix.dirname(uri.path)}/${stem}_cells`})
+                let there = []
+                try {
+                    there = await workspace.fs.readDirectory(dir)
+                } catch {}
+                if (there.length && !cellsOverwrite) {
+                    const go = await window.showWarningMessage(`${path.posix.basename(dir.path)} has files already.`, {modal: true, detail: 'Cells of the same names are written over; the others kept.'}, 'Write Over')
+                    if (go !== 'Write Over') return
+                }
+                await workspace.fs.createDirectory(dir)
+                const digits = n => String(n).length
+                const rows = Math.max(...cells.map(c => c.row)) + 1
+                const cols = Math.max(...cells.map(c => c.col)) + 1
+                for (const c of cells) {
+                    const tga = Buffer.alloc(18 + c.width * c.height * 4)
+                    tga.set([0, 0, 2], 0)
+                    tga.writeUInt16LE(c.width, 12)
+                    tga.writeUInt16LE(c.height, 14)
+                    tga.set([32, 0x28], 16)
+                    for (let i = 0; i < c.width * c.height; i++) tga.set([c.rgba[i * 4 + 2], c.rgba[i * 4 + 1], c.rgba[i * 4], c.rgba[i * 4 + 3]], 18 + i * 4)
+                    const name = `${stem}_${String(c.row + 1).padStart(digits(rows), '0')}_${String(c.col + 1).padStart(digits(cols), '0')}.${format}`
+                    await workspace.fs.writeFile(Uri.joinPath(dir, name), await convert('cell.tga', format, 90, 0, tga))
+                }
+                view.cellsWritten = cells.length
+                window.setStatusBarMessage(`WC3: ${cells.length} cells written into ${workspace.asRelativePath(dir)}`, 5000)
+            }
+            /** For the tests: no asking before writing over. */
+            let cellsOverwrite = false
+            view.overwriteCells = () => (cellsOverwrite = true)
             /** Remove Background's `wc3 rmbg` and the picture's mask, while it's shown. */
             let cutter = null
             const cutout = async cut => {
@@ -302,6 +344,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 if (msg.type === 'save') return saveMip(uri, msg.mip, msg.png).catch(fail)
                 if (msg.type === 'convert') return commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
                 if (msg.type === 'editSave') return saveEdited(msg).catch(fail)
+                if (msg.type === 'gridSave') return saveCells(msg).catch(fail)
                 if (msg.type === 'cutoutSetup') {
                     cutter ??= rmbg.previewer(uri)
                     return webview.postMessage({type: 'cutoutSetup', models: cutter.models(), settings: cutter.settings()})

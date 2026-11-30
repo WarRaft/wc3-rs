@@ -1530,6 +1530,17 @@ mask cuts.
 
 ## Textures
 
+The viewer's Grid Cut (G): a sheet of pictures (icons drawn on one image)
+cut into cells: on each side an offset and a cell's size (sliders and
+numbers; square cells when asked), guessed first (no network finds a
+grid: the corner's colour the background, the runs of something between
+lines of it, their pitch first to last, smaller when as many cells don't
+fit, the offset centring what's in a cell; Shift+G guesses again); the
+grid over the picture, its cells beside it, the empty ones (clear, or the
+corner's colour) left out; saved into `<name>_cells/` as
+`<name>_<row>_<column>` in PNG, BLP or TGA. The MCP server's
+`image_grid_cut` does the same.
+
 The viewer's Edit: crop to a part dragged over the picture, trim edges
 that are all alike (clear, or the corner's colour), make it square,
 rotate, flip, resize (to a size, the nearest powers of two, an icon's

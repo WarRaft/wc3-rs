@@ -324,7 +324,13 @@ function setView(/** @type {string} */ view) {
     $('edit').setAttribute('aria-pressed', String(editing))
     if (editing && was !== 'edit') startEdit()
     if (!editing && was === 'edit') stopEdit()
-    stage.hidden = icon
+    const gridding = view === 'grid'
+    $('grid-bar').hidden = !gridding
+    $('cells').hidden = !gridding
+    $('grid').hidden = !gridding
+    $('grid-cut').setAttribute('aria-pressed', String(gridding))
+    if (gridding && was !== 'grid') startGrid()
+    $('main').hidden = icon
     for (const id of ['mips', 'channels', 'background']) $(id).classList.toggle('off', icon)
     document.querySelectorAll('.zoom').forEach(e => e.classList.toggle('off', icon))
     $('as-icon').setAttribute('aria-pressed', String(icon))
@@ -342,6 +348,203 @@ function setView(/** @type {string} */ view) {
 }
 
 $('edit').onclick = () => setView(state.view === 'edit' ? 'picture' : 'edit')
+$('grid-cut').onclick = () => setView(state.view === 'grid' ? 'picture' : 'grid')
+
+// Grid Cut: on each side an offset and a cell's size (no network finds a
+// grid, so it's set by hand, guessed first from what's alike between
+// the cells); the grid drawn over the picture, its cells beside it, the
+// empty ones (clear, or the corner's colour) left out when asked.
+
+/** The picture cut: the file's, its first mip that decodes. */
+function gridPicture() {
+    return (original?.texture ?? texture)?.mips.find(m => m.rgba.length) ?? null
+}
+
+/** Is the pixel at `i` (an RGBA offset) like the background `bg`? */
+const alike = (/** @type {Uint8Array} */ p, /** @type {number} */ i, /** @type {Uint8Array} */ bg) =>
+    bg[3] === 0 ? p[i + 3] < 16 : Math.abs(p[i] - bg[0]) + Math.abs(p[i + 1] - bg[1]) + Math.abs(p[i + 2] - bg[2]) + Math.abs(p[i + 3] - bg[3]) <= 24
+
+/**
+ * A grid guessed: the background the corner's; the lines of the picture
+ * that are all background split it into runs of something; the cell their
+ * pitch, first to last (smaller when as many cells don't fit), the offset
+ * centring what's in a cell.
+ */
+function guessGrid(/** @type {{width: number, height: number, rgba: Uint8Array}} */ p) {
+    const bg = p.rgba.slice(0, 4)
+    const empty = (/** @type {boolean} */ cols, /** @type {number} */ n) => {
+        const len = cols ? p.height : p.width
+        for (let k = 0; k < len; k++) {
+            const [x, y] = cols ? [n, k] : [k, n]
+            if (!alike(p.rgba, (y * p.width + x) * 4, bg)) return false
+        }
+        return true
+    }
+    const axis = (/** @type {boolean} */ cols) => {
+        const size = cols ? p.width : p.height
+        /** The runs of something between lines all background. */
+        const runs = []
+        for (let n = 0; n < size; n++) {
+            if (empty(cols, n)) continue
+            const last = runs[runs.length - 1]
+            if (last && last.end === n) last.end = n + 1
+            else runs.push({start: n, end: n + 1})
+        }
+        if (runs.length < 2) return {offset: 0, cell: size}
+        const most = (/** @type {number[]} */ list) => {
+            const count = new Map()
+            for (const v of list) count.set(v, (count.get(v) ?? 0) + 1)
+            return [...count.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0]
+        }
+        // The pitch: the runs' first to last, evenly (a sheet's is often not
+        // a whole number: 1024 for 5 is 204.8), rounded down.
+        let cell = Math.max(1, Math.floor((runs[runs.length - 1].start - runs[0].start) / (runs.length - 1)))
+        const length = Math.min(cell, most(runs.map(r => r.end - r.start)))
+        let offset = Math.max(0, runs[0].start - Math.floor((cell - length) / 2))
+        // As many cells as runs, inside the picture: smaller when they don't fit.
+        if (runs.length * cell > size) cell = Math.max(1, Math.floor(size / runs.length))
+        if (offset + runs.length * cell > size) offset = size - runs.length * cell
+        return {offset: Math.min(offset, size - 1), cell: Math.max(1, Math.min(cell, size))}
+    }
+    const x = axis(true)
+    const y = axis(false)
+    return {ox: x.offset, cw: x.cell, oy: y.offset, ch: y.cell}
+}
+
+/** The grid's settings (`state.grid`) for the picture shown. */
+let gridAt = /** @type {any} */ (null)
+
+function startGrid() {
+    const p = gridPicture()
+    if (!p) return
+    if (texture && !original) original = {texture, size: shownSize}
+    const keep = state.grid && state.grid.w === p.width && state.grid.h === p.height ? state.grid : null
+    gridAt = keep ?? {...guessGrid(p), square: false, skip: true, format: 'png', w: p.width, h: p.height}
+    state.grid = gridAt
+    save()
+    buildGridBar()
+    showGrid()
+}
+
+/** The cells: each one's row, column and place; the empty ones said. */
+function gridCells() {
+    const p = gridPicture()
+    const g = gridAt
+    if (!p || !g) return []
+    const bg = p.rgba.slice(0, 4)
+    const out = []
+    for (let row = 0, y = g.oy; y + g.ch <= p.height; row++, y += g.ch) {
+        for (let col = 0, x = g.ox; x + g.cw <= p.width; col++, x += g.cw) {
+            let empty = true
+            for (let yy = y; yy < y + g.ch && empty; yy++) for (let xx = x; xx < x + g.cw; xx++) {
+                if (!alike(p.rgba, (yy * p.width + xx) * 4, bg)) {
+                    empty = false
+                    break
+                }
+            }
+            out.push({row, col, x, y, empty})
+        }
+    }
+    return out
+}
+
+/** The grid over the picture, the cells beside it. */
+function showGrid() {
+    const p = gridPicture()
+    const g = gridAt
+    if (!p || !g) return
+    const cells = gridCells()
+    const svg = $('grid')
+    svg.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`)
+    svg.setAttribute('preserveAspectRatio', 'none')
+    svg.innerHTML = cells.map(c => `<rect x="${c.x}" y="${c.y}" width="${g.cw}" height="${g.ch}"${c.empty ? ' class="empty"' : ''}/>`).join('')
+    const kept = cells.filter(c => !(g.skip && c.empty))
+    const rows = cells.length ? cells[cells.length - 1].row + 1 : 0
+    const cols = cells.length ? cells[cells.length - 1].col + 1 : 0
+    $('grid-count').textContent = `${cols}×${rows} cells${g.skip ? `, ${kept.length} not empty` : ''}`
+    const box = $('cells')
+    box.replaceChildren(el('p', {className: 'note', textContent: `${kept.length} cells of ${g.cw}×${g.ch}`}))
+    for (const c of kept.slice(0, 400)) {
+        const cv = /** @type {HTMLCanvasElement} */ (el('canvas', {width: g.cw, height: g.ch, title: `Row ${c.row + 1}, column ${c.col + 1}\nAt ${c.x}, ${c.y}`}))
+        const data = new Uint8ClampedArray(g.cw * g.ch * 4)
+        for (let yy = 0; yy < g.ch; yy++) data.set(p.rgba.subarray(((c.y + yy) * p.width + c.x) * 4, ((c.y + yy) * p.width + c.x + g.cw) * 4), yy * g.cw * 4)
+        ;/** @type {CanvasRenderingContext2D} */ (cv.getContext('2d')).putImageData(new ImageData(data, g.cw, g.ch), 0, 0)
+        box.append(el('div', {className: 'cell'}, cv, `${c.row + 1}·${c.col + 1}`))
+    }
+}
+
+function buildGridBar() {
+    const p = gridPicture()
+    const g = gridAt
+    if (!p || !g) return
+    const bar = $('grid-bar')
+    bar.replaceChildren()
+    /** A slider and its number, of `k` in 0..max. */
+    const slider = (/** @type {string} */ k, /** @type {string} */ name, /** @type {number} */ min, /** @type {number} */ max, /** @type {string} */ title) => {
+        const range = /** @type {HTMLInputElement} */ (el('input', {id: `grid-${k}`, type: 'range', min, max, value: g[k]}))
+        const num = /** @type {HTMLInputElement} */ (el('input', {type: 'number', min, max, value: g[k]}))
+        const set = (/** @type {number} */ v) => {
+            g[k] = Math.max(min, Math.min(max, Math.round(v) || min))
+            range.value = num.value = String(g[k])
+            if (g.square && (k === 'cw' || k === 'ch')) {
+                const other = k === 'cw' ? 'ch' : 'cw'
+                g[other] = Math.min(g[k], other === 'cw' ? p.width : p.height)
+                const o = /** @type {HTMLInputElement} */ ($(`grid-${other}`))
+                o.value = String(g[other])
+                ;/** @type {HTMLInputElement} */ (o.nextElementSibling).value = String(g[other])
+            }
+            save()
+            showGrid()
+        }
+        range.oninput = () => set(+range.value)
+        num.onchange = () => set(+num.value)
+        return el('label', {title}, name, range, num)
+    }
+    const check = (/** @type {string} */ k, /** @type {string} */ name, /** @type {string} */ title) => el('label', {title}, el('input', {type: 'checkbox', checked: g[k], onchange: (/** @type {Event} */ e) => {
+        g[k] = /** @type {HTMLInputElement} */ (e.target).checked
+        if (k === 'square' && g.square) {
+            g.ch = Math.min(g.cw, p.height)
+            buildGridBar()
+        }
+        save()
+        showGrid()
+    }}), name)
+    const format = el('select', {title: 'The cells\' format', onchange: (/** @type {Event} */ e) => {
+        g.format = /** @type {HTMLSelectElement} */ (e.target).value
+        save()
+    }}, ...['png', 'blp', 'tga'].map(f => el('option', {value: f, selected: f === g.format, textContent: f.toUpperCase()})))
+    bar.append(
+        slider('ox', 'X offset', 0, p.width - 1, 'Where the first column starts, from the left'),
+        slider('cw', 'Cell width', 1, p.width, 'Each cell\'s width'),
+        el('span', {className: 'sep'}),
+        slider('oy', 'Y offset', 0, p.height - 1, 'Where the first row starts, from the top'),
+        slider('ch', 'Cell height', 1, p.height, 'Each cell\'s height'),
+        el('span', {className: 'sep'}),
+        check('square', 'Square', 'The cells square: the height the width'),
+        check('skip', 'Skip empty', 'Cells all clear, or all the corner\'s colour, left out'),
+        hotkey(el('button', {className: 'icon', title: 'Guess\nThe grid guessed again from what\'s alike between the cells', onclick: () => {
+            Object.assign(g, guessGrid(p))
+            buildGridBar()
+            showGrid()
+        }}, el('i', {className: 'fa-solid fa-wand-magic-sparkles'})), 'Shift+G'),
+        el('span', {className: 'spacer'}),
+        el('span', {id: 'grid-count', className: 'info'}),
+        format,
+        hotkey(el('button', {className: 'icon primary', title: 'Save\nThe cells into a folder beside the picture (<name>_cells), each <name>_<row>_<column>', onclick: saveGrid}, el('i', {className: 'fa-solid fa-floppy-disk'})), 'Ctrl+S'),
+    )
+}
+
+function saveGrid() {
+    const p = gridPicture()
+    const g = gridAt
+    if (!p || !g) return
+    const cells = gridCells().filter(c => !(g.skip && c.empty)).map(c => {
+        const rgba = new Uint8Array(g.cw * g.ch * 4)
+        for (let yy = 0; yy < g.ch; yy++) rgba.set(p.rgba.subarray(((c.y + yy) * p.width + c.x) * 4, ((c.y + yy) * p.width + c.x + g.cw) * 4), yy * g.cw * 4)
+        return {row: c.row, col: c.col, width: g.cw, height: g.ch, rgba}
+    })
+    vscode.postMessage({type: 'gridSave', format: g.format, cells})
+}
 
 // Edit: the picture changed as asked, each change undone and done again,
 // saved into the file (in its format) or as another.
@@ -795,7 +998,7 @@ window.addEventListener('message', e => {
             show(msg.texture, msg.size)
         }
         if (state.view === 'icon') setView('icon')
-        if ((state.view === 'cutout' && !cut) || (state.view === 'edit' && !work)) {
+        if ((state.view === 'cutout' && !cut) || (state.view === 'edit' && !work) || (state.view === 'grid' && !gridAt)) {
             // Opened in Remove Background or Edit (the page's state kept): into it.
             const v = state.view
             state.view = 'picture'
@@ -808,6 +1011,14 @@ window.addEventListener('message', e => {
     } else if (msg.type === 'hover') {
         // The tests: the pointer over an element, its tooltip shown.
         document.getElementById(msg.id)?.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}))
+    } else if (msg.type === 'gridSet') {
+        // The tests: the grid set as the sliders would.
+        if (gridAt) {
+            Object.assign(gridAt, msg.grid)
+            buildGridBar()
+            showGrid()
+            saveGrid()
+        }
     } else if (msg.type === 'view') {
         setView(msg.view)
     } else if (msg.type === 'icons') {

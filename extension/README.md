@@ -240,6 +240,10 @@ imports in their editors, and every file of it as text too.
   (classic's BTN, DISBTN, PASBTN …, Reforged's, the project's own sets
   from the icons folder), the set and its parameters picked there and
   written into the picture's `.bni` of the same name.
+- Grid Cut (the viewer's, G): a sheet of icons cut into cells — an
+  offset and a cell's size on each side (guessed first), the grid over
+  the picture, the cells beside it, empty ones left out — saved into a
+  folder as PNG, BLP or TGA.
 - Edit (the viewer's): crop to a part you drag, trim, make square,
   rotate, flip, resize (powers of two, 64/128/256), undo/redo; saved
   into the file in its format or as another.
