@@ -15,7 +15,10 @@
  *   files are networks too (`wc3.rmbg.customModels`).
  *
  * Both are kept in the extension's global storage (`rmbg/runtime`,
- * `rmbg/models`, with `installed.json` saying which file is which hash).
+ * `rmbg/models`, with `installed.json` saying which file is which hash),
+ * shared with the MCP server (`WC3_RMBG_HOME`; `catalog.json` the list
+ * with the user's own networks): its `image_rmbg`, `rmbg_models`,
+ * `rmbg_download` use and fill the same.
  *
  * The image viewer's Remove Background shows the picture cut as it's
  * set — the network, how strict its mask (`threshold`, a hard edge), a
@@ -515,8 +518,18 @@ function registerBackgroundRemoval(context, binary) {
         return result
     }
 
+    /** The list with the user's own networks, for the MCP server (`image_rmbg`). */
+    const writeCatalog = () => {
+        try {
+            fs.mkdirSync(home, {recursive: true})
+            fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify({...CATALOG, models: models().map(({own, ...m}) => m)}, null, 1))
+        } catch {}
+    }
+    writeCatalog()
+
     const fail = e => window.showErrorMessage(`WC3: ${e instanceof Error ? e.message : e}`)
     context.subscriptions.push(
+        workspace.onDidChangeConfiguration(e => e.affectsConfiguration('wc3.rmbg.customModels') && writeCatalog()),
         commands.registerCommand('wc3.rmbg.models', () => manage().catch(fail)),
         commands.registerCommand('wc3.image.removeBackground', (uri, uris, given) => removeBackground(uri, uris, given).catch(e => {
             fail(e)

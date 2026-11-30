@@ -320,7 +320,8 @@ function registerMcp(context) {
                     'WC3',
                     command,
                     ['mcp'],
-                    {},
+                    // Background removal's networks: the extension's (`rmbg.js`).
+                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg')},
                     // A new version of the extension restarts it.
                     context.extension.packageJSON.version,
                 )
