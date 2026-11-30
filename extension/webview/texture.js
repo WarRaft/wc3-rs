@@ -492,8 +492,12 @@ const pow2 = (/** @type {number} */ n) => 2 ** Math.round(Math.log2(Math.max(1, 
 function buildEditBar() {
     const bar = $('edit-bar')
     bar.replaceChildren()
-    const tool = (/** @type {string} */ id, /** @type {string} */ fa, /** @type {string} */ title, /** @type {() => void} */ run, primary = false) =>
-        el('button', {id, className: primary ? 'icon primary' : 'icon', title, onclick: run}, el('i', {className: `fa-solid fa-${fa}`}))
+    /** A tool: its name and what it does (`title`'s first line, then the rest), its key. */
+    const tool = (/** @type {string} */ id, /** @type {string} */ fa, /** @type {string} */ title, /** @type {() => void} */ run, primary = false, /** @type {string} */ hotkey = '') => {
+        const b = el('button', {id, className: primary ? 'icon primary' : 'icon', title, onclick: run}, el('i', {className: `fa-solid fa-${fa}`}))
+        if (hotkey) b.dataset.hotkey = hotkey
+        return b
+    }
     const sep = () => el('span', {className: 'sep'})
     const lock = el('input', {type: 'checkbox', checked: true, title: 'Keep its shape'})
     const w = el('input', {id: 'edit-w', type: 'number', min: 1, max: 8192, title: 'Width', oninput: () => {
@@ -504,34 +508,34 @@ function buildEditBar() {
     }})
     const sized = (/** @type {number} */ nw, /** @type {number} */ nh) => change(p => nw === p.width && nh === p.height ? null : resize(p, nw, nh))
     bar.append(
-        tool('edit-crop', 'crop-simple', 'Crop to the part picked (drag on the picture; Enter)', () => change(p => pick ? crop(p, pick.x, pick.y, pick.w, pick.h) : null)),
-        tool('edit-trim', 'border-none', 'Trim: the edges that are clear (or of the corner\'s colour) cut off', () => change(p => {
+        tool('edit-crop', 'crop-simple', 'Crop\nTo the part picked: drag over the picture', () => change(p => pick ? crop(p, pick.x, pick.y, pick.w, pick.h) : null), false, 'Enter'),
+        tool('edit-trim', 'border-none', 'Trim\nThe edges that are clear (or of the corner\'s colour) cut off', () => change(p => {
             const b = trimBox(p)
             return b && (b.w !== p.width || b.h !== p.height) ? crop(p, b.x, b.y, b.w, b.h) : null
-        })),
-        tool('edit-square', 'square', 'Square: made square, clear around it', () => change(p => {
+        }), false, 'T'),
+        tool('edit-square', 'square', 'Square\nMade square, clear around it', () => change(p => {
             const n = Math.max(p.width, p.height)
             return n === p.width && n === p.height ? null : crop(p, -Math.floor((n - p.width) / 2), -Math.floor((n - p.height) / 2), n, n)
-        })),
+        }), false, 'Q'),
         sep(),
-        tool('edit-left', 'rotate-left', 'Rotate left', () => change(p => rotate(p, false))),
-        tool('edit-right', 'rotate-right', 'Rotate right', () => change(p => rotate(p, true))),
-        tool('edit-flip-x', 'arrows-left-right', 'Flip left to right', () => change(p => flip(p, true))),
-        tool('edit-flip-y', 'arrows-up-down', 'Flip upside down', () => change(p => flip(p, false))),
+        tool('edit-left', 'rotate-left', 'Rotate left', () => change(p => rotate(p, false)), false, 'Shift+R'),
+        tool('edit-right', 'rotate-right', 'Rotate right', () => change(p => rotate(p, true)), false, 'R'),
+        tool('edit-flip-x', 'arrows-left-right', 'Flip left to right', () => change(p => flip(p, true)), false, 'H'),
+        tool('edit-flip-y', 'arrows-up-down', 'Flip upside down', () => change(p => flip(p, false)), false, 'V'),
         sep(),
         el('label', {title: 'Its size'}, w, '×', h, lock),
-        tool('edit-resize', 'ruler-combined', 'Resize to this size', () => sized(Math.max(1, +w.value | 0), Math.max(1, +h.value | 0))),
-        tool('edit-pow2', 'table-cells-large', 'Each side the nearest power of two (what BLP keeps)', () => change(p => pow2(p.width) === p.width && pow2(p.height) === p.height ? null : resize(p, pow2(p.width), pow2(p.height)))),
+        tool('edit-resize', 'ruler-combined', 'Resize\nTo the size beside it', () => sized(Math.max(1, +w.value | 0), Math.max(1, +h.value | 0))),
+        tool('edit-pow2', 'table-cells-large', 'Powers of two\nEach side the nearest power of two, as BLP keeps them', () => change(p => pow2(p.width) === p.width && pow2(p.height) === p.height ? null : resize(p, pow2(p.width), pow2(p.height))), false, 'P'),
         ...[64, 128, 256].map(n => el('button', {className: 'size', textContent: String(n), title: `${n}×${n}: an icon (64), Reforged's (256)`, onclick: () => sized(n, n)})),
         sep(),
-        tool('edit-undo', 'arrow-rotate-left', 'Undo (Ctrl/Cmd+Z)', editUndo),
-        tool('edit-redo', 'arrow-rotate-right', 'Redo (Ctrl/Cmd+Shift+Z)', editRedo),
-        tool('edit-reset', 'rotate', 'Back to the file', () => {
+        tool('edit-undo', 'arrow-rotate-left', 'Undo', editUndo, false, 'Ctrl+Z'),
+        tool('edit-redo', 'arrow-rotate-right', 'Redo', editRedo, false, 'Ctrl+Shift+Z'),
+        tool('edit-reset', 'rotate', 'Back to the file\nEvery change undone (Undo brings them back one by one)', () => {
             if (undo.length) change(() => undo[0])
         }),
         el('span', {className: 'spacer'}),
-        tool('edit-save-as', 'file-export', 'Save as… another file or format', () => saveWork(true)),
-        tool('edit-save', 'floppy-disk', 'Save into the file, in its format', () => saveWork(false), true),
+        tool('edit-save-as', 'file-export', 'Save as…\nAnother file or format: BLP, PNG, TGA, JPEG', () => saveWork(true), false, 'Ctrl+Shift+S'),
+        tool('edit-save', 'floppy-disk', 'Save\nInto the file, in its format', () => saveWork(false), true, 'Ctrl+S'),
     )
 }
 
@@ -645,15 +649,16 @@ function setupCutout(/** @type {any} */ msg) {
         el('label', {title: 'The outline\'s colour'}, 'Colour', el('input', {type: 'color', value: cut.stickerColor, oninput: (/** @type {Event} */ e) => set('stickerColor', /** @type {HTMLInputElement} */ (e.target).value)})),
         check('stickerPad', 'Grow', 'The picture made bigger by the outline, so none of it is cut off'))
     const showSticker = () => stickerControls.classList.toggle('off', !cut.sticker)
+    const catalogButton = hotkey(el('button', {className: 'icon', title: 'Networks…\nThe catalog: download, update, delete, pick the one used', onclick: () => vscode.postMessage({type: 'cutoutNetworks', cut})}, el('i', {className: 'fa-solid fa-cloud-arrow-down'})), 'N')
     box.append(
-        el('label', {}, 'Network', networks),
+        el('label', {}, 'Network', networks, catalogButton),
         range('threshold', 'Strictness', 0, 254, 1, 'Under it clear, the rest stretched to opaque; 0: the mask as the network gives it'),
         check('binary', 'Hard edge', 'Clear or opaque, nothing between'),
         check('sticker', 'Sticker', 'An outline around what is left', showSticker),
         stickerControls,
         el('span', {className: 'spacer'}),
         el('span', {id: 'cutout-status', className: 'info'}),
-        el('button', {className: 'icon primary', title: 'Save: write it beside the picture as .nobg.png; these settings become Remove Background\'s (the Explorer\'s too)', onclick: () => vscode.postMessage({type: 'cutoutSave', cut})}, el('i', {className: 'fa-solid fa-floppy-disk'})),
+        hotkey(el('button', {className: 'icon primary', title: 'Save\nWrite it beside the picture as .nobg.png; these settings become Remove Background\'s (the Explorer\'s too)', onclick: () => vscode.postMessage({type: 'cutoutSave', cut})}, el('i', {className: 'fa-solid fa-floppy-disk'})), 'Ctrl+S'),
     )
     showSticker()
     askCut()
@@ -674,6 +679,12 @@ function showCut(/** @type {any} */ msg) {
 }
 
 $('as-icon').onclick = () => setView(state.view === 'icon' ? 'picture' : 'icon')
+
+/** `e` with a key the kit binds to it (`data-hotkey`). */
+const hotkey = (/** @type {HTMLElement} */ e, /** @type {string} */ key) => {
+    e.dataset.hotkey = key
+    return e
+}
 
 const el = (/** @type {string} */ tag, /** @type {Record<string, any>} */ props = {}, /** @type {(Node | string)[]} */ ...kids) => {
     const e = Object.assign(document.createElement(tag), props)
@@ -749,17 +760,6 @@ $('save').onclick = () => {
 document.addEventListener('keydown', e => {
     if (e.target instanceof HTMLInputElement) return
     if (state.view === 'edit') {
-        const mod = e.metaKey || e.ctrlKey
-        if (mod && e.key.toLowerCase() === 'z') {
-            e.shiftKey ? editRedo() : editUndo()
-            e.preventDefault()
-            return
-        }
-        if (e.key === 'Enter' && pick) {
-            $('edit-crop').click()
-            e.preventDefault()
-            return
-        }
         if (e.key === 'Escape' && pick) {
             pick = null
             showPick()
@@ -805,6 +805,9 @@ window.addEventListener('message', e => {
         setupCutout(msg)
     } else if (msg.type === 'cutout') {
         showCut(msg)
+    } else if (msg.type === 'hover') {
+        // The tests: the pointer over an element, its tooltip shown.
+        document.getElementById(msg.id)?.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}))
     } else if (msg.type === 'view') {
         setView(msg.view)
     } else if (msg.type === 'icons') {

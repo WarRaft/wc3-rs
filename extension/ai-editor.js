@@ -12,6 +12,7 @@
 const path = require('path')
 const crypto = require('crypto')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
+const {kitHead} = require('./webview-kit')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -64,7 +65,8 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
             const nonce = crypto.randomBytes(16).toString('base64')
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('ai.css')}">
 </head><body><div id="root"></div>
 <script nonce="${nonce}" src="${asset('ai.js')}"></script></body></html>`

@@ -220,6 +220,10 @@ imports in their editors, and every file of it as text too.
   (some protected ones) are read-only. Search (Ctrl+Shift+F, Ctrl+P)
   doesn't look inside maps: VS Code only offers that to its own file
   systems.
+- Every window's buttons (the image viewer, the World Editor, the
+  model viewer, SLK tables, triggers, AI, storage, a map's page …) have
+  one kind of tooltip: the name, the key, what it does (VS Code's
+  webviews show no `title`); most have a key (`webview/kit.js`).
 - Pictures: every image (on disk or inside a map) opens in one viewer:
   the game's textures — `.blp` decoded with
   [`blp-rs`](https://github.com/WarRaft/blp-rs), every kind Warcraft III

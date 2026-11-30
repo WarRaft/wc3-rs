@@ -18,6 +18,7 @@
 const path = require('path')
 const crypto = require('crypto')
 const {window, workspace, commands, Uri, EventEmitter, FileType, FileSystemError, ViewColumn} = require('vscode')
+const {kitHead} = require('./webview-kit')
 
 const SCHEME = 'wc3game'
 
@@ -102,6 +103,7 @@ function registerStorageExplorer(context, storage, pickManifest) {
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data: blob:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">
 <style>
 @font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${asset('fontawesome/fa-solid-900.woff2')}") format("woff2"); }

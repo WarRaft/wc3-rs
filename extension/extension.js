@@ -145,6 +145,7 @@ const {
     ProgressLocation,
     extensions,
 } = require('vscode')
+const {kitHead} = require('./webview-kit')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
 const {registerWorldEditor} = require('./world-editor.js')
 const {createServerStatus} = require('./server-status.js')
@@ -1264,7 +1265,8 @@ function registerMaps(context) {
             })()
             const html = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' ${panel.webview.cspSource}; font-src ${panel.webview.cspSource}; script-src 'unsafe-inline' ${panel.webview.cspSource}">
+${kitHead(panel.webview, context.extensionUri, '')}
 <style>
 body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 2em; max-width: 60em; }
 h1 { font-size: 1.4em; font-weight: 600; margin: 0 0 .3em; }
@@ -1954,7 +1956,8 @@ function registerSlk(context) {
         const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('slk.css')}">
 </head><body>
 <div class="bar">
@@ -2205,6 +2208,7 @@ function registerTrigger(context) {
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 ${triggerHead(name => String(asset(name)))}
 </head><body>
 <div id="trg-root" class="trg-root${wtg ? ' wtg' : ''}">
@@ -2811,6 +2815,7 @@ function registerTxt2Preview(context) {
         const fa = name => webview.asWebviewUri(Uri.joinPath(media, 'fontawesome', name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src https: http: data: ${webview.cspSource}; media-src https: http:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${fa('fontawesome.min.css')}">
 <style>
 @font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${fa('fa-solid-900.woff2')}") format("woff2"); }

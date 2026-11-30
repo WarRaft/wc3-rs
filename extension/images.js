@@ -37,6 +37,7 @@
 
 const path = require('path')
 const {window, workspace, commands, Uri, RelativePattern, ProgressLocation, FileType, WorkspaceEdit, Range} = require('vscode')
+const {kitHead} = require('./webview-kit')
 
 /**
  * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
@@ -105,9 +106,12 @@ function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapO
         const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         const fa = name => webview.asWebviewUri(Uri.joinPath(media, 'fontawesome', name))
-        const icon = (id, fa, title) => `<button id="${id}" class="icon" title="${title}"><i class="fa-solid fa-${fa}"></i></button>`
+        const attr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+        /** A button of an icon: its name, what it does, its key (`hotkey`: bound by the kit, else only shown). */
+        const icon = (id, fa, tip, more = '', key = '', hotkey = '') => `<button id="${id}" class="icon" data-tip="${attr(tip)}"${more ? ` data-more="${attr(more)}"` : ''}${key ? ` data-key="${key}"` : ''}${hotkey ? ` data-hotkey="${hotkey}"` : ''}><i class="fa-solid fa-${fa}"></i></button>`
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${fa('fontawesome.min.css')}">
 <style>
 @font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${fa('fa-solid-900.woff2')}") format("woff2"); }
@@ -123,20 +127,20 @@ function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapO
     <div class="group" id="channels"><span class="label" id="channels-label">Channels</span></div>
     <div class="group" id="background"><span class="label">Background</span></div>
     <div class="group zoom">
-      ${icon('zoom-out', 'magnifying-glass-minus', 'Zoom out (−)')}
+      ${icon('zoom-out', 'magnifying-glass-minus', 'Zoom out', 'Ctrl/Cmd + wheel too', '−')}
       <span id="zoom-value" class="zoom-value"></span>
-      ${icon('zoom-in', 'magnifying-glass-plus', 'Zoom in (+)')}
-      ${icon('zoom-fit', 'expand', 'Fit the window (0)')}
-      ${icon('zoom-1', 'maximize', 'Actual size, 1:1 (1)')}
+      ${icon('zoom-in', 'magnifying-glass-plus', 'Zoom in', 'Ctrl/Cmd + wheel too', '+')}
+      ${icon('zoom-fit', 'expand', 'Fit the window', '', '0')}
+      ${icon('zoom-1', 'maximize', 'Actual size, 1:1', '', '1')}
     </div>
     <div class="spacer"></div>
     <span id="info" class="info"></span>
     <div class="group tools">
-      ${icon('edit', 'crop-simple', 'Edit: crop, trim, square, rotate, flip, resize; saved into the file or as another')}
-      ${icon('remove-background', 'wand-magic-sparkles', 'Remove Background: a network finds what is in front; how strict, a sticker\'s outline; Save writes .nobg.png')}
-      ${icon('as-icon', 'icons', 'As Icon: every set\'s icons made from this picture, and its own settings (its .bni)')}
-      ${icon('convert', 'file-export', 'Convert…: write it as BLP, PNG, TGA or JPEG beside it')}
-      ${icon('save', 'download', 'Save this mip as PNG…')}
+      ${icon('edit', 'crop-simple', 'Edit', 'Crop, trim, square, rotate, flip, resize; saved into the file or as another', '', 'E')}
+      ${icon('remove-background', 'wand-magic-sparkles', 'Remove Background', 'A network finds what is in front: how strict, a hard edge, a sticker\'s outline, seen as you set them; Save writes .nobg.png', '', 'B')}
+      ${icon('as-icon', 'icons', 'As Icon', 'Every set\'s icons made from this picture, and its own settings (its .bni)', '', 'I')}
+      ${icon('convert', 'file-export', 'Convert…', 'Write it as BLP, PNG, TGA or JPEG beside it', '', 'C')}
+      ${icon('save', 'download', 'Save this mip as PNG…', '', '', 'Ctrl+Shift+E')}
     </div>
   </div>
   <div id="cutout" class="cutout" hidden></div>
@@ -185,7 +189,7 @@ function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapO
             const icon = ['wpm', 'tga', 'shd', 'blp'].includes(ext) ? ext : 'blp'
             panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', `${icon}.svg`)
             webview.html = html(webview)
-            const view = {preview: null, cut: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v})}
+            const view = {preview: null, cut: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v}), hover: id => webview.postMessage({type: 'hover', id})}
             /**
              * Edit's picture saved: into the file in its format (BLP at
              * quality 90 with every mip), or as another file and format
@@ -303,6 +307,13 @@ function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapO
                     return webview.postMessage({type: 'cutoutSetup', models: cutter.models(), settings: cutter.settings()})
                 }
                 if (msg.type === 'cutout') return cutout(msg.cut)
+                if (msg.type === 'cutoutNetworks') {
+                    // The catalog: downloaded, updated, deleted, picked; then the page's list again.
+                    return commands.executeCommand('wc3.rmbg.models').then(() => {
+                        cutter ??= rmbg.previewer(uri)
+                        webview.postMessage({type: 'cutoutSetup', models: cutter.models(), settings: {...cutter.settings(), ...(msg.cut ?? {})}})
+                    }, fail)
+                }
                 if (msg.type === 'cutoutSave') return (cutter ??= rmbg.previewer(uri)).save(msg.cut).catch(fail)
                 if (msg.type === 'cutoutLeave') {
                     cutter?.dispose()

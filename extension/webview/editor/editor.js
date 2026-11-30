@@ -334,37 +334,12 @@
     }
     applyShow()
 
-    // The tooltips of the bar's buttons (`data-tip`, `data-key`, `data-more`):
-    // one box, put under the button and kept inside the page.
-    const tip = $('tip')
-    function showTip(el) {
-        const head = document.createElement('div')
-        head.className = 'tip-head'
-        head.append(el.dataset.tip)
-        if (el.dataset.key) head.append(Object.assign(document.createElement('kbd'), {textContent: el.dataset.key}))
-        tip.replaceChildren(head)
-        if (el.dataset.more) tip.append(Object.assign(document.createElement('div'), {className: 'tip-more', textContent: el.dataset.more}))
-        tip.hidden = false
-        const r = el.getBoundingClientRect()
-        const t = tip.getBoundingClientRect()
-        const left = Math.max(4, Math.min(window.innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2))
-        const below = r.bottom + 6
-        const top = below + t.height > window.innerHeight - 4 ? r.top - t.height - 6 : below
-        tip.style.left = `${left}px`
-        tip.style.top = `${Math.max(4, top)}px`
-    }
-    document.addEventListener('mouseover', e => {
-        const el = /** @type {HTMLElement} */ (e.target).closest?.('[data-tip]')
-        if (el) showTip(/** @type {HTMLElement} */ (el))
-        else tip.hidden = true
-    })
-    document.addEventListener('mousedown', () => { tip.hidden = true })
-    document.addEventListener('mouseleave', () => { tip.hidden = true })
+    // The bar's buttons' tooltips (`data-tip`, `data-key`, `data-more`):
+    // the extension's kit (`webview/kit.js`).
 
     // The controls, in a window of their own.
     function showHelp(open) {
         $('help').hidden = !open
-        tip.hidden = true
         $('help-open').classList.toggle('on', open)
         if (open) $('help-close').focus()
     }
@@ -384,7 +359,6 @@
             canvas.height = h
             draw(performance.now())
         }
-        tip.hidden = true
         placeMinimap()
     }
     new ResizeObserver(fit).observe(canvas)

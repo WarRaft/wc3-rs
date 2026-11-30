@@ -15,6 +15,7 @@ const path = require('path')
 const crypto = require('crypto')
 const {spawn} = require('child_process')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit, EndOfLine} = require('vscode')
+const {kitHead} = require('./webview-kit')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -278,6 +279,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">
 <style>
 @font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${asset('fontawesome/fa-solid-900.woff2')}") format("woff2"); }

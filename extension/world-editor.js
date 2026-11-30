@@ -21,6 +21,7 @@ const path = require('path')
 const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {window, workspace, commands, env, Uri, ViewColumn, EventEmitter, TreeItem, TreeItemCollapsibleState, ThemeIcon, ThemeColor, WorkspaceEdit, Range} = require('vscode')
+const {kitHead} = require('./webview-kit')
 const {FrameReader} = require('./protocol.js')
 const {addRoot} = require('./roots.js')
 
@@ -164,6 +165,7 @@ function registerWorldEditor(context, binary, pickManifest, triggers) {
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', name))))}
 <link rel="stylesheet" href="${asset('editor.css')}">
 </head><body>
@@ -265,7 +267,6 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
   </dl>
 </div></div>
-<div id="tip" class="tip" hidden></div>
 <script type="application/json" id="view-state">${JSON.stringify(view ?? {}).replace(/</g, '\\u003c')}</script>
 <script nonce="${nonce}" src="${asset('protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('camera.js')}"></script>
