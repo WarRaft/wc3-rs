@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['new-project']
+const CURRENT = ['model-once', 'project-badge']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -220,6 +220,38 @@ async function steps(only) {
             await shot('new-project')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             for (const d of ['proj-empty', 'proj-map-kept', 'proj-map-folder']) fs.rmSync(path.join(root, d), {recursive: true, force: true})
+        }},
+        {name: 'model-once', run: async () => {
+            log('An animation played once: at its end it stops, Play shown; Play plays it again; the view stays where it was')
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/private/tmp/claude-501/-Volumes-TrascendSSD-Work-wc3-rs/19889942-2af3-43cd-bb56-9048a95b0fb0/scratchpad/models/Units/Human/Footman/Footman.mdx', file)
+            const uri = vscode.Uri.file(file).with({scheme: 'wc3obj'})
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'wc3.model')
+            const views = api.modelViews
+            const view = await until(() => views.get(uri.toString())?.rendered?.sequences?.length && views.get(uri.toString()), 'the model drawn', 60000)
+            const death = view.rendered.sequences.findIndex(n => /^death/i.test(n))
+            await vscode.commands.executeCommand('wc3.model.sequence', {uri: uri.toString(), index: death})
+            await until(() => view.rendered.sequence === death, 'Death shown')
+            await until(() => view.rendered.playing === false, 'stopped at its end', 15000)
+            await sleep(1500)
+            await shot('once-ended')
+            check(view.rendered.playing === false, `at its end: stopped, Play shown (frame ${view.rendered.frame})`)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: uri.toString(), click: 'play'})
+            await sleep(400)
+            check(view.rendered.playing === true, 'Play: it plays again')
+            await sleep(400)
+            await shot('once-again')
+            await until(() => view.rendered.playing === false, 'stopped at its end again', 15000)
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file, {force: true})
+        }},
+        {name: 'project-badge', run: async () => {
+            log('A project\'s folder badged W3: dimmed while the server loads it, yellow once loaded')
+            await until(() => api.loadingBadges.ready(), 'loaded', 120000)
+            check(api.loadingBadges.projects().length > 0, `projects badged: ${api.loadingBadges.projects().map(p => p.split('/').pop())}`)
+            await vscode.commands.executeCommand('workbench.view.explorer')
+            await sleep(1000)
+            await shot('badge')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

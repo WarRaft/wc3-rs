@@ -255,9 +255,18 @@
         showPicked()
     }
 
+    /** Is the animation shown one played once (not looping, not played round)? */
+    function once() {
+        const q = state.info?.sequences?.[state.info.sequence]
+        return !!q && !q.looping && !show.loopAll
+    }
+
     function setPlaying(on) {
         if (on === state.playing) return
         if (!on) state.paused = elapsed()
+        // Played again from its start when it's one played once that ended.
+        const b = bounds()
+        if (on && once() && b && state.paused >= b.end - b.start - 1) state.paused = 0
         state.playing = on
         if (on) state.start = performance.now() - state.paused / show.speed
         $('play').innerHTML = on ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>'
@@ -1098,9 +1107,14 @@ void main() { color = v_color; }`
         const {forward, right, up, eye: e} = basis()
         const mvp = matrix()
         // The frame exactly (the view's one): its start.
+        // One played once stops at its end: Play shown, its last frame
+        // held (asked for exactly), Play playing it again.
+        const ended = bounds()
+        if (state.playing && once() && ended && (performance.now() - state.start) * show.speed >= ended.end - ended.start) setPlaying(false)
         const exact = !state.playing && state.info?.at !== null && state.info?.at !== undefined
         const seconds = exact ? 0 : elapsed() / 1000
         objects.animate = true
+        objects.once = once()
         objects.showParticles = show.particles
         const hours = light.now(time / 1000, show.cycle)
         if (show.cycle) $('hours').value = String(hours)
@@ -1600,6 +1614,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             return
         }
         if (data.type === 'test') {
+            if (data.click) $(data.click).click()
             if (data.editing !== undefined) setMode(data.editing ? 'edit' : 'view')
             if (data.mode !== undefined) setMode(data.mode)
             if (data.pickBones !== undefined) setPickBones(data.pickBones)

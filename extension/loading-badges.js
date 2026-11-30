@@ -2,9 +2,10 @@
 
 /**
  * Each workspace folder with a project (a `wc3.bni` in it, or above a map
- * opened as a folder) says in the Explorer whether the server is still
- * loading it: a `…` badge while it does, a `✓` once its files are read
- * and analyzed. The server loads every project in one pass, so all of them
+ * opened as a folder) has a `W3` badge in the Explorer (VS Code gives an
+ * extension no icons of folders of its own, but badges and colours), and
+ * says by its colour whether the server is still loading it: dimmed while
+ * it does, yellow once its files are read and analyzed. The server loads every project in one pass, so all of them
  * become ready together, when the answer to a query sent after the
  * folders comes back (`QUERY.LOADED`: the server answers queries only
  * after the changes before them are analyzed).
@@ -52,9 +53,9 @@ function registerLoadingBadges(context, mapScheme) {
             onDidChangeFileDecorations: changed.event,
             provideFileDecoration(uri) {
                 if (!projects.has(uri.toString())) return undefined
-                if (ready) return new FileDecoration('✓', 'WC3: the project is loaded')
-                const d = new FileDecoration('…', 'WC3: the server is loading the project')
-                d.color = new ThemeColor('descriptionForeground')
+                const d = ready
+                    ? new FileDecoration('W3', 'WC3 project (wc3.bni): loaded', new ThemeColor('charts.yellow'))
+                    : new FileDecoration('W3', 'WC3 project (wc3.bni): the server is loading it…', new ThemeColor('descriptionForeground'))
                 return d
             },
         }),

@@ -44,6 +44,8 @@ uniform int u_geoset;
 // The layer's texture animation's first texel (two a frame), or -1.
 uniform int u_texanim;
 uniform bool u_still;
+// An animation played once: its last frame not blended into its first.
+uniform bool u_once;
 uniform highp sampler2D u_matrices;
 uniform float u_time;
 uniform float u_fps;
@@ -128,7 +130,7 @@ void main() {
         // whatever the frames a second.
         float at = u_time * u_fps + phase;
         int frame = u_still ? 0 : loopFrame(at, u_frames);
-        int next = u_still || u_frames < 2 ? frame : (frame + 1) % u_frames;
+        int next = u_still || u_frames < 2 ? frame : u_once ? min(frame + 1, u_frames - 1) : (frame + 1) % u_frames;
         float t = u_still ? 0.0 : fract(at);
         if (u_skinned) {
             pos = mix(skinned(vec4(a_pos, 1.0), frame), skinned(vec4(a_pos, 1.0), next), t);
@@ -256,7 +258,7 @@ void main() {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
         const light = Object.fromEntries(['u_daylight', 'u_sun', 'u_diffuse', 'u_ambient', 'u_fog', 'u_fogStart', 'u_fogEnd', 'u_fogColor', 'u_eye'].map(n => [n, u(n)]))
-        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
+        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
 
     class Objects {
@@ -279,6 +281,8 @@ void main() {
             this.count = 0
             /** Whether the models move (their Stand); off: as their files have them. */
             this.animate = true
+            /** The animation's played once (the model viewer's): its end held, not blended into its start. */
+            this.once = false
         }
 
         texture(t) {
@@ -479,6 +483,7 @@ void main() {
             gl.uniform3fv(p.u_camForward, camera?.view ?? [0, 1, 0])
             // Not animated: the first frame still (billboards face the camera all the same).
             gl.uniform1i(p.u_still, this.animate ? 0 : 1)
+            gl.uniform1i(p.u_once, this.once ? 1 : 0)
             if (light) light.apply(gl, p, 'units', hours)
             else gl.uniform1i(p.u_daylight, 0)
             gl.activeTexture(gl.TEXTURE0)

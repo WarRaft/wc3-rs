@@ -413,8 +413,9 @@ dependencies besides the VS Code API.
   about code waits; a map's folder in the Explorer and a texture are
   answered on a thread of their own (`serve_files` in
   `server/src/server.rs`), so the Explorer lists every folder at once.
-  A workspace folder with a project has a badge in the Explorer while the
-  server loads it (`…`) and once it has (`✓`): the answer to a query sent
+  A workspace folder with a project is badged `W3` in the Explorer (VS
+  Code gives an extension no folder icons of its own), dimmed while the
+  server loads it and yellow once it has: the answer to a query sent
   after the folders (`QUERY.LOADED`, which the server doesn't know and
   answers empty, after everything before it is analyzed;
   `loading-badges.js`). Work that may take long holds a step
