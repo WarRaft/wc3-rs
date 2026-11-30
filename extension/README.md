@@ -120,7 +120,11 @@ imports in their editors, and every file of it as text too.
   its transparency (lossless or 90/75%: the page encodes each frame, the
   extension makes them an animation, `animatedWebp`), or PNGs, a sheet
   (a row of each angle) or a GIF (`editor/src/capture.rs`,
-  `viewer::PACK`). The bar's buttons are icons, named in their tooltips. **Export**: a glTF binary (`.glb`: geosets,
+  `viewer::PACK`). The bar's buttons are icons, named in their tooltips. The MCP
+  server's `mdx_frames` records the same way: it asks the extension
+  through its bridge (`bridge.js`: a local socket, `WC3_BRIDGE` or
+  `bridge.json` in its storage), which opens the model beside, sets the
+  animation, the camera and the frame, records and closes it again. **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,

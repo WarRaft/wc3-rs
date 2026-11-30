@@ -1192,10 +1192,9 @@ void main() { color = v_color; }`
         }
         return {frames: sent, width: w, height: h}
     }
-    $('frames-go').addEventListener('click', () => {
-        const o = framesOptions()
-        vscode.postMessage({type: 'framesStart', options: o, name: `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_')})
-    })
+    /** The frames' file name: the model's and the animation's. */
+    const framesName = () => `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/_+$/, '')
+    $('frames-go').addEventListener('click', () => vscode.postMessage({type: 'framesStart', options: framesOptions(), name: framesName()}))
     function framesOptions() {
         return {format: $('frames-format').value, fps: Math.max(1, Math.min(60, Number($('frames-fps').value) || 15)), scale: Number($('frames-scale').value) || 1, quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
     }
@@ -1749,6 +1748,13 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
             if (data.graphics !== undefined) setGraphics(data.graphics)
+            if (data.fit) frame()
+            if (data.camera) {
+                // Degrees: round the model, above it; the distance times the fit's.
+                if (typeof data.camera.yaw === 'number') state.yaw = data.camera.yaw * Math.PI / 180
+                if (typeof data.camera.pitch === 'number') state.pitch = data.camera.pitch * Math.PI / 180
+                if (typeof data.camera.zoom === 'number' && data.camera.zoom > 0) state.distance /= data.camera.zoom
+            }
             if (data.framing !== undefined) setFraming(data.framing)
             if (data.frameBox) {
                 Object.assign(frameBox, data.frameBox)
@@ -1760,7 +1766,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                     if (el.type === 'checkbox') el.checked = v
                     else el.value = String(v)
                 }
-                vscode.postMessage({type: 'framesStart', options: framesOptions(), name: 'test', to: data.to})
+                vscode.postMessage({type: 'framesStart', options: framesOptions(), name: data.name ?? framesName(), to: data.to})
             }
             if (data.layers) {
                 layers = data.layers

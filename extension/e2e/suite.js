@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-frames']
+const CURRENT = ['mcp-frames']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -351,6 +351,37 @@ async function steps(only) {
             const r = view.rendered
             log(`  frames said: ${JSON.stringify(r.frames)}`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file, {force: true})
+        }},
+        {name: 'mcp-frames', run: async () => {
+            log('The MCP server\'s mdx_frames: the extension draws (its bridge), an animated WebP of Attack written, its first frame given back')
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/private/tmp/claude-501/-Volumes-TrascendSSD-Work-wc3-rs/19889942-2af3-43cd-bb56-9048a95b0fb0/scratchpad/models/Units/Human/Footman/Footman.mdx', file)
+            const out = path.join(root, 'mcp-frames')
+            fs.rmSync(out, {recursive: true, force: true})
+            const exe = path.join(__dirname, '..', 'bin', 'wc3-macos')
+            const {spawn} = require('child_process')
+            const mcp = spawn(exe, ['mcp'], {env: {...process.env, WC3_BRIDGE: api.bridge}, cwd: root})
+            let buffer = ''
+            const answers = []
+            mcp.stdout.on('data', d => {
+                buffer += d
+                let at
+                while ((at = buffer.indexOf('\n')) >= 0) {
+                    answers.push(JSON.parse(buffer.slice(0, at)))
+                    buffer = buffer.slice(at + 1)
+                }
+            })
+            const ask = (id, method, params) => mcp.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n')
+            ask(1, 'initialize', {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '1'}})
+            ask(2, 'tools/call', {name: 'mdx_frames', arguments: {path: file, out, sequence: 'attack', fps: 10, camera: {yaw: 30, pitch: 15}}})
+            const r = await until(() => answers.find(a => a.id === 2), 'mdx_frames answered', 180000)
+            mcp.kill()
+            const content = r.result?.content ?? []
+            log(`  said: ${content.find(c => c.type === 'text')?.text ?? JSON.stringify(r).slice(0, 300)}`)
+            check(!r.result?.isError && fs.readdirSync(out).includes('Footman_Attack_-_1.webp'), `the WebP written: ${fs.existsSync(out) ? fs.readdirSync(out) : 'nothing'}`)
+            check(content.some(c => c.type === 'image'), 'its first frame given back')
+            check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.input?.viewType === 'wc3.model')), 'the model closed again')
             fs.rmSync(file, {force: true})
         }},
     ]

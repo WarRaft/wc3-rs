@@ -322,7 +322,7 @@ function registerMcp(context) {
                     command,
                     ['mcp'],
                     // Background removal's networks: the extension's (`rmbg.js`).
-                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg')},
+                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg'), WC3_BRIDGE: require('./bridge').bridgeAddress()},
                     // A new version of the extension restarts it.
                     context.extension.packageJSON.version,
                 )
@@ -3167,6 +3167,7 @@ module.exports = {
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)
+        const bridge = require('./bridge').registerBridge(context, {modelViews, objectsScheme: OBJECTS_SCHEME})
         const storageExplorers = require('./storage-explorer').registerStorageExplorer(context, modelViews.storage, pickManifest)
 
         loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
@@ -3179,7 +3180,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {imageViews, rmbg, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {
