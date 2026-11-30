@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['grid-cut']
+const CURRENT = ['jaina']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -296,6 +296,23 @@ async function steps(only) {
             check(r && r.sheets.length === 2 && r.written === 12 && r.failed.length === 0, `the Explorer's: 2 sheets, 12 cells: ${JSON.stringify(r)}`)
             check(fs.readdirSync(path.join(dir, 'Second_cells')).length === 6, 'Second_cells: 6')
             fs.rmSync(dir, {recursive: true, force: true})
+        }},
+        {name: 'jaina', run: async () => {
+            log('A model with a helper flagged a bone (Cuber_Jaina.mdx of Work/maps/Code): read as text and drawn')
+            const code = path.join(root, 'Code')
+            fs.rmSync(code, {recursive: true, force: true})
+            fs.cpSync('/Volumes/TrascendSSD/Work/maps/Code', code, {recursive: true, filter: s => !/\/(build|\.idea)$/.test(s)})
+            const file = path.join(code, 'model', 'Cuber_Jaina.mdx')
+            const uri = vscode.Uri.file(file).with({scheme: 'wc3obj'})
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'wc3.model')
+            const view = await until(() => api.modelViews.get(uri.toString()), 'the view')
+            await until(() => view.rendered, 'rendered', 60000).catch(() => null)
+            await sleep(3000)
+            const r = view.rendered
+            check(r && !r.error && r.geosets === 3 && r.missing.length === 0 && r.sequences.length === 8, `drawn: ${r?.geosets} geosets, ${r?.sequences?.length} animations, missing textures ${JSON.stringify(r?.missing)}${r?.error ? `, error ${r.error}` : ''}`)
+            await shot('jaina')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(code, {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
