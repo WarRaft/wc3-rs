@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['jaina']
+const CURRENT = ['grid-cut']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -289,6 +289,14 @@ async function steps(only) {
             check(view.cellsWritten === 4 && fs.existsSync(path.join(dir, 'Sheet_cells', 'Sheet_2_2.blp')), `set by hand: 2x2 as BLP (${view.cellsWritten})`)
             await sleep(800)
             await shot('grid-set')
+            // The offset moved right past a cell's room: the cell narrowed, its line on the picture.
+            view.cellsWritten = 0
+            view.grid({ox: 120, cw: 100, oy: 0, ch: 120, skip: false, format: 'png'})
+            await until(() => view.cellsWritten, 'the narrowed cell written')
+            const narrow = fs.readdirSync(path.join(dir, 'Sheet_cells')).filter(n => n.endsWith('.png'))
+            check(view.cellsWritten === 1, `one cell of 50x120 (the picture's 170 less the offset): ${view.cellsWritten}`)
+            await sleep(800)
+            await shot('grid-narrowed')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             // The Explorer's: the folder's sheets, each its grid guessed (the cells cut before left alone).
             fs.copyFileSync(picture.fsPath, path.join(dir, 'Second.tga'))

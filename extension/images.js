@@ -197,6 +197,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
       <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div><svg id="grid" class="grid" hidden></svg><div id="grid-handles" class="grid-handles"></div></div>
       <div id="missing" class="message" hidden><p id="missing-text"></p></div>
     </div>
+    <div id="splitter" class="splitter" data-tip="Drag: the cells' width" hidden></div>
     <div id="cells" class="cells" hidden></div>
   </div>
   <div id="icons" class="icons" hidden></div>

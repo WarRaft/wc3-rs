@@ -328,6 +328,8 @@ function setView(/** @type {string} */ view) {
     const gridding = view === 'grid'
     $('grid-bar').hidden = !gridding
     $('cells').hidden = !gridding
+    $('splitter').hidden = !gridding
+    if (state.cellsWidth) $('cells').style.width = `${state.cellsWidth}px`
     $('grid').toggleAttribute('hidden', !gridding)
     $('grid-cut').setAttribute('aria-pressed', String(gridding))
     if (gridding && was !== 'grid') startGrid()
@@ -375,6 +377,7 @@ function startGrid() {
     if (texture && !original) original = {texture, size: shownSize}
     const keep = state.grid && state.grid.w === p.width && state.grid.h === p.height ? state.grid : null
     gridAt = keep ?? {...Grid.guess(p), square: false, skip: true, format: 'png', w: p.width, h: p.height}
+    clampGrid(gridAt, p)
     state.grid = gridAt
     save()
     buildGridBar()
@@ -451,6 +454,18 @@ function placeHandles(/** @type {number} */ cols, /** @type {number} */ rows) {
     box.replaceChildren(...handles)
 }
 
+/**
+ * The grid kept on the picture: the offsets inside it, a cell no bigger
+ * than what's past its offset (so the first cell's far line stays on the
+ * picture: moving the offset right narrows the cell).
+ */
+function clampGrid(/** @type {any} */ g, /** @type {{width: number, height: number}} */ p) {
+    g.ox = Math.max(0, Math.min(p.width - 1, g.ox))
+    g.oy = Math.max(0, Math.min(p.height - 1, g.oy))
+    g.cw = Math.max(1, Math.min(p.width - g.ox, g.cw))
+    g.ch = Math.max(1, Math.min(p.height - g.oy, g.ch))
+}
+
 /** The line dragged: its axis and which (0: the offset). */
 let dragLine = /** @type {{axis: 'x' | 'y', k: number} | null} */ (null)
 window.addEventListener('mousemove', e => {
@@ -465,15 +480,35 @@ window.addEventListener('mousemove', e => {
     const size = axis === 'x' ? p.width : p.height
     const [o, c] = axis === 'x' ? ['ox', 'cw'] : ['oy', 'ch']
     if (k === 0) g[o] = Math.max(0, Math.min(size - 1, at))
-    else g[c] = Math.max(1, Math.min(size, Math.round((at - g[o]) / k)))
-    if (g.square && k > 0) {
-        const [oc, osize] = axis === 'x' ? ['ch', p.height] : ['cw', p.width]
-        g[oc] = Math.min(g[c], osize)
-    }
+    else g[c] = Math.max(1, Math.round((Math.min(size, at) - g[o]) / k))
+    if (g.square) g[axis === 'x' ? 'ch' : 'cw'] = g[c]
+    clampGrid(g, p)
+    if (g.square) g.cw = g.ch = Math.min(g.cw, g.ch)
     save()
     showGrid()
 })
 window.addEventListener('mouseup', () => (dragLine = null))
+
+// The cells' width: the splitter dragged (kept with the page's state).
+let splitFrom = /** @type {{x: number, width: number} | null} */ (null)
+$('splitter').addEventListener('mousedown', e => {
+    e.preventDefault()
+    splitFrom = {x: e.clientX, width: $('cells').getBoundingClientRect().width}
+    $('splitter').classList.add('dragging')
+})
+window.addEventListener('mousemove', e => {
+    if (!splitFrom) return
+    const width = Math.max(120, Math.min(window.innerWidth - 200, splitFrom.width + splitFrom.x - e.clientX))
+    $('cells').style.width = `${width}px`
+    state.cellsWidth = width
+    if (state.zoom === 'fit') layout()
+})
+window.addEventListener('mouseup', () => {
+    if (!splitFrom) return
+    splitFrom = null
+    $('splitter').classList.remove('dragging')
+    save()
+})
 
 function buildGridBar() {
     const p = gridPicture()
@@ -486,10 +521,9 @@ function buildGridBar() {
         const num = /** @type {HTMLInputElement} */ (el('input', {id: `grid-${k}`, type: 'number', min, max, value: g[k]}))
         num.onchange = () => {
             g[k] = Math.max(min, Math.min(max, Math.round(+num.value) || min))
-            if (g.square && (k === 'cw' || k === 'ch')) {
-                const other = k === 'cw' ? 'ch' : 'cw'
-                g[other] = Math.min(g[k], other === 'cw' ? p.width : p.height)
-            }
+            if (g.square && (k === 'cw' || k === 'ch')) g[k === 'cw' ? 'ch' : 'cw'] = g[k]
+            clampGrid(g, p)
+            if (g.square) g.cw = g.ch = Math.min(g.cw, g.ch)
             save()
             showGrid()
         }
@@ -1005,8 +1039,10 @@ window.addEventListener('message', e => {
         document.getElementById(msg.id)?.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}))
     } else if (msg.type === 'gridSet') {
         // The tests: the grid set as the sliders would.
-        if (gridAt) {
+        const p = gridPicture()
+        if (gridAt && p) {
             Object.assign(gridAt, msg.grid)
+            clampGrid(gridAt, p)
             buildGridBar()
             showGrid()
             saveGrid()
