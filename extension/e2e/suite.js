@@ -290,6 +290,11 @@ async function steps(only) {
             await sleep(800)
             await shot('grid-set')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            // The Explorer's: the folder's sheets, each its grid guessed (the cells cut before left alone).
+            fs.copyFileSync(picture.fsPath, path.join(dir, 'Second.tga'))
+            const r = await vscode.commands.executeCommand('wc3.image.gridCut', vscode.Uri.file(dir), [vscode.Uri.file(dir)], {grid: 'guess', format: 'tga', overwrite: true})
+            check(r && r.sheets.length === 2 && r.written === 12 && r.failed.length === 0, `the Explorer's: 2 sheets, 12 cells: ${JSON.stringify(r)}`)
+            check(fs.readdirSync(path.join(dir, 'Second_cells')).length === 6, 'Second_cells: 6')
             fs.rmSync(dir, {recursive: true, force: true})
         }},
     ]

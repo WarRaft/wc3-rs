@@ -72,6 +72,24 @@ function withSetting(text, key, value) {
     return lines.join('\n') + '\n'
 }
 
+/** Grid Cut's: where the last grid the viewer saved with is kept. */
+const LAST_GRID = 'wc3.gridCut.last'
+
+/** Grid Cut's arithmetic (`webview/grid.js`, the page's too). */
+const Grid = require('./webview/grid.js')
+
+/**
+ * Cells written into a folder beside the picture `uri` (`<name>_cells`),
+ * each `<name>_<row>_<column>` in `format` (through the server's
+ * conversion); a folder with files in it asked about first, unless
+ * `overwrite`. How many were written, or null when not.
+ * @param {import('vscode').Uri} uri
+ * @param {string} format
+ * @param {{row: number, col: number, width: number, height: number, rgba: Uint8Array}[]} cells
+ * @param {boolean} overwrite
+ */
+let writeCells = async (uri, format, cells, overwrite) => null
+
 /** Every picture the viewer opens and Convert Images… reads. */
 const PICTURE = /\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i
 
@@ -99,6 +117,33 @@ const TARGETS = [
  * @param {(file: string) => string | null} deps.mapOf  the map a path inside one is in
  */
 function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapOf}) {
+    writeCells = async (uri, format, cells, overwrite) => {
+        const stem = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
+        const dir = uri.with({path: `${path.posix.dirname(uri.path)}/${stem}_cells`})
+        let there = []
+        try {
+            there = await workspace.fs.readDirectory(dir)
+        } catch {}
+        if (there.length && !overwrite) {
+            const go = await window.showWarningMessage(`${path.posix.basename(dir.path)} has files already.`, {modal: true, detail: 'Cells of the same names are written over; the others kept.'}, 'Write Over')
+            if (go !== 'Write Over') return null
+        }
+        await workspace.fs.createDirectory(dir)
+        const rows = Math.max(...cells.map(c => c.row)) + 1
+        const cols = Math.max(...cells.map(c => c.col)) + 1
+        for (const c of cells) {
+            const tga = Buffer.alloc(18 + c.width * c.height * 4)
+            tga.set([0, 0, 2], 0)
+            tga.writeUInt16LE(c.width, 12)
+            tga.writeUInt16LE(c.height, 14)
+            tga.set([32, 0x28], 16)
+            for (let i = 0; i < c.width * c.height; i++) tga.set([c.rgba[i * 4 + 2], c.rgba[i * 4 + 1], c.rgba[i * 4], c.rgba[i * 4 + 3]], 18 + i * 4)
+            await workspace.fs.writeFile(Uri.joinPath(dir, `${Grid.name(stem, c.row, c.col, rows, cols)}.${format}`), await convert('cell.tga', format, 90, 0, tga))
+        }
+        window.setStatusBarMessage(`WC3: ${cells.length} cells written into ${workspace.asRelativePath(dir)}`, 5000)
+        return cells.length
+    }
+
     const media = Uri.joinPath(context.extensionUri, 'webview')
 
     /** The page, its script and style from `webview/`. */
@@ -149,7 +194,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
   <div id="grid-bar" class="cutout" hidden></div>
   <div id="main" class="main">
     <div id="stage" class="stage">
-      <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div><svg id="grid" class="grid" hidden></svg></div>
+      <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div><svg id="grid" class="grid" hidden></svg><div id="grid-handles" class="grid-handles"></div></div>
       <div id="missing" class="message" hidden><p id="missing-text"></p></div>
     </div>
     <div id="cells" class="cells" hidden></div>
@@ -162,6 +207,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
     <span id="edit-status" class="pixel"></span>
   </div>
 </div>
+<script nonce="${nonce}" src="${asset('grid.js')}"></script>
 <script nonce="${nonce}" src="${asset('texture.js')}"></script>
 </body></html>`
     }
@@ -231,34 +277,12 @@ ${kitHead(webview, context.extensionUri, nonce)}
              * (`<name>_cells`), each `<name>_<row>_<column>` in the format
              * asked; a folder with files in it asked about first.
              */
-            const saveCells = async ({format, cells}) => {
+            const saveCells = async ({format, cells, grid}) => {
                 if (!cells?.length) return
-                const stem = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
-                const dir = uri.with({path: `${path.posix.dirname(uri.path)}/${stem}_cells`})
-                let there = []
-                try {
-                    there = await workspace.fs.readDirectory(dir)
-                } catch {}
-                if (there.length && !cellsOverwrite) {
-                    const go = await window.showWarningMessage(`${path.posix.basename(dir.path)} has files already.`, {modal: true, detail: 'Cells of the same names are written over; the others kept.'}, 'Write Over')
-                    if (go !== 'Write Over') return
-                }
-                await workspace.fs.createDirectory(dir)
-                const digits = n => String(n).length
-                const rows = Math.max(...cells.map(c => c.row)) + 1
-                const cols = Math.max(...cells.map(c => c.col)) + 1
-                for (const c of cells) {
-                    const tga = Buffer.alloc(18 + c.width * c.height * 4)
-                    tga.set([0, 0, 2], 0)
-                    tga.writeUInt16LE(c.width, 12)
-                    tga.writeUInt16LE(c.height, 14)
-                    tga.set([32, 0x28], 16)
-                    for (let i = 0; i < c.width * c.height; i++) tga.set([c.rgba[i * 4 + 2], c.rgba[i * 4 + 1], c.rgba[i * 4], c.rgba[i * 4 + 3]], 18 + i * 4)
-                    const name = `${stem}_${String(c.row + 1).padStart(digits(rows), '0')}_${String(c.col + 1).padStart(digits(cols), '0')}.${format}`
-                    await workspace.fs.writeFile(Uri.joinPath(dir, name), await convert('cell.tga', format, 90, 0, tga))
-                }
-                view.cellsWritten = cells.length
-                window.setStatusBarMessage(`WC3: ${cells.length} cells written into ${workspace.asRelativePath(dir)}`, 5000)
+                if (grid) await context.globalState.update(LAST_GRID, grid)
+                const n = await writeCells(uri, format, cells, cellsOverwrite)
+                if (n === null) return
+                view.cellsWritten = n
             }
             /** For the tests: no asking before writing over. */
             let cellsOverwrite = false
@@ -481,7 +505,75 @@ ${kitHead(webview, context.extensionUri, nonce)}
         return result
     }
 
+    /**
+     * Grid Cut in the Explorer: each sheet among the pictures and folders
+     * picked cut into cells, written beside it as the viewer's Grid Cut
+     * writes them; the grid each one's own guess, the last one the viewer
+     * saved with, or one typed. `given` instead of asking: the tests
+     * (`grid`: 'guess' or {ox, cw, oy, ch}; `format`; `skip`).
+     * @returns {Promise<{written: number, sheets: string[], failed: string[]} | undefined>}
+     */
+    const gridCutImages = async (uri, uris, given = {}) => {
+        const chosen = uris?.length ? uris : uri ? [uri] : []
+        // Not the cells cut before.
+        const files = (await pictures(chosen)).filter(f => !/_cells\//.test(f.path))
+        if (!files.length) {
+            window.showInformationMessage('WC3: pick sheets of pictures, or folders of them, to cut into cells.')
+            return undefined
+        }
+        let grid = given.grid
+        if (!grid) {
+            const last = context.globalState.get(LAST_GRID)
+            const picked = await window.showQuickPick([
+                {label: '$(wand) Guess Each One\'s', detail: 'The background the corner\'s; the cells where what\'s drawn is, evenly', grid: 'guess'},
+                ...(last ? [{label: `$(history) The Last One: ${last.cw}×${last.ch} from ${last.ox}, ${last.oy}`, detail: 'The grid the image viewer\'s Grid Cut last saved with', grid: last}] : []),
+                {label: '$(edit) Type One…', detail: 'X offset, cell width, Y offset, cell height', grid: 'type'},
+            ], {title: `Cut ${files.length === 1 ? path.posix.basename(files[0].path) : `${files.length} sheets`} into cells`})
+            if (!picked) return undefined
+            grid = picked.grid
+            if (grid === 'type') {
+                const typed = await window.showInputBox({title: 'The grid', prompt: 'X offset, cell width, Y offset, cell height (pixels)', value: last ? `${last.ox}, ${last.cw}, ${last.oy}, ${last.ch}` : '0, 64, 0, 64', validateInput: v => /^\s*\d+\s*,\s*[1-9]\d*\s*,\s*\d+\s*,\s*[1-9]\d*\s*$/.test(v) ? null : 'Four numbers: 0, 64, 0, 64'})
+                if (!typed) return undefined
+                const [ox, cw, oy, ch] = typed.split(',').map(v => +v.trim())
+                grid = {ox, cw, oy, ch}
+            }
+        }
+        const format = given.format ?? (await window.showQuickPick(['png', 'blp', 'tga'].map(f => ({label: f.toUpperCase(), format: f})), {title: 'The cells\' format'}))?.format
+        if (!format) return undefined
+        const skip = given.skip ?? true
+        const result = {written: 0, sheets: [], failed: []}
+        await window.withProgress({location: ProgressLocation.Notification, title: 'Cutting into cells', cancellable: true}, async (progress, token) => {
+            for (const [i, file] of files.entries()) {
+                if (token.isCancellationRequested) break
+                progress.report({message: `${i + 1}/${files.length} ${path.posix.basename(file.path)}`, increment: 100 / files.length})
+                try {
+                    const t = await texture(file.fsPath, await workspace.fs.readFile(file))
+                    const mip = t.mips?.find(m => m.rgba?.length)
+                    if (t.error || !mip) throw new Error(t.error || 'no picture in it')
+                    const p = {width: mip.width, height: mip.height, rgba: mip.rgba}
+                    const g = grid === 'guess' ? Grid.guess(p) : grid
+                    const cells = Grid.cells(p, g).filter(c => !(skip && c.empty)).map(c => ({row: c.row, col: c.col, width: g.cw, height: g.ch, rgba: Grid.pixels(p, c.x, c.y, g.cw, g.ch)}))
+                    if (!cells.length) throw new Error(`no cells of ${g.cw}×${g.ch} from ${g.ox}, ${g.oy}`)
+                    const n = await writeCells(file, format, cells, !!given.overwrite)
+                    if (n === null) continue
+                    result.written += n
+                    result.sheets.push(file.fsPath)
+                } catch (e) {
+                    result.failed.push(`${workspace.asRelativePath(file)}: ${e instanceof Error ? e.message : e}`)
+                }
+            }
+        })
+        const said = `${result.written} cells of ${result.sheets.length} sheet${result.sheets.length === 1 ? '' : 's'}`
+        if (result.failed.length) window.showWarningMessage(`WC3: ${said}, ${result.failed.length} failed: ${result.failed.slice(0, 3).join('; ')}`)
+        else window.setStatusBarMessage(`WC3: ${said}`, 5000)
+        return result
+    }
+
     context.subscriptions.push(
+        commands.registerCommand('wc3.image.gridCut', (uri, uris, given) => gridCutImages(uri, uris, given ?? {}).catch(e => {
+            window.showErrorMessage(`WC3: ${e.message}`)
+            return undefined
+        })),
         window.registerCustomEditorProvider('wc3.image', editor, {supportsMultipleEditorsPerDocument: true}),
         commands.registerCommand('wc3.image.convert', convertImages),
     )

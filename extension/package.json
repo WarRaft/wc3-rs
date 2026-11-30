@@ -53,6 +53,11 @@
         "icon": "$(file-zip)"
       },
       {
+        "command": "wc3.image.gridCut",
+        "title": "Grid Cut…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.image.removeBackground",
         "title": "Remove Background",
         "category": "WC3"
@@ -553,6 +558,11 @@
         },
         {
           "command": "wc3.image.convert",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
+          "group": "7_modification"
+        },
+        {
+          "command": "wc3.image.gridCut",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
           "group": "7_modification"
         },
