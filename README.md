@@ -394,6 +394,15 @@ item's details are in its section below):
 
 ## Projects
 
+New Project… (the command, the WC3 Maps view's title and its welcome)
+makes an empty one in a folder: `wc3.bni` saying what each section is
+for, `map/` (the root, its files made by the World Editor, offered at
+once), `src/`, `icons/`, a `.gitignore` of `build/` and `.wc3/`. New
+Project from Map… (also on a `.w3x` / `.w3m` in the Explorer) puts
+`wc3.bni` beside the map, the map its root, kept or made a folder
+(Convert Map to Folder). Both ask for the game's folder: one another
+project names, another, or later (`extension/project-new.js`).
+
 A folder with a **`wc3.bni`** file in it is a **project**, the way a folder
 with `Cargo.toml` is a Rust package. Every file in that folder and below
 belongs to the project and is read with its settings.

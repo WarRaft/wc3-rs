@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['image-tools']
+const CURRENT = ['new-project']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -194,6 +194,32 @@ async function steps(only) {
             for (const k of ['model', 'threshold', 'sticker', 'stickerColor']) await config.update(k, undefined, true)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(dir, {recursive: true, force: true})
+        }},
+        {name: 'new-project', run: async () => {
+            log('New Project: an empty one (wc3.bni saying what each section is, map/, src/, icons/); from a map, kept as the root or made a folder')
+            const game = /game=(.*)/.exec(fs.readFileSync(manifest.fsPath, 'utf8'))[1].replace(/^"|"$/g, '')
+            const empty = path.join(root, 'proj-empty')
+            fs.rmSync(empty, {recursive: true, force: true})
+            fs.mkdirSync(empty)
+            await vscode.commands.executeCommand('wc3.project.new', {folder: empty, game})
+            const text = fs.readFileSync(path.join(empty, 'wc3.bni'), 'utf8')
+            check(/^\[project\]$/m.test(text) && text.includes('root=map') && text.includes('sources=src') && text.includes('source=icons') && text.includes('// The map: its roots'), 'wc3.bni with each section said')
+            check(['map', 'src', 'icons', '.gitignore'].every(n => fs.existsSync(path.join(empty, n))), 'map/, src/, icons/, .gitignore')
+            for (const keep of [true, false]) {
+                const dir = path.join(root, `proj-map-${keep ? 'kept' : 'folder'}`)
+                fs.rmSync(dir, {recursive: true, force: true})
+                fs.mkdirSync(dir)
+                fs.copyFileSync(map, path.join(dir, 'Hero.w3x'))
+                await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(dir, 'Hero.w3x')), {game: null, keep})
+                const bni = fs.readFileSync(path.join(dir, 'wc3.bni'), 'utf8')
+                if (keep) check(/^root=Hero\.w3x$/m.test(bni) && bni.includes('// game='), `kept: the map its root, the game later: ${/root=.*/.exec(bni)}`)
+                else check(/^root=Hero$/m.test(bni) && fs.existsSync(path.join(dir, 'Hero', 'war3map.w3e')), `a folder: its root, the map's files in it: ${bni.match(/root=.*/g)}`)
+            }
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(empty, 'wc3.bni')))
+            await sleep(1500)
+            await shot('new-project')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            for (const d of ['proj-empty', 'proj-map-kept', 'proj-map-folder']) fs.rmSync(path.join(root, d), {recursive: true, force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

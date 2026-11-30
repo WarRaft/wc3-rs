@@ -220,6 +220,9 @@ imports in their editors, and every file of it as text too.
   (some protected ones) are read-only. Search (Ctrl+Shift+F, Ctrl+P)
   doesn't look inside maps: VS Code only offers that to its own file
   systems.
+- New Project… and New Project from Map…: a `wc3.bni` that says what
+  each section is for, the folders it names; from a map, the map kept
+  as the root or made a folder.
 - Every window's buttons (the image viewer, the World Editor, the
   model viewer, SLK tables, triggers, AI, storage, a map's page …) have
   one kind of tooltip: the name, the key, what it does (VS Code's

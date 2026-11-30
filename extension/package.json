@@ -41,6 +41,18 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.project.new",
+        "title": "New Project…",
+        "category": "WC3",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "wc3.project.fromMap",
+        "title": "New Project from Map…",
+        "category": "WC3",
+        "icon": "$(file-zip)"
+      },
+      {
         "command": "wc3.image.removeBackground",
         "title": "Remove Background",
         "category": "WC3"
@@ -497,6 +509,11 @@
       ],
       "view/title": [
         {
+          "command": "wc3.project.new",
+          "when": "view == wc3.maps",
+          "group": "navigation@0"
+        },
+        {
           "command": "wc3.maps.refresh",
           "when": "view == wc3.maps",
           "group": "navigation"
@@ -529,6 +546,11 @@
         }
       ],
       "explorer/context": [
+        {
+          "command": "wc3.project.fromMap",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i",
+          "group": "navigation"
+        },
         {
           "command": "wc3.image.convert",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
@@ -2516,6 +2538,12 @@
           "description": "The picture made bigger by the outline, so none of it is cut off."
         }
       }
-    }
+    },
+    "viewsWelcome": [
+      {
+        "view": "wc3.maps",
+        "contents": "A project is a folder with a wc3.bni: the game it's for, the map's roots (folders of its files, or a map), its code, its builds.\n[New Project](command:wc3.project.new)\n[New Project from Map](command:wc3.project.fromMap)\nRead about wc3.bni in the [README](https://github.com/WarRaft/wc3-rs#projects)."
+      }
+    ]
   }
 }
