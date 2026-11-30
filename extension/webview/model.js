@@ -1005,14 +1005,95 @@ void main() { color = v_color; }`
         }
     }
 
+    // Frames: the animation recorded inside a frame set over the view (no
+    // cutting by itself: effects may fly far), its frame rate set; an
+    // animated WebP with its transparency (the page encodes each frame as a
+    // WebP still, the extension makes them an animation), or PNGs, a sheet,
+    // a GIF (the viewer's process). Drawn at the view's own pixels times a
+    // scale, multisampled as the view is.
+
+    /** The frame over the view: its place as parts of the view (kept). */
+    const frameBox = (() => {
+        try {
+            const b = JSON.parse(localStorage.getItem('wc3.model.frame') ?? 'null')
+            if (b && [b.x, b.y, b.w, b.h].every(v => typeof v === 'number')) return b
+        } catch {}
+        return {x: 0.25, y: 0.1, w: 0.5, h: 0.8}
+    })()
+    const keepBox = () => {
+        try {
+            localStorage.setItem('wc3.model.frame', JSON.stringify(frameBox))
+        } catch {}
+    }
+    /** The frame in the view's CSS pixels. */
+    function boxPixels() {
+        const r = canvas.getBoundingClientRect()
+        return {x: frameBox.x * r.width, y: frameBox.y * r.height, w: frameBox.w * r.width, h: frameBox.h * r.height, vw: r.width, vh: r.height}
+    }
+    function placeBox() {
+        const el = $('frame-box')
+        if (el.hidden) return
+        const b = boxPixels()
+        Object.assign(el.style, {left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`})
+        const scale = Number($('frames-scale').value) || 1
+        const dpr = window.devicePixelRatio || 1
+        $('frames-px').textContent = `${Math.round(b.w * dpr * scale)}×${Math.round(b.h * dpr * scale)} px`
+    }
+    function setFraming(on) {
+        $('frame-box').hidden = !on
+        $('frames-options').hidden = !on
+        $('frames-open').classList.toggle('on', on)
+        placeBox()
+    }
+    $('frames-open').addEventListener('click', () => setFraming($('frame-box').hidden))
+    $('frames-scale').addEventListener('change', placeBox)
+    new ResizeObserver(placeBox).observe(canvas)
+    // Dragged: inside it moves it, an edge or a corner sizes it.
+    let boxDrag = null
+    $('frame-box').addEventListener('pointerdown', e => {
+        const h = /** @type {HTMLElement} */ (e.target).dataset?.h
+        if (!h) return
+        e.preventDefault()
+        e.stopPropagation()
+        boxDrag = {h, x: e.clientX, y: e.clientY, from: {...frameBox}}
+        $('frame-box').setPointerCapture(e.pointerId)
+    })
+    $('frame-box').addEventListener('pointermove', e => {
+        if (!boxDrag) return
+        const r = canvas.getBoundingClientRect()
+        const dx = (e.clientX - boxDrag.x) / r.width
+        const dy = (e.clientY - boxDrag.y) / r.height
+        const f = boxDrag.from
+        const min = 16 / Math.min(r.width, r.height)
+        let {x, y, w, h} = f
+        if (boxDrag.h === 'move') {
+            x = Math.max(0, Math.min(1 - w, f.x + dx))
+            y = Math.max(0, Math.min(1 - h, f.y + dy))
+        } else {
+            if (boxDrag.h.includes('w')) {
+                x = Math.max(0, Math.min(f.x + f.w - min, f.x + dx))
+                w = f.x + f.w - x
+            }
+            if (boxDrag.h.includes('e')) w = Math.max(min, Math.min(1 - f.x, f.w + dx))
+            if (boxDrag.h.includes('n')) {
+                y = Math.max(0, Math.min(f.y + f.h - min, f.y + dy))
+                h = f.y + f.h - y
+            }
+            if (boxDrag.h.includes('s')) h = Math.max(min, Math.min(1 - f.y, f.h + dy))
+        }
+        Object.assign(frameBox, {x, y, w, h})
+        placeBox()
+    })
+    $('frame-box').addEventListener('pointerup', () => {
+        if (!boxDrag) return
+        boxDrag = null
+        keepBox()
+    })
+
     /**
-     * The animation's frames, as WhiteoutFlakes' viewer exports them: drawn
-     * apart from the view (`width` by `height`, through the view's camera
-     * or the model's), each `1 / fps` of a second on from the animation's
-     * start, round the model at `angles` angles (one after another), on a
-     * transparent background or the view's; each frame's pixels sent to
-     * the extension, which has the viewer's process write them (PNGs, a
-     * sheet, a GIF; cut to what they draw).
+     * The animation's frames inside the frame (see above), each `1 / fps`
+     * of a second on from its start, round the model at `angles` angles;
+     * each sent to the extension: a WebP still (`webp`), or its pixels.
      */
     async function captureFrames(o) {
         const q = state.info?.sequences?.[state.info.sequence]
@@ -1024,68 +1105,99 @@ void main() { color = v_color; }`
         }
         const length = q ? Math.max(0, q.end - q.start) : 0
         const per = Math.max(1, Math.round(length / 1000 * o.fps) + (q && !q.looping ? 1 : 0))
-        const [w, h] = o.size === 'view' ? [canvas.width, canvas.height] : [Number(o.size), Number(o.size)]
+        const dpr = window.devicePixelRatio || 1
+        const scale = Math.max(1, o.scale || 1)
+        // The whole view at its pixels times the scale (its shape, so the
+        // frame is where it's seen), the frame's part of it read.
+        const b = boxPixels()
+        const W = Math.max(1, Math.round(b.vw * dpr * scale))
+        const H = Math.max(1, Math.round(b.vh * dpr * scale))
+        const bx = Math.round(b.x * dpr * scale)
+        const by = Math.round(b.y * dpr * scale)
+        const w = Math.max(1, Math.min(W - bx, Math.round(b.w * dpr * scale)))
+        const h = Math.max(1, Math.min(H - by, Math.round(b.h * dpr * scale)))
+        const max = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)
+        if (W > max || H > max) return {error: `${W}×${H} is past what this GPU draws (${max}): a smaller scale`}
+        const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1)
+        // Drawn multisampled, resolved into a texture to read.
+        const msFb = gl.createFramebuffer()
+        const msColor = gl.createRenderbuffer()
+        gl.bindRenderbuffer(gl.RENDERBUFFER, msColor)
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, W, H)
+        const msDepth = gl.createRenderbuffer()
+        gl.bindRenderbuffer(gl.RENDERBUFFER, msDepth)
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, W, H)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, msFb)
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msColor)
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msDepth)
         const fb = gl.createFramebuffer()
         const tex = gl.createTexture()
         gl.bindTexture(gl.TEXTURE_2D, tex)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-        const depth = gl.createRenderbuffer()
-        gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
-        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
-        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
         state.capturing = true
         const yaw = state.yaw
-        state.aspect = w / h
+        state.aspect = W / H
         const bg = getComputedStyle(document.body).getPropertyValue('--view-background').trim().split(',').map(Number)
         const pixels = new Uint8Array(w * h * 4)
+        const still = document.createElement('canvas')
+        still.width = w
+        still.height = h
+        const sc = /** @type {CanvasRenderingContext2D} */ (still.getContext('2d'))
         let sent = 0
         try {
             for (let a = 0; a < o.angles; a++) {
                 state.yaw = yaw + a * 2 * Math.PI / o.angles
                 for (let k = 0; k < per; k++) {
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
-                    gl.viewport(0, 0, w, h)
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, msFb)
+                    gl.viewport(0, 0, W, H)
                     if (o.transparent) gl.clearColor(0, 0, 0, 0)
                     else gl.clearColor(bg[0] ?? 0.1, bg[1] ?? 0.1, bg[2] ?? 0.1, 1)
                     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
                     const {forward, right, up, eye: e} = basis()
                     // (Its end a millisecond before: the frame after it is the first again.)
                     const seconds = Math.min(k / o.fps, Math.max(0, length - 1) / 1000)
+                    objects.once = once()
                     objects.draw(matrix(), seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, light.now(performance.now() / 1000, false))
-                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-                    // Top to bottom.
+                    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFb)
+                    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb)
+                    gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+                    // The frame's part (GL's rows bottom up).
+                    gl.readPixels(bx, H - by - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
                     const rgba = new Uint8Array(w * h * 4)
                     for (let y = 0; y < h; y++) rgba.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
-                    vscode.postMessage({type: 'framesFrame', width: w, height: h, rgba})
+                    if (o.format === 'webp') {
+                        sc.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), w, h), 0, 0)
+                        const blob = await new Promise(r => still.toBlob(r, 'image/webp', o.quality ?? 1))
+                        if (!blob) throw new Error('this page writes no WebP')
+                        vscode.postMessage({type: 'framesFrame', width: w, height: h, webp: new Uint8Array(await blob.arrayBuffer())})
+                    } else vscode.postMessage({type: 'framesFrame', width: w, height: h, rgba})
                     sent++
                     $('frames-said').textContent = `frame ${sent} of ${per * o.angles}`
                     await new Promise(r => setTimeout(r, 0))
                 }
             }
+        } catch (e) {
+            return {error: String(e?.message ?? e)}
         } finally {
             gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-            gl.deleteFramebuffer(fb)
+            for (const f of [msFb, fb]) gl.deleteFramebuffer(f)
             gl.deleteTexture(tex)
-            gl.deleteRenderbuffer(depth)
+            for (const r of [msColor, msDepth]) gl.deleteRenderbuffer(r)
             state.yaw = yaw
             state.aspect = undefined
             state.capturing = false
         }
         return {frames: sent, width: w, height: h}
     }
-    $('export-frames').addEventListener('click', () => {
-        $('export-menu').hidden = true
-        $('frames-options').hidden = false
-    })
-    $('frames-cancel').addEventListener('click', () => ($('frames-options').hidden = true))
     $('frames-go').addEventListener('click', () => {
         const o = framesOptions()
         vscode.postMessage({type: 'framesStart', options: o, name: `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_')})
     })
     function framesOptions() {
-        return {format: $('frames-format').value, size: $('frames-size').value, fps: Number($('frames-fps').value), angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: $('frames-crop').checked}
+        return {format: $('frames-format').value, fps: Math.max(1, Math.min(60, Number($('frames-fps').value) || 15)), scale: Number($('frames-scale').value) || 1, quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
     }
 
     function draw(time) {
@@ -1637,6 +1749,11 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
             if (data.graphics !== undefined) setGraphics(data.graphics)
+            if (data.framing !== undefined) setFraming(data.framing)
+            if (data.frameBox) {
+                Object.assign(frameBox, data.frameBox)
+                placeBox()
+            }
             if (data.frames) {
                 for (const [k, v] of Object.entries(data.frames)) {
                     const el = $(`frames-${k}`)

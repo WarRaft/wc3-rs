@@ -11,6 +11,7 @@
  * of `mdx-rs`'s done by the process on the text: their text replaces the
  * lines that changed, so VS Code's undo takes an edit back.
  */
+const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const {spawn} = require('child_process')
@@ -58,6 +59,46 @@ function frame(kind, ...parts) {
  * @param {string} binary  the `wc3` binary
  * @param {string} OBJECTS_SCHEME
  */
+/**
+ * An animated WebP of `frames` (each a WebP still of `width` by
+ * `height`, as the page's canvas writes them), `fps` a second, looping:
+ * the frames' image chunks (ALPH, VP8, VP8L) each in an ANMF, drawn over
+ * nothing (no blending), under VP8X (animation, alpha) and ANIM.
+ * @param {Buffer[]} frames
+ */
+function animatedWebp(frames, width, height, fps) {
+    const chunk = (id, data) => {
+        const b = Buffer.alloc(8 + data.length + (data.length & 1))
+        b.write(id, 0, 'ascii')
+        b.writeUInt32LE(data.length, 4)
+        data.copy(b, 8)
+        return b
+    }
+    const u24 = v => Buffer.from([v & 255, (v >> 8) & 255, (v >> 16) & 255])
+    const image = f => {
+        const out = []
+        for (let at = 12; at + 8 <= f.length;) {
+            const id = f.toString('ascii', at, at + 4)
+            const n = f.readUInt32LE(at + 4)
+            const total = 8 + n + (n & 1)
+            if (id === 'ALPH' || id === 'VP8 ' || id === 'VP8L') out.push(f.subarray(at, at + total))
+            at += total
+        }
+        return Buffer.concat(out)
+    }
+    const duration = Math.max(1, Math.round(1000 / fps))
+    const body = Buffer.concat([
+        Buffer.from('WEBP'),
+        chunk('VP8X', Buffer.concat([Buffer.from([0x12, 0, 0, 0]), u24(width - 1), u24(height - 1)])),
+        chunk('ANIM', Buffer.from([0, 0, 0, 0, 0, 0])),
+        ...frames.map(f => chunk('ANMF', Buffer.concat([u24(0), u24(0), u24(width - 1), u24(height - 1), u24(duration), Buffer.from([0x02]), image(f)]))),
+    ])
+    const head = Buffer.alloc(8)
+    head.write('RIFF', 0, 'ascii')
+    head.writeUInt32LE(body.length, 4)
+    return Buffer.concat([head, body])
+}
+
 function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open views, by their document's URI, for the tests. */
@@ -293,27 +334,32 @@ ${kitHead(webview, context.extensionUri, nonce)}
 <button id="play" title="Play or pause"><i class="fa-solid fa-pause"></i></button>
 <select id="team" title="The player's colour"></select>
 <button id="frame" title="All of it in view (or a double click)"><i class="fa-solid fa-expand"></i></button>
-<button id="edit" title="Edit: the model as its file has it, its vertices and bones shown"><i class="fa-solid fa-pen"></i> Edit</button>
-<button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i> Animate</button>
+<button id="edit" title="Edit: the model as its file has it, its vertices and bones shown"><i class="fa-solid fa-pen"></i></button>
+<button id="animate" title="Animate: an animation at a frame, its bones' keys set there"><i class="fa-solid fa-film"></i></button>
 <span class="tools"><button id="tool-select" title="Pick vertices (Q): drag a box; Shift adds, Alt takes off"><i class="fa-solid fa-arrow-pointer"></i></button><button id="tool-move" title="Move them (W): drag"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button id="tool-rotate" title="Turn them about the view (E): drag"><i class="fa-solid fa-rotate"></i></button><button id="tool-scale" title="Scale them (R): drag up or down"><i class="fa-solid fa-maximize"></i></button></span>
 <span class="spacer"></span>
-<button id="layers-open" title="Animations played over the one shown: each its weight, on a bone and what's under it"><i class="fa-solid fa-layer-group"></i> Layers</button>
-<button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i> View</button>
-<button id="sequences-open" title="The animations: each its name, frames, looping, speed, rarity; one added empty or copied (its keys with it), one deleted"><i class="fa-solid fa-film"></i> Animations</button>
-<button id="particles-open" title="Particle and ribbon emitters, lights, attachment points, cameras (PRE2, RIBB, LITE, ATCH, CAMS): each its fields, a new one"><i class="fa-solid fa-fire"></i> Effects</button>
-<button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i> Materials</button>
-<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i> Export</button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-frames" title="The animation's frames: PNGs, a sheet or a GIF (WhiteoutFlakes' frames)">Frames…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
-<button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i> Open as Text</button>
+<button id="layers-open" title="Animations played over the one shown: each its weight, on a bone and what's under it"><i class="fa-solid fa-layer-group"></i></button>
+<button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i></button>
+<button id="sequences-open" title="The animations: each its name, frames, looping, speed, rarity; one added empty or copied (its keys with it), one deleted"><i class="fa-solid fa-film"></i></button>
+<button id="particles-open" title="Particle and ribbon emitters, lights, attachment points, cameras (PRE2, RIBB, LITE, ATCH, CAMS): each its fields, a new one"><i class="fa-solid fa-fire"></i></button>
+<button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i></button>
+<span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i></button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
+<button id="frames-open" title="Frames
+The animation recorded inside a frame you set over the view: an animated WebP with its transparency (or PNGs, a sheet, a GIF), for previews" data-hotkey="Shift+R"><i class="fa-solid fa-video"></i></button>
+<button id="text" title="The model's text (MDL)"><i class="fa-solid fa-file-lines"></i></button>
 </div>
 <div id="layers" hidden></div>
 <div id="frames-options" hidden>
-<label>Frames as <select id="frames-format"><option value="png">PNGs</option><option value="sheet">A sheet</option><option value="gif">A GIF</option></select></label>
-<label>Size <select id="frames-size"><option value="view">The view's</option><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select></label>
-<label>A second <select id="frames-fps"><option>10</option><option selected>15</option><option>24</option><option>30</option></select></label>
-<label title="Round the model, one after another (a sheet's rows)">Angles <select id="frames-angles"><option>1</option><option>4</option><option>8</option></select></label>
-<label><input type="checkbox" id="frames-transparent" checked>Transparent</label>
-<label title="Cut to the box they all draw in"><input type="checkbox" id="frames-crop" checked>Crop</label>
-<button id="frames-go"><i class="fa-solid fa-film"></i> Export…</button><button id="frames-cancel">Close</button>
+<span class="dim">Set the frame over the view: drag it, its edges and corners; turn the model outside it</span>
+<label title="As what: an animated WebP keeps its transparency">As <select id="frames-format"><option value="webp" selected>Animated WebP</option><option value="png">PNGs</option><option value="sheet">A sheet</option><option value="gif">A GIF</option></select></label>
+<label title="Frames a second">FPS <input type="number" id="frames-fps" min="1" max="60" value="15"></label>
+<label title="The frame's pixels on the screen (a Retina screen's: twice its points) times this: sharper, bigger files">Scale <select id="frames-scale"><option selected>1</option><option>2</option><option>3</option><option>4</option></select></label>
+<label title="WebP: lossless, or smaller (its transparency kept either way)">Quality <select id="frames-quality"><option value="1">Lossless</option><option value="0.9" selected>90%</option><option value="0.75">75%</option></select></label>
+<label title="Round the model, one after another (a sheet's rows; a WebP each)">Angles <select id="frames-angles"><option>1</option><option>4</option><option>8</option></select></label>
+<label title="No background: what's drawn alone"><input type="checkbox" id="frames-transparent" checked>Transparent</label>
+<span id="frames-px" class="dim"></span>
+<button id="frames-go" title="Record
+The animation from its start, inside the frame; where to write it asked" data-hotkey="Ctrl+Enter"><i class="fa-solid fa-circle-dot"></i></button>
 <span id="frames-said"></span>
 </div>
 <div id="view-options" hidden>
@@ -338,19 +384,19 @@ ${kitHead(webview, context.extensionUri, nonce)}
 <div id="game-shown" hidden></div>
 <div class="panel"><span id="picked"></span>
 <button id="do-all" title="Every one (Ctrl+A)">All</button><button id="do-none" title="None (Escape)">None</button>
-<span class="edit-only"><button id="pick-bones" title="Pick bones, not vertices (B)"><i class="fa-solid fa-bone"></i> Bones</button></span>
-<span class="vertex-only"><button id="do-delete" title="Delete them and their triangles (Delete)"><i class="fa-solid fa-trash"></i> Delete</button>
+<span class="edit-only"><button id="pick-bones" title="Pick bones, not vertices (B)"><i class="fa-solid fa-bone"></i></button></span>
+<span class="vertex-only"><button id="do-delete" title="Delete them and their triangles (Delete)"><i class="fa-solid fa-trash"></i></button>
 <button id="do-split" title="Their triangles into a geoset of their own">Split off</button>
 <button id="do-team" title="Team colour under their triangles">Team colour</button>
 <button id="do-normals" title="Their geosets' normals made again">Normals</button>
 <button id="do-flip" title="Their geosets turned inside out">Flip</button>
 <label>Bone <select id="rig-bone"></select></label><button id="do-rig" title="Give them to this bone">Rig</button></span>
 <span class="edit-only"><input id="bone-name" placeholder="Bone_New" title="The new bone's name" size="10"><button id="do-add-bone" title="A bone at the picked vertices' middle, under the bone picked">Add bone</button>
-<label>Parent <select id="parent-bone"></select></label><button id="do-parent" title="The picked bones under this one">Set</button><button id="do-delete-bones" title="The picked bones deleted: what's under them under their parents, their vertices their parents', the nodes after them renumbered"><i class="fa-solid fa-trash"></i> Bones</button></span>
+<label>Parent <select id="parent-bone"></select></label><button id="do-parent" title="The picked bones under this one">Set</button><button id="do-delete-bones" title="The picked bones deleted: what's under them under their parents, their vertices their parents', the nodes after them renumbered"><i class="fa-solid fa-trash"></i></button></span>
 <span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
 <button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>
-<div class="view"><canvas id="view"></canvas><div id="labels"></div><div id="box" hidden></div><div id="sequences" class="side" hidden></div><div id="particles" hidden></div><div id="materials"></div></div>
+<div class="view"><canvas id="view"></canvas><div id="frame-box" hidden><span data-h="move"></span><span data-h="n"></span><span data-h="s"></span><span data-h="e"></span><span data-h="w"></span><span data-h="ne"></span><span data-h="nw"></span><span data-h="se"></span><span data-h="sw"></span></div><div id="labels"></div><div id="box" hidden></div><div id="sequences" class="side" hidden></div><div id="particles" hidden></div><div id="materials"></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>
@@ -401,8 +447,23 @@ ${kitHead(webview, context.extensionUri, nonce)}
                         panel.webview.postMessage({type: 'framesDone', ok: false, error: msg.error ?? 'no frames'})
                         return
                     }
-                    const id = String(++next)
                     const o = f.options
+                    if (o.format === 'webp') {
+                        // Each angle an animated WebP: the page's frames (WebP stills) as its frames.
+                        const written = []
+                        const per = Math.max(1, Math.round(f.list.length / o.angles))
+                        for (let a = 0; a < o.angles; a++) {
+                            const list = f.list.slice(a * per, (a + 1) * per)
+                            if (!list.length) continue
+                            const file = path.join(f.dir, `${f.name}${o.angles > 1 ? `_${a + 1}` : ''}.webp`)
+                            fs.writeFileSync(file, animatedWebp(list.map(x => Buffer.from(x.webp.buffer ?? x.webp, x.webp.byteOffset ?? 0, x.webp.byteLength ?? x.webp.length)), list[0].width, list[0].height, o.fps))
+                            written.push(file)
+                        }
+                        view.framesWritten = written
+                        panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]})
+                        return
+                    }
+                    const id = String(++next)
                     const frames = f.list.map(x => {
                         const head = Buffer.alloc(8)
                         head.writeUInt32LE(x.width, 0)
@@ -493,4 +554,4 @@ ${kitHead(webview, context.extensionUri, nonce)}
     return views
 }
 
-module.exports = {registerModelViewer}
+module.exports = {registerModelViewer, animatedWebp}

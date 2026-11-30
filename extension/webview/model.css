@@ -387,6 +387,51 @@ body.with-materials #materials {
     font: inherit;
 }
 
+#frames-options input[type=number] {
+    width: 4em;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+    font: inherit;
+}
+
+#frames-options .dim, #frames-px {
+    color: var(--vscode-descriptionForeground);
+}
+
+/* Frames' frame over the view: inside moves it, its edges and corners size it. */
+#frame-box {
+    position: absolute;
+    z-index: 5;
+    border: 1px dashed var(--vscode-focusBorder, #39f);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+
+#frame-box[hidden] {
+    display: none;
+}
+
+#frame-box span {
+    position: absolute;
+    pointer-events: auto;
+}
+
+#frame-box [data-h=move] { inset: 8px; cursor: move; }
+#frame-box [data-h=n] { left: 8px; right: 8px; top: -4px; height: 8px; cursor: ns-resize; }
+#frame-box [data-h=s] { left: 8px; right: 8px; bottom: -4px; height: 8px; cursor: ns-resize; }
+#frame-box [data-h=e] { top: 8px; bottom: 8px; right: -4px; width: 8px; cursor: ew-resize; }
+#frame-box [data-h=w] { top: 8px; bottom: 8px; left: -4px; width: 8px; cursor: ew-resize; }
+#frame-box [data-h=ne], #frame-box [data-h=nw], #frame-box [data-h=se], #frame-box [data-h=sw] {
+    width: 10px;
+    height: 10px;
+    background: var(--vscode-focusBorder, #39f);
+}
+#frame-box [data-h=ne] { top: -5px; right: -5px; cursor: nesw-resize; }
+#frame-box [data-h=sw] { bottom: -5px; left: -5px; cursor: nesw-resize; }
+#frame-box [data-h=nw] { top: -5px; left: -5px; cursor: nwse-resize; }
+#frame-box [data-h=se] { bottom: -5px; right: -5px; cursor: nwse-resize; }
+
 #frames-said {
     color: var(--vscode-descriptionForeground);
 }

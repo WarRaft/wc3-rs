@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['grid-cut']
+const CURRENT = ['model-frames']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -321,6 +321,37 @@ async function steps(only) {
             await shot('jaina')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(code, {recursive: true, force: true})
+        }},
+        {name: 'model-frames', run: async () => {
+            log('Frames: the animation recorded inside a frame set over the view, at a frame rate and a scale, as an animated WebP with its transparency')
+            const file = path.join(root, 'Footman.mdx')
+            fs.copyFileSync('/private/tmp/claude-501/-Volumes-TrascendSSD-Work-wc3-rs/19889942-2af3-43cd-bb56-9048a95b0fb0/scratchpad/models/Units/Human/Footman/Footman.mdx', file)
+            const uri = vscode.Uri.file(file).with({scheme: 'wc3obj'})
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'wc3.model')
+            const view = await until(() => api.modelViews.get(uri.toString())?.rendered?.sequences?.length && api.modelViews.get(uri.toString()), 'the model drawn', 60000)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: uri.toString(), framing: true, frameBox: {x: 0.3, y: 0.1, w: 0.4, h: 0.8}})
+            await sleep(1500)
+            await shot('frames-box')
+            const out = path.join(root, 'frames-out')
+            fs.rmSync(out, {recursive: true, force: true})
+            fs.mkdirSync(out)
+            await vscode.commands.executeCommand('wc3.model.test', {uri: uri.toString(), frames: {format: 'webp', fps: 12, scale: 1, quality: 0.9, angles: 1, transparent: true}, to: out})
+            await until(() => view.framesWritten?.length, 'the WebP written', 120000)
+            const webp = fs.readFileSync(view.framesWritten[0])
+            const chunks = []
+            for (let at = 12; at + 8 <= webp.length;) {
+                const n = webp.readUInt32LE(at + 4)
+                chunks.push(webp.toString('ascii', at, at + 4))
+                at += 8 + n + (n & 1)
+            }
+            const frames = chunks.filter(c => c === 'ANMF').length
+            const [w, h] = [webp.readUIntLE(24, 3) + 1, webp.readUIntLE(27, 3) + 1]
+            check(webp.toString('ascii', 0, 4) === 'RIFF' && webp.toString('ascii', 8, 12) === 'WEBP' && chunks[0] === 'VP8X' && (webp[20] & 0x12) === 0x12, `an animated WebP with alpha: ${chunks.slice(0, 3)}`)
+            check(frames > 5, `${frames} frames of ${w}x${h}, ${Math.round(webp.length / 1024)} KB`)
+            const r = view.rendered
+            log(`  frames said: ${JSON.stringify(r.frames)}`)
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file, {force: true})
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

@@ -111,12 +111,16 @@ imports in their editors, and every file of it as text too.
   is, or the game's SD or HD model of its name (the longest end of its
   path the game has: `Units\Human\Footman\Footman.mdx`), its textures of
   those files too; shown, not edited (Edit and Animate go back to the
-  file). Export's Frames (WhiteoutFlakes' capture): the animation
-  drawn apart from the view (its size, or 256, 512, 1024; 10 to 30 a
-  second; round the model at 1, 4 or 8 angles; on a transparent
-  background), written as PNGs, a sheet (a row of each angle) or a GIF
-  going round, cut to what they draw (`editor/src/capture.rs`,
-  `viewer::PACK`). **Export**: a glTF binary (`.glb`: geosets,
+  file). **Frames** (its own button, Shift+R; WhiteoutFlakes'
+  capture, for previews): a frame set over the view (dragged, its edges
+  and corners; nothing cut by itself, as effects fly far), the animation
+  recorded inside it from its start at a frame rate (1 to 60), at the
+  view's pixels times a scale, multisampled as the view is, round the
+  model at 1, 4 or 8 angles, transparent or not: an animated WebP with
+  its transparency (lossless or 90/75%: the page encodes each frame, the
+  extension makes them an animation, `animatedWebp`), or PNGs, a sheet
+  (a row of each angle) or a GIF (`editor/src/capture.rs`,
+  `viewer::PACK`). The bar's buttons are icons, named in their tooltips. **Export**: a glTF binary (`.glb`: geosets,
   materials with their textures as PNGs, the skeleton with the
   attachments named, the skin, every animation; `editor/src/gltf.rs`),
   or a Reforged model saved as classic (version 800,
