@@ -2441,7 +2441,7 @@
           "default": 0,
           "minimum": 0,
           "maximum": 255,
-          "description": "How the network's mask cuts: under it clear, the rest stretched to opaque; 0 keeps the mask's soft edges as they are."
+          "description": "How strict the network's mask is (the viewer's Strictness): under it clear, the rest stretched to opaque; 0 keeps the mask's soft edges as they are. Remove Background in the viewer sets it with Save."
         },
         "wc3.rmbg.binary": {
           "type": "boolean",
@@ -2484,6 +2484,36 @@
               }
             }
           }
+        },
+        "wc3.rmbg.sticker": {
+          "type": "boolean",
+          "default": false,
+          "description": "An outline around what's left after Remove Background, as stickers have."
+        },
+        "wc3.rmbg.stickerWidth": {
+          "type": "number",
+          "default": 6,
+          "minimum": 0,
+          "maximum": 256,
+          "description": "The sticker's outline, in pixels."
+        },
+        "wc3.rmbg.stickerFeather": {
+          "type": "number",
+          "default": 1.5,
+          "minimum": 0,
+          "maximum": 256,
+          "description": "How far past the outline it fades, in pixels."
+        },
+        "wc3.rmbg.stickerColor": {
+          "type": "string",
+          "default": "#ffffff",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "The outline's colour, #RRGGBB."
+        },
+        "wc3.rmbg.stickerPad": {
+          "type": "boolean",
+          "default": true,
+          "description": "The picture made bigger by the outline, so none of it is cut off."
         }
       }
     }

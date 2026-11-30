@@ -134,6 +134,7 @@ button.missing {
 
 .frame {
     position: relative;
+    overflow: hidden;
     line-height: 0;
     box-shadow: 0 0 0 1px var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
 }
@@ -323,4 +324,134 @@ canvas {
 
 .off {
     display: none !important;
+}
+
+/* Remove Background: the settings under the bar */
+
+.cutout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
+.cutout label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.92em;
+}
+
+.cutout .value {
+    min-width: 2.5em;
+    color: var(--vscode-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.cutout select {
+    font: inherit;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.cutout input[type=range] {
+    width: 110px;
+}
+
+.cutout input[type=color] {
+    width: 28px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    background: none;
+}
+
+.cutout .group {
+    gap: 14px;
+}
+
+.cutout .spacer {
+    flex: 1;
+}
+
+.cutout .error {
+    color: var(--vscode-errorForeground);
+}
+
+.cutout button {
+    border-color: var(--vscode-button-border, transparent);
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+/* Buttons that are icons, their names in their tooltips */
+
+button.icon {
+    width: 26px;
+    height: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+button.icon i {
+    font-size: 13px;
+}
+
+.tools {
+    gap: 4px;
+}
+
+button[aria-pressed=true].icon {
+    background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
+    color: var(--vscode-focusBorder);
+}
+
+.cutout button.icon, .cutout button.size {
+    background: transparent;
+    color: var(--vscode-foreground);
+    border-color: transparent;
+}
+
+.cutout button.icon:hover, .cutout button.size:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.cutout button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.cutout button.icon.primary {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.cutout input[type=number] {
+    width: 4.5em;
+    font: inherit;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.cutout .sep {
+    width: 1px;
+    align-self: stretch;
+    background: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+/* Edit: the part picked to crop to */
+
+.selection {
+    position: absolute;
+    border: 1px dashed var(--vscode-focusBorder, #09f);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
 }

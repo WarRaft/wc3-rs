@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['rmbg']
+const CURRENT = ['image-tools']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -140,9 +140,9 @@ async function steps(only) {
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(icons, {recursive: true, force: true})
         }},
-        {name: 'rmbg', run: async () => {
-            log('Remove Background: ONNX Runtime and U2-Netp downloaded into the extension\'s storage (hashes checked), a disc on white cut out beside itself as .nobg.png')
-            const dir = path.join(root, 'cutout')
+        {name: 'image-tools', run: async () => {
+            log('The viewer: Remove Background as you set it (the network once, the cut again as settings change, a sticker), saved with its settings; Edit, saved into the file')
+            const dir = path.join(root, 'tools')
             fs.rmSync(dir, {recursive: true, force: true})
             fs.mkdirSync(dir, {recursive: true})
             // 256x256 TGA, top row first: a red disc on white.
@@ -157,15 +157,32 @@ async function steps(only) {
             }
             const picture = vscode.Uri.file(path.join(dir, 'Disc.tga'))
             fs.writeFileSync(picture.fsPath, tga)
-            const r = await vscode.commands.executeCommand('wc3.image.removeBackground', picture, [picture], {model: 'u2netp', existing: 'overwrite'})
-            check(r && r.written.length === 1 && r.failed.length === 0, `written: ${JSON.stringify(r)}`)
-            check(fs.readdirSync(path.join(api.rmbg.home, 'runtime')).length === 1 && fs.existsSync(path.join(api.rmbg.home, 'models', 'u2netp.onnx')), 'ONNX Runtime and the network kept in the extension\'s storage')
-            const out = vscode.Uri.file(path.join(dir, 'Disc.nobg.png'))
-            await vscode.commands.executeCommand('vscode.open', out)
-            const view = await until(() => api.imageViews.get(out.toString()), 'the result open')
-            await sleep(2500)
-            await shot('rmbg')
-            check(!!view, 'the picture without its background in the viewer')
+            const config = vscode.workspace.getConfiguration('wc3.rmbg')
+            await config.update('model', 'u2netp', true)
+            await vscode.commands.executeCommand('vscode.open', picture)
+            const view = await until(() => api.imageViews.get(picture.toString()), 'the viewer open')
+            await sleep(1500)
+            view.show('cutout')
+            await until(() => view.cut, 'the picture cut', 180000)
+            check(!view.cut.error && view.cut.width === 256 && view.cut.ms > 0, `cut by the network: ${JSON.stringify(view.cut)}`)
+            const cut = {model: 'u2netp', threshold: 200, binary: false, sticker: true, stickerWidth: 10, stickerFeather: 1.5, stickerColor: '#ffd000', stickerPad: true}
+            view.cut = null
+            await view.receive({type: 'cutout', cut})
+            check(view.cut && view.cut.width === 256 + 2 * 12 && view.cut.ms === 0, `cut again with a sticker, the network not run: ${JSON.stringify(view.cut)}`)
+            await sleep(800)
+            await shot('cutout-sticker')
+            await view.receive({type: 'cutoutSave', cut})
+            check(fs.existsSync(path.join(dir, 'Disc.nobg.png')), 'saved beside it as Disc.nobg.png')
+            const now = vscode.workspace.getConfiguration('wc3.rmbg')
+            check(now.get('sticker') === true && now.get('threshold') === 200 && now.get('stickerColor') === '#ffd000', 'its settings are Remove Background\'s now')
+            view.show('edit')
+            await sleep(1500)
+            await shot('edit')
+            // What Edit saves: a 2x2 into the TGA itself.
+            await view.receive({type: 'editSave', as: false, width: 2, height: 2, rgba: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128])})
+            const saved = fs.readFileSync(picture.fsPath)
+            check(saved[2] === 2 && saved.readUInt16LE(12) === 2 && saved.readUInt16LE(14) === 2, 'Edit saved into the file, still a TGA')
+            for (const k of ['model', 'threshold', 'sticker', 'stickerColor']) await config.update(k, undefined, true)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(dir, {recursive: true, force: true})
         }},

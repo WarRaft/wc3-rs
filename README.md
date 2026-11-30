@@ -1506,12 +1506,27 @@ in the extension but the list (`extension/rmbg-models.json`):
   `wc3.rmbg.customModels`, with how it's fed;
 - both kept in the extension's global storage (`rmbg/`).
 
+The viewer's Remove Background shows the picture cut as it's set — the
+network, how strict its mask, a hard edge, a sticker's outline (width,
+feather, colour, the canvas made bigger: `rmbg_rs::outline`) — again as a
+setting changes: its own `wc3 rmbg` keeps the picture's mask (`key`), so
+the network runs once and a cut again takes milliseconds. Save writes
+`.nobg.png` and makes those settings `wc3.rmbg.*`, which the Explorer's
+Remove Background cuts with.
+
 `wc3 rmbg` (`cli/src/rmbg.rs`) does a run: requests over stdio, the
 network opened once; cancelling kills it. `wc3.rmbg.model`,
 `wc3.rmbg.threshold`, `wc3.rmbg.binary` say which network and how its
 mask cuts.
 
 ## Textures
+
+The viewer's Edit: crop to a part dragged over the picture, trim edges
+that are all alike (clear, or the corner's colour), make it square,
+rotate, flip, resize (to a size, the nearest powers of two, an icon's
+64/128/256), undo and redo; saved into the file in its format (BLP, PNG,
+TGA, JPEG, by the server's conversion) or as another. The bar's tools are
+icons (FontAwesome), named in their tooltips.
 
 Every picture opens in one viewer (`extension/images.js`), from disk or
 from inside a map: a `.blp`, a `.dds`, a `.tga`, and PNG, JPEG, GIF,

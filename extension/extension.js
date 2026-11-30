@@ -3146,7 +3146,7 @@ module.exports = {
         registerManifestPaths(context)
         registerMaps(context)
         const rmbg = require('./rmbg').registerBackgroundRemoval(context, () => binaryPath(context, 'wc3', path.join(context.extensionPath, '..', 'cli')))
-        const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, mapScheme: MAP_SCHEME, mapOf})
+        const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, rmbg, mapScheme: MAP_SCHEME, mapOf})
         registerObjects(context)
         registerSlk(context)
         const triggers = registerTrigger(context)

@@ -233,8 +233,13 @@ imports in their editors, and every file of it as text too.
   (classic's BTN, DISBTN, PASBTN …, Reforged's, the project's own sets
   from the icons folder), the set and its parameters picked there and
   written into the picture's `.bni` of the same name.
-- Remove Background (the viewer's, or the Explorer's on pictures and
-  folders): each written without its background beside it
+- Edit (the viewer's): crop to a part you drag, trim, make square,
+  rotate, flip, resize (powers of two, 64/128/256), undo/redo; saved
+  into the file in its format or as another.
+- Remove Background (the viewer's: the picture cut as you set it — the
+  network, how strict, a hard edge, a sticker's outline — redrawn as you
+  move a slider, then saved; or the Explorer's on pictures and
+  folders, with those settings): each written without its background beside it
   (`.nobg.png`) by a network you pick (U2-Net, IS-Net, BiRefNet, BEN2 …
   or your own `.onnx`), on your machine: ONNX Runtime and the network
   downloaded once, their hashes checked; WC3: Background Removal

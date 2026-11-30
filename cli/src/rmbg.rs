@@ -6,9 +6,15 @@
 //! `wc3_server::texture`). The JSON: `runtime` (ONNX Runtime's library
 //! file), `model` (the network's `.onnx`), `name` (the picture's path:
 //! what it is), how the network is fed (`size`, `mean`, `std`, `sigmoid`:
-//! `rmbg_rs::Preprocess`) and how its mask is cut (`threshold`, `binary`).
-//! The answer, the same way: JSON (`error`, or `width`, `height`, `ms`),
-//! then the picture without its background as PNG (empty on error).
+//! `rmbg_rs::Preprocess`), how its mask is cut (`threshold`, `binary`),
+//! `sticker` (`width`, `feather`, `color` [r, g, b], `pad`:
+//! `rmbg_rs::Sticker`; none without it), `raw` (RGBA instead of PNG) and
+//! `key`: the picture and its mask kept under it, with the network, so
+//! asking again with other cuts (the viewer's sliders) runs no network
+//! (the bytes may then be empty). The answer, the same way: JSON
+//! (`error`, or `width`, `height`, `ms`: the network's, 0 when kept),
+//! then the picture without its background as PNG, or RGBA (empty on
+//! error).
 //!
 //! A network opened stays open while the process lives: a folder of
 //! pictures opens it once. One runtime per process: the first one asked.
@@ -35,11 +41,16 @@ fn write_frame(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
 struct State {
     runtime: Option<(PathBuf, rmbg_rs::Runtime)>,
     models: HashMap<PathBuf, rmbg_rs::Model>,
+    /// Pictures and their masks by network and key, the last first.
+    kept: Vec<(PathBuf, String, image::RgbaImage, image::GrayImage)>,
 }
+
+/// How many pictures and masks are kept.
+const KEPT: usize = 4;
 
 pub fn run() {
     let (mut input, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
-    let mut state = State { runtime: None, models: HashMap::new() };
+    let mut state = State { runtime: None, models: HashMap::new(), kept: Vec::new() };
     while let (Some(head), Some(bytes)) = (read_frame(&mut input), read_frame(&mut input)) {
         let (answer, png) = match serde_json::from_slice::<Value>(&head).map_err(|e| e.to_string()).and_then(|req| remove(&mut state, &req, &bytes)) {
             Ok((answer, png)) => (answer, png),
@@ -82,18 +93,50 @@ fn remove(state: &mut State, req: &Value, bytes: &[u8]) -> Result<(Value, Vec<u8
         threshold: req.get("threshold").and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
         binary: req.get("binary").and_then(Value::as_bool).unwrap_or(false),
     };
-    let name = req.get("name").and_then(Value::as_str).unwrap_or("picture.png");
-    let t = wc3_server::texture::decode_file(name, bytes);
-    let mip = t.mips.iter().find(|m| !m.rgba.is_empty()).filter(|_| t.error.is_empty()).ok_or_else(|| if t.error.is_empty() { "no mip of it decodes".to_string() } else { t.error.clone() })?;
-    let picture = image::RgbaImage::from_raw(mip.width, mip.height, mip.rgba.clone()).ok_or("its pixels don't fit its size")?;
+    let sticker = match req.get("sticker").filter(|v| v.is_object()) {
+        None => None,
+        Some(st) => {
+            let num = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).unwrap_or(d).clamp(0.0, 256.0) as f32;
+            let c: Vec<u8> = st.get("color").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v.min(255) as u8).collect()).unwrap_or_default();
+            Some(rmbg_rs::Sticker { width: num("width", 6.0), feather: num("feather", 1.5), color: c.try_into().unwrap_or([255, 255, 255]), pad: st.get("pad").and_then(Value::as_bool).unwrap_or(true) })
+        }
+    };
+    let key = req.get("key").and_then(Value::as_str).map(str::to_string);
     let started = std::time::Instant::now();
-    let model = state.models.get_mut(&model_file).expect("opened above");
-    let mask = model.mask(&picture, &pre)?;
-    let cut = rmbg_rs::cut(&picture, &mask, &how);
-    let mut png = Vec::new();
-    {
+    let mut ran = false;
+    let at = key.as_ref().and_then(|k| state.kept.iter().position(|(m, kk, _, _)| *m == model_file && kk == k));
+    let (picture, mask) = match at {
+        Some(i) => {
+            let kept = state.kept.remove(i);
+            (kept.2, kept.3)
+        }
+        None => {
+            let name = req.get("name").and_then(Value::as_str).unwrap_or("picture.png");
+            let t = wc3_server::texture::decode_file(name, bytes);
+            let mip = t.mips.iter().find(|m| !m.rgba.is_empty()).filter(|_| t.error.is_empty()).ok_or_else(|| if t.error.is_empty() { "no mip of it decodes".to_string() } else { t.error.clone() })?;
+            let picture = image::RgbaImage::from_raw(mip.width, mip.height, mip.rgba.clone()).ok_or("its pixels don't fit its size")?;
+            let model = state.models.get_mut(&model_file).expect("opened above");
+            let mask = model.mask(&picture, &pre)?;
+            ran = true;
+            (picture, mask)
+        }
+    };
+    let ms = if ran { started.elapsed().as_millis() as u64 } else { 0 };
+    let mut cut = rmbg_rs::cut(&picture, &mask, &how);
+    if let Some(st) = &sticker {
+        cut = rmbg_rs::outline(&cut, st);
+    }
+    if let Some(k) = key {
+        state.kept.insert(0, (model_file, k, picture, mask));
+        state.kept.truncate(KEPT);
+    }
+    let out = if req.get("raw").and_then(Value::as_bool).unwrap_or(false) {
+        cut.as_raw().clone()
+    } else {
+        let mut png = Vec::new();
         use image::ImageEncoder;
         image::codecs::png::PngEncoder::new(&mut png).write_image(cut.as_raw(), cut.width(), cut.height(), image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
-    }
-    Ok((json!({"width": cut.width(), "height": cut.height(), "ms": started.elapsed().as_millis() as u64}), png))
+        png
+    };
+    Ok((json!({"width": cut.width(), "height": cut.height(), "ms": ms}), out))
 }

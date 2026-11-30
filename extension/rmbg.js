@@ -17,12 +17,15 @@
  * Both are kept in the extension's global storage (`rmbg/runtime`,
  * `rmbg/models`, with `installed.json` saying which file is which hash).
  *
- * Remove Background (the image viewer's, the Explorer's on any pictures and
- * folders) writes each picture without its background beside it as
- * `<name>.nobg.png`, by the network `wc3.rmbg.model` (asked when it's not
- * set), cut as `wc3.rmbg.threshold` and `wc3.rmbg.binary` say. One
- * `wc3 rmbg` process does a run, the network opened once; cancelling the
- * run kills it.
+ * The image viewer's Remove Background shows the picture cut as it's
+ * set — the network, how strict its mask (`threshold`, a hard edge), a
+ * sticker's outline (width, feather, colour, the canvas made bigger) —
+ * again as soon as a setting changes: the network runs once, its mask
+ * kept by the viewer's own `wc3 rmbg` (`previewer`). Save writes
+ * `<name>.nobg.png` and makes those settings `wc3.rmbg.*`, which Remove
+ * Background in the Explorer (any pictures and folders) cuts with: each
+ * picture beside itself as `<name>.nobg.png`, one `wc3 rmbg` process a
+ * run, the network opened once; cancelling the run kills it.
  */
 
 const fs = require('fs')
@@ -344,6 +347,104 @@ function registerBackgroundRemoval(context, binary) {
         }
     }
 
+    /** How Remove Background cuts: the settings (`wc3.rmbg.*`). */
+    const cutSettings = () => {
+        const c = settings()
+        return {
+            model: c.get('model') || '',
+            threshold: c.get('threshold') ?? 0,
+            binary: c.get('binary') ?? false,
+            sticker: c.get('sticker') ?? false,
+            stickerWidth: c.get('stickerWidth') ?? 6,
+            stickerFeather: c.get('stickerFeather') ?? 1.5,
+            stickerColor: c.get('stickerColor') || '#ffffff',
+            stickerPad: c.get('stickerPad') ?? true,
+        }
+    }
+    /** `cut` (as `cutSettings`) made the settings (the Explorer's too). */
+    const keepSettings = async cut => {
+        const c = settings()
+        for (const [k, v] of Object.entries(cut)) if (c.get(k) !== v) await c.update(k, v, true)
+    }
+    /** A request's cutting part. */
+    const cutRequest = cut => ({
+        threshold: cut.threshold,
+        binary: cut.binary,
+        ...(cut.sticker ? {sticker: {width: cut.stickerWidth, feather: cut.stickerFeather, pad: cut.stickerPad, color: [1, 3, 5].map(i => parseInt(cut.stickerColor.slice(i, i + 2), 16) || 0)}} : {}),
+    })
+    /** A network by its id, its runtime and file downloaded when they aren't. */
+    const ready = async id => {
+        const m = models().find(x => x.id === id)
+        if (!m) throw new Error(`no network '${id}'`)
+        const pre = CATALOG.preprocess[m.preprocess]
+        if (!pre) throw new Error(`${m.title ?? m.id}: no preprocess '${m.preprocess}' (${Object.keys(CATALOG.preprocess).join(', ')})`)
+        return {m, pre, runtime: await ensureRuntime(), model: await ensureModel(m)}
+    }
+
+    /**
+     * The image viewer's Remove Background of `uri`: one `wc3 rmbg` while
+     * it's open, the picture's mask kept in it, so cutting again
+     * (`preview`) runs no network; `save` writes `<name>.nobg.png` and
+     * makes the settings Remove Background's.
+     * @param {import('vscode').Uri} uri
+     */
+    const previewer = uri => {
+        let w = null
+        let chain = Promise.resolve()
+        /** Newer requests drop the older ones still waiting. */
+        let latest = 0
+        const key = async () => {
+            const stat = await workspace.fs.stat(uri)
+            return `${uri.toString()}@${stat.mtime}:${stat.size}`
+        }
+        const run = async (cut, raw) => {
+            const {m, pre, runtime, model} = await ready(cut.model)
+            w ??= worker()
+            const k = await key()
+            const request = {runtime, model, name: uri.fsPath, ...pre, ...cutRequest(cut), key: k, raw}
+            // The bytes only when the mask isn't kept: the first time, and
+            // after another network or a change to the file.
+            let {head, data} = await w.ask(request, new Uint8Array())
+            if (head.error) {
+                ({head, data} = await w.ask(request, await workspace.fs.readFile(uri)))
+            }
+            if (head.error) throw new Error(head.error)
+            return {...head, data, title: m.title ?? m.id}
+        }
+        return {
+            models: () => models().map(m => ({id: m.id, title: m.title ?? m.id, state: modelState(m), size: m.own ? 0 : m.size, about: m.about ?? ''})),
+            settings: cutSettings,
+            preview(cut) {
+                const mine = ++latest
+                const next = chain.then(async () => {
+                    if (mine !== latest) return null
+                    return run(cut, true)
+                })
+                chain = next.catch(() => {})
+                return next
+            },
+            async save(cut) {
+                const out = uri.with({path: uri.path.replace(/\.[^./]+$/, '.nobg.png')})
+                try {
+                    await workspace.fs.stat(out)
+                    const answer = await window.showWarningMessage(`${path.posix.basename(out.path)} already there.`, {modal: true}, 'Overwrite')
+                    if (answer !== 'Overwrite') return null
+                } catch {}
+                const done = chain.then(() => run(cut, false))
+                chain = done.catch(() => {})
+                const {data} = await done
+                await workspace.fs.writeFile(out, data)
+                await keepSettings(cut)
+                window.setStatusBarMessage(`WC3: ${workspace.asRelativePath(out)} written; Remove Background cuts so from now on`, 5000)
+                return out
+            },
+            dispose() {
+                w?.kill()
+                w = null
+            },
+        }
+    }
+
     /**
      * Remove Background (see the header). `given` instead of asking: the
      * network's id, `existing` (`overwrite` / `skip`): the tests.
@@ -394,7 +495,7 @@ function registerBackgroundRemoval(context, binary) {
                     }
                     try {
                         const bytes = await workspace.fs.readFile(from)
-                        const request = {runtime, model, name: from.fsPath, ...pre, threshold: settings().get('threshold') ?? 0, binary: settings().get('binary') ?? false}
+                        const request = {runtime, model, name: from.fsPath, ...pre, ...cutRequest(cutSettings())}
                         const {head, data} = await w.ask(request, bytes)
                         if (head.error) throw new Error(head.error)
                         await workspace.fs.writeFile(to, data)
@@ -422,7 +523,7 @@ function registerBackgroundRemoval(context, binary) {
             return undefined
         })),
     )
-    return {home, ensureRuntime, ensureModel, models}
+    return {home, ensureRuntime, ensureModel, models, previewer}
 }
 
 module.exports = {registerBackgroundRemoval, unzipOne, download, RUNTIME_LIBRARY}

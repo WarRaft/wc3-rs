@@ -19,9 +19,12 @@
  * `.bni`, which the extension writes, and which the preview follows.
  *
  * Messages in: `{type: 'texture', size, texture}`, `{type: 'error', message}`,
- * `{type: 'icons', preview}`, `{type: 'view', view}` (the picture or its icons).
+ * `{type: 'icons', preview}`, `{type: 'view', view}` (the picture, its icons or
+ * its cutout), `{type: 'cutoutSetup', models, settings}`, `{type: 'cutout',
+ * width, height, rgba, ms, title}` or `{type: 'cutout', error}`.
  * Messages out: `{type: 'ready'}`, `{type: 'save', mip, png}`, `{type: 'convert'}`
- * (Convert Images… on this picture), `{type: 'removeBackground'}`, `{type: 'icons'}` (the preview
+ * (Convert Images… on this picture), `{type: 'cutoutSetup'}`, `{type: 'cutout',
+ * cut}`, `{type: 'cutoutSave', cut}`, `{type: 'cutoutLeave'}` (Remove Background), `{type: 'icons'}` (the preview
  * asked), `{type: 'iconSetting', key, value}` (a line of the `.bni`;
  * an empty value takes it out).
  */
@@ -132,6 +135,7 @@ function layout() {
     stage.classList.toggle('smooth', s < 1)
     $('zoom-value').textContent = `${Math.round(s * 100)}%`
     $('zoom-fit').setAttribute('aria-pressed', String(state.zoom === 'fit'))
+    if (pick) showPick()
     $('zoom-1').setAttribute('aria-pressed', String(state.zoom === 1))
 }
 
@@ -193,6 +197,7 @@ function show(/** @type {Texture} */ t, /** @type {number} */ size) {
     // A pathing or shadow map isn't an icon's picture.
     $('as-icon').hidden = isPathing() || t.version === 'Shadows'
     $('remove-background').hidden = $('as-icon').hidden
+    $('edit').hidden = $('as-icon').hidden
     if ($('as-icon').hidden) state.view = 'picture'
 
     const kind = !isPathing()
@@ -303,19 +308,369 @@ $('zoom-fit').onclick = () => setZoom('fit')
 $('zoom-1').onclick = () => setZoom(1)
 
 $('convert').onclick = () => vscode.postMessage({type: 'convert'})
-$('remove-background').onclick = () => vscode.postMessage({type: 'removeBackground'})
+$('remove-background').onclick = () => setView(state.view === 'cutout' ? 'picture' : 'cutout')
 
 /** The picture or its icons (`state.view`), the bar's picture tools with the picture. */
 function setView(/** @type {string} */ view) {
+    const was = state.view
     state.view = view
     save()
     const icon = view === 'icon'
+    const cutout = view === 'cutout'
+    const editing = view === 'edit'
     $('icons').hidden = !icon
+    $('cutout').hidden = !cutout
+    $('edit-bar').hidden = !editing
+    $('edit').setAttribute('aria-pressed', String(editing))
+    if (editing && was !== 'edit') startEdit()
+    if (!editing && was === 'edit') stopEdit()
     stage.hidden = icon
     for (const id of ['mips', 'channels', 'background']) $(id).classList.toggle('off', icon)
     document.querySelectorAll('.zoom').forEach(e => e.classList.toggle('off', icon))
     $('as-icon').setAttribute('aria-pressed', String(icon))
+    $('remove-background').setAttribute('aria-pressed', String(cutout))
     if (icon) vscode.postMessage({type: 'icons'})
+    if (cutout && was !== 'cutout') {
+        if (texture && !original) original = {texture, size: shownSize}
+        vscode.postMessage({type: 'cutoutSetup'})
+    }
+    if (!cutout && was === 'cutout') {
+        vscode.postMessage({type: 'cutoutLeave'})
+        if (original) show(original.texture, original.size)
+        original = null
+    }
+}
+
+$('edit').onclick = () => setView(state.view === 'edit' ? 'picture' : 'edit')
+
+// Edit: the picture changed as asked, each change undone and done again,
+// saved into the file (in its format) or as another.
+
+/** @typedef {{width: number, height: number, rgba: Uint8Array}} Pixels */
+/** What it was before each change, and after for redo. */
+let undo = /** @type {Pixels[]} */ ([])
+let redo = /** @type {Pixels[]} */ ([])
+/** The picture as edited. */
+let work = /** @type {Pixels | null} */ (null)
+/** The part picked to crop to, in texels. */
+let pick = /** @type {{x: number, y: number, w: number, h: number} | null} */ (null)
+
+function startEdit() {
+    const base = (original?.texture ?? texture)?.mips.find(m => m.rgba.length)
+    if (!base) return
+    if (!original && texture) original = {texture, size: shownSize}
+    work = {width: base.width, height: base.height, rgba: new Uint8Array(base.rgba)}
+    undo = []
+    redo = []
+    pick = null
+    buildEditBar()
+    showWork()
+}
+
+function stopEdit() {
+    work = null
+    pick = null
+    $('selection').hidden = true
+    $('edit-status').textContent = ''
+    if (original) show(original.texture, original.size)
+    original = null
+}
+
+/** The picture as edited, shown. */
+function showWork() {
+    if (!work) return
+    const t = {error: '', version: 'Edited', encoding: `${work.width}×${work.height}`, alphaBits: 8, width: work.width, height: work.height, mips: [{width: work.width, height: work.height, error: '', rgba: work.rgba}], cells: new Uint8Array(), flags: []}
+    show(/** @type {Texture} */ (t), work.rgba.length)
+    $('edit-w').value = String(work.width)
+    $('edit-h').value = String(work.height)
+    $('edit-undo').disabled = !undo.length
+    $('edit-redo').disabled = !redo.length
+    showPick()
+}
+
+/** A change: `f` makes the new pixels of the old. */
+function change(/** @type {(p: Pixels) => Pixels | null} */ f) {
+    if (!work) return
+    const next = f(work)
+    if (!next || next.width < 1 || next.height < 1) return
+    undo.push(work)
+    redo = []
+    work = next
+    pick = null
+    showWork()
+}
+
+/** Pixels from a canvas's. */
+function fromCanvas(/** @type {HTMLCanvasElement} */ c) {
+    const d = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d')).getImageData(0, 0, c.width, c.height)
+    return {width: c.width, height: c.height, rgba: new Uint8Array(d.data.buffer)}
+}
+
+/** A canvas of `p`. */
+function toCanvas(/** @type {Pixels} */ p) {
+    const c = document.createElement('canvas')
+    c.width = p.width
+    c.height = p.height
+    ;/** @type {CanvasRenderingContext2D} */ (c.getContext('2d')).putImageData(new ImageData(new Uint8ClampedArray(p.rgba), p.width, p.height), 0, 0)
+    return c
+}
+
+/** `p`'s part at x, y of w×h (what's past it clear). */
+function crop(/** @type {Pixels} */ p, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ w, /** @type {number} */ h) {
+    const out = new Uint8Array(w * h * 4)
+    for (let row = 0; row < h; row++) {
+        const sy = y + row
+        if (sy < 0 || sy >= p.height) continue
+        for (let col = 0; col < w; col++) {
+            const sx = x + col
+            if (sx < 0 || sx >= p.width) continue
+            out.set(p.rgba.subarray((sy * p.width + sx) * 4, (sy * p.width + sx) * 4 + 4), (row * w + col) * 4)
+        }
+    }
+    return {width: w, height: h, rgba: out}
+}
+
+/** What's around the picture that's all alike: clear, else the corner's colour. */
+function trimBox(/** @type {Pixels} */ p) {
+    const at = (/** @type {number} */ x, /** @type {number} */ y) => (y * p.width + x) * 4
+    const corner = p.rgba.subarray(0, 4)
+    const clear = corner[3] === 0
+    const same = (/** @type {number} */ i) => clear ? p.rgba[i + 3] === 0 : Math.abs(p.rgba[i] - corner[0]) + Math.abs(p.rgba[i + 1] - corner[1]) + Math.abs(p.rgba[i + 2] - corner[2]) + Math.abs(p.rgba[i + 3] - corner[3]) <= 12
+    let [x0, y0, x1, y1] = [p.width, p.height, -1, -1]
+    for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) {
+        if (same(at(x, y))) continue
+        x0 = Math.min(x0, x)
+        y0 = Math.min(y0, y)
+        x1 = Math.max(x1, x)
+        y1 = Math.max(y1, y)
+    }
+    return x1 < 0 ? null : {x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1}
+}
+
+function rotate(/** @type {Pixels} */ p, /** @type {boolean} */ clockwise) {
+    const out = new Uint8Array(p.rgba.length)
+    for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) {
+        const [nx, ny] = clockwise ? [p.height - 1 - y, x] : [y, p.width - 1 - x]
+        out.set(p.rgba.subarray((y * p.width + x) * 4, (y * p.width + x) * 4 + 4), (ny * p.height + nx) * 4)
+    }
+    return {width: p.height, height: p.width, rgba: out}
+}
+
+function flip(/** @type {Pixels} */ p, /** @type {boolean} */ across) {
+    const out = new Uint8Array(p.rgba.length)
+    for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) {
+        const [nx, ny] = across ? [p.width - 1 - x, y] : [x, p.height - 1 - y]
+        out.set(p.rgba.subarray((y * p.width + x) * 4, (y * p.width + x) * 4 + 4), (ny * p.width + nx) * 4)
+    }
+    return {width: p.width, height: p.height, rgba: out}
+}
+
+/** `p` scaled to w×h, smoothly (step by halves when shrinking a lot). */
+function resize(/** @type {Pixels} */ p, /** @type {number} */ w, /** @type {number} */ h) {
+    let c = toCanvas(p)
+    while (c.width / 2 >= w && c.height / 2 >= h) {
+        const half = document.createElement('canvas')
+        half.width = Math.max(w, Math.round(c.width / 2))
+        half.height = Math.max(h, Math.round(c.height / 2))
+        const hc = /** @type {CanvasRenderingContext2D} */ (half.getContext('2d'))
+        hc.imageSmoothingQuality = 'high'
+        hc.drawImage(c, 0, 0, half.width, half.height)
+        c = half
+    }
+    const out = document.createElement('canvas')
+    out.width = w
+    out.height = h
+    const oc = /** @type {CanvasRenderingContext2D} */ (out.getContext('2d'))
+    oc.imageSmoothingQuality = 'high'
+    oc.drawImage(c, 0, 0, w, h)
+    return fromCanvas(out)
+}
+
+const pow2 = (/** @type {number} */ n) => 2 ** Math.round(Math.log2(Math.max(1, n)))
+
+/** The edit tools (see `setView`). */
+function buildEditBar() {
+    const bar = $('edit-bar')
+    bar.replaceChildren()
+    const tool = (/** @type {string} */ id, /** @type {string} */ fa, /** @type {string} */ title, /** @type {() => void} */ run, primary = false) =>
+        el('button', {id, className: primary ? 'icon primary' : 'icon', title, onclick: run}, el('i', {className: `fa-solid fa-${fa}`}))
+    const sep = () => el('span', {className: 'sep'})
+    const lock = el('input', {type: 'checkbox', checked: true, title: 'Keep its shape'})
+    const w = el('input', {id: 'edit-w', type: 'number', min: 1, max: 8192, title: 'Width', oninput: () => {
+        if (work && lock.checked) h.value = String(Math.max(1, Math.round(+w.value * work.height / work.width)))
+    }})
+    const h = el('input', {id: 'edit-h', type: 'number', min: 1, max: 8192, title: 'Height', oninput: () => {
+        if (work && lock.checked) w.value = String(Math.max(1, Math.round(+h.value * work.width / work.height)))
+    }})
+    const sized = (/** @type {number} */ nw, /** @type {number} */ nh) => change(p => nw === p.width && nh === p.height ? null : resize(p, nw, nh))
+    bar.append(
+        tool('edit-crop', 'crop-simple', 'Crop to the part picked (drag on the picture; Enter)', () => change(p => pick ? crop(p, pick.x, pick.y, pick.w, pick.h) : null)),
+        tool('edit-trim', 'border-none', 'Trim: the edges that are clear (or of the corner\'s colour) cut off', () => change(p => {
+            const b = trimBox(p)
+            return b && (b.w !== p.width || b.h !== p.height) ? crop(p, b.x, b.y, b.w, b.h) : null
+        })),
+        tool('edit-square', 'square', 'Square: made square, clear around it', () => change(p => {
+            const n = Math.max(p.width, p.height)
+            return n === p.width && n === p.height ? null : crop(p, -Math.floor((n - p.width) / 2), -Math.floor((n - p.height) / 2), n, n)
+        })),
+        sep(),
+        tool('edit-left', 'rotate-left', 'Rotate left', () => change(p => rotate(p, false))),
+        tool('edit-right', 'rotate-right', 'Rotate right', () => change(p => rotate(p, true))),
+        tool('edit-flip-x', 'arrows-left-right', 'Flip left to right', () => change(p => flip(p, true))),
+        tool('edit-flip-y', 'arrows-up-down', 'Flip upside down', () => change(p => flip(p, false))),
+        sep(),
+        el('label', {title: 'Its size'}, w, '×', h, lock),
+        tool('edit-resize', 'ruler-combined', 'Resize to this size', () => sized(Math.max(1, +w.value | 0), Math.max(1, +h.value | 0))),
+        tool('edit-pow2', 'table-cells-large', 'Each side the nearest power of two (what BLP keeps)', () => change(p => pow2(p.width) === p.width && pow2(p.height) === p.height ? null : resize(p, pow2(p.width), pow2(p.height)))),
+        ...[64, 128, 256].map(n => el('button', {className: 'size', textContent: String(n), title: `${n}×${n}: an icon (64), Reforged's (256)`, onclick: () => sized(n, n)})),
+        sep(),
+        tool('edit-undo', 'arrow-rotate-left', 'Undo (Ctrl/Cmd+Z)', editUndo),
+        tool('edit-redo', 'arrow-rotate-right', 'Redo (Ctrl/Cmd+Shift+Z)', editRedo),
+        tool('edit-reset', 'rotate', 'Back to the file', () => {
+            if (undo.length) change(() => undo[0])
+        }),
+        el('span', {className: 'spacer'}),
+        tool('edit-save-as', 'file-export', 'Save as… another file or format', () => saveWork(true)),
+        tool('edit-save', 'floppy-disk', 'Save into the file, in its format', () => saveWork(false), true),
+    )
+}
+
+function editUndo() {
+    if (!work || !undo.length) return
+    redo.push(work)
+    work = /** @type {Pixels} */ (undo.pop())
+    pick = null
+    showWork()
+}
+
+function editRedo() {
+    if (!work || !redo.length) return
+    undo.push(work)
+    work = /** @type {Pixels} */ (redo.pop())
+    pick = null
+    showWork()
+}
+
+function saveWork(/** @type {boolean} */ as) {
+    if (!work) return
+    vscode.postMessage({type: 'editSave', as, width: work.width, height: work.height, rgba: work.rgba})
+}
+
+/** The part picked, over the picture. */
+function showPick() {
+    const box = $('selection')
+    if (!pick || !work) {
+        box.hidden = true
+        $('edit-status').textContent = work ? `${work.width}×${work.height}${undo.length ? `, ${undo.length} change${undo.length === 1 ? '' : 's'}` : ''}` : ''
+        return
+    }
+    const s = scale()
+    Object.assign(box.style, {left: `${pick.x * s}px`, top: `${pick.y * s}px`, width: `${pick.w * s}px`, height: `${pick.h * s}px`})
+    box.hidden = false
+    $('edit-status').textContent = `picked ${pick.w}×${pick.h} at ${pick.x}, ${pick.y}`
+}
+
+// Picking a part: dragging over the picture.
+let dragFrom = /** @type {{x: number, y: number} | null} */ (null)
+const texelAt = (/** @type {MouseEvent} */ e) => {
+    const r = canvas.getBoundingClientRect()
+    const s = scale()
+    return {x: Math.max(0, Math.min(canvas.width, Math.round((e.clientX - r.left) / s))), y: Math.max(0, Math.min(canvas.height, Math.round((e.clientY - r.top) / s)))}
+}
+canvas.addEventListener('mousedown', e => {
+    if (state.view !== 'edit' || e.button !== 0) return
+    dragFrom = texelAt(e)
+    pick = null
+    showPick()
+    e.preventDefault()
+})
+window.addEventListener('mousemove', e => {
+    if (!dragFrom) return
+    const at = texelAt(e)
+    const x = Math.min(at.x, dragFrom.x)
+    const y = Math.min(at.y, dragFrom.y)
+    pick = {x, y, w: Math.abs(at.x - dragFrom.x), h: Math.abs(at.y - dragFrom.y)}
+    if (!pick.w || !pick.h) pick = null
+    showPick()
+})
+window.addEventListener('mouseup', () => dragFrom = null)
+
+// Remove Background: the picture as cut, the settings to cut it with.
+
+/** The picture as the file has it, while the cut one is shown. */
+let original = /** @type {{texture: Texture, size: number} | null} */ (null)
+/** The size of the file shown, for its info. */
+let shownSize = 0
+/** The settings (`rmbg.js`'s `cutSettings`). */
+let cut = /** @type {any} */ (null)
+let cutTimer = 0
+
+function askCut() {
+    clearTimeout(cutTimer)
+    cutTimer = setTimeout(() => {
+        $('cutout-status').textContent = 'Cutting…'
+        vscode.postMessage({type: 'cutout', cut})
+    }, 60)
+}
+
+/** The settings' controls, from the networks there are and the settings. */
+function setupCutout(/** @type {any} */ msg) {
+    cut = msg.settings
+    const box = $('cutout')
+    box.replaceChildren()
+    const set = (/** @type {string} */ k, /** @type {any} */ v) => {
+        cut[k] = v
+        askCut()
+    }
+    const range = (/** @type {string} */ k, /** @type {string} */ name, /** @type {number} */ min, /** @type {number} */ max, /** @type {number} */ step, /** @type {string} */ title) => {
+        const out = el('span', {className: 'value', textContent: String(cut[k])})
+        return el('label', {title}, name, el('input', {type: 'range', min, max, step, value: cut[k], oninput: (/** @type {Event} */ e) => {
+            const v = +(/** @type {HTMLInputElement} */ (e.target).value)
+            out.textContent = String(v)
+            set(k, v)
+        }}), out)
+    }
+    const check = (/** @type {string} */ k, /** @type {string} */ name, /** @type {string} */ title, /** @type {() => void} */ after = () => {}) =>
+        el('label', {title}, el('input', {type: 'checkbox', checked: cut[k], onchange: (/** @type {Event} */ e) => {
+            set(k, /** @type {HTMLInputElement} */ (e.target).checked)
+            after()
+        }}), name)
+    const networks = el('select', {title: 'The network that finds what is in front; one not downloaded is downloaded', onchange: (/** @type {Event} */ e) => set('model', /** @type {HTMLSelectElement} */ (e.target).value)},
+        ...msg.models.map((/** @type {any} */ m) => el('option', {value: m.id, selected: m.id === cut.model, textContent: `${m.state === 'ready' ? '✓ ' : m.state === 'update' ? '↑ ' : ''}${m.title}${m.size ? ` (${Math.round(m.size / 1048576)} MB)` : ''}`, title: m.about})))
+    if (!cut.model) cut.model = msg.models.find((/** @type {any} */ m) => m.state === 'ready')?.id ?? msg.models[0]?.id
+    networks.value = cut.model
+    const stickerControls = el('span', {className: 'group sticker'},
+        range('stickerWidth', 'Width', 0, 40, 1, 'The outline, in pixels'),
+        range('stickerFeather', 'Feather', 0, 10, 0.5, 'How far past it the outline fades'),
+        el('label', {title: 'The outline\'s colour'}, 'Colour', el('input', {type: 'color', value: cut.stickerColor, oninput: (/** @type {Event} */ e) => set('stickerColor', /** @type {HTMLInputElement} */ (e.target).value)})),
+        check('stickerPad', 'Grow', 'The picture made bigger by the outline, so none of it is cut off'))
+    const showSticker = () => stickerControls.classList.toggle('off', !cut.sticker)
+    box.append(
+        el('label', {}, 'Network', networks),
+        range('threshold', 'Strictness', 0, 254, 1, 'Under it clear, the rest stretched to opaque; 0: the mask as the network gives it'),
+        check('binary', 'Hard edge', 'Clear or opaque, nothing between'),
+        check('sticker', 'Sticker', 'An outline around what is left', showSticker),
+        stickerControls,
+        el('span', {className: 'spacer'}),
+        el('span', {id: 'cutout-status', className: 'info'}),
+        el('button', {className: 'icon primary', title: 'Save: write it beside the picture as .nobg.png; these settings become Remove Background\'s (the Explorer\'s too)', onclick: () => vscode.postMessage({type: 'cutoutSave', cut})}, el('i', {className: 'fa-solid fa-floppy-disk'})),
+    )
+    showSticker()
+    askCut()
+}
+
+/** The picture as cut. */
+function showCut(/** @type {any} */ msg) {
+    if (state.view !== 'cutout') return
+    if (msg.error) {
+        $('cutout-status').textContent = msg.error
+        $('cutout-status').classList.add('error')
+        return
+    }
+    $('cutout-status').classList.remove('error')
+    $('cutout-status').textContent = msg.ms ? `the network: ${msg.ms} ms` : ''
+    const t = {error: '', version: 'Without background', encoding: msg.title, alphaBits: 8, width: msg.width, height: msg.height, mips: [{width: msg.width, height: msg.height, error: '', rgba: msg.rgba}], cells: new Uint8Array(), flags: []}
+    show(/** @type {Texture} */ (t), msg.rgba.length)
 }
 
 $('as-icon').onclick = () => setView(state.view === 'icon' ? 'picture' : 'icon')
@@ -393,6 +748,24 @@ $('save').onclick = () => {
 
 document.addEventListener('keydown', e => {
     if (e.target instanceof HTMLInputElement) return
+    if (state.view === 'edit') {
+        const mod = e.metaKey || e.ctrlKey
+        if (mod && e.key.toLowerCase() === 'z') {
+            e.shiftKey ? editRedo() : editUndo()
+            e.preventDefault()
+            return
+        }
+        if (e.key === 'Enter' && pick) {
+            $('edit-crop').click()
+            e.preventDefault()
+            return
+        }
+        if (e.key === 'Escape' && pick) {
+            pick = null
+            showPick()
+            return
+        }
+    }
     if (e.key === '+' || e.key === '=') zoomBy(ZOOM_STEP)
     else if (e.key === '-') zoomBy(1 / ZOOM_STEP)
     else if (e.key === '0') setZoom('fit')
@@ -409,8 +782,29 @@ window.addEventListener('message', e => {
     const msg = e.data
     if (msg.type === 'texture') {
         if (msg.texture.error) fail(msg.texture.error)
-        else show(msg.texture, msg.size)
+        else if (state.view === 'edit' && work) {
+            // Saved (or changed on disk): the file as it is now.
+            original = {texture: msg.texture, size: msg.size}
+            setView('picture')
+        } else if (state.view === 'cutout' && original) {
+            // The file changed: cut again.
+            original = {texture: msg.texture, size: msg.size}
+            askCut()
+        } else {
+            shownSize = msg.size
+            show(msg.texture, msg.size)
+        }
         if (state.view === 'icon') setView('icon')
+        if ((state.view === 'cutout' && !cut) || (state.view === 'edit' && !work)) {
+            // Opened in Remove Background or Edit (the page's state kept): into it.
+            const v = state.view
+            state.view = 'picture'
+            setView(v)
+        }
+    } else if (msg.type === 'cutoutSetup') {
+        setupCutout(msg)
+    } else if (msg.type === 'cutout') {
+        showCut(msg)
     } else if (msg.type === 'view') {
         setView(msg.view)
     } else if (msg.type === 'icons') {

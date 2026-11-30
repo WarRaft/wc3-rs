@@ -19,6 +19,15 @@
  * file the conversion would write over is written over or skipped, asked
  * once. It runs with a progress that can be cancelled between pictures.
  *
+ * Edit (the viewer's): crop to a part dragged over the picture, trim
+ * edges that are all alike, make it square, rotate, flip, resize (to a
+ * size, to powers of two, to an icon's), each change undone and done
+ * again; saved into the file in its format (through the server's
+ * conversion), or as another file and format. The page does the changes.
+ *
+ * Remove Background (the viewer's): the picture cut as it's set, again
+ * as a setting changes (`rmbg.js`'s `previewer`); see `rmbg.js`.
+ *
  * As Icon (the viewer's) shows every set's icons made from the picture
  * (`server/src/icons.rs`), and the icon's settings in its `.bni` (the
  * picture's name, `.bni`): the page's changes are lines of that file's
@@ -84,18 +93,26 @@ const TARGETS = [
  * @param {(name: string, data: Uint8Array) => Promise<any>} deps.texture  the server's decoding
  * @param {(name: string, to: string, quality: number, mips: number, data: Uint8Array) => Promise<Uint8Array>} deps.convert  the server's conversion
  * @param {(name: string, settings: string, data: Uint8Array) => Promise<any>} deps.icons  the server's icons of a picture
+ * @param {{previewer: (uri: import('vscode').Uri) => any}} deps.rmbg  Remove Background (`rmbg.js`)
  * @param {string} deps.mapScheme  maps opened as folders
  * @param {(file: string) => string | null} deps.mapOf  the map a path inside one is in
  */
-function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
+function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapOf}) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
 
     /** The page, its script and style from `webview/`. */
     const html = webview => {
         const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
+        const fa = name => webview.asWebviewUri(Uri.joinPath(media, 'fontawesome', name))
+        const icon = (id, fa, title) => `<button id="${id}" class="icon" title="${title}"><i class="fa-solid fa-${fa}"></i></button>`
         return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<link rel="stylesheet" href="${fa('fontawesome.min.css')}">
+<style>
+@font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${fa('fa-solid-900.woff2')}") format("woff2"); }
+.fa-solid { font-family: "Font Awesome 6 Free"; font-weight: 900; }
+</style>
 <link rel="stylesheet" href="${asset('texture.css')}">
 </head><body>
 <div id="loading" class="message"><p>Decoding…</p></div>
@@ -106,21 +123,26 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
     <div class="group" id="channels"><span class="label" id="channels-label">Channels</span></div>
     <div class="group" id="background"><span class="label">Background</span></div>
     <div class="group zoom">
-      <button id="zoom-out" title="Zoom out (−)">−</button>
+      ${icon('zoom-out', 'magnifying-glass-minus', 'Zoom out (−)')}
       <span id="zoom-value" class="zoom-value"></span>
-      <button id="zoom-in" title="Zoom in (+)">+</button>
-      <button id="zoom-fit" title="Fit (0)">Fit</button>
-      <button id="zoom-1" title="Actual size (1)">1:1</button>
+      ${icon('zoom-in', 'magnifying-glass-plus', 'Zoom in (+)')}
+      ${icon('zoom-fit', 'expand', 'Fit the window (0)')}
+      ${icon('zoom-1', 'maximize', 'Actual size, 1:1 (1)')}
     </div>
     <div class="spacer"></div>
     <span id="info" class="info"></span>
-    <button id="as-icon" title="Every set's icons made from this picture, and its own settings (its .bni)">As Icon</button>
-    <button id="convert" title="Write this picture as BLP, PNG, TGA or JPEG beside it">Convert…</button>
-    <button id="remove-background" title="Write it without its background beside it (.nobg.png), by a network of your choice">Remove Background</button>
-    <button id="save" title="Save this mip as PNG">Save PNG</button>
+    <div class="group tools">
+      ${icon('edit', 'crop-simple', 'Edit: crop, trim, square, rotate, flip, resize; saved into the file or as another')}
+      ${icon('remove-background', 'wand-magic-sparkles', 'Remove Background: a network finds what is in front; how strict, a sticker\'s outline; Save writes .nobg.png')}
+      ${icon('as-icon', 'icons', 'As Icon: every set\'s icons made from this picture, and its own settings (its .bni)')}
+      ${icon('convert', 'file-export', 'Convert…: write it as BLP, PNG, TGA or JPEG beside it')}
+      ${icon('save', 'download', 'Save this mip as PNG…')}
+    </div>
   </div>
+  <div id="cutout" class="cutout" hidden></div>
+  <div id="edit-bar" class="cutout" hidden></div>
   <div id="stage" class="stage">
-    <div id="frame" class="frame checker"><canvas id="canvas"></canvas></div>
+    <div id="frame" class="frame checker"><canvas id="canvas"></canvas><div id="selection" class="selection" hidden></div></div>
     <div id="missing" class="message" hidden><p id="missing-text"></p></div>
   </div>
   <div id="icons" class="icons" hidden></div>
@@ -128,6 +150,7 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
     <span id="pixel" class="pixel" hidden>
       <span id="pos"></span><span id="swatch" class="swatch"></span><span id="rgba"></span><span id="hex"></span>
     </span>
+    <span id="edit-status" class="pixel"></span>
   </div>
 </div>
 <script nonce="${nonce}" src="${asset('texture.js')}"></script>
@@ -162,7 +185,52 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
             const icon = ['wpm', 'tga', 'shd', 'blp'].includes(ext) ? ext : 'blp'
             panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', `${icon}.svg`)
             webview.html = html(webview)
-            const view = {preview: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v})}
+            const view = {preview: null, cut: null, receive: msg => onMessage(msg), show: v => webview.postMessage({type: 'view', view: v})}
+            /**
+             * Edit's picture saved: into the file in its format (BLP at
+             * quality 90 with every mip), or as another file and format
+             * (`as`, or a format this doesn't write).
+             */
+            const saveEdited = async ({as, width, height, rgba}) => {
+                const ext = path.posix.extname(uri.path).slice(1).toLowerCase()
+                const writable = ['blp', 'png', 'tga', 'jpg', 'jpeg']
+                let target = uri
+                if (as || !writable.includes(ext)) {
+                    const picked = await window.showSaveDialog({
+                        defaultUri: uri.with({path: uri.path.replace(/\.[^./]+$/, writable.includes(ext) ? `.${ext}` : '.png')}),
+                        filters: {'BLP texture': ['blp'], 'PNG image': ['png'], 'TGA image': ['tga'], 'JPEG image': ['jpg', 'jpeg']},
+                        title: writable.includes(ext) ? 'Save as' : `Save as (a .${ext} isn't written here)`,
+                    })
+                    if (!picked) return
+                    target = picked
+                }
+                const to = path.posix.extname(target.path).slice(1).toLowerCase().replace('jpeg', 'jpg')
+                if (!['blp', 'png', 'tga', 'jpg'].includes(to)) throw new Error(`can't write a .${to}: BLP, PNG, TGA or JPEG`)
+                // As a TGA (top row first) for the server to write as the target.
+                const tga = Buffer.alloc(18 + width * height * 4)
+                tga.set([0, 0, 2], 0)
+                tga.writeUInt16LE(width, 12)
+                tga.writeUInt16LE(height, 14)
+                tga.set([32, 0x28], 16)
+                for (let i = 0; i < width * height; i++) tga.set([rgba[i * 4 + 2], rgba[i * 4 + 1], rgba[i * 4], rgba[i * 4 + 3]], 18 + i * 4)
+                await workspace.fs.writeFile(target, await convert('edited.tga', to, 90, 0, tga))
+                window.setStatusBarMessage(`WC3: ${workspace.asRelativePath(target)} written`, 4000)
+                if (target.toString() !== uri.toString()) await commands.executeCommand('vscode.open', target)
+            }
+            /** Remove Background's `wc3 rmbg` and the picture's mask, while it's shown. */
+            let cutter = null
+            const cutout = async cut => {
+                cutter ??= rmbg.previewer(uri)
+                try {
+                    const r = await cutter.preview(cut)
+                    if (!r) return
+                    view.cut = {width: r.width, height: r.height, ms: r.ms, title: r.title}
+                    webview.postMessage({type: 'cutout', width: r.width, height: r.height, ms: r.ms, title: r.title, rgba: new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength)})
+                } catch (e) {
+                    view.cut = {error: e instanceof Error ? e.message : String(e)}
+                    webview.postMessage({type: 'cutout', error: view.cut.error})
+                }
+            }
             views.set(uri.toString(), view)
 
             const settingsUri = uri.with({path: uri.path.replace(/\.[^./]+$/, '.bni')})
@@ -229,12 +297,24 @@ function registerImages(context, {texture, convert, icons, mapScheme, mapOf}) {
                 if (msg.type === 'ready') return load()
                 if (msg.type === 'save') return saveMip(uri, msg.mip, msg.png).catch(fail)
                 if (msg.type === 'convert') return commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
-                if (msg.type === 'removeBackground') return commands.executeCommand('wc3.image.removeBackground', uri).then(undefined, fail)
+                if (msg.type === 'editSave') return saveEdited(msg).catch(fail)
+                if (msg.type === 'cutoutSetup') {
+                    cutter ??= rmbg.previewer(uri)
+                    return webview.postMessage({type: 'cutoutSetup', models: cutter.models(), settings: cutter.settings()})
+                }
+                if (msg.type === 'cutout') return cutout(msg.cut)
+                if (msg.type === 'cutoutSave') return (cutter ??= rmbg.previewer(uri)).save(msg.cut).catch(fail)
+                if (msg.type === 'cutoutLeave') {
+                    cutter?.dispose()
+                    cutter = null
+                    return undefined
+                }
                 if (msg.type === 'icons') return preview()
                 if (msg.type === 'iconSetting') return setSetting(msg.key, msg.value).catch(fail)
                 return undefined
             }
             panel.onDidDispose(() => {
+                cutter?.dispose()
                 views.delete(uri.toString())
                 subscriptions.forEach(d => d.dispose())
             })
