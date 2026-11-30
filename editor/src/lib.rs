@@ -192,27 +192,7 @@ impl Editor {
             ClientMsg::NewMap { root: into, width, height, tileset, fill } => {
                 // A new map's files in the root, then the map opened: its
                 // tileset's ground tiles and cliffs the game's.
-                let made = std::fs::read_to_string(root.join("wc3.bni")).map_err(|e| e.to_string()).and_then(|src| {
-                    let (project, _) = wc3_server::project::load(root, &src);
-                    let reforged = project.game.iter().any(|g| wc3_server::casc::is_storage(g));
-                    let (game, _) = wc3_server::game::Lookup::of(&project).open();
-                    let letter = tileset.chars().next().unwrap_or('L');
-                    let choice = newmap::tilesets(&game).into_iter().find(|t| t.letter == letter);
-                    let map = match choice {
-                        Some(t) => newmap::NewMap {
-                            width,
-                            height,
-                            reforged,
-                            tileset: letter as u8,
-                            fill: if fill.is_empty() { t.ground[0].0.clone() } else { fill },
-                            ground: t.ground.into_iter().map(|(id, _)| id).collect(),
-                            cliffs: t.cliffs,
-                        },
-                        // Without the game's tables: World Editor's first.
-                        None => newmap::NewMap::lordaeron(width, height, reforged),
-                    };
-                    newmap::write(std::path::Path::new(&into), &map)
-                });
+                let made = newmap::make(root, std::path::Path::new(&into), width, height, tileset.chars().next().unwrap_or('L'), &fill);
                 if let Err(message) = made {
                     write(output, &ServerMsg::Error { message: format!("The new map wasn't made: {message}") })?;
                     return Ok(());

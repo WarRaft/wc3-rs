@@ -259,6 +259,40 @@ pub fn files(n: &NewMap) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
 /// missing) or a map (inside it, as any change to it). A file the root
 /// has already is left as it is: a new map is made only where there's
 /// none.
+/// A new map for the project in `project` (its folder): `width` by
+/// `height` cells of `tileset`'s (its letter; Lordaeron Summer's grass
+/// without the game's tables), its ground `fill` (a tile of it; the
+/// tileset's first when empty), for Reforged when the project's game is
+/// a Reforged install; its files written into `into` (a root: a folder
+/// or a map). What the World Editor's New Map makes, and the MCP
+/// server's `map_new`.
+pub fn make(project: &std::path::Path, into: &std::path::Path, width: u32, height: u32, tileset: char, fill: &str) -> Result<NewMap, String> {
+    let src = std::fs::read_to_string(project.join(wc3_server::project::MANIFEST)).map_err(|e| format!("{}: {e}", project.display()))?;
+    let (p, _) = wc3_server::project::load(project, &src);
+    let reforged = p.game.iter().any(|g| wc3_server::casc::is_storage(g));
+    let (game, _) = wc3_server::game::Lookup::of(&p).open();
+    let map = match tilesets(&game).into_iter().find(|t| t.letter == tileset) {
+        Some(t) => {
+            if !fill.is_empty() && !t.ground.iter().any(|(id, _)| id == fill) {
+                return Err(format!("{fill} isn't one of {}'s ground tiles: {}", t.name, t.ground.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+            NewMap {
+                width,
+                height,
+                reforged,
+                tileset: tileset as u8,
+                fill: if fill.is_empty() { t.ground[0].0.clone() } else { fill.to_string() },
+                ground: t.ground.into_iter().map(|(id, _)| id).collect(),
+                cliffs: t.cliffs,
+            }
+        }
+        // Without the game's tables: World Editor's first.
+        None => NewMap::lordaeron(width, height, reforged),
+    };
+    write(into, &map)?;
+    Ok(map)
+}
+
 pub fn write(root: &std::path::Path, n: &NewMap) -> Result<(), String> {
     let made = files(n)?;
     if wc3_server::map::is_map_name(root) {

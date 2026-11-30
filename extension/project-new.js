@@ -25,45 +25,18 @@ const {window, workspace, commands, Uri} = require('vscode')
 const value = v => /^[\w./:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 
 /**
- * `wc3.bni`'s text: each section with what it's for.
+ * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
+ * the MCP server's `project_new` writes the same), a value left out a
+ * comment showing one.
  * @param {{game?: string, root?: string, code?: string, icons?: boolean}} o
  */
 function manifest(o) {
-    const lines = [
-        '// The project: a map and the code that makes it. Its sections, each',
-        '// optional (an empty file is a project too). Hover a key for its help.',
-        '',
-        '// The game it\'s for: its folder (Warcraft III 1.26, a Reforged install,',
-        '// UjAPI ...). Its files are under the map\'s: the map can replace any.',
-        '[project]',
-        o.game ? `game=${value(o.game)}` : '// game="C:/Games/Warcraft III"',
-        '',
-        '// The map: its roots, the first lowest; a root is a folder of the map\'s',
-        '// files (best: in version control) or a map. A file in a later root',
-        '// replaces the same file in an earlier one.',
-        '[map]',
-        o.root ? `root=${value(o.root)}` : '// root=map',
-        '',
-        '// The code (JASS, vJASS, Zinc, cJass, Lua, AngelScript): folders and masks.',
-        '[code]',
-        o.code ? `sources=${value(o.code)}` : '// sources=src',
-        '',
-        '// A build: the map made of the roots and the code (WC3: Build Map).',
-        '// Another [build] with a name= is another build: debug, release ...',
-        '[build]',
-        'out=build/map.w3x',
-        '',
-        '// Icons made from pictures (the image viewer\'s As Icon): their sources\' folder,',
-        '// never built into the map; BTN, DISBTN ... made when the map names them.',
-        '[icons]',
-        o.icons ? 'source=icons' : '// source=icons',
-        '',
-        '// Test Map: how the game is run with the build.',
-        '// [test]',
-        '// window=1',
-        '',
-    ]
-    return lines.join('\n')
+    const template = fs.readFileSync(path.join(__dirname, 'wc3.bni.template'), 'utf8')
+    return template
+        .replace('{game}', o.game ? `game=${value(o.game)}` : '// game="C:/Games/Warcraft III"')
+        .replace('{root}', o.root ? `root=${value(o.root)}` : '// root=map')
+        .replace('{code}', o.code ? `sources=${value(o.code)}` : '// sources=src')
+        .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
 }
 
 /**
