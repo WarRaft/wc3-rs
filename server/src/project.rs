@@ -146,6 +146,9 @@ impl Project {
             if let Some(v) = self.graphics.shadow_strength {
                 t += &format!("shadow_strength={v}\n");
             }
+            if let Some(on) = self.graphics.water {
+                t += &format!("water={}\n", u8::from(on));
+            }
         }
         Some(t)
     }
@@ -161,6 +164,8 @@ pub struct Graphics {
     /// `shadow_strength=`: how much of the sun a shadow takes,
     /// [`Graphics::STRENGTH`].
     pub shadow_strength: Option<f32>,
+    /// `water=1|0`: wc3-run's own water (0: the game's).
+    pub water: Option<bool>,
 }
 
 impl Graphics {
@@ -170,7 +175,7 @@ impl Graphics {
 
     /// Whether anything is set (else no `war3map.bni`).
     pub fn any(&self) -> bool {
-        self.shadows.is_some() || self.shadow_strength.is_some()
+        self.shadows.is_some() || self.shadow_strength.is_some() || self.water.is_some()
     }
 }
 
@@ -728,6 +733,8 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     match (name, one.as_deref()) {
                         ("shadows", Some(v @ ("1" | "0"))) => project.graphics.shadows = Some(v == "1"),
                         ("shadows", _) => issues.push(at_name(key, Level::Error, "'shadows' is 1 or 0".into())),
+                        ("water", Some(v @ ("1" | "0"))) => project.graphics.water = Some(v == "1"),
+                        ("water", _) => issues.push(at_name(key, Level::Error, "'water' is 1 or 0".into())),
                         ("shadow_strength", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
                             Some(x) if Graphics::STRENGTH.contains(&x) => project.graphics.shadow_strength = Some(x),
                             _ => issues.push(at_name(key, Level::Error, format!("'shadow_strength' is a number from {} to {}", Graphics::STRENGTH.start(), Graphics::STRENGTH.end()))),
@@ -812,7 +819,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
-        "graphics" => "shadows' or 'shadow_strength",
+        "graphics" => "shadows', 'shadow_strength' or 'water",
         "features" => "wc3run' or 'replacements",
         _ => "?",
     };
