@@ -532,8 +532,11 @@ enable=0
   finding and the setup page that told how to install it are gone
   (the user's call, 2026-12-01: no installers' windows, the launch
   simple); `command=` still runs the game any other way.
-  Run for real (2026-12-01): a melee map runs; the Diablo map of the
-  e2e tests falls in wc3-run (SIGSEGV some 20 s in), wc3-run's to fix.
+  Run for real (2026-12-01): a melee map runs, and the Diablo map of the
+  e2e tests. It first fell (SIGSEGV some 20 s in): its build had
+  TriggerData's backquoted presets escaped twice
+  (`"ReplaceableTextures\\\\CameraMasks\\\\White_mask.blp"`), so the game found
+  no texture; wtg-rs now quotes them as they are, as World Editor does.
 - **Project Settings** (`wc3.projectSettings`: the gear over `wc3.bni`,
   the palette; `extension/project-settings.js`, `webview/settings.js`):
   every setting of `[project]`, `[map]`, `[code]`, each `[build]`,
