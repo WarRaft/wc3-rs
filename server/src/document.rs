@@ -56,6 +56,15 @@ pub enum Language {
     Mdl,
 }
 
+/// How a BNI file at `path` is read: a `.txt` (or `.ini`) as the game
+/// reads its tables (the game's own files, a map's `war3mapSkin.txt` ...,
+/// the editor's `TriggerData.txt` and its patches); anything else is one of
+/// our text forms (`wc3.bni`, `.bni`, the object data's text ...).
+pub fn bni_reading(path: Option<&Path>) -> bni_rs::Reading {
+    let game = path.and_then(|p| p.extension()).and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("ini"));
+    if game { bni_rs::Reading::Game } else { bni_rs::Reading::Text }
+}
+
 impl Language {
     pub fn from_id(id: &str) -> Option<Language> {
         Some(match id {

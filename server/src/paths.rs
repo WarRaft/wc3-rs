@@ -91,7 +91,7 @@ fn is_sep(c: char) -> bool {
 /// rooted at `root`, as links. Parts that name nothing on disk (yet)
 /// aren't links.
 pub fn links(root: &Path, src: &str) -> Vec<Link> {
-    let doc = bni_rs::parse(src);
+    let doc = bni_rs::parse_text(src);
     let mut out = Vec::new();
     for (item, _) in path_items(&doc) {
         for field in &item.fields {
@@ -124,7 +124,7 @@ pub fn links(root: &Path, src: &str) -> Vec<Link> {
 /// The entries that complete the path at `line`, codepoint column `col`
 /// (1-based), if the cursor is in a path value of the manifest `src`.
 pub fn complete(root: &Path, src: &str, line: usize, col: usize) -> Option<Completion> {
-    let doc = bni_rs::parse(src);
+    let doc = bni_rs::parse_text(src);
     let (item, files) = path_items(&doc).find(|(i, _)| i.line == line && col > i.eq.start_col)?;
     // The field the cursor is in; past the last one, or with none yet
     // (`game=`), a new one starting at the cursor.

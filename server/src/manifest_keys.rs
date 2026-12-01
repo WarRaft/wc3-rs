@@ -174,6 +174,26 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        name: "features",
+        many: false,
+        title: "Features (wc3-run)",
+        help: "What the map asks of wc3-run beyond the original game, built into it as `war3map.bni`. Every player of a game reads the same map, so has the same features; a map asking none plays as the original's.",
+        keys: &[
+            key("wc3run", Kind::Flag, "0", "The native `WC3RunVersion takes nothing returns integer`: the map can tell it runs in wc3-run (its version; 0 elsewhere)."),
+            key("replacements", Kind::Flag, "0", "Every proven replacement of the game's functions on: the original's behaviour, faster."),
+        ],
+    },
+    Section {
+        name: "graphics",
+        many: false,
+        title: "Graphics (wc3-run)",
+        help: "How wc3-run draws the map, as its maker allows: built into the map as `war3map.bni`, which wc3-run reads when the game opens the map (the game itself doesn't). Left out: wc3-run's own.",
+        keys: &[
+            key("shadows", Kind::Flag, "1", "The sun's shadows of wc3-run: buildings, trees, units and hills casting them. 0 for a map whose light isn't a sun's (a dungeon lit by torches)."),
+            key("shadow_strength", Kind::Number, "0.5", "How much of the sun a shadow takes, 0.2 to 0.8: lighter, the shadows hardly show; darker, they hide what's in them."),
+        ],
+    },
+    Section {
         name: "icons",
         many: false,
         title: "Icons",

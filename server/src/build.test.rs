@@ -438,3 +438,29 @@ fn the_icons_the_map_names_are_made_into_it_and_their_sources_left_out() {
     assert_eq!(a.read_file("ReplaceableTextures\\CommandButtons\\BTNFire.blp").unwrap(), b"mine");
     assert!(a.read_file("ReplaceableTextures\\CommandButtonsDisabled\\DISBTNFire.blp").is_ok());
 }
+
+#[test]
+fn features_and_graphics_built_into_the_map_as_war3map_bni() {
+    let tmp = crate::project::tests::TempDir::new("graphics");
+    let root = &tmp.0;
+    let info = w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap();
+    crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info)]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/main.j"), "function main takes nothing returns nothing\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n").unwrap();
+    let manifest = "[map]\nroot=base.w3x\n[code]\nsources=src\n[build]\n";
+    // Nothing set: no file.
+    std::fs::write(root.join("wc3.bni"), manifest).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file("war3map.bni"));
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}[graphics]\nshadows=1\nshadow_strength=0.35\n[features]\nwc3run=1\n")).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let text = String::from_utf8(storm_rs::archive::MpqArchive::open(&b.out).unwrap().read_file("war3map.bni").unwrap()).unwrap();
+    assert!(text.ends_with("[features]\nwc3run=1\n[graphics]\nshadows=1\nshadow_strength=0.35\n"), "{text}");
+    // As the game reads it (wc3-run reads it so).
+    let t = bni_rs::game::read(text.as_bytes());
+    assert_eq!((t.get("features", "wc3run", 0), t.get("graphics", "shadow_strength", 0)), (Some("1"), Some("0.35")));
+    // Out of the norms: said.
+    let (_, issues) = crate::project::load(root, "[graphics]\nshadow_strength=0.95\nshadows=yes\nbloom=1\n");
+    let said: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+    assert_eq!(said, ["'shadow_strength' is a number from 0.2 to 0.8", "'shadows' is 1 or 0", "unknown setting 'bloom' in [graphics] (expected 'shadows' or 'shadow_strength')"]);
+}

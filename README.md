@@ -474,6 +474,9 @@ enable=0
 | `[test]`    | `player1` … `player24` | comma-separated, any order: `user`, `computer` or `observer`; `human`, `orc`, `nightelf`, `undead` or `random`; `easy`, `normal`, `hard`; `team:N`, `color:N` (from 1), `handicap:N` (50–100), `script:"AI\my.ai"` (a computer's own AI) | the game's slots (a `.wgc`, below): `player1=user,human`, `player2=computer,orc,hard`, `player3=observer` |
 | `[test]`    | `speed`   | `0` paused, `1` 100%, `4` 400% …         | the game's speed (a `.wgc`) |
 | `[test]`    | `fog`, `victory` | `1` or `0`                        | the fog of war, victory and defeat; `0` off (a `.wgc`) |
+| `[features]` | `wc3run`, `replacements` | `1` or `0`                  | what the map asks of wc3-run beyond the original game (`WC3RunVersion`; every proven replacement on), built into the map as `war3map.bni` |
+| `[graphics]` | `shadows` | `1` or `0`                               | wc3-run's sun shadows in this map (`0`: a map whose light isn't a sun's); `war3map.bni` |
+| `[graphics]` | `shadow_strength` | a number from `0.2` to `0.8`     | how much of the sun a shadow takes; `0.5` without it; `war3map.bni` |
 
 - **`[external]`: JassHelper's tools.** A build runs each `//! external
   NAME args` and `//! externalblock [extension=x] NAME args` ... `//! i
@@ -3666,7 +3669,9 @@ aren't lint: they can't be turned off. The rules are defined in
 | `item-outside-section`           | BNI                          | on      | a `key=value` before the first `[section]` |
 | `empty-section-name`             | BNI                          | on      | a `[]` section header |
 | `duplicate-section`              | BNI                          | on      | a section header repeated in the file |
-| `unclosed-section-header`        | BNI                          | on      | a section header missing its `]` |
+| `ignored-after-header`           | BNI                          | on      | text after a section header's `]`, which the game ignores |
+| `comment-in-value`               | BNI                          | on      | `//` after a text value in a file the game reads: to the game it's part of the value (a comment only starts a line; after a number it's harmless) |
+| `spaces-in-key`                  | BNI                          | on      | spaces at a key's start or end (`Name = x`): the game looks the key up with them, so `Name` isn't found |
 | `unterminated-string`            | BNI                          | on      | a quoted string with no closing `"` |
 | `unknown-name`                   | JASS, FDF                    | on      | a function, variable or type declared nowhere: in the file, the files of its project, the game's scripts it runs with (see below); a frame an FDF block inherits that no frame file declares (its project's, the game's) |
 | `missing-file`                   | FDF, TOC                     | on      | a frame file a `.toc` lists, or an FDF string names as a `.fdf` (`IncludeFile`), that's neither the project's nor the game's |

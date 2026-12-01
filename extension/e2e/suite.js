@@ -92,7 +92,7 @@ async function steps(only) {
             check(!!me && api.settingsPages.get(manifest.fsPath) === me, 'the page open, of the project')
             await until(() => me.state().test, 'Test Map\'s state asked for', 30000)
             const st = me.state()
-            check(st.sections.map(s => s.name).join(',') === 'project,map,code,build,test,icons', `the sections: ${st.sections.map(s => s.name)}`)
+            check(st.sections.map(s => s.name).join(',') === 'project,map,code,build,test,features,graphics,icons', `the sections: ${st.sections.map(s => s.name)}`)
             check(st.sections.every(s => s.help && s.keys.every(k => k.help)), 'each section and setting with its help')
             check(st.values.find(v => v.name === 'build').places.length === 2, 'the two builds read')
             log(`  Test Map: ${JSON.stringify(st.test)}`)

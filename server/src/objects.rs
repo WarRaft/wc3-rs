@@ -217,7 +217,7 @@ pub fn hover(text: &str, pos: crate::document::Position, meta: &Meta) -> Option<
 
 fn hover_with(text: &str, pos: crate::document::Position, meta: &Metadata) -> Option<String> {
     let lines = crate::document::LineIndex::new(text);
-    let doc = bni_rs::parse(text);
+    let doc = bni_rs::parse_text(text);
     let at = w3abdhqtu_rs::field_at(&doc, pos.line as usize + 1, lines.column(text, pos), meta)?;
     let id = w3abdhqtu_rs::id_text(at.field);
     if meta.is_empty() {
@@ -312,7 +312,7 @@ pub fn hints(text: &str, first: u32, last: u32, meta: &Meta) -> String {
 }
 
 fn hints_with(text: &str, first: u32, last: u32, meta: &Metadata) -> String {
-    let doc = bni_rs::parse(text);
+    let doc = bni_rs::parse_text(text);
     let lines = crate::document::LineIndex::new(text);
     let found = w3abdhqtu_rs::field_hints(&doc, meta, first as usize + 1, last as usize + 1);
     let items: Vec<String> = found
@@ -354,11 +354,11 @@ pub fn diagnostics(
         for b in w3o_rs::text::blocks(text) {
             match b.kind {
                 None => {
-                    let bni = bni_rs::parse(&b.text).errors;
+                    let bni = bni_rs::parse_text(&b.text).errors;
                     errors.extend(w3o_rs::text::header(&b.text).into_iter().filter(|e| !bni.contains(e)));
                 }
                 Some(kind) => {
-                    let block = bni_rs::parse(&b.text);
+                    let block = bni_rs::parse_text(&b.text);
                     let (e, l) = diagnostics_with(&block, meta.map(|m| m.of(kind)));
                     errors.extend(e);
                     lint.extend(l);

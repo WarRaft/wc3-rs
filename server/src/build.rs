@@ -217,6 +217,10 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         }
     }
 
+    // What the map asks of wc3-run ([features], [graphics]): war3map.bni.
+    if let Some(text) = project.run_file() {
+        made.push(("war3map.bni".into(), text.into_bytes()));
+    }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.

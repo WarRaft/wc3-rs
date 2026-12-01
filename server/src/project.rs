@@ -111,6 +111,67 @@ pub struct Project {
     pub test: Test,
     /// `[icons]`: icons made from their sources (`crate::icons`).
     pub icons: Icons,
+    /// `[graphics]`: how wc3-run draws the map, built into it as
+    /// `war3map.bni` (`crate::build`).
+    pub graphics: Graphics,
+    /// `[features]`: what the map asks of wc3-run beyond the original
+    /// game ([`FEATURES`]'s names on), built into `war3map.bni` too.
+    pub features: Vec<String>,
+}
+
+/// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
+/// `game::features::FEATURES`.
+pub const FEATURES: &[&str] = &["wc3run", "replacements"];
+
+impl Project {
+    /// `war3map.bni`'s text, what the map asks of wc3-run (`[features]`,
+    /// `[graphics]`); none when it asks nothing. Read by wc3-run as the
+    /// game reads its tables: plain `key=value` lines.
+    pub fn run_file(&self) -> Option<String> {
+        if self.features.is_empty() && !self.graphics.any() {
+            return None;
+        }
+        let mut t = String::from("// What this map asks of wc3-run: the project's [features] and [graphics] (wc3.bni).\n");
+        if !self.features.is_empty() {
+            t += "[features]\n";
+            for f in &self.features {
+                t += &format!("{f}=1\n");
+            }
+        }
+        if self.graphics.any() {
+            t += "[graphics]\n";
+            if let Some(on) = self.graphics.shadows {
+                t += &format!("shadows={}\n", u8::from(on));
+            }
+            if let Some(v) = self.graphics.shadow_strength {
+                t += &format!("shadow_strength={v}\n");
+            }
+        }
+        Some(t)
+    }
+}
+
+/// `[graphics]`: wc3-run's drawing of the map, as its maker allows it
+/// (`war3map.bni` in the map built; the game itself doesn't read it).
+/// Left out: wc3-run's own.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Graphics {
+    /// `shadows=1|0`: the sun's shadows of wc3-run.
+    pub shadows: Option<bool>,
+    /// `shadow_strength=`: how much of the sun a shadow takes,
+    /// [`Graphics::STRENGTH`].
+    pub shadow_strength: Option<f32>,
+}
+
+impl Graphics {
+    /// What `shadow_strength` may be: lighter, the shadows hardly show;
+    /// darker, they hide what's in them.
+    pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.2..=0.8;
+
+    /// Whether anything is set (else no `war3map.bni`).
+    pub fn any(&self) -> bool {
+        self.shadows.is_some() || self.shadow_strength.is_some()
+    }
 }
 
 /// `[icons]`: where the icons' sources are, and how they're made
@@ -442,7 +503,7 @@ pub fn is_manifest(path: &Path) -> bool {
 /// and the rest still apply. BNI syntax errors and BNI lint aren't
 /// repeated here; those come from `bni-rs` itself.
 pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
-    let doc = bni_rs::parse(src);
+    let doc = bni_rs::parse_text(src);
     let mut build_places: Vec<(usize, usize, usize)> = Vec::new();
     let mut project = Project {
         root: root.to_path_buf(),
@@ -637,6 +698,44 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
+            "features" => {
+                for item in items {
+                    let Some(name) = key_of(item, &mut issues) else { continue };
+                    let key = item.key.as_ref().expect("a key");
+                    if !FEATURES.contains(&name) {
+                        unknown_key(item, "features", &mut issues);
+                        continue;
+                    }
+                    match item.fields.as_slice() {
+                        [f] if f.text().trim() == "1" => {
+                            if !project.features.iter().any(|x| x == name) {
+                                project.features.push(name.to_string());
+                            }
+                        }
+                        [f] if f.text().trim() == "0" => project.features.retain(|x| x != name),
+                        _ => issues.push(at_name(key, Level::Error, format!("'{name}' is 1 or 0"))),
+                    }
+                }
+            }
+            "graphics" => {
+                for item in items {
+                    let Some(name) = key_of(item, &mut issues) else { continue };
+                    let key = item.key.as_ref().expect("a key");
+                    let one = match item.fields.as_slice() {
+                        [f] => Some(f.text().trim().to_string()),
+                        _ => None,
+                    };
+                    match (name, one.as_deref()) {
+                        ("shadows", Some(v @ ("1" | "0"))) => project.graphics.shadows = Some(v == "1"),
+                        ("shadows", _) => issues.push(at_name(key, Level::Error, "'shadows' is 1 or 0".into())),
+                        ("shadow_strength", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
+                            Some(x) if Graphics::STRENGTH.contains(&x) => project.graphics.shadow_strength = Some(x),
+                            _ => issues.push(at_name(key, Level::Error, format!("'shadow_strength' is a number from {} to {}", Graphics::STRENGTH.start(), Graphics::STRENGTH.end()))),
+                        },
+                        _ => unknown_key(item, "graphics", &mut issues),
+                    }
+                }
+            }
             "icons" => {
                 for item in items {
                     let Some(name) = key_of(item, &mut issues) else { continue };
@@ -662,7 +761,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test] or [icons])"),
+                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics] or [features])"),
             )),
         }
     }
@@ -713,6 +812,8 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
+        "graphics" => "shadows' or 'shadow_strength",
+        "features" => "wc3run' or 'replacements",
         _ => "?",
     };
     issues.push(at_name(

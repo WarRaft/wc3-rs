@@ -35,3 +35,12 @@ out=build/map.w3x
 // player2=computer,orc,hard
 // speed=1
 // fog=1
+
+// What the map asks of wc3-run (built into it as war3map.bni; the game
+// itself doesn't read it): features beyond the original game ...
+// [features]
+// wc3run=1
+// ... and its drawing: the sun's shadows, as the map allows.
+// [graphics]
+// shadows=1
+// shadow_strength=0.5

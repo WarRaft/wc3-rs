@@ -173,7 +173,7 @@ pub struct Set {
 /// Reads a set file `src` of the set at `origin`; `parent` gives the set
 /// it extends by name.
 pub fn parse_set(src: &str, origin: Origin, parent: &dyn Fn(&str) -> Option<Set>) -> Set {
-    let doc = bni_rs::parse(src);
+    let doc = bni_rs::parse_text(src);
     let fallback = match &origin {
         Origin::Builtin(n) => n.clone(),
         Origin::Folder(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -280,8 +280,8 @@ pub fn sets(source: &Path) -> Vec<Set> {
     while !left.is_empty() {
         let before = left.len();
         left.retain(|(file, src)| {
-            let wants = bni_rs::parse(src).section("set").and_then(|s| s.get("extends").next().map(|i| i.value_text().trim().to_string()));
-            let own = bni_rs::parse(src).section("set").and_then(|s| s.get("name").next().map(|i| i.value_text().trim().to_string()));
+            let wants = bni_rs::parse_text(src).section("set").and_then(|s| s.get("extends").next().map(|i| i.value_text().trim().to_string()));
+            let own = bni_rs::parse_text(src).section("set").and_then(|s| s.get("name").next().map(|i| i.value_text().trim().to_string()));
             if wants.as_ref().is_some_and(|w| !out.iter().any(|s| &s.name == w) && own.as_ref() != Some(w)) {
                 return true;
             }
@@ -324,7 +324,7 @@ pub struct IconSettings {
 
 /// Reads an icon's `.bni` text.
 pub fn parse_icon(src: &str) -> IconSettings {
-    let doc = bni_rs::parse(src);
+    let doc = bni_rs::parse_text(src);
     let mut out = IconSettings::default();
     for item in doc.section("icon").map(|s| s.items.as_slice()).unwrap_or_default() {
         let Some(key) = item.key.as_ref().map(|k| k.text.trim().to_string()) else { continue };

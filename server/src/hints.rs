@@ -50,7 +50,7 @@ pub fn has_colors(path: &Path) -> bool {
 /// character, red, green, blue, alpha], ...]`, the range being the
 /// value's, in editor coordinates.
 pub fn colors(text: &str, path: &Path) -> String {
-    let doc = bni_rs::parse(text);
+    let doc = bni_rs::parse_text(text);
     let lines = LineIndex::new(text);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let found = match ext.as_str() {
@@ -245,7 +245,7 @@ pub fn hints(
     if ext == "wtg" {
         return triggers(text, &lines, range);
     }
-    let doc = bni_rs::parse(text);
+    let doc = bni_rs::parse_text(text);
     // What's placed (`war3map.doo`, `war3mapUnits.doo`): its header is
     // `[doodads]` or `[units]`.
     let placed = ext == "doo" && doc.sections.first().is_some_and(|h| matches!(h.name.text.as_str(), "doodads" | "units"));

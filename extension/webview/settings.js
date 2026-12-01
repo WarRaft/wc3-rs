@@ -76,7 +76,7 @@
                     ...options.map(([val, label]) => h('option', {value: val, selected: v === val}, label)))
             }
             return h('input', {
-                type: k.kind === 'number' ? 'number' : 'text', value: v, spellcheck: false,
+                type: k.kind === 'number' ? 'number' : 'text', step: k.kind === 'number' ? 'any' : undefined, value: v, spellcheck: false,
                 placeholder: k.kind === 'player' ? 'player2=computer,orc,hard' : k.kind === 'mask' ? 'src/**/*.j' : k.many ? '' : placeholder,
                 dataset: {id: fid, list: id, ...(isExtra ? {extra: '1'} : {})}, oninput: () => typed(id),
             })

@@ -98,15 +98,16 @@ fn a_file_s_settings_are_its_project_s_under_its_header() {
 
 #[test]
 fn unknown_sections_and_keys_are_warnings() {
+    // (`=x` is no setting: a line's first character is its key's, so
+    // it has no `=`; the parse says so.)
     let src = "[jas]\ndialect=vjass\n[project]\nsource=src\n=x\n";
     let (_, issues) = load(Path::new("/p"), src);
     let messages: Vec<_> = issues.iter().map(|i| (i.line, i.message.as_str())).collect();
     assert_eq!(
         messages,
         vec![
-            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test] or [icons])"),
+            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics] or [features])"),
             (4, "unknown setting 'source' in [project] (expected 'game', 'hd', 'de' or 'locale')"),
-            (5, "setting without a name"),
         ]
     );
     assert!(issues.iter().all(|i| i.level == Level::Warning));

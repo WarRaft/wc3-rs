@@ -700,7 +700,7 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // its line, calls with their own syntax (`wtg_rs::text::parse_bni`).
     // An AI file's text form too (its conditions' tests are such calls).
     let triggers_text = doc.path.as_deref().is_some_and(|p| crate::triggers::has_call_values(p) || crate::ai::is_ai_file(p));
-    let parsed = if triggers_text { wtg_rs::text::parse_bni(out.text) } else { bni_rs::parse(out.text) };
+    let parsed = if triggers_text { wtg_rs::text::parse_bni(out.text) } else { bni_rs::Parser::parse_as(out.text, crate::document::bni_reading(doc.path.as_deref()), &|_| false) };
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
     // The text form of object data (`.w3a` ...): what it can't save, and
     // what the game's metadata says is wrong with its fields.
@@ -985,7 +985,7 @@ pub fn semantic_tokens(doc: &Document, project: Option<&Project>) -> Vec<u32> {
         Language::Bni if doc.path.as_deref().is_some_and(crate::triggers::is_trg_file) => {
             wtg_rs::text::encoded_trigger_semantic_tokens(text)
         }
-        Language::Bni => bni_rs::encoded_semantic_tokens(text),
+        Language::Bni => bni_rs::encoded_semantic_tokens_as(text, crate::document::bni_reading(doc.path.as_deref())),
         Language::Slk => slk_rs::encoded_semantic_tokens(text),
         Language::Wts => wts_rs::encoded_semantic_tokens(text),
         Language::Txt2 => txt2_rs::semantic::encoded_semantic_tokens(text),
