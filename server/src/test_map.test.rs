@@ -41,7 +41,7 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     let (project, _) = crate::project::load(&dir, &format!("{src}[test]\ngame=wrapper/drive_c/Warcraft III\n"));
     assert_eq!(game_folder(&project), Some(wrapped));
     // A wrong setting said.
-    let (_, issues) = crate::project::load(&dir, "[test]\nwindow=yes\nspeed=2\n");
+    let (_, issues) = crate::project::load(&dir, "[test]\nwindow=yes\nspeed=fast\n");
     assert_eq!(issues.len(), 2, "{issues:?}");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -65,5 +65,36 @@ fn reforged_run_by_itself() {
     assert!(l.program.ends_with("Warcraft III.exe") && l.args[2].contains("Documents"), "{l:?}");
     // The game's folder is it.
     assert_eq!(game_folder(&project).is_some(), cfg!(any(target_os = "macos", windows)));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_game_configuration_loaded_instead() {
+    let dir = std::env::temp_dir().join(format!("wc3-test-map-wgc-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("War3.exe"), b"").unwrap();
+    let src = format!(
+        "[project]\ngame={}\n[test]\nmap=\"Maps\\Melee\\(2)HillsOfGlory.w3m\"\nspeed=4\nfog=0\nplayer1=computer,human\nplayer2=computer,orc,hard\nplayer3=observer\nplayer3=user,orc\nplayer4=user\n",
+        game.display()
+    );
+    let (project, issues) = crate::project::load(&dir, &src);
+    // player3 twice (the first kept), player4 without its race.
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(project.test.configured());
+    assert_eq!(project.test.players.len(), 3);
+    assert_eq!(project.test.map.as_deref(), Some("Maps\\Melee\\(2)HillsOfGlory.w3m"));
+    assert_eq!(loaded(&project), TEST_GAME);
+    let l = launch(&project, &game, true).unwrap();
+    assert_eq!(l.args, vec!["-loadfile".to_string(), TEST_GAME.into()]);
+    let c = config(&project, project.test.map.as_deref().unwrap());
+    assert_eq!((c.fog, c.victory, c.speed), (false, true, 4));
+    assert_eq!(crate::wgc::GameConfig::read(&c.write()).unwrap(), c);
+    // A map without a configuration: the map itself.
+    let (project, _) = crate::project::load(&dir, &format!("[project]\ngame={}\n[test]\nmap=Maps\\x.w3m\n", game.display()));
+    assert_eq!(loaded(&project), "Maps\\x.w3m");
+    // Only the speed: Player 1 a user.
+    let (project, _) = crate::project::load(&dir, "[test]\nspeed=2\n");
+    assert_eq!(config(&project, TEST_MAP).players, vec![crate::wgc::Player::new(0, crate::wgc::Controller::User, crate::wgc::Race::Random)]);
     std::fs::remove_dir_all(&dir).ok();
 }

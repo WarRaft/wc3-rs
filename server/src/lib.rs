@@ -71,4 +71,5 @@ pub mod status;
 pub mod test_map;
 pub mod texture;
 pub mod trigstr;
+pub mod wgc;
 pub mod workspace;

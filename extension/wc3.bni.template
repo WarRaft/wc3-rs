@@ -29,3 +29,8 @@ out=build/map.w3x
 // Test Map: how the game is run with the build.
 // [test]
 // window=1
+// The game's slots, speed, fog (a .wgc, no lobby): computers to test against.
+// player1=user,human
+// player2=computer,orc,hard
+// speed=1
+// fog=1

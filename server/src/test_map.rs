@@ -16,6 +16,14 @@
 //! own maps (`~/Library/Application Support/Blizzard/Warcraft III/Maps` on
 //! macOS, `Documents\Warcraft III\Maps` on Windows) as `Test/
 //! WorldEditTestMap.w3x`, as Reforged's World Editor puts it.
+//!
+//! A game configuration (`[test] player<N>=`, `speed=`, `fog=`,
+//! `victory=`: `crate::wgc`) is written as `Maps\Test\WorldEditTestGame.wgc`
+//! beside the map and loaded instead (`-loadfile` it, `{map}` it): the
+//! game started with those slots (computers with their AI, observers), no
+//! lobby. `[test] map=` runs a map of the game's folder (`Maps\Melee\...`)
+//! instead of the build, nothing built: the game's melee maps with
+//! computers.
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +31,28 @@ use crate::project::Project;
 
 /// Where the map goes, as the game's folder has it.
 pub const TEST_MAP: &str = "Maps\\Test\\WorldEditTestMap.w3x";
+
+/// Where the game configuration goes, as the game's folder has it.
+pub const TEST_GAME: &str = "Maps\\Test\\WorldEditTestGame.wgc";
+
+/// What `-loadfile` gets, as the game's folder has it: the game
+/// configuration, else `[test] map`, else the test map.
+pub fn loaded(project: &Project) -> String {
+    if project.test.configured() {
+        TEST_GAME.into()
+    } else {
+        project.test.map.clone().unwrap_or_else(|| TEST_MAP.into())
+    }
+}
+
+/// The game configuration of `[test]` for the map `map` (as the game
+/// reads it); without slots given, Player 1 a user of a random race.
+pub fn config(project: &Project, map: &str) -> crate::wgc::GameConfig {
+    use crate::wgc::{Controller, GameConfig, Player, Race};
+    let t = &project.test;
+    let players = if t.players.is_empty() { vec![Player::new(0, Controller::User, Race::Random)] } else { t.players.clone() };
+    GameConfig { fog: t.fog.unwrap_or(true), victory: t.victory.unwrap_or(true), speed: t.speed.unwrap_or(1), map: map.to_string(), players }
+}
 
 /// What Test Map runs: the program, its arguments, in which folder.
 #[derive(Debug, Clone, PartialEq)]
@@ -129,7 +159,13 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         && project.test.command.is_empty()
         && let Some(program) = reforged_in(game, macos)
     {
-        let map = map_path(game, home, macos);
+        let map = if project.test.configured() {
+            map_path(game, home, macos).with_file_name("WorldEditTestGame.wgc")
+        } else if let Some(m) = &project.test.map {
+            PathBuf::from(m)
+        } else {
+            map_path(game, home, macos)
+        };
         let mut args: Vec<String> = vec!["-launch".into(), "-loadfile".into(), map.to_string_lossy().into_owned()];
         if project.test.window.unwrap_or(!windows) {
             args.extend(["-windowmode".into(), "windowed".into()]);
@@ -137,18 +173,19 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf(), env: Vec::new() });
     }
     let exe = exe_in(game).ok_or_else(|| format!("{}: no War3.exe, no Reforged", game.display()))?;
-    let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", TEST_MAP);
+    let loaded = loaded(project);
+    let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", &loaded);
     let mut env = Vec::new();
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
         project.test.command.iter().map(|a| fill(a)).collect()
     } else if windows {
-        vec![exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
+        vec![exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
     } else if let Some(wine) = find_wine(home, macos) {
         env = vec![("WINEDEBUG".into(), "-all".into())];
         if macos {
             env.push(("WINEMSYNC".into(), "1".into()));
         }
-        vec![wine.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), TEST_MAP.into()]
+        vec![wine.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
     } else {
         return Err("Test Map runs the Windows game, which this system can't run by itself: install Wine (WC3: Set Up Test Map… says how), or say how in wc3.bni, [test] command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\"".into());
     };
@@ -174,13 +211,30 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
         None => vec![format!("No game folder of {} has War3.exe or Reforged ([project] game=)", manifest.display())],
     })?;
     let launch = launch(&project, &game, cfg!(windows)).map_err(|e| vec![e])?;
-    let built = crate::build::build_at(&root, name.or(project.test.build.as_deref()))?;
-    if !built.errors.is_empty() {
-        return Err(built.errors.iter().map(|e| format!("the script: {e}")).collect());
-    }
     let to = map_path(&game, &home(), cfg!(target_os = "macos"));
-    std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| vec![format!("{}: {e}", to.display())])?;
-    std::fs::copy(&built.out, &to).map_err(|e| vec![format!("{} → {}: {e}", built.out.display(), to.display())])?;
+    let mut done = Vec::new();
+    if project.test.map.is_none() {
+        let built = crate::build::build_at(&root, name.or(project.test.build.as_deref()))?;
+        if !built.errors.is_empty() {
+            return Err(built.errors.iter().map(|e| format!("the script: {e}")).collect());
+        }
+        std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| vec![format!("{}: {e}", to.display())])?;
+        std::fs::copy(&built.out, &to).map_err(|e| vec![format!("{} → {}: {e}", built.out.display(), to.display())])?;
+        done.push(format!("{} → {}", built.out.display(), to.display()));
+    }
+    if project.test.configured() {
+        let reforged = exe_in(&game).is_none();
+        // Reforged's maps are the user's, not under its folder: by their path.
+        let map = match &project.test.map {
+            Some(m) => m.clone(),
+            None if reforged => to.to_string_lossy().into_owned(),
+            None => TEST_MAP.into(),
+        };
+        let wgc = to.with_file_name("WorldEditTestGame.wgc");
+        std::fs::create_dir_all(wgc.parent().unwrap()).map_err(|e| vec![format!("{}: {e}", wgc.display())])?;
+        std::fs::write(&wgc, config(&project, &map).write()).map_err(|e| vec![format!("{}: {e}", wgc.display())])?;
+        done.push(format!("{} ({map}, {} players)", wgc.display(), project.test.players.len().max(1)));
+    }
     std::process::Command::new(&launch.program)
         .args(&launch.args)
         .current_dir(&launch.cwd)
@@ -190,7 +244,7 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| vec![format!("{}: {e}", launch.program)])?;
-    Ok(format!("{} → {}; {} {}", built.out.display(), to.display(), launch.program, launch.args.join(" ")))
+    Ok(format!("{}; {} {}", done.join("; "), launch.program, launch.args.join(" ")))
 }
 
 #[cfg(test)]

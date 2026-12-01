@@ -160,6 +160,27 @@ pub struct Test {
     /// as the game's folder has it: `Maps\Test\WorldEditTestMap.w3x`)
     /// filled in; empty: Windows' `{exe} -loadfile {map}`.
     pub command: Vec<String>,
+    /// `map=`: a map as the game's folder has it (`Maps\Melee\(2)
+    /// HillsOfGlory.w3m`) run instead of the build (nothing built).
+    pub map: Option<String>,
+    /// `player<N>=` (N from 1): the game's slots, a game configuration
+    /// (`.wgc`, `crate::wgc`) run instead of the map: users, computers
+    /// (their AI, difficulty), observers, teams, races. Ordered by slot.
+    pub players: Vec<crate::wgc::Player>,
+    /// `speed=N`: the game's speed (1 100%, 4 400%; a `.wgc`).
+    pub speed: Option<u32>,
+    /// `fog=1|0`: the fog of war (0: off; a `.wgc`).
+    pub fog: Option<bool>,
+    /// `victory=1|0`: victory and defeat (0: off; a `.wgc`).
+    pub victory: Option<bool>,
+}
+
+impl Test {
+    /// Whether Test Map runs a game configuration (`.wgc`): any of
+    /// `player<N>`, `speed`, `fog`, `victory` given.
+    pub fn configured(&self) -> bool {
+        !self.players.is_empty() || self.speed.is_some() || self.fog.is_some() || self.victory.is_some()
+    }
 }
 
 /// A `[build]`: a scenario of building the project's map. Any number of
@@ -587,6 +608,31 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                                 project.test.command = argv;
                             }
                         }
+                        "map" => project.test.map = one().map(|m| m.trim_matches('"').to_string()).filter(|m| !m.is_empty()),
+                        "speed" => match one().and_then(|v| v.parse::<u32>().ok()) {
+                            Some(n) if n <= 64 => project.test.speed = Some(n),
+                            _ => issues.push(at_name(key, Level::Error, "'speed' is a number: 1 100%, 4 400% (0 paused)".into())),
+                        },
+                        flag @ ("fog" | "victory") => match one().as_deref() {
+                            Some(v @ ("1" | "0")) => {
+                                let on = Some(v == "1");
+                                if flag == "fog" { project.test.fog = on } else { project.test.victory = on }
+                            }
+                            _ => issues.push(at_name(key, Level::Error, format!("'{flag}' is 1 or 0"))),
+                        },
+                        other if other.starts_with("player") && other[6..].parse::<u32>().is_ok() => {
+                            let number: u32 = other[6..].parse().unwrap();
+                            let fields: Vec<String> = item.fields.iter().map(|f| f.text().trim().to_string()).collect();
+                            let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+                            match crate::wgc::parse_player(number, &fields) {
+                                Ok(p) if project.test.players.iter().any(|q| q.slot == p.slot) => issues.push(at_name(key, Level::Warning, format!("'{other}' is given already: the first is used"))),
+                                Ok(p) => {
+                                    project.test.players.push(p);
+                                    project.test.players.sort_by_key(|p| p.slot);
+                                }
+                                Err(e) => issues.push(at_name(key, Level::Error, format!("'{other}': {e}"))),
+                            }
+                        }
                         _ => unknown_key(item, "test", &mut issues),
                     }
                 }
@@ -665,7 +711,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "code" => "sources' or 'exclude",
         "map" => "root",
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
-        "test" => "build', 'game', 'window' or 'command",
+        "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         _ => "?",
     };

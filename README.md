@@ -471,7 +471,11 @@ enable=0
 | `[test]`    | `build`   | a `[build]`'s name                       | the build Test Map runs; the default without it |
 | `[test]`    | `game`    | a path, relative to the project root     | the game's folder Test Map copies the map into and runs the game in (a wrapper's); the last `[project] game` with `War3.exe` without it |
 | `[test]`    | `window`  | `1` or `0`                               | the game in a window (`-window`; Reforged's `-windowmode windowed`); left out, a window on macOS and Linux (Wine, Reforged on a Mac), the whole screen on Windows |
-| `[test]`    | `command` | its program and arguments, comma-separated BNI strings; `{exe}` (the game's `War3.exe`), `{game}` (its folder), `{map}` (`Maps\Test\WorldEditTestMap.w3x`) filled in | what runs the game with the map; on Windows `{exe} -loadfile {map}` without it, elsewhere needed (`"wine","{exe}","-loadfile","{map}"`, a wrapper's) |
+| `[test]`    | `command` | its program and arguments, comma-separated BNI strings; `{exe}` (the game's `War3.exe`), `{game}` (its folder), `{map}` (what `-loadfile` gets: `Maps\Test\WorldEditTestMap.w3x`, the `.wgc`, `map=`) filled in | what runs the game with the map; on Windows `{exe} -loadfile {map}` without it, elsewhere needed (`"wine","{exe}","-loadfile","{map}"`, a wrapper's) |
+| `[test]`    | `map`     | a map as the game's folder has it (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of the build (nothing built): the game's melee maps with computers |
+| `[test]`    | `player1` … `player24` | comma-separated, any order: `user`, `computer` or `observer`; `human`, `orc`, `nightelf`, `undead` or `random`; `easy`, `normal`, `hard`; `team:N`, `color:N` (from 1), `handicap:N` (50–100), `script:"AI\my.ai"` (a computer's own AI) | the game's slots (a `.wgc`, below): `player1=user,human`, `player2=computer,orc,hard`, `player3=observer` |
+| `[test]`    | `speed`   | `0` paused, `1` 100%, `4` 400% …         | the game's speed (a `.wgc`) |
+| `[test]`    | `fog`, `victory` | `1` or `0`                        | the fog of war, victory and defeat; `0` off (a `.wgc`) |
 
 - **`[external]`: JassHelper's tools.** A build runs each `//! external
   NAME args` and `//! externalblock [extension=x] NAME args` ... `//! i
@@ -502,6 +506,16 @@ enable=0
   started with it (its log opens the map); it asks for a Battle.net
   login first (and, the game on an external drive, macOS's leave to
   read it), the user's to give.
+  **A game configuration** (`.wgc`, `server/src/wgc.rs`; ChiefOfGxBxL's
+  WC3MapSpecification `GameConfiguration/1.md`, XGM's "wgc file
+  format"): World Editor's AI testing gives the game the slots instead of
+  a lobby. Any of `[test] player<N>`, `speed`, `fog`, `victory` given,
+  Test Map writes `Maps\Test\WorldEditTestGame.wgc` beside the map (the
+  map, `map=` or the test map; Reforged's by its whole path) and loads it
+  instead (`-loadfile`, `{map}`); without slots Player 1 is a user of a
+  random race. Run for real (2026-12-01, 1.26a in wc3-run):
+  `(2)HillsOfGlory.w3m`, two computers, an observer at 400%: the game
+  started with no lobby, the observer's view, both building.
   `wc3 test [name] [--project <path>]`, the extension's Test Map (the
   button over `wc3.bni`; the World Editor's Test map, which saves
   first). macOS and Linux can't run the Windows game by themselves:
