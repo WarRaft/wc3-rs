@@ -152,7 +152,7 @@ pub struct Test {
     /// root; the last of `[project] game=` with `War3.exe` when left out.
     pub game: Option<PathBuf>,
     /// `window=1|0`: the game in a window (`-window`, Reforged's
-    /// `-windowmode windowed`); left out, a window on macOS and Linux (Wine,
+    /// `-windowmode windowed`); left out, a window on macOS and Linux (wc3-run,
     /// Reforged on a Mac), the whole screen on Windows.
     pub window: Option<bool>,
     /// `command="program","arg",...`: what runs the game, its `{game}`
@@ -603,7 +603,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         "command" => {
                             let argv: Vec<String> = item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect();
                             if argv.first().is_none_or(|p| p.is_empty()) {
-                                issues.push(at_name(key, Level::Error, "'command' needs its program: command=\"wine\",\"{exe}\",\"-loadfile\",\"{map}\"".into()));
+                                issues.push(at_name(key, Level::Error, "'command' needs its program: command=\"program\",\"{exe}\",\"-loadfile\",\"{map}\"".into()));
                             } else {
                                 project.test.command = argv;
                             }

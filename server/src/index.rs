@@ -515,6 +515,11 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             return Answer { locations: Vec::new(), text };
         }
+        // A manifest's section or setting: what it is.
+        QueryKind::Hover if ws.file(id).and_then(|(d, _)| d.path.as_deref()).is_some_and(crate::project::is_manifest) => {
+            let (doc, _) = ws.file(id).expect("just checked");
+            return Answer { locations: Vec::new(), text: crate::manifest_keys::hover(&doc.text, pos.line, pos.character).unwrap_or_default() };
+        }
         // A `//! runtextmacro`: what it makes.
         QueryKind::Hover if macro_hover(ws, id, pos).is_some() => {
             return Answer { locations: Vec::new(), text: macro_hover(ws, id, pos).unwrap_or_default() };

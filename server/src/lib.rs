@@ -58,6 +58,7 @@ pub mod casc;
 pub mod game;
 pub mod glob;
 pub mod index;
+pub mod manifest_keys;
 pub mod map;
 pub mod mapfs;
 pub mod objects;

@@ -10,6 +10,11 @@
 //! - `wc3 test [name] [--project <path>]`: Test Map: builds the map,
 //!   copies it into the game's folder and runs the game with it
 //!   (`wc3_server::test_map`);
+//! - `wc3 settings [--project <path>]`: what the Project Settings page
+//!   shows, as JSON: the manifest's sections and settings explained
+//!   (`wc3_server::manifest_keys`) and what Test Map would run
+//!   (`wc3_server::test_map::status`), the manifest's text read from
+//!   stdin when it's given (`-`: unsaved), else from the disk;
 //! - `wc3 editor --project <path>`: the World Editor's backend of a
 //!   project, one per project, speaking the editor protocol over stdio
 //!   (`wc3_editor::run`);
@@ -23,7 +28,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -35,6 +40,7 @@ fn main() {
         "model" => std::process::exit(wc3_editor::viewer::run()),
         "rmbg" => rmbg::run(),
         "test" => test(std::env::args().skip(2).collect()),
+        "settings" => settings(std::env::args().skip(2).collect()),
         "version" | "--version" | "-V" => println!("wc3 {}", env!("CARGO_PKG_VERSION")),
         "help" | "--help" | "-h" => print!("{USAGE}"),
         other => {
@@ -79,6 +85,31 @@ fn test(args: Vec<String>) {
             std::process::exit(1);
         }
     }
+}
+
+/// `wc3 settings [--project <path>] [-]`: `-` reads the manifest's text
+/// from stdin.
+fn settings(args: Vec<String>) {
+    let mut project = std::path::PathBuf::from(".");
+    let mut stdin = false;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--project" | "-p" => project = it.next().map(Into::into).unwrap_or(project),
+            "-" => stdin = true,
+            _ => {}
+        }
+    }
+    let root = std::path::absolute(&project).unwrap_or(project);
+    let text = if stdin {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s);
+        s
+    } else {
+        std::fs::read(root.join(wc3_server::project::MANIFEST)).map(wc3_server::document::decode).unwrap_or_default()
+    };
+    let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "test": wc3_server::test_map::status(&root, &text)});
+    println!("{out}");
 }
 
 /// `wc3 build [name] [--project <path>]`.

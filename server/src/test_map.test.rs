@@ -16,24 +16,15 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     // Windows: the game's own command line, the whole screen.
     let l = launch(&project, &game, true).unwrap();
     assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (exe.as_str(), vec!["-loadfile".to_string(), TEST_MAP.to_string()], game.clone()));
-    // Elsewhere: Wine found by itself (here `WC3_WINE`, a stand-in), else said.
-    let none = dir.join("home-without-wine");
-    if find_wine(&none, true).is_none() {
-        assert!(launch_with(&project, &game, false, true, &none).unwrap_err().contains("install Wine"));
-    }
-    let wine = dir.join("wine");
-    std::fs::write(&wine, b"").unwrap();
-    unsafe { std::env::set_var("WC3_WINE", &wine) };
-    let l = launch_with(&project, &game, false, true, &none).unwrap();
-    unsafe { std::env::remove_var("WC3_WINE") };
-    assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (wine.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()], game.clone()));
-    assert_eq!(l.env, [("WINEDEBUG".to_string(), "-all".to_string()), ("WINEMSYNC".into(), "1".into())]);
-    let src = format!("{src}[test]\nwindow=1\nbuild=release\ncommand=\"wine\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
+    // Elsewhere: wc3-run, and only for 1.26a (no Game.dll here: said).
+    let none = dir.join("home-without-wc3-run");
+    assert!(launch_with(&project, &game, false, true, &none).unwrap_err().contains("Test Map runs Warcraft III 1.26a"));
+    let src = format!("{src}[test]\nwindow=1\nbuild=release\ncommand=\"runner\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
     let (project, issues) = crate::project::load(&dir, &src);
     assert!(issues.iter().all(|i| i.level != parser_rs::Level::Error), "{issues:?}");
     assert_eq!(project.test.build.as_deref(), Some("release"));
     let l = launch(&project, &game, false).unwrap();
-    assert_eq!((l.program.as_str(), l.args), ("wine", vec![exe, "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
+    assert_eq!((l.program.as_str(), l.args), ("runner", vec![exe, "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
     // A game folder of its own (a wrapper's): that one.
     let wrapped = dir.join("wrapper/drive_c/Warcraft III");
     std::fs::create_dir_all(&wrapped).unwrap();
@@ -96,5 +87,41 @@ fn a_game_configuration_loaded_instead() {
     // Only the speed: Player 1 a user.
     let (project, _) = crate::project::load(&dir, "[test]\nspeed=2\n");
     assert_eq!(config(&project, TEST_MAP).players, vec![crate::wgc::Player::new(0, crate::wgc::Controller::User, crate::wgc::Race::Random)]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_classic_game_run_by_wc3_run() {
+    let dir = std::env::temp_dir().join(format!("wc3-test-map-run-{}", std::process::id()));
+    let game = dir.join("game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("War3.exe"), b"").unwrap();
+    // Game.dll's version: a VS_FIXEDFILEINFO, 1.26.0.6401.
+    let version = |ms: u32, ls: u32| [&[0u8; 16][..], &[0xBD, 0x04, 0xEF, 0xFE, 0, 0, 1, 0], &ms.to_le_bytes(), &ls.to_le_bytes(), &[0; 8]].concat();
+    std::fs::write(game.join("Game.dll"), version(1 << 16 | 26, 6401)).unwrap();
+    assert_eq!(game_dll_version(&game), Some([1, 26, 0, 6401]));
+    let home = dir.join("home");
+    let run = home.join("Library/Application Support/wc3/wc3-run");
+    std::fs::create_dir_all(run.parent().unwrap()).unwrap();
+    std::fs::write(&run, b"").unwrap();
+    let src = format!("[project]\ngame={}\n", game.display());
+    let (project, _) = crate::project::load(&dir, &src);
+    let exe = game.join("War3.exe").to_string_lossy().into_owned();
+    // Found in our place, the game 1.26a: wc3-run runs War3.exe, in a window.
+    if std::env::var_os("WC3_RUN").is_none() {
+        let l = launch_with(&project, &game, false, true, &home).unwrap();
+        assert_eq!((l.program.as_str(), l.args), (run.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
+    }
+    // Windows: the game itself, wc3-run or not.
+    assert_eq!(launch_with(&project, &game, true, false, &home).unwrap().program, exe);
+    // wc3-run not found: said.
+    if std::env::var_os("WC3_RUN").is_none() {
+        assert!(launch_with(&project, &game, false, true, &dir).unwrap_err().contains("wc3-run isn't found"));
+    }
+    // Another version: said, not run.
+    std::fs::write(game.join("Game.dll"), version(1 << 16 | 27, 52240)).unwrap();
+    assert!(!wc3_run_knows(&game));
+    let e = launch_with(&project, &game, false, true, &home).unwrap_err();
+    assert!(e.ends_with("Game.dll 1.27.0.52240; Test Map runs Warcraft III 1.26a (wc3-run)"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }

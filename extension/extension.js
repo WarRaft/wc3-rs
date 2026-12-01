@@ -2971,7 +2971,8 @@ async function pickManifest(arg, title) {
  */
 function registerBuild(context, binary) {
     const output = window.createOutputChannel('WC3 Build')
-    const setup = require('./test-setup').registerTestSetup(context)
+    const settings = require('./project-settings')
+    const pages = settings.registerProjectSettings(context, binary)
     let running = false
 
     const run = async (arg, name) => {
@@ -3028,7 +3029,9 @@ function registerBuild(context, binary) {
         return {code: result.code, output: logged}
     }
 
-    // Test Map: the map built, copied into the game's folder, the game run
+    // Test Map: the game's folder checked first (`wc3 settings`: Warcraft
+    // III 1.26a, run by wc3-run, or Reforged), one asked for when there's
+    // none; then the map built, copied into the game's folder, the game run
     // with it (`wc3 test`, `wc3_server::test_map`); what it says to the
     // same output.
     const test = async arg => {
@@ -3037,6 +3040,19 @@ function registerBuild(context, binary) {
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
         for (const d of workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(root + path.sep)) await d.save()
+        let status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
+        if (!status.game) {
+            const go = await window.showInformationMessage('WC3: Test Map needs the Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged.', 'Choose Folder…')
+            if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest)) return {code: -1, output: 'no game folder'}
+            status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
+        }
+        if (status.error) {
+            window.showErrorMessage(`WC3: Test Map: ${status.error}`, 'Choose Another Folder…', 'Settings').then(go => {
+                if (go === 'Settings') pages.open(manifest)
+                else if (go) settings.chooseGame(binary, manifest)
+            })
+            return {code: 1, output: status.error}
+        }
         running = true
         output.clear()
         const args = ['test', '--project', root]
@@ -3057,11 +3073,8 @@ function registerBuild(context, binary) {
         else {
             output.show(true)
             const first = /^error: (.*)$/m.exec(result.err)?.[1] ?? 'see the output "WC3 Build"'
-            // The game can't run here by itself: the setup (macOS), or the word on it (Linux).
-            const setup = /can't run by itself/.test(first) && process.platform !== 'win32'
-            window.showErrorMessage(`WC3: Test Map: ${first}`, ...(setup ? ['Set Up…'] : []), 'Open wc3.bni').then(go => {
-                if (go === 'Set Up…') commands.executeCommand('wc3.testMapSetup', Uri.file(manifest))
-                else if (go) window.showTextDocument(Uri.file(manifest))
+            window.showErrorMessage(`WC3: Test Map: ${first}`, 'Settings').then(go => {
+                if (go) pages.open(manifest)
             })
         }
         return {code: result.code, output: result.out + result.err}
@@ -3074,11 +3087,11 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
-        // Test Map's setup: whether Wine is found, and how to install it (macOS, Linux).
-        commands.registerCommand('wc3.testMapSetup', async arg => {
-            const manifest = await pickManifest(arg, 'Set up Test Map for which project?')
+        // Project Settings: the page of the project's wc3.bni.
+        commands.registerCommand('wc3.projectSettings', async arg => {
+            const manifest = await pickManifest(arg, 'The settings of which project?')
             if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
-            return setup.open(manifest)
+            return pages.open(manifest)
         }),
         // A menu passes the file and what it was run from (the editor
         // group's ids); a lens, the file and the build's name.
@@ -3097,6 +3110,7 @@ function registerBuild(context, binary) {
             },
         }),
     )
+    return {settingsPages: pages.pages}
 }
 
 /** The lens and the mark of generated scripts (see `generated`). */
@@ -3161,7 +3175,7 @@ module.exports = {
         registerTriggerExtract(context)
         registerTriggerJass(context)
         registerExpand(context)
-        registerBuild(context, command)
+        const {settingsPages} = registerBuild(context, command)
         registerTxt2Preview(context)
         registerGenerated(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
@@ -3180,7 +3194,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

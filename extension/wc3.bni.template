@@ -26,7 +26,8 @@ out=build/map.w3x
 [icons]
 {icons}
 
-// Test Map: how the game is run with the build.
+// Test Map: how the game is run with the build: Warcraft III 1.26a (on
+// macOS in wc3-run) or Reforged. WC3: Project Settings shows them all.
 // [test]
 // window=1
 // The game's slots, speed, fog (a .wgc, no lobby): computers to test against.

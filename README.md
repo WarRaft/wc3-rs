@@ -156,11 +156,9 @@ item's details are in its section below):
   a (the storage), b (the game's layers), c (`.dds`), d (its
   models), e (the HD shaders), f (2.0's mods and HD terrain).
   What's left of it, beyond the steps:
-  - Test Map with the classic (Windows) game on macOS and Linux run for
-    real: Wine found by itself, once the user installs it (Porting Kit
-    dropped: the user's choice, 2026-11-29); Reforged on macOS runs (a
-    Lua map loaded: Diablo Reforged); AngelScript (UjAPI, 1.26) next,
-    through Wine;
+  - Test Map with the classic game on macOS: 1.26a in wc3-run (Wine
+    dropped, 2026-12-01); Reforged on macOS runs (a Lua map loaded:
+    Diablo Reforged); AngelScript (UjAPI, 1.26) next;
   - done: the AI editor, in steps: (1) done: `../wai-rs` reads and writes
     `.wai` (Blizzard's two byte for byte; the community's layout
     corrected on them); (2) done: its text form, as the other files
@@ -469,9 +467,9 @@ enable=0
 | `[lint]`    | a rule or group id | `off`, `warning` or `error`     | turn a lint rule (or every rule of a group) off or on, at that level (see [Lint](#lint)) |
 | `[external]` | a tool's name | its program and first arguments, comma-separated BNI strings (`"wine","tools/ObjectMerger.exe"`; a program with a `/` relative to the project root) | the tool JassHelper's `//! external NAME` runs on the map built (see below) |
 | `[test]`    | `build`   | a `[build]`'s name                       | the build Test Map runs; the default without it |
-| `[test]`    | `game`    | a path, relative to the project root     | the game's folder Test Map copies the map into and runs the game in (a wrapper's); the last `[project] game` with `War3.exe` without it |
-| `[test]`    | `window`  | `1` or `0`                               | the game in a window (`-window`; Reforged's `-windowmode windowed`); left out, a window on macOS and Linux (Wine, Reforged on a Mac), the whole screen on Windows |
-| `[test]`    | `command` | its program and arguments, comma-separated BNI strings; `{exe}` (the game's `War3.exe`), `{game}` (its folder), `{map}` (what `-loadfile` gets: `Maps\Test\WorldEditTestMap.w3x`, the `.wgc`, `map=`) filled in | what runs the game with the map; on Windows `{exe} -loadfile {map}` without it, elsewhere needed (`"wine","{exe}","-loadfile","{map}"`, a wrapper's) |
+| `[test]`    | `game`    | a path, relative to the project root     | the game's folder Test Map copies the map into and runs the game in: 1.26a (wc3-run on macOS) or Reforged; the last `[project] game` with the game without it |
+| `[test]`    | `window`  | `1` or `0`                               | the game in a window (`-window`; Reforged's `-windowmode windowed`); left out, a window on macOS and Linux (wc3-run, Reforged on a Mac), the whole screen on Windows |
+| `[test]`    | `command` | its program and arguments, comma-separated BNI strings; `{exe}` (the game's `War3.exe`), `{game}` (its folder), `{map}` (what `-loadfile` gets: `Maps\Test\WorldEditTestMap.w3x`, the `.wgc`, `map=`) filled in | what runs the game with the map instead: on Windows `{exe} -loadfile {map}` without it, elsewhere wc3-run (1.26a) |
 | `[test]`    | `map`     | a map as the game's folder has it (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of the build (nothing built): the game's melee maps with computers |
 | `[test]`    | `player1` … `player24` | comma-separated, any order: `user`, `computer` or `observer`; `human`, `orc`, `nightelf`, `undead` or `random`; `easy`, `normal`, `hard`; `team:N`, `color:N` (from 1), `handicap:N` (50–100), `script:"AI\my.ai"` (a computer's own AI) | the game's slots (a `.wgc`, below): `player1=user,human`, `player2=computer,orc,hard`, `player3=observer` |
 | `[test]`    | `speed`   | `0` paused, `1` 100%, `4` 400% …         | the game's speed (a `.wgc`) |
@@ -518,35 +516,41 @@ enable=0
   started with no lobby, the observer's view, both building.
   `wc3 test [name] [--project <path>]`, the extension's Test Map (the
   button over `wc3.bni`; the World Editor's Test map, which saves
-  first). macOS and Linux can't run the Windows game by themselves:
-  `command=` says how, and `game=` where the game is. Without one, Wine
-  found by itself (`test_map::find_wine`: `WC3_WINE`, `wine`/`wine64` on
-  the `PATH`, `/usr/local/bin`, `/opt/homebrew/bin`, on macOS the `Wine
-  Devel`, `Wine Staging`, `Wine Stable` apps in `/Applications` and
-  `~/Applications`) runs `War3.exe -loadfile` from the game's own folder:
-  nothing copied, no wrapper, nothing written into `wc3.bni`. Set Up Test
-  Map… (`wc3.testMapSetup`, offered when Test Map can't run;
-  `extension/test-setup.js`) says whether Wine is found (again every few
-  seconds) and when it isn't how to install it free: on macOS Gcenx's
-  builds of WineHQ's Wine (`brew tap gcenx/wine`, `brew install --cask
-  wine@devel`, or their releases' `Wine Devel.app`; Homebrew's own
-  `wine-stable` was disabled in 2026, failing Gatekeeper; Whisky is no
-  longer kept up; Porting Kit dropped), on Linux the distribution's
-  package; installing it is the user's (the assistant doesn't fetch and
-  unquarantine it unasked). Our own place for it is looked in too,
-  `~/Library/Application Support/wc3/wine` (where the user had Gcenx's
-  wine-devel 11.21 unpacked, 2026-11-29: Test Map of CruiserCommand on
-  1.26a started the game through it, its prefix made on the first run;
-  in a window, the map loaded). Wine found by itself runs quiet
-  (`WINEDEBUG=-all`: its debug output was made and thrown away) and,
-  on macOS, with `WINEMSYNC=1` (Gcenx's builds' fast synchronization).
-  The user finds 1.26 slow under it (2026-11-29): the game near a core
-  at the menu, `wineserver` idle (not synchronization); the profile
-  mostly waits and copies memory (frames, likely: Direct3D 8 through
-  Wine's `wined3d` onto macOS's OpenGL); the game's own `-opengl` is out
-  (the user's call); Wine's Vulkan renderer (`WINE_D3D_CONFIG=
-  renderer=vulkan`, MoltenVK) didn't start it. Not settled.
-  Reforged on macOS needs none of it.
+  first). The game's folder is checked first, and simply: Warcraft III
+  1.26a (`Game.dll` 1.26.0.6401, its `VS_FIXEDFILEINFO`) runs, on macOS
+  and Linux in wc3-run (WarRaft's: the original `Game.dll` in a native
+  host, `wc3-run War3.exe -loadfile <map> -window`), on Windows itself;
+  another version is said, not run ("Game.dll 1.27.0.52240; Test Map
+  runs Warcraft III 1.26a"); Reforged runs itself. No folder: the
+  extension asks for one (Choose Folder…), checks it the same way
+  (`wc3 settings`, below) and writes it only when it's the game:
+  `[project] game=` when the project has none, else `[test] game=`.
+  wc3-run is found as `WC3_RUN`, `wc3-run` on the `PATH`,
+  `/usr/local/bin`, `/opt/homebrew/bin`, else
+  `~/Library/Application Support/wc3/wc3-run` (macOS) or
+  `~/.local/share/wc3/wc3-run` (`test_map::find_wc3_run`). Wine, its
+  finding and the setup page that told how to install it are gone
+  (the user's call, 2026-12-01: no installers' windows, the launch
+  simple); `command=` still runs the game any other way.
+  Run for real (2026-12-01): a melee map runs; the Diablo map of the
+  e2e tests falls in wc3-run (SIGSEGV some 20 s in), wc3-run's to fix.
+- **Project Settings** (`wc3.projectSettings`: the gear over `wc3.bni`,
+  the palette; `extension/project-settings.js`, `webview/settings.js`):
+  every setting of `[project]`, `[map]`, `[code]`, each `[build]`,
+  `[test]` and `[icons]` on one page, each with what it does and what
+  it is when left out, edited there (folders by a dialog, flags and
+  choices by a list, lists of values added and removed, builds added
+  and removed), and Test Map's state over it: the game's folder, its
+  version, what runs it, ready or what's wrong, Choose Folder…, Test
+  Map. The page is another way to edit the text: a change goes into
+  `wc3.bni` as it's made (the file dirty; the rest of it, comments and
+  order, as it was: `extension/manifest-edit.js`), and the page follows
+  the text as it's typed. What each setting is is said once,
+  `server/src/manifest_keys.rs`: the page's help and the hover over a
+  section or key in `wc3.bni`; `wc3 settings [--project <path>] [-]`
+  gives it with Test Map's state (`test_map::status`) as JSON, from the
+  text on stdin (`-`: unsaved). The languages' sections, `[lint]` and
+  `[external]` stay in the text. e2e step `settings`.
 - **Languages.** A file's language and dialect come from the language
   sections, its header's settings over them (see [Languages](#languages)):
   a `.j` file is vJASS by default. **Code the game runs as it is is
