@@ -191,7 +191,7 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("shadows", Kind::Flag, "1", "The sun's shadows of wc3-run: buildings, trees, units and hills casting them. 0 for a map whose light isn't a sun's (a dungeon lit by torches)."),
             key("shadow_strength", Kind::Number, "0.5", "How much of the sun a shadow takes, 0.2 to 0.8: lighter, the shadows hardly show; darker, they hide what's in them."),
-            key("water", Kind::Flag, "1", "wc3-run's own water: its ripples, the sky and the sun's glints drawn by wc3-run, in the map's colours, not the game's animated texture. 0 for the game's water (a map whose water's texture is its own: lava, slime)."),
+            key("reflections", Kind::Flag, "1", "wc3-run's reflections on the water: what stands at its edge (trees, ships, the shore) mirrored in it, trembling with ripples; the game's water itself as it is. Seen whole from a low camera (cinematics); from the game's, only what's tall and near the edge. 0 for a map whose water mirrors nothing (lava, slime)."),
         ],
     },
     Section {
