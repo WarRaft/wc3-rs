@@ -1627,6 +1627,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "w3g-rs"
+version = "0.1.0"
+dependencies = [
+ "bni-rs",
+ "flate2",
+ "parser-rs",
+]
+
+[[package]]
 name = "w3i-rs"
 version = "0.1.0"
 dependencies = [
@@ -1811,6 +1820,7 @@ dependencies = [
  "w3abdhqtu-rs",
  "w3c-rs",
  "w3e-rs",
+ "w3g-rs",
  "w3i-rs",
  "w3o-rs",
  "w3r-rs",

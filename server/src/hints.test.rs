@@ -102,6 +102,14 @@ fn imports_say_where_the_file_is() {
 }
 
 #[test]
+fn replay_times_and_fields() {
+    let text = "[w3g]\nlength=1500\n[player]\nid=1\nname=\"Host\"\n[game]\nturn=100\nturn=97\nplayer=1\nselect_group=1,0x00\n";
+    assert_eq!(hints(text, Path::new("LastReplay.w3g"), &names(), None, 0, 20), r#"[[1,11,"0:01.500"],[6,8,"0:00.100"],[7,7,"0:00.197"],[8,8,"Host"],[9,19,"group, unknown"]]"#);
+    // Only the lines asked; a turn's time still counts the turns before.
+    assert_eq!(hints(text, Path::new("LastReplay.w3g"), &names(), None, 7, 7), r#"[[7,7,"0:00.197"]]"#);
+}
+
+#[test]
 fn minimap_kinds_and_colors() {
     let text = "[mmp]\nversion=0\n[icon]\nkind=2\ncolor=255,3,3,255\n";
     assert_eq!(hints(text, Path::new("war3map.mmp"), &names(), None, 0, 9), r#"[[3,6,"start location"]]"#);

@@ -730,6 +730,9 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // Minimap icons (`.mmp`): what they can't save.
     let icons = crate::minimap::diagnostics(doc.path.as_deref(), &parsed);
     diags.extend(icons.iter().map(|e| out.error(e)));
+    // Replays (`.w3g`): what they can't save.
+    let replays = crate::replays::diagnostics(doc.path.as_deref(), &parsed);
+    diags.extend(replays.iter().map(|e| out.error(e)));
     // Placed doodads and units (`.doo`): what they can't save.
     let triggers = crate::triggers::diagnostics(doc.path.as_deref(), &parsed, out.text);
     diags.extend(triggers.iter().map(|e| out.error(e)));

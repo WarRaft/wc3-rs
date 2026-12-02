@@ -36,6 +36,7 @@ wct-rs = { path = "../../wct-rs" }
 wpm-rs = { path = "../../wpm-rs" }
 imp-rs = { path = "../../imp-rs" }
 mmp-rs = { path = "../../mmp-rs" }
+w3g-rs = { path = "../../w3g-rs" }
 shd-rs = { path = "../../shd-rs" }
 doo-rs = { path = "../../doo-rs" }
 wtg-rs = { path = "../../wtg-rs" }

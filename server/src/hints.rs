@@ -32,7 +32,7 @@ use crate::document::LineIndex;
 use crate::names::Names;
 
 /// The file types whose text forms have hints, by extension.
-const TYPES: [&str; 9] = ["w3r", "w3s", "w3e", "w3i", "imp", "mmp", "wtg", "trg", "doo"];
+const TYPES: [&str; 10] = ["w3r", "w3s", "w3e", "w3i", "imp", "mmp", "w3g", "wtg", "trg", "doo"];
 
 /// The file types whose text forms have colors for a picker, by
 /// extension: regions' and minimap icons' `color=`.
@@ -253,6 +253,19 @@ pub fn hints(
         return "[]".into();
     }
     let mut out = Vec::new();
+    let mut at_end = |item: &Item, label: &str| {
+        let end = item.fields.last().map_or(item.eq, |f| f.span);
+        let at = lines.range(text, end.end_line, end.end_col, end.end_col).start;
+        out.push(format!("[{},{},{}]", at.line, at.character, crate::objects::json_string(label)));
+    };
+    // A replay's (`w3g_rs::text::hints`): a turn's time needs the turns
+    // before it.
+    if ext == "w3g" {
+        for (item, label) in w3g_rs::text::hints(&doc).into_iter().filter(|(i, _)| range.contains(&i.line)) {
+            at_end(item, &label);
+        }
+        return format!("[{}]", out.join(","));
+    }
     for (i, section) in doc.sections.iter().enumerate() {
         for item in section.items.iter().filter(|i| range.contains(&i.line)) {
             let Some(key) = item.key.as_ref().map(|k| k.text.trim()) else { continue };
@@ -288,9 +301,7 @@ pub fn hints(
                 _ => None,
             };
             let Some(label) = label else { continue };
-            let end = item.fields.last().map_or(item.eq, |f| f.span);
-            let at = lines.range(text, end.end_line, end.end_col, end.end_col).start;
-            out.push(format!("[{},{},{}]", at.line, at.character, crate::objects::json_string(&label)));
+            at_end(item, &label);
         }
     }
     format!("[{}]", out.join(","))

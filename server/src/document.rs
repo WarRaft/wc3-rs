@@ -84,7 +84,7 @@ impl Language {
             // (see `objects`).
             "w3a" | "w3b" | "w3d" | "w3h" | "w3q" | "w3t" | "w3u" => Language::Bni,
             // Cameras, in their BNI text form too (see `cameras`).
-            "w3c" | "w3e" | "w3i" | "w3r" | "w3s" | "wai" | "imp" | "mmp" | "doo" | "wc3-units" | "wtg" | "w3o" => Language::Bni,
+            "w3c" | "w3e" | "w3i" | "w3r" | "w3s" | "wai" | "imp" | "mmp" | "w3g" | "doo" | "wc3-units" | "wtg" | "w3o" => Language::Bni,
             // A trigger of its own (see `triggers`).
             "trg" => Language::Bni,
             // A map's custom script: code (see `customtext`), Lua in a Lua

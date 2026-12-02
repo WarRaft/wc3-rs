@@ -309,7 +309,7 @@
       },
       {
         "viewType": "wc3.objects",
-        "displayName": "Object Data, Cameras, Regions, Sounds, Terrain, Map Info and Custom Script as Text",
+        "displayName": "Object Data, Cameras, Regions, Sounds, Terrain, Map Info, Custom Script and Replays as Text",
         "selector": [
           {
             "filenamePattern": "*.{w3a,W3A}"
@@ -358,6 +358,9 @@
           },
           {
             "filenamePattern": "*.{mmp,MMP}"
+          },
+          {
+            "filenamePattern": "*.{w3g,W3G}"
           },
           {
             "filenamePattern": "*.{doo,DOO}"
@@ -1443,7 +1446,8 @@
         "icon": {
           "light": "./icons/w3g.svg",
           "dark": "./icons/w3g.svg"
-        }
+        },
+        "configuration": "./syntaxes/bni.language-configuration.json"
       },
       {
         "id": "w3z",
@@ -2160,6 +2164,38 @@
       },
       {
         "language": "mmp",
+        "scopes": {
+          "comment": [
+            "comment"
+          ],
+          "string": [
+            "string"
+          ],
+          "keyword": [
+            "keyword.control"
+          ],
+          "number": [
+            "constant.numeric"
+          ],
+          "regexp": [
+            "string.regexp"
+          ],
+          "operator": [
+            "keyword.operator"
+          ],
+          "decorator": [
+            "entity.name.decorator"
+          ],
+          "label": [
+            "entity.name.label"
+          ],
+          "typeParameter": [
+            "entity.name.type.parameter"
+          ]
+        }
+      },
+      {
+        "language": "w3g",
         "scopes": {
           "comment": [
             "comment"

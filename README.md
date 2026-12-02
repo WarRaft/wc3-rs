@@ -2043,6 +2043,24 @@ Its minimap icons, `war3map.mmp`, too ([`mmp-rs`](../mmp-rs/README.md),
 and `color=r,g,b,a`; the kind's name is a hint, the color has a swatch
 and the color picker.
 
+## Replays
+
+A replay (`.w3g`, the game's `Replay\` folder) opens as text
+([`w3g-rs`](../w3g-rs/README.md), `server/src/replays.rs`): `[w3g]` the
+header and the game (its name, the random seed ...), `[settings]` its
+settings and map, a `[player]` per player (the host first), a `[slot]` per
+slot, then `[game]`, a line a record: `turn=<ms>`, in it `player=<id>` and
+that player's actions a line each (`select=`, `order_target=` ...: a kind's
+name, then its fields; `raw=` the bytes of a kind not known), then
+`checksum=`, `chat=`, `leave=`. The game's time at the end of a turn, who a
+`player=` is, an action's fields' names, a slot's race and status and a
+message's mode show as inlay hints. Saving writes the replay again (its
+header's CRC and its blocks' checksums computed as the game's are): the
+text gives back the exact data, so a replay can be edited (its name,
+players, chat) and still plays. An edited action plays too, but differs
+from the recorded checksums from there (the game doesn't check them while
+viewing; wc3-run's desync check does).
+
 ## Doodads and units
 
 What a map places, `war3map.doo` (doodads, destructables, the doodads

@@ -317,6 +317,8 @@ impl<W: Write> Server<W> {
                     crate::imports::convert(op, &name, &data)
                 } else if crate::minimap::is_minimap_file(Path::new(&name)) {
                     crate::minimap::convert(op, &name, &data)
+                } else if crate::replays::is_replay_file(Path::new(&name)) {
+                    crate::replays::convert(op, &name, &data)
                 } else if crate::placement::is_placement_file(Path::new(&name)) {
                     crate::placement::convert(op, &name, &data)
                 } else if crate::triggers::is_trigger_file(Path::new(&name)) {

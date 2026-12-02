@@ -74,7 +74,11 @@
  * Map info (`.w3i`) too: a `[w3i]` section, then a section per player,
  * force, upgrade, tech and random table (`w3i-rs`, `server/src/mapinfo.rs`).
  * Imported files (`.imp`, `imp-rs`) and minimap icons (`.mmp`, `mmp-rs`,
- * colors in the picker) too. What a map places (`.doo`: `war3map.doo`
+ * colors in the picker) too. Replays (`.w3g`) too (`w3g-rs`,
+ * `server/src/replays.rs`): the game, its settings, players and slots,
+ * then a line a record (turns, each player's actions, checksums, chat),
+ * the game's time after each turn and an action's fields' names as inlay
+ * hints. What a map places (`.doo`: `war3map.doo`
  * doodads, `war3mapUnits.doo` units, its own language) too (`doo-rs`,
  * `server/src/placement.rs`), the layout from the `war3map.w3i` beside it.
  * Triggers (`.wtg`) too (`wtg-rs`, `server/src/triggers.rs`): their
@@ -181,7 +185,7 @@ const PIECE_SCHEME = 'wc3code'
  * (`w3r`), sounds (`w3s`) and the custom script (`wct`, whose text is
  * code: JASS, or Lua in a Lua map). As `wc3obj:` text they're BNI; a file opened as is is binary,
  * not text. */
-const OBJECT_LANGUAGES = new Set(['w3a', 'w3b', 'w3d', 'w3h', 'w3q', 'w3t', 'w3u', 'w3c', 'w3e', 'w3i', 'w3r', 'w3s', 'wai', 'wct', 'imp', 'mmp', 'doo', 'wc3-units', 'wtg', 'w3o', 'mdx'])
+const OBJECT_LANGUAGES = new Set(['w3a', 'w3b', 'w3d', 'w3h', 'w3q', 'w3t', 'w3u', 'w3c', 'w3e', 'w3i', 'w3r', 'w3s', 'wai', 'wct', 'imp', 'mmp', 'w3g', 'doo', 'wc3-units', 'wtg', 'w3o', 'mdx'])
 
 /** Language ids the server analyzes (its `Language::from_id`). */
 const LANGUAGES = new Set(['jass', 'zinc', 'lua', 'angelscript', 'bni', 'slk', 'wts', 'txt2', 'fdf', 'wc3-toc', 'trg', 'mdl', ...OBJECT_LANGUAGES])
