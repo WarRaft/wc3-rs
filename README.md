@@ -143,8 +143,8 @@ item's details are in its section below):
     the game's `.fdf` files under `UI\FrameDef` the list doesn't name
     read too (a map's may include them: `InfoPanelTemplates.fdf`).
   - Lua runs in the game (2026-11-29: Diablo Reforged's Lua map loaded
-    in Reforged on macOS, Test Map); AngelScript not yet (UjAPI, 1.26:
-    through Wine, now there). JassHelper's own manual is in
+    in Reforged on macOS, Test Map); AngelScript not yet (UjAPI: the
+    lowest priority, below). JassHelper's own manual is in
     `../JassHelper-manual/Writerside/topics`: what's left of vJASS is
     checked against it.
 - **The World Editor** (see [World Editor](#world-editor)): its steps,
@@ -158,7 +158,7 @@ item's details are in its section below):
   What's left of it, beyond the steps:
   - Test Map with the classic game on macOS: 1.26a in wc3-run (Wine
     dropped, 2026-12-01); Reforged on macOS runs (a Lua map loaded:
-    Diablo Reforged); AngelScript (UjAPI, 1.26) next;
+    Diablo Reforged); AngelScript (UjAPI) at the lowest priority;
   - done: the AI editor, in steps: (1) done: `../wai-rs` reads and writes
     `.wai` (Blizzard's two byte for byte; the community's layout
     corrected on them); (2) done: its text form, as the other files
@@ -362,6 +362,11 @@ item's details are in its section below):
     Editor's a pixel nearer the middle. Tried and worse: one scale for
     both sides, the shorter side centred unrounded (86 alike); its size
     rounded down (93) or to the nearest (90) instead of up.
+- **UjAPI (the AngelScript output, its maps in the game): the lowest
+  priority** (decided 2026-12-02). The players it's for haven't taken to
+  it; by the time they do, our own host bot and our own JASS VM
+  ([Running the script ourselves](#running-the-script-ourselves-planned))
+  give what it gives, inside a sandbox. What's built of it stays.
 - **The campaign editor: the lowest priority.** The work is aimed at
   multiplayer; today's maps make campaigns for several players, and
   tools to carry data between maps exist already. Not before everything
@@ -1530,6 +1535,28 @@ on the maps that exist.
 - **Deterministic**: reals as the game computes them (wc3-run's
   softfloat), tables iterated in a fixed order, nothing of the host's
   time or addresses.
+- **A sandbox, memory hacks impossible** (decided 2026-12-02). The
+  game's VM can be left by a map's script: the memory hack (the return
+  bug's casts between types, `code` and integers, arrays and bytecode
+  read and written as numbers) gives a map any address of the process,
+  reading and writing, and running code of its own: what a map is, a
+  program off the internet, gets the player's machine. Ours has no way
+  out by its making, not by a check put in later: every value of its
+  type (a handle a handle, a `code` a function of the script, never an
+  integer made into one), no conversion the game's natives don't make,
+  arrays bounded, no bytecode or address a script can name. What a map
+  tries outside (a function returning another type than it says, the
+  known memory hack libraries' patterns) is refused when the map loads,
+  with what and where, and the map isn't run. Maps living on the memory
+  hack (extra natives through it) get what they need as wc3-run's
+  natives, a feature a map asks for. Since the game's VM can't be made
+  safe, ours is the sandbox for every map in the end, not only those
+  asking.
+- **Our own host bot** (planned): games hosted by a bot of ours (as
+  GHost++ hosts the game's), knowing wc3-run's features: a game whose
+  map asks for them takes only clients that have them (the lobby's
+  check, [above](#stage-1-jass-vjass-and-zinc-run-by-wc3-run)'s
+  "which runs is the map's").
 
 ### Stage 2: a language of our own
 
