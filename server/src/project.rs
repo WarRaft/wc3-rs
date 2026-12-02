@@ -149,6 +149,9 @@ impl Project {
             if let Some(on) = self.graphics.reflections {
                 t += &format!("reflections={}\n", u8::from(on));
             }
+            if let Some(on) = self.graphics.ssao {
+                t += &format!("ssao={}\n", u8::from(on));
+            }
         }
         Some(t)
     }
@@ -166,6 +169,8 @@ pub struct Graphics {
     pub shadow_strength: Option<f32>,
     /// `reflections=1|0`: wc3-run's reflections on the water.
     pub reflections: Option<bool>,
+    /// `ssao=1|0`: wc3-run's ambient occlusion.
+    pub ssao: Option<bool>,
 }
 
 impl Graphics {
@@ -175,7 +180,7 @@ impl Graphics {
 
     /// Whether anything is set (else no `war3map.bni`).
     pub fn any(&self) -> bool {
-        self.shadows.is_some() || self.shadow_strength.is_some() || self.reflections.is_some()
+        self.shadows.is_some() || self.shadow_strength.is_some() || self.reflections.is_some() || self.ssao.is_some()
     }
 }
 
@@ -735,6 +740,8 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         ("shadows", _) => issues.push(at_name(key, Level::Error, "'shadows' is 1 or 0".into())),
                         ("reflections", Some(v @ ("1" | "0"))) => project.graphics.reflections = Some(v == "1"),
                         ("reflections", _) => issues.push(at_name(key, Level::Error, "'reflections' is 1 or 0".into())),
+                        ("ssao", Some(v @ ("1" | "0"))) => project.graphics.ssao = Some(v == "1"),
+                        ("ssao", _) => issues.push(at_name(key, Level::Error, "'ssao' is 1 or 0".into())),
                         ("shadow_strength", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
                             Some(x) if Graphics::STRENGTH.contains(&x) => project.graphics.shadow_strength = Some(x),
                             _ => issues.push(at_name(key, Level::Error, format!("'shadow_strength' is a number from {} to {}", Graphics::STRENGTH.start(), Graphics::STRENGTH.end()))),
@@ -819,7 +826,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
-        "graphics" => "shadows', 'shadow_strength' or 'reflections",
+        "graphics" => "shadows', 'shadow_strength', 'reflections' or 'ssao",
         "features" => "wc3run' or 'replacements",
         _ => "?",
     };

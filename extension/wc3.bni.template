@@ -40,8 +40,9 @@ out=build/map.w3x
 // itself doesn't read it): features beyond the original game ...
 // [features]
 // wc3run=1
-// ... and its drawing: the sun's shadows, reflections on the water, as the map allows.
+// ... and its drawing: the sun's shadows, reflections on the water, ambient occlusion, as the map allows.
 // [graphics]
 // shadows=1
 // shadow_strength=0.5
 // reflections=1
+// ssao=1

@@ -478,6 +478,7 @@ enable=0
 | `[graphics]` | `shadows` | `1` or `0`                               | wc3-run's sun shadows in this map (`0`: a map whose light isn't a sun's); `war3map.bni` |
 | `[graphics]` | `shadow_strength` | a number from `0.2` to `0.8`     | how much of the sun a shadow takes; `0.5` without it; `war3map.bni` |
 | `[graphics]` | `reflections` | `1` or `0`                           | wc3-run's reflections on the water (what stands at its edge mirrored in it); `0`: none (lava, slime); `war3map.bni` |
+| `[graphics]` | `ssao`    | `1` or `0`                               | wc3-run's ambient occlusion (the sky's light less where things close a place in: between rocks, under trees); `0`: the game's flat sky light; `war3map.bni` |
 
 - **`[external]`: JassHelper's tools.** A build runs each `//! external
   NAME args` and `//! externalblock [extension=x] NAME args` ... `//! i
