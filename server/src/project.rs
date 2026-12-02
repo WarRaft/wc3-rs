@@ -152,6 +152,12 @@ impl Project {
             if let Some(on) = self.graphics.ssao {
                 t += &format!("ssao={}\n", u8::from(on));
             }
+            if let Some(on) = self.graphics.contact_shadows {
+                t += &format!("contact_shadows={}\n", u8::from(on));
+            }
+            if let Some(v) = self.graphics.contact_shadow_length {
+                t += &format!("contact_shadow_length={v}\n");
+            }
         }
         Some(t)
     }
@@ -171,16 +177,25 @@ pub struct Graphics {
     pub reflections: Option<bool>,
     /// `ssao=1|0`: wc3-run's ambient occlusion.
     pub ssao: Option<bool>,
+    /// `contact_shadows=1|0`: wc3-run's contact shadows (with its shadows).
+    pub contact_shadows: Option<bool>,
+    /// `contact_shadow_length=`: how far towards the sun they look, world
+    /// units, [`Graphics::CONTACT_LENGTH`].
+    pub contact_shadow_length: Option<f32>,
 }
 
 impl Graphics {
     /// What `shadow_strength` may be: lighter, the shadows hardly show;
     /// darker, they hide what's in them.
     pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.2..=0.8;
+    /// What `contact_shadow_length` may be: shorter, only what touches the
+    /// ground (a unit's feet); longer, the shadow map's business and a
+    /// thing's thickness unknown.
+    pub const CONTACT_LENGTH: std::ops::RangeInclusive<f32> = 8.0..=64.0;
 
     /// Whether anything is set (else no `war3map.bni`).
     pub fn any(&self) -> bool {
-        self.shadows.is_some() || self.shadow_strength.is_some() || self.reflections.is_some() || self.ssao.is_some()
+        self.shadows.is_some() || self.shadow_strength.is_some() || self.reflections.is_some() || self.ssao.is_some() || self.contact_shadows.is_some() || self.contact_shadow_length.is_some()
     }
 }
 
@@ -742,6 +757,12 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         ("reflections", _) => issues.push(at_name(key, Level::Error, "'reflections' is 1 or 0".into())),
                         ("ssao", Some(v @ ("1" | "0"))) => project.graphics.ssao = Some(v == "1"),
                         ("ssao", _) => issues.push(at_name(key, Level::Error, "'ssao' is 1 or 0".into())),
+                        ("contact_shadows", Some(v @ ("1" | "0"))) => project.graphics.contact_shadows = Some(v == "1"),
+                        ("contact_shadows", _) => issues.push(at_name(key, Level::Error, "'contact_shadows' is 1 or 0".into())),
+                        ("contact_shadow_length", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
+                            Some(x) if Graphics::CONTACT_LENGTH.contains(&x) => project.graphics.contact_shadow_length = Some(x),
+                            _ => issues.push(at_name(key, Level::Error, format!("'contact_shadow_length' is a number from {} to {}", Graphics::CONTACT_LENGTH.start(), Graphics::CONTACT_LENGTH.end()))),
+                        },
                         ("shadow_strength", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
                             Some(x) if Graphics::STRENGTH.contains(&x) => project.graphics.shadow_strength = Some(x),
                             _ => issues.push(at_name(key, Level::Error, format!("'shadow_strength' is a number from {} to {}", Graphics::STRENGTH.start(), Graphics::STRENGTH.end()))),
@@ -826,7 +847,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
-        "graphics" => "shadows', 'shadow_strength', 'reflections' or 'ssao",
+        "graphics" => "shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length",
         "features" => "wc3run' or 'replacements",
         _ => "?",
     };

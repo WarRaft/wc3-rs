@@ -193,6 +193,8 @@ pub const SECTIONS: &[Section] = &[
             key("shadow_strength", Kind::Number, "0.5", "How much of the sun a shadow takes, 0.2 to 0.8: lighter, the shadows hardly show; darker, they hide what's in them."),
             key("reflections", Kind::Flag, "1", "wc3-run's reflections on the water: what stands at its edge (trees, ships, the shore) mirrored in it, trembling with ripples; the game's water itself as it is. Seen whole from a low camera (cinematics); from the game's, only what's tall and near the edge. 0 for a map whose water mirrors nothing (lava, slime)."),
             key("ssao", Kind::Flag, "1", "wc3-run's ambient occlusion: the light from the sky taken from where things close a place in (the corners between rocks, the ground under trees, around units' feet); the sun's light as it is. 0 for the game's flat sky light."),
+            key("contact_shadows", Kind::Flag, "1", "wc3-run's contact shadows, with its shadows: where a short way towards the sun is closed (a unit's feet, the grass, the stones' bases), what the shadow map is too coarse for. 0 for none."),
+            key("contact_shadow_length", Kind::Number, "32", "How far towards the sun the contact shadows look, 8 to 64 world units: shorter, only what touches the ground; longer, more of what's near shades."),
         ],
     },
     Section {
