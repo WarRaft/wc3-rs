@@ -1487,19 +1487,62 @@ its name, and the build says why. Done (`wc3-build`'s `uglify`,
 `wc3-mcp`'s `jass_build` with `uglify`): three maps' scripts keep their
 problems rule by rule at 64% to 76% of their size.
 
-## The script language (planned)
+## Running the script ourselves (planned)
 
-A language of our own to write maps in instead of JASS, run by wc3-run
-(a VM in Rust) rather than by the game. Decided 2026-12-02; nothing is
-made yet. Its runtime is wc3-run's, its compiler this toolchain's.
+Two stages, decided 2026-12-02; nothing is made yet. The first runs the
+code maps have (JASS, vJASS, Zinc) in a VM of ours in wc3-run; the
+second, a language of our own, comes long after and runs on the same VM.
+The first makes all the second needs at run time (the VM, the natives
+called, the game calling back, coroutines, saving, determinism), proven
+on the maps that exist.
 
-### Decided
+### Stage 1: JASS, vJASS and Zinc run by wc3-run
+
+- **A VM of ours instead of the game's** (wc3-run, in Rust): the map's
+  script run by it, the game's natives called directly (their functions
+  and signatures as the game registers them), the game's calls back into
+  the script (a `code` value: a timer's, a trigger's action, a filter)
+  sent to it. Faster than the game's (bytecode of ours, registers), and
+  ours to debug (breakpoints, a stack on an error, the editor's).
+- **vJASS and Zinc run as they are, not compiled to JASS**: from the IR
+  ([One model, several outputs](#one-model-several-outputs)), structs
+  real objects, methods called directly, interfaces and stub methods
+  dispatched by the object, no arrays of fields, no `TriggerEvaluate`
+  for calls out of order, no 8190 limit. What code relies on stays:
+  a struct as an integer (`SaveInteger(ht, k, 0, this)`,
+  `S(LoadInteger(...))`, `thistype(0)`) through each family's table of
+  numbers to objects (as the AngelScript output does).
+- **In order**:
+  1. plain JASS (the map's `war3map.j` as the game would run it);
+     proven by replays: a game played back by our VM must keep every
+     turn's checksum the recorder wrote (`WC3RUN_DESYNC`); then the
+     game's own `.ai` scripts;
+  2. vJASS and Zinc from the IR, the map carrying its code for wc3-run
+     (beside `war3map.j`, which the game still needs: its `main` and
+     `config`);
+  3. debugging from the editor.
+- **Which runs is the map's** (`war3map.bni`'s `[features]`), never the
+  player's: every player of a game must run the same VM, or they desync.
+  A map that doesn't ask is run by the game's VM, as it is.
+- **Saving a game**: the game saves its VM's state in the save; ours
+  (every value, every waiting thread with its locals) goes in it too,
+  and comes back on loading. Laid down from the first, not added later.
+- **Deterministic**: reals as the game computes them (wc3-run's
+  softfloat), tables iterated in a fixed order, nothing of the host's
+  time or addresses.
+
+### Stage 2: a language of our own
+
+A language to write maps in instead of JASS, on stage 1's VM, its
+compiler this toolchain's. Put off: made once stage 1 runs real maps.
 
 - **C-like, declarations as C's**: the type in place of the name's
   keyword, `int i = 0;`, `unit u = CreateUnit(...);`, `int f(int x)`;
   `var i = 0;` where the compiler knows the type. Not `var i: int`: a
   name with a type after it mixes the two ways (`var` and the type at
-  once) and costs a character for nothing.
+  once) and costs a character for nothing. As in C, the parser must
+  know a name is a type (`a * b;`, `list<int> x`): the program's types
+  gathered first, the bodies read after.
 - **Strictly typed, and the compiler writes what it knows**: no `as`
   where nothing's lost. Implicit: what converts without loss (`int` to
   `real`, `unit` to `widget`, its parents). Explicit, by a function
@@ -1510,37 +1553,30 @@ made yet. Its runtime is wc3-run's, its compiler this toolchain's.
   (`ExecuteFunc("f")`), no hashtables keyed by numbers standing for
   objects; functions are values (closures), data on an object typed
   (`map<unit, Data>`).
-- **No garbage collector: ownership, as Rust's.** What a script makes
-  and must destroy (a timer, a group, an effect, a trigger, a location)
-  is owned by one variable and destroyed where it goes out of scope, or
-  when dropped; given away by a move, lent by `&`. What lives by the
-  game's rules (units, items, destructables: they die on their own) is
-  a reference, checked for being alive, not owned. JASS's leaks can't be
-  written.
+- **No garbage collector: ownership, simpler than Rust's.** What a
+  script makes and must destroy (a timer, a group, an effect, a trigger,
+  a location) is owned by one variable and destroyed where it goes out
+  of scope, or when dropped; given away by a move. Lent (`&`) only to a
+  function's parameters, never kept in a struct: no lifetimes to write.
+  What lives by the game's rules (units, items, destructables: they die
+  on their own) is a reference, checked for being alive, not owned.
 - **Coroutines**: a spell waits (`wait(1.0)`, `await` of an event)
-  inside its function, its locals kept; no `TriggerSleepAction` and its
-  lost state, no timers chained by hand.
-- **Run by wc3-run**: compiled to bytecode (later, perhaps, to machine
-  code: Cranelift), the game's natives called directly. A map in it runs
-  only in wc3-run, every player's: the VM must be deterministic for
-  multiplayer (reals through wc3-run's softfloat, as the game computes;
-  maps iterated in a fixed order; nothing of the host's time or
-  addresses).
+  inside its function, its locals kept. A coroutine owns what it holds
+  (nothing lent across a wait); after a wait, a unit must be checked
+  alive again before it's used (the compiler knows where the waits are:
+  "the unit died while the spell waited" is a compile error).
 - **JASS once, then never**: a transpiler of JASS (and vJASS, Zinc,
-  through the IR, [One model, several outputs](#one-model-several-outputs))
-  into the language, run once on a map's code, its output the source from
-  then on. No output back to JASS: what JASS can't say (closures,
+  through the IR) into the language, run once on a map's code, its
+  output the source from then on. Who owns a handle can't be told from
+  JASS in general (a `location` never removed: a leak, or given away?),
+  so the language has raw handles (unowned, destroyed by hand, marked as
+  unsafe): converted code uses them, and is rewritten to ownership bit
+  by bit. No output back to JASS: what JASS can't say (closures,
   coroutines, ownership) isn't lowered into it.
-
-### Open
-
-- Its name, its files' extension.
-- Structs and their methods; interfaces or traits; generics.
-- What a borrow may outlive (lifetimes written, or only inferred and
-  local).
-- The natives' types: `common.j`'s, with `handle`'s family as types, and
-  which of them are owned (made by `Create*`, ended by `Destroy*`).
-- Events: a trigger and its conditions as a function and its closures.
+- **Open**: its name and files' extension; structs' methods, interfaces
+  or traits, generics; the natives' types (which of `handle`'s family
+  are owned: made by `Create*`, ended by `Destroy*`); events, a trigger
+  and its conditions as a function and its closures.
 
 ## Icons
 
