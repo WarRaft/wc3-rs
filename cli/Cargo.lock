@@ -1779,6 +1779,7 @@ dependencies = [
  "w3abdhqtu-rs",
  "w3c-rs",
  "w3e-rs",
+ "w3g-rs",
  "w3i-rs",
  "w3o-rs",
  "w3r-rs",
