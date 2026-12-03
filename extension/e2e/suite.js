@@ -96,7 +96,9 @@ async function steps(only) {
             const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
 
             // The post's text: the project's README.md.
-            fs.writeFileSync(path.join(root, 'README.md'), '# E2E map\n\nA map published by the tests.\n')
+            // The post's text: the project's README.md, its own elements in
+            // it (the site's), ours put first.
+            fs.writeFileSync(path.join(root, 'README.md'), '<tags>jass</tags>\n# E2E map\n\nA map published by the tests.\n')
             const first = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0'})
             check(!!first?.post && first.post === first.mapPost, `the map's post made: ${JSON.stringify(first)}`)
             check(first.file.name === 'map.w3x' && first.file.version === '1.0' && first.file.size > 0, `the map uploaded as version 1.0: ${first.file.name} ${first.file.version} ${first.file.size}`)
@@ -105,14 +107,14 @@ async function steps(only) {
             const p1 = (await get(`posts/${first.post}`)).post
             const webp = f => f?.type === 'image/webp' && f.size > 0
             check(webp(p1.minimap) && (p1.preview === null || webp(p1.preview)) && !p1.files.some(f => f.image), `the map's pictures, WebP, apart from its files: ${JSON.stringify({preview: p1.preview?.type ?? null, minimap: p1.minimap?.type})}`)
-            check(!!p1.title && p1.text.startsWith('# E2E map') && p1.tags.some(t => t.id === 'map') && p1.files[0]?.id === first.file.id, `the post: its title, #map, the file: ${JSON.stringify({title: p1.title, tags: p1.tags, files: p1.files.map(f => f.name)})}`)
+            check(!!p1.title && p1.text.includes('\n# E2E map') && p1.text.startsWith(`<title>${p1.title}</title>`) && ['map', 'jass'].every(id => p1.tags.some(t => t.id === id)) && p1.files[0]?.id === first.file.id, `the post: its title, #map, the file: ${JSON.stringify({title: p1.title, tags: p1.tags, files: p1.files.map(f => f.name)})}`)
 
             // Without a README: no text.
             fs.rmSync(path.join(root, 'README.md'))
             const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1'})
             check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1: a post of its own, the map\'s the same')
             const p2 = (await get(`posts/${second.post}`))
-            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1' && p2.post.text === '' && p2.post.title === `${p1.title} 1.1` && webp(p2.post.minimap), `it answers the map's post, its file 1.1: ${JSON.stringify(p2.post.answers)}`)
+            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1' && !p2.post.text.includes('E2E map') && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1` && webp(p2.post.minimap), `it answers the map's post, its file 1.1: ${JSON.stringify(p2.post.answers)}`)
             const p1again = await get(`posts/${first.post}`)
             check(p1again.answered.some(a => a.id === second.post), 'the map\'s post shows it among its answers')
             text = fs.readFileSync(manifest.fsPath, 'utf8')

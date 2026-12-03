@@ -10,12 +10,13 @@
 // with errors in its script isn't published), its version asked (the
 // last one, `[publish] version=` of wc3.bni, a step on), the map
 // uploaded with it, and its pictures (`wc3 publish-info`: the preview, a
-// map may have none, and the minimap, as WebP), then a post, #map, its
-// text the project's README.md (none without one), the pictures its
-// own: the first time the map's own (titled as the map is named, its
-// header's name; the project's folder's without one), after that a
-// version's, answering the map's (`[publish] post=`). The version and
-// the post written to wc3.bni.
+// map may have none, and the minimap, as WebP), then a post: the
+// project's README.md (a post's text, its elements, <title>, <tags> …,
+// the site's), with ours first: #map, the file, the pictures, the title
+// (the map's name, its header's, or the project's folder's; not when
+// the README has its own); the first time the map's own, after that a
+// version's, answering the map's (<reply>, `[publish] post=`). The
+// version and the post written to wc3.bni.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range} = require('vscode')
 const {execFile} = require('child_process')
@@ -278,12 +279,18 @@ function registerWarRaft(context, pickManifest, binary) {
                 const id = await picture(info[key])
                 if (id) pictures[key] = id
             }
-            const made = await request('POST', 'posts', {
-                token: t,
-                json: post
-                    ? {title: `${name} ${version.trim()}`, text: body, tags: ['map'], answers: [post], files: [file.id], ...pictures}
-                    : {title: name, text: body, tags: ['map'], files: [file.id], ...pictures},
-            })
+            // The post is its text (the site reads its elements): the
+            // README's, ours put first; its title the map's unless the
+            // README has one (a line's <title>), its tags with #map.
+            const own = new RegExp('^<title>', 'm').test(body)
+            const head = [
+                own ? null : `<title>${post ? `${name} ${version.trim()}` : name}</title>`,
+                '<tags>map</tags>',
+                post ? `<reply>${post}</reply>` : null,
+                `<files>${file.id}</files>`,
+                ...Object.entries(pictures).map(([k, id]) => `<${k}>${id}</${k}>`),
+            ].filter(Boolean).join('\n')
+            const made = await request('POST', 'posts', {token: t, json: {text: body ? `${head}\n\n${body}` : head}})
             return {file, id: made.id}
         }).catch(e => {
             window.showErrorMessage(`WC3: not published: ${e.message}`)
