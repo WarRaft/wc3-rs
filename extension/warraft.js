@@ -9,13 +9,18 @@
 // Publishing (`wc3.publish`): the map built first (the check: a build
 // with errors in its script isn't published), its version asked (the
 // last one, `[publish] version=` of wc3.bni, a step on), the map
-// uploaded with it, then a post, #map, its text the project's README.md
-// (none without one): the first time the map's own (titled as the
-// project's folder), after that a version's, answering the map's
-// (`[publish] post=`). The version and the post written to wc3.bni.
+// uploaded with it, and its pictures (`wc3 publish-info`: the preview, a
+// map may have none, and the minimap, as WebP), then a post, #map, its
+// text the project's README.md (none without one), the pictures its
+// own: the first time the map's own (titled as the map is named, its
+// header's name; the project's folder's without one), after that a
+// version's, answering the map's (`[publish] post=`). The version and
+// the post written to wc3.bni.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range} = require('vscode')
+const {execFile} = require('child_process')
 const crypto = require('crypto')
+const os = require('os')
 const fs = require('fs')
 const http = require('http')
 const https = require('https')
@@ -142,10 +147,26 @@ function nextVersion(last) {
 }
 
 /**
+ * A map's name and pictures (`wc3 publish-info`), the pictures written
+ * to a folder of their own.
+ * @param {string} binary
+ * @param {string} map
+ * @returns {Promise<{name: string, preview: string | null, minimap: string | null, folder: string}>}
+ */
+function mapInfo(binary, map) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-publish-'))
+    return new Promise((resolve, reject) => execFile(binary, ['publish-info', map, folder], (e, out, err) => {
+        if (e) return reject(new Error(err.trim() || e.message))
+        resolve({...JSON.parse(out), folder})
+    }))
+}
+
+/**
  * @param {import('vscode').ExtensionContext} context
  * @param {(arg: unknown, title: string) => Promise<string | null>} pickManifest
+ * @param {() => string | null} binary the `wc3` binary
  */
-function registerWarRaft(context, pickManifest) {
+function registerWarRaft(context, pickManifest, binary) {
     /** The sign-ins asked for, by their state (the answer's must match). */
     const pending = new Map()
 
@@ -226,7 +247,14 @@ function registerWarRaft(context, pickManifest) {
         // none: the map and its version say it); its title the project's.
         const readme = fs.readdirSync(root).find(f => f.toLowerCase() === 'readme.md')
         const body = readme ? fs.readFileSync(path.join(root, readme), 'utf8').trim() : ''
-        const name = path.basename(root)
+        const exe = binary()
+        if (!exe) return
+        const info = await mapInfo(exe, map).catch(e => {
+            window.showErrorMessage(`WC3: not published: the map's pictures: ${e.message}`)
+            return null
+        })
+        if (!info) return
+        const name = info.name || path.basename(root)
 
         const result = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${path.basename(map)} ${version}…`}, async p => {
             let shown = 0
@@ -242,17 +270,25 @@ function registerWarRaft(context, pickManifest) {
                     }
                 },
             })
+            // The pictures (WebP, small): after the map.
+            const picture = async at => at && (await request('POST', 'files', {token: t, file: at, headers: {'X-Name': encodeURIComponent(path.basename(at))}})).id
+            p.report({message: 'pictures'})
+            const pictures = {}
+            for (const key of ['preview', 'minimap']) {
+                const id = await picture(info[key])
+                if (id) pictures[key] = id
+            }
             const made = await request('POST', 'posts', {
                 token: t,
                 json: post
-                    ? {title: `${name} ${version.trim()}`, text: body, tags: ['map'], answers: [post], files: [file.id]}
-                    : {title: name, text: body, tags: ['map'], files: [file.id]},
+                    ? {title: `${name} ${version.trim()}`, text: body, tags: ['map'], answers: [post], files: [file.id], ...pictures}
+                    : {title: name, text: body, tags: ['map'], files: [file.id], ...pictures},
             })
             return {file, id: made.id}
         }).catch(e => {
             window.showErrorMessage(`WC3: not published: ${e.message}`)
             return null
-        })
+        }).finally(() => fs.rmSync(info.folder, {recursive: true, force: true}))
         if (!result) return null
         const mapPost = post || result.id
         await writeManifest(manifest, s => bniSet(bniSet(s, 'publish', 'version', version.trim()), 'publish', 'post', mapPost))

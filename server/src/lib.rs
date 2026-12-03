@@ -66,6 +66,7 @@ pub mod objects;
 pub mod paths;
 pub mod project;
 pub mod protocol;
+pub mod publish;
 pub mod rename;
 pub mod server;
 pub mod sheet;

@@ -16,8 +16,11 @@ imports in their editors, and every file of it as text too.
 - **Publish to WarRaft** (`wc3.publish`, over a `wc3.bni`): the map
   built first (a build with errors in its script isn't published), its
   version asked (the last one, `[publish] version=`, a step on), the map
-  uploaded to [warraft.org](https://warraft.org) with it, and a post
-  made (#map; its text the project's `README.md`, none without one): the
+  uploaded to [warraft.org](https://warraft.org) with it, its pictures
+  too (`wc3 publish-info`: the preview, `war3mapPreview`, if it has one,
+  and the minimap, `war3mapMap`, as WebP), and a post made (#map; titled
+  as the map is named, its header's name; its text the project's
+  `README.md`, none without one; the pictures shown above it): the
   first time the map's own, then each version's answering it
   (`[publish] post=`). Signing in (**Sign In to WarRaft**) is Discord's
   on the site, which gives VS Code a token (kept in the editor's

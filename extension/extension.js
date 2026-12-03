@@ -3180,7 +3180,7 @@ module.exports = {
         registerTriggerJass(context)
         registerExpand(context)
         const {settingsPages} = registerBuild(context, command)
-        const warraft = require('./warraft').registerWarRaft(context, pickManifest)
+        const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
         registerTxt2Preview(context)
         registerGenerated(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
