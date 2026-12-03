@@ -19,7 +19,8 @@ imports in their editors, and every file of it as text too.
   (semver.org) and higher than the last (a patch, minor or major step
   on, or typed: `1.3.0-beta.1`; the site refuses a lower one too); a
   new version's "what's new" (its section of the project's
-  `CHANGELOG.md`, `## 1.2.0`, else asked); the map built (a build with errors in its script isn't published); its
+  `CHANGELOG.md`, `## 1.2.0`, else asked; never needed: left empty, the
+  post is just the version and its file); the map built (a build with errors in its script isn't published); its
   name and pictures (`wc3 publish-info`: the preview, `war3mapPreview`,
   if it has one, and the minimap, `war3mapMap`, as WebP); the room on
   the site checked (the sizes against its limits and what you use);

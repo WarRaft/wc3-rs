@@ -112,8 +112,7 @@ async function steps(only) {
             check(webp(p1.minimap) && (p1.preview === null || webp(p1.preview)) && !p1.files.some(f => f.image), `the map's pictures, WebP, apart from its files: ${JSON.stringify({preview: p1.preview?.type ?? null, minimap: p1.minimap?.type})}`)
             check(!!p1.title && p1.text.includes('\n# E2E map') && p1.text.startsWith(`<title>${p1.title}</title>`) && ['map', 'jass'].every(id => p1.tags.some(t => t.id === id)) && p1.files[0]?.id === first.file.id, `the post: its title, #map, the file: ${JSON.stringify({title: p1.title, tags: p1.tags, files: p1.files.map(f => f.name)})}`)
 
-            // A version's post: what's new only (CHANGELOG.md's section), none: refused.
-            check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'}) === null, 'version 1.1.0 without what\'s new refused')
+            // A version's post: what's new only (CHANGELOG.md's section).
             fs.writeFileSync(path.join(root, 'CHANGELOG.md'), '# Changelog\n\n## [1.1.0] - 2026-12-03\n- Fixed the E2E bug\n\n## 1.0.0\n- First\n')
             // Versions only go up: the extension refuses, and the site too.
             check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0.0'}) === null, 'version 1.0.0 again refused')
@@ -144,6 +143,10 @@ async function steps(only) {
             const third = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '2.0.0'})
             const after = await get('files')
             check(third?.file && !after.files.find(f => f.id === second.file.id)?.replaced_by && after.used === mine.used + third.file.size, `2.0.0 replaces nothing: used ${after.used}`)
+            // What's new is never needed: without it the post is the version and its file.
+            const bare = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '2.1.0'})
+            const pb = bare?.post && (await get(`posts/${bare.post}`)).post
+            check(pb && pb.text === `<title>${p1.title} 2.1.0</title>\n<reply>${first.post}</reply>\n<files>${bare.file.id}</files>`, `2.1.0 without what's new: ${JSON.stringify(pb?.text)}`)
             await shot('published')
         }},
     ]

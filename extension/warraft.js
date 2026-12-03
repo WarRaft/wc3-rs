@@ -15,7 +15,8 @@
 //   3. the version: semantic (semver.org), higher than the last (a patch,
 //      a minor or a major step on, or another): the site refuses a lower
 //      one too; a new version's "what's new": its section of the
-//      project's CHANGELOG.md (`## 1.2.0`), else asked;
+//      project's CHANGELOG.md (`## 1.2.0`), else asked, and not needed:
+//      empty, the post is the version and its file;
 //   4. the map built (the check: a build with errors in its script isn't
 //      published);
 //   5. its name and pictures (`wc3 publish-info`: the header's name, the
@@ -348,23 +349,22 @@ function registerWarRaft(context, pickManifest, binary) {
         const version = await pickVersion(given.version, last)
         if (!version) return null
         log(`   ${version}`)
-        // A new version's post is what's new in it.
+        // A new version's post: what's new in it, if anything's said (the
+        // map's what matters: never required, no CHANGELOG.md needed).
         let notes = null
         if (post) {
             notes = given.notes ?? changelog(root, version)
             if (notes) log(`   what's new: ${given.notes ? 'given' : 'CHANGELOG.md'}`)
-            else if (scripted) throw new Stop(`what's new in ${version}: none given and no "## ${version}" in CHANGELOG.md`)
-            else {
+            else if (!scripted) {
                 notes = (await window.showInputBox({
-                    title: `Publish to WarRaft: what's new in ${version}`,
-                    prompt: `The version's post (markdown). Or write it in CHANGELOG.md under "## ${version}"`,
-                    placeholder: 'Fixed …, added …',
+                    title: `Publish to WarRaft: what's new in ${version} (optional)`,
+                    prompt: 'A line or two for the version\'s post, markdown. Empty (Enter or Escape): none',
+                    placeholder: 'Nothing: just the map',
                     ignoreFocusOut: true,
-                    validateInput: v => (v.trim() ? null : 'Say what changed'),
-                }))?.trim()
-                if (!notes) return null
-                log('   what\'s new: typed')
+                }))?.trim() || null
             }
+            if (!notes) log('   what\'s new: none (the post is the version and its file)')
+            else if (!given.notes && !changelog(root, version)) log('   what\'s new: typed')
         }
 
         log('4. Building the map')
@@ -416,7 +416,7 @@ function registerWarRaft(context, pickManifest, binary) {
                     `${post ? 'A new version of' : 'The map'} "${name}" ${version}${last ? ` (after ${last})` : ''}`,
                     `${path.basename(map)}: ${mb(sizes[0].size)}`,
                     ...(post
-                        ? [`What's new: ${notes.length > 300 ? `${notes.slice(0, 300)}…` : notes}`]
+                        ? [`What's new: ${!notes ? 'nothing said' : notes.length > 300 ? `${notes.slice(0, 300)}…` : notes}`]
                         : [`Pictures: ${[info.preview && 'preview', info.minimap && 'minimap'].filter(Boolean).join(', ') || 'none'}`,
                             `Text: ${readme ? `${readme}${own ? ' (its own title)' : ''}` : 'none (no README.md)'}`]),
                     `Room: ${mb(need)} of ${mb(free)} free`,
