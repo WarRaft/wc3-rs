@@ -40,6 +40,7 @@ const http = require('http')
 const https = require('https')
 const os = require('os')
 const path = require('path')
+const zlib = require('zlib')
 const edit = require('./manifest-edit')
 
 
@@ -51,7 +52,10 @@ function site() {
 const secretKey = () => `warraft.token:${site()}`
 
 /**
- * A request to the site: JSON back (an error's text thrown).
+ * A request to the site: JSON back (an error's text thrown). Asked
+ * uncompressed, read compressed too (VS Code's own https, through its
+ * proxy support, may ask for it); what isn't JSON is an error, its start
+ * shown.
  *
  * @param {string} method
  * @param {string} route under /api/
@@ -60,7 +64,7 @@ const secretKey = () => `warraft.token:${site()}`
  */
 function request(method, route, o = {}) {
     const url = new URL(`${site()}/api/${route}`)
-    const headers = {...o.headers}
+    const headers = {'Accept-Encoding': 'identity', Accept: 'application/json', ...o.headers}
     if (o.token) headers.Authorization = `Bearer ${o.token}`
     let body = null
     if (o.json !== undefined) {
@@ -76,15 +80,23 @@ function request(method, route, o = {}) {
     }
     return new Promise((resolve, reject) => {
         const req = (url.protocol === 'https:' ? https : http).request(url, {method, headers}, res => {
-            let text = ''
-            res.setEncoding('utf8')
-            res.on('data', d => { text += d })
+            const chunks = []
+            res.on('data', d => chunks.push(d))
             res.on('end', () => {
-                let v = null
+                let text
+                try {
+                    const raw = Buffer.concat(chunks)
+                    const enc = (res.headers['content-encoding'] ?? '').toLowerCase()
+                    text = (enc === 'gzip' ? zlib.gunzipSync(raw) : enc === 'br' ? zlib.brotliDecompressSync(raw) : enc === 'deflate' ? zlib.inflateSync(raw) : raw).toString('utf8')
+                } catch (e) {
+                    return reject(new Error(`${method} /api/${route}: ${res.statusCode}, a body not read (${e.message})`))
+                }
+                let v
                 try {
                     v = JSON.parse(text)
                 } catch (_) {
-                    // Not JSON (a proxy's page): its status says.
+                    const start = text.replace(/\s+/g, ' ').trim().slice(0, 120)
+                    return reject(new Error(`${method} /api/${route}: ${res.statusCode} ${res.statusMessage ?? ''}, not JSON${start ? `: "${start}"` : ' (empty)'}`))
                 }
                 if (res.statusCode >= 200 && res.statusCode < 300) resolve(v)
                 else reject(new Error(v?.error ?? `${res.statusCode} ${res.statusMessage}`))
@@ -172,7 +184,7 @@ async function mapInfo(binary, map) {
     }
 }
 
-const mb = n => `${(n / 1048576).toFixed(1)} MB`
+const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
 /** A step that stops publishing: its message shown (not waited on). */
 class Stop extends Error {}
@@ -332,12 +344,21 @@ function registerWarRaft(context, pickManifest, binary) {
 
             log('6. The room on the site')
             const sizes = [map, info.preview, info.minimap].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
-            const room = await request('GET', 'files', {token: t})
-            const big = sizes.find(x => x.size > (x.image ? room.limits.image : room.limits.file))
-            if (big) throw new Stop(`${path.basename(big.f)} is ${mb(big.size)}, the site takes ${big.image ? 'an image' : 'a file'} up to ${mb(big.image ? room.limits.image : room.limits.file)}`)
+            const room = await request('GET', 'files', {token: t}).catch(e => {
+                throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
+            })
+            const limits = room?.limits
+            if (!limits || typeof room.used !== 'number') throw new Stop(`the site's limits couldn't be read (GET /api/files gave ${JSON.stringify(room)?.slice(0, 120)})`)
+            const list = sizes.map(x => `${path.basename(x.f)} ${mb(x.size)}`).join(', ')
+            log(`   limits: a file up to ${mb(limits.file)}, an image up to ${mb(limits.image)}, your files together up to ${mb(limits.user)} (used ${mb(room.used)})`)
+            log(`   sending: ${list}`)
+            for (const x of sizes) {
+                const max = x.image ? limits.image : limits.file
+                if (x.size > max) throw new Stop(`${path.basename(x.f)} is ${mb(x.size)}: over the site's limit for ${x.image ? 'an image' : 'a file'}, ${mb(max)}`)
+            }
             const need = sizes.reduce((n, x) => n + x.size, 0)
-            const free = Math.max(0, room.limits.user - room.used)
-            if (need > free) throw new Stop(`it needs ${mb(need)}, and ${mb(free)} of your ${mb(room.limits.user)} is free on WarRaft (delete old versions on the site's "Мои файлы")`)
+            const free = Math.max(0, limits.user - room.used)
+            if (need > free) throw new Stop(`no room: sending ${mb(need)} (${list}), your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
             log(`   ${mb(need)} of ${mb(free)} free`)
 
             // The post's text: the project's README.md, if it has one.
