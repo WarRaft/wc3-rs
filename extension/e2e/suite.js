@@ -124,7 +124,7 @@ async function steps(only) {
             const p2 = (await get(`posts/${second.post}`))
             check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1.0' && !p2.post.text.includes('E2E map') && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1.0` && webp(p2.post.minimap), `it answers the map's post, its file 1.1.0: ${JSON.stringify(p2.post.answers)}`)
             const p1again = await get(`posts/${first.post}`)
-            check(p1again.answered.some(a => a.id === second.post), 'the map\'s post shows it among its answers')
+            check(p1again.thread.some(a => a.id === second.post), 'the map\'s post shows it in its thread')
             text = fs.readFileSync(manifest.fsPath, 'utf8')
             check(text.includes('version=1.1.0') && !text.includes('1.0.0') && text.includes('// kept'), 'wc3.bni: version=1.1.0')
             const mine = await get('files')
