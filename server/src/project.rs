@@ -802,11 +802,10 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         _ => String::new(),
                     };
                     match name {
-                        "version" => {
-                            if value.chars().count() > 32 {
-                                issues.push(at_name(key, Level::Error, "'version' is up to 32 characters".into()));
-                            }
-                        }
+                        "version" => match semver::Version::parse(&value) {
+                            Ok(_) if value.chars().count() <= 32 => {}
+                            _ => issues.push(at_name(key, Level::Error, "'version' is a semantic version, up to 32 characters (1.2.0, 1.3.0-beta.1)".into())),
+                        },
                         "post" => {
                             if !(value.len() == 24 && value.bytes().all(|b| b.is_ascii_hexdigit())) {
                                 issues.push(at_name(key, Level::Error, "'post' is a post's id on warraft.org (24 hex digits)".into()));

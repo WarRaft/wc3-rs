@@ -13,20 +13,26 @@ imports in their editors, and every file of it as text too.
 
 ## Features
 
-- **Publish to WarRaft** (`wc3.publish`, over a `wc3.bni`): the map
-  built first (a build with errors in its script isn't published), its
-  version asked (the last one, `[publish] version=`, a step on), the map
-  uploaded to [warraft.org](https://warraft.org) with it, its pictures
-  too (`wc3 publish-info`: the preview, `war3mapPreview`, if it has one,
-  and the minimap, `war3mapMap`, as WebP), and a post made (#map; titled
-  as the map is named, its header's name; the post the project's
-  `README.md`, its elements, `<title>`, `<tags>` …, the site's, ours
-  put first; the pictures shown above it): the first time the map's
-  own, then each version's answering it
-  (`[publish] post=`). Signing in (**Sign In to WarRaft**) is Discord's
-  on the site, which gives VS Code a token (kept in the editor's
-  secrets; revoked on the site's "Мои файлы"). `wc3.warraft.url` another
-  site (a local one).
+- **Publish to WarRaft** (`wc3.publish`, over a `wc3.bni`), step by
+  step in the output "WC3 Publish": signed in; `[publish]` read (the
+  last version, the map's post); the version picked, semantic
+  (semver.org) and higher than the last (a patch, minor or major step
+  on, or typed: `1.3.0-beta.1`; the site refuses a lower one too); the
+  map built (a build with errors in its script isn't published); its
+  name and pictures (`wc3 publish-info`: the preview, `war3mapPreview`,
+  if it has one, and the minimap, `war3mapMap`, as WebP); the room on
+  the site checked (the sizes against its limits and what you use);
+  what's to be published shown and asked; uploaded to
+  [warraft.org](https://warraft.org) and a post made (#map; titled as
+  the map is named, its header's name; the post the project's
+  `README.md`, its elements, `<title>`, `<tags>` …, the site's, ours put
+  first; the pictures shown above it): the first time the map's own,
+  then each version's answering it; `[publish] version=` and `post=`
+  written to `wc3.bni` (the Project Settings page's helpers: those lines
+  only). Signing in is once (**Sign In to WarRaft**, or the status bar's
+  WarRaft item): Discord's on the site, which gives VS Code a token kept
+  in the editor's secrets till you sign out or revoke it on the site's
+  "Мои файлы". `wc3.warraft.url` another site (a local one).
 - An MCP server for chat agents in VS Code ([`wc3-mcp`](https://github.com/WarRaft/wc3-mcp),
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other

@@ -222,6 +222,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.warraft.account",
+        "title": "WarRaft Account…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.projectSettings",
         "title": "Project Settings",
         "category": "WC3",

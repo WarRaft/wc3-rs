@@ -95,15 +95,18 @@ async function steps(only) {
             await api.warraft.setToken(token)
             const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
 
-            // The post's text: the project's README.md.
             // The post's text: the project's README.md, its own elements in
             // it (the site's), ours put first.
             fs.writeFileSync(path.join(root, 'README.md'), '<tags>jass</tags>\n# E2E map\n\nA map published by the tests.\n')
-            const first = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0'})
+            // Not a semantic version: refused before anything's sent.
+            check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0'}) === null, 'version 1.0 refused: not semantic')
+            // wc3.bni's own text kept when [publish] is written.
+            fs.appendFileSync(manifest.fsPath, '\n// kept\n')
+            const first = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0.0'})
             check(!!first?.post && first.post === first.mapPost, `the map's post made: ${JSON.stringify(first)}`)
-            check(first.file.name === 'map.w3x' && first.file.version === '1.0' && first.file.size > 0, `the map uploaded as version 1.0: ${first.file.name} ${first.file.version} ${first.file.size}`)
+            check(first.file.name === 'map.w3x' && first.file.version === '1.0.0' && first.file.size > 0, `the map uploaded as version 1.0.0: ${first.file.name} ${first.file.version} ${first.file.size}`)
             let text = fs.readFileSync(manifest.fsPath, 'utf8')
-            check(text.includes(`[publish]\nversion=1.0\npost=${first.post}\n`), `wc3.bni has [publish] version=1.0 and the post: ${JSON.stringify(text.slice(-60))}`)
+            check(text.includes('\n// kept\n') && text.endsWith(`[publish]\nversion=1.0.0\npost=${first.post}\n`), `wc3.bni: its text kept, [publish] version=1.0.0 and the post: ${JSON.stringify(text.slice(-70))}`)
             const p1 = (await get(`posts/${first.post}`)).post
             const webp = f => f?.type === 'image/webp' && f.size > 0
             check(webp(p1.minimap) && (p1.preview === null || webp(p1.preview)) && !p1.files.some(f => f.image), `the map's pictures, WebP, apart from its files: ${JSON.stringify({preview: p1.preview?.type ?? null, minimap: p1.minimap?.type})}`)
@@ -111,14 +114,19 @@ async function steps(only) {
 
             // Without a README: no text.
             fs.rmSync(path.join(root, 'README.md'))
-            const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1'})
-            check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1: a post of its own, the map\'s the same')
+            // Versions only go up: the extension refuses, and the site too.
+            check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0.0'}) === null, 'version 1.0.0 again refused')
+            check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '0.9.0'}) === null, 'version 0.9.0 refused: lower')
+            const low = await fetch(`${site}/api/posts`, {method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'}, body: JSON.stringify({text: `<reply>${first.post}</reply>\n<files>${first.file.id}</files>\n\nagain`})})
+            check(low.status === 409, `the site refuses a version not higher than the map's last: ${low.status}`)
+            const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'})
+            check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1.0: a post of its own, the map\'s the same')
             const p2 = (await get(`posts/${second.post}`))
-            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1' && !p2.post.text.includes('E2E map') && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1` && webp(p2.post.minimap), `it answers the map's post, its file 1.1: ${JSON.stringify(p2.post.answers)}`)
+            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1.0' && !p2.post.text.includes('E2E map') && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1.0` && webp(p2.post.minimap), `it answers the map's post, its file 1.1.0: ${JSON.stringify(p2.post.answers)}`)
             const p1again = await get(`posts/${first.post}`)
             check(p1again.answered.some(a => a.id === second.post), 'the map\'s post shows it among its answers')
             text = fs.readFileSync(manifest.fsPath, 'utf8')
-            check(text.includes('version=1.1') && !text.includes('version=1.0'), 'wc3.bni: version=1.1')
+            check(text.includes('version=1.1.0') && !text.includes('1.0.0') && text.includes('// kept'), 'wc3.bni: version=1.1.0')
             const mine = await get('files')
             check(mine.files.filter(f => f.name === 'map.w3x').length >= 2 && mine.used > 0, `the user's files: ${mine.files.length}, ${mine.used} bytes used of ${mine.limits.user}`)
             await shot('published')

@@ -114,6 +114,14 @@ fn unknown_sections_and_keys_are_warnings() {
 }
 
 #[test]
+fn a_published_version_is_semantic() {
+    let src = "[publish]\nversion=1.2.0-beta.1\nversion=\"1.0\"\nversion=0.911\npost=6b113756b08ef01a2a00c0c3\n";
+    let (_, issues) = load(Path::new("/p"), src);
+    let lines: Vec<_> = issues.iter().filter(|i| i.level == Level::Error).map(|i| i.line).collect();
+    assert_eq!(lines, [3, 4]);
+}
+
+#[test]
 fn missing_and_empty_source_paths_are_warnings() {
     let tmp = TempDir::new("missing");
     let (project, issues) = load(&tmp.0, "[code]\nsources=nope,,\"with space\"\n");

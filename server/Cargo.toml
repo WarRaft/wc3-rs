@@ -56,6 +56,7 @@ blp = { path = "../../blp-rs", default-features = false, features = ["encode", "
 # read by our own reader (`texture::tga`), written by `image`'s too.
 image = { version = "0.25.8", default-features = false, features = ["tga", "png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 notify = "8.2.0"
+semver = "1"
 
 # The parsers do the heavy work: optimize them even in debug builds, so a
 # debug server (build-mac.sh) keeps up with big map scripts while the
