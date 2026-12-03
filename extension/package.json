@@ -31,7 +31,8 @@
     "onFileSystem:wc3obj",
     "onFileSystem:wc3map",
     "onFileSystem:wc3code",
-    "onMcpCollection:wc3"
+    "onMcpCollection:wc3",
+    "onUri"
   ],
   "contributes": {
     "commands": [
@@ -203,6 +204,22 @@
         "title": "Test Map",
         "category": "WC3",
         "icon": "$(debug-start)"
+      },
+      {
+        "command": "wc3.publish",
+        "title": "Publish to WarRaft…",
+        "category": "WC3",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "wc3.warraft.signIn",
+        "title": "Sign In to WarRaft",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.warraft.signOut",
+        "title": "Sign Out of WarRaft",
+        "category": "WC3"
       },
       {
         "command": "wc3.projectSettings",
@@ -654,6 +671,11 @@
           "command": "wc3.trg.showAngelScript",
           "when": "resourceExtname =~ /^\\.trg$/i",
           "group": "navigation"
+        },
+        {
+          "command": "wc3.publish",
+          "when": "resourceFilename == wc3.bni",
+          "group": "navigation"
         }
       ],
       "editor/title": [
@@ -750,6 +772,11 @@
         {
           "command": "wc3.expandMacros",
           "when": "editorLangId == jass && resourceScheme != wc3expanded",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.publish",
+          "when": "resourceFilename == wc3.bni",
           "group": "navigation"
         }
       ]
@@ -2593,6 +2620,11 @@
           "type": "boolean",
           "default": true,
           "description": "The picture made bigger by the outline, so none of it is cut off."
+        },
+        "wc3.warraft.url": {
+          "type": "string",
+          "default": "https://warraft.org",
+          "markdownDescription": "The WarRaft site maps are published to (**WC3: Publish to WarRaft**); another only to try the site locally (`http://127.0.0.1:3000`)."
         }
       }
     },

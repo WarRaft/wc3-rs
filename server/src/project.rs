@@ -791,12 +791,37 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
+            // Publishing to WarRaft (the extension's): the version
+            // published last, the map's post on warraft.org.
+            "publish" => {
+                for item in items {
+                    let Some(name) = key_of(item, &mut issues) else { continue };
+                    let key = item.key.as_ref().expect("a key");
+                    let value = match item.fields.as_slice() {
+                        [f] => f.text().trim().trim_matches('"').to_string(),
+                        _ => String::new(),
+                    };
+                    match name {
+                        "version" => {
+                            if value.chars().count() > 32 {
+                                issues.push(at_name(key, Level::Error, "'version' is up to 32 characters".into()));
+                            }
+                        }
+                        "post" => {
+                            if !(value.len() == 24 && value.bytes().all(|b| b.is_ascii_hexdigit())) {
+                                issues.push(at_name(key, Level::Error, "'post' is a post's id on warraft.org (24 hex digits)".into()));
+                            }
+                        }
+                        _ => unknown_key(item, "publish", &mut issues),
+                    }
+                }
+            }
             // An empty name is already a bni-rs lint warning.
             "" => {}
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics] or [features])"),
+                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics], [features] or [publish])"),
             )),
         }
     }
@@ -849,6 +874,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "icons" => "source', 'set' or 'quality",
         "graphics" => "shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length",
         "features" => "wc3run' or 'replacements",
+        "publish" => "version' or 'post",
         _ => "?",
     };
     issues.push(at_name(

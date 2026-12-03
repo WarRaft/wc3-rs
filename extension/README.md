@@ -13,6 +13,16 @@ imports in their editors, and every file of it as text too.
 
 ## Features
 
+- **Publish to WarRaft** (`wc3.publish`, over a `wc3.bni`): the map
+  built first (a build with errors in its script isn't published), its
+  version asked (the last one, `[publish] version=`, a step on), the map
+  uploaded to [warraft.org](https://warraft.org) with it, and a post
+  made (#map; its text the project's `README.md`, none without one): the
+  first time the map's own, then each version's answering it
+  (`[publish] post=`). Signing in (**Sign In to WarRaft**) is Discord's
+  on the site, which gives VS Code a token (kept in the editor's
+  secrets; revoked on the site's "Мои файлы"). `wc3.warraft.url` another
+  site (a local one).
 - An MCP server for chat agents in VS Code ([`wc3-mcp`](https://github.com/WarRaft/wc3-mcp),
   registered as **WC3**): tools that read and change SLK tables, MPQ
   archives and maps, object data, string tables, triggers and the other

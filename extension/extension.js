@@ -3180,6 +3180,7 @@ module.exports = {
         registerTriggerJass(context)
         registerExpand(context)
         const {settingsPages} = registerBuild(context, command)
+        const warraft = require('./warraft').registerWarRaft(context, pickManifest)
         registerTxt2Preview(context)
         registerGenerated(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
@@ -3198,7 +3199,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, warraft, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

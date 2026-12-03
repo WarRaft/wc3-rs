@@ -106,7 +106,7 @@ fn unknown_sections_and_keys_are_warnings() {
     assert_eq!(
         messages,
         vec![
-            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics] or [features])"),
+            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics], [features] or [publish])"),
             (4, "unknown setting 'source' in [project] (expected 'game', 'hd', 'de' or 'locale')"),
         ]
     );

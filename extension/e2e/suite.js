@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['settings']
+const CURRENT = ['publish']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -86,45 +86,38 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'settings', run: async () => {
-            log('Project Settings: every setting with its help; Test Map ready with the 1.26a folder (wc3-run); a change on the page written into the text, the text typed followed by the page; another version refused')
-            const me = await vscode.commands.executeCommand('wc3.projectSettings', manifest)
-            check(!!me && api.settingsPages.get(manifest.fsPath) === me, 'the page open, of the project')
-            await until(() => me.state().test, 'Test Map\'s state asked for', 30000)
-            const st = me.state()
-            check(st.sections.map(s => s.name).join(',') === 'project,map,code,build,test,features,graphics,icons', `the sections: ${st.sections.map(s => s.name)}`)
-            check(st.sections.every(s => s.help && s.keys.every(k => k.help)), 'each section and setting with its help')
-            check(st.values.find(v => v.name === 'build').places.length === 2, 'the two builds read')
-            log(`  Test Map: ${JSON.stringify(st.test)}`)
-            check(st.test.version === '1.26.0.6401' && !!st.test.launch, `ready: ${st.test.error ?? st.test.launch}`)
-            check(st.test.runner === 'wc3-run', `run by wc3-run: ${st.test.runner}`)
-            await sleep(1500)
-            await shot('settings')
-            // A change on the page: into the text, not saved.
-            const doc = await vscode.workspace.openTextDocument(manifest)
-            await me.receive({type: 'set', section: 'test', index: 0, key: 'window', values: ['1']})
-            check(doc.getText().endsWith('[test]\nwindow=1\n') && doc.isDirty, `[test] window=1 added, the file dirty: ${JSON.stringify(doc.getText().slice(-40))}`)
-            await me.receive({type: 'set', section: 'build', index: 1, key: 'uglify', values: []})
-            check(!doc.getText().includes('uglify'), 'release\'s uglify taken out')
-            // The text typed: the page follows.
-            const e = new vscode.WorkspaceEdit()
-            e.replace(manifest, doc.lineAt(doc.lineCount - 2).range, 'window=0')
-            await vscode.workspace.applyEdit(e)
-            check(me.state().values.find(v => v.name === 'test').places[0].window[0] === '0', 'the page follows the text')
-            // Another version: said, not run.
-            const other = path.join(path.dirname(root), 'game-1.27')
-            fs.mkdirSync(other, {recursive: true})
-            fs.writeFileSync(path.join(other, 'War3.exe'), '')
-            const v = Buffer.alloc(40)
-            v.set([0xBD, 0x04, 0xEF, 0xFE], 8)
-            v.writeUInt32LE(1 << 16 | 27, 16)
-            v.writeUInt32LE(52240, 20)
-            fs.writeFileSync(path.join(other, 'Game.dll'), v)
-            const said = (await require(path.join(__dirname, '..', 'project-settings')).settingsOf(binary(), root, `[project]\ngame=${JSON.stringify(other)}\n`)).test
-            check(/Game\.dll 1\.27\.0\.52240; Test Map runs Warcraft III 1\.26a/.test(said.error ?? ''), `1.27 refused: ${said.error}`)
-            await vscode.window.showTextDocument(doc)
-            await vscode.commands.executeCommand('workbench.action.files.revert')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        {name: 'publish', run: async () => {
+            log('Publish to WarRaft: the map built (the check), uploaded with its version, the map\'s post made; the next version a post answering it; the version and the post written to wc3.bni; the post\'s text the project\'s README.md. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
+            const site = process.env.E2E_SITE
+            const token = process.env.E2E_SITE_TOKEN
+            check(!!site && !!token, 'E2E_SITE and E2E_SITE_TOKEN given')
+            await vscode.workspace.getConfiguration('wc3').update('warraft.url', site, vscode.ConfigurationTarget.Global)
+            await api.warraft.setToken(token)
+            const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
+
+            // The post's text: the project's README.md.
+            fs.writeFileSync(path.join(root, 'README.md'), '# E2E map\n\nA map published by the tests.\n')
+            const first = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0'})
+            check(!!first?.post && first.post === first.mapPost, `the map's post made: ${JSON.stringify(first)}`)
+            check(first.file.name === 'map.w3x' && first.file.version === '1.0' && first.file.size > 0, `the map uploaded as version 1.0: ${first.file.name} ${first.file.version} ${first.file.size}`)
+            let text = fs.readFileSync(manifest.fsPath, 'utf8')
+            check(text.includes(`[publish]\nversion=1.0\npost=${first.post}\n`), `wc3.bni has [publish] version=1.0 and the post: ${JSON.stringify(text.slice(-60))}`)
+            const p1 = (await get(`posts/${first.post}`)).post
+            check(p1.title === path.basename(root) && p1.text.startsWith('# E2E map') && p1.tags.some(t => t.id === 'map') && p1.files[0]?.id === first.file.id, `the post: its title, #map, the file: ${JSON.stringify({title: p1.title, tags: p1.tags, files: p1.files.map(f => f.name)})}`)
+
+            // Without a README: no text.
+            fs.rmSync(path.join(root, 'README.md'))
+            const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1'})
+            check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1: a post of its own, the map\'s the same')
+            const p2 = (await get(`posts/${second.post}`))
+            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1' && p2.post.text === '' && p2.post.title === `${path.basename(root)} 1.1`, `it answers the map's post, its file 1.1: ${JSON.stringify(p2.post.answers)}`)
+            const p1again = await get(`posts/${first.post}`)
+            check(p1again.answered.some(a => a.id === second.post), 'the map\'s post shows it among its answers')
+            text = fs.readFileSync(manifest.fsPath, 'utf8')
+            check(text.includes('version=1.1') && !text.includes('version=1.0'), 'wc3.bni: version=1.1')
+            const mine = await get('files')
+            check(mine.files.filter(f => f.name === 'map.w3x').length >= 2 && mine.used > 0, `the user's files: ${mine.files.length}, ${mine.used} bytes used of ${mine.limits.user}`)
+            await shot('published')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

@@ -184,6 +184,16 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        name: "publish",
+        many: false,
+        title: "Publish (WarRaft)",
+        help: "Publishing the map to warraft.org (the command \"Publish to WarRaft\"): written by the command, read the next time.",
+        keys: &[
+            key("version", Kind::Text, "", "The version published last: the next is asked with it."),
+            key("post", Kind::Text, "", "The map's post on warraft.org (its id): each new version is a post answering it."),
+        ],
+    },
+    Section {
         name: "graphics",
         many: false,
         title: "Graphics (wc3-run)",
