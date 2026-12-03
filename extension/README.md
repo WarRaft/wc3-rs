@@ -29,7 +29,9 @@ imports in their editors, and every file of it as text too.
   `README.md`, its elements, `<title>`, `<tags>` …, the site's, ours put
   first; the pictures shown above it) the first time; each version
   after that a post answering it with its file and what's new only (no
-  README, tags or pictures); `[publish] version=` and `post=`
+  README, tags or pictures; an update, the same major, replaces the
+  versions before it on the site: not counted in the limit, their links
+  lead to it, their bytes gone in 7 days); `[publish] version=` and `post=`
   written to `wc3.bni` (the Project Settings page's helpers: those lines
   only). Signing in is once (**Sign In to WarRaft**, or the status bar's
   WarRaft item): Discord's on the site, which gives VS Code a token kept

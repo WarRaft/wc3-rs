@@ -384,7 +384,7 @@ function registerWarRaft(context, pickManifest, binary) {
             log('6. The room on the site')
             // The pictures with the map's own post only.
             const sizes = [map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
-            const room = await request('GET', 'files', {token: t}).catch(e => {
+            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}` : 'files', {token: t}).catch(e => {
                 throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
             })
             const limits = room?.limits
@@ -397,7 +397,10 @@ function registerWarRaft(context, pickManifest, binary) {
                 if (x.size > max) throw new Stop(`${path.basename(x.f)} is ${mb(x.size)}: over the site's limit for ${x.image ? 'an image' : 'a file'}, ${mb(max)}`)
             }
             const need = sizes.reduce((n, x) => n + x.size, 0)
-            const free = Math.max(0, limits.user - room.used)
+            // A version's upload frees the ones it updates (same major).
+            const freed = room.freed ?? 0
+            if (freed) log(`   the versions it updates free ${mb(freed)}`)
+            const free = Math.max(0, limits.user - room.used + freed)
             if (need > free) throw new Stop(`no room: sending ${mb(need)} (${list}), your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
             log(`   ${mb(need)} of ${mb(free)} free`)
 
@@ -432,7 +435,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 const file = await request('POST', 'files', {
                     token: t,
                     file: map,
-                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version)},
+                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
                     progress: (sent, total) => {
                         const now = Math.floor(sent / total * 90)
                         if (now > shown) {

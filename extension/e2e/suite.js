@@ -120,6 +120,7 @@ async function steps(only) {
             check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '0.9.0'}) === null, 'version 0.9.0 refused: lower')
             const low = await fetch(`${site}/api/posts`, {method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'}, body: JSON.stringify({text: `<reply>${first.post}</reply>\n<files>${first.file.id}</files>\n\nagain`})})
             check(low.status === 409, `the site refuses a version not higher than the map's last: ${low.status}`)
+            const usedBefore = (await get('files')).used
             const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'})
             check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1.0: a post of its own, the map\'s the same')
             const p2 = (await get(`posts/${second.post}`))
@@ -131,6 +132,18 @@ async function steps(only) {
             check(text.includes('version=1.1.0') && !text.includes('1.0.0') && text.includes('// kept'), 'wc3.bni: version=1.1.0')
             const mine = await get('files')
             check(mine.files.filter(f => f.name === 'map.w3x').length >= 2 && mine.files.filter(f => f.image).length === (p1.preview ? 2 : 1) && mine.used > 0, `the user's files: ${mine.files.length}, ${mine.used} bytes used of ${mine.limits.user}`)
+            // An update (same major) replaces the version before it: not
+            // counted, its link to the new one, the map's post shows that.
+            const old = mine.files.find(f => f.id === first.file.id)
+            check(old?.replaced_by === second.file.id && old.removes > Date.now() && mine.used === usedBefore - first.file.size + second.file.size, `1.0.0 replaced by 1.1.0, not counted: used ${usedBefore} → ${mine.used}`)
+            const link = await fetch(`${site}${first.file.url}`, {redirect: 'manual'})
+            check(link.status === 302 && link.headers.get('location')?.startsWith(`/files/${second.file.id}/`), `1.0.0's link leads to 1.1.0: ${link.status} ${link.headers.get('location')}`)
+            check((await get(`posts/${first.post}`)).post.files[0]?.latest?.id === second.file.id, 'the map\'s post: its file the newest')
+            // A major is another map: 1.1.0 kept.
+            fs.appendFileSync(path.join(root, 'CHANGELOG.md'), '\n## 2.0.0\n- Remade\n')
+            const third = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '2.0.0'})
+            const after = await get('files')
+            check(third?.file && !after.files.find(f => f.id === second.file.id)?.replaced_by && after.used === mine.used + third.file.size, `2.0.0 replaces nothing: used ${after.used}`)
             await shot('published')
         }},
     ]
