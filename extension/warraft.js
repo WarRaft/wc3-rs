@@ -14,20 +14,22 @@
 //      the last version, the map's post;
 //   3. the version: semantic (semver.org), higher than the last (a patch,
 //      a minor or a major step on, or another): the site refuses a lower
-//      one too;
+//      one too; a new version's "what's new": its section of the
+//      project's CHANGELOG.md (`## 1.2.0`), else asked;
 //   4. the map built (the check: a build with errors in its script isn't
 //      published);
 //   5. its name and pictures (`wc3 publish-info`: the header's name, the
 //      preview, a map may have none, and the minimap, as WebP);
-//   6. the room: their sizes against the site's limits and what the user
-//      uses (nothing sent when they won't fit);
+//   6. the room: the sizes of what's sent against the site's limits and
+//      what the user uses (nothing sent when they won't fit);
 //   7. what's to be published shown, and asked (the map, its size, the
-//      version, the pictures, the post's text, the room);
-//   8. the files uploaded, the post made: the project's README.md (a
-//      post's text, its elements the site's: <title>, <tags> …) with
-//      ours first: #map, the file, the pictures, the title (the map's
-//      name; not when the README has its own); the first time the map's
-//      own post, after that a version's answering it (<reply>);
+//      version, the pictures or what's new, the room);
+//   8. the files uploaded, the post made. The first time the map's own:
+//      the project's README.md (a post's text, its elements the site's:
+//      <title>, <tags> …) with ours first: #map, the file, the pictures,
+//      the title (the map's name; not when the README has its own).
+//      After that a version's, answering it (<reply>): its title (the
+//      name and the version), the file, what's new, nothing else;
 //   9. `[publish] version=` and `post=` written to wc3.bni by its
 //      helpers (manifest-edit.js, the Project Settings page's: the key's
 //      line only, the rest of the text as it was), the document saved.
@@ -162,6 +164,25 @@ function versionProblem(v, last) {
     if (v.length > 32) return 'Up to 32 characters'
     if (last && semver(last) && compareVersions(v, last) <= 0) return `Higher than the last published, ${last}`
     return null
+}
+
+/**
+ * A version's section of the project's CHANGELOG.md (`## 1.2.0`, `##
+ * [1.2.0] - 2026-12-03`, `## v1.2.0`): its text to the next heading of
+ * its level or above; null when there's none.
+ */
+function changelog(root, version) {
+    const name = fs.readdirSync(root).find(f => f.toLowerCase() === 'changelog.md')
+    if (!name) return null
+    const lines = fs.readFileSync(path.join(root, name), 'utf8').split(/\r?\n/)
+    const esc = version.replace(/[.+]/g, '\\$&')
+    const head = new RegExp(`^(#{1,6})\\s*\\[?v?${esc}\\]?(\\s|$)`)
+    const at = lines.findIndex(l => head.test(l))
+    if (at < 0) return null
+    const level = head.exec(lines[at])[1].length
+    const end = lines.findIndex((l, i) => i > at && /^(#{1,6})\s/.test(l) && /^#+/.exec(l)[0].length <= level)
+    const text = lines.slice(at + 1, end < 0 ? undefined : end).join('\n').trim()
+    return text || null
 }
 
 /** The `wc3` binary run: its stdout (its stderr the error). */
@@ -327,6 +348,24 @@ function registerWarRaft(context, pickManifest, binary) {
         const version = await pickVersion(given.version, last)
         if (!version) return null
         log(`   ${version}`)
+        // A new version's post is what's new in it.
+        let notes = null
+        if (post) {
+            notes = given.notes ?? changelog(root, version)
+            if (notes) log(`   what's new: ${given.notes ? 'given' : 'CHANGELOG.md'}`)
+            else if (scripted) throw new Stop(`what's new in ${version}: none given and no "## ${version}" in CHANGELOG.md`)
+            else {
+                notes = (await window.showInputBox({
+                    title: `Publish to WarRaft: what's new in ${version}`,
+                    prompt: `The version's post (markdown). Or write it in CHANGELOG.md under "## ${version}"`,
+                    placeholder: 'Fixed …, added …',
+                    ignoreFocusOut: true,
+                    validateInput: v => (v.trim() ? null : 'Say what changed'),
+                }))?.trim()
+                if (!notes) return null
+                log('   what\'s new: typed')
+            }
+        }
 
         log('4. Building the map')
         const built = await commands.executeCommand('wc3.build', Uri.file(manifest))
@@ -343,7 +382,8 @@ function registerWarRaft(context, pickManifest, binary) {
             log(`   "${name}"; preview ${info.preview ? 'yes' : 'none'}, minimap ${info.minimap ? 'yes' : 'none'}`)
 
             log('6. The room on the site')
-            const sizes = [map, info.preview, info.minimap].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
+            // The pictures with the map's own post only.
+            const sizes = [map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
             const room = await request('GET', 'files', {token: t}).catch(e => {
                 throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
             })
@@ -361,10 +401,10 @@ function registerWarRaft(context, pickManifest, binary) {
             if (need > free) throw new Stop(`no room: sending ${mb(need)} (${list}), your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
             log(`   ${mb(need)} of ${mb(free)} free`)
 
-            // The post's text: the project's README.md, if it has one.
-            const readme = fs.readdirSync(root).find(f => f.toLowerCase() === 'readme.md')
-            const body = readme ? fs.readFileSync(path.join(root, readme), 'utf8').trim() : ''
-            const own = /^<title>/m.test(body)
+            // The map's post's text: the project's README.md, if it has one.
+            const readme = post ? null : fs.readdirSync(root).find(f => f.toLowerCase() === 'readme.md')
+            const body = post ? notes : readme ? fs.readFileSync(path.join(root, readme), 'utf8').trim() : ''
+            const own = !post && /^<title>/m.test(body)
             const title = own ? null : post ? `${name} ${version}` : name
 
             log('7. Asked')
@@ -372,8 +412,10 @@ function registerWarRaft(context, pickManifest, binary) {
                 const what = [
                     `${post ? 'A new version of' : 'The map'} "${name}" ${version}${last ? ` (after ${last})` : ''}`,
                     `${path.basename(map)}: ${mb(sizes[0].size)}`,
-                    `Pictures: ${[info.preview && 'preview', info.minimap && 'minimap'].filter(Boolean).join(', ') || 'none'}`,
-                    `Text: ${readme ? `${readme}${own ? ' (its own title)' : ''}` : 'none (no README.md)'}`,
+                    ...(post
+                        ? [`What's new: ${notes.length > 300 ? `${notes.slice(0, 300)}…` : notes}`]
+                        : [`Pictures: ${[info.preview && 'preview', info.minimap && 'minimap'].filter(Boolean).join(', ') || 'none'}`,
+                            `Text: ${readme ? `${readme}${own ? ' (its own title)' : ''}` : 'none (no README.md)'}`]),
                     `Room: ${mb(need)} of ${mb(free)} free`,
                     `To: ${site()}, as ${account?.name}`,
                 ].join('\n')
@@ -402,7 +444,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 log(`   ${path.basename(map)}: ${file.id}`)
                 p.report({message: 'pictures'})
                 const pictures = {}
-                for (const key of ['preview', 'minimap']) {
+                for (const key of post ? [] : ['preview', 'minimap']) {
                     if (!info[key]) continue
                     pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key]))}})).id
                     log(`   ${key}: ${pictures[key]}`)
@@ -410,7 +452,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 p.report({message: 'the post'})
                 const head = [
                     title && `<title>${title}</title>`,
-                    '<tags>map</tags>',
+                    !post && '<tags>map</tags>',
                     post && `<reply>${post}</reply>`,
                     `<files>${file.id}</files>`,
                     ...Object.entries(pictures).map(([k, id]) => `<${k}>${id}</${k}>`),

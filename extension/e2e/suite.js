@@ -112,8 +112,9 @@ async function steps(only) {
             check(webp(p1.minimap) && (p1.preview === null || webp(p1.preview)) && !p1.files.some(f => f.image), `the map's pictures, WebP, apart from its files: ${JSON.stringify({preview: p1.preview?.type ?? null, minimap: p1.minimap?.type})}`)
             check(!!p1.title && p1.text.includes('\n# E2E map') && p1.text.startsWith(`<title>${p1.title}</title>`) && ['map', 'jass'].every(id => p1.tags.some(t => t.id === id)) && p1.files[0]?.id === first.file.id, `the post: its title, #map, the file: ${JSON.stringify({title: p1.title, tags: p1.tags, files: p1.files.map(f => f.name)})}`)
 
-            // Without a README: no text.
-            fs.rmSync(path.join(root, 'README.md'))
+            // A version's post: what's new only (CHANGELOG.md's section), none: refused.
+            check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'}) === null, 'version 1.1.0 without what\'s new refused')
+            fs.writeFileSync(path.join(root, 'CHANGELOG.md'), '# Changelog\n\n## [1.1.0] - 2026-12-03\n- Fixed the E2E bug\n\n## 1.0.0\n- First\n')
             // Versions only go up: the extension refuses, and the site too.
             check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0.0'}) === null, 'version 1.0.0 again refused')
             check(await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '0.9.0'}) === null, 'version 0.9.0 refused: lower')
@@ -122,13 +123,14 @@ async function steps(only) {
             const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'})
             check(second?.mapPost === first.post && second.post !== first.post, 'version 1.1.0: a post of its own, the map\'s the same')
             const p2 = (await get(`posts/${second.post}`))
-            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1.0' && !p2.post.text.includes('E2E map') && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1.0` && webp(p2.post.minimap), `it answers the map's post, its file 1.1.0: ${JSON.stringify(p2.post.answers)}`)
+            check(p2.post.answers.includes(first.post) && p2.post.files[0]?.version === '1.1.0' && p2.post.text.includes(`<reply>${first.post}</reply>`) && p2.post.title === `${p1.title} 1.1.0`, `it answers the map's post, its file 1.1.0: ${JSON.stringify(p2.post.answers)}`)
+            check(p2.post.text.endsWith('\n\n- Fixed the E2E bug') && !p2.post.text.includes('E2E map') && !p2.post.text.includes('First') && !p2.post.tags.length && !p2.post.preview && !p2.post.minimap, `the version's post: what's new only, no README, tags or pictures: ${JSON.stringify(p2.post.text)}`)
             const p1again = await get(`posts/${first.post}`)
             check(p1again.thread.some(a => a.id === second.post), 'the map\'s post shows it in its thread')
             text = fs.readFileSync(manifest.fsPath, 'utf8')
             check(text.includes('version=1.1.0') && !text.includes('1.0.0') && text.includes('// kept'), 'wc3.bni: version=1.1.0')
             const mine = await get('files')
-            check(mine.files.filter(f => f.name === 'map.w3x').length >= 2 && mine.used > 0, `the user's files: ${mine.files.length}, ${mine.used} bytes used of ${mine.limits.user}`)
+            check(mine.files.filter(f => f.name === 'map.w3x').length >= 2 && mine.files.filter(f => f.image).length === (p1.preview ? 2 : 1) && mine.used > 0, `the user's files: ${mine.files.length}, ${mine.used} bytes used of ${mine.limits.user}`)
             await shot('published')
         }},
     ]

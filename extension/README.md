@@ -17,8 +17,9 @@ imports in their editors, and every file of it as text too.
   step in the output "WC3 Publish": signed in; `[publish]` read (the
   last version, the map's post); the version picked, semantic
   (semver.org) and higher than the last (a patch, minor or major step
-  on, or typed: `1.3.0-beta.1`; the site refuses a lower one too); the
-  map built (a build with errors in its script isn't published); its
+  on, or typed: `1.3.0-beta.1`; the site refuses a lower one too); a
+  new version's "what's new" (its section of the project's
+  `CHANGELOG.md`, `## 1.2.0`, else asked); the map built (a build with errors in its script isn't published); its
   name and pictures (`wc3 publish-info`: the preview, `war3mapPreview`,
   if it has one, and the minimap, `war3mapMap`, as WebP); the room on
   the site checked (the sizes against its limits and what you use);
@@ -26,8 +27,9 @@ imports in their editors, and every file of it as text too.
   [warraft.org](https://warraft.org) and a post made (#map; titled as
   the map is named, its header's name; the post the project's
   `README.md`, its elements, `<title>`, `<tags>` …, the site's, ours put
-  first; the pictures shown above it): the first time the map's own,
-  then each version's answering it; `[publish] version=` and `post=`
+  first; the pictures shown above it) the first time; each version
+  after that a post answering it with its file and what's new only (no
+  README, tags or pictures); `[publish] version=` and `post=`
   written to `wc3.bni` (the Project Settings page's helpers: those lines
   only). Signing in is once (**Sign In to WarRaft**, or the status bar's
   WarRaft item): Discord's on the site, which gives VS Code a token kept
