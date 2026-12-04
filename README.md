@@ -3707,7 +3707,9 @@ alone, for tools and tests.
 in `extension/package.json` a patch up, publishes the extension as one
 package per platform with its binary alone (`win32-x64`, `linux-x64`,
 `darwin-x64` and `darwin-arm64`, the Macs' the same universal one: VS
-Code downloads its system's; no package for other systems), commits
+Code downloads its system's; no package for other systems; its page
+`extension/MARKETPLACE.md`, the pictures `extension/images/screens`
+from GitHub, made by the e2e step `screens` with `E2E_ZOOM=2`), commits
 and pushes that bump as `v<version>`, and makes a GitHub release of that
 name on it with the same three binaries, for MCP clients
 without the extension: `wc3-<os> mcp` from

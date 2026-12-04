@@ -15,8 +15,8 @@
  * those named; a step's needs and the World Editor opened with them.
  *
  * What the tests say goes to `<out>/log.txt`, printed when it's done;
- * screenshots to `<out>/*.png` (macOS `screencapture`: the terminal needs
- * Screen Recording). `E2E_OUT` is `<out>`, a fresh temporary folder
+ * screenshots to `<out>/*.png`, this VS Code's window alone (macOS
+ * `screencapture -l`: the terminal needs Screen Recording). `E2E_OUT` is `<out>`, a fresh temporary folder
  * without it. Exits as the tests did.
  */
 const {spawn, execFile} = require('child_process')
@@ -51,6 +51,8 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3e2e-'))
 fs.mkdirSync(path.join(profile, 'u', 'User'), {recursive: true})
 fs.writeFileSync(path.join(profile, 'u', 'User', 'settings.json'), JSON.stringify({
     'window.newWindowDimensions': 'maximized',
+    // E2E_ZOOM: the window's zoom (the marketplace's pictures: 2, its text readable when made smaller).
+    'window.zoomLevel': Number(process.env.E2E_ZOOM || 0),
     'window.restoreWindows': 'none',
     'workbench.startupEditor': 'none',
     'workbench.secondarySideBar.defaultVisibility': 'hidden',
@@ -100,7 +102,16 @@ const watcher = setInterval(() => {
     if (!fs.existsSync(request)) return
     const file = fs.readFileSync(request, 'utf8')
     fs.rmSync(request, {force: true})
-    execFile('screencapture', ['-x', file], e => fs.writeFileSync(path.join(out, 'shot.done'), e ? (e.message.split('\n').slice(1).join(' ') || e.message) : ''))
+    const done = said => fs.writeFileSync(path.join(out, 'shot.done'), said)
+    const failed = e => e.message.split('\n').slice(1).join(' ') || e.message
+    // This VS Code's window alone (its biggest, by its process), never the
+    // whole screen: what else is on it isn't the tests'.
+    const find = `ObjC.import("CoreGraphics"); const l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))); const w = l.filter(w => w.kCGWindowOwnerPID === ${child.pid} && w.kCGWindowLayer === 0).sort((a, b) => b.kCGWindowBounds.Width * b.kCGWindowBounds.Height - a.kCGWindowBounds.Width * a.kCGWindowBounds.Height)[0]; w ? String(w.kCGWindowNumber) : ""`
+    execFile('osascript', ['-l', 'JavaScript', '-e', find], (e, id) => {
+        if (e) return done(failed(e))
+        if (!id.trim()) return done('no window of this VS Code on the screen')
+        execFile('screencapture', ['-x', '-o', `-l${id.trim()}`, file], e => done(e ? failed(e) : ''))
+    })
 }, 100)
 child.on('exit', status => {
     clearInterval(watcher)

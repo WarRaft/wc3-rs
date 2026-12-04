@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['objectEditor']
+const CURRENT = ['screens']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -39,6 +39,8 @@ let shots = 0
  * watches), so the terminal's Screen Recording is the one it needs.
  */
 async function shot(name) {
+    // Notifications ("extensions are disabled" ...): not in the pictures.
+    await vscode.commands.executeCommand('notifications.clearAll')
     await sleep(800)
     const file = path.join(out, `${String(++shots).padStart(2, '0')}-${name}.png`)
     const done = path.join(out, 'shot.done')
@@ -86,18 +88,55 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'objectEditor', run: async () => {
-            log('A map\'s war3map.w3u reopened with the Object Editor: the World Editor opened on its units\' tab, the panel that asked gone')
-            const w3u = vscode.Uri.file(path.join(map, 'war3map.w3u'))
-            await vscode.commands.executeCommand('vscode.openWith', w3u, 'wc3.objectEditor')
-            await until(() => api.worldEditors.get(root)?.map || api.worldEditors.get(root)?.error, 'the World Editor shows the map', 180000)
-            const editor = api.worldEditors.get(root)
-            check(!!editor?.map, `the project's World Editor opened${editor?.error ? `, not: ${editor.error}` : ''}`)
-            await sleep(3000)
-            const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs)
-            check(!tabs.some(t => t.input?.viewType?.endsWith('wc3.objectEditor')), `no panel of the Object Editor left: ${tabs.map(t => t.label).join(', ')}`)
-            await shot('object-editor-units')
+        {name: 'screens', run: async () => {
+            log('The marketplace page\'s pictures (MARKETPLACE.md): the World Editor, the object editor, the triggers, JASS, object data as text, a model, a texture')
+            const inMap = name => vscode.Uri.file(path.join(map, name)).with({scheme: 'wc3map'})
+            const bar = on => vscode.commands.executeCommand(on ? 'workbench.view.explorer' : 'workbench.action.closeSidebar')
+            await vscode.commands.executeCommand('workbench.action.closePanel')
+            // Breadcrumbs would show the tests' temporary folder.
+            await vscode.workspace.getConfiguration('breadcrumbs').update('enabled', false, vscode.ConfigurationTarget.Global)
+
+            await bar(false)
+            const we = await vscode.commands.executeCommand('wc3.editor.open', manifest, {groupId: 1})
+            await until(() => we?.drawn || we?.error, 'the terrain drawn', 240000)
+            check(!!we?.drawn, `the World Editor drew the map${we?.error ? `, not: ${we.error}` : ''}`)
+            await sleep(4000)
+            await shot('world-editor')
+            await vscode.commands.executeCommand('wc3.showObject', {file: path.join(map, 'war3map.w3u'), kinds: ['unit'], id: 'Hpal'})
+            await sleep(5000)
+            await shot('object-editor')
             await vscode.commands.executeCommand('wc3.editor.close', {root})
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            await bar(true)
+            await vscode.commands.executeCommand('vscode.open', inMap('war3map.wtg'))
+            await sleep(10000)
+            await shot('triggers')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            const j = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(inMap('war3map.j')))
+            const line = Math.min(21805, j.document.lineCount - 1)
+            j.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop)
+            await sleep(6000)
+            await shot('jass')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            await vscode.commands.executeCommand('vscode.open', inMap('war3map.w3u'))
+            await sleep(6000)
+            await shot('object-data-text')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            await bar(false)
+            await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.from({scheme: 'wc3game', path: `${root}/Units/Human/HeroPaladin/HeroPaladin.mdx`, query: new URLSearchParams({root, graphics: ''}).toString()}), 'wc3.model')
+            await sleep(10000)
+            await shot('model')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            await bar(true)
+            await vscode.commands.executeCommand('vscode.open', inMap('DemonKnight.blp'))
+            await sleep(5000)
+            await shot('texture')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.

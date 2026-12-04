@@ -15,6 +15,8 @@ set -euo pipefail
 # `v<that version>` is made on that commit with all three binaries, for
 # running `wc3 mcp` without the extension (MCP registries, other clients):
 # https://github.com/WarRaft/wc3-rs/releases/latest/download/wc3-<os>.
+# The marketplace page is extension/MARKETPLACE.md (its pictures from
+# GitHub, extension/images/screens); README.md stays the repository's.
 # Extra arguments go to `vsce package` (e.g. `./publish.sh --pre-release`).
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "❌ Missing: $1"; exit 1; }; }
@@ -67,7 +69,7 @@ for pair in "${TARGETS[@]}"; do
   mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
   for f in "$BIN_DIR"/*; do [[ "$(basename "$f")" == "$binary" ]] || mv "$f" "$STASH"/; done
   msg "\n📦 $target ($binary)…"
-  (cd "$EXT_DIR" && vsce package "$@" --target "$target" --out "$PACKAGES/wc3-$target.vsix")
+  (cd "$EXT_DIR" && vsce package "$@" --readme-path MARKETPLACE.md --target "$target" --out "$PACKAGES/wc3-$target.vsix")
 done
 mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
 
