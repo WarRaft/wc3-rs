@@ -206,6 +206,12 @@ async function mapInfo(binary, map) {
     }
 }
 
+/** A file's SHA-256 (hex), read as a stream. */
+const sha256 = file => new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256')
+    fs.createReadStream(file).on('data', d => hash.update(d)).on('error', reject).on('end', () => resolve(hash.digest('hex')))
+})
+
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
 /** A step that stops publishing: its message shown (not waited on). */
@@ -383,8 +389,12 @@ function registerWarRaft(context, pickManifest, binary) {
 
             log('6. The room on the site')
             // The pictures with the map's own post only.
-            const sizes = [map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
-            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}` : 'files', {token: t}).catch(e => {
+            // Each with its hash: bytes the site has take no room (a
+            // user's limit takes only their own new uploads).
+            const sizes = await Promise.all([map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(async f => ({f, size: fs.statSync(f).size, image: f !== map, sha: await sha256(f)})))
+            const sha = Object.fromEntries(sizes.map(x => [x.f, x.sha]))
+            const have = `have=${sizes.map(x => x.sha).join(',')}`
+            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}&${have}` : `files?${have}`, {token: t}).catch(e => {
                 throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
             })
             const limits = room?.limits
@@ -396,7 +406,9 @@ function registerWarRaft(context, pickManifest, binary) {
                 const max = x.image ? limits.image : limits.file
                 if (x.size > max) throw new Stop(`${path.basename(x.f)} is ${mb(x.size)}: over the site's limit for ${x.image ? 'an image' : 'a file'}, ${mb(max)}`)
             }
-            const need = sizes.reduce((n, x) => n + x.size, 0)
+            const had = sizes.filter(x => room.have?.includes(x.sha))
+            if (had.length) log(`   on the site already (taking no room): ${had.map(x => path.basename(x.f)).join(', ')}`)
+            const need = sizes.filter(x => !had.includes(x)).reduce((n, x) => n + x.size, 0)
             // A version's upload frees the ones it updates (same major).
             const freed = room.freed ?? 0
             if (freed) log(`   the versions it updates free ${mb(freed)}`)
@@ -435,7 +447,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 const file = await request('POST', 'files', {
                     token: t,
                     file: map,
-                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
+                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-SHA256': sha[map], 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
                     progress: (sent, total) => {
                         const now = Math.floor(sent / total * 90)
                         if (now > shown) {
@@ -449,7 +461,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 const pictures = {}
                 for (const key of post ? [] : ['preview', 'minimap']) {
                     if (!info[key]) continue
-                    pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key]))}})).id
+                    pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key])), 'X-SHA256': sha[info[key]]}})).id
                     log(`   ${key}: ${pictures[key]}`)
                 }
                 p.report({message: 'the post'})
