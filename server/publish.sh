@@ -2,13 +2,20 @@
 set -euo pipefail
 
 # Release: cross-compiles `wc3` for all platforms (build.sh), publishes the
-# extension to the VS Code Marketplace with vsce (which bumps the version in
-# extension/package.json; that change is committed and pushed as `v<version>`),
-# then makes a GitHub release `v<that version>` on that commit with
-# the same binaries — wc3-macos, wc3-linux, wc3-windows.exe — for running
-# `wc3 mcp` without the extension (MCP registries, other clients):
+# extension to the VS Code Marketplace as one package per platform, each
+# with its own binary alone (VS Code downloads the one for its system):
+#
+#   win32-x64      bin/wc3-windows.exe
+#   linux-x64      bin/wc3-linux
+#   darwin-x64     bin/wc3-macos (universal: the same file for both Macs)
+#   darwin-arm64   bin/wc3-macos
+#
+# The version in extension/package.json goes a patch up first; that change
+# is committed and pushed as `v<version>`, then a GitHub release
+# `v<that version>` is made on that commit with all three binaries, for
+# running `wc3 mcp` without the extension (MCP registries, other clients):
 # https://github.com/WarRaft/wc3-rs/releases/latest/download/wc3-<os>.
-# Extra arguments go to `vsce publish` (e.g. `./publish.sh --pre-release`).
+# Extra arguments go to `vsce package` (e.g. `./publish.sh --pre-release`).
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "❌ Missing: $1"; exit 1; }; }
 msg()  { echo -e "$*"; }
@@ -35,11 +42,38 @@ git -C "$EXT_DIR" diff --quiet HEAD -- package.json \
 msg "🔨 Building server binaries…"
 (cd "$SERVER_DIR" && ./build.sh)
 
-msg "\n🚀 Publishing extension…"
-(cd "$EXT_DIR" && vsce publish "$@" patch)
-
-VERSION="$(jq -r .version "$EXT_DIR/package.json")"
+# The version a patch up: every platform's package is the same version.
+VERSION="$(jq -r .version "$EXT_DIR/package.json" | awk -F. -v OFS=. '{$3 += 1; print}')"
 TAG="v$VERSION"
+PACKAGES="$(mktemp -d)"
+STASH="$(mktemp -d)"
+# Whatever happens, bin/ as it was; package.json too unless published.
+PUBLISHED=0
+restore() {
+  mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
+  [[ $PUBLISHED == 1 ]] || git -C "$EXT_DIR" checkout --quiet -- package.json
+  rm -rf "$PACKAGES" "$STASH"
+}
+trap restore EXIT
+jq --arg v "$VERSION" '.version = $v' "$EXT_DIR/package.json" > "$PACKAGES/package.json"
+mv "$PACKAGES/package.json" "$EXT_DIR/package.json"
+
+# A package per platform: bin/ holds its binary alone while it's made.
+TARGETS=(win32-x64:wc3-windows.exe linux-x64:wc3-linux darwin-x64:wc3-macos darwin-arm64:wc3-macos)
+for pair in "${TARGETS[@]}"; do
+  target="${pair%%:*}"
+  binary="${pair#*:}"
+  [[ -f "$BIN_DIR/$binary" || -f "$STASH/$binary" ]] || { echo "❌ Missing: $binary"; exit 1; }
+  mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
+  for f in "$BIN_DIR"/*; do [[ "$(basename "$f")" == "$binary" ]] || mv "$f" "$STASH"/; done
+  msg "\n📦 $target ($binary)…"
+  (cd "$EXT_DIR" && vsce package "$@" --target "$target" --out "$PACKAGES/wc3-$target.vsix")
+done
+mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
+
+msg "\n🚀 Publishing $TAG…"
+(cd "$EXT_DIR" && vsce publish --packagePath "$PACKAGES"/*.vsix)
+PUBLISHED=1
 
 # The bumped version is committed (that file alone) and pushed, so the tag
 # names the commit whose package.json says $VERSION.
