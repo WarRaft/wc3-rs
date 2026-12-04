@@ -22,8 +22,9 @@
 //   5. its name and pictures (`wc3 publish-info`: the header's name, the
 //      preview, a map may have none, and the minimap, as WebP);
 //   6. the room: the sizes of what's sent against the site's limits and
-//      what the user uses (nothing sent when they won't fit); what the
-//      site has already (by SHA-256, asked) takes none;
+//      what the user uses (nothing sent when the map won't fit); the
+//      pictures sent as pixels (what they show: the same of every
+//      version kept once, taking the user's room once);
 //   7. what's to be published shown, and asked (the map, its size, the
 //      version, the pictures or what's new, the room);
 //   8. the files uploaded, the post made. The first time the map's own:
@@ -207,12 +208,6 @@ async function mapInfo(binary, map) {
     }
 }
 
-/** A file's SHA-256 (hex), read as a stream. */
-const sha256 = file => new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256')
-    fs.createReadStream(file).on('data', d => hash.update(d)).on('error', reject).on('end', () => resolve(hash.digest('hex')))
-})
-
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
 /** A step that stops publishing: its message shown (not waited on). */
@@ -390,12 +385,8 @@ function registerWarRaft(context, pickManifest, binary) {
 
             log('6. The room on the site')
             // The pictures with the map's own post only.
-            // Each with its hash: bytes the site has take no room (a
-            // user's limit takes only their own new uploads).
-            const sizes = await Promise.all([map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(async f => ({f, size: fs.statSync(f).size, image: f !== map, sha: await sha256(f)})))
-            const sha = Object.fromEntries(sizes.map(x => [x.f, x.sha]))
-            const have = `have=${sizes.map(x => x.sha).join(',')}`
-            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}&${have}` : `files?${have}`, {token: t}).catch(e => {
+            const sizes = [map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
+            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}` : 'files', {token: t}).catch(e => {
                 throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
             })
             const limits = room?.limits
@@ -407,14 +398,15 @@ function registerWarRaft(context, pickManifest, binary) {
                 const max = x.image ? limits.image : limits.file
                 if (x.size > max) throw new Stop(`${path.basename(x.f)} is ${mb(x.size)}: over the site's limit for ${x.image ? 'an image' : 'a file'}, ${mb(max)}`)
             }
-            const had = sizes.filter(x => room.have?.includes(x.sha))
-            if (had.length) log(`   on the site already (taking no room): ${had.map(x => path.basename(x.f)).join(', ')}`)
-            const need = sizes.filter(x => !had.includes(x)).reduce((n, x) => n + x.size, 0)
+            // The map's room asked here; the pictures are kept as pixels
+            // (the same preview of every version: once), what they take
+            // the server says.
+            const need = fs.statSync(map).size
             // A version's upload frees the ones it updates (same major).
             const freed = room.freed ?? 0
             if (freed) log(`   the versions it updates free ${mb(freed)}`)
             const free = Math.max(0, limits.user - room.used + freed)
-            if (need > free) throw new Stop(`no room: sending ${mb(need)} (${list}), your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
+            if (need > free) throw new Stop(`no room: the map is ${mb(need)}, your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
             log(`   ${mb(need)} of ${mb(free)} free`)
 
             // The map's post's text: the project's README.md, if it has one.
@@ -448,7 +440,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 const file = await request('POST', 'files', {
                     token: t,
                     file: map,
-                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-SHA256': sha[map], 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
+                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
                     progress: (sent, total) => {
                         const now = Math.floor(sent / total * 90)
                         if (now > shown) {
@@ -462,7 +454,7 @@ function registerWarRaft(context, pickManifest, binary) {
                 const pictures = {}
                 for (const key of post ? [] : ['preview', 'minimap']) {
                     if (!info[key]) continue
-                    pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key])), 'X-SHA256': sha[info[key]]}})).id
+                    pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key])), 'X-As': 'pixels'}})).id
                     log(`   ${key}: ${pictures[key]}`)
                 }
                 p.report({message: 'the post'})
