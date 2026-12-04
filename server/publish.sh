@@ -73,7 +73,7 @@ for pair in "${TARGETS[@]}"; do
 done
 mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
 
-msg "\n🚀 Publishing $TAG…"
+msg "\n🚀 Publishing ${TAG}…"
 (cd "$EXT_DIR" && vsce publish --packagePath "$PACKAGES"/*.vsix)
 PUBLISHED=1
 
@@ -96,4 +96,4 @@ else
     --notes "\`wc3\` $VERSION, one binary per system: \`wc3 mcp\` is the MCP server (stdio), \`wc3 server\` the language backend. macOS (universal): \`wc3-macos\`, Linux (x86_64, static): \`wc3-linux\`, Windows (x86_64): \`wc3-windows.exe\`."
 fi
 
-msg "\n✅ Published $TAG"
+msg "\n✅ Published ${TAG}"
