@@ -253,13 +253,13 @@
       {
         "command": "wc3.txt2.preview",
         "title": "Open Preview",
-        "category": "txt2",
+        "category": "WC3",
         "icon": "$(open-preview)"
       },
       {
         "command": "wc3.txt2.previewSide",
         "title": "Open Preview to the Side",
-        "category": "txt2",
+        "category": "WC3",
         "icon": "$(open-preview)"
       },
       {
