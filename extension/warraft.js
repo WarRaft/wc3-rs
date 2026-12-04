@@ -22,7 +22,8 @@
 //   5. its name and pictures (`wc3 publish-info`: the header's name, the
 //      preview, a map may have none, and the minimap, as WebP);
 //   6. the room: the sizes of what's sent against the site's limits and
-//      what the user uses (nothing sent when they won't fit);
+//      what the user uses (nothing sent when they won't fit); what the
+//      site has already (by SHA-256, asked) takes none;
 //   7. what's to be published shown, and asked (the map, its size, the
 //      version, the pictures or what's new, the room);
 //   8. the files uploaded, the post made. The first time the map's own:
