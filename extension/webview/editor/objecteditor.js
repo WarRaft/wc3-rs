@@ -186,7 +186,7 @@ const EditorObjectEditor = (() => {
         /**
          * Object `id` shown and picked, of the first of `kinds` (the
          * kinds' indexes, in order) whose list has it: the lists not
-         * here yet asked for first.
+         * here yet asked for first. No `id`: the first kind's list shown.
          */
         showObject(kinds, id) {
             this.open()
@@ -199,6 +199,11 @@ const EditorObjectEditor = (() => {
         showWanted() {
             if (!this.wanted) return
             const {kinds, id} = this.wanted
+            if (id == null) {
+                this.wanted = null
+                this.showKind(kinds[0])
+                return
+            }
             for (const k of kinds) {
                 const list = this.lists.get(k)
                 if (!list) return

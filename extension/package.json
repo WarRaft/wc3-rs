@@ -400,6 +400,34 @@
         "priority": "default"
       },
       {
+        "viewType": "wc3.objectEditor",
+        "displayName": "Object Editor (World Editor's)",
+        "selector": [
+          {
+            "filenamePattern": "*.{w3a,W3A}"
+          },
+          {
+            "filenamePattern": "*.{w3b,W3B}"
+          },
+          {
+            "filenamePattern": "*.{w3d,W3D}"
+          },
+          {
+            "filenamePattern": "*.{w3h,W3H}"
+          },
+          {
+            "filenamePattern": "*.{w3q,W3Q}"
+          },
+          {
+            "filenamePattern": "*.{w3t,W3T}"
+          },
+          {
+            "filenamePattern": "*.{w3u,W3U}"
+          }
+        ],
+        "priority": "option"
+      },
+      {
         "viewType": "wc3.slkTable",
         "displayName": "SLK Table",
         "selector": [

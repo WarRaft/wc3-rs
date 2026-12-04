@@ -1736,6 +1736,27 @@ h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForegrou
         },
     }
 
+    // A map's `.w3u` ... in the object editor (World Editor's: the
+    // project's map's objects), on its kind's tab; this panel closed. A
+    // file not in a map has no editor of its own: the panel says so.
+    const KINDS = {w3u: 'unit', w3t: 'item', w3b: 'destructable', w3d: 'doodad', w3a: 'ability', w3h: 'buff', w3q: 'upgrade'}
+    const objectEditor = {
+        openCustomDocument: uri => ({uri, dispose() {}}),
+        async resolveCustomEditor(document, panel) {
+            const file = document.uri.fsPath
+            const kind = KINDS[path.extname(file).slice(1).toLowerCase()]
+            if (inMap(file)) {
+                panel.dispose()
+                await commands.executeCommand('wc3.showObject', {file, kinds: [kind]})
+                return
+            }
+            panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>body { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); padding: 2em; }</style>
+</head><body><p>The object editor shows a map's objects: open this file from inside its map.</p></body></html>`
+        },
+    }
+
     // Each field's name and type after it: inlay hints, shown but not part
     // of the text. Asked for the lines in view and as many again above and
     // below (50 at least), so scrolling finds them ready; a whole file's
@@ -1795,6 +1816,7 @@ h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForegrou
         }),
         workspace.registerFileSystemProvider(OBJECTS_SCHEME, provider, {isCaseSensitive: process.platform === 'linux'}),
         window.registerCustomEditorProvider('wc3.objects', editor, {supportsMultipleEditorsPerDocument: true}),
+        window.registerCustomEditorProvider('wc3.objectEditor', objectEditor, {supportsMultipleEditorsPerDocument: true}),
         // A model the other way: a .mdx written as the .mdl beside it, a
         // .mdl (its text as it is now, saved or not) as the .mdx. For the
         // tests: `{uri, to}`, the file and where to write it.

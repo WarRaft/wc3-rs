@@ -1810,6 +1810,13 @@ field). Saving such text fails with the reason, and the file stays as it
 was. Comments and spacing aren't kept: the file has no room for them, so
 the next time it's opened the text is as the server writes it.
 
+A map's object data file also reopens (Reopen Editor With… > Object
+Editor) in the object editor, the World Editor's of the file's project,
+on its kind's tab (`wc3.objectEditor`, `wc3.showObject` without an id).
+The text one opens is the same file's: picking "as Text" from its text
+changes nothing. A file not in a map has no editor of its own: the panel
+says so.
+
 A collection (`.w3o`: World Editor's File > Export All Object Data)
 opens as text too ([`w3o-rs`](../w3o-rs/README.md)): a `[w3o]` section,
 then each kind's text form as its own file's, from its section (`[w3u]`,
