@@ -18,7 +18,6 @@ path = "src/main.rs"
 mdx-rs = { path = "../../mdx-rs" }
 parser-rs = { path = "../../parser-rs" }
 jass-rs = { path = "../../jass-rs" }
-native-rs = { path = "../../native-rs" }
 zinc-rs = { path = "../../zinc-rs" }
 lua-rs = { path = "../../lua-rs" }
 as-rs = { path = "../../as-rs" }

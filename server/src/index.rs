@@ -655,7 +655,7 @@ pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(
 /// The declaration lines, as code in the file's language, each with the
 /// file and line it's from. A name with no declaration in the project
 /// (a native from a `common.j` that isn't part of it, say) says so.
-fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurrence)], base: Option<&native_rs::Base>) -> String {
+fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurrence)], base: Option<&crate::jassdoc::Base>) -> String {
     // A data format's string that names nothing is just a string.
     if decls.is_empty() && target.scope == Scope::Data {
         return String::new();
@@ -678,10 +678,10 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
             format!("{file}:{}, in `{}`", o.line, o.namespace)
         };
         let mut part = format!("```{}\n{line}\n```\n*{place}*", doc.language.id());
-        // Its doc comment (jassdoc's format, `native_rs`): a JASS one's
+        // Its doc comment (jassdoc's format, `jass_rs::doc`): a JASS one's
         // own; the game's (its `common.j` has none) by its name in the
         // project's jassdoc.
-        let own = (doc.language == Language::Jass).then(|| native_rs::comment_above(&doc.text, o.line).map(|c| native_rs::parse(&c))).flatten().filter(|d| !d.is_empty());
+        let own = (doc.language == Language::Jass).then(|| jass_rs::doc::comment_above(&doc.text, o.line).map(|c| jass_rs::doc::parse(&c))).flatten().filter(|d| !d.is_empty());
         let described = own.or_else(|| base.filter(|_| ws.is_game(id)).and_then(|b| b.get(&o.name)).filter(|d| !d.is_empty()));
         if let Some(d) = described {
             part += &format!("\n\n{}", d.markdown());
@@ -699,7 +699,7 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawcodeArgument {
     pub code: String,
-    pub kinds: Vec<native_rs::ObjectKind>,
+    pub kinds: Vec<jass_rs::doc::ObjectKind>,
     pub param: String,
     pub function: String,
 }
@@ -762,7 +762,7 @@ fn call_of(line: &[char], start: usize) -> Option<(String, usize)> {
 
 /// What file `id` sees of `function`: its arguments' names and its doc
 /// comment (its own, else a game's by the project's jassdoc).
-type Callee = Option<(Vec<String>, native_rs::Doc)>;
+type Callee = Option<(Vec<String>, jass_rs::doc::Doc)>;
 
 fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
     let (decl_id, decl_doc, decl) = ws
@@ -773,8 +773,8 @@ fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
     let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
-    let doc = native_rs::comment_above(&decl_doc.text, decl.line)
-        .map(|c| native_rs::parse(&c))
+    let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line)
+        .map(|c| jass_rs::doc::parse(&c))
         .filter(|d| !d.is_empty())
         .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(function)))?;
     Some((params, doc))
@@ -786,13 +786,13 @@ fn argument_at(ws: &Workspace, id: &str, line: &[char], start: usize, memo: &mut
     let (function, index) = call_of(line, start)?;
     let (params, doc) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref()?;
     let param = params.get(index)?;
-    let Some(native_rs::Meaning::Rawcode(kinds)) = doc.meaning(param) else { return None };
+    let Some(jass_rs::doc::Meaning::Rawcode(kinds)) = doc.meaning(param) else { return None };
     Some(RawcodeArgument { code: line[start + 1..start + 5].iter().collect(), kinds: kinds.clone(), param: param.clone(), function })
 }
 
 /// The rawcode literal at `pos` of JASS file `id`, when it's an argument
 /// a function's doc comment says is an object's id (`@param unitid
-/// @rawcode unit`, `native_rs`; the game's by the project's jassdoc).
+/// @rawcode unit`, `jass_rs::doc`; the game's by the project's jassdoc).
 pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<RawcodeArgument> {
     let (doc, _) = ws.file(id)?;
     if doc.language != Language::Jass {
@@ -827,7 +827,7 @@ pub fn rawcode_typed(ws: &Workspace, id: &str, pos: Position) -> Option<(Rawcode
     let (function, index) = call_of(&line, quote)?;
     let (params, d) = callee(ws, id, &function)?;
     let param = params.get(index)?;
-    let Some(native_rs::Meaning::Rawcode(kinds)) = d.meaning(param) else { return None };
+    let Some(jass_rs::doc::Meaning::Rawcode(kinds)) = d.meaning(param) else { return None };
     let typed: String = line[quote + 1..at].iter().collect();
     let range = Range::new(Position::new(pos.line, (quote + 1) as u32), Position::new(pos.line, end as u32));
     Some((RawcodeArgument { code: typed, kinds: kinds.clone(), param: param.clone(), function }, range))
@@ -837,7 +837,7 @@ pub fn rawcode_typed(ws: &Workspace, id: &str, pos: Position) -> Option<(Rawcode
 /// the game's, the map's object data over them), each its id, its name and
 /// kind as the container.
 pub fn rawcode_completion(arg: &RawcodeArgument, range: Range, names: &crate::names::Names) -> Answer {
-    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    let wanted: Vec<jass_rs::doc::ObjectKind> = if arg.kinds.is_empty() { jass_rs::doc::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
     let mut locations = Vec::new();
     for k in wanted {
         let Some(objects) = names.objects.of.get(&object_kind(k)) else { continue };
@@ -954,7 +954,7 @@ pub struct StringArgument {
     pub text: String,
     /// Where its text is (inside the quotes).
     pub span: parser_rs::Span,
-    pub meaning: native_rs::Meaning,
+    pub meaning: jass_rs::doc::Meaning,
     pub param: String,
     pub function: String,
 }
@@ -980,7 +980,7 @@ pub fn string_arguments(ws: &Workspace, id: &str) -> Vec<StringArgument> {
         let Some((function, index)) = call_of(chars, quote) else { continue };
         let Some((params, d)) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref() else { continue };
         let Some(param) = params.get(index) else { continue };
-        let Some(meaning) = d.meaning(param).filter(|m| matches!(m, native_rs::Meaning::File | native_rs::Meaning::Frame)) else { continue };
+        let Some(meaning) = d.meaning(param).filter(|m| matches!(m, jass_rs::doc::Meaning::File | jass_rs::doc::Meaning::Frame)) else { continue };
         let text = l.text.clone();
         out.push(StringArgument { text, span: l.span, meaning: meaning.clone(), param: param.clone(), function });
     }
@@ -1010,29 +1010,29 @@ pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, Rawcode
 /// The object `arg` names, of its kinds, among `names`' objects: `None`
 /// when the objects aren't known (no game files), `Some(None)` when none
 /// has it.
-pub fn object_of<'a>(arg: &RawcodeArgument, names: &'a crate::names::Names) -> Option<Option<(native_rs::ObjectKind, &'a w3abdhqtu_rs::names::Named)>> {
+pub fn object_of<'a>(arg: &RawcodeArgument, names: &'a crate::names::Names) -> Option<Option<(jass_rs::doc::ObjectKind, &'a w3abdhqtu_rs::names::Named)>> {
     if names.objects.of.is_empty() {
         return None;
     }
-    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    let wanted: Vec<jass_rs::doc::ObjectKind> = if arg.kinds.is_empty() { jass_rs::doc::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
     Some(wanted.into_iter().find_map(|k| names.objects.of.get(&object_kind(k)).and_then(|m| m.get(arg.code.as_str())).map(|n| (k, n))))
 }
 
-fn object_kind(k: native_rs::ObjectKind) -> w3abdhqtu_rs::Kind {
+fn object_kind(k: jass_rs::doc::ObjectKind) -> w3abdhqtu_rs::Kind {
     match k {
-        native_rs::ObjectKind::Unit => w3abdhqtu_rs::Kind::Unit,
-        native_rs::ObjectKind::Item => w3abdhqtu_rs::Kind::Item,
-        native_rs::ObjectKind::Ability => w3abdhqtu_rs::Kind::Ability,
-        native_rs::ObjectKind::Buff => w3abdhqtu_rs::Kind::Buff,
-        native_rs::ObjectKind::Upgrade => w3abdhqtu_rs::Kind::Upgrade,
-        native_rs::ObjectKind::Destructable => w3abdhqtu_rs::Kind::Destructable,
-        native_rs::ObjectKind::Doodad => w3abdhqtu_rs::Kind::Doodad,
+        jass_rs::doc::ObjectKind::Unit => w3abdhqtu_rs::Kind::Unit,
+        jass_rs::doc::ObjectKind::Item => w3abdhqtu_rs::Kind::Item,
+        jass_rs::doc::ObjectKind::Ability => w3abdhqtu_rs::Kind::Ability,
+        jass_rs::doc::ObjectKind::Buff => w3abdhqtu_rs::Kind::Buff,
+        jass_rs::doc::ObjectKind::Upgrade => w3abdhqtu_rs::Kind::Upgrade,
+        jass_rs::doc::ObjectKind::Destructable => w3abdhqtu_rs::Kind::Destructable,
+        jass_rs::doc::ObjectKind::Doodad => w3abdhqtu_rs::Kind::Doodad,
     }
 }
 
 /// The kinds `arg` may be, in words: `unit or item`.
 pub fn kinds_words(arg: &RawcodeArgument) -> String {
-    let wanted: Vec<native_rs::ObjectKind> = if arg.kinds.is_empty() { native_rs::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
+    let wanted: Vec<jass_rs::doc::ObjectKind> = if arg.kinds.is_empty() { jass_rs::doc::ObjectKind::ALL.to_vec() } else { arg.kinds.clone() };
     wanted.iter().map(|k| k.name()).collect::<Vec<_>>().join(" or ")
 }
 
@@ -1041,11 +1041,11 @@ pub fn kinds_words(arg: &RawcodeArgument) -> String {
 /// object of those kinds has it.
 pub fn rawcode_hover(arg: &RawcodeArgument, names: &crate::names::Names) -> String {
     let RawcodeArgument { code, kinds, param, function } = arg;
-    let what = native_rs::Meaning::Rawcode(kinds.clone()).words();
+    let what = jass_rs::doc::Meaning::Rawcode(kinds.clone()).words();
     match object_of(arg, names) {
         Some(Some((k, n))) => {
             // (`unit` and `upgrade` begin alike but sound otherwise.)
-            let article = if matches!(k, native_rs::ObjectKind::Item | native_rs::ObjectKind::Ability | native_rs::ObjectKind::Upgrade) { "an" } else { "a" };
+            let article = if matches!(k, jass_rs::doc::ObjectKind::Item | jass_rs::doc::ObjectKind::Ability | jass_rs::doc::ObjectKind::Upgrade) { "an" } else { "a" };
             format!("`'{code}'`: **{}**, {article} {}{}\n\n*`{param}` of `{function}`: {what}*", n.shown(), k.name(), if n.custom { " of the map's" } else { "" })
         }
         None => format!("`'{code}'`\n\n*`{param}` of `{function}`: {what}; the objects aren't known (no game files)*"),
@@ -1071,9 +1071,9 @@ pub fn object_names(ids: &str, names: &crate::names::Names) -> String {
 
 /// The jassdoc folder `folder` read, once while its `common.j` is
 /// unchanged.
-pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<native_rs::Base> {
+pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<crate::jassdoc::Base> {
     use std::sync::{Arc, Mutex, OnceLock};
-    type Cache = Mutex<HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Arc<native_rs::Base>)>>;
+    type Cache = Mutex<HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Arc<crate::jassdoc::Base>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let stamp = std::fs::metadata(folder.join("common.j")).and_then(|m| m.modified()).ok();
     let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
@@ -1082,7 +1082,7 @@ pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<native_rs::Base> {
     {
         return b.clone();
     }
-    let base = Arc::new(native_rs::Base::load(folder));
+    let base = Arc::new(crate::jassdoc::Base::load(folder));
     cache.insert(folder.to_path_buf(), (stamp, base.clone()));
     base
 }

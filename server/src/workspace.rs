@@ -792,10 +792,10 @@ impl Workspace {
             }
             let Some(path) = self.files.get(id).and_then(|e| e.doc.path.clone()) else { continue };
             let mut found: Vec<parser_rs::Diagnostic> = Vec::new();
-            if strings.iter().any(|s| s.meaning == native_rs::Meaning::File) {
+            if strings.iter().any(|s| s.meaning == jass_rs::doc::Meaning::File) {
                 let lookup = self.lookup(&path);
                 let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
-                for s in strings.iter().filter(|s| s.meaning == native_rs::Meaning::File && !s.text.trim().is_empty()) {
+                for s in strings.iter().filter(|s| s.meaning == jass_rs::doc::Meaning::File && !s.text.trim().is_empty()) {
                     let there = self.file_at(id, &s.text).is_some()
                         || match wc3_build::resource::Kind::of(&s.text) {
                             Some(kind) => game.find_resource(&s.text, kind).is_some(),
@@ -811,14 +811,14 @@ impl Workspace {
                     }
                 }
             }
-            if strings.iter().any(|s| s.meaning == native_rs::Meaning::Frame) {
+            if strings.iter().any(|s| s.meaning == jass_rs::doc::Meaning::Frame) {
                 let mut seen_game = false;
                 let mut declared: HashSet<String> = HashSet::new();
                 for (fid, doc, symbols) in self.scope(id) {
                     seen_game |= doc.language == Language::Fdf && self.files[fid].game;
                     declared.extend(symbols.iter().filter(|o| o.declaration && o.scope == parser_rs::Scope::Data).map(|o| o.name.clone()));
                 }
-                for s in strings.iter().filter(|s| seen_game && s.meaning == native_rs::Meaning::Frame && !declared.contains(&s.text)) {
+                for s in strings.iter().filter(|s| seen_game && s.meaning == jass_rs::doc::Meaning::Frame && !declared.contains(&s.text)) {
                     let message = format!("frame '{}' is declared nowhere: the project's or the game's frame files (`{}` of `{}`)", s.text, s.param, s.function);
                     found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, message, s.span.start_line).at(s.span));
                 }

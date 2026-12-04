@@ -83,7 +83,7 @@ pub struct Project {
     /// `[project] jassdoc=`: a folder of jassdoc's files (`common.j`,
     /// `Blizzard.j`, `common.ai` with doc comments; the user's own copy),
     /// resolved against `root`: the game's natives and functions
-    /// described by them (`native_rs::Base`).
+    /// described by them (`crate::jassdoc::Base`).
     pub jassdoc: Option<PathBuf>,
     /// `[map] root=`: the map's roots, resolved against `root` (an
     /// absolute path stays as written), in the order written. Each is a

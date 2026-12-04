@@ -117,7 +117,7 @@ item's details are in its section below):
     deleted by it.
   Everything after this item is **low
   priority** (the user, 2026-11-29): AngelScript in the game, Wine's
-  slowness, the research items, vJASS's leftovers, native-rs's base,
+  slowness, the research items, vJASS's leftovers, the natives' base,
   the campaign editor.
 
 - **The build** (see [Building a map](#building-a-map)).
@@ -213,8 +213,7 @@ item's details are in its section below):
   Edemium, Castle Revival and Diablo Reforged in Lua) keeps its own
   script, the `war3map.wct` left in it not built; Edemium's own has its
   author's return-bug casts.
-- **Extended declarations of functions, with `native-rs`** (a project
-  to come). A function's declaration says more than its types: what its
+- **Extended declarations of functions** (`jass-rs`'s `doc`). A function's declaration says more than its types: what its
   arguments mean, so the editor helps where they're written.
   - **Typed rawcodes**: a function that takes a unit's, an ability's, an
     item's id doesn't take any rawcode (`CreateUnit(p, 'hfoo', ...)`):
@@ -232,14 +231,14 @@ item's details are in its section below):
     the declaration, jassdoc's format with our tags (`@param unitid
     @rawcode unit`, `@param path @file`, `@frame`, `@frametype`,
     `@color red green blue alpha`), for the game's natives and a map's
-    own functions alike; `../native-rs` reads them (`comment_above`,
-    `parse`). The game's natives are described by jassdoc, read from
-    the user's own copy (`[project] jassdoc=`; jassbot's page says its
-    data is free, but the repository has no license file). Later (not
-    a priority): the natives with their comments on a site of ours, a
-    base in several languages, with a local copy.
+    own functions alike; `jass-rs`'s `doc` reads them (`comment_above`,
+    `parse`; it was the crate `native-rs`, 2026-12-04). The game's
+    natives are described by jassdoc, read from the user's own copy
+    (`[project] jassdoc=`, the server's `jassdoc.rs`; jassbot's page
+    says its data is free, but the repository has no license file),
+    till the base is the site's (below).
   - done: a JASS declaration's doc comment shown in its hover (the
-    server's `index::hover`, `native_rs::Doc::markdown`): description,
+    server's `index::hover`, `jass_rs::doc::Doc::markdown`): description,
     arguments with their meanings, notes, bugs, patch, async; a game's
     native or function (its scripts have no comments) by its name in
     the project's jassdoc (`index::jassdoc`, read once while its
@@ -339,11 +338,13 @@ item's details are in its section below):
     it, any file's (`jass_rs::Around`, the workspace's `module_around`;
     a change to such a struct reads the files declaring modules again),
     in navigation and the names' check alike.
-- **Low priority: native-rs grown by the user.** The base of the natives
-  becomes the user's own project: translated (not every player reads
-  English: Chinese among them), with a website of its own where the
-  natives are shown and commented on; the editor reading a local copy
-  of it, as it reads jassdoc's now (`[project] jassdoc=`).
+- **Low priority: the natives' base on warraft.org** (decided
+  2026-12-04). The natives are posts on the site, uploaded by the user:
+  the truth for their descriptions and tags (`@rawcode unit` ...);
+  translated by the site's translations (website-rs README
+  "Translations"), commented on there. The editor will read them by the
+  site's API (a local copy kept for offline), and then the server's
+  `jassdoc.rs` and `[project] jassdoc=` go.
 - **Low priority, needing research.** What World Editor makes on save
   by a way of its own that isn't known; each needs that way found out
   (from Blizzard's maps in the game's folder, not maps edited by hand)
