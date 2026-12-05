@@ -8,9 +8,8 @@ fn check(where_: &str, name: &str, bytes: &[u8], ok: &mut usize, bad: &mut Vec<S
     let t = decode_file(name, bytes);
     let err = if !t.error.is_empty() { t.error } else { t.mips.iter().find(|m| !m.error.is_empty()).map(|m| m.error.clone()).unwrap_or_default() };
     if err.is_empty() {
-        if let Ok(img) = image::load_from_memory_with_format(bytes, image::ImageFormat::Tga) {
-            if img.into_rgba8().into_raw() != t.mips[0].rgba { bad.push(format!("{where_} :: {name}: differs from the image crate's")); return }
-        }
+        if let Ok(img) = image::load_from_memory_with_format(bytes, image::ImageFormat::Tga)
+            && img.into_rgba8().into_raw() != t.mips[0].rgba { bad.push(format!("{where_} :: {name}: differs from the image crate's")); return }
         if let Ok(dir) = std::env::var("PNG") {
             let m = &t.mips[0];
             let file = Path::new(&dir).join(name.replace(['\\', '/'], "_")).with_extension("png");

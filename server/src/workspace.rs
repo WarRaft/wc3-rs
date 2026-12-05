@@ -143,6 +143,9 @@ type Settings = (Option<Arc<Project>>, Option<Arc<Metadata>>);
 /// A file to analyze, by id, with its [`Settings`].
 type Job<'a> = (&'a String, &'a Entry, Option<Arc<Project>>, Option<Arc<Metadata>>);
 
+/// A map's files as last read: when they last changed, its objects.
+type MapState = (Option<std::time::SystemTime>, Option<wc3_build::objects::Objects>);
+
 #[derive(Default)]
 pub struct Workspace {
     roots: Vec<PathBuf>,
@@ -201,7 +204,7 @@ pub struct Workspace {
     cleared: Vec<String>,
     /// The names each map's files declare (`map_names`), by the map's
     /// folder (or archive) and when its files last changed.
-    placed: std::sync::Mutex<HashMap<PathBuf, ((Option<std::time::SystemTime>, Option<wc3_build::objects::Objects>), Placed)>>,
+    placed: std::sync::Mutex<HashMap<PathBuf, (MapState, Placed)>>,
     /// The triggers (`war3map.wtg`) beside each custom script whose
     /// triggers aren't in the model (not open in the editor), read from
     /// the disk or the map, by the map's folder (or archive): when the

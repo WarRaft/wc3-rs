@@ -9,7 +9,7 @@ fn main() {
         let (b, d) = (wc3_server::texture::decode(&b), wc3_server::texture::decode(&d));
         let (b, d) = (&b.mips[0].rgba, &d.mips[0].rgba);
         let lum = |p: &[u8]| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
-        let sat = |p: &[u8]| (*p[..3].iter().max().unwrap() as f64 - *p[..3].iter().min().unwrap() as f64);
+        let sat = |p: &[u8]| *p[..3].iter().max().unwrap() as f64 - *p[..3].iter().min().unwrap() as f64;
         let mut s = [0.0f64; 7];
         for y in 0..64 { for x in 0..64 {
             let i = (y * 64 + x) * 4;

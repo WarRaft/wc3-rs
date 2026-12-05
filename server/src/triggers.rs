@@ -95,7 +95,7 @@ const ONE_LINE: &str = "custom script in a map's triggers (war3map.wtg) is one l
 /// string): a trigger file of its own (`.trg`) has them, World Editor's
 /// triggers don't.
 fn script_lines(text: &str) -> Vec<usize> {
-    parser_rs::lines::lines(&text)
+    parser_rs::lines::lines(text)
         .enumerate()
         .filter(|(_, l)| eca_line(l).is_some_and(|(_, n)| n == "CustomScriptCode"))
         .filter(|(_, l)| {
@@ -145,7 +145,7 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     let Some(wct) = wct else { return Ok(made) };
     let comments: Vec<bool> = f.triggers.iter().map(|t| t.is_comment != 0).collect();
     let pieces = crate::customtext::pieces(wct).of_triggers(&comments)?;
-    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&wct).collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(wct).collect();
     let code = |from: usize, to: usize| lines[from..to].concat();
     let head = "// @vjass.enable=1\n";
     let mut out = Vec::new();
@@ -222,7 +222,7 @@ pub fn view(text: &str, names: &crate::names::Names, visible: &[Declared], trigg
     // Named as another: World Editor's name of it may mean either.
     let alike = triggers.named_alike(&triggers.me);
     if !alike.is_empty() {
-        let line = parser_rs::lines::lines(&text).position(|l| l.trim_start().starts_with("name=")).map_or(1, |i| i + 1);
+        let line = parser_rs::lines::lines(text).position(|l| l.trim_start().starts_with("name=")).map_or(1, |i| i + 1);
         let files: Vec<String> = alike.iter().map(|f| file_name(f)).collect();
         errors.push((line, format!(
             "the map's script would name {} gg_trg_{} too: rename one",
@@ -694,7 +694,7 @@ impl Place {
 
 impl Doc {
     fn new(text: &str) -> Doc {
-        let lines: Vec<String> = parser_rs::lines::split_inclusive(&text).map(String::from).collect();
+        let lines: Vec<String> = parser_rs::lines::split_inclusive(text).map(String::from).collect();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let header = |l: &String| l.trim_start().starts_with('[');
         let found = lines.iter().position(|l| l.trim().strip_prefix('[').is_some_and(|r| r.starts_with("trigger]")));
@@ -935,7 +935,7 @@ impl Doc {
 /// of `kind`? Their kinds, or why not.
 fn pasted(text: &str) -> Result<Vec<u32>, String> {
     let p = wtg_rs::text::trigger_from_text(&format!("[trigger]\n{text}"), None);
-    let lines: Vec<&str> = parser_rs::lines::lines(&text).collect();
+    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
     if let Some(e) = p.errors.first() {
         return Err(format!("not events, conditions or actions: line {}: {}", e.line.saturating_sub(1), e.message));
     }
@@ -984,7 +984,7 @@ pub struct Project<'a> {
 pub fn edit_in(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, project: &Project) -> String {
     let js = crate::objects::json_string;
     let edit_of = |text: &str, new: &[String]| {
-        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
         diff(text, &old, new).map(|(r, t)| format!("{},{},{},{},{}", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match apply(text, op, line, arg, ui, project) {
@@ -995,7 +995,7 @@ pub fn edit_in(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui,
             let files: Vec<String> = files
                 .iter()
                 .filter_map(|(id, old, new)| {
-                    let lines: Vec<String> = parser_rs::lines::split_inclusive(&new).map(String::from).collect();
+                    let lines: Vec<String> = parser_rs::lines::split_inclusive(new).map(String::from).collect();
                     edit_of(old, &lines).map(|e| format!("[{},{e}]", js(id)))
                 })
                 .collect();
@@ -1077,7 +1077,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
             let kinds = pasted(body)?;
             let (at, depth, group, kind) = doc.place(Place::parse(place)?)?;
             fits(&kinds, kind)?;
-            let lines: Vec<String> = parser_rs::lines::split_inclusive(&body).map(String::from).collect();
+            let lines: Vec<String> = parser_rs::lines::split_inclusive(body).map(String::from).collect();
             doc.insert(at, &lines, depth, group);
             shown = (at..doc.lines.len()).find(|&i| doc.eca(i).is_some());
         }
@@ -1389,7 +1389,7 @@ fn uses_in(
 fn rename_on_lines(text: &str, lines: &[usize], old: &str, new: &str) -> String {
     let tokens = wtg_rs::text::trigger_from_text(text, None).tokens;
     let wanted = format!("${old}");
-    parser_rs::lines::split_inclusive(&text)
+    parser_rs::lines::split_inclusive(text)
         .enumerate()
         .map(|(i, line)| {
             if !lines.contains(&(i + 1)) {
@@ -1829,7 +1829,7 @@ impl Triggers {
 fn retarget_trg(text: &str, before: &Triggers, after: &Triggers) -> String {
     use parser_rs::SemanticType;
     let tokens = wtg_rs::text::trigger_from_text(text, None).tokens;
-    parser_rs::lines::split_inclusive(&text)
+    parser_rs::lines::split_inclusive(text)
         .enumerate()
         .map(|(i, line)| {
             let mut chars: Vec<char> = line.chars().collect();
@@ -1875,7 +1875,7 @@ fn retarget_jass(code: &str, before: &Triggers, after: &Triggers) -> Option<Stri
 /// `text` with each `(line, col, end_col, new)` (from 1, in characters)
 /// replaced.
 fn replace_at(text: &str, at: &[(usize, usize, usize, String)]) -> String {
-    parser_rs::lines::split_inclusive(&text)
+    parser_rs::lines::split_inclusive(text)
         .enumerate()
         .map(|(i, line)| {
             let mut chars: Vec<char> = line.chars().collect();
@@ -2049,7 +2049,7 @@ impl Slice {
     /// The section's lines in `lines` become `new`, line for line (a
     /// rename: lines change, none come or go).
     fn put_lines(&self, lines: &mut [String], new: &str) {
-        for (k, l) in parser_rs::lines::split_inclusive(&new).enumerate() {
+        for (k, l) in parser_rs::lines::split_inclusive(new).enumerate() {
             lines[self.line(k + 1) - 1] = l.to_string();
         }
     }
@@ -2082,7 +2082,7 @@ fn field_in<'a>(lines: &'a [String], range: std::ops::Range<usize>, key: &str) -
 
 impl Map {
     fn of(text: &str) -> Map {
-        let lines: Vec<String> = parser_rs::lines::split_inclusive(&text).map(String::from).collect();
+        let lines: Vec<String> = parser_rs::lines::split_inclusive(text).map(String::from).collect();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let starts: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].trim_start().starts_with('[')).collect();
         let sections: Vec<(String, std::ops::Range<usize>)> = starts
@@ -2174,7 +2174,7 @@ impl Map {
         if at > 0 && !self.lines[at - 1].trim().is_empty() {
             block.push(eol.to_string());
         }
-        block.extend(parser_rs::lines::lines(&section).map(|l| format!("{l}{eol}")));
+        block.extend(parser_rs::lines::lines(section).map(|l| format!("{l}{eol}")));
         if at < self.lines.len() {
             block.push(eol.to_string());
         }
@@ -2252,7 +2252,7 @@ fn field_key(line: &str) -> Option<&str> {
 /// The variables of the text of a `.wtg` (`doc` read from `text`), each
 /// with the line (from 1) of its `[variable]`: the file's globals.
 fn wtg_variables(text: &str, doc: &bni_rs::ast::Document) -> Vec<(usize, Declared)> {
-    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
     let headers: Vec<usize> = doc.sections.iter().map(|s| s.line).collect();
     let mut out = Vec::new();
     for s in doc.sections.iter().filter(|s| s.name.text == wtg_rs::text::VARIABLE) {
@@ -2506,7 +2506,7 @@ pub fn convert_trg(text: &str, path: &str, visible: &[Declared], ui: &wtg_rs::ui
     })();
     match made {
         Ok((new, code_path, code)) => {
-            let end = parser_rs::lines::split_inclusive(&text).count();
+            let end = parser_rs::lines::split_inclusive(text).count();
             format!("{{\"edits\":[[0,0,{end},0,{}]],\"line\":0,\"create\":[{},{}]}}", js(&new), js(&code_path), js(&code))
         }
         Err(e) => format!("{{\"error\":{}}}", js(&format!("Can't convert to custom text: {e}"))),
@@ -2549,13 +2549,13 @@ pub fn convert_wtg(text: &str, nth: usize, ui: &wtg_rs::ui::Ui, wct: Option<&str
         slice.put(&mut lines, new, None);
         // Its piece of the custom script: the code.
         let (marker, end, _) = each[nth - 1].ok_or("a comment has no code")?;
-        let mut code_lines: Vec<String> = parser_rs::lines::split_inclusive(&wct).map(String::from).collect();
+        let mut code_lines: Vec<String> = parser_rs::lines::split_inclusive(wct).map(String::from).collect();
         let piece = format!("{} @wct trigger\n{}\n", pieces.comment, code.trim_end_matches(['\n', '\r']));
         code_lines.splice(marker..end, parser_rs::lines::split_inclusive(&piece).map(String::from));
         Ok((lines, wct.to_string(), code_lines, nth))
     })();
     let edit = |text: &str, new: &[String]| {
-        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
         diff(text, &old, new).map_or("[]".into(), |(r, t)| format!("[[{},{},{},{},{}]]", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match made {
@@ -2600,7 +2600,7 @@ pub fn wtg_edit(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui
         _ => wtg_trigger(map, op, nth, line, arg, ui),
     };
     let edit = |text: &str, new: &[String]| {
-        let old: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+        let old: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
         diff(text, &old, new).map_or("[]".into(), |(r, t)| format!("[[{},{},{},{},{}]]", r.start.line, r.start.character, r.end.line, r.end.character, js(&t)))
     };
     match answer {

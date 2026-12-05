@@ -408,8 +408,8 @@ fn the_icons_the_map_names_are_made_into_it_and_their_sources_left_out() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("map/war3map.w3i"), w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap()).unwrap();
     let png = |c: [u8; 4]| {
-        let t = crate::texture::convert("x.tga", &[[0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 32, 0x28].as_slice(), &[c[2], c[1], c[0], c[3]].repeat(64)].concat(), crate::texture::Target::Png).unwrap();
-        t
+        
+        crate::texture::convert("x.tga", &[[0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 32, 0x28].as_slice(), &[c[2], c[1], c[0], c[3]].repeat(64)].concat(), crate::texture::Target::Png).unwrap()
     };
     std::fs::write(root.join("map/icons/Fire.png"), png([255, 0, 0, 255])).unwrap();
     std::fs::write(root.join("map/icons/Ice.png"), png([0, 0, 255, 255])).unwrap();

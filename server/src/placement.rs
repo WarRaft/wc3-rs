@@ -30,7 +30,7 @@ pub fn layout(path: &Path) -> Option<Layout> {
 /// The layout for text without a `war3map.w3i`: the one its `skin=`
 /// lines say.
 fn text_layout(text: &str) -> Layout {
-    if parser_rs::lines::lines(&text).any(|l| l.trim_start().starts_with("skin=")) { Layout::Skins } else { Layout::Classic }
+    if parser_rs::lines::lines(text).any(|l| l.trim_start().starts_with("skin=")) { Layout::Skins } else { Layout::Classic }
 }
 
 /// Converts for the editor: the bytes of the file `name` to its text form

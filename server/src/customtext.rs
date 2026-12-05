@@ -110,7 +110,7 @@ pub fn diagnostics(path: Option<&Path>, text: &str) -> Vec<parser_rs::ParseError
 pub fn hints(text: &str, first: u32, last: u32) -> String {
     let mut out = Vec::new();
     let mut n = 0;
-    for (i, line) in parser_rs::lines::lines(&text).enumerate() {
+    for (i, line) in parser_rs::lines::lines(text).enumerate() {
         let trigger = wct_rs::text::is_marker(line) && line.split_whitespace().nth(2) == Some("trigger");
         if !trigger {
             continue;
@@ -180,7 +180,7 @@ impl Pieces {
 
 /// The pieces of the text form `text`.
 pub fn pieces(text: &str) -> Pieces {
-    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
     let markers: Vec<(usize, Vec<&str>)> = lines
         .iter()
         .enumerate()
@@ -207,7 +207,7 @@ pub fn pieces(text: &str) -> Pieces {
 /// has no piece for some trigger `order` names.
 pub fn reorder(text: &str, order: &[Option<usize>]) -> Option<String> {
     let p = pieces(text);
-    let lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
     let start = p.triggers.first().map_or(lines.len(), |t| t.0);
     let mut out: String = lines[..start].concat();
     if !out.is_empty() && !out.ends_with(parser_rs::lines::is_break) {

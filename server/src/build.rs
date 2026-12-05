@@ -481,7 +481,7 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
 /// of `war3map.wct`'s text form, which ends each piece with one).
 fn extracted_code(text: &str, off: bool) -> String {
     let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(parser_rs::lines::is_break)).unwrap_or(text);
-    let mut lines: Vec<&str> = parser_rs::lines::split_inclusive(&text).collect();
+    let mut lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
     if lines.first().is_some_and(|l| l.trim() == "// @vjass.enable=1") {
         lines.remove(0);
     }
@@ -777,7 +777,6 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
             Err(e) => errors.push(e),
         }
     }
-    drop(cjass_of);
     code.retain(|c| !included.contains(&c.name));
     if errors.is_empty() { Ok((code, variables, initialization, from)) } else { Err(errors) }
 }

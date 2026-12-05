@@ -871,8 +871,8 @@ fn calls(line: &[char]) -> Vec<(String, Vec<(usize, usize)>)> {
                     // Its arguments, to its `)`.
                     let (mut depth, mut start, mut args, mut quoted) = (0i32, i + 1, Vec::new(), false);
                     let mut closed = false;
-                    for k in i + 1..line.len() {
-                        match line[k] {
+                    for (k, &c) in line.iter().enumerate().skip(i + 1) {
+                        match c {
                             '"' => quoted = !quoted,
                             _ if quoted => {}
                             '(' | '[' => depth += 1,

@@ -831,11 +831,10 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             issues.push(at_name(name, Level::Error, message));
         }
     }
-    if project.settings.strict && project.strict_files.is_empty() {
-        if let Some(name) = doc.sections.iter().find(|s| s.name.text == "jass").map(|s| &s.name) {
+    if project.settings.strict && project.strict_files.is_empty()
+        && let Some(name) = doc.sections.iter().find(|s| s.name.text == "jass").map(|s| &s.name) {
             issues.push(at_name(name, Level::Error, "'strict=1' needs the program's files: 'file=' lines, in the order the game reads them".into()));
         }
-    }
     // Where each build writes its map, once the roots and the code are known.
     for (b, (line, col, end_col)) in project.builds.iter().zip(&build_places) {
         if let Some(message) = project.out_problem(b) {
