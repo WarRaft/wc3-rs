@@ -481,7 +481,7 @@ pub fn script_code(t: &wtg_rs::Trigger, lines: &[usize], own: &[Declared], visib
         }
         jass += "\n";
     }
-    let tokens = jass_rs::semantic::semantic_tokens_with(&jass, jass_rs::Dialect::Jass);
+    let tokens = jass_rs::semantic::semantic_tokens_with(&jass, jass_rs::Dialect::JassVm);
     let first_error = jass_rs::parse(&jass).err();
     let mut out: HashMap<usize, ScriptCode> = HashMap::new();
     let ty = |t: &parser_rs::SemanticToken| {
@@ -509,7 +509,7 @@ pub fn script_code(t: &wtg_rs::Trigger, lines: &[usize], own: &[Declared], visib
                 continue;
             }
             let c = out.entry(*line).or_default();
-            for t in jass_rs::semantic::semantic_tokens_with(l, jass_rs::Dialect::Jass).iter().filter(|t| t.line == 1 && t.end_line == 1) {
+            for t in jass_rs::semantic::semantic_tokens_with(l, jass_rs::Dialect::JassVm).iter().filter(|t| t.line == 1 && t.end_line == 1) {
                 c.tokens.push((k, t.start_col - 1, t.end_col - 1, ty(t)));
             }
         }

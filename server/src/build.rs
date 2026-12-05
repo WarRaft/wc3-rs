@@ -89,7 +89,7 @@ pub fn game_declarations(read: &dyn Fn(&str) -> Option<Vec<u8>>, ai: bool) -> Ve
 /// rule of the group `strict` such as a call above its function, a
 /// declaration twice, a name or type over the game's `common.j` and
 /// `Blizzard.j`, `read` from the project's layers). The sources are
-/// extended JASS; what the game runs is strict, and anything here is the
+/// jass-vm; what the game runs is strict, and anything here is the
 /// build's mistake, not the code's.
 pub fn strict_check(script: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, options: &jass_rs::lint::Options) -> Vec<String> {
     let env = game_declarations(read, false);
@@ -679,7 +679,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
             // Code alone has no map's part: each file declares its own.
             let own: Vec<Declared> = p.variables.iter().filter(|d| alone || d.scope != Scope::Global).cloned().collect();
             let stem = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
-            code.push(Code { name: me.clone(), text: wtg_rs::jass::compile(p.trigger.as_ref(), &stem, &own, &visible, &names.trigger_ui), dialect: Dialect::Jass });
+            code.push(Code { name: me.clone(), text: wtg_rs::jass::compile(p.trigger.as_ref(), &stem, &own, &visible, &names.trigger_ui), dialect: Dialect::JassVm });
             // Custom text: its code beside it (`X.j`, among the project's
             // code: the project's file over the map's), else the map's
             // `war3map.wct`'s by the trigger's name.
@@ -707,7 +707,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
         let visible: Vec<Declared> = file.variables.iter().map(|v| Declared { variable: v.clone(), scope: Scope::Global }).collect();
         for t in &file.triggers {
             let name = format!("war3map.wtg: {}", t.name);
-            code.push(Code { name: name.clone(), text: wtg_rs::jass::compile(Some(t), &t.name, &[], &visible, &names.trigger_ui), dialect: Dialect::Jass });
+            code.push(Code { name: name.clone(), text: wtg_rs::jass::compile(Some(t), &t.name, &[], &visible, &names.trigger_ui), dialect: Dialect::JassVm });
             if t.is_custom != 0
                 && t.enabled != 0
                 && t.is_comment == 0

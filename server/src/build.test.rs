@@ -244,7 +244,7 @@ fn a_built_script_is_checked_as_strict_jass() {
     let read = |n: &str| (n == "Scripts\\common.j").then(|| common.as_bytes().to_vec());
     assert!(strict_check("function main takes nothing returns nothing\n    call KillUnit(null)\nendfunction\n", &read, &Default::default()).is_empty());
     let bad = |script: &str| strict_check(script, &read, &Default::default());
-    // Extended JASS left in it, a rule of `strict`, an unknown name.
+    // jass-vm left in it, a rule of `strict`, an unknown name.
     assert!(bad("function main takes nothing returns boolean\n    return !true\nendfunction\n")[0].starts_with("war3map.j:2: "));
     assert!(bad("function main takes nothing returns nothing\n    KillUnit(null)\nendfunction\n")[0].contains("strict JASS"));
     assert_eq!(bad("function main takes nothing returns nothing\n    call Missing()\nendfunction\n").len(), 1);
@@ -320,7 +320,7 @@ nothing main() {\n    show(pow(2, 5))\n}\nnothing config() {}\n",
     assert!(script.contains("exitwhen"), "{script}");
 }
 
-/// Extended JASS's overloads: each named apart for the game, each call the
+/// jass-vm's overloads: each named apart for the game, each call the
 /// overload its arguments fit; strict JASS with no problem of its own.
 #[test]
 fn overloads_are_built_apart() {

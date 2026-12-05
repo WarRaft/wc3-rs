@@ -1339,7 +1339,7 @@ fn cjass_includes_are_units() {
     assert!(c.iter().any(|m| m.starts_with("include cycle:")), "{c:?}");
 }
 
-/// A call of an overloaded function (extended JASS): definition and hover
+/// A call of an overloaded function (jass-vm): definition and hover
 /// go to the overload its arguments fit, wherever it's declared.
 #[test]
 fn a_call_goes_to_its_overload() {

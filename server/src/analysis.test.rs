@@ -213,7 +213,7 @@ fn strict_dialect_reports_the_strict_group_as_errors() {
         let rules: Vec<_> = d.iter().map(|d| (d.rule, d.level)).collect();
         assert!(rules.contains(&("implicit-signature", Level::Error)) && rules.contains(&("implicit-keyword", Level::Error)), "{name}: {rules:?}");
     }
-    // Extended JASS: the project's choice.
+    // jass-vm: the project's choice.
     let path = tmp.0.join("b.j");
     let project = crate::project::Projects::default().for_file(&path);
     assert!(diagnostics(&doc(Language::Jass, src, Some(&path)), project.as_deref()).iter().all(|d| d.rule != "implicit-signature"));
@@ -234,7 +234,7 @@ fn bni_lint_follows_the_project_too() {
 fn a_file_s_dialect_by_its_settings_and_its_path() {
     let file = |name: &str, text: &str| doc(Language::Jass, text, Some(Path::new(name)));
     assert_eq!(jass_dialect(&file("/p/a.j", ""), None), jass_rs::Dialect::VJass);
-    assert_eq!(jass_dialect(&file("/p/a.j", "// @vjass.enable=0\n"), None), jass_rs::Dialect::Jass);
+    assert_eq!(jass_dialect(&file("/p/a.j", "// @vjass.enable=0\n"), None), jass_rs::Dialect::JassVm);
     assert_eq!(jass_dialect(&file("/p/a.j", "// @jass.strict=1\n"), None), jass_rs::Dialect::Strict);
     // The old header is a comment.
     assert_eq!(jass_dialect(&file("/p/a.j", "// @dialect jass\n"), None), jass_rs::Dialect::VJass);

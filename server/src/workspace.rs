@@ -1350,7 +1350,7 @@ impl Workspace {
     }
 
     /// The parameters of the overload the call of `name` at `line`, `col`
-    /// (1-based, codepoints) of file `id` calls (extended JASS's: the one
+    /// (1-based, codepoints) of file `id` calls (jass-vm's: the one
     /// its arguments fit, as a build chooses it), with what the files it
     /// sees declare; `None` when it calls no overload there. A file read
     /// through cJass or textmacros: as they make it.

@@ -31,7 +31,7 @@ fn reads_the_language_sections_and_sources() {
     let (project, issues) = load(&tmp.0, src);
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(project.root, tmp.0);
-    assert_eq!(Dialect::of(&project.settings), Some(Dialect::Jass));
+    assert_eq!(Dialect::of(&project.settings), Some(Dialect::JassVm));
     assert!(project.settings.cjass_on() && !project.settings.cjass_feature("macros"));
     assert_eq!(project.settings.string_limit, Some(4095));
     assert_eq!(project.scopes(), vec![tmp.0.join("src")]);
@@ -161,7 +161,7 @@ fn projects_reload_a_changed_manifest() {
     assert_eq!(projects.for_file(&file), None);
 
     std::fs::write(&manifest, "[vjass]\nenable=0\n").unwrap();
-    assert_eq!(Dialect::of(&projects.for_file(&file).unwrap().settings), Some(Dialect::Jass));
+    assert_eq!(Dialect::of(&projects.for_file(&file).unwrap().settings), Some(Dialect::JassVm));
 
     // A different size is a new stamp even within the same mtime tick.
     std::fs::write(&manifest, "[jass]\n").unwrap();

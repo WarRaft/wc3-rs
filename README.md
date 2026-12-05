@@ -583,8 +583,8 @@ enable=0
   the next build makes it anew. The editor says so in a lens over its
   first line and a mark (⚙) in the explorer; it can still be edited (a
   hotfix), the change lost on the next build. A rename in it changes it
-  alone, and one elsewhere never reaches it. Strict and extended JASS
-  are in the [`jass-rs` README](../jass-rs/README.md#strict-and-extended-jass).
+  alone, and one elsewhere never reaches it. Strict JASS and jass-vm
+  are in the [`jass-rs` README](../jass-rs/README.md#strict-jass-and-jass-vm).
 - **`[code]` and `[map]`: code and the map.** The two say different
   things, and it's worth keeping them apart:
   - **`root`** is the map: everything the map is made of (models,
@@ -931,7 +931,7 @@ of it a unit of its own saying it; `define`, `setdef`, `undef`
 (arguments, overloads, `<names>`, blocks, `` `a` ``, `##`), the
 predefined macros, `#if`/`#elseif`/`#else`/`#endif`, `#error`, `enum`.
 For now `define private` is the file's, not its library's alone.
-cJass's syntax is written as extended JASS and vJASS by the same
+cJass's syntax is written as jass-vm and vJASS by the same
 preprocessor, after the macros (a macro may make it), as AdicHelper
 translates it (`wc3-build`'s `cjass_syntax`, each construct its
 feature's): `;` and `\`, `{ }` blocks (`if` without `then`, `else`,
@@ -964,7 +964,7 @@ AngelScript call, and a map's `war3map.j` is still the game's file
 | section   | key | scope | default | meaning |
 |-----------|-----|-------|---------|---------|
 | any       | `enable` | file, project | `1`; `[cjass]` `0` | the language is read |
-| `[jass]`  | `strict` | file, project | `0` | strict JASS: exactly the game's (see the [`jass-rs` README](../jass-rs/README.md#strict-and-extended-jass)); off, extended JASS |
+| `[jass]`  | `strict` | file, project | `0` | strict JASS: exactly the game's (see the [`jass-rs` README](../jass-rs/README.md#strict-jass-and-jass-vm)); off, jass-vm |
 | `[jass]`  | `file` | project | — | with `strict=1`, one per line: the files of the one program the game runs, glued in this order (`jass_rs::strict::check`); `strict=1` without any is an error, and so is `[vjass]`, `[zinc]` or `[cjass]` on with it |
 | `[jass]`  | `string_limit`, `concat_limit` | file, project | 1023, 4092 | as today |
 | `[cjass]` | a feature's name (below) | file, project | `enable`'s value | that feature on or off |
@@ -984,7 +984,7 @@ extension of vJASS's own: vJASS is written in `.j`, as everywhere
 the richest JASS enabled for it: strict JASS when `[jass] strict=1`;
 else vJASS when `[vjass] enable=1` (the default: vJASS is the standard,
 and Reforged's World Editor has JassHelper built in);
-else extended JASS. A project whose plain JASS names something
+else jass-vm. A project whose plain JASS names something
 `library` or `scope` turns vJASS off (`[vjass] enable=0`), for all its
 files or, in a header, for one. Zinc is on by default too
 (`[zinc] enable=1`, JassHelper's): `.zn` files and `//! zinc` blocks.
@@ -1100,7 +1100,7 @@ the build writes.
 cJass ([`CJASS.md`](CJASS.md), its manual) puts itself into every
 dialect, so `[cjass] enable=0` by default; on, every feature below is on
 unless its own key turns it off (a feature's key wins over `enable`, as
-a lint rule over its group). What extended JASS already reads has no
+a lint rule over its group). What jass-vm already reads has no
 key: keywords left out (`call`, `set`, `local`), locals anywhere, `!`,
 `&&`, `||`, `+=`, `-=` (2.1, 2.2, 2.3.2's first two, 2.3.3). A feature
 used while off is an error naming it, with a quick fix that turns it on
@@ -3799,7 +3799,7 @@ what the game runs.
 
 | group  | rules                | for |
 |--------|----------------------|-----|
-| `strict` | `implicit-signature`, `implicit-keyword`, `merged-function`, `function-overload`, `call-before-declaration`, `declaration-after-function`, `global-outside-globals`, `local-after-statement`, `reserved-name` (off in extended JASS: a build takes care of them); `missing-return`, `hidden-type`, `uninitialized-variable`, `return-conversion`, `constant-function`, `recursive-local`, `native-as-code`, `too-many-arguments`, `unsafe-in-globals`, `code-array`, `array-initializer`, `constant-without-value` (on: mistakes in any JASS) | what breaks the game's compiling or running the script (pjass's checks, `../pjass-master`). Always errors in strict JASS |
+| `strict` | `implicit-signature`, `implicit-keyword`, `merged-function`, `function-overload`, `call-before-declaration`, `declaration-after-function`, `global-outside-globals`, `local-after-statement`, `reserved-name` (off in jass-vm: a build takes care of them); `missing-return`, `hidden-type`, `uninitialized-variable`, `return-conversion`, `constant-function`, `recursive-local`, `native-as-code`, `too-many-arguments`, `unsafe-in-globals`, `code-array`, `array-initializer`, `constant-without-value` (on: mistakes in any JASS) | what breaks the game's compiling or running the script (pjass's checks, `../pjass-master`). Always errors in strict JASS |
 | `warnings` | `unsafe-rawcode`, `shadowed-name`, `long-string`, `number-overflow`, `long-name`, `filter-returns-boolean` (on); `shadowed-global`, `modulo-operator` (off) | what the game reads and runs, but is likely a mistake or a patch's limit (pjass's flags): warnings, each set on its own, never forced. `global-maybe-uninitialized` and `string-hash-collision` (off) are in no group: a global is often set lazily, and two strings sharing a hash is a hash's way |
  Parse errors
 aren't lint: they can't be turned off. The rules are defined in
@@ -3839,11 +3839,11 @@ aren't lint: they can't be turned off. The rules are defined in
 | `implicit-signature`             | JASS                         | **off** | a `function` or `native` without `takes` or `returns`, which the game requires (group `strict`) |
 | `implicit-keyword`               | JASS                         | **off** | an assignment without `set`, a call without `call` or a local without `local`, which the game requires (group `strict`) |
 | `merged-function`                | JASS                         | **off** | more than one `main` or `config`, which the build merges into one; the game reads one (group `strict`) |
-| `function-overload`              | JASS                         | **off** | a function of a name another has with other parameters: an overload, which extended JASS has and the game doesn't (the build names each its own) (group `strict`) |
+| `function-overload`              | JASS                         | **off** | a function of a name another has with other parameters: an overload, which jass-vm has and the game doesn't (the build names each its own) (group `strict`) |
 | `ambiguous-call`                 | JASS                         | on      | a call two overloads fit as well (convert an argument to say which) |
 | `declaration-after-function`     | JASS                         | **off** | a global, `globals` block, `native` or `type` after a function; the game reads them only before the first one (group `strict`) |
 | `global-outside-globals`         | JASS                         | **off** | a variable at the top level outside `globals ... endglobals`, where the game doesn't read it (group `strict`) |
-| `call-before-declaration`        | JASS                         | **off** | a function called (or named by `function X`) above its declaration: the game knows a function only from there down; a function calling itself is fine (group `strict`; a build orders extended JASS's functions) |
+| `call-before-declaration`        | JASS                         | **off** | a function called (or named by `function X`) above its declaration: the game knows a function only from there down; a function calling itself is fine (group `strict`; a build orders jass-vm's functions) |
 | `local-after-statement` | JASS | **off** | a `local` after a function's first other statement; the game reads locals only at its top (a build moves them there) (group `strict`, error) |
 | `shadowed-name` | JASS | on | a parameter or a local named as a declared type or a function (`local effect effect`): legal, the context tells them apart, but confusing (a build renames it) (group `warnings`, warning) |
 | `hidden-type` | JASS | on | a name the game keeps for a type: a parameter or a local named as a primitive (`local integer integer`), a global named as a type, or a type named after a parameter or a local of its name hid it in a function (group `strict`, error) |

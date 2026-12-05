@@ -538,7 +538,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             if kind != QueryKind::References {
                 found.retain(|(_, _, o)| o.declaration);
             }
-            // A call of an overloaded function (extended JASS): the overload
+            // A call of an overloaded function (jass-vm): the overload
             // its arguments fit, as a build chooses it.
             if kind != QueryKind::References
                 && found.len() > 1
