@@ -460,7 +460,8 @@ function registerWarRaft(context, pickManifest, binary) {
                 p.report({message: 'the post'})
                 const head = [
                     title && `<title>${title}</title>`,
-                    !post && '<tags>map</tags>',
+                    // A map's post (the site's `kind`, its tag `map`, its row in `maps`).
+                    !post && '<map></map>',
                     post && `<reply>${post}</reply>`,
                     `<files>${file.id}</files>`,
                     ...Object.entries(pictures).map(([k, id]) => `<${k}>${id}</${k}>`),

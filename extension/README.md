@@ -25,7 +25,8 @@ imports in their editors, and every file of it as text too.
   if it has one, and the minimap, `war3mapMap`, as WebP); the room on
   the site checked (the sizes against its limits and what you use);
   what's to be published shown and asked; uploaded to
-  [warraft.org](https://warraft.org) and a post made (#map; titled as
+  [warraft.org](https://warraft.org) and a post made (`<map></map>`: a
+  map's post, the site's #map and its row of the maps; titled as
   the map is named, its header's name; the post the project's
   `README.md`, its elements, `<title>`, `<tags>` …, the site's, ours put
   first; the pictures shown above it) the first time; each version
