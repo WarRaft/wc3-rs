@@ -1527,7 +1527,9 @@ on the maps that exist.
      game's own `.ai` scripts;
   2. vJASS and Zinc from the IR, the map carrying its code for wc3-run
      (beside `war3map.j`, which the game still needs: its `main` and
-     `config`);
+     `config`): made 2026-12-06, `war3map.jvm` built with
+     `[features] jass=1` and run by wc3-run in place of `war3map.j`
+     (`ExecuteFunc` the game's, of the function's name);
   3. debugging from the editor.
 - **Which runs is the map's** (`war3map.bni`'s `[features]`), never the
   player's: every player of a game must run the same VM, or they desync.
