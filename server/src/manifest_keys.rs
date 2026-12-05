@@ -181,6 +181,7 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("wc3run", Kind::Flag, "0", "The native `WC3RunVersion takes nothing returns integer`: the map can tell it runs in wc3-run (its version; 0 elsewhere)."),
             key("replacements", Kind::Flag, "0", "Every proven replacement of the game's functions on: the original's behaviour, faster."),
+            key("jass", Kind::Flag, "0", "The map's script run by wc3-run's JASS VM, not the game's: the same results, faster. A script it can't compile (vJASS left in, a memory hack) still runs on the game's."),
         ],
     },
     Section {

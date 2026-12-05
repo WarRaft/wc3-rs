@@ -1495,7 +1495,9 @@ problems rule by rule at 64% to 76% of their size.
 
 ## Running the script ourselves (planned)
 
-Two stages, decided 2026-12-02; nothing is made yet. The first runs the
+Two stages, decided 2026-12-02. Stage 1's plain JASS is made
+(2026-12-05): a map's `[features]` `jass=1`, wc3-run's README "Our JASS
+VM" (how it goes in, what it keeps of the game's, what's left). The first runs the
 code maps have (JASS, vJASS, Zinc) in a VM of ours in wc3-run; the
 second, a language of our own, comes long after and runs on the same VM.
 The first makes all the second needs at run time (the VM, the natives

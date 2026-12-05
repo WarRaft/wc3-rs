@@ -121,7 +121,7 @@ pub struct Project {
 
 /// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
 /// `game::features::FEATURES`.
-pub const FEATURES: &[&str] = &["wc3run", "replacements"];
+pub const FEATURES: &[&str] = &["wc3run", "replacements", "jass"];
 
 impl Project {
     /// `war3map.bni`'s text, what the map asks of wc3-run (`[features]`,
