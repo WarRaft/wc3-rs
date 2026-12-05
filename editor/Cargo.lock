@@ -448,6 +448,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "jass-vm"
+version = "0.1.0"
+dependencies = [
+ "jass-rs",
+]
+
+[[package]]
 name = "jpeg-decoder"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1175,6 +1182,7 @@ version = "0.1.0"
 dependencies = [
  "doo-rs",
  "jass-rs",
+ "jass-vm",
  "parser-rs",
  "slk-rs",
  "w3abdhqtu-rs",

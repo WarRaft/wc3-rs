@@ -194,7 +194,14 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     {
         notes.push(format!("the map has no triggers: its own script ({name}) is replaced by one made of its files and the project's code, which has none of the map's own code"));
     }
-    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import };
+    // wc3-run's VM (`[features] jass=1`): the program it runs, made of the
+    // same code; the game's JASS still built (its `main` and `config`).
+    let program = project.features.iter().any(|f| f == "jass");
+    if program && b.script != wc3_build::jass::Script::Jass {
+        notes.push(format!("[features] jass=1 runs a map's JASS on wc3-run's VM: a map of script={} has none, and no program is made for it", b.script.extension()));
+    }
+    let program = program && b.script == wc3_build::jass::Script::Jass;
+    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program };
     let script = wc3_build::whole::script(&input).map_err(said)?;
     notes.extend(script.notes);
     let mut errors = said(script.problems.clone());
@@ -202,6 +209,9 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         errors.extend(strict_check(&script.text, &read, &Project::jass_lint_options(&project.settings, None)));
     }
     let mut made = vec![(format!("war3map.{}", b.script.extension()), script.text.clone().into_bytes())];
+    if let Some(p) = &script.program {
+        made.push((wc3_build::bytecode::FILE.into(), p.clone()));
+    }
     // Triggers of `.trg` files: World Editor's files of them too, so the
     // map opens with the triggers it runs.
     made.extend(triggers_back(project, &game, &names, &mut notes));

@@ -464,3 +464,64 @@ fn features_and_graphics_built_into_the_map_as_war3map_bni() {
     let said: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
     assert_eq!(said, ["'shadow_strength' is a number from 0.2 to 0.8", "'shadows' is 1 or 0", "'contact_shadow_length' is a number from 8 to 64", "unknown setting 'bloom' in [graphics] (expected 'shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length')"]);
 }
+
+#[test]
+fn jass_feature_builds_the_program_for_wc3_runs_vm() {
+    let tmp = crate::project::tests::TempDir::new("jassvm");
+    let root = &tmp.0;
+    let info = w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap();
+    // The game's scripts, as the lookup finds them (here: in the map):
+    // what the map's `main` and `config` call.
+    let common = b"type agent extends handle
+type mapcontrol extends handle
+type placement extends handle
+type camerafield extends handle
+type cameramargin extends handle
+globals
+    constant placement MAP_PLACEMENT_TEAMS_TOGETHER = ConvertPlacement(0)
+    constant integer CAMERA_MARGIN_LEFT = 0
+    constant integer CAMERA_MARGIN_RIGHT = 1
+    constant integer CAMERA_MARGIN_TOP = 2
+    constant integer CAMERA_MARGIN_BOTTOM = 3
+endglobals
+native ConvertPlacement takes integer i returns placement
+native I2S takes integer i returns string
+native SetMapName takes string name returns nothing
+native SetMapDescription takes string description returns nothing
+native SetPlayers takes integer playercount returns nothing
+native SetTeams takes integer teamcount returns nothing
+native SetGamePlacement takes placement placementType returns nothing
+native GetCameraMargin takes integer whichMargin returns real
+native SetCameraBounds takes real x1, real y1, real x2, real y2, real x3, real y3, real x4, real y4 returns nothing
+native SetMapMusic takes string musicName, boolean random, integer index returns nothing
+"
+    .to_vec();
+    let blizzard = b"globals
+    integer bj_x = 1
+endglobals
+function BJDebugMsg takes string s returns nothing
+endfunction
+function InitGenericPlayerSlots takes nothing returns nothing
+endfunction
+function InitBlizzard takes nothing returns nothing
+endfunction
+"
+    .to_vec();
+    crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info), ("Scripts\\common.j", common), ("Scripts\\Blizzard.j", blizzard)]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/main.j"),
+        "struct P\n    integer v = 2\nendstruct\nfunction main takes nothing returns nothing\n    local P p = P.create()\n    call BJDebugMsg(I2S(p.v + bj_x))\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n",
+    )
+    .unwrap();
+    let manifest = "[map]\nroot=base.w3x\n[code]\nsources=src\n[build]\n";
+    std::fs::write(root.join("wc3.bni"), manifest).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(wc3_build::bytecode::FILE));
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}[features]\njass=1\n")).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert!(a.read_file(wc3_build::bytecode::FILE).unwrap().starts_with(b"JVM\0"));
+    // The game's JASS beside it, as without.
+    assert!(String::from_utf8(a.read_file("war3map.j").unwrap()).unwrap().contains("function main takes nothing returns nothing"));
+}
