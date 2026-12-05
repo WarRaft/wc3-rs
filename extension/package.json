@@ -251,6 +251,12 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "wc3.allSettings",
+        "title": "All Settings (wc3.bni with Every Default)",
+        "category": "WC3",
+        "icon": "$(list-flat)"
+      },
+      {
         "command": "wc3.txt2.preview",
         "title": "Open Preview",
         "category": "WC3",
@@ -737,6 +743,11 @@
         },
         {
           "command": "wc3.projectSettings",
+          "when": "resourceFilename == wc3.bni",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.allSettings",
           "when": "resourceFilename == wc3.bni",
           "group": "navigation"
         },

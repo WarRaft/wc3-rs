@@ -55,7 +55,7 @@ fn a_bad_value_is_an_error_an_unknown_key_a_warning() {
         m,
         [
             (Level::Error, 2, 1, "'strict' is 1 or 0"),
-            (Level::Warning, 3, 1, "unknown setting 'dialect' in [jass] (expected 'enable', 'strict', 'file', 'string_limit' or 'concat_limit')"),
+            (Level::Warning, 3, 1, "unknown setting 'dialect' in [jass] (expected 'enable', 'strict', 'file', 'vm', 'string_limit' or 'concat_limit')"),
             (Level::Error, 4, 1, "'enable' needs a value"),
             (Level::Error, 6, 1, "'enable' takes a single value"),
         ]

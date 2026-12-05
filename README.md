@@ -550,6 +550,15 @@ enable=0
   TriggerData's backquoted presets escaped twice
   (`"ReplaceableTextures\\\\CameraMasks\\\\White_mask.blp"`), so the game found
   no texture; wtg-rs now quotes them as they are, as World Editor does.
+- **All Settings** (`wc3.allSettings`: the list over `wc3.bni`): the
+  project's `wc3.bni` with every setting in it, beside it, read only
+  (`wc3 settings`' `full`, `manifest_keys::full`): each section's keys
+  in their order (the languages', `[lint]`'s every rule, `[external]`
+  too), those `wc3.bni` sets as it writes them, the rest at their
+  defaults; a default that isn't a value (`locale`: the installed one)
+  and a key written once per value commented out. Which lines are
+  defaults is said by inlay hints, not in the text: a BNI line has no
+  comment after its value. It follows `wc3.bni`'s text as it's typed.
 - **Project Settings** (`wc3.projectSettings`: the gear over `wc3.bni`,
   the palette; `extension/project-settings.js`, `webview/settings.js`):
   every setting of `[project]`, `[map]`, `[code]`, each `[build]`,
@@ -966,12 +975,13 @@ AngelScript call, and a map's `war3map.j` is still the game's file
 | any       | `enable` | file, project | `1`; `[cjass]` `0` | the language is read |
 | `[jass]`  | `strict` | file, project | `0` | strict JASS: exactly the game's (see the [`jass-rs` README](../jass-rs/README.md#strict-jass-and-jass-vm)); off, jass-vm |
 | `[jass]`  | `file` | project | — | with `strict=1`, one per line: the files of the one program the game runs, glued in this order (`jass_rs::strict::check`); `strict=1` without any is an error, and so is `[vjass]`, `[zinc]` or `[cjass]` on with it |
+| `[jass]`  | `vm` | project | `0` | the map's JASS run by wc3-run's VM (jass-vm), not the game's: its program, `war3map.jvm`, built of the map's code (a map of `script=jass`) and run in place of `war3map.j`, which the game still compiles; `[jass] vm=1` in `war3map.bni` too, what wc3-run reads |
 | `[jass]`  | `string_limit`, `concat_limit` | file, project | 1023, 4092 | as today |
 | `[cjass]` | a feature's name (below) | file, project | `enable`'s value | that feature on or off |
 | `[lint]`  | a rule or group id | file, project | the rule's | as today, and per file (below) |
 
 A key has a **scope**: `file` keys can be set in a file's header too,
-`project` keys only in `wc3.bni` (`[jass] file=`, `[map] root=`,
+`project` keys only in `wc3.bni` (`[jass] file=`, `vm=`, `[map] root=`,
 `[build]`, `game=` mean nothing for one file: in a header, an error that
 says so). As `mypy` keeps some options global.
 
@@ -1496,7 +1506,7 @@ problems rule by rule at 64% to 76% of their size.
 ## Running the script ourselves (planned)
 
 Two stages, decided 2026-12-02. Stage 1's plain JASS is made
-(2026-12-05): a map's `[features]` `jass=1`, wc3-run's README "Our JASS
+(2026-12-05): a map's `[jass] vm=1`, wc3-run's README "Our JASS
 VM" (how it goes in, what it keeps of the game's, what's left). The first runs the
 code maps have (JASS, vJASS, Zinc) in a VM of ours in wc3-run; the
 second, a language of our own, comes long after and runs on the same VM.
@@ -1528,7 +1538,7 @@ on the maps that exist.
   2. vJASS and Zinc from the IR, the map carrying its code for wc3-run
      (beside `war3map.j`, which the game still needs: its `main` and
      `config`): made 2026-12-06, `war3map.jvm` built with
-     `[features] jass=1` and run by wc3-run in place of `war3map.j`
+     `[jass] vm=1` and run by wc3-run in place of `war3map.j`
      (`ExecuteFunc` the game's, of the function's name);
   3. debugging from the editor.
 - **Which runs is the map's** (`war3map.bni`'s `[features]`), never the

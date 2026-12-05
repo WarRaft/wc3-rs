@@ -466,7 +466,7 @@ fn features_and_graphics_built_into_the_map_as_war3map_bni() {
 }
 
 #[test]
-fn jass_feature_builds_the_program_for_wc3_runs_vm() {
+fn jass_vm_builds_the_program_for_wc3_runs_vm() {
     let tmp = crate::project::tests::TempDir::new("jassvm");
     let root = &tmp.0;
     let info = w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap();
@@ -518,7 +518,7 @@ endfunction
     std::fs::write(root.join("wc3.bni"), manifest).unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(!storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(wc3_build::bytecode::FILE));
-    std::fs::write(root.join("wc3.bni"), format!("{manifest}[features]\njass=1\n")).unwrap();
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}[jass]\nvm=1\n")).unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
     assert!(a.read_file(wc3_build::bytecode::FILE).unwrap().starts_with(b"JVM\0"));

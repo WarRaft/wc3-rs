@@ -194,13 +194,12 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     {
         notes.push(format!("the map has no triggers: its own script ({name}) is replaced by one made of its files and the project's code, which has none of the map's own code"));
     }
-    // wc3-run's VM (`[features] jass=1`): the program it runs, made of the
-    // same code; the game's JASS still built (its `main` and `config`).
-    let program = project.features.iter().any(|f| f == "jass");
-    if program && b.script != wc3_build::jass::Script::Jass {
-        notes.push(format!("[features] jass=1 runs a map's JASS on wc3-run's VM: a map of script={} has none, and no program is made for it", b.script.extension()));
+    // wc3-run's VM (`[jass] vm=1`, jass-vm): the program it runs, made of
+    // the same code; the game's JASS still built (its `main` and `config`).
+    if project.vm && b.script != wc3_build::jass::Script::Jass {
+        notes.push(format!("[jass] vm=1 runs a map's JASS on wc3-run's VM: a map of script={} has none, and no program is made for it", b.script.extension()));
     }
-    let program = program && b.script == wc3_build::jass::Script::Jass;
+    let program = project.vm && b.script == wc3_build::jass::Script::Jass;
     let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program };
     let script = wc3_build::whole::script(&input).map_err(said)?;
     notes.extend(script.notes);

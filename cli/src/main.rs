@@ -142,7 +142,7 @@ fn settings(args: Vec<String>) {
     } else {
         std::fs::read(root.join(wc3_server::project::MANIFEST)).map(wc3_server::document::decode).unwrap_or_default()
     };
-    let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "test": wc3_server::test_map::status(&root, &text)});
+    let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "test": wc3_server::test_map::status(&root, &text), "full": wc3_server::manifest_keys::full(&text).json()});
     println!("{out}");
 }
 

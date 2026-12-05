@@ -135,6 +135,7 @@ const {
     CodeAction,
     CodeActionKind,
     InlayHint,
+    InlayHintKind,
     Position,
     Color,
     ColorInformation,
@@ -2983,6 +2984,77 @@ async function pickManifest(arg, title) {
 }
 
 /**
+ * All Settings (`wc3.allSettings`, the button over a `wc3.bni`): the
+ * project's `wc3.bni` with every setting in it, beside it, read only
+ * (`wc3 settings`' `full`: `manifest_keys::full`): its own lines as it
+ * writes them, the rest at their defaults, said by inlay hints (a BNI
+ * line has no comment after its value). It follows the text, saved or
+ * not, as it's typed.
+ *
+ * @param {string} binary
+ * @returns {import('vscode').Disposable}
+ */
+function allSettings(binary) {
+    const {settingsOf} = require('./project-settings')
+    const scheme = 'wc3-all-settings'
+    const changed = new EventEmitter()
+    /** Each open one's hints, by its URI. */
+    const hints = new Map()
+    const manifestOf = uri => uri.with({scheme: 'file', path: path.posix.join(path.posix.dirname(uri.path), 'wc3.bni')})
+    const viewOf = manifest => manifest.with({scheme, path: path.posix.join(path.posix.dirname(manifest.path), 'wc3 (all settings).bni')})
+    let timer
+    return Disposable.from(
+        changed,
+        workspace.registerTextDocumentContentProvider(scheme, {
+            onDidChange: changed.event,
+            async provideTextDocumentContent(uri) {
+                const manifest = manifestOf(uri)
+                const open = workspace.textDocuments.find(d => d.uri.toString() === manifest.toString())
+                let text = open?.getText()
+                if (text === undefined) {
+                    try { text = fs.readFileSync(manifest.fsPath, 'utf8') } catch { text = '' }
+                }
+                try {
+                    const {full} = await settingsOf(binary, path.dirname(manifest.fsPath), text)
+                    hints.set(uri.toString(), full.hints)
+                    return full.text
+                } catch (e) {
+                    hints.delete(uri.toString())
+                    return `// ${e.message}\n`
+                }
+            },
+        }),
+        languages.registerInlayHintsProvider({scheme}, {
+            onDidChangeInlayHints: changed.event,
+            provideInlayHints(doc) {
+                return (hints.get(doc.uri.toString()) ?? []).filter(h => h.line < doc.lineCount).map(h => {
+                    const hint = new InlayHint(doc.lineAt(h.line).range.end, h.label, InlayHintKind.Parameter)
+                    hint.paddingLeft = true
+                    return hint
+                })
+            },
+        }),
+        // A wc3.bni typed in: its view made again (once typing pauses).
+        workspace.onDidChangeTextDocument(e => {
+            if (path.basename(e.document.uri.fsPath) !== 'wc3.bni') return
+            const view = viewOf(e.document.uri)
+            if (!workspace.textDocuments.some(d => d.uri.toString() === view.toString())) return
+            clearTimeout(timer)
+            timer = setTimeout(() => changed.fire(view), 300)
+        }),
+        commands.registerCommand('wc3.allSettings', async arg => {
+            const manifest = await pickManifest(arg, 'All the settings of which project?')
+            if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
+            const view = viewOf(Uri.file(manifest))
+            const doc = await workspace.openTextDocument(view)
+            // Already open: made again (the disk may have changed).
+            changed.fire(view)
+            await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: false})
+        }),
+    )
+}
+
+/**
  * Building a project's map (`wc3.build`): from the command palette (the
  * project of the active file, else of the workspace), the Explorer's
  * menu of a `wc3.bni`, the button over an open `wc3.bni`, and a lens over
@@ -3113,6 +3185,10 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
+        // All Settings: wc3.bni with every setting, its own over the
+        // defaults (`manifest_keys::full`), read only, beside it; following
+        // its text as it's typed.
+        allSettings(binary),
         // Project Settings: the page of the project's wc3.bni.
         commands.registerCommand('wc3.projectSettings', async arg => {
             const manifest = await pickManifest(arg, 'The settings of which project?')

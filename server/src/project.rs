@@ -117,21 +117,27 @@ pub struct Project {
     /// `[features]`: what the map asks of wc3-run beyond the original
     /// game ([`FEATURES`]'s names on), built into `war3map.bni` too.
     pub features: Vec<String>,
+    /// `[jass] vm=1`: the map's JASS run by wc3-run's VM (jass-vm), its
+    /// program (`war3map.jvm`) built; `[jass] vm=1` in `war3map.bni` too.
+    pub vm: bool,
 }
 
 /// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
 /// `game::features::FEATURES`.
-pub const FEATURES: &[&str] = &["wc3run", "replacements", "jass"];
+pub const FEATURES: &[&str] = &["wc3run", "replacements"];
 
 impl Project {
     /// `war3map.bni`'s text, what the map asks of wc3-run (`[features]`,
-    /// `[graphics]`); none when it asks nothing. Read by wc3-run as the
-    /// game reads its tables: plain `key=value` lines.
+    /// `[jass] vm`, `[graphics]`); none when it asks nothing. Read by
+    /// wc3-run as the game reads its tables: plain `key=value` lines.
     pub fn run_file(&self) -> Option<String> {
-        if self.features.is_empty() && !self.graphics.any() {
+        if self.features.is_empty() && !self.vm && !self.graphics.any() {
             return None;
         }
-        let mut t = String::from("// What this map asks of wc3-run: the project's [features] and [graphics] (wc3.bni).\n");
+        let mut t = String::from("// What this map asks of wc3-run: the project's [features], [jass] vm and [graphics] (wc3.bni).\n");
+        if self.vm {
+            t += "[jass]\nvm=1\n";
+        }
         if !self.features.is_empty() {
             t += "[features]\n";
             for f in &self.features {
@@ -624,6 +630,14 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     let name = item.key.as_ref().expect("key_of returned a key");
                     if (language, key) == ("jass", "file") {
                         read_strict_file(root, item, &mut project, &mut issues);
+                        continue;
+                    }
+                    if (language, key) == ("jass", "vm") {
+                        match item.fields.as_slice() {
+                            [f] if f.text().trim() == "1" => project.vm = true,
+                            [f] if f.text().trim() == "0" => project.vm = false,
+                            _ => issues.push(at_name(name, Level::Error, "'vm' is 1 or 0".into())),
+                        }
                         continue;
                     }
                     let value = match item.fields.as_slice() {

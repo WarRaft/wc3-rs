@@ -27,3 +27,44 @@ fn the_hover_of_a_section_and_a_key() {
     assert_eq!(hover(text, 5, 0), None);
     assert!(json().as_array().unwrap().iter().any(|s| s["name"] == "build" && s["many"] == true));
 }
+
+#[test]
+fn every_language_setting_explained_is_one_the_project_reads() {
+    for s in LANGUAGES {
+        for k in s.keys {
+            let (_, issues) = crate::project::load(std::path::Path::new("/p"), &format!("[{}]\n{}=1\n", s.name, k.name));
+            assert!(!issues.iter().any(|i| i.message.starts_with("unknown")), "[{}] {}: {issues:?}", s.name, k.name);
+        }
+    }
+    assert!(hover("[jass]\nvm=1\n", 1, 0).unwrap().contains("jass-vm"));
+}
+
+#[test]
+fn every_setting_written_out_with_the_manifests_over_the_defaults() {
+    let text = "[project]\ngame=\"/g\"\n[map]\nroot=map\n[jass]\nvm=1\n[cjass]\nenable=1\nmacros=0\n[lint]\nunused-local=off\n[build]\nname=release\nuglify=1\n[build]\nname=debug\n[nope]\nx=1\n[test]\nodd=2\n";
+    let full = full(text);
+    let f = &full.text;
+    let has = |l: &str| f.lines().any(|x| x == l);
+    // A default's hint: on its line.
+    let hint = |l: &str| f.lines().position(|x| x == l).and_then(|n| full.hints.iter().find(|(h, _)| *h == n)).map(|(_, h)| h.as_str());
+    // As written.
+    assert!(has("game=\"/g\"") && has("vm=1") && has("macros=0") && has("unused-local=off") && has("uglify=1"), "{f}");
+    // The defaults.
+    assert!(has("strict=0") && has("string_limit=1023") && has("enable=1"), "{f}");
+    assert_eq!((hint("strict=0"), hint("vm=1")), (Some("default"), None));
+    // cJass's features follow its enable; a rule off by default is off.
+    assert!(has("increment=1"), "{f}");
+    let off = parser_rs::diagnostic::RULES.iter().find(|r| !r.enabled).unwrap();
+    assert!(has(&format!("{}=off", off.id)), "{f}");
+    // Each build its own, its out by its name; not a value: a comment.
+    assert!(has("out=build/release.w3x") && has("out=build/debug.w3x"), "{f}");
+    assert_eq!(hint("// locale="), Some("default: the installed one"));
+    // No comment after a value: BNI has none.
+    assert!(!f.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("//")), "{f}");
+    // Not known: kept.
+    assert!(has("[nope]") && has("x=1") && has("odd=2"), "{f}");
+    // Read as a manifest: nothing set differently.
+    let (a, _) = crate::project::load(std::path::Path::new("/p"), text);
+    let (b, _) = crate::project::load(std::path::Path::new("/p"), f);
+    assert_eq!((a.vm, a.builds.len(), a.settings.strict), (b.vm, b.builds.len(), b.settings.strict));
+}

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['screens']
+const CURRENT = ['all-settings']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,54 +88,26 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'screens', run: async () => {
-            log('The marketplace page\'s pictures (MARKETPLACE.md): the World Editor, the object editor, the triggers, JASS, object data as text, a model, a texture')
-            const inMap = name => vscode.Uri.file(path.join(map, name)).with({scheme: 'wc3map'})
-            const bar = on => vscode.commands.executeCommand(on ? 'workbench.view.explorer' : 'workbench.action.closeSidebar')
-            await vscode.commands.executeCommand('workbench.action.closePanel')
-            // Breadcrumbs would show the tests' temporary folder.
-            await vscode.workspace.getConfiguration('breadcrumbs').update('enabled', false, vscode.ConfigurationTarget.Global)
-
-            await bar(false)
-            const we = await vscode.commands.executeCommand('wc3.editor.open', manifest, {groupId: 1})
-            await until(() => we?.drawn || we?.error, 'the terrain drawn', 240000)
-            check(!!we?.drawn, `the World Editor drew the map${we?.error ? `, not: ${we.error}` : ''}`)
-            await sleep(4000)
-            await shot('world-editor')
-            await vscode.commands.executeCommand('wc3.showObject', {file: path.join(map, 'war3map.w3u'), kinds: ['unit'], id: 'Hpal'})
-            await sleep(5000)
-            await shot('object-editor')
-            await vscode.commands.executeCommand('wc3.editor.close', {root})
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-
-            await bar(true)
-            await vscode.commands.executeCommand('vscode.open', inMap('war3map.wtg'))
-            await sleep(10000)
-            await shot('triggers')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-
-            const j = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(inMap('war3map.j')))
-            const line = Math.min(21805, j.document.lineCount - 1)
-            j.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop)
-            await sleep(6000)
-            await shot('jass')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-
-            await vscode.commands.executeCommand('vscode.open', inMap('war3map.w3u'))
-            await sleep(6000)
-            await shot('object-data-text')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-
-            await bar(false)
-            await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.from({scheme: 'wc3game', path: `${root}/Units/Human/HeroPaladin/HeroPaladin.mdx`, query: new URLSearchParams({root, graphics: ''}).toString()}), 'wc3.model')
-            await sleep(10000)
-            await shot('model')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-
-            await bar(true)
-            await vscode.commands.executeCommand('vscode.open', inMap('DemonKnight.blp'))
-            await sleep(5000)
-            await shot('texture')
+        {name: 'all-settings', run: async () => {
+            log('All Settings: the button over wc3.bni opens it beside with every setting, defaults hinted, following unsaved typing')
+            const bni = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(manifest))
+            await vscode.commands.executeCommand('wc3.allSettings', manifest)
+            const view = () => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3-all-settings')
+            const v = await until(() => view()?.document.getText().includes('[lint]') && view(), 'the view shown')
+            const text = () => view().document.getText()
+            check(text().includes('\nvm=0\n') && text().includes('\nstring_limit=1023\n'), 'the defaults written in')
+            check(!/^[^/\n][^\n]*\/\//m.test(text()), 'no comment after a value')
+            const line = l => text().split('\n').indexOf(l)
+            const hintsAt = async n => (await vscode.commands.executeCommand('vscode.executeInlayHintProvider', v.document.uri, new vscode.Range(0, 0, v.document.lineCount, 0))).filter(h => h.position.line === n).map(h => typeof h.label === 'string' ? h.label : h.label.map(p => p.value).join(''))
+            check((await hintsAt(line('vm=0'))).join() === 'default', 'vm=0 hinted default')
+            check(v.document.isClosed === false && v.document.uri.scheme !== 'file', 'read only: not a file')
+            await shot('all-settings')
+            // Typed into wc3.bni, not saved: the view follows.
+            await bni.edit(e => e.insert(new vscode.Position(bni.document.lineCount, 0), '\n[jass]\nvm=1\n'))
+            await until(() => text().includes('\nvm=1\n'), 'the view follows the typing')
+            check((await hintsAt(line('vm=1'))).length === 0, 'vm=1, wc3.bni\'s own: no hint')
+            await shot('all-settings-typed')
+            await vscode.commands.executeCommand('workbench.action.files.revert')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

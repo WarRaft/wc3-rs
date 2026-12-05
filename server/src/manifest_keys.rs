@@ -181,7 +181,6 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("wc3run", Kind::Flag, "0", "The native `WC3RunVersion takes nothing returns integer`: the map can tell it runs in wc3-run (its version; 0 elsewhere)."),
             key("replacements", Kind::Flag, "0", "Every proven replacement of the game's functions on: the original's behaviour, faster."),
-            key("jass", Kind::Flag, "0", "The map's script run by wc3-run's JASS VM, not the game's: the same results, faster. A script it can't compile (vJASS left in, a memory hack) still runs on the game's."),
         ],
     },
     Section {
@@ -221,9 +220,60 @@ pub const SECTIONS: &[Section] = &[
     },
 ];
 
+const fn enable(default: &'static str, help: &'static str) -> Key {
+    key("enable", Kind::Flag, default, help)
+}
+
+/// The language sections (each also set by a file's header, `// @jass.strict=1`:
+/// `parser_rs::settings`), for the hover and [`full`] (the settings page
+/// has them not).
+pub const LANGUAGES: &[Section] = &[
+    Section {
+        name: "jass",
+        many: false,
+        title: "JASS",
+        help: "JASS: the game's, and jass-vm (ours: the game's and what no program of the game's means otherwise).",
+        keys: &[
+            enable("1", "JASS read: `.j` files (and the game's `.ai`, `.pld`)."),
+            key("strict", Kind::Flag, "0", "Strict JASS: exactly the game's, for a program put together by a builder of one's own (`file=`); off, jass-vm."),
+            many("file", Kind::File, "With `strict=1`, one per line: the files of the one program the game runs, glued in this order."),
+            key("vm", Kind::Flag, "0", "The map's JASS run by wc3-run's VM (jass-vm), not the game's: its program, `war3map.jvm`, built of the map's code and run in place of `war3map.j` (which the game still compiles). Built into the map's `war3map.bni`."),
+            key("string_limit", Kind::Number, "1023", "`long-string`: a string literal's most bytes (0: no limit)."),
+            key("concat_limit", Kind::Number, "4092", "`long-string`: a concatenation's most bytes (0: no limit)."),
+        ],
+    },
+    Section { name: "vjass", many: false, title: "vJASS", help: "vJASS (JassHelper's), the standard: `library`, `struct` ... in `.j` files.", keys: &[enable("1", "vJASS read in `.j` files; off, `library` and `scope` are names.")] },
+    Section { name: "zinc", many: false, title: "Zinc", help: "Zinc (JassHelper's): `.zn` files and `//! zinc` blocks.", keys: &[enable("1", "Zinc read.")] },
+    Section {
+        name: "cjass",
+        many: false,
+        title: "cJass",
+        help: "cJass's features, over JASS, vJASS and Zinc alike, each on or off by name.",
+        keys: &[
+            enable("0", "cJass's features on (each one also by its name)."),
+            key("declarations", Kind::Flag, "enable's value", "Several variables in one declaration (`integer i = 7, j, k`)."),
+            key("increment", Kind::Flag, "enable's value", "`++` and `--`."),
+            key("assignment", Kind::Flag, "enable's value", "`*=` and `/=`."),
+            key("blocks", Kind::Flag, "enable's value", "`{ }` blocks (`loop { }`, `if (c) { }`)."),
+            key("whilenot", Kind::Flag, "enable's value", "`whilenot` and `do { } whilenot`."),
+            key("functions", Kind::Flag, "enable's value", "`type name(args) { }` functions."),
+            key("line_end", Kind::Flag, "enable's value", "`;` between statements and `\\` joining lines."),
+            key("macros", Kind::Flag, "enable's value", "`define`, `setdef`, `undef`."),
+            key("predefined", Kind::Flag, "enable's value", "The predefined macros (`DATE`, `COUNTER` ...)."),
+            key("include", Kind::Flag, "enable's value", "`include \"file\"` and `#guard`."),
+            key("conditional", Kind::Flag, "enable's value", "`#if`, `#elseif`, `#else`, `#endif`."),
+            key("error", Kind::Flag, "enable's value", "`#error \"message\"`."),
+            key("enum", Kind::Flag, "enable's value", "`enum`."),
+            key("stdlib", Kind::Flag, "enable's value", "cJass's library (`cj_types`, `cj_print` ...)."),
+        ],
+    },
+    Section { name: "lua", many: false, title: "Lua", help: "Lua: `.lua` files.", keys: &[enable("1", "Lua read.")] },
+    Section { name: "as", many: false, title: "AngelScript", help: "AngelScript (UjAPI's): `.as` files.", keys: &[enable("1", "AngelScript read.")] },
+];
+
 /// The section `name`'s, and its key `key`'s.
 pub fn find(section: &str, key: &str) -> Option<(&'static Section, &'static Key)> {
-    let s = SECTIONS.iter().find(|s| s.name == section)?;
+    let s = SECTIONS.iter().chain(LANGUAGES).find(|s| s.name == section)?;
     let k = s.keys.iter().find(|k| k.name == key || k.kind == Kind::Player && key.strip_prefix(k.name).is_some_and(|n| n.parse::<u32>().is_ok()))?;
     Some((s, k))
 }
@@ -258,7 +308,7 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<String> {
     }
     if let Some(rest) = trimmed.strip_prefix('[') {
         let name = rest.split(']').next()?.trim();
-        let s = SECTIONS.iter().find(|s| s.name == name)?;
+        let s = SECTIONS.iter().chain(LANGUAGES).find(|s| s.name == name)?;
         return Some(format!("**[{}]** — {}\n\n{}", s.name, s.title, s.help));
     }
     let eq = here.find('=')?;
@@ -277,6 +327,137 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<String> {
         out.push_str(&format!("\n\nLeft out: {}.", k.default));
     }
     Some(out)
+}
+
+/// The manifest `text` with every setting in it ([`Full`]): each
+/// section's keys in their order, those `text` sets as it writes them,
+/// the rest at their defaults (one that isn't a value, or a key written
+/// once per value, a commented-out line); `[lint]` every rule; what
+/// `text` has that isn't known kept as written. Which lines are defaults
+/// is said beside the text, not in it (a BNI line has no comment after
+/// its value): the extension's inlay hints. Read only (its "All
+/// Settings"): `text` is where settings are set.
+pub fn full(text: &str) -> Full {
+    let doc = bni_rs::parse_text(text);
+    let lines: Vec<&str> = text.lines().collect();
+    // Each section written, its keys and their lines as written.
+    let written: Vec<(String, Vec<(String, String)>)> = doc
+        .sections
+        .iter()
+        .map(|s| {
+            let items = s.items.iter().filter_map(|i| Some((i.key.as_ref()?.text.trim().to_string(), lines.get(i.line.checked_sub(1)?)?.trim().to_string()))).collect();
+            (s.name.text.trim().to_string(), items)
+        })
+        .collect();
+    let value_of = |section: &str, key: &str| -> Option<String> {
+        written.iter().filter(|(n, _)| n == section).flat_map(|(_, i)| i).rfind(|(k, _)| k == key).and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.split("//").next().unwrap_or("").trim().trim_matches('"').to_string())
+    };
+    let roots = value_of("map", "root").is_some();
+    let cjass = value_of("cjass", "enable").unwrap_or_else(|| "0".into());
+    let (before, after) = SECTIONS.split_at(SECTIONS.iter().position(|s| s.name == "code").map_or(0, |i| i + 1));
+    let mut out = Full { text: "// wc3.bni with every setting: as wc3.bni sets it, else its default.\n// Read only: settings are set in wc3.bni; this follows it.\n".into(), hints: Vec::new() };
+    let default_of = |s: &Section, k: &Key, items: &[(String, String)]| -> Option<String> {
+        Some(match (s.name, k.name) {
+            ("build", "out") => {
+                let name = items.iter().rfind(|(k, _)| k == "name").and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.trim().trim_matches('"').to_string()).filter(|n| !n.is_empty());
+                let script = items.iter().rfind(|(k, _)| k == "script").and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.trim().to_string()).unwrap_or_else(|| "jass".into());
+                if roots {
+                    format!("build/{}.w3x", name.as_deref().unwrap_or("map"))
+                } else {
+                    format!("build/war3map.{}", if script == "jass" { "j" } else { &script })
+                }
+            }
+            ("test", "window") => (if cfg!(windows) { "0" } else { "1" }).into(),
+            ("cjass", _) if k.default == "enable's value" => cjass.clone(),
+            _ if k.default.is_empty() || k.default.contains(' ') => return None,
+            _ => k.default.to_string(),
+        })
+    };
+    let section = |out: &mut Full, s: &Section, items: &[(String, String)]| {
+        out.line(&format!("\n[{}]", s.name), None);
+        for k in s.keys {
+            let set: Vec<&String> = items.iter().filter(|(n, _)| n == k.name || k.kind == Kind::Player && n.strip_prefix(k.name).is_some_and(|d| d.parse::<u32>().is_ok())).map(|(_, l)| l).collect();
+            if !set.is_empty() {
+                set.iter().for_each(|l| out.line(l, None));
+            } else if k.many {
+                out.line(&format!("// {}{}=", k.name, if k.kind == Kind::Player { "1" } else { "" }), Some("none".into()));
+            } else if let Some(v) = default_of(s, k, items) {
+                out.line(&format!("{}={v}", k.name), Some("default".into()));
+            } else if k.default.is_empty() {
+                out.line(&format!("// {}=", k.name), Some("default: none".into()));
+            } else {
+                out.line(&format!("// {}=", k.name), Some(format!("default: {}", k.default)));
+            }
+        }
+        // What it has that isn't known: as written.
+        for (n, l) in items {
+            if find(s.name, n).is_none() {
+                out.line(l, None);
+            }
+        }
+    };
+    let blocks = |name: &str| -> Vec<&Vec<(String, String)>> { written.iter().filter(|(n, _)| n == name).map(|(_, i)| i).collect() };
+    let mut known: Vec<&str> = vec!["lint", "external"];
+    for s in before.iter().chain(LANGUAGES) {
+        known.push(s.name);
+        section(&mut out, s, &blocks(s.name).into_iter().flatten().cloned().collect::<Vec<_>>());
+    }
+    // [lint]: what it sets, then every rule at its default.
+    out.line("\n[lint]", None);
+    let lint: Vec<(String, String)> = blocks("lint").into_iter().flatten().cloned().collect();
+    lint.iter().for_each(|(_, l)| out.line(l, None));
+    for r in parser_rs::diagnostic::RULES.iter().filter(|r| !lint.iter().any(|(n, _)| n == r.id)) {
+        if r.enabled {
+            out.line(&format!("// {}=", r.id), Some("default: on, at its own level".into()));
+        } else {
+            out.line(&format!("{}=off", r.id), Some("default".into()));
+        }
+    }
+    out.line("\n[external]", None);
+    let external: Vec<(String, String)> = blocks("external").into_iter().flatten().cloned().collect();
+    if external.is_empty() {
+        out.line("// NAME=\"program\",\"argument\"", Some("none".into()));
+    }
+    external.iter().for_each(|(_, l)| out.line(l, None));
+    for s in after {
+        known.push(s.name);
+        let bs = blocks(s.name);
+        if s.many && !bs.is_empty() {
+            bs.iter().for_each(|b| section(&mut out, s, b));
+        } else {
+            section(&mut out, s, &bs.into_iter().flatten().cloned().collect::<Vec<_>>());
+        }
+    }
+    // Sections not known: as written.
+    for (n, items) in written.iter().filter(|(n, _)| !known.contains(&n.as_str())) {
+        out.line(&format!("\n[{n}]"), None);
+        items.iter().for_each(|(_, l)| out.line(l, None));
+    }
+    out
+}
+
+/// [`full`]'s: the text, and the hints of its lines (0-based) that
+/// aren't `text`'s own: `default`, `default: <what it is>`, `none`.
+#[derive(Debug, Default)]
+pub struct Full {
+    pub text: String,
+    pub hints: Vec<(usize, String)>,
+}
+
+impl Full {
+    /// As JSON: `{text, hints: [{line, label}]}`.
+    pub fn json(&self) -> Value {
+        json!({ "text": self.text, "hints": self.hints.iter().map(|(l, h)| json!({ "line": l, "label": h })).collect::<Vec<_>>() })
+    }
+
+    /// A line (a leading `\n` an empty one before it), and its hint.
+    fn line(&mut self, line: &str, hint: Option<String>) {
+        self.text.push_str(line);
+        self.text.push('\n');
+        if let Some(h) = hint {
+            self.hints.push((self.text.lines().count() - 1, h));
+        }
+    }
 }
 
 #[cfg(test)]
