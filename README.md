@@ -417,7 +417,18 @@ Both make `.gitignore` or add the lines it lacks: `.DS_Store`, `build/`,
 folder: one remembered between runs (each one a project was made with,
 while it's still a game's folder), one another project of the workspace
 names, another (checked: War3.mpq, War3x.mpq, War3Patch.mpq or
-`.build.info` in it), or later.
+`.build.info` in it), or later. The MCP server's `project_new` makes the
+same; Convert Map to Folder (and `map_to_folder`) takes a map's files
+out into the folder root right over it (`root/`), else a folder beside
+it of its name.
+
+A map's page (a `.w3x` / `.w3m` opened) has Open in World Editor, and
+says what the map lacks to be worked on, with what to do: in no project
+(Create Project: the page of its `map.w3x` then), a project with no
+game's folder (Choose the Game's Folder…: written as `[project] game=`;
+Open wc3.bni), or a project whose roots it isn't one of (Add It as a
+Root). Without them the button is disabled. The page follows its
+project's `wc3.bni` (watched even outside the workspace).
 
 A folder with a **`wc3.bni`** file in it is a **project**, the way a folder
 with `Cargo.toml` is a Rust package. Every file in that folder and below

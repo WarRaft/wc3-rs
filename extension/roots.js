@@ -51,6 +51,22 @@ function addRoot(project, root) {
 }
 
 /**
+ * The folder root right over the map `map` (the next `root=` after its
+ * own, a folder: a project made of a map has `root/` there), if any.
+ */
+function folderOver(project, map) {
+    const manifest = path.join(project, 'wc3.bni')
+    if (!fs.existsSync(manifest)) return null
+    const lines = fs.readFileSync(manifest, 'utf8').split(/\r?\n/)
+    const s = section(lines)
+    if (!s) return null
+    const roots = lines.slice(s.header + 1, s.end).map(l => rootOf(project, l)).filter(Boolean)
+    const i = roots.findIndex(r => path.resolve(r).toLowerCase() === path.resolve(map).toLowerCase())
+    const next = i >= 0 ? roots[i + 1] : null
+    return next && !/\.w3[xm]$/i.test(next) ? next : null
+}
+
+/**
  * The map `map`, a root of the project, given `folder` as a root: in its
  * place (`keep` false), or right over it (the map kept under it, for what
  * the folder hasn't). False when the map isn't one of its roots.
@@ -64,6 +80,12 @@ function folderForMap(project, map, folder, keep) {
     const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
     const i = lines.findIndex((l, i) => i > s.header && i < s.end && rootOf(project, l) && same(rootOf(project, l), map))
     if (i < 0) return false
+    // A root already (the folder over it): the map's line kept or taken away.
+    if (lines.some((l, j) => j > s.header && j < s.end && rootOf(project, l) && same(rootOf(project, l), folder))) {
+        if (!keep) lines.splice(i, 1)
+        fs.writeFileSync(manifest, lines.join('\n'))
+        return true
+    }
     const line = `root=${value(project, folder)}`
     if (keep) lines.splice(i + 1, 0, line)
     else lines[i] = line
@@ -71,4 +93,4 @@ function folderForMap(project, map, folder, keep) {
     return true
 }
 
-module.exports = {addRoot, folderForMap, rootOf}
+module.exports = {addRoot, folderForMap, folderOver, rootOf}

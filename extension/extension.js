@@ -1289,11 +1289,16 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 .err { color: var(--vscode-errorForeground); }
 #names { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); max-height: 50vh; overflow: auto; border: 1px solid var(--vscode-panel-border); padding: .5em .8em; margin-top: .8em; white-space: pre; }
 #names:empty { display: none; }
+.notice { border: 1px solid var(--vscode-editorWarning-foreground); border-radius: 4px; padding: .8em 1em; margin: 0 0 1.4em; }
+.notice[hidden] { display: none; }
+.notice p { color: var(--vscode-foreground); margin: 0 0 .8em; }
+.notice button { margin-top: 0; }
 </style></head><body>
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
+<div id="project" class="notice" hidden></div>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
-<div><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and write them as its (listfile)">Restore (listfile)</button><button id="folder" disabled title="Its files written into a folder beside it, which the project takes as its root in its place">Convert to Folder</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
+<div><button id="we" disabled>Open in World Editor</button><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and write them as its (listfile)">Restore (listfile)</button><button id="folder" disabled title="Its files written into a folder beside it, which the project takes as its root in its place">Convert to Folder</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
 <p id="status" class="note"></p>
 <div id="names"></div>
 <script>
@@ -1306,7 +1311,13 @@ $('open').onclick = () => vscode.postMessage({type: 'open'})
 $('restore').onclick = () => vscode.postMessage({type: 'restore'})
 $('deep').onclick = () => vscode.postMessage({type: 'restore', deep: true})
 $('folder').onclick = () => vscode.postMessage({type: 'folder'})
-const enable = on => { $('restore').disabled = !on; $('deep').disabled = !on; $('folder').disabled = !on }
+$('we').onclick = () => vscode.postMessage({type: 'we'})
+// Without a project and its game nothing works: said, and what to do offered.
+const SAY = {
+    none: ["This map is in no project. Without a project and the game's folder nothing works on it: not the World Editor, the builds, the checks or the names of its files.", [['create', 'Create Project']]],
+    noGame: ["The project has no game's folder (its wc3.bni's game=). Without the game nothing works on the map: not the World Editor, the builds, the checks or the names of its files.", [['game', "Choose the Game's Folder…"], ['manifest', 'Open wc3.bni']]],
+    notRoot: ["This map is in a project, but not one of its roots: the project's World Editor and builds work on its roots, not on this map.", [['root', 'Add It as a Root'], ['manifest', 'Open wc3.bni']]],
+}
 window.addEventListener('message', ({data: m}) => {
     if (m.type === 'info') {
         const i = m.info, h = i.header
@@ -1330,6 +1341,13 @@ window.addEventListener('message', ({data: m}) => {
         $('status').className = 'note'
         $('status').innerHTML = (r.found.length ? esc(r.found.length) + ' names found' + (r.written ? ', written as its (listfile)' : r.readonly ? ', not written: ' + esc(r.readonly) : '') : "No names found that it doesn't list") + '; ' + (r.unnamed ? '<span class="warn">' + esc(r.unnamed) + ' files still without a name</span>' : 'every file has a name')
         $('names').textContent = r.found.join('\\n')
+    } else if (m.type === 'project') {
+        const say = SAY[m.status.state]
+        $('we').disabled = !!say
+        $('we').title = say ? say[0] : "The project's World Editor"
+        $('project').hidden = !say
+        $('project').replaceChildren(...(say ? [Object.assign(document.createElement('p'), {textContent: say[0] + (m.status.game ? ' (' + m.status.game + " isn't one.)" : '')}),
+            ...say[1].map(([type, label]) => Object.assign(document.createElement('button'), {textContent: label, onclick: () => vscode.postMessage({type})}))] : []))
     } else if (m.type === 'error') {
         enable(true)
         $('status').className = 'err'
@@ -1338,8 +1356,27 @@ window.addEventListener('message', ({data: m}) => {
 })
 vscode.postMessage({type: 'ready'})
 </script></body></html>`
-            const me = {panel, info: null, result: null}
+            const me = {panel, info: null, result: null, status: null}
             const post = m => panel.webview.postMessage(m)
+            // What the map has to be worked on: a project, its game (told
+            // again when a wc3.bni changes: `mapPages`' check).
+            // Its project's wc3.bni (where one would be made: beside it)
+            // watched too: one outside the workspace's folders isn't by the
+            // workspace's watcher.
+            let watching = null
+            me.check = () => {
+                me.status = require('./project-new').mapStatus(map)
+                post({type: 'project', status: me.status})
+                const base = path.dirname(me.status.manifest ?? map)
+                if (watching?.base === base) return
+                watching?.watcher.dispose()
+                const watcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(base), 'wc3.bni'))
+                watcher.onDidCreate(me.check)
+                watcher.onDidChange(me.check)
+                watcher.onDidDelete(me.check)
+                watching = {base, watcher}
+            }
+            panel.onDidDispose(() => watching?.watcher.dispose())
             const showInfo = async () => {
                 try {
                     me.info = json(await fsRequest(FS_OP.INFO, root))
@@ -1364,8 +1401,26 @@ vscode.postMessage({type: 'ready'})
                 return me.result
             }
             panel.webview.onDidReceiveMessage(m => {
-                if (m.type === 'ready') showInfo()
-                else if (m.type === 'open') openMap(document.uri)
+                if (m.type === 'ready') {
+                    showInfo()
+                    me.check()
+                } else if (m.type === 'open') openMap(document.uri)
+                else if (m.type === 'we') commands.executeCommand('wc3.editor.open', Uri.file(me.status.manifest))
+                else if (m.type === 'game') commands.executeCommand('wc3.project.setGame', Uri.file(me.status.manifest)).then(me.check)
+                else if (m.type === 'manifest') window.showTextDocument(Uri.file(me.status.manifest))
+                else if (m.type === 'root') {
+                    require('./roots.js').addRoot(path.dirname(me.status.manifest), map)
+                    me.check()
+                } else if (m.type === 'create') {
+                    // The map becomes the project's map.w3x (the original
+                    // in .backup/): its page in this one's place.
+                    commands.executeCommand('wc3.project.fromMap', document.uri).then(async project => {
+                        if (!project) return
+                        const made = path.join(project, `map${path.extname(map).toLowerCase()}`)
+                        await commands.executeCommand('vscode.openWith', Uri.file(made), 'wc3.map', {viewColumn: panel.viewColumn})
+                        if (made.toLowerCase() !== map.toLowerCase()) panel.dispose()
+                    })
+                }
                 else if (m.type === 'restore') me.restore(!!m.deep)
                 else if (m.type === 'folder') commands.executeCommand(TO_FOLDER, document.uri)
             })
@@ -1390,7 +1445,6 @@ vscode.postMessage({type: 'ready'})
     const toFolder = async (target, options = {}) => {
         const map = target instanceof Uri ? target.fsPath : target?.map ?? target
         if (!map || !MAP_NAME.test(map)) return null
-        let folder = options.to ?? path.join(path.dirname(map), path.basename(map, path.extname(map)))
         const roots = require('./roots.js')
         const project = (() => {
             for (let dir = path.dirname(map); ; dir = path.dirname(dir)) {
@@ -1398,6 +1452,9 @@ vscode.postMessage({type: 'ready'})
                 if (path.dirname(dir) === dir) return null
             }
         })()
+        // Into the folder root over it (a project made of a map: root/),
+        // else a folder beside it of its name.
+        let folder = options.to ?? (project && roots.folderOver(project, map)) ?? path.join(path.dirname(map), path.basename(map, path.extname(map)))
         if (!options.to) {
             const go = await window.showInformationMessage(
                 `Convert ${path.basename(map)} to a folder?`,
@@ -1557,6 +1614,12 @@ vscode.postMessage({type: 'ready'})
         }),
         commands.registerCommand('wc3.maps.reveal', node => node?.map && commands.executeCommand('revealInExplorer', Uri.file(node.map))),
         window.tabGroups.onDidChangeTabs(({changed, opened}) => revive([...changed, ...opened])),
+        // A project made, its game or roots changed: the maps' pages say it.
+        ...(() => {
+            const manifests = workspace.createFileSystemWatcher('**/wc3.bni')
+            const recheck = () => { for (const page of mapPages.values()) page.check?.() }
+            return [manifests, manifests.onDidCreate(recheck), manifests.onDidChange(recheck), manifests.onDidDelete(recheck)]
+        })(),
         watcher.onDidChange(mapChanged),
         watcher.onDidCreate(listRefresh),
         watcher.onDidDelete(listRefresh),

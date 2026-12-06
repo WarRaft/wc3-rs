@@ -23,6 +23,7 @@
 const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
+const edit = require('./manifest-edit')
 
 /** A value as `wc3.bni` writes it: as it is, or quoted as a JASS string. */
 const value = v => /^[\w./:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
@@ -124,6 +125,34 @@ const ROOT = 'root'
 /** Where a map a project was made of is kept as it was. */
 const BACKUP = '.backup'
 
+/** The nearest `wc3.bni` at `dir` or above it. */
+function manifestAbove(dir) {
+    for (;;) {
+        const f = path.join(dir, 'wc3.bni')
+        if (fs.existsSync(f)) return f
+        if (path.dirname(dir) === dir) return null
+        dir = path.dirname(dir)
+    }
+}
+
+/**
+ * What a map has to be worked on (the World Editor, builds, checks: all
+ * need a project and its game): `state` none (no project), `noGame` (its
+ * `game=` missing, or no game's folder), `notRoot` (a project of other
+ * roots: it isn't one), or `ok`; `manifest` the project's.
+ */
+function mapStatus(map) {
+    const manifest = manifestAbove(path.dirname(map))
+    if (!manifest) return {state: 'none', manifest: null}
+    const project = path.dirname(manifest)
+    const text = fs.readFileSync(manifest, 'utf8')
+    const games = edit.get(text, 'project', 'game').map(edit.unvalue).filter(Boolean).map(g => path.resolve(project, g))
+    const roots = edit.get(text, 'map', 'root').map(edit.unvalue).map(r => path.resolve(project, r).toLowerCase())
+    if (!roots.includes(path.resolve(map).toLowerCase())) return {state: 'notRoot', manifest}
+    if (!games.some(isGame)) return {state: 'noGame', manifest, game: games[0] ?? null}
+    return {state: 'ok', manifest}
+}
+
 /** `wc3.bni` opened, its folder in the workspace offered when it isn't. */
 async function open(project) {
     const file = Uri.file(path.join(project, 'wc3.bni'))
@@ -216,11 +245,31 @@ function registerNewProject(context) {
         return project
     }
 
+    /**
+     * The project's game: asked (one remembered ..., or a folder checked to
+     * be one) and written as its `[project] game=`. Whether one was.
+     * @param {import('vscode').Uri | string} target its wc3.bni, or a file in it
+     */
+    const setGame = async target => {
+        const at = target instanceof Uri ? target.fsPath : target
+        const manifest = at && (path.basename(at) === 'wc3.bni' ? at : manifestAbove(path.dirname(at)))
+        if (!manifest) return false
+        const game = await askGame(context)
+        if (!game) return false
+        const project = path.dirname(manifest)
+        const open = workspace.textDocuments.find(d => d.uri.fsPath === manifest)
+        if (open?.isDirty) await open.save()
+        fs.writeFileSync(manifest, edit.set(fs.readFileSync(manifest, 'utf8'), 'project', 'game', [edit.value(relative(project, game))]))
+        window.showInformationMessage(`WC3: the project's game is ${game}.`)
+        return true
+    }
+
     context.subscriptions.push(
+        commands.registerCommand('wc3.project.setGame', target => setGame(target).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         // From the Explorer: the folder right-clicked.
         commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: given.fsPath} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.project.fromMap', (uri, given) => fromMap(uri, given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
     )
 }
 
-module.exports = {registerNewProject, manifest}
+module.exports = {registerNewProject, manifest, mapStatus, isGame}

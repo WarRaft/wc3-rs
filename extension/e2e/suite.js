@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['project-in-folder', 'project-from-map']
+const CURRENT = ['project-in-folder', 'project-from-map', 'map-page-project']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,6 +88,41 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'map-page-project', run: async () => {
+            log("A map's page says what it lacks to be worked on (a project, its game, being a root), the World Editor's button only when it has it")
+            const game = fs.readFileSync(manifest.fsPath, 'utf8').match(/^game="?([^"\n]+)"?$/m)[1]
+            const page = async file => {
+                await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'wc3.map')
+                return until(() => api.mapPages.get(file)?.status && api.mapPages.get(file), `${path.basename(file)}'s page`)
+            }
+            const state = (file, want, why) => until(() => api.mapPages.get(file)?.status?.state === want, why).then(() => check(true, why))
+            // Outside any project.
+            const loose = path.join(out, 'loose')
+            fs.rmSync(loose, {recursive: true, force: true})
+            fs.mkdirSync(loose)
+            const lone = path.join(loose, 'Lone.w3x')
+            fs.copyFileSync(map, lone)
+            await page(lone)
+            await state(lone, 'none', 'no project: said')
+            await shot('map-page-no-project')
+            // A project made, without a game.
+            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(lone), {game: null}) === loose, 'a project made of it, no game')
+            const made = path.join(loose, 'map.w3x')
+            await page(made)
+            await state(made, 'noGame', 'no game: said')
+            await shot('map-page-no-game')
+            // Its game written: the page follows wc3.bni.
+            const bni = path.join(loose, 'wc3.bni')
+            fs.writeFileSync(bni, fs.readFileSync(bni, 'utf8').replace(/^\/\/ game=.*$/m, `game=${JSON.stringify(game)}`))
+            await state(made, 'ok', 'the game written: nothing said, the World Editor offered')
+            await shot('map-page-ok')
+            // A map in a project, not one of its roots.
+            const other = path.join(path.dirname(map), 'other.w3x')
+            fs.copyFileSync(map, other)
+            await page(other)
+            await state(other, 'notRoot', 'not a root: said')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'project-in-folder', run: async () => {
             log('New Project on a folder: wc3.bni with root/ its root, .gitignore made')
             const game = fs.readFileSync(manifest.fsPath, 'utf8').match(/^game="?([^"\n]+)"?$/m)[1]
