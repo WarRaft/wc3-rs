@@ -106,6 +106,15 @@ async function steps(only) {
             check(seen.drawn.sel === seen.failure.at, 'that byte picked')
             check(seen.drawn.canvas[0] === Math.round(seen.drawn.canvas[0]) && seen.drawn.dpr >= 1, `drawn at the pixel ratio ${seen.drawn.dpr} (${seen.drawn.canvas})`)
             await shot('hex-failed')
+            // A range (Shift): every number it's enough for, both byte orders.
+            seen.panel.webview.postMessage({type: 'select', from: 0, to: 3})
+            const side = await until(() => hex.shown.get(key)?.side, 'the side for 4 bytes')
+            check(side.includes('4 bytes selected') && side.includes('1481393229') && side.includes('1296321624') && !side.includes('int64'), '"MDLX": uint32 1481393229 little endian, 1296321624 big, no 64-bit')
+            hex.shown.get(key).side = null
+            seen.panel.webview.postMessage({type: 'select', from: 0, to: 9})
+            const ten = await until(() => hex.shown.get(key)?.side, 'the side for 10 bytes')
+            check(ten.includes('10 bytes selected') && ten.includes('float64'), '10 bytes: the 64-bit ones too')
+            await shot('hex-range')
             // Any file by its right click; Save As copies it.
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             await vscode.commands.executeCommand('wc3.hex.open', manifest)

@@ -57,14 +57,25 @@ body { display: flex; flex-direction: column; font-family: var(--vscode-font-fam
 #failed strong { display: block; margin-bottom: .2em; }
 #failed .legend { color: var(--vscode-descriptionForeground); margin-top: .3em; }
 #failed .read, #failed .stop { display: inline-block; width: .9em; height: .9em; vertical-align: -.1em; border-radius: 2px; margin: 0 .3em 0 .8em; }
+#main { flex: 1; display: flex; min-height: 0; }
 #view { flex: 1; position: relative; outline: none; }
+#side { width: 27em; flex: none; overflow: auto; border-left: 1px solid var(--vscode-panel-border); padding: .7em .9em; font-size: .92em; }
+#side h3 { font-size: 1em; font-weight: 600; margin: 0 0 .5em; }
+#side .count { color: var(--vscode-descriptionForeground); margin: 0 0 .7em; }
+#side table { border-collapse: collapse; width: 100%; table-layout: fixed; font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); }
+#side th { text-align: left; font-weight: 600; color: var(--vscode-descriptionForeground); padding: .15em .4em .15em 0; font-family: var(--vscode-font-family); }
+#side td { padding: .15em .5em .15em 0; word-break: break-all; vertical-align: top; user-select: text; }
+#side col.type { width: 5.2em; }
+#side td:first-child { color: var(--vscode-descriptionForeground); }
+#side tr.group td { padding-top: .5em; }
+#side .text { font-family: var(--vscode-editor-font-family); word-break: break-all; margin-top: .8em; user-select: text; }
 canvas { position: absolute; inset: 0; }
 #bar { display: flex; gap: 1.4em; padding: .3em 1.1em; border-top: 1px solid var(--vscode-panel-border); font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; }
 #bar input { width: 7em; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, transparent); font: inherit; padding: 0 .3em; }
 </style></head><body>
 <div id="failed" hidden></div>
-<div id="view" tabindex="0"><canvas id="c"></canvas></div>
-<div id="bar"><span id="at"></span><span id="values"></span><span style="margin-left:auto">Go to <input id="go" placeholder="0x0"></span></div>
+<div id="main"><div id="view" tabindex="0"><canvas id="c"></canvas></div><aside id="side"></aside></div>
+<div id="bar"><span id="at"></span><span style="margin-left:auto">Go to <input id="go" placeholder="0x0"></span></div>
 <script>
 const vscode = acquireVsCodeApi()
 // A mistake in this script said to the host (the tests look).
@@ -73,6 +84,8 @@ const $ = id => document.getElementById(id)
 const view = $('view'), canvas = $('c'), ctx = canvas.getContext('2d')
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 let data = new Uint8Array(0), failure = null, readonly = false
+// The picked byte (where typing goes) and, with Shift, the range's other end.
+let anchor = null
 let first = 0, sel = 0, nibble = 0, pane = 'hex', width = 0, height = 0
 const css = getComputedStyle(document.documentElement)
 const color = (name, fallback) => css.getPropertyValue(name).trim() || fallback
@@ -135,10 +148,15 @@ function draw() {
                 ctx.fillRect(hexX(i) - cw * .5, y, cw * 3, lh)
                 ctx.fillRect(txtX(i), y, cw, lh)
             }
-            if (o === sel) {
+            const [lo, hi] = range()
+            if (o >= lo && o <= hi) {
                 ctx.fillStyle = selBg
-                ctx.fillRect(hexX(i) - 1, y + 1, cw * 2 + 2, lh - 2)
+                // A range's bytes joined across their gaps (not past a row's end or the middle).
+                const join = o < hi && i !== ROW - 1 && i !== 7
+                ctx.fillRect(hexX(i) - 1, y + 1, cw * (join ? 3 : 2) + 2, lh - 2)
                 ctx.fillRect(txtX(i), y + 1, cw, lh - 2)
+            }
+            if (o === sel) {
                 ctx.strokeStyle = fg
                 ctx.lineWidth = 1
                 if (pane === 'hex') ctx.strokeRect(hexX(i) + nibble * cw - .5, y + 1.5, cw, lh - 3)
@@ -159,18 +177,47 @@ function draw() {
     showStatus()
 }
 
+/** The bytes picked: the range from the anchor to the cursor, or the cursor's. */
+const range = () => anchor == null ? [sel, sel] : [Math.min(anchor, sel), Math.max(anchor, sel)]
+
 function showStatus() {
-    if (!data.length) return $('at').textContent = 'empty'
+    if (!data.length) { $('at').textContent = 'empty'; $('side').textContent = ''; return }
     $('at').textContent = '0x' + sel.toString(16).toUpperCase() + ' (' + sel + ') of ' + data.length + ' bytes' + (readonly ? ' · read-only' : '')
-    const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
-    const parts = ['u8 ' + data[sel], 'i8 ' + v.getInt8(sel)]
-    if (sel + 2 <= data.length) parts.push('u16 ' + v.getUint16(sel, true))
-    if (sel + 4 <= data.length) parts.push('u32 ' + v.getUint32(sel, true), 'i32 ' + v.getInt32(sel, true), 'f32 ' + +v.getFloat32(sel, true).toPrecision(7))
-    if (sel + 4 <= data.length) parts.push('"' + String.fromCharCode(...data.slice(sel, sel + 4)).replace(/[^\\x20-\\x7e]/g, '.') + '"')
-    $('values').textContent = parts.join('  ')
+    side()
 }
 
-function show(o) {
+// The side's table: what the bytes picked read as, each number they're
+// enough for, little endian and big. A single byte: read from it on,
+// as far as the file goes (8 bytes at most).
+function side() {
+    const [lo, hi] = range()
+    const picked = hi - lo + 1
+    const n = anchor == null ? Math.min(8, data.length - lo) : picked
+    const v = new DataView(data.buffer, data.byteOffset + lo, Math.min(n, 8))
+    const hx = o => '0x' + o.toString(16).toUpperCase()
+    const num = x => typeof x === 'number' && !Number.isInteger(x) ? String(+x.toPrecision(x === Math.fround(x) ? 9 : 17)) : String(x)
+    const rows = []
+    const row = (name, size, get, group) => { if (n >= size) rows.push('<tr' + (group ? ' class="group"' : '') + '><td>' + name + '</td><td>' + esc(num(get(true))) + '</td><td>' + esc(num(get(false))) + '</td></tr>') }
+    row('int8', 1, () => v.getInt8(0), true)
+    row('uint8', 1, () => v.getUint8(0))
+    row('int16', 2, le => v.getInt16(0, le), true)
+    row('uint16', 2, le => v.getUint16(0, le))
+    row('int32', 4, le => v.getInt32(0, le), true)
+    row('uint32', 4, le => v.getUint32(0, le))
+    row('float32', 4, le => v.getFloat32(0, le))
+    row('int64', 8, le => v.getBigInt64(0, le), true)
+    row('uint64', 8, le => v.getBigUint64(0, le))
+    row('float64', 8, le => v.getFloat64(0, le))
+    const text = Array.from(data.subarray(lo, lo + Math.min(n, 64)), b => b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '·').join('')
+    $('side').innerHTML = '<h3>' + (anchor == null ? 'From ' + hx(lo) : picked + ' bytes selected') + '</h3>' +
+        '<p class="count">' + (anchor == null ? 'Shift and a click or the arrows select a range' : hx(lo) + ' to ' + hx(hi)) + '</p>' +
+        '<table><col class="type"><col><col><tr><th></th><th>Little endian</th><th>Big endian</th></tr>' + rows.join('') + '</table>' +
+        '<div class="text">' + esc(text) + (n > 64 ? '…' : '') + '</div>'
+}
+
+function show(o, extend = false) {
+    if (extend) anchor ??= sel
+    else anchor = null
     sel = Math.max(0, Math.min(data.length - 1, o))
     const row = Math.floor(sel / ROW), n = visible()
     if (row < first) first = row
@@ -180,31 +227,56 @@ function show(o) {
 const scrollTo = t => { first = Math.max(0, Math.min(rows() - visible(), Math.round(t))); draw() }
 
 view.addEventListener('wheel', e => { e.preventDefault(); scrollTo(first + e.deltaY / lh) }, {passive: false})
-let dragging = false
+let dragging = false, selecting = false
+// The byte under a point (and its pane), if any.
+const hit = (x, y) => {
+    const r = Math.floor(y / lh) - 1
+    if (r < 0) return null
+    const row = first + r
+    for (let k = 0; k < ROW; k++) {
+        if (x >= hexX(k) - cw * .5 && x < hexX(k) + cw * 2.5) return {o: row * ROW + k, pane: 'hex', nibble: x >= hexX(k) + cw ? 1 : 0}
+        if (x >= txtX(k) && x < txtX(k) + cw) return {o: row * ROW + k, pane: 'txt', nibble: 0}
+    }
+    return null
+}
 view.addEventListener('mousedown', e => {
     view.focus()
-    const x = e.offsetX, y = e.offsetY
-    if (x > width - 12) return (dragging = true, drag(e))
-    const r = Math.floor(y / lh) - 1
-    if (r < 0) return
-    const row = first + r
-    let i = -1
-    for (let k = 0; k < ROW; k++) {
-        if (x >= hexX(k) - cw * .5 && x < hexX(k) + cw * 2.5) { i = k; pane = 'hex'; nibble = x >= hexX(k) + cw ? 1 : 0 }
-        if (x >= txtX(k) && x < txtX(k) + cw) { i = k; pane = 'txt' }
-    }
-    if (i >= 0 && row * ROW + i < data.length) show(row * ROW + i)
+    if (e.offsetX > width - 12) return (dragging = true, drag(e))
+    const h = hit(e.offsetX, e.offsetY)
+    if (!h || h.o >= data.length) return
+    pane = h.pane
+    nibble = e.shiftKey ? 0 : h.nibble
+    show(h.o, e.shiftKey)
+    // Dragged: a range from here.
+    selecting = true
+    if (!e.shiftKey) anchor = null
 })
 const drag = e => scrollTo((e.offsetY / height) * rows() - visible() / 2)
-view.addEventListener('mousemove', e => dragging && drag(e))
-window.addEventListener('mouseup', () => { dragging = false })
+view.addEventListener('mousemove', e => {
+    if (dragging) return drag(e)
+    if (!selecting || !(e.buttons & 1)) return
+    const h = hit(e.offsetX, e.offsetY)
+    if (h && h.o < data.length && h.o !== sel) {
+        nibble = 0
+        show(h.o, true)
+    }
+})
+window.addEventListener('mouseup', () => { dragging = false; selecting = false })
 
 view.addEventListener('keydown', e => {
     const n = visible()
     const move = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -ROW, ArrowDown: ROW, PageUp: -ROW * n, PageDown: ROW * n}[e.key]
-    if (move) { e.preventDefault(); nibble = 0; return show(sel + move) }
-    if (e.key === 'Home') { e.preventDefault(); return show(e.metaKey || e.ctrlKey ? 0 : sel - sel % ROW) }
-    if (e.key === 'End') { e.preventDefault(); return show(e.metaKey || e.ctrlKey ? data.length - 1 : sel - sel % ROW + ROW - 1) }
+    if (move) { e.preventDefault(); nibble = 0; return show(sel + move, e.shiftKey) }
+    if (e.key === 'Home') { e.preventDefault(); return show(e.metaKey || e.ctrlKey ? 0 : sel - sel % ROW, e.shiftKey) }
+    if (e.key === 'End') { e.preventDefault(); return show(e.metaKey || e.ctrlKey ? data.length - 1 : sel - sel % ROW + ROW - 1, e.shiftKey) }
+    if (e.key === 'Escape' && anchor != null) { anchor = null; return draw() }
+    // Copied: the bytes picked, in hex (from the text pane: as text).
+    if ((e.metaKey || e.ctrlKey) && e.key === 'c') {
+        const [lo, hi] = range(), bytes = data.subarray(lo, hi + 1)
+        navigator.clipboard?.writeText(pane === 'txt' ? Array.from(bytes, b => String.fromCharCode(b)).join('') : Array.from(bytes, hex2).join(' '))
+        return e.preventDefault()
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); anchor = 0; sel = data.length - 1; return draw() }
     if (e.key === 'Tab') { e.preventDefault(); pane = pane === 'hex' ? 'txt' : 'hex'; nibble = 0; return draw() }
     if (e.metaKey || e.ctrlKey || e.altKey || readonly || !data.length) return
     if (pane === 'hex' && /^[0-9a-f]$/i.test(e.key)) {
@@ -212,6 +284,7 @@ view.addEventListener('keydown', e => {
         const d = parseInt(e.key, 16), old = data[sel]
         const value = nibble === 0 ? (d << 4) | (old & 0xf) : (old & 0xf0) | d
         set(sel, value)
+        anchor = null
         if (nibble === 0) { nibble = 1; draw() } else { nibble = 0; show(sel + 1) }
     } else if (pane === 'txt' && e.key.length === 1 && e.key.charCodeAt(0) < 0x7f) {
         e.preventDefault()
@@ -252,6 +325,12 @@ window.addEventListener('message', ({data: m}) => {
         data[m.offset] = m.value
         draw()
     } else if (m.type === 'goto') show(m.offset)
+    else if (m.type === 'select') {
+        // (The tests: a range as Shift and the arrows make it.)
+        show(m.from)
+        show(m.to, true)
+        vscode.postMessage({type: 'side', html: $('side').innerHTML})
+    }
 })
 vscode.postMessage({type: 'ready'})
 </script></body></html>`
@@ -281,10 +360,12 @@ function registerHex(context) {
                     try {
                         readonly = !!((await workspace.fs.stat(document.uri)).permissions & 1)
                     } catch {}
-                    shown.set(key, {failure, document})
+                    shown.set(key, {failure, document, panel})
                     panel.webview.postMessage({type: 'bytes', data: new Uint8Array(document.data), readonly, failure, failedTitle: `Can't open ${path.basename(document.uri.fsPath)}: its bytes`})
                 } else if (m.type === 'pageError') {
                     shown.set(key, {...(shown.get(key) ?? {}), pageError: m.message})
+                } else if (m.type === 'side') {
+                    Object.assign(shown.get(key) ?? {}, {side: m.html})
                 } else if (m.type === 'drawn') {
                     Object.assign(shown.get(key) ?? {}, {drawn: m})
                 } else if (m.type === 'edit') {

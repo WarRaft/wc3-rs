@@ -1690,9 +1690,14 @@ the screen's pixel ratio, only the rows in view (no element per byte: a
 map of 100 MB scrolls as one of 1 KB). A byte is picked by a click or
 the arrows (Tab: hex or text), typed over in hex or as text, an undo
 each, saved as the file (one no name opens, in `_unknown`, is
-read-only); the bar under it gives the byte's offset and what it and the
-next read as (u8, i8, u16, u32, i32, f32, four characters); Go to takes
-an offset (`0x1F` or `31`). Save As… (right click) copies any file,
+read-only). Shift with a click, the arrows, Home or End (or a drag)
+selects a range; Cmd+A all, Escape none, Cmd+C copies it (in hex, or as
+text from the text pane). The side's table gives how many bytes are
+selected and every number they're enough for, little endian and big:
+int8, uint8; int16, uint16; int32, uint32, float32; int64, uint64,
+float64; and them as text (a single byte: read from it on, 8 bytes at
+most). The bar under it gives the byte's offset; Go to takes an offset
+(`0x1F` or `31`). Save As… (right click) copies any file,
 one inside a map too, elsewhere.
 
 A file its editor can't read (a model whose text can't be written, a
