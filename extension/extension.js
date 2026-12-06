@@ -181,6 +181,8 @@ const SHOWN = [
 const EXPANDED_SCHEME = 'wc3expanded'
 /** A piece of a map's custom script, as a document of its own (`registerPieces`). */
 const PIECE_SCHEME = 'wc3code'
+/** A project's `wc3.bni` with every setting, read-only (`allSettings`). */
+const ALL_SETTINGS_SCHEME = 'wc3-all-settings'
 
 /** The languages of object-data files (`package.json`), one per type, of
  * camera files (`w3c`), terrain (`w3e`), map info (`w3i`), regions
@@ -409,9 +411,10 @@ function send(frame) {
 function supported(doc) {
     if (!LANGUAGES.has(doc.languageId)) return false
     if (OBJECT_LANGUAGES.has(doc.languageId)) return doc.uri.scheme === OBJECTS_SCHEME
-    // A trigger's JASS (Show JASS): analyzed as any JASS without a file,
-    // for its highlighting and diagnostics.
-    return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || SHOWN.some(s => s.scheme === doc.uri.scheme)
+    // A trigger's JASS (Show JASS), a project's all settings: analyzed as
+    // any text of their language without a file, for their highlighting.
+    return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || doc.uri.scheme === ALL_SETTINGS_SCHEME
+        || SHOWN.some(s => s.scheme === doc.uri.scheme)
 }
 
 /** The Explorer's badges of the projects loading (`loading-badges.js`). */
@@ -505,8 +508,11 @@ function onFile(msg) {
         else generated.delete(msg.id)
         generatedChanged.fire(uriOf(msg.id))
     }
-    // Any file: open ones and project files the editor never opened.
-    diagnostics.set(uriOf(msg.id), msg.diagnostics.map(d => {
+    // Any file: open ones and project files the editor never opened. A
+    // project's all settings: none, its wc3.bni says them (the view is
+    // highlighted, not checked: it repeats [build] as wc3.bni does).
+    const uri = uriOf(msg.id)
+    diagnostics.set(uri, uri.scheme === ALL_SETTINGS_SCHEME ? [] : msg.diagnostics.map(d => {
         const [sl, sc, el, ec] = d.range
         const diagnostic = new Diagnostic(new Range(sl, sc, el, ec), d.message, d.severity)
         diagnostic.source = 'wc3'
@@ -3251,7 +3257,7 @@ async function pickManifest(arg, title) {
  */
 function allSettings(binary) {
     const {settingsOf} = require('./project-settings')
-    const scheme = 'wc3-all-settings'
+    const scheme = ALL_SETTINGS_SCHEME
     const changed = new EventEmitter()
     /** Each open one's hints, by its URI. */
     const hints = new Map()

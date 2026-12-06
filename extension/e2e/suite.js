@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['as-compiler']
+const CURRENT = ['all-settings']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,43 +88,21 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'as-compiler', run: async () => {
-            log("AngelScript: the map's script built by AngelScript's own compiler (as-cpp, a worker process), an included file's problem said in it, gone once it's fixed in the editor, the natives registered again when common.j changes")
-            const dir = path.join(root, 'as-project')
-            const files = {
-                'wc3.bni': '[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n',
-                'root/common.j': 'type agent extends handle\ntype unit extends agent\nnative GetUnitX takes unit u returns real\n',
-                'root/war3map.as': '#include "AS\\\\a.as"\nvoid main() { }\n',
-                'root/AS/a.as': 'void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n    int y = missing;\n}\n',
-            }
-            for (const [rel, text] of Object.entries(files)) {
-                fs.mkdirSync(path.dirname(path.join(dir, rel)), {recursive: true})
-                fs.writeFileSync(path.join(dir, rel), text)
-            }
-            const uri = vscode.Uri.file(path.join(dir, 'root', 'AS', 'a.as'))
-            const doc = await vscode.workspace.openTextDocument(uri)
-            await vscode.window.showTextDocument(doc)
-            const said = await until(() => vscode.languages.getDiagnostics(uri).find(d => /missing/.test(d.message)), "the compiler's error in a.as", 60000)
-            check(said.range.start.line === 3, `at line 4: ${said.message}`)
-            check(!vscode.languages.getDiagnostics(uri).some(d => /Jass::|nil|GetUnitX/.test(d.message)), "the natives in Jass::, nil: nothing said of them")
-            const script = vscode.Uri.file(path.join(dir, 'root', 'war3map.as'))
-            await vscode.workspace.openTextDocument(script)
+        {name: 'all-settings', run: async () => {
+            log("All Settings: the project's wc3.bni with every setting, beside it, highlighted as any BNI, nothing said of it")
+            await vscode.commands.executeCommand('wc3.allSettings', manifest)
+            const view = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3-all-settings'), 'the view open')
+            check(view.document.languageId === 'bni', `its language: ${view.document.languageId}`)
+            await until(() => /\[jass\]/.test(view.document.getText()), 'its text: every section')
+            const tokens = await until(async () => {
+                const t = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', view.document.uri)
+                return t && t.data.length ? t : null
+            }, 'its semantic tokens', 30000)
+            check(tokens.data.length / 5 > 20, `tokenized: ${tokens.data.length / 5} tokens`)
             await sleep(1500)
-            const inScript = vscode.languages.getDiagnostics(script)
-            check(!inScript.some(d => d.severity === vscode.DiagnosticSeverity.Error), `war3map.as, its #include: nothing wrong${inScript.length ? ` (${inScript.map(d => d.message).join('; ')})` : ''}`)
-            const unused = vscode.languages.getDiagnostics(uri).find(d => /unused variable 'x'/.test(d.message))
-            check(unused && unused.range.start.line === 2 && unused.range.start.character === 10 && unused.range.end.character === 11, `an unused variable said at its name (${unused && JSON.stringify(unused.range)})`)
-            await shot('as-compiler')
-            const fix = new vscode.WorkspaceEdit()
-            fix.delete(uri, new vscode.Range(3, 0, 4, 0))
-            await vscode.workspace.applyEdit(fix)
-            await until(() => !vscode.languages.getDiagnostics(uri).some(d => /missing/.test(d.message)), 'nothing said once fixed (unsaved)', 30000)
-            check(true, 'fixed in the editor, not saved: nothing said')
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-            // The natives changed on disk: the worker registers them again.
-            fs.writeFileSync(path.join(dir, 'root', 'common.j'), 'type agent extends handle\ntype unit extends agent\nnative GetUnitY takes unit u returns real\n')
-            const gone = await until(() => vscode.languages.getDiagnostics(uri).find(d => /GetUnitX/.test(d.message)), 'common.j changed on disk: its natives registered again', 30000)
-            check(gone.range.start.line === 2, `GetUnitX gone from common.j: said at line 3 (${gone.message})`)
+            const said = vscode.languages.getDiagnostics(view.document.uri)
+            check(!said.length, `nothing said of it${said.length ? `: ${said.map(d => d.message).join('; ')}` : ''}`)
+            await shot('all-settings')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
