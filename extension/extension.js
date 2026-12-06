@@ -1296,6 +1296,12 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 .notice .actions { display: flex; gap: .5em; flex-wrap: wrap; }
 .notice button { margin: 0; }
 .notice button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); }
+.actions-list { display: grid; gap: 1.1em; max-width: 46em; margin-top: 1.6em; }
+.actions-list section { border-top: 1px solid var(--vscode-panel-border); padding-top: 1em; }
+.actions-list h2 { font-size: 1.1em; font-weight: 600; margin: 0 0 .35em; }
+.actions-list p { color: var(--vscode-descriptionForeground); margin: 0 0 .8em; line-height: 1.45; }
+.actions-list button { margin: 0; }
+.actions-list button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); margin-left: .4em; }
 .notice.flash { animation: flash .6s ease-out 2; }
 @keyframes flash { 50% { background: var(--vscode-inputValidation-warningBackground); } }
 </style></head><body>
@@ -1303,7 +1309,12 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
 <div id="project" class="notice" hidden></div>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
-<div><button id="we">Open in World Editor</button><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button><button id="restore" disabled title="Find the names of the map's files it doesn't list (from what its files mention, the project's and the game's names) and add them to the project's (listfile), a root right over the map: the map itself isn't changed">Restore (listfile)</button><button id="folder" disabled title="Its named files written into the project's folder root over it (root/, made when there's none), which takes the map's place">Convert to Folder</button><button id="deep" disabled title="Restore (listfile), and every string the map's files hold tried with every extension a file may have (slower; a path the script builds or hides isn't found)">Deep search</button></div>
+<div class="actions-list">
+<section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we">Open in World Editor</button></section>
+<section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
+<section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button></section>
+<section><h2>Map as a folder</h2><p>The map's named files written into the project's folder root over it (root/, made when it has none), which takes the map's place: the map is then worked on as files, kept in version control. Files still without a name keep the map under the folder.</p><button id="folder" disabled>Convert to Folder</button></section>
+</div>
 <p id="status" class="note"></p>
 <div id="names"></div>
 <script>

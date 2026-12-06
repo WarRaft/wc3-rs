@@ -420,8 +420,10 @@ names, another (checked: War3.mpq, War3x.mpq, War3Patch.mpq or
 `.build.info` in it), or later. The MCP server's `project_new` makes the
 same.
 
-A map's page (a `.w3x` / `.w3m` opened) says what the map lacks to be
-worked on, a titled notice with what to do under it: in no project
+A map's page (a `.w3x` / `.w3m` opened) gives each action a section of
+its own (a heading, what it does, its button under it: World Editor,
+Files, Names of the files, Map as a folder) and says what the map lacks
+to be worked on, a titled notice with what to do under it: in no project
 (Create Project: the page of its `map.w3x` then), a project with no
 game's folder or one that isn't (Choose the Game's Folder…: written as
 `[project] game=`; Open wc3.bni), a project whose roots it isn't one of
