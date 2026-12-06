@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['fix']
+const CURRENT = ['markup']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,46 +88,44 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'fix', run: async () => {
-            log("Fix: the button over a source fixes it and the code it goes with (a vJASS file is jass-vm's: call, set, local, takes nothing gone), a map's war3map.j alone and strict")
-            const dir = path.join(root, 'fix-project')
-            const vm = name => `function ${name} takes nothing returns nothing\n    local integer i = 0\n    if (i > 0) then\n        call ${name}()\n    else\n    endif\nendfunction\n`
-            const fixed = name => `function ${name}\n    integer i = 0\n    if i > 0 then\n        ${name}()\n    endif\nendfunction\n`
-            const script = 'function main takes nothing returns nothing\n    if (true) then\n        call main()\n    endif\nendfunction\n'
-            const files = {
-                'wc3.bni': '[map]\nroot=map\n[code]\nsources=src\n[fix]\nempty-else=1\n',
-                'src/a.j': vm('A'),
-                'src/b.j': vm('B'),
-                'map/war3map.j': script,
+        {name: 'markup', run: async () => {
+            log("A text's markup: War3MapSKIN.txt read as BNI (any case), its color code picked, |r and %d highlighted, its link opened, a link's // not a comment")
+            const file = path.join(root, 'markup', 'War3MapSKIN.txt')
+            fs.mkdirSync(path.dirname(file), {recursive: true})
+            fs.writeFileSync(file, '[FrameDef]\nRESOURCE_UBERTIP_UPKEEP=Полная информация о карте на сайте: |cffffcc00http://xgm.ru/forum|r\nGOLD=Получено %d золота\n')
+            const uri = vscode.Uri.file(file)
+            const doc = await vscode.workspace.openTextDocument(uri)
+            await vscode.window.showTextDocument(doc)
+            // Named in any case: BNI by the extension (bni-names.js).
+            const bni = await until(() => vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString() && d.languageId === 'bni'), `read as BNI (${doc.languageId})`)
+            await vscode.window.showTextDocument(bni)
+            check(true, 'its language: bni')
+            const legend = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokensLegend', uri)
+            const tokens = await until(async () => {
+                const t = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', uri)
+                return t?.data.length ? t : null
+            }, 'its tokens', 60000)
+            // Decoded: line, character, length, type.
+            const decoded = []
+            for (let i = 0, line = 0, ch = 0; i < tokens.data.length; i += 5) {
+                line += tokens.data[i]
+                ch = tokens.data[i] ? tokens.data[i + 1] : ch + tokens.data[i + 1]
+                decoded.push([line, ch, tokens.data[i + 2], legend.tokenTypes[tokens.data[i + 3]]])
             }
-            for (const [rel, text] of Object.entries(files)) {
-                fs.mkdirSync(path.dirname(path.join(dir, rel)), {recursive: true})
-                fs.writeFileSync(path.join(dir, rel), text)
-            }
-            const a = vscode.Uri.file(path.join(dir, 'src', 'a.j'))
-            const b = vscode.Uri.file(path.join(dir, 'src', 'b.j'))
-            const textOf = uri => vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString())?.getText()
-            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(a))
-            // The server has the project: the file's tokens.
-            await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', a))?.data.length, 'a.j analyzed', 60000)
-            await vscode.commands.executeCommand('wc3.fix')
-            await until(() => textOf(a) === fixed('A'), `a.j fixed (${JSON.stringify(textOf(a))})`)
-            check(true, 'a.j: call, set, local, takes nothing, the parentheses, the empty else gone')
-            await until(() => textOf(b) === fixed('B'), `b.j, the code it goes with, fixed (${JSON.stringify(textOf(b))})`)
-            check(true, 'b.j fixed with it, not saved')
-            check(fs.readFileSync(path.join(dir, 'map', 'war3map.j'), 'utf8') === script && !textOf(vscode.Uri.file(path.join(dir, 'map', 'war3map.j'))), "the map's war3map.j not touched")
-            await shot('fix')
-            const map = vscode.Uri.file(path.join(dir, 'map', 'war3map.j'))
-            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(map))
-            await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', map))?.data.length, 'war3map.j analyzed', 60000)
-            await vscode.commands.executeCommand('wc3.fix')
-            const strict = script.replace('if (true) then', 'if true then')
-            await until(() => textOf(map) === strict, `war3map.j fixed as strict JASS (${JSON.stringify(textOf(map))})`)
-            check(textOf(a) === fixed('A'), "war3map.j alone, call kept")
-            for (const uri of [a, b, map]) {
-                await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri))
-                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-            }
+            const at = (line, text) => decoded.find(([l, c]) => l === line && c === bni.lineAt(line).text.indexOf(text))
+            check(at(1, '|cffffcc00')?.[3] === 'keyword' && at(1, '|r')?.[3] === 'keyword', `|cffffcc00 and |r keywords (${JSON.stringify([at(1, '|cffffcc00'), at(1, '|r')])})`)
+            check(at(2, '%d')?.[3] === 'parameter', `%d a parameter (${JSON.stringify(at(2, '%d'))})`)
+            const colors = await vscode.commands.executeCommand('vscode.executeDocumentColorProvider', uri)
+            const c = colors?.[0]
+            check(colors?.length === 1 && Math.round(c.color.red * 255) === 255 && Math.round(c.color.green * 255) === 204 && c.color.blue === 0, `the color picked: ${JSON.stringify(colors)}`)
+            const presented = await vscode.commands.executeCommand('vscode.executeColorPresentationProvider', new vscode.Color(1, 0, 0, 1), {uri, range: c.range})
+            check(presented?.[0]?.label === '|cffff0000', `written back as a color code: ${presented?.[0]?.label}`)
+            const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', uri)
+            check(links.some(l => l.target?.toString() === 'http://xgm.ru/forum'), `the link opens: ${links.map(l => l.target?.toString()).join(', ')}`)
+            await sleep(1500)
+            const said = vscode.languages.getDiagnostics(uri)
+            check(!said.some(d => /'\/\/'/.test(d.message)), `a link's // no comment${said.length ? ` (${said.map(d => d.message).join('; ')})` : ''}`)
+            await shot('markup')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

@@ -459,3 +459,20 @@ fn angelscript_namespaces_split_across_files_are_one() {
     let r = ask_in(&ws, &tmp, "b.as", QueryKind::Definition, 1, 15);
     assert_eq!(places(&r), vec![("a.as".into(), 0, 10), ("b.as".into(), 0, 10)]);
 }
+
+#[test]
+fn a_texts_links_open_and_its_color_codes_pick() {
+    let skin = "[FrameDef]\nUPKEEP=Полная информация: |cffffcc00http://xgm.ru/forum|r\n";
+    let (tmp, ws) = workspace("markup-links", &[("war3mapskin.txt", skin)]);
+    let file = id(&tmp, "war3mapskin.txt");
+    let links = answer(&ws, QueryKind::PathLinks, &file, Position::new(0, 0), "");
+    let url = links.locations.iter().find(|l| l.container == "url").expect("a link");
+    assert_eq!(url.name, "http://xgm.ru/forum");
+    assert_eq!((url.range.start, url.range.end), (Position::new(1, 36), Position::new(1, 55)));
+    let colors = answer(&ws, QueryKind::Colors, &file, Position::new(0, 0), "");
+    assert_eq!(colors.text, "[[1,26,1,36,255,204,0,255]]");
+    // In a JASS string too.
+    let (tmp, ws) = workspace("markup-jass", &[("a.j", "function F takes nothing returns nothing\n    call BJDebugMsg(\"|c80102030x|r\")\nendfunction\n")]);
+    let colors = answer(&ws, QueryKind::Colors, &id(&tmp, "a.j"), Position::new(0, 0), "");
+    assert_eq!(colors.text, "[[1,21,1,31,16,32,48,128]]");
+}

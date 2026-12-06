@@ -396,7 +396,9 @@ them all (the Problems panel shows the whole project).
   `wc3.bni`, the strict program's files (`[jass] file=`); known extensions
   only (`.j .pld .ai .zn .lua .as .angelscript .bni .slk .wts .trg`) and
   the `.txt` files that are BNI (a map's `war3map*.txt`, the game's by
-  name: `BNI_FILES` in `document.rs`, the same as `package.json`; not
+  name, in any case: `BNI_FILES` in `document.rs`, the same as the
+  extension's `bni-names.js`, which sets a `.txt` opened as plain text to
+  BNI (`package.json` names only `wc3.bni`: its names match exactly); not
   `HelpStrings.txt`, captions, licenses, `config.txt`). Hidden folders
   skipped; a nested project owns its files.
 - **Game files** at the path found: on disk or inside an archive
@@ -2077,7 +2079,7 @@ strict=error              // a group: every rule of it
 | `empty-section-name` | BNI | on | `[]` |
 | `duplicate-section` | BNI | on | a section header repeated |
 | `ignored-after-header` | BNI | on | text after `]`, which the game ignores |
-| `comment-in-value` | BNI | on | `//` after a text value in a file the game reads: part of the value to the game (harmless after a number) |
+| `comment-in-value` | BNI | on | `//` after a text value in a file the game reads: part of the value to the game (harmless after a number; a link's, `http://`, meant) |
 | `spaces-in-key` | BNI | on | spaces around a key (`Name = x`): the game looks it up with them |
 | `unterminated-string` | BNI | on | a `"` never closed |
 | `unknown-name` | JASS, FDF | on | a function, variable or type declared nowhere the file sees; a frame an FDF block inherits that no frame file declares |
@@ -2196,6 +2198,21 @@ selection formats its lines with levels from the whole file; a string's
 inside stays, a block comment's moves with its first line. Rules per
 language in `jass-rs`, `zinc-rs`, `as-rs` READMEs; engine
 `parser_rs::format`; the server's `Format` query (`format.rs`).
+
+## Text markup
+
+What the game reads in a text it shows, in BNI values (`war3mapSkin.txt`,
+`war3mapMisc.txt`, the game's tables …) and JASS strings
+(`parser_rs::markup`):
+
+- `|cAARRGGBB` (`|C` too): highlighted as a keyword, with the color
+  picker; a color picked is written back as it was written (`|C`,
+  capitals). `|r`, `|n`: keywords.
+- `%d`, `%s` (`%` and a letter): what a format fills in, as `~Name` in
+  `TriggerStrings.txt` (parameters).
+- Links (`http://…`, up to a space, a quote or `|`): open on a click
+  (the server's `PathLinks`, container `url`); their `//` is no
+  `comment-in-value`.
 
 ## Fixes
 

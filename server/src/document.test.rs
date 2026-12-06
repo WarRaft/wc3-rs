@@ -82,33 +82,23 @@ fn the_games_bni_txt_files() {
     assert_eq!(bni("war3map.j"), Some(Language::Jass));
 }
 
-/// `BNI_FILES` (and a patch to each) and the extension's `package.json`
-/// name the same files.
+/// `BNI_FILES` and the extension's `bni-names.js` (which names them in
+/// any case, as `from_path`) name the same files; `package.json` claims
+/// no `.txt` by its exact name.
 #[test]
 fn bni_files_match_the_extension() {
-    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../extension/package.json")).unwrap();
-    let start = manifest.find("\"id\": \"bni\"").unwrap();
-    let rest = &manifest[start..];
-    let list = &rest[rest.find("\"filenames\": [").unwrap()..];
-    let list = &list[..list.find(']').unwrap()];
-    let mut names: Vec<String> = list
-        .split('"')
-        .skip(3)
-        .step_by(2)
-        .map(|n| n.to_ascii_lowercase())
-        .filter(|n| n != "wc3.bni")
-        .collect();
+    let js = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../extension/bni-names.js")).unwrap();
+    let list = &js[js.find("new Set([").unwrap()..];
+    let list = &list[..list.find("])").unwrap()];
+    let mut names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
     names.sort();
-    let mut ours: Vec<String> = BNI_FILES
-        .iter()
-        .flat_map(|n| [n.to_string(), crate::game::patch_name(n)])
-        .collect();
+    let mut ours: Vec<&str> = BNI_FILES.to_vec();
     ours.sort();
     assert_eq!(names, ours);
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../extension/package.json")).unwrap();
+    let rest = &manifest[manifest.find("\"id\": \"bni\"").unwrap()..];
     let block = &rest[..rest.find('}').unwrap()];
-    let patterns = &block[block.find("\"filenamePatterns\": [").unwrap()..];
-    let patterns: Vec<&str> = patterns[..patterns.find(']').unwrap()].split('"').skip(3).step_by(2).collect();
-    assert_eq!(patterns, vec!["war3map*.txt"]);
+    assert!(!block.contains(".txt"), "{block}");
 }
 
 #[test]

@@ -190,7 +190,37 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
             container: format!("object:{}", arg.kinds.iter().map(|k| k.name()).collect::<Vec<_>>().join(",")),
         });
     }
+    // A link in a text (`http://...`): to it.
+    for (n, line, m) in markup(text) {
+        if m.kind == parser_rs::markup::MarkupKind::Link {
+            let url: String = line.chars().skip(m.start).take(m.end - m.start).collect();
+            locations.push(Location { id: url.clone(), range: lines.range(text, n, m.start + 1, m.end + 1), name: url, kind: SymbolKind::Constant, container: "url".into() });
+        }
+    }
     Answer { locations, text: String::new() }
+}
+
+/// The game's markup in `text` (`parser_rs::markup`), each with its line
+/// (from 1) and that line's text; lines without `|`, `%` or `:` skipped.
+fn markup(text: &str) -> impl Iterator<Item = (usize, &str, parser_rs::markup::Markup)> {
+    parser_rs::lines::lines(text)
+        .enumerate()
+        .filter(|(_, l)| l.contains(['|', '%', ':']))
+        .flat_map(|(i, l)| parser_rs::markup::scan(l).into_iter().map(move |m| (i + 1, l, m)))
+}
+
+/// The colors of `text`'s color codes (`|cAARRGGBB`), for the color
+/// picker: `[line, character, endLine, endCharacter, r, g, b, a]`, lines
+/// from 0, characters UTF-16.
+pub fn markup_colors(text: &str) -> Vec<String> {
+    markup(text)
+        .filter_map(|(n, line, m)| {
+            let parser_rs::markup::MarkupKind::Color(c) = m.kind else { return None };
+            let utf16 = |k: usize| line.chars().take(k).map(char::len_utf16).sum::<usize>();
+            let [a, r, g, b] = c.to_be_bytes();
+            Some(format!("[{},{},{},{},{r},{g},{b},{a}]", n - 1, utf16(m.start), n - 1, utf16(m.end)))
+        })
+        .collect()
 }
 
 /// In a frame file, in a string (typed or not: an open `"` before the
@@ -508,7 +538,14 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             return Answer { locations: Vec::new(), text };
         }
         QueryKind::Colors if ws.file(id).is_some_and(|(d, _)| d.language == Language::Jass) => {
-            return Answer { locations: Vec::new(), text: code_colors(ws, id) };
+            let mut colors: Vec<String> = serde_json::from_str::<Vec<serde_json::Value>>(&code_colors(ws, id)).unwrap_or_default().iter().map(|v| v.to_string()).collect();
+            colors.extend(ws.file(id).map(|(d, _)| markup_colors(&d.text)).unwrap_or_default());
+            return Answer { locations: Vec::new(), text: format!("[{}]", colors.join(",")) };
+        }
+        // A text's color codes (`|cAARRGGBB`).
+        QueryKind::Colors if ws.file(id).is_some_and(|(d, _)| d.language == Language::Bni && !d.path.as_deref().is_some_and(crate::hints::has_colors)) => {
+            let (doc, _) = ws.file(id).expect("just checked");
+            return Answer { locations: Vec::new(), text: format!("[{}]", markup_colors(&doc.text).join(",")) };
         }
         QueryKind::Colors => {
             let text = match ws.file(id) {

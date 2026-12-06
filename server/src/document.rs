@@ -112,7 +112,8 @@ impl Language {
     }
 
     /// The language of a file on disk, by its extension, the same mapping
-    /// as the extension's `package.json`. BNI is `.bni`, and of `.txt`
+    /// as the extension's (`package.json`; a BNI `.txt` by name in any
+    /// case: `bni-names.js`). BNI is `.bni`, and of `.txt`
     /// files, too common to claim, only the game's BNI ones by name
     /// ([`BNI_FILES`]) and a map's `war3map*.txt` (`war3mapSkin.txt` ...),
     /// and the patches to those (`TriggerData.patch.txt`).
@@ -158,7 +159,7 @@ impl Language {
 /// line without a key). Not the ones that aren't BNI: `HelpStrings.txt`,
 /// `StartupStrings.txt`, `UI\\Captions\\*`, the chat icon lists, the
 /// licenses. Not `config.txt` either, a name too common to claim. The
-/// same list as the extension's `package.json` (`filenames` of `bni`).
+/// same list as the extension's `bni-names.js` (any case, as here).
 pub const BNI_FILES: &[&str] = &[
     "aieditordata.txt",
     "campaignabilityfunc.txt",

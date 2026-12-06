@@ -156,6 +156,7 @@ const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require
 const {registerWorldEditor} = require('./world-editor.js')
 const {createServerStatus} = require('./server-status.js')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
+const {isBni} = require('./bni-names.js')
 
 /** The scheme of files inside maps. */
 const MAP_SCHEME = 'wc3map'
@@ -985,10 +986,18 @@ function registerQueries(context) {
         // A path to a file the project sees opens it: a frame file's
         // strings (`IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf"`), a
         // list's lines (`.toc`), code's strings (`BlzLoadTOCFile("...toc")`).
-        languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
+        languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'wct', 'zinc', 'lua', 'angelscript', 'bni'].map(language => ({language})), {
             provideDocumentLinks: async doc => {
+                // A manifest's are its folders (`registerManifest`).
+                if (path.basename(doc.uri.fsPath) === 'wc3.bni') return []
                 const answer = await query(QUERY.PATH_LINKS, idOf(doc), {line: 0, character: 0})
                 return (answer?.locations ?? []).map(l => {
+                    // A link in a text (`http://...`).
+                    if (l.container === 'url') {
+                        const link = new DocumentLink(new Range(...l.range), Uri.parse(l.name))
+                        link.tooltip = `Open ${l.name}`
+                        return link
+                    }
                     // An object's id: to it in the World Editor's object editor.
                     if (l.container.startsWith('object:')) {
                         const kinds = l.container.slice('object:'.length).split(',').filter(Boolean)
@@ -2068,9 +2077,15 @@ function registerObjects(context) {
         languages.registerColorProvider(['w3r', 'mmp'].map(language => ({language, scheme: OBJECTS_SCHEME})), colors),
         // Code: a call's arguments its declaration says make a color
         // (`@color red green blue alpha`), written back as many as they were.
-        languages.registerColorProvider(['jass', 'wct'].map(language => ({language})), {
+        languages.registerColorProvider(['jass', 'wct', 'bni'].map(language => ({language})), {
             provideDocumentColors: colors.provideDocumentColors,
             provideColorPresentations(color, {document, range}) {
+                const was = document.getText(range)
+                // A color code in a text: `|cAARRGGBB`, written as it was (`|C`, capitals).
+                if (was.startsWith('|')) {
+                    const hex = [color.alpha, color.red, color.green, color.blue].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
+                    return [new ColorPresentation(was.slice(0, 2) + (/[A-F]/.test(was.slice(2)) ? hex.toUpperCase() : hex))]
+                }
                 const parts = document.getText(range).split(',').length
                 const bytes = [color.red, color.green, color.blue, color.alpha].map(byte).slice(0, parts >= 4 ? 4 : 3)
                 return [new ColorPresentation(bytes.join(', '))]
@@ -3568,13 +3583,22 @@ module.exports = {
 
         loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
         sendRoots()
+        // A game's BNI `.txt` (`war3mapskin.txt`, any case) opened as text:
+        // BNI (`bni-names.js`), as the server reads it.
+        const asBni = doc => {
+            if (doc.languageId === 'plaintext' && hasPath(doc.uri) && isBni(doc.uri.path)) languages.setTextDocumentLanguage(doc, 'bni')
+        }
         context.subscriptions.push(
             workspace.onDidChangeWorkspaceFolders(sendRoots),
+            workspace.onDidOpenTextDocument(asBni),
             workspace.onDidOpenTextDocument(onOpen),
             workspace.onDidCloseTextDocument(onClose),
             workspace.onDidChangeTextDocument(onChange),
         )
-        for (const doc of workspace.textDocuments) onOpen(doc)
+        for (const doc of workspace.textDocuments) {
+            asBni(doc)
+            onOpen(doc)
+        }
         // What the tests in the editor (`e2e/`) reach.
         return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
