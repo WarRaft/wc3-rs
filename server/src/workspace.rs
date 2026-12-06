@@ -106,6 +106,9 @@ struct Entry {
     /// What AngelScript's compiler said in it, at its last build of the
     /// file's map (`as_worker`).
     compiler: Vec<analysis::Diagnostic>,
+    /// An AngelScript file's types (`as_rs::declared_types`), when it was
+    /// last read: its map's other files read again when they change.
+    declared_types: Vec<String>,
 }
 
 impl Entry {
@@ -124,6 +127,7 @@ impl Entry {
             program: None,
             expansion: None,
             compiler: Vec::new(),
+            declared_types: Vec::new(),
             declarations: None,
             own: Vec::new(),
             macro_own: Vec::new(),
@@ -215,6 +219,9 @@ pub struct Workspace {
     /// file last changed, and the triggers with the names they were read
     /// with (`refresh_triggers_beside`).
     beside: HashMap<PathBuf, (Option<std::time::SystemTime>, Option<Beside>)>,
+    /// The types of the natives last read for AngelScript, by their texts'
+    /// hash (`as_types`).
+    as_host_types: Option<(u64, Arc<Vec<String>>)>,
     /// AngelScript's compiler, a worker per map (`as_worker`).
     as_workers: crate::as_worker::Workers,
     /// Files whose compiler's problems changed since they were reported.
@@ -509,6 +516,9 @@ impl Workspace {
         // code of a trigger turned off isn't code).
         let scripts: Vec<String> = ids.iter().filter_map(|id| self.custom_script_id_beside(id)).collect();
         ids.extend(scripts);
+        // An AngelScript file whose types changed (a class added ...): its
+        // map's other AngelScript files read again (as-rs asks the types).
+        ids.extend(self.as_types_changed(&ids));
         // A file that declares textmacros changed: the files that run
         // textmacros are read again (what they make may have changed).
         if ids.iter().any(|id| self.files.get(id).is_some_and(|e| e.doc.text.contains("//! textmacro"))) {
@@ -547,6 +557,7 @@ impl Workspace {
             })
             .collect();
         drop(busy);
+        let as_types = self.as_types(&ids);
         let mut jobs: Vec<Job> = Vec::new();
         for (id, (project, objects)) in ids.iter().zip(settings) {
             if let Some(entry) = self.files.get(id) {
@@ -601,7 +612,7 @@ impl Workspace {
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            let a = analysis::analyze_around(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around);
+            let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, as_types.get(*id).map(|t| t.as_ref()));
             ((*id).clone(), entry.doc.version, a)
         });
         let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
@@ -811,26 +822,106 @@ impl Workspace {
             }
         }
         for (lookup, first) in lookups {
-            let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
-            // The editor's texts of the map's files (AngelScript's): what
-            // an include reads.
-            let texts: HashMap<String, String> = self.files.iter().filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript).map(|(id, e)| (id.clone(), e.doc.text.clone())).collect();
-            let read = move |name: &str| -> Option<(String, String)> {
-                let (bytes, source) = game.read(name)?;
-                match source {
-                    crate::game::Source::File(p) => {
-                        let text = texts.get(&path_id(&p)).cloned();
-                        Some((p.to_string_lossy().into_owned(), text.unwrap_or_else(|| crate::document::decode(bytes))))
-                    }
-                    _ => Some((name.to_string(), crate::document::decode(bytes))),
-                }
-            };
+            let read = self.as_reader(&lookup);
             let Some(script) = crate::angelscript::SCRIPTS.iter().find_map(|n| read(n)) else { continue };
-            let names = self.settings_for(&first).map(|p| p.as_natives.clone()).unwrap_or_default();
-            let names: Vec<String> = if names.is_empty() { crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect() } else { names };
-            let natives: Vec<(String, String)> = names.iter().filter_map(|n| read(n)).collect();
+            let natives = self.as_natives(&first, &read);
             self.as_workers.submit(&lookup, crate::as_worker::Job { natives, script, read: Box::new(include_reader(read)) });
         }
+    }
+
+    /// The map `lookup`'s files read for AngelScript (its roots, then the
+    /// game): a file's section name (its path when it's on disk) and its
+    /// text, the editor's when the file's an AngelScript file in the model.
+    fn as_reader(&mut self, lookup: &crate::game::Lookup) -> impl Fn(&str) -> Option<(String, String)> + Send + use<> {
+        let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
+        let texts: HashMap<String, String> = self.files.iter().filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript).map(|(id, e)| (id.clone(), e.doc.text.clone())).collect();
+        move |name: &str| -> Option<(String, String)> {
+            let (bytes, source) = game.read(name)?;
+            match source {
+                crate::game::Source::File(p) => {
+                    let text = texts.get(&path_id(&p)).cloned();
+                    Some((p.to_string_lossy().into_owned(), text.unwrap_or_else(|| crate::document::decode(bytes))))
+                }
+                _ => Some((name.to_string(), crate::document::decode(bytes))),
+            }
+        }
+    }
+
+    /// The natives' JASS files of the project of `path` (`[as] natives=`,
+    /// else the game's), read by `read`: name, text.
+    fn as_natives(&mut self, path: &Path, read: &dyn Fn(&str) -> Option<(String, String)>) -> Vec<(String, String)> {
+        let names = self.settings_for(path).map(|p| p.as_natives.clone()).unwrap_or_default();
+        let names: Vec<String> = if names.is_empty() { crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect() } else { names };
+        names.iter().filter_map(|n| read(n)).collect()
+    }
+
+    /// Of the files `ids`, the AngelScript ones whose declared types
+    /// changed since they were read (each kept in its entry): the other
+    /// AngelScript files of their maps.
+    fn as_types_changed(&mut self, ids: &[String]) -> Vec<String> {
+        let mut maps = Vec::new();
+        for id in ids {
+            let Some(e) = self.files.get_mut(id).filter(|e| !e.game && e.doc.language == Language::AngelScript) else { continue };
+            let declared = as_rs::declared_types(&e.doc.text);
+            if e.declared_types != declared {
+                e.declared_types = declared;
+                if let Some(p) = e.doc.path.clone() {
+                    maps.push(p);
+                }
+            }
+        }
+        let maps: Vec<crate::game::Lookup> = maps.iter().map(|p| self.lookup(p)).filter(|l| *l != crate::game::Lookup::default()).collect();
+        if maps.is_empty() {
+            return Vec::new();
+        }
+        let others: Vec<(String, PathBuf)> = self.files.iter().filter(|(id, e)| !e.game && e.doc.language == Language::AngelScript && !ids.contains(id)).filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?))).collect();
+        others.into_iter().filter(|(_, p)| maps.contains(&self.lookup(p))).map(|(id, _)| id).collect()
+    }
+
+    /// The types AngelScript's parser knows in the AngelScript files of
+    /// `ids`, by file (those of a map: its natives' types and its add-ons'
+    /// (`as_cpp::wc3::types`, kept while the natives stay the same), the
+    /// types its AngelScript files declare): as-rs asks them where
+    /// AngelScript's parser does.
+    fn as_types(&mut self, ids: &[String]) -> HashMap<String, Arc<HashSet<String>>> {
+        let mut out = HashMap::new();
+        let mut by_map: HashMap<crate::game::Lookup, Arc<HashSet<String>>> = HashMap::new();
+        for id in ids {
+            let Some(path) = self.files.get(id).filter(|e| !e.game && e.doc.language == Language::AngelScript).and_then(|e| e.doc.path.clone()) else { continue };
+            let lookup = self.lookup(&path);
+            if lookup == crate::game::Lookup::default() {
+                continue;
+            }
+            if !by_map.contains_key(&lookup) {
+                let read = self.as_reader(&lookup);
+                let natives = self.as_natives(&path, &read);
+                let key = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    natives.hash(&mut h);
+                    h.finish()
+                };
+                let host = match &self.as_host_types {
+                    Some((k, t)) if *k == key => t.clone(),
+                    _ => {
+                        let files: Vec<(&str, &str)> = natives.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+                        let t = Arc::new(as_cpp::wc3::types(&files));
+                        self.as_host_types = Some((key, t.clone()));
+                        t
+                    }
+                };
+                let mut types: HashSet<String> = host.iter().cloned().collect();
+                let mine: Vec<(PathBuf, String)> = self.files.values().filter(|e| !e.game && e.doc.language == Language::AngelScript).filter_map(|e| Some((e.doc.path.clone()?, e.doc.text.clone()))).collect();
+                for (p, text) in mine {
+                    if self.lookup(&p) == lookup {
+                        types.extend(as_rs::declared_types(&text));
+                    }
+                }
+                by_map.insert(lookup.clone(), Arc::new(types));
+            }
+            out.insert(id.clone(), by_map[&lookup].clone());
+        }
+        out
     }
 
     /// The problems the bodies of the textmacros file `id` declares cause

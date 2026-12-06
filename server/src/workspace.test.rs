@@ -1661,3 +1661,35 @@ fn angelscript_built_by_its_compiler() {
     let a = compiler(&mut ws, "root/AS/a.as");
     assert!(a.iter().any(|(line, m)| *line == 2 && m.contains("GetUnitX")), "{a:?}");
 }
+
+/// as-rs reads a map's AngelScript knowing its types (its natives', the
+/// add-ons', its files'): a declaration of a type that's none an error,
+/// gone once another file declares it.
+#[test]
+fn angelscript_types_known_to_as_rs() {
+    let tmp = project("ws-as-types", &[
+        ("wc3.bni", "[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n"),
+        ("root/common.j", "type agent extends handle\ntype unit extends agent\n"),
+        ("root/war3map.as", "#include \"b.as\"\n#include \"a.as\"\nvoid main() { }\n"),
+        ("root/a.as", "void f() {\n    unit u = nil;\n    array<string> s;\n    Foo x;\n    Bar y;\n}\n"),
+        ("root/b.as", "class Foo {}\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    let a = path_id(&tmp.0.join("root/a.as"));
+    let parse_errors = |ws: &mut Workspace| -> Vec<(u32, String)> {
+        let mut found = Vec::new();
+        for m in ws.take_reports_waiting() {
+            if let ServerMsg::File { id, diagnostics, .. } = m
+                && id == a
+            {
+                found = diagnostics.iter().filter(|d| d.rule != crate::angelscript::RULE && d.message.contains("data type")).map(|d| (d.range.start.line, d.message.clone())).collect();
+            }
+        }
+        found
+    };
+    assert_eq!(parse_errors(&mut ws), [(4, "identifier 'Bar' is not a data type".to_string())]);
+    // Bar declared in b.as (edited, not saved): a.as read again.
+    let b = tmp.0.join("root/b.as");
+    ws.open(path_id(&b), Some(b.clone()), Language::AngelScript, 2, "class Foo {}\nclass Bar {}\n".into());
+    assert_eq!(parse_errors(&mut ws), Vec::new());
+}

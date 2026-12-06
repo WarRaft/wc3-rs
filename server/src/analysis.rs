@@ -460,12 +460,12 @@ pub fn diagnostics(doc: &Document, project: Option<&Project>) -> Vec<Diagnostic>
 /// `diagnostics`, with `objects`, the game's metadata when `doc` is the
 /// text form of object data, to check its fields against.
 pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> Vec<Diagnostic> {
-    diagnostics_found(doc, project, objects, expansion).0
+    diagnostics_found(doc, project, objects, expansion, None).0
 }
 
 /// [`diagnostics_with`], and the problems its textmacros' bodies alone
 /// cause, said at the macros.
-fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
+fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>, as_types: Option<&std::collections::HashSet<String>>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
@@ -557,7 +557,11 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
         }
         Language::Zinc => zinc_rs::parse(text).map(|p| zinc_rs::lint(&p)),
         Language::Lua => lua_rs::parse(text).map(|c| lua_rs::lint(&c)),
-        Language::AngelScript => as_rs::parse(text).map(|s| as_rs::lint(&s)),
+        Language::AngelScript => match as_types {
+            Some(types) => as_rs::parse_with_types(text, types),
+            None => as_rs::parse(text),
+        }
+        .map(|s| as_rs::lint(&s)),
         Language::Bni => return (bni(doc, project, objects, &out), Vec::new()),
         Language::Slk => return (slk(project, &out), Vec::new()),
         Language::Wts => return (wts(project, &out), Vec::new()),
@@ -919,7 +923,14 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
 /// [`analyze`], with what other files' structs give this file's modules
 /// (`jass_rs::Around`: their members, which a module's methods name alone).
 pub fn analyze_around(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around) -> Analysis {
-    let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion);
+    analyze_with(doc, project, highlight, objects, expansion, around, None)
+}
+
+/// [`analyze_around`], an AngelScript file read knowing `as_types`: the
+/// types of its map (its natives', the add-ons', its files'), asked where
+/// AngelScript's parser asks (`as_rs::parse_with_types`).
+pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around, as_types: Option<&std::collections::HashSet<String>>) -> Analysis {
+    let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion, as_types);
     let text = doc.text.as_str();
     let mut program = None;
     let (tokens, symbols) = match doc.language {
