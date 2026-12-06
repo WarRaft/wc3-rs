@@ -171,11 +171,11 @@ async function steps(only) {
             await until(() => tp.asking?.dialog.title.startsWith('Convert'), 'asked to convert, in the page')
             check(tp.asking.dialog.body.some(b => b.ul?.some(li => li.includes('**2**'))), 'the dialog says the folder has 2 of its files')
             await shot('convert-dialog')
-            tp.receive({type: 'answer', id: tp.asking.id, choice: 'convert'})
+            tp.click('convert')
             await until(() => tp.asking?.dialog.title.includes('is already in'), 'asked about a file the folder has')
             check(!!tp.asking.dialog.check, 'with For the other 1')
             await shot('convert-conflict')
-            tp.receive({type: 'answer', id: tp.asking.id, choice: 'skip', all: true})
+            tp.click('skip', true)
             const conv = await converting
             check(conv?.skipped === 2 && fs.readFileSync(path.join(two, 'root', 'war3map.j'), 'utf8') === 'mine', `both skipped, the folder's kept (${conv?.error ?? conv?.skipped})`)
             check(!tp.pageError, `the page fine${tp.pageError ? `, not: ${tp.pageError}` : ''}`)

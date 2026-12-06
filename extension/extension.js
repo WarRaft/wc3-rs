@@ -1377,10 +1377,12 @@ const ask = (id, d) => {
         '<div class="buttons">' + d.buttons.map(b => '<button data-id="' + esc(b.id) + '"' + (b.primary ? '' : ' class="secondary"') + '>' + esc(b.label) + '</button>').join('') + '</div></div>'
     back.hidden = false
     const answer = choice => {
+        // (Read before the dialog goes: the checkbox with it.)
+        const all = !!$('dialog-all')?.checked
         back.hidden = true
         back.innerHTML = ''
         document.removeEventListener('keydown', keys)
-        vscode.postMessage({type: 'answer', id, choice, all: !!$('dialog-all')?.checked})
+        vscode.postMessage({type: 'answer', id, choice, all})
     }
     const keys = e => { if (e.key === 'Escape') answer('cancel') }
     document.addEventListener('keydown', keys)
@@ -1434,6 +1436,10 @@ window.addEventListener('message', ({data: m}) => {
             $('said').textContent = m.refused + ': ' + title.toLowerCase() + '.'
         } else $('said').textContent = ''
     } else if (m.type === 'ask') ask(m.id, m.dialog)
+    else if (m.type === 'click') {
+        if ($('dialog-all')) $('dialog-all').checked = m.all
+        $('dialog').querySelector('button[data-id="' + m.choice + '"]')?.click()
+    }
     else if (m.type === 'converted') {
         $('converted').className = m.result.error ? 'err' : 'note'
         $('converted').innerHTML = m.result.error ? esc('Not converted: ' + m.result.error.replace(/^not converted: /, '')) : md(m.result.done)
@@ -1458,6 +1464,8 @@ vscode.postMessage({type: 'ready'})
                 post({type: 'ask', id, dialog})
             })
             panel.onDidDispose(() => { for (const r of asks.values()) r({choice: 'cancel'}) })
+            // The tests click the dialog's own buttons and checkbox.
+            me.click = (choice, all = false) => post({type: 'click', choice, all})
             // What the map has to be worked on: a project, its game, its
             // roots right. Nothing watches for them: checked again when the
             // page shows and before every action (`refused` names one that
