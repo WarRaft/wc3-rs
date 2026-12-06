@@ -149,6 +149,7 @@ const {
     CodeLens,
     ProgressLocation,
     extensions,
+    TabInputCustom,
 } = require('vscode')
 const {kitHead} = require('./webview-kit')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
@@ -1458,6 +1459,36 @@ vscode.postMessage({type: 'ready'})
         return result
     }
 
+    // A map's page VS Code shows without giving it to us: after its
+    // extension host restarted (a folder added to a window of one folder
+    // makes it a workspace), a restored tab's page may never be resolved
+    // ("No custom document found"), left at "Reading ..." with nothing
+    // answering it. A shown one that has no page of ours a while later
+    // is opened again where it was.
+    const MAP_PAGE_WAIT_MS = 3000
+    const reviving = new Set()
+    const revive = tabs => {
+        for (const tab of tabs) {
+            const input = tab.input
+            if (!tab.isActive || !(input instanceof TabInputCustom) || input.viewType !== 'wc3.map') continue
+            const map = input.uri.fsPath
+            if (mapPages.has(map) || reviving.has(map)) continue
+            reviving.add(map)
+            setTimeout(async () => {
+                try {
+                    const now = window.tabGroups.all.flatMap(g => g.tabs).find(t => t.isActive && t.input instanceof TabInputCustom && t.input.viewType === 'wc3.map' && t.input.uri.fsPath === map)
+                    if (!now || mapPages.has(map)) return
+                    const column = now.group.viewColumn
+                    await window.tabGroups.close(now, true)
+                    await commands.executeCommand('vscode.openWith', Uri.file(map), 'wc3.map', {viewColumn: column, preserveFocus: true})
+                } finally {
+                    reviving.delete(map)
+                }
+            }, MAP_PAGE_WAIT_MS)
+        }
+    }
+    revive(window.tabGroups.all.flatMap(g => g.tabs))
+
     // The list of maps in the workspace; a click opens one as a folder.
     const listChanged = new EventEmitter()
     const byName = (a, b) => a.localeCompare(b, undefined, {sensitivity: 'base'})
@@ -1525,6 +1556,7 @@ vscode.postMessage({type: 'ready'})
             return page ? page.restore(deep) : null
         }),
         commands.registerCommand('wc3.maps.reveal', node => node?.map && commands.executeCommand('revealInExplorer', Uri.file(node.map))),
+        window.tabGroups.onDidChangeTabs(({changed, opened}) => revive([...changed, ...opened])),
         watcher.onDidChange(mapChanged),
         watcher.onDidCreate(listRefresh),
         watcher.onDidDelete(listRefresh),

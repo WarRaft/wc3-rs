@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['all-settings']
+const CURRENT = ['map-page-revived']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,26 +88,24 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'all-settings', run: async () => {
-            log('All Settings: the button over wc3.bni opens it beside with every setting, defaults hinted, following unsaved typing')
-            const bni = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(manifest))
-            await vscode.commands.executeCommand('wc3.allSettings', manifest)
-            const view = () => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3-all-settings')
-            const v = await until(() => view()?.document.getText().includes('[lint]') && view(), 'the view shown')
-            const text = () => view().document.getText()
-            check(text().includes('\nvm=0\n') && text().includes('\nstring_limit=1023\n'), 'the defaults written in')
-            check(!/^[^/\n][^\n]*\/\//m.test(text()), 'no comment after a value')
-            const line = l => text().split('\n').indexOf(l)
-            const hintsAt = async n => (await vscode.commands.executeCommand('vscode.executeInlayHintProvider', v.document.uri, new vscode.Range(0, 0, v.document.lineCount, 0))).filter(h => h.position.line === n).map(h => typeof h.label === 'string' ? h.label : h.label.map(p => p.value).join(''))
-            check((await hintsAt(line('vm=0'))).join() === 'default', 'vm=0 hinted default')
-            check(v.document.isClosed === false && v.document.uri.scheme !== 'file', 'read only: not a file')
-            await shot('all-settings')
-            // Typed into wc3.bni, not saved: the view follows.
-            await bni.edit(e => e.insert(new vscode.Position(bni.document.lineCount, 0), '\n[jass]\nvm=1\n'))
-            await until(() => text().includes('\nvm=1\n'), 'the view follows the typing')
-            check((await hintsAt(line('vm=1'))).length === 0, 'vm=1, wc3.bni\'s own: no hint')
-            await shot('all-settings-typed')
-            await vscode.commands.executeCommand('workbench.action.files.revert')
+        {name: 'map-page-revived', run: async () => {
+            log("A map's tab shown with no page of ours (VS Code didn't give it back after its extension host restarted): opened again")
+            const uri = vscode.Uri.file(map)
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'wc3.map')
+            const first = await until(() => api.mapPages.get(map)?.info && api.mapPages.get(map), 'the page read')
+            check(first.info.files > 0, 'the page shows the map')
+            // As after a restart: the tab is there, nothing of ours behind it.
+            api.mapPages.delete(map)
+            await vscode.commands.executeCommand('workbench.action.files.newUntitledFile')
+            await vscode.commands.executeCommand('workbench.action.previousEditor')
+            const again = await until(() => api.mapPages.get(map)?.info && api.mapPages.get(map), 'the page opened again', 15000)
+            check(again !== first, 'a new page of ours')
+            const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input instanceof vscode.TabInputCustom && t.input.viewType === 'wc3.map')
+            check(tabs.length === 1, 'one tab of the map')
+            await shot('map-page-revived')
+            // A page of ours: left as it is.
+            await sleep(4000)
+            check(api.mapPages.get(map) === again, 'a page answered is not opened again')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
