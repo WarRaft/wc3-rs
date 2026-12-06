@@ -153,7 +153,9 @@ pub enum FsOp {
     /// its every string tried with every extension too.
     RestoreNames,
     /// Its named files written into a folder (`to`; flag 2, overwrite: one
-    /// that isn't empty too, its files of the same names replaced).
+    /// that isn't empty too, its files of the same names replaced but for
+    /// those `data` names, a line each, which are skipped; flag 16, dry:
+    /// the files the folder has already said, nothing written).
     Extract,
 }
 
@@ -165,6 +167,9 @@ pub mod fs_flags {
     pub const RECURSIVE: u8 = 4;
     /// `RestoreNames`: the deep search too (`storm_rs::archive::names::deep`).
     pub const DEEP: u8 = 8;
+    /// `Extract`: nothing written, the files the folder has already said
+    /// (`conflicts`).
+    pub const DRY: u8 = 16;
 }
 
 /// Server → editor.

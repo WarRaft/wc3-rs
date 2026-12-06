@@ -447,7 +447,12 @@ too (the game chosen meanwhile: nothing asked, the notice gone).
 - **Convert to Folder** (and the MCP server's `map_to_folder`) writes a
   map's named files into the project's folder root over it (file roots
   between them passed over); with none, `root/` is made and written as
-  `root=root` right under the map (under its `(listfile)`). A copy of
+  `root=root` right under the map (under its `(listfile)`). It asks in
+  the map's page, in a dialog of its own (the editor stays usable; a map
+  right-clicked has its page opened for it): what will be done, then
+  each file the folder already has (Overwrite, Skip; "do the same for
+  the others"): one skipped keeps the folder's and still leaves the map.
+  What was done is said under its button. A copy of
   the map as it was goes into `.backup/` first. The files are taken out:
   those written leave the map and their names its `(listfile)`; the map
   stays under the folder with only its files without a name. A

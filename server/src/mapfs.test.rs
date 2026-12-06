@@ -272,3 +272,17 @@ fn the_files_taken_out_leave_a_map_that_stays() {
     assert!(!after.has_file("war3map.j"), "taken out of the map");
     assert_eq!(after.read_file("Lost\\Nobody.txt").unwrap(), b"no one says my name");
 }
+
+/// The folder's files said first; those skipped kept, the rest written.
+#[test]
+fn the_folders_files_said_and_skipped() {
+    let (tmp, map, mut fs) = setup("mapfs-skip");
+    let folder = tmp.0.join("root");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("war3map.j"), "mine").unwrap();
+    let said: serde_json::Value = serde_json::from_slice(&fs.conflicts(&map, &folder).unwrap()).unwrap();
+    assert_eq!(said["conflicts"], serde_json::json!(["war3map.j"]));
+    let done: serde_json::Value = serde_json::from_slice(&fs.extract_skipping(&map, &folder, true, &["WAR3MAP.J".into()]).unwrap()).unwrap();
+    assert_eq!((done["written"].as_u64(), done["skipped"].as_u64()), (Some(3), Some(1)));
+    assert_eq!(std::fs::read(folder.join("war3map.j")).unwrap(), b"mine");
+}

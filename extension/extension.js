@@ -1305,11 +1305,28 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 .actions-list p { color: var(--vscode-descriptionForeground); margin: 0 0 .8em; line-height: 1.45; }
 .actions-list button { margin: 0; }
 .actions-list button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); margin-left: .4em; }
+.dialog-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; z-index: 10; }
+.dialog-back[hidden] { display: none; }
+.dialog { background: var(--vscode-editorWidget-background); color: var(--vscode-editorWidget-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; box-shadow: 0 8px 28px var(--vscode-widget-shadow, rgba(0, 0, 0, .5)); width: min(36em, 90vw); padding: 1.2em 1.4em 1.1em; }
+.dialog h2 { font-size: 1.2em; font-weight: 600; margin: 0 0 .7em; word-break: break-word; }
+.dialog p, .dialog li { line-height: 1.5; }
+.dialog p { margin: 0 0 .7em; }
+.dialog ul { margin: 0 0 .8em; padding-left: 1.3em; }
+.dialog li { margin: .25em 0; }
+.dialog code, #converted code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: .05em .35em; border-radius: 3px; }
+.dialog .note { color: var(--vscode-descriptionForeground); }
+.dialog label { display: flex; gap: .5em; align-items: center; margin: .2em 0 .9em; cursor: pointer; }
+.dialog .buttons { display: flex; gap: .5em; justify-content: flex-end; }
+.dialog button { margin: 0; }
+.dialog button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); }
+#converted { margin: .8em 0 0; line-height: 1.5; }
+#converted:empty { display: none; }
 .notice.flash { animation: flash .6s ease-out 2; }
 @keyframes flash { 50% { background: var(--vscode-inputValidation-warningBackground); } }
 </style></head><body>
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
+<div id="dialog" class="dialog-back" hidden></div>
 <div id="project" class="notice" hidden></div>
 <p id="said" class="warn"></p>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
@@ -1317,7 +1334,7 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we" disabled>Open in World Editor</button></section>
 <section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open" disabled>${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
 <section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button><p id="status" class="note"></p><div id="names"></div></section>
-<section><h2>Map as a folder</h2><p>The map's named files taken out into the project's folder root over it (root/, made when it has none): the map is then worked on as files, kept in version control. Files still without a name stay in the map, under the folder; their names leave the project's (listfile), which goes once empty; with none left the map is empty and goes. A copy of it as it was is kept in .backup/ first.</p><button id="folder" disabled>Convert to Folder</button></section>
+<section><h2>Map as a folder</h2><p>The map's named files taken out into the project's folder root over it (root/, made when it has none): the map is then worked on as files, kept in version control. Files still without a name stay in the map, under the folder; their names leave the project's (listfile), which goes once empty; with none left the map is empty and goes. A copy of it as it was is kept in .backup/ first.</p><button id="folder" disabled>Convert to Folder</button><p id="converted"></p></section>
 </div>
 <script>
 const vscode = acquireVsCodeApi()
@@ -1348,6 +1365,28 @@ const apply = () => {
     vscode.postMessage({type: 'shown', ready, enabled: ACTIONS.filter(id => !$(id).disabled)})
 }
 const enable = on => { ready = on; apply() }
+// A little Markdown: **strong** and \`code\`, the rest as text.
+const md = s => esc(s).replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>').replace(/\`([^\`]+)\`/g, '<code>$1</code>')
+// The host's questions, in a dialog of the page (not the window's: the
+// editor stays usable): a title, paragraphs and lists, a checkbox, buttons.
+const ask = (id, d) => {
+    const back = $('dialog')
+    const parts = d.body.map(b => b.ul ? '<ul>' + b.ul.map(li => '<li>' + md(li) + '</li>').join('') + '</ul>' : '<p' + (b.note ? ' class="note"' : '') + '>' + md(b.p) + '</p>').join('')
+    back.innerHTML = '<div class="dialog" role="dialog"><h2>' + md(d.title) + '</h2>' + parts +
+        (d.check ? '<label><input type="checkbox" id="dialog-all"> ' + md(d.check) + '</label>' : '') +
+        '<div class="buttons">' + d.buttons.map(b => '<button data-id="' + esc(b.id) + '"' + (b.primary ? '' : ' class="secondary"') + '>' + esc(b.label) + '</button>').join('') + '</div></div>'
+    back.hidden = false
+    const answer = choice => {
+        back.hidden = true
+        back.innerHTML = ''
+        document.removeEventListener('keydown', keys)
+        vscode.postMessage({type: 'answer', id, choice, all: !!$('dialog-all')?.checked})
+    }
+    const keys = e => { if (e.key === 'Escape') answer('cancel') }
+    document.addEventListener('keydown', keys)
+    back.querySelectorAll('button').forEach(b => { b.onclick = () => answer(b.dataset.id) })
+    back.querySelector('button')?.focus()
+}
 // A mistake in this script said to the host (the tests look).
 window.onerror = message => vscode.postMessage({type: 'pageError', message: String(message)})
 window.addEventListener('message', ({data: m}) => {
@@ -1394,6 +1433,10 @@ window.addEventListener('message', ({data: m}) => {
             box.scrollIntoView({block: 'nearest'})
             $('said').textContent = m.refused + ': ' + title.toLowerCase() + '.'
         } else $('said').textContent = ''
+    } else if (m.type === 'ask') ask(m.id, m.dialog)
+    else if (m.type === 'converted') {
+        $('converted').className = m.result.error ? 'err' : 'note'
+        $('converted').innerHTML = m.result.error ? esc('Not converted: ' + m.result.error.replace(/^not converted: /, '')) : md(m.result.done)
     } else if (m.type === 'error') {
         enable(true)
         $('status').className = 'err'
@@ -1403,7 +1446,18 @@ window.addEventListener('message', ({data: m}) => {
 vscode.postMessage({type: 'ready'})
 </script></body></html>`
             const me = {panel, info: null, result: null, status: null}
-            const post = m => panel.webview.postMessage(m)
+            const post = me.post = m => panel.webview.postMessage(m)
+            // A question in the page's dialog: its answer ({choice, all});
+            // the page closed, cancelled. `asking` for the tests.
+            const asks = new Map()
+            let asked = 0
+            me.ask = dialog => new Promise(resolve => {
+                const id = ++asked
+                asks.set(id, resolve)
+                me.asking = {id, dialog}
+                post({type: 'ask', id, dialog})
+            })
+            panel.onDidDispose(() => { for (const r of asks.values()) r({choice: 'cancel'}) })
             // What the map has to be worked on: a project, its game, its
             // roots right. Nothing watches for them: checked again when the
             // page shows and before every action (`refused` names one that
@@ -1444,8 +1498,13 @@ vscode.postMessage({type: 'ready'})
                 // Every action checks first: what changed since (the game's
                 // folder deleted, a wc3.bni fixed) said, or the notice gone.
                 if (m.type === 'ready') {
+                    me.ready = true
                     showInfo()
                     me.check()
+                } else if (m.type === 'answer') {
+                    me.asking = null
+                    asks.get(m.id)?.({choice: m.choice, all: m.all})
+                    asks.delete(m.id)
                 } else if (m.type === 'pageError') me.pageError = m.message
                 else if (m.type === 'shown') me.shown = m
                 else if (REFUSED[m.type] && !me.check(REFUSED[m.type])) return
@@ -1479,17 +1538,14 @@ vscode.postMessage({type: 'ready'})
     }
 
     /**
-     * A map turned into a folder, the way a project works with one: its
-     * named files written into a folder beside it (`A/Map.w3x` into
-     * `A/Map`), which its project (the `wc3.bni` above it, the map one of
-     * its roots) takes as a root in the map's place; the map is kept under
-     * it while some of its files have no name (Restore (listfile) finds
-     * them), since a folder can't hold a file by its hash; with every file
-     * named, the map has nothing left the folder hasn't: it goes (to the
-     * trash), out of the roots and of the workspace's folders. A folder
-     * there that isn't empty: asked whether to
-     * write over it or where else. `options` for the tests: `{to,
-     * overwrite, yes}` (yes: not asked). What was done, or null.
+     * A map turned into a folder (Convert to Folder, see the README): its
+     * named files taken out into the project's folder root over it, asked
+     * in the map's page's own dialog (opened for it when it isn't): what's
+     * done, then each file the folder already has (Overwrite, Skip, for
+     * the rest too). `options` for the tests: `{to, yes, skip, noTrash}`
+     * (yes: nothing asked, the folder's files written over but for those
+     * in `skip`). What was done (`done`, as the page says it), `{error}`,
+     * or null when cancelled.
      */
     const toFolder = async (target, options = {}) => {
         const map = target instanceof Uri ? target.fsPath : target?.map ?? target
@@ -1499,51 +1555,78 @@ vscode.postMessage({type: 'ready'})
         const status = require('./project-new').mapStatus(map)
         if (status.state !== 'ok') {
             const why = {none: 'it is in no project', noGame: "its project has no game's folder", notRoot: "it isn't one of its project's roots", badRoot: `its project's root ${status.root} ${status.problem}`}[status.state]
-            window.showErrorMessage(`WC3: ${path.basename(map)} not converted: ${why}.`)
-            return {error: why}
+            return {error: `not converted: ${why}`}
         }
         const project = path.dirname(status.manifest)
-        if (!options.to && !options.yes) {
-            const over = roots.folderOver(project, map)
-            const go = await window.showInformationMessage(
-                `Convert ${path.basename(map)} to a folder?`,
-                {modal: true, detail: `Its files are written into ${over ? workspace.asRelativePath(over) + ', the project\'s folder root over it' : 'root/, made and written as a root right over it'}, which takes the map's place. A file in the folder is the map's file. The files written are taken out of the map; files without a name (a protected map's) can't be written into a folder: the map stays under it with only them. Their names leave its (listfile), which goes once empty. With every file named, the map is empty: it is moved to the trash. A copy of the map as it was is kept in .backup/ first.`},
-                'Convert',
-            )
-            if (go !== 'Convert') return null
+        // Asked in the map's page, in its own dialog (opened for a map
+        // right-clicked); the tests answer with `options`.
+        let ask = options.ask
+        if (!ask && !options.to && !options.yes) {
+            if (!mapPages.has(map)) await commands.executeCommand('vscode.openWith', Uri.file(map), 'wc3.map')
+            const end = Date.now() + 10000
+            while (!mapPages.get(map)?.ready && Date.now() < end) await new Promise(r => setTimeout(r, 100))
+            ask = mapPages.get(map)?.ask
+            if (!ask) return {error: "not converted: the map's page didn't open"}
+        }
+        const over = roots.folderOver(project, map)
+        let folder = options.to ?? over ?? path.join(project, 'root')
+        let dry
+        try {
+            dry = json(await fsRequest(FS_OP.EXTRACT, mapFolderUri(map), {to: Uri.file(folder), flags: FS_FLAG.DRY}))
+        } catch (e) {
+            return {error: `not converted: ${e.message}`}
+        }
+        // Paths as the project names them.
+        const rel = p => path.relative(project, p).split(path.sep).join('/') || '.'
+        if (ask) {
+            const answer = await ask({
+                title: `Convert ${path.basename(map)} to a folder`,
+                body: [
+                    {p: over ? `Its files go into \`${rel(folder)}/\`, the project's folder root over the map.` : `Its files go into \`${rel(folder)}/\`, made and written as \`root=root\` right over the map.`},
+                    {ul: [
+                        `**${dry.files}** named files are taken out of the map, and their names out of the project's \`(listfile)\` (which goes once it's empty).`,
+                        dry.unnamed ? `**${dry.unnamed}** files without a name stay in the map, under the folder (its \`_unknown\` shows them).` : 'Every file has a name: the emptied map is moved to the trash.',
+                        dry.conflicts.length ? `The folder already has **${dry.conflicts.length}** of them: you'll be asked about each.` : null,
+                        `A copy of the map as it is now goes into \`.backup/\` first.`,
+                    ].filter(Boolean)},
+                ],
+                buttons: [{id: 'convert', label: 'Convert', primary: true}, {id: 'cancel', label: 'Cancel'}],
+            })
+            if (answer.choice !== 'convert') return null
+        }
+        // The folder's files of the same names: each asked (or for all).
+        const skip = []
+        let always = null
+        for (const [i, name] of dry.conflicts.entries()) {
+            let choice = always ?? (options.skip ? (options.skip.includes(name) ? 'skip' : 'overwrite') : ask ? null : 'overwrite')
+            if (!choice) {
+                const left = dry.conflicts.length - i - 1
+                const answer = await ask({
+                    title: `\`${name.replace(/\\/g, '/')}\` is already in \`${rel(folder)}/\``,
+                    body: [
+                        {p: `The folder has its own \`${name}\`.`},
+                        {ul: ["**Overwrite**: the map's file is written over it.", "**Skip**: the folder's is kept; the map's copy still leaves the map (it's in the backup)."]},
+                        {p: `${i + 1} of ${dry.conflicts.length}`, note: true},
+                    ],
+                    check: left ? `Do the same for the other ${left}` : null,
+                    buttons: [{id: 'overwrite', label: 'Overwrite', primary: true}, {id: 'skip', label: 'Skip'}, {id: 'cancel', label: 'Cancel'}],
+                })
+                if (answer.choice === 'cancel' || !answer.choice) return null
+                choice = answer.choice
+                if (answer.all) always = choice
+            }
+            if (choice === 'skip') skip.push(name)
         }
         // Into the folder root over it; with none, root/ (root=root right
         // under the map, or under its (listfile)).
-        let folder = options.to ?? roots.folderFor(project, map)
-        let overwrite = !!options.overwrite
-        const busy = dir => {
-            try {
-                return fs.readdirSync(dir).length > 0
-            } catch {
-                return false
-            }
-        }
-        while (busy(folder) && !overwrite) {
-            const choice = await window.showWarningMessage(
-                `${workspace.asRelativePath(folder)} already exists and isn't empty.`,
-                {modal: true, detail: "Overwrite: the map's files written over those of the same names (the folder's other files kept). Or choose another place for the folder."},
-                'Overwrite', 'Choose Another Place…',
-            )
-            if (choice === 'Overwrite') overwrite = true
-            else if (choice === 'Choose Another Place…') {
-                const uri = await window.showSaveDialog({defaultUri: Uri.file(folder), saveLabel: 'Convert here', title: `The folder ${path.basename(map)} becomes`})
-                if (!uri) return null
-                folder = uri.fsPath
-            } else return null
-        }
+        if (!options.to) folder = roots.folderFor(project, map)
         // The map as it was, first: in .backup/.
         const backup = require('./project-new').backUp(project, map)
         let said
         try {
-            said = json(await fsRequest(FS_OP.EXTRACT, mapFolderUri(map), {to: Uri.file(folder), flags: overwrite ? FS_FLAG.OVERWRITE : 0}))
+            said = json(await fsRequest(FS_OP.EXTRACT, mapFolderUri(map), {to: Uri.file(folder), flags: FS_FLAG.OVERWRITE, data: new TextEncoder().encode(skip.join('\n'))}))
         } catch (e) {
-            window.showErrorMessage(`WC3: ${path.basename(map)} not converted: ${e.message}`)
-            return {error: e.message}
+            return {error: `not converted: ${e.message}`}
         }
         const kept = said.unnamed > 0
         // Its (listfile): the names taken out of it; emptied (or the map
@@ -1560,11 +1643,12 @@ vscode.postMessage({type: 'ready'})
         const rooted = roots.folderForMap(project, map, folder, kept)
         // Nothing left in it the folder hasn't: it goes.
         let removed = false
+        let trouble = ''
         if (listfile) {
             try {
                 await workspace.fs.delete(Uri.file(listfile), {useTrash: !options.noTrash})
             } catch (e) {
-                window.showWarningMessage(`WC3: ${path.basename(listfile)} couldn't be moved to the trash: ${e.message}`)
+                listfile = null
             }
         }
         if (!kept) {
@@ -1574,18 +1658,14 @@ vscode.postMessage({type: 'ready'})
                 await workspace.fs.delete(Uri.file(map), {useTrash: !options.noTrash})
                 removed = true
             } catch (e) {
-                window.showWarningMessage(`WC3: ${path.basename(map)} couldn't be moved to the trash: ${e.message}`)
+                trouble = ` ${path.basename(map)} couldn't be moved to the trash: ${e.message}`
             }
         }
-        const result = {...said, folder, rooted, kept, removed, listfile, backup}
-        const where = workspace.asRelativePath(folder)
-        window.showInformationMessage(
-            `WC3: ${said.written} files of ${path.basename(map)} written into ${where}` +
-            (rooted ? (kept ? `, the project's root over the map, and taken out of it; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : kept ? `; ${said.unnamed} files without a name stay only in the map.` : '.') +
-            (removed ? ` ${path.basename(map)} moved to the trash.` : '') + (listfile ? ' Its (listfile), emptied, too.' : '') + ` The map as it was: ${workspace.asRelativePath(backup)}.`,
-            'Reveal',
-        ).then(c => c && commands.executeCommand('revealInExplorer', Uri.file(folder)))
-        return result
+        // What was done, as the page says it (Markdown-ish, see its `md`).
+        const done = `**${said.written}** files taken out into \`${rel(folder)}/\`` + (said.skipped ? `, **${said.skipped}** skipped (the folder's kept)` : '') + '.' +
+            (kept ? ` **${said.unnamed}** files without a name stay in the map, under the folder.` : ` The map was emptied: moved to the trash.`) +
+            (listfile ? ' Its `(listfile)`, emptied, too.' : '') + ` The map as it was: \`${rel(backup)}\`.` + trouble
+        return {...said, folder, rooted, kept, removed, listfile, backup, done}
     }
 
     // A map's page VS Code shows without giving it to us: after its
@@ -1671,7 +1751,14 @@ vscode.postMessage({type: 'ready'})
         commands.registerCommand(OPEN_MAP, openMap),
         commands.registerCommand('wc3.maps.refresh', listRefresh),
         // A map turned into a folder (see `toFolder`).
-        commands.registerCommand(TO_FOLDER, (target, options) => toFolder(target, options)),
+        commands.registerCommand(TO_FOLDER, async (target, options) => {
+            const result = await toFolder(target, options)
+            const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+            const page = mapPages.get(map)
+            if (result && page) page.post({type: 'converted', result})
+            else if (result?.error) window.showErrorMessage(`WC3: ${path.basename(map)} ${result.error}`)
+            return result
+        }),
         // A map's names found again: its page opened, and asked there.
         commands.registerCommand(RESTORE_NAMES, async (target, deep = false) => {
             const map = target instanceof Uri ? target.fsPath : target?.map ?? target

@@ -70,6 +70,8 @@ const FS_FLAG = {
     RECURSIVE: 4,
     /** RESTORE_NAMES: every string of the map tried with every extension too. */
     DEEP: 8,
+    /** EXTRACT: nothing written, the files the folder has already said. */
+    DRY: 16,
 }
 
 /** File system errors, by wire code. */
