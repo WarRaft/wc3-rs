@@ -398,14 +398,26 @@ item's details are in its section below):
 
 ## Projects
 
-New Project… (the command, the WC3 Maps view's title and its welcome)
-makes an empty one in a folder: `wc3.bni` saying what each section is
-for, `map/` (the root, its files made by the World Editor, offered at
-once), `src/`, `icons/`, a `.gitignore` of `build/` and `.wc3/`. New
-Project from Map… (also on a `.w3x` / `.w3m` in the Explorer) puts
-`wc3.bni` beside the map, the map its root, kept or made a folder
-(Convert Map to Folder). Both ask for the game's folder: one another
-project names, another, or later (`extension/project-new.js`).
+A project is made from a folder or from a map, both on the Explorer's
+right click (`extension/project-new.js`):
+
+- **New Project…** (a folder; also the command, the WC3 Maps view's
+  title and its welcome): `wc3.bni` saying what each section is for,
+  `root/` its root (the map's files, made by the World Editor, offered
+  at once).
+- **New Project from Map…** (a `.w3x` / `.w3m`): the project in the
+  map's folder; the map as it was kept in `.backup/`, the project's own
+  copy `map.w3x` (`map.w3m`) the lowest root, `root/` over it (what
+  Convert Map to Folder takes out of the map goes there). A map in
+  `.backup/`, or in a folder that's a project already, makes none.
+
+Both make `.gitignore` or add the lines it lacks: `.DS_Store`, `build/`,
+`.wc3/`; from a map `.backup/`, and `map.w3x` itself when it's over
+90 MB (GitHub refuses files over 100 MB). Both ask for the game's
+folder: one remembered between runs (each one a project was made with,
+while it's still a game's folder), one another project of the workspace
+names, another (checked: War3.mpq, War3x.mpq, War3Patch.mpq or
+`.build.info` in it), or later.
 
 A folder with a **`wc3.bni`** file in it is a **project**, the way a folder
 with `Cargo.toml` is a Rust package. Every file in that folder and below

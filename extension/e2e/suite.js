@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-page-revived']
+const CURRENT = ['project-in-folder', 'project-from-map']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,6 +88,38 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'project-in-folder', run: async () => {
+            log('New Project on a folder: wc3.bni with root/ its root, .gitignore made')
+            const game = fs.readFileSync(manifest.fsPath, 'utf8').match(/^game="?([^"\n]+)"?$/m)[1]
+            const folder = path.join(path.dirname(map), 'fresh')
+            fs.rmSync(folder, {recursive: true, force: true})
+            fs.mkdirSync(folder)
+            fs.writeFileSync(path.join(folder, '.gitignore'), 'notes.txt\nbuild/')
+            check(await vscode.commands.executeCommand('wc3.project.new', {folder, game}) === folder, 'made')
+            const bni = fs.readFileSync(path.join(folder, 'wc3.bni'), 'utf8')
+            check(/^\[map\]\nroot=root$/m.test(bni), 'root=root')
+            check(bni.includes(`game=${JSON.stringify(game)}`) || bni.includes(`game=${game}`), 'game=')
+            check(fs.statSync(path.join(folder, 'root')).isDirectory(), 'root/ made')
+            check(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8') === 'notes.txt\nbuild/\n.DS_Store\n.wc3/\n', '.gitignore: its own lines kept, the missing added')
+        }},
+        {name: 'project-from-map', run: async () => {
+            log('New Project from Map: the original in .backup/, map.w3x the lowest root, root/ over it')
+            const game = fs.readFileSync(manifest.fsPath, 'utf8').match(/^game="?([^"\n]+)"?$/m)[1]
+            const folder = path.join(path.dirname(map), 'from-map')
+            fs.rmSync(folder, {recursive: true, force: true})
+            fs.mkdirSync(folder)
+            const original = path.join(folder, 'Last Guards.w3x')
+            fs.copyFileSync(map, original)
+            const size = fs.statSync(original).size
+            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(original), {game}) === folder, 'made')
+            check(!fs.existsSync(original), 'the map moved')
+            check(fs.statSync(path.join(folder, '.backup', 'Last Guards.w3x')).size === size, 'the original in .backup/')
+            check(fs.statSync(path.join(folder, 'map.w3x')).size === size, 'the project\'s copy map.w3x')
+            check(/^\[map\]\nroot=map\.w3x\nroot=root$/m.test(fs.readFileSync(path.join(folder, 'wc3.bni'), 'utf8')), 'roots: map.w3x, then root')
+            check(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8') === '.DS_Store\nbuild/\n.wc3/\n.backup/\n', '.gitignore made (the map under 90 MB not in it)')
+            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(folder, '.backup', 'Last Guards.w3x')), {game}) === null && !fs.existsSync(path.join(folder, '.backup', 'wc3.bni')), 'a backup: no project made of it')
+            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(folder, 'map.w3x')), {game}) === null, 'a project\'s map: not made again')
+        }},
         {name: 'map-page-revived', run: async () => {
             log("A map's tab shown with no page of ours (VS Code didn't give it back after its extension host restarted): opened again")
             const uri = vscode.Uri.file(map)

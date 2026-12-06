@@ -2,19 +2,22 @@
 
 /**
  * A new project, so people meet `wc3.bni` (the project: its game, its
- * map's roots, its code, its builds) by making one:
+ * map's roots, its code, its builds) by making one, from a folder or
+ * from a map (both on the Explorer's right click):
  *
- * - **New Project…**: an empty one in a folder: `wc3.bni` saying what
- *   each section is for, `map/` (the map's root: its files, which the
- *   World Editor makes when asked), `src/` (the code), `icons/` (the
- *   icons' sources); then the World Editor offered, to make the map.
- * - **New Project from Map…** (also on a `.w3x` / `.w3m` in the
- *   Explorer): `wc3.bni` beside the map, the map its root, kept as it is
- *   or made a folder (Convert Map to Folder: its files in version
- *   control).
+ * - **New Project…** (a folder): `wc3.bni` saying what each section is
+ *   for, `root/` its root (the map's files, which the World Editor makes
+ *   when asked); then the World Editor offered, to make the map.
+ * - **New Project from Map…** (a `.w3x` / `.w3m`): the project in its
+ *   folder; the map kept as it was in `.backup/`, the project's own copy
+ *   `map.w3x` (`map.w3m`) the lowest root, `root/` over it (the
+ *   map's files taken out go there: Convert Map to Folder).
  *
- * Both ask for the game's folder (one other projects of the workspace
- * name, another, or later) and open `wc3.bni`.
+ * Both: `.gitignore` made or the lines it lacks added (`.DS_Store`,
+ * `build/`, `.wc3/`; `.backup/`, and `map.w3x` itself over 90 MB:
+ * GitHub's limit); the game's folder asked (one remembered between runs,
+ * one another project of the workspace names, another checked to be one,
+ * or later); `wc3.bni` opened.
  */
 
 const fs = require('fs')
@@ -28,29 +31,44 @@ const value = v => /^[\w./:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').repl
  * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
  * the MCP server's `project_new` writes the same), a value left out a
  * comment showing one.
- * @param {{game?: string, root?: string, code?: string, icons?: boolean}} o
+ * @param {{game?: string, roots?: string[], code?: string, icons?: boolean}} o
  */
 function manifest(o) {
     const template = fs.readFileSync(path.join(__dirname, 'wc3.bni.template'), 'utf8')
     return template
         .replace('{game}', o.game ? `game=${value(o.game)}` : '// game="C:/Games/Warcraft III"')
-        .replace('{root}', o.root ? `root=${value(o.root)}` : '// root=map')
+        .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${value(r)}`).join('\n') : '// root=root')
         .replace('{code}', o.code ? `sources=${value(o.code)}` : '// sources=src')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
 }
 
+/** Is `dir` a game's folder: a Warcraft III install (its archives) or a Reforged one (CASC storage)? */
+function isGame(dir) {
+    try {
+        const names = new Set(fs.readdirSync(dir).map(n => n.toLowerCase()))
+        return ['war3.mpq', 'war3x.mpq', 'war3patch.mpq', '.build.info'].some(n => names.has(n))
+    } catch {
+        return false
+    }
+}
+
+/** The games remembered between runs (each one a project was made with), still there. */
+const GAMES = 'wc3.games'
+const remembered = context => (context.globalState.get(GAMES) ?? []).filter(isGame)
+const remember = (context, game) => context.globalState.update(GAMES, [game, ...remembered(context).filter(g => g !== game)].slice(0, 20))
+
 /**
- * The game's folder: one another project of the workspace names, another
- * (picked), or none for now.
+ * The game's folder: one remembered or another project of the workspace
+ * names, another (picked, and checked that it is one), or none for now.
  * @returns {Promise<string | null | undefined>} undefined: cancelled
  */
-async function askGame() {
-    const known = new Set()
+async function askGame(context) {
+    const known = new Set(remembered(context))
     for (const f of await workspace.findFiles('**/wc3.bni', '**/node_modules/**', 50)) {
         try {
             for (const m of fs.readFileSync(f.fsPath, 'utf8').matchAll(/^\s*game\s*=\s*"?([^"\n]+?)"?\s*$/gm)) {
                 const g = path.resolve(path.dirname(f.fsPath), m[1])
-                if (fs.existsSync(g)) known.add(g)
+                if (isGame(g)) known.add(g)
             }
         } catch {}
     }
@@ -59,18 +77,52 @@ async function askGame() {
         {label: '$(folder-opened) Choose the Game\'s Folder…', description: 'Warcraft III 1.26, a Reforged install, UjAPI …', pick: true},
         {label: '$(circle-slash) Later', description: 'game= in wc3.bni, when you have it', game: null},
     ]
-    const picked = await window.showQuickPick(items, {title: 'The game the project is for', placeHolder: 'Its files are under the map\'s'})
-    if (!picked) return undefined
-    if (!picked.pick) return picked.game
-    const folder = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, title: 'The game\'s folder', openLabel: 'This Game'})
-    return folder?.[0]?.fsPath ?? undefined
+    for (;;) {
+        const picked = await window.showQuickPick(items, {title: 'The game the project is for', placeHolder: 'Its files are under the map\'s'})
+        if (!picked) return undefined
+        if (!picked.pick) {
+            if (picked.game) await remember(context, picked.game)
+            return picked.game
+        }
+        const folder = (await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, title: 'The game\'s folder', openLabel: 'This Game'}))?.[0]?.fsPath
+        if (!folder) continue
+        if (isGame(folder)) {
+            await remember(context, folder)
+            return folder
+        }
+        window.showWarningMessage(`${folder} isn't a game's folder: no War3.mpq, War3x.mpq, War3Patch.mpq (Warcraft III) nor .build.info (Reforged) in it.`)
+    }
 }
+
+/** The folders and files of ours that stay out of version control. */
+const IGNORED = ['.DS_Store', 'build/', '.wc3/']
+
+/**
+ * `.gitignore` made, or the lines it lacks added to it (one it has, by
+ * its text, left as it is).
+ */
+function ignore(project, lines) {
+    const file = path.join(project, '.gitignore')
+    const was = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    const has = new Set(was.split(/\r?\n/).map(l => l.trim()))
+    const add = lines.filter(l => !has.has(l))
+    if (!add.length && fs.existsSync(file)) return
+    fs.writeFileSync(file, was + (was && !was.endsWith('\n') ? '\n' : '') + add.map(l => l + '\n').join(''))
+}
+
+/** A map this big (90 MB: GitHub refuses files over 100 MB) stays out of version control. */
+const BIG = 90 * 1024 * 1024
 
 /** `dir`'s path as `wc3.bni` in `project` writes it. */
 const relative = (project, dir) => {
     const rel = path.relative(project, dir)
     return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : dir).split(path.sep).join('/')
 }
+
+/** The project's folder root: the map's files (the World Editor's, a map's taken out). */
+const ROOT = 'root'
+/** Where a map a project was made of is kept as it was. */
+const BACKUP = '.backup'
 
 /** `wc3.bni` opened, its folder in the workspace offered when it isn't. */
 async function open(project) {
@@ -89,8 +141,9 @@ async function open(project) {
  */
 function registerNewProject(context) {
     /**
-     * New Project… (see the header). `given` instead of asking: the tests.
-     * @param {{folder?: string, game?: string | null, map?: boolean}} [given]
+     * New Project… (see the header): in `given.folder`, the folder
+     * right-clicked, or one picked. `given.game` instead of asking: the tests.
+     * @param {{folder?: string, game?: string | null}} [given]
      */
     const empty = async (given = {}) => {
         let folder = given.folder
@@ -104,14 +157,12 @@ function registerNewProject(context) {
             await window.showTextDocument(Uri.file(path.join(folder, 'wc3.bni')))
             return null
         }
-        const game = 'game' in given ? given.game : await askGame()
+        const game = 'game' in given ? given.game : await askGame(context)
         if (game === undefined) return null
-        for (const dir of ['map', 'src', 'icons']) fs.mkdirSync(path.join(folder, dir), {recursive: true})
-        fs.writeFileSync(path.join(folder, 'wc3.bni'), manifest({game: game ? relative(folder, game) : undefined, root: 'map', code: 'src', icons: true}))
-        // Build output and what's made of the sources stay out of version control.
-        const ignore = path.join(folder, '.gitignore')
-        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, 'build/\n.wc3/\n')
-        if (given.folder) return folder
+        fs.mkdirSync(path.join(folder, ROOT), {recursive: true})
+        fs.writeFileSync(path.join(folder, 'wc3.bni'), manifest({game: game ? relative(folder, game) : undefined, roots: [ROOT]}))
+        ignore(folder, IGNORED)
+        if ('game' in given) return folder
         await open(folder)
         const go = await window.showInformationMessage('The project has no map yet: make one in the World Editor (its tileset, ground and size)?', 'Make the Map')
         if (go === 'Make the Map') await commands.executeCommand('wc3.editor.open', Uri.file(path.join(folder, 'wc3.bni')))
@@ -119,9 +170,10 @@ function registerNewProject(context) {
     }
 
     /**
-     * New Project from Map… (see the header).
+     * New Project from Map… (see the header): the project in the map's
+     * folder.
      * @param {import('vscode').Uri} [uri]
-     * @param {{game?: string | null, keep?: boolean}} [given]
+     * @param {{game?: string | null}} [given]
      */
     const fromMap = async (uri, given = {}) => {
         let map = uri instanceof Uri ? uri.fsPath : undefined
@@ -131,34 +183,42 @@ function registerNewProject(context) {
         }
         if (!map) return null
         const project = path.dirname(map)
+        if (path.basename(project) === BACKUP) {
+            window.showWarningMessage(`${path.basename(map)} is a backup a project keeps as the map was; the project is ${path.dirname(project)}.`)
+            return null
+        }
         if (fs.existsSync(path.join(project, 'wc3.bni'))) {
             window.showWarningMessage(`There's a project there already (${path.join(project, 'wc3.bni')}): its wc3.bni opened; add the map as a root in [map] if it isn't one.`)
             await window.showTextDocument(Uri.file(path.join(project, 'wc3.bni')))
             return null
         }
-        let keep = given.keep
-        if (keep === undefined) {
-            const how = await window.showQuickPick([
-                {label: '$(folder) Make It a Folder', description: 'recommended', detail: 'Its files written into a folder beside it, the project\'s root: each file in version control, the map built of them', keep: false},
-                {label: '$(file-zip) Keep the Map', detail: 'The map itself the root, as it is: its files edited inside it', keep: true},
-            ], {title: `A project of ${path.basename(map)}`})
-            if (!how) return null
-            keep = how.keep
+        const base = `map${path.extname(map).toLowerCase()}`
+        const same = path.basename(map).toLowerCase() === base
+        if (!same && fs.existsSync(path.join(project, base))) {
+            window.showWarningMessage(`${path.join(project, base)} is there already: the project's map would be it. Move it away first.`)
+            return null
         }
-        const game = 'game' in given ? given.game : await askGame()
+        const game = 'game' in given ? given.game : await askGame(context)
         if (game === undefined) return null
-        fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, root: path.basename(map)}))
-        const ignore = path.join(project, '.gitignore')
-        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, 'build/\n.wc3/\n')
-        // The folder in the map's place among the roots (Convert Map to Folder does it).
-        if (!keep) await commands.executeCommand('wc3.map.toFolder', Uri.file(map), 'game' in given ? {to: path.join(project, path.basename(map, path.extname(map)))} : {})
+        // The original kept as it was, out of version control; the
+        // project's own copy the lowest root.
+        const backups = path.join(project, BACKUP)
+        fs.mkdirSync(backups, {recursive: true})
+        let backup = path.join(backups, path.basename(map))
+        for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${path.basename(map, path.extname(map))} (${n})${path.extname(map)}`)
+        fs.copyFileSync(map, backup)
+        if (!same) fs.renameSync(map, path.join(project, base))
+        fs.mkdirSync(path.join(project, ROOT), {recursive: true})
+        fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [base, ROOT]}))
+        ignore(project, [...IGNORED, `${BACKUP}/`, ...(fs.statSync(backup).size > BIG ? [`/${base}`] : [])])
         if ('game' in given) return project
         await open(project)
         return project
     }
 
     context.subscriptions.push(
-        commands.registerCommand('wc3.project.new', given => empty(given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
+        // From the Explorer: the folder right-clicked.
+        commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: given.fsPath} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.project.fromMap', (uri, given) => fromMap(uri, given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
     )
 }

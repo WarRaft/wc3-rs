@@ -630,6 +630,11 @@
       ],
       "explorer/context": [
         {
+          "command": "wc3.project.new",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.project.fromMap",
           "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i",
           "group": "navigation"
