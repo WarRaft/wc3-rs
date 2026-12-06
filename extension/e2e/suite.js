@@ -90,9 +90,9 @@ async function steps(only) {
     const STEPS = [
         {name: 'hex-failed', run: async () => {
             log("A model the editor can't read: its bytes in the hex editor (a canvas), the error over them, what was read marked")
-            // MDLX, VERS 800, MODL whose name has bytes after its end.
+            // MDLX, VERS 800, MODL whose name has a '"' (no MDL text says one; bytes after its end it keeps).
             const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
-            const name = Buffer.alloc(80); name.write('a\0junk', 'latin1')
+            const name = Buffer.alloc(80); name.write('a"b', 'latin1')
             const modl = Buffer.concat([name, Buffer.alloc(260), Buffer.alloc(28), u32(0)])
             const bad = path.join(root, 'Bad.mdx')
             fs.writeFileSync(bad, Buffer.concat([Buffer.from('MDLX'), Buffer.from('VERS'), u32(4), u32(800), Buffer.from('MODL'), u32(modl.length), modl]))
@@ -101,8 +101,8 @@ async function steps(only) {
             const key = vscode.Uri.file(bad).toString()
             const seen = await until(() => (hex.shown.get(key)?.drawn || hex.shown.get(key)?.pageError) && hex.shown.get(key), 'the hex editor opened in its place').catch(e => { throw new Error(e.message + ': ' + JSON.stringify(hex.shown.get(key) ?? null, (k, v) => k === 'document' ? undefined : v)) })
             check(!seen.pageError, `its page fine${seen.pageError ? `, not: ${seen.pageError}` : ''}`)
-            check(/name with bytes after its end/.test(seen.failure?.message ?? ''), `the error over it (${seen.failure?.message})`)
-            check(seen.failure.at > 20 && seen.failure.at < seen.drawn.size, `where it stopped: 0x${seen.failure.at?.toString(16)} of ${seen.drawn.size}`)
+            check(/a name with '"'/.test(seen.failure?.message ?? ''), `the error over it (${seen.failure?.message})`)
+            check(seen.failure.at >= 0x18 && seen.failure.at < seen.drawn.size, `where it stopped: 0x${seen.failure.at?.toString(16)} of ${seen.drawn.size}`)
             check(seen.drawn.sel === seen.failure.at, 'that byte picked')
             check(seen.drawn.canvas[0] === Math.round(seen.drawn.canvas[0]) && seen.drawn.dpr >= 1, `drawn at the pixel ratio ${seen.drawn.dpr} (${seen.drawn.canvas})`)
             await shot('hex-failed')
