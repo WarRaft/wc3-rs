@@ -6,7 +6,10 @@ here as text and in visual editors (a World Editor of its own, trigger,
 object, AI, info editors, model viewer), built into a `.w3x`, run in the
 game. Its one binary `wc3` is the language server (`wc3 server`), the MCP
 server (`wc3 mcp`), the build and more; the extension is in `extension/`.
-The public page is `extension/README.md` (Marketplace), not this file.
+The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
+`--readme-path`); this file is the repository's.
+
+<a href="https://send.monobank.ua/jar/7uKvD6jK8T"><img src="extension/images/donate.svg" alt="Donate via monobank jar" width="200" height="52"></a>
 
 ## At a glance
 
