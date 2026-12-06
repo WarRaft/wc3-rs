@@ -211,6 +211,8 @@ pub struct Workspace {
     /// file last changed, and the triggers with the names they were read
     /// with (`refresh_triggers_beside`).
     beside: HashMap<PathBuf, (Option<std::time::SystemTime>, Option<Beside>)>,
+    /// AngelScript's engines, natives registered (`angelscript::compile`).
+    as_engines: crate::angelscript::Engines,
 }
 
 /// A map's triggers read from its `war3map.wtg`, and the names (the
@@ -670,6 +672,9 @@ impl Workspace {
         let _busy = crate::status::busy(format!("Checking frames in {} files", frames.len()));
         named.extend(self.check_frames(&frames).into_iter().map(|(id, d)| (id, d, Vec::new())));
         drop(_busy);
+        // An AngelScript file analyzed: its map's script built again by
+        // AngelScript's compiler, what it says in each of its files.
+        named.extend(self.check_angelscript(&analyzed).into_iter().map(|(id, d)| (id, d, Vec::new())));
         let analyzed: HashSet<String> = analyzed.into_iter().collect();
         let mut ids: Vec<String> = analyzed.iter().cloned().collect();
         for (id, diags, at_macros) in named {
@@ -697,6 +702,53 @@ impl Workspace {
             let mut diagnostics = analysis::suppress(&e.doc, e.settings.as_deref(), diagnostics);
             diagnostics.sort_by_key(|d| (d.range.start.line, d.range.start.character));
             out.push(ServerMsg::File { id: id.clone(), version: e.doc.version, diagnostics, tokens: e.tokens.clone(), generated: e.generated });
+        }
+        out
+    }
+
+    /// The maps of the AngelScript files `ids` (each project's lookup)
+    /// built by AngelScript's own compiler (`angelscript::compile`): every
+    /// AngelScript file of those maps with what it says in it (nothing:
+    /// none). A file's text is the editor's when it's in the model.
+    fn check_angelscript(&mut self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+        let mut lookups: Vec<crate::game::Lookup> = Vec::new();
+        for id in ids {
+            let Some(path) = self.files.get(id).filter(|e| !e.game && e.doc.language == Language::AngelScript).and_then(|e| e.doc.path.clone()) else { continue };
+            let lookup = self.lookup(&path);
+            if lookup != crate::game::Lookup::default() && !lookups.contains(&lookup) {
+                lookups.push(lookup);
+            }
+        }
+        let mut out = Vec::new();
+        for lookup in lookups {
+            let _busy = crate::status::busy("Building the map's AngelScript");
+            let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
+            // The files of this map: theirs whatever it says.
+            let mine: Vec<(String, PathBuf)> = self
+                .files
+                .iter()
+                .filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript)
+                .filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?)))
+                .collect();
+            let mine: Vec<(String, PathBuf)> = mine.into_iter().filter(|(_, p)| self.lookup(p) == lookup).collect();
+            let Some((_, first)) = mine.first() else { continue };
+            let natives = self.settings_for(first).map(|p| p.as_natives.clone()).unwrap_or_default();
+            let files = &self.files;
+            let read = |name: &str| -> Option<(String, Vec<u8>)> {
+                let (bytes, source) = game.read(name)?;
+                match source {
+                    crate::game::Source::File(p) => {
+                        let text = files.get(&path_id(&p)).map(|e| e.doc.text.clone().into_bytes());
+                        Some((p.to_string_lossy().into_owned(), text.unwrap_or(bytes)))
+                    }
+                    _ => Some((name.to_string(), bytes)),
+                }
+            };
+            let Some(messages) = crate::angelscript::compile(&self.as_engines, &natives, &read) else { continue };
+            for (id, path) in mine {
+                let text = &self.files[&id].doc.text;
+                out.push((id.clone(), crate::angelscript::diagnostics(&messages, &path.to_string_lossy(), text)));
+            }
         }
         out
     }

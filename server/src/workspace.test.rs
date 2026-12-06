@@ -1621,3 +1621,37 @@ fn a_maps_own_script_without_its_style_said() {
         .collect();
     assert!(!rules.iter().any(|r| r == parser_rs::rule::EMPTY_BRANCH || r == parser_rs::rule::UNUSED_LOCAL), "{rules:?}");
 }
+
+/// The map's AngelScript built by AngelScript's own compiler: its
+/// `#include`d file's problems said in it (`[as] natives=` its `Jass::`),
+/// with the editor's text; none in the script that includes it.
+#[test]
+fn angelscript_built_by_its_compiler() {
+    let tmp = project("ws-as", &[
+        ("wc3.bni", "[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n"),
+        ("root/common.j", "type agent extends handle\ntype unit extends agent\nnative GetUnitX takes unit u returns real\n"),
+        ("root/war3map.as", "#include \"AS\\\\a.as\"\nvoid main() { }\n"),
+        ("root/AS/a.as", "void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n    int y = missing;\n}\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    let compiler = |ws: &mut Workspace, file: &str| -> Vec<(u32, String)> {
+        let id = path_id(&tmp.0.join(file));
+        let mut found = Vec::new();
+        for m in ws.take_reports() {
+            if let ServerMsg::File { id: i, diagnostics, .. } = m
+                && i == id
+            {
+                found = diagnostics.iter().filter(|d| d.rule == crate::angelscript::RULE).map(|d| (d.range.start.line, d.message.clone())).collect();
+            }
+        }
+        found
+    };
+    let a = compiler(&mut ws, "root/AS/a.as");
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(a[0].0, 3);
+    assert!(a[0].1.contains("missing"), "{a:?}");
+    // Fixed in the editor: nothing said.
+    let id = path_id(&tmp.0.join("root/AS/a.as"));
+    ws.open(id, Some(tmp.0.join("root/AS/a.as")), Language::AngelScript, 2, "void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n}\n".into());
+    assert_eq!(compiler(&mut ws, "root/AS/a.as"), Vec::new());
+}

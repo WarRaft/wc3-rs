@@ -21,6 +21,7 @@ jass-rs = { path = "../../jass-rs" }
 zinc-rs = { path = "../../zinc-rs" }
 lua-rs = { path = "../../lua-rs" }
 as-rs = { path = "../../as-rs" }
+as-cpp = { path = "../../as-cpp" }
 bni-rs = { path = "../../bni-rs" }
 slk-rs = { path = "../../slk-rs" }
 wts-rs = { path = "../../wts-rs" }

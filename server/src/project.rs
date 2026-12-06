@@ -122,6 +122,10 @@ pub struct Project {
     /// program (`war3map.jvm`) built of the map's code too (`vm=1` in
     /// `war3map.bni`), left out wc3-run compiles the `war3map.j` built.
     pub vm: Option<bool>,
+    /// `[as] natives=`: JASS files of the map (its lookup's names) whose
+    /// natives and globals AngelScript's compiler sees in `Jass::`;
+    /// `Scripts\common.j` when none.
+    pub as_natives: Vec<String>,
 }
 
 /// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
@@ -632,6 +636,13 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     let name = item.key.as_ref().expect("key_of returned a key");
                     if (language, key) == ("jass", "file") {
                         read_strict_file(root, item, &mut project, &mut issues);
+                        continue;
+                    }
+                    if (language, key) == ("as", "natives") {
+                        match item.fields.as_slice() {
+                            [f] if !f.text().trim().is_empty() => project.as_natives.push(f.text().trim().trim_matches('"').to_string()),
+                            _ => issues.push(at_name(name, Level::Error, "'natives' is a JASS file of the map (AS\\Native\\common.j)".into())),
+                        }
                         continue;
                     }
                     if (language, key) == ("jass", "vm") {

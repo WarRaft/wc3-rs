@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['hex-failed']
+const CURRENT = ['as-compiler']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,38 +88,39 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'hex-failed', run: async () => {
-            log("A model the editor can't read: its bytes in the hex editor (a canvas), the error over them, what was read marked")
-            // MDLX, VERS 800, MODL whose name has a '"' (no MDL text says one; bytes after its end it keeps).
-            const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
-            const name = Buffer.alloc(80); name.write('a"b', 'latin1')
-            const modl = Buffer.concat([name, Buffer.alloc(260), Buffer.alloc(28), u32(0)])
-            const bad = path.join(root, 'Bad.mdx')
-            fs.writeFileSync(bad, Buffer.concat([Buffer.from('MDLX'), Buffer.from('VERS'), u32(4), u32(800), Buffer.from('MODL'), u32(modl.length), modl]))
-            const hex = {shown: api.hex}
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(bad))
-            const key = vscode.Uri.file(bad).toString()
-            const seen = await until(() => (hex.shown.get(key)?.drawn || hex.shown.get(key)?.pageError) && hex.shown.get(key), 'the hex editor opened in its place').catch(e => { throw new Error(e.message + ': ' + JSON.stringify(hex.shown.get(key) ?? null, (k, v) => k === 'document' ? undefined : v)) })
-            check(!seen.pageError, `its page fine${seen.pageError ? `, not: ${seen.pageError}` : ''}`)
-            check(/a name with '"'/.test(seen.failure?.message ?? ''), `the error over it (${seen.failure?.message})`)
-            check(seen.failure.at >= 0x18 && seen.failure.at < seen.drawn.size, `where it stopped: 0x${seen.failure.at?.toString(16)} of ${seen.drawn.size}`)
-            check(seen.drawn.sel === seen.failure.at, 'that byte picked')
-            check(seen.drawn.canvas[0] === Math.round(seen.drawn.canvas[0]) && seen.drawn.dpr >= 1, `drawn at the pixel ratio ${seen.drawn.dpr} (${seen.drawn.canvas})`)
-            await shot('hex-failed')
-            // A range (Shift): every number it's enough for, both byte orders.
-            seen.panel.webview.postMessage({type: 'select', from: 0, to: 3})
-            const side = await until(() => hex.shown.get(key)?.side, 'the side for 4 bytes')
-            check(side.includes('4 bytes selected') && side.includes('1481393229') && side.includes('1296321624') && !side.includes('int64'), '"MDLX": uint32 1481393229 little endian, 1296321624 big, no 64-bit')
-            hex.shown.get(key).side = null
-            seen.panel.webview.postMessage({type: 'select', from: 0, to: 9})
-            const ten = await until(() => hex.shown.get(key)?.side, 'the side for 10 bytes')
-            check(ten.includes('10 bytes selected') && ten.includes('float64'), '10 bytes: the 64-bit ones too')
-            await shot('hex-range')
-            // Any file by its right click; Save As copies it.
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            await vscode.commands.executeCommand('wc3.hex.open', manifest)
-            await until(() => hex.shown.get(manifest.toString())?.drawn, 'wc3.bni in the hex editor')
-            check(!hex.shown.get(manifest.toString()).failure, 'no error over it')
+        {name: 'as-compiler', run: async () => {
+            log("AngelScript: the map's script built by AngelScript's own compiler (as-cpp), an included file's problem said in it, gone once it's fixed in the editor")
+            const dir = path.join(root, 'as-project')
+            const files = {
+                'wc3.bni': '[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n',
+                'root/common.j': 'type agent extends handle\ntype unit extends agent\nnative GetUnitX takes unit u returns real\n',
+                'root/war3map.as': '#include "AS\\\\a.as"\nvoid main() { }\n',
+                'root/AS/a.as': 'void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n    int y = missing;\n}\n',
+            }
+            for (const [rel, text] of Object.entries(files)) {
+                fs.mkdirSync(path.dirname(path.join(dir, rel)), {recursive: true})
+                fs.writeFileSync(path.join(dir, rel), text)
+            }
+            const uri = vscode.Uri.file(path.join(dir, 'root', 'AS', 'a.as'))
+            const doc = await vscode.workspace.openTextDocument(uri)
+            await vscode.window.showTextDocument(doc)
+            const said = await until(() => vscode.languages.getDiagnostics(uri).find(d => /missing/.test(d.message)), "the compiler's error in a.as", 60000)
+            check(said.range.start.line === 3, `at line 4: ${said.message}`)
+            check(!vscode.languages.getDiagnostics(uri).some(d => /Jass::|nil|GetUnitX/.test(d.message)), "the natives in Jass::, nil: nothing said of them")
+            const script = vscode.Uri.file(path.join(dir, 'root', 'war3map.as'))
+            await vscode.workspace.openTextDocument(script)
+            await sleep(1500)
+            const inScript = vscode.languages.getDiagnostics(script)
+            check(!inScript.some(d => d.severity === vscode.DiagnosticSeverity.Error), `war3map.as, its #include: nothing wrong${inScript.length ? ` (${inScript.map(d => d.message).join('; ')})` : ''}`)
+            const unused = vscode.languages.getDiagnostics(uri).find(d => /unused variable 'x'/.test(d.message))
+            check(unused && unused.range.start.line === 2 && unused.range.start.character === 10 && unused.range.end.character === 11, `an unused variable said at its name (${unused && JSON.stringify(unused.range)})`)
+            await shot('as-compiler')
+            const fix = new vscode.WorkspaceEdit()
+            fix.delete(uri, new vscode.Range(3, 0, 4, 0))
+            await vscode.workspace.applyEdit(fix)
+            await until(() => !vscode.languages.getDiagnostics(uri).some(d => /missing/.test(d.message)), 'nothing said once fixed (unsaved)', 30000)
+            check(true, 'fixed in the editor, not saved: nothing said')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

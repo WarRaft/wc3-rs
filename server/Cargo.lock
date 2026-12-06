@@ -15,6 +15,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "as-cpp"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "as-rs"
 version = "0.1.0"
 dependencies = [
@@ -1194,6 +1201,7 @@ dependencies = [
 name = "wc3-server"
 version = "0.1.0"
 dependencies = [
+ "as-cpp",
  "as-rs",
  "blp",
  "bni-rs",
