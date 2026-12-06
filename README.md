@@ -2216,7 +2216,7 @@ What the game reads in a text it shows, in BNI values (`war3mapSkin.txt`,
 
 ## Fixes
 
-**The Fix button** (wand, over a JASS file: `wc3.fix`) rewrites what has
+**The Fix button** (wand, over a JASS file: `wc3.fix`; MCP `code_fix`) rewrites what has
 one meaning only, as unsaved edits: `jass_rs::fix` (rules in the
 [jass-rs README](../jass-rs/README.md#fixes)), the server's `Fix` query
 (`fix.rs`). Each fix is named, all on; `[fix] <name>=0` turns one off.
@@ -2246,6 +2246,7 @@ redundant-parentheses=0
 | fix | where | what goes |
 |---|---|---|
 | `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
+| `unused-local` | any JASS | a local its function never names, its line, when its value calls nothing (literals, `null`, `function F`, arithmetic of those but `/`, `%`) |
 | `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, doubled |
 | `redundant-call` | not strict | `call` before a call |
 | `redundant-set` | not strict | `set` before an assignment |
