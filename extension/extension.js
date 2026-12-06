@@ -2997,6 +2997,23 @@ function registerExpand(context) {
                 return answer ? answer.text : '// The language server did not answer.\n'
             },
         }),
+        // Fix: every fix the project's [fix] leaves on, in the file and the
+        // code it goes with (a map's war3map.j alone), as unsaved edits.
+        commands.registerCommand('wc3.fix', async () => {
+            const doc = window.activeTextEditor?.document
+            if (!doc || doc.languageId !== 'jass' || !hasPath(doc.uri)) return window.showWarningMessage('WC3: open a JASS file first.')
+            const answer = await query(QUERY.FIX, idOf(doc), {line: 0, character: 0})
+            if (!answer) return window.showErrorMessage('WC3: the language server did not answer.')
+            if (!answer.locations.length) return window.showInformationMessage('WC3 Fix: nothing to fix.')
+            const edit = new WorkspaceEdit()
+            for (const l of answer.locations) edit.replace(uriOf(l.id), toLocation(l).range, l.name)
+            await workspace.applyEdit(edit)
+            const said = JSON.parse(answer.text || '{}')
+            const counts = Object.entries(said.counts || {})
+            const places = counts.reduce((n, [, c]) => n + c, 0)
+            const files = answer.locations.length
+            window.showInformationMessage(`WC3 Fix: ${places} ${places === 1 ? 'place' : 'places'}${files > 1 ? ` in ${files} files` : ''} (${counts.map(([k, c]) => `${k} ${c}`).join(', ')}), not saved.`)
+        }),
         commands.registerCommand('wc3.expandMacros', async uri => {
             const src = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
             if (!src) return window.showWarningMessage('WC3: open a JASS file first.')

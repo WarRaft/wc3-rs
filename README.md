@@ -17,7 +17,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   - `server/src/` — the language server and project model (crate
     `wc3_server`, also a library for wc3-mcp): `workspace.rs` (files,
     checks, reports), `index.rs` (symbols, hover, rawcodes, jassdoc),
-    `analysis.rs`, `rename.rs`, `format.rs`, `hints.rs`, `project.rs`
+    `analysis.rs`, `rename.rs`, `format.rs`, `fix.rs`, `hints.rs`, `project.rs`
     (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
     `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
     `angelscript.rs` + `as_worker.rs` (AngelScript's compiler in a worker
@@ -252,6 +252,7 @@ uglify=1
 | `[jass]` | `string_limit`, `concat_limit` | bytes, 0 none | `long-string`: 1023 a literal, 4092 a concatenation (vanilla; UjAPI and Reforged keep more) |
 | `[as]` | `natives` | JASS files | what AngelScript's `Jass::` registers (default `common.j`, `common.ai`) |
 | `[lint]` | a rule or group id | `off`, `warning`, `error` | [Lint](#lint); set twice: the last |
+| `[fix]` | a fix's name | `1`, `0` (all `1` by default) | [Fixes](#fixes): what the Fix button makes |
 | `[external]` | a tool's name | program and first arguments, BNI strings (`"wine","tools/ObjectMerger.exe"`; with a `/`: project-relative) | what `//! external NAME` runs |
 | `[test]` | `build` | a build's name | what Test Map builds; the default without |
 | `[test]` | `game` | a path | Test Map's game folder; the last `[project] game` with `War3.exe` without |
@@ -280,7 +281,7 @@ several on a line (error), missing or not a folder / listed twice
 names, a taken name, a second unnamed (error); an `out` inside a root or
 `sources` (error, the build won't run); a flag not `1`/`0` (error); an
 unknown lint rule or group (warning), a level not `off`/`warning`/`error`
-(error).
+(error); an unknown fix (warning), a fix not `1`/`0` (error).
 
 **Paths in the editor** (`paths.rs`): every folder of a `game=`,
 `sources=`, `exclude=`, `root=` value links (reveal in Explorer, else
@@ -2195,6 +2196,42 @@ selection formats its lines with levels from the whole file; a string's
 inside stays, a block comment's moves with its first line. Rules per
 language in `jass-rs`, `zinc-rs`, `as-rs` READMEs; engine
 `parser_rs::format`; the server's `Format` query (`format.rs`).
+
+## Fixes
+
+**The Fix button** (wand, over a JASS file: `wc3.fix`) rewrites what has
+one meaning only, as unsaved edits: `jass_rs::fix` (rules in the
+[jass-rs README](../jass-rs/README.md#fixes)), the server's `Fix` query
+(`fix.rs`). Each fix is named, all on; `[fix] <name>=0` turns one off.
+
+```ini
+[fix]
+redundant-parentheses=0
+```
+
+### Rules
+
+- **Proved, never guessed:** a fix is made only when the code fixed reads
+  as the same program (parsed again in its dialect); code that doesn't
+  parse, cJass, textmacros, `//! novjass` and `//! inject` are left alone.
+- **A source with the code it goes with:** every JASS file it sees that's
+  the project's own (not the game's, not strict, not inside an archive).
+  **A map's `war3map.j` alone** (strict: one whole program) and kept
+  the game's JASS: only fixes that don't need jass-vm.
+- **A fix doesn't write what lint reports:** `redundant-call`, `-set`,
+  `-local` aren't made where `implicit-keyword` is on (the group
+  `strict`), `redundant-nothing` where `implicit-signature` is.
+
+### Reference: fixes
+
+| fix | where | what goes |
+|---|---|---|
+| `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
+| `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, doubled |
+| `redundant-call` | jass-vm | `call` before a call |
+| `redundant-set` | jass-vm | `set` before an assignment |
+| `redundant-local` | jass-vm | `local` before a local |
+| `redundant-nothing` | jass-vm | `takes nothing`, `returns nothing` |
 
 ## Tests in the editor
 

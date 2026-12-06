@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['all-settings']
+const CURRENT = ['fix']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,21 +88,46 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'all-settings', run: async () => {
-            log("All Settings: the project's wc3.bni with every setting, beside it, highlighted as any BNI, nothing said of it")
-            await vscode.commands.executeCommand('wc3.allSettings', manifest)
-            const view = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3-all-settings'), 'the view open')
-            check(view.document.languageId === 'bni', `its language: ${view.document.languageId}`)
-            await until(() => /\[jass\]/.test(view.document.getText()), 'its text: every section')
-            const tokens = await until(async () => {
-                const t = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', view.document.uri)
-                return t && t.data.length ? t : null
-            }, 'its semantic tokens', 30000)
-            check(tokens.data.length / 5 > 20, `tokenized: ${tokens.data.length / 5} tokens`)
-            await sleep(1500)
-            const said = vscode.languages.getDiagnostics(view.document.uri)
-            check(!said.length, `nothing said of it${said.length ? `: ${said.map(d => d.message).join('; ')}` : ''}`)
-            await shot('all-settings')
+        {name: 'fix', run: async () => {
+            log("Fix: the button over a source fixes it and the code it goes with (jass-vm: call, set, local, takes nothing gone), a map's war3map.j alone and strict")
+            const dir = path.join(root, 'fix-project')
+            const vm = name => `// @vjass.enable=0\nfunction ${name} takes nothing returns nothing\n    local integer i = 0\n    if (i > 0) then\n        call ${name}()\n    else\n    endif\nendfunction\n`
+            const fixed = name => `// @vjass.enable=0\nfunction ${name}\n    integer i = 0\n    if i > 0 then\n        ${name}()\n    endif\nendfunction\n`
+            const script = 'function main takes nothing returns nothing\n    if (true) then\n        call main()\n    endif\nendfunction\n'
+            const files = {
+                'wc3.bni': '[map]\nroot=map\n[code]\nsources=src\n[fix]\nempty-else=1\n',
+                'src/a.j': vm('A'),
+                'src/b.j': vm('B'),
+                'map/war3map.j': script,
+            }
+            for (const [rel, text] of Object.entries(files)) {
+                fs.mkdirSync(path.dirname(path.join(dir, rel)), {recursive: true})
+                fs.writeFileSync(path.join(dir, rel), text)
+            }
+            const a = vscode.Uri.file(path.join(dir, 'src', 'a.j'))
+            const b = vscode.Uri.file(path.join(dir, 'src', 'b.j'))
+            const textOf = uri => vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString())?.getText()
+            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(a))
+            // The server has the project: the file's tokens.
+            await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', a))?.data.length, 'a.j analyzed', 60000)
+            await vscode.commands.executeCommand('wc3.fix')
+            await until(() => textOf(a) === fixed('A'), `a.j fixed (${JSON.stringify(textOf(a))})`)
+            check(true, 'a.j: call, set, local, takes nothing, the parentheses, the empty else gone')
+            await until(() => textOf(b) === fixed('B'), `b.j, the code it goes with, fixed (${JSON.stringify(textOf(b))})`)
+            check(true, 'b.j fixed with it, not saved')
+            check(fs.readFileSync(path.join(dir, 'map', 'war3map.j'), 'utf8') === script && !textOf(vscode.Uri.file(path.join(dir, 'map', 'war3map.j'))), "the map's war3map.j not touched")
+            await shot('fix')
+            const map = vscode.Uri.file(path.join(dir, 'map', 'war3map.j'))
+            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(map))
+            await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', map))?.data.length, 'war3map.j analyzed', 60000)
+            await vscode.commands.executeCommand('wc3.fix')
+            const strict = script.replace('if (true) then', 'if true then')
+            await until(() => textOf(map) === strict, `war3map.j fixed as strict JASS (${JSON.stringify(textOf(map))})`)
+            check(textOf(a) === fixed('A'), "war3map.j alone, call kept")
+            for (const uri of [a, b, map]) {
+                await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri))
+                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            }
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

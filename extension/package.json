@@ -251,6 +251,12 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "wc3.fix",
+        "title": "Fix (What Has One Meaning)",
+        "category": "WC3",
+        "icon": "$(wand)"
+      },
+      {
         "command": "wc3.allSettings",
         "title": "All Settings (wc3.bni with Every Default)",
         "category": "WC3",
@@ -610,6 +616,10 @@
           "when": "editorLangId == jass"
         },
         {
+          "command": "wc3.fix",
+          "when": "editorLangId == jass && resourceScheme =~ /^(file|wc3map)$/"
+        },
+        {
           "command": "wc3.hex.open",
           "when": "false"
         },
@@ -877,6 +887,11 @@
         {
           "command": "wc3.expandMacros",
           "when": "editorLangId == jass && resourceScheme != wc3expanded",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.fix",
+          "when": "editorLangId == jass && resourceScheme =~ /^(file|wc3map)$/",
           "group": "navigation"
         },
         {

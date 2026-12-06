@@ -121,6 +121,10 @@ pub enum QueryKind {
     /// position's character; the server answers it, with the project's
     /// names.
     AiCondition,
+    /// Fix: every fix the project leaves on, in the file and the code it
+    /// goes with (`fix::fix`): a location per file, its `range` the lines
+    /// changed and its `name` their text; the text, JSON of what changed.
+    Fix,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -368,6 +372,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
+        QueryKind::Fix => return crate::fix::fix(ws, id),
         // The server answers it, with the project's names (`object_names`).
         QueryKind::ObjectNames | QueryKind::AiCondition => return Answer::default(),
         // Anywhere but a manifest: paths to the files the file sees.

@@ -1,0 +1,92 @@
+use super::*;
+use crate::project::tests::TempDir;
+
+fn workspace(name: &str, manifest: &str, files: &[(&str, &str)]) -> (TempDir, Workspace) {
+    let tmp = TempDir::new(name);
+    std::fs::write(tmp.0.join("wc3.bni"), manifest).unwrap();
+    for (file, text) in files {
+        let path = tmp.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut ws = Workspace::default();
+    ws.set_roots(vec![tmp.0.clone()]);
+    ws.take_reports();
+    (tmp, ws)
+}
+
+fn id(tmp: &TempDir, file: &str) -> String {
+    tmp.0.join(file).to_string_lossy().into_owned()
+}
+
+/// Each file changed (its name) and its text fixed.
+fn fixed_files(answer: &Answer, ws: &Workspace) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = answer
+        .locations
+        .iter()
+        .map(|l| {
+            let (doc, _) = ws.file(&l.id).unwrap();
+            let lines: Vec<&str> = parser_rs::lines::split_inclusive(&doc.text).collect();
+            let text = format!("{}{}{}", lines[..l.range.start.line as usize].concat(), l.name, lines[l.range.end.line as usize..].concat());
+            (std::path::Path::new(&l.id).file_name().unwrap().to_string_lossy().into_owned(), text)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+const VM: &str = "// @vjass.enable=0\nfunction F takes nothing returns nothing\n    local integer i = 0\n    if (i > 0) then\n        call F()\n    else\n    endif\nendfunction\n";
+const VM_FIXED: &str = "// @vjass.enable=0\nfunction F\n    integer i = 0\n    if i > 0 then\n        F()\n    endif\nendfunction\n";
+const MAP: &str = "function main takes nothing returns nothing\n    if (true) then\n        call main()\n    endif\nendfunction\n";
+const MAP_FIXED: &str = "function main takes nothing returns nothing\n    if true then\n        call main()\n    endif\nendfunction\n";
+
+#[test]
+fn a_source_is_fixed_with_the_code_it_goes_with_never_the_maps_script() {
+    let (tmp, ws) = workspace(
+        "fix-sources",
+        "[map]\nroot=map\n[code]\nsources=src\n",
+        &[("src/a.j", VM), ("src/b.j", &VM.replace("F", "G")), ("map/war3map.j", MAP)],
+    );
+    let answer = fix(&ws, &id(&tmp, "src/a.j"));
+    assert_eq!(
+        fixed_files(&answer, &ws),
+        vec![("a.j".to_string(), VM_FIXED.to_string()), ("b.j".to_string(), VM_FIXED.replace("F", "G"))]
+    );
+    let said: serde_json::Value = serde_json::from_str(&answer.text).unwrap();
+    assert_eq!(said["files"], 2);
+    assert_eq!(said["counts"]["redundant-call"], 2);
+    assert_eq!(said["counts"]["empty-else"], 2);
+}
+
+#[test]
+fn the_maps_script_is_fixed_alone_and_stays_strict() {
+    let (tmp, ws) = workspace("fix-map", "[map]\nroot=map\n[code]\nsources=src\n", &[("src/a.j", VM), ("map/war3map.j", MAP)]);
+    let answer = fix(&ws, &id(&tmp, "map/war3map.j"));
+    assert_eq!(fixed_files(&answer, &ws), vec![("war3map.j".to_string(), MAP_FIXED.to_string())]);
+}
+
+#[test]
+fn a_fix_turned_off_in_the_manifest_is_not_made() {
+    let (tmp, ws) = workspace("fix-off", "[code]\nsources=src\n[fix]\nredundant-call=0\nempty-else=0\n", &[("src/a.j", VM)]);
+    let answer = fix(&ws, &id(&tmp, "src/a.j"));
+    let text = &fixed_files(&answer, &ws)[0].1;
+    assert!(text.contains("call F()") && text.contains("else") && text.contains("if i > 0 then"), "{text}");
+}
+
+#[test]
+fn a_fix_whose_lint_rule_is_on_is_not_made() {
+    let (tmp, ws) = workspace("fix-lint", "[code]\nsources=src\n[lint]\nimplicit-keyword=error\n", &[("src/a.j", VM)]);
+    let answer = fix(&ws, &id(&tmp, "src/a.j"));
+    let text = &fixed_files(&answer, &ws)[0].1;
+    assert!(text.contains("call F()") && text.contains("local integer") && text.starts_with("// @vjass.enable=0\nfunction F\n"), "{text}");
+}
+
+#[test]
+fn the_manifest_says_what_it_cannot_read_in_fix() {
+    let (_, issues) = crate::project::load(std::path::Path::new("/p"), "[fix]\nempty-else=0\nnothing-such=0\nredundant-set=no\n");
+    let messages: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+    assert!(messages.iter().any(|m| m.contains("unknown fix 'nothing-such'")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("'redundant-set' is 1 or 0")), "{messages:?}");
+    let (project, _) = crate::project::load(std::path::Path::new("/p"), "[fix]\nempty-else=0\n");
+    assert!(project.fixes_off.contains("empty-else"));
+}

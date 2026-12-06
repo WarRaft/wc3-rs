@@ -101,6 +101,9 @@ pub struct Project {
     /// (`parser_rs::GROUPS`), by group id. A rule set by name wins over
     /// its groups.
     pub lint_groups: HashMap<String, LintSetting>,
+    /// `[fix] <fix>=1|0`: fixes turned off (`jass_rs::fix::FIXES`; all on
+    /// by default), by name.
+    pub fixes_off: std::collections::BTreeSet<String>,
     /// `[external] NAME="program","arg",...`: the tools JassHelper's
     /// `//! external NAME` runs on the map built, each its program and the
     /// arguments before the ones the build gives (a program with a `/` in
@@ -679,6 +682,13 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
+            "fix" => {
+                for item in items {
+                    if let Some(name) = key_of(item, &mut issues) {
+                        read_fix(item, name, &mut project, &mut issues);
+                    }
+                }
+            }
             "external" => {
                 for item in items {
                     let Some(tool) = key_of(item, &mut issues) else { continue };
@@ -847,7 +857,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [external], [test], [icons], [graphics], [features] or [publish])"),
+                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
             )),
         }
     }
@@ -938,6 +948,24 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
             Level::Error,
             format!("unknown lint setting '{value}' (expected off, warning or error)"),
         )),
+    }
+}
+
+/// `[fix] <fix>=1|0`: a fix on or off.
+fn read_fix(item: &Item, name: &str, project: &mut Project, issues: &mut Vec<Issue>) {
+    let key = item.key.as_ref().expect("key_of returned a key");
+    if jass_rs::fix::kind(name).is_none() {
+        issues.push(at_name(key, Level::Warning, format!("unknown fix '{name}' (they are listed in the wc3-rs README)")));
+        return;
+    }
+    match item.fields.as_slice() {
+        [field] if field.text().trim() == "1" => {
+            project.fixes_off.remove(name);
+        }
+        [field] if field.text().trim() == "0" => {
+            project.fixes_off.insert(name.to_string());
+        }
+        _ => issues.push(at_name(key, Level::Error, format!("'{name}' is 1 or 0"))),
     }
 }
 

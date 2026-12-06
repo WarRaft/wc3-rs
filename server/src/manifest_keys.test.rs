@@ -41,7 +41,7 @@ fn every_language_setting_explained_is_one_the_project_reads() {
 
 #[test]
 fn every_setting_written_out_with_the_manifests_over_the_defaults() {
-    let text = "[project]\ngame=\"/g\"\n[map]\nroot=map\n[jass]\nvm=1\n[cjass]\nenable=1\nmacros=0\n[lint]\nunused-local=off\n[build]\nname=release\nuglify=1\n[build]\nname=debug\n[nope]\nx=1\n[test]\nodd=2\n";
+    let text = "[project]\ngame=\"/g\"\n[map]\nroot=map\n[jass]\nvm=1\n[cjass]\nenable=1\nmacros=0\n[lint]\nunused-local=off\n[fix]\nempty-else=0\n[build]\nname=release\nuglify=1\n[build]\nname=debug\n[nope]\nx=1\n[test]\nodd=2\n";
     let full = full(text);
     let f = &full.text;
     let has = |l: &str| f.lines().any(|x| x == l);
@@ -56,6 +56,9 @@ fn every_setting_written_out_with_the_manifests_over_the_defaults() {
     assert!(has("increment=1"), "{f}");
     let off = parser_rs::diagnostic::RULES.iter().find(|r| !r.enabled).unwrap();
     assert!(has(&format!("{}=off", off.id)), "{f}");
+    // Every fix: as written, the rest on.
+    assert!(has("[fix]") && has("empty-else=0") && has("redundant-call=1"), "{f}");
+    assert_eq!((hint("redundant-call=1"), hint("empty-else=0")), (Some("default"), None));
     // Each build its own, its out by its name; not a value: a comment.
     assert!(has("out=build/release.w3x") && has("out=build/debug.w3x"), "{f}");
     assert_eq!(hint("// locale="), Some("default: the installed one"));
@@ -66,5 +69,13 @@ fn every_setting_written_out_with_the_manifests_over_the_defaults() {
     // Read as a manifest: nothing set differently.
     let (a, _) = crate::project::load(std::path::Path::new("/p"), text);
     let (b, _) = crate::project::load(std::path::Path::new("/p"), f);
-    assert_eq!((a.vm, a.builds.len(), a.settings.strict), (b.vm, b.builds.len(), b.settings.strict));
+    assert_eq!((a.vm, a.builds.len(), a.settings.strict, &a.fixes_off), (b.vm, b.builds.len(), b.settings.strict, &b.fixes_off));
+}
+
+#[test]
+fn fix_and_its_fixes_hovered() {
+    let text = "[fix]\nredundant-call=0\n";
+    assert!(hover(text, 0, 2).is_some_and(|h| h.contains("Fix button")));
+    let h = hover(text, 1, 3).unwrap();
+    assert!(h.contains("'call' before a call removed") && h.contains("jass-vm only"), "{h}");
 }

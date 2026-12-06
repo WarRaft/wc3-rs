@@ -56,6 +56,7 @@ pub mod placement;
 pub mod triggers;
 pub mod customtext;
 pub mod document;
+pub mod fix;
 pub mod format;
 pub mod casc;
 pub mod game;

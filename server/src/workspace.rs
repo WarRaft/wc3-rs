@@ -1318,6 +1318,11 @@ impl Workspace {
         self.files.get(id).is_some_and(|e| e.generated)
     }
 
+    /// Is `id` strict JASS (compiled code: a map's `war3map.j`)?
+    pub fn is_strict(&self, id: &str) -> bool {
+        self.files.get(id).is_some_and(|e| e.strict)
+    }
+
     /// Is `id` one of the game's scripts?
     pub fn is_game(&self, id: &str) -> bool {
         self.games.values().any(|ids| ids.iter().any(|g| g == id))

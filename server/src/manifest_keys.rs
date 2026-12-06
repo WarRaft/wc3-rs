@@ -280,6 +280,9 @@ pub const LANGUAGES: &[Section] = &[
     },
 ];
 
+/// `[fix]`'s hover: its keys are the fixes' names (`jass_rs::fix::FIXES`).
+const FIX_HELP: &str = "**[fix]** — Fixes\n\nWhat the editor's Fix button rewrites, each fix by its name: `empty-else=0` turns one off; all are on. Fix rewrites only what has one meaning, proved by reading the code again; a map's `war3map.j` alone and as strict JASS.";
+
 /// The section `name`'s, and its key `key`'s.
 pub fn find(section: &str, key: &str) -> Option<(&'static Section, &'static Key)> {
     let s = SECTIONS.iter().chain(LANGUAGES).find(|s| s.name == section)?;
@@ -317,6 +320,9 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<String> {
     }
     if let Some(rest) = trimmed.strip_prefix('[') {
         let name = rest.split(']').next()?.trim();
+        if name == "fix" {
+            return Some(FIX_HELP.to_string());
+        }
         let s = SECTIONS.iter().chain(LANGUAGES).find(|s| s.name == name)?;
         return Some(format!("**[{}]** — {}\n\n{}", s.name, s.title, s.help));
     }
@@ -327,6 +333,11 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<String> {
     let key = here[..eq].trim();
     // The section it's in: the nearest above.
     let section = lines[..line as usize].iter().rev().find_map(|l| l.trim_start().strip_prefix('[').and_then(|r| r.split(']').next()).map(str::trim))?;
+    if section == "fix" {
+        let f = jass_rs::fix::kind(key)?;
+        let only = if f.jass_vm { " In jass-vm only." } else { "" };
+        return Some(format!("**{key}** ([fix])\n\nFix: {}.{only} 1 or 0; left out: 1.", f.does));
+    }
     let (_, k) = find(section, key)?;
     let mut out = format!("**{key}** ([{section}])\n\n{}", k.help);
     if !k.choices.is_empty() {
@@ -406,7 +417,7 @@ pub fn full(text: &str) -> Full {
         }
     };
     let blocks = |name: &str| -> Vec<&Vec<(String, String)>> { written.iter().filter(|(n, _)| n == name).map(|(_, i)| i).collect() };
-    let mut known: Vec<&str> = vec!["lint", "external"];
+    let mut known: Vec<&str> = vec!["lint", "fix", "external"];
     for s in before.iter().chain(LANGUAGES) {
         known.push(s.name);
         section(&mut out, s, &blocks(s.name).into_iter().flatten().cloned().collect::<Vec<_>>());
@@ -421,6 +432,13 @@ pub fn full(text: &str) -> Full {
         } else {
             out.line(&format!("{}=off", r.id), Some("default".into()));
         }
+    }
+    // [fix]: what it sets, then every fix, on.
+    out.line("\n[fix]", None);
+    let fix: Vec<(String, String)> = blocks("fix").into_iter().flatten().cloned().collect();
+    fix.iter().for_each(|(_, l)| out.line(l, None));
+    for f in jass_rs::fix::FIXES.iter().filter(|f| !fix.iter().any(|(n, _)| n == f.name)) {
+        out.line(&format!("{}=1", f.name), Some("default".into()));
     }
     out.line("\n[external]", None);
     let external: Vec<(String, String)> = blocks("external").into_iter().flatten().cloned().collect();
