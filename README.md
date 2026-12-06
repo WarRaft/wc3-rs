@@ -418,17 +418,34 @@ folder: one remembered between runs (each one a project was made with,
 while it's still a game's folder), one another project of the workspace
 names, another (checked: War3.mpq, War3x.mpq, War3Patch.mpq or
 `.build.info` in it), or later. The MCP server's `project_new` makes the
-same; Convert Map to Folder (and `map_to_folder`) takes a map's files
-out into the folder root right over it (`root/`), else a folder beside
-it of its name.
+same.
 
-A map's page (a `.w3x` / `.w3m` opened) has Open in World Editor, and
-says what the map lacks to be worked on, with what to do: in no project
+A map's page (a `.w3x` / `.w3m` opened) says what the map lacks to be
+worked on, a titled notice with what to do under it: in no project
 (Create Project: the page of its `map.w3x` then), a project with no
-game's folder (Choose the Game's Folder…: written as `[project] game=`;
-Open wc3.bni), or a project whose roots it isn't one of (Add It as a
-Root). Without them the button is disabled. The page follows its
-project's `wc3.bni` (watched even outside the workspace).
+game's folder or one that isn't (Choose the Game's Folder…: written as
+`[project] game=`; Open wc3.bni), a project whose roots it isn't one of
+(Add It as a Root), roots that are wrong (one missing, given twice,
+holding another: Open wc3.bni). Nothing watches for changes: the page
+checks again when it shows and before every action. Open in World
+Editor, Restore (listfile), Deep search and Convert to Folder, clicked
+while something's lacking (the game's folder deleted since, say), do
+nothing and show the notice again; a notice's own button checks first
+too (the game chosen meanwhile: nothing asked, the notice gone).
+
+- **Restore (listfile)** and **Deep search** never change the map: the
+  names found go into the project's `(listfile)`, a file root right over
+  the map (`root="(listfile)"`, made with the file beside `wc3.bni`
+  when it has none), added to what it has. A file root is a layer of
+  itself under its name, and the layers' names are what each layer has
+  and what every `(listfile)` among them names (the map's own, a file
+  root, one in a folder root): the map's files it names are found.
+- **Convert to Folder** (and the MCP server's `map_to_folder`) writes a
+  map's named files into the project's folder root over it (file roots
+  between them passed over); with none, `root/` is made and written as
+  `root=root` right under the map (under its `(listfile)`). The folder
+  takes the map's place; the map stays under it while some of its files
+  have no name.
 
 A folder with a **`wc3.bni`** file in it is a **project**, the way a folder
 with `Cargo.toml` is a Rust package. Every file in that folder and below
@@ -779,8 +796,8 @@ plus checks of its settings, at the exact name or value:
 - `game` with no value or several on one line (an error), a `game` path
   that doesn't exist or isn't a folder (a warning);
 - `root` with no value or several on one line (an error), a root that
-  doesn't exist, is a file but not a map, or is listed twice (a
-  warning), a second `[map]` (a warning: its roots are added);
+  doesn't exist or is listed twice (a warning; a file that isn't a map
+  is a layer of itself, under its name: a `(listfile)`), a second `[map]` (a warning: its roots are added);
 - a `[build]` with two `name`s, a name another build has, or a second
   one without a name (the default is one) (an error); repeated
   `[build]` sections are no problem, each is a build; a build whose map

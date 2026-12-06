@@ -386,7 +386,6 @@ fn reads_the_map_roots_in_order_and_they_are_sources() {
         got,
         vec![
             (5, Level::Warning, "root 'nope' does not exist"),
-            (6, Level::Warning, "root 'notes.txt' is a file but not a map: a root is a folder or a map (.w3x, .w3m)"),
             (7, Level::Error, "root 'map' is already a root above; it's left out"),
             (8, Level::Error, "'root' needs a value: a folder or a map (.w3x, .w3m)"),
             (9, Level::Error, "'root' takes a single path (quote a path that contains a comma; add another 'root=' line for another root)"),

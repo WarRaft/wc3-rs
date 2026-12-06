@@ -185,8 +185,16 @@ fn a_maps_header_and_its_files_without_names() {
     assert_eq!((found["unnamed"].as_u64(), found["written"].as_bool()), (Some(1), Some(false)));
     assert_eq!(dir(&mut fs, &map), vec!["war3map.j"], "only shown once written");
 
+    // Written only in a project: into its (listfile), a root right over
+    // the map; the map itself unchanged.
+    assert!(fs.restore_names(&map, true, false).is_err(), "no project: nowhere to write");
+    let before = std::fs::read(&map).unwrap();
+    std::fs::write(tmp.0.join("wc3.bni"), "[map]\nroot=Protected.w3x\nroot=root\n").unwrap();
     let written: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, true, false).unwrap()).unwrap();
     assert_eq!(written["written"].as_bool(), Some(true));
+    assert_eq!(std::fs::read(&map).unwrap(), before, "the map unchanged");
+    assert_eq!(std::fs::read_to_string(tmp.0.join("(listfile)")).unwrap(), "war3mapImported\\Hidden.txt\r\n");
+    assert_eq!(std::fs::read_to_string(tmp.0.join("wc3.bni")).unwrap(), "[map]\nroot=Protected.w3x\nroot=\"(listfile)\"\nroot=root\n");
     assert_eq!(dir(&mut fs, &map), vec!["war3mapImported/", "war3map.j"]);
     assert_eq!(fs.read(&map.join("war3mapImported/Hidden.txt")).unwrap(), b"found by what the script says");
     let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();

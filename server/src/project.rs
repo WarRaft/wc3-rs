@@ -980,7 +980,62 @@ fn read_game(root: &Path, item: &Item, project: &mut Project, issues: &mut Vec<I
     project.game.push(path);
 }
 
-/// `root=<folder or map>`: one path, absolute or relative to the project
+/// `new` written as a root right under the root `after` (its `root=`
+/// line in `[map]`), as `wc3.bni` writes a path: relative to the project,
+/// quoted as a JASS string when it needs it. An error when `after` isn't
+/// one of its roots.
+pub fn add_root_after(project: &Project, after: &Path, new: &Path) -> Result<(), String> {
+    let after = normalize(after);
+    let manifest = project.manifest();
+    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let mut section = String::new();
+    let at = lines.iter().position(|l| {
+        let t = l.trim();
+        if t.starts_with('[') {
+            section = t.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+        }
+        section == "map" && t.strip_prefix("root").map(str::trim_start).and_then(|r| r.strip_prefix('=')).is_some_and(|v| normalize(&resolve(&project.root, &unquote(v.trim()))) == after)
+    });
+    let Some(at) = at else { return Err(format!("{} isn't one of the project's roots ([map] root= in {})", after.display(), manifest.display())) };
+    let rel = new.strip_prefix(&project.root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| new.to_string_lossy().into_owned());
+    let value = if rel.chars().all(|c| c.is_alphanumeric() || "_./:-".contains(c)) { rel } else { format!("\"{}\"", rel.replace('\\', "\\\\").replace('"', "\\\"")) };
+    lines.insert(at + 1, format!("root={value}"));
+    std::fs::write(&manifest, lines.join("\n") + "\n").map_err(|e| format!("{}: {e}", manifest.display()))
+}
+
+/// A value as written, its JASS string's quotes and escapes undone.
+fn unquote(v: &str) -> String {
+    match v.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        Some(inner) => {
+            let mut out = String::new();
+            let mut chars = inner.chars();
+            while let Some(c) = chars.next() {
+                out.push(if c == '\\' { chars.next().unwrap_or('\\') } else { c });
+            }
+            out
+        }
+        None => v.to_string(),
+    }
+}
+
+/// The project's listfile for its map `map`: its root `(listfile)` (a file
+/// root of that name: the layers merge what every `(listfile)` names),
+/// else `(listfile)` beside `wc3.bni`, made, its root written right under
+/// the map's.
+pub fn listfile_root(project: &Project, map: &Path) -> Result<PathBuf, String> {
+    if let Some(r) = project.roots.iter().find(|r| r.is_file() && r.file_name().is_some_and(|n| n.eq_ignore_ascii_case("(listfile)"))) {
+        return Ok(r.clone());
+    }
+    let file = project.root.join("(listfile)");
+    add_root_after(project, map, &file)?;
+    if !file.exists() {
+        std::fs::write(&file, "").map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(file)
+}
+
+/// `root=<folder, map or file>`: one path, absolute or relative to the project
 /// root; each `root=` line goes on top of the earlier ones. Everything
 /// in it is the project's. One that doesn't exist is only a warning, like
 /// a game folder.
@@ -1018,13 +1073,9 @@ fn read_root(root: &Path, item: &Item, project: &mut Project, issues: &mut Vec<I
     }
     if !path.exists() {
         issues.push(at_field(field, Level::Warning, format!("root '{text}' does not exist")));
-    } else if path.is_file() && !crate::map::is_archive(&path) {
-        issues.push(at_field(
-            field,
-            Level::Warning,
-            format!("root '{text}' is a file but not a map: a root is a folder or a map (.w3x, .w3m)"),
-        ));
     }
+    // A file that isn't a map is a layer of itself, under its name (a
+    // `(listfile)`: the maps' files it names, merged with theirs).
     project.root_masks.push(Glob::new(root, text));
     project.roots.push(path);
 }

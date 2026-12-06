@@ -88,8 +88,6 @@ struct Listing {
 enum Change {
     Put(String, Vec<u8>),
     Remove(String),
-    /// The `(listfile)` made these names.
-    Listfile(Vec<String>),
 }
 
 #[derive(Default)]
@@ -330,8 +328,9 @@ impl MapFs {
     /// that it doesn't list yet, as JSON (`found`, sorted; `unnamed`: the
     /// files still without one); with `deep`, its every string tried with
     /// every extension too (`storm_rs::archive::names::deep`: slower);
-    /// with `write`, its `(listfile)` made every name (`written`), safely
-    /// as any change (see the module docs).
+    /// with `write`, the names found added to the project's `(listfile)`
+    /// root (`project::listfile_root`: made right under the map; the
+    /// layers merge every `(listfile)`), the map itself never changed.
     pub fn restore_names(&mut self, path: &Path, write: bool, deep: bool) -> FsResult<Vec<u8>> {
         let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
         let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
@@ -352,19 +351,30 @@ impl MapFs {
             .filter(|n| !known.contains(&lower(n)) && !map::is_special(n))
             .cloned()
             .collect();
-        let readonly = listing.readonly.clone();
         let mut written = false;
+        // Into the project's listfile root (made, `root=listfile` under the
+        // map), merged with what it has: the map itself stays as it is.
+        let mut listfile = None;
         if write && !found.is_empty() {
-            let mut all: Vec<String> = listing.names.iter().chain(&found).cloned().collect();
+            let project = self.projects.for_file(&archive).ok_or_else(|| FsError::Other("the map is in no project: the names found go into the project's (listfile), a root under the map; make a project first".into()))?;
+            let file = crate::project::listfile_root(&project, &archive).map_err(FsError::Other)?;
+            let mut all: Vec<String> = std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+            all.extend(found.iter().cloned());
+            let mut seen = HashSet::new();
+            all.retain(|n| seen.insert(lower(n)));
             all.sort_by_key(|n| lower(n));
-            self.apply(&archive, vec![Change::Listfile(all)])?;
+            std::fs::write(&file, all.join("\r\n") + "\r\n").map_err(|e| FsError::Other(format!("{}: {e}", file.display())))?;
+            self.listings.remove(&archive);
+            self.layer_names.clear();
+            self.projects = Default::default();
+            listfile = Some(file);
             written = true;
         }
         Ok(serde_json::json!({
             "found": found,
             "unnamed": recovered.unnamed.len(),
             "written": written,
-            "readonly": readonly,
+            "listfile": listfile,
         })
         .to_string()
         .into_bytes())
@@ -571,7 +581,6 @@ impl MapFs {
             .filter(|n| {
                 !changes.iter().any(|c| match c {
                     Change::Put(name, _) | Change::Remove(name) => name.eq_ignore_ascii_case(n),
-                    Change::Listfile(_) => false,
                 })
             })
             .cloned()
@@ -597,7 +606,6 @@ impl MapFs {
             match change {
                 Change::Put(name, _) => listing.written.insert(lower(name), now),
                 Change::Remove(name) => listing.written.remove(&lower(name)),
-                Change::Listfile(_) => None,
             };
         }
         // A folder that now holds a file isn't an empty one any more.
@@ -628,10 +636,6 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
         match change {
             Change::Put(name, data) => writer.add_file(name, data, &AddFileOptions::default()),
             Change::Remove(name) => writer.remove_file(name),
-            Change::Listfile(names) => {
-                writer.set_listfile(names);
-                Ok(())
-            }
         }
         .map_err(|e| fail("can't change the map", &e))?;
     }
@@ -658,7 +662,6 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
                 put.remove(&lower(name));
                 removed.insert(lower(name));
             }
-            Change::Listfile(_) => {}
         }
     }
     for change in changes {
@@ -674,15 +677,6 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
     }
     if let Some(name) = kept.iter().find(|n| !after.has_file(n)) {
         return Err(FsError::Other(format!("{name} went missing; nothing was changed")));
-    }
-    // A (listfile) made: it lists them all.
-    for change in changes {
-        if let Change::Listfile(names) = change {
-            let listed: HashSet<String> = after.known_filenames.iter().map(|n| lower(n)).collect();
-            if let Some(name) = names.iter().find(|n| !listed.contains(&lower(n)) || !after.has_file(n)) {
-                return Err(FsError::Other(format!("{name} isn't in the (listfile) written; nothing was changed")));
-            }
-        }
     }
     Ok(())
 }

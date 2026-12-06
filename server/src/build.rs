@@ -541,11 +541,23 @@ fn left_out(name: &str) -> bool {
 fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
     let mut files: BTreeMap<String, (String, From)> = BTreeMap::new();
     let mut errors = Vec::new();
+    // Every name the roots know, as their layers merge them (a map's own
+    // listfile, and every `(listfile)` root's): a map's files its own
+    // listfile lacks are found by them.
+    let mut layers = storm_rs::archive::Layers::default();
+    for root in project.roots.iter().filter(|r| r.exists()) {
+        let _ = layers.push(root);
+    }
+    let known = layers.names();
     for (i, root) in project.roots.iter().enumerate() {
         if crate::map::is_map_name(root) && root.is_file() {
             match MpqArchive::open(root) {
                 Ok(a) => {
-                    for name in a.list_files() {
+                    let mut names = a.list_files();
+                    names.extend(known.iter().filter(|n| a.has_file(n)).cloned());
+                    let mut seen = std::collections::HashSet::new();
+                    names.retain(|n| seen.insert(n.to_ascii_lowercase().replace('/', "\\")));
+                    for name in names {
                         if !left_out(&name) {
                             files.insert(name.to_ascii_lowercase().replace('/', "\\"), (name.replace('/', "\\"), From::Archive(i, name)));
                         }
@@ -570,6 +582,12 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
                     }
                 }
                 Err(e) => errors.push(format!("{}: {e}", root.display())),
+            }
+        } else if root.is_file() {
+            // A file is a layer of itself, under its name.
+            let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if !left_out(&name) {
+                files.insert(name.to_ascii_lowercase(), (name, From::Disk(root.clone())));
             }
         } else {
             errors.push(format!("{}: the root doesn't exist", root.display()));

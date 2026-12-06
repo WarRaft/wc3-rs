@@ -149,6 +149,12 @@ function mapStatus(map) {
     const games = edit.get(text, 'project', 'game').map(edit.unvalue).filter(Boolean).map(g => path.resolve(project, g))
     const roots = edit.get(text, 'map', 'root').map(edit.unvalue).map(r => path.resolve(project, r).toLowerCase())
     if (!roots.includes(path.resolve(map).toLowerCase())) return {state: 'notRoot', manifest}
+    // The roots as the project reads them: each there, none in another.
+    for (const [i, r] of roots.entries()) {
+        if (!fs.existsSync(r)) return {state: 'badRoot', manifest, root: path.relative(project, r) || '.', problem: "doesn't exist"}
+        const within = roots.slice(0, i).find(o => o === r || (r + path.sep).startsWith(o + path.sep) || (o + path.sep).startsWith(r + path.sep))
+        if (within) return {state: 'badRoot', manifest, root: path.relative(project, r) || '.', problem: within === r ? 'is given twice' : `overlaps ${path.relative(project, within) || '.'}: roots can't hold one another`}
+    }
     if (!games.some(isGame)) return {state: 'noGame', manifest, game: games[0] ?? null}
     return {state: 'ok', manifest}
 }
