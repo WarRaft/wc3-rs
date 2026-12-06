@@ -237,7 +237,7 @@ pub const LANGUAGES: &[Section] = &[
             enable("1", "JASS read: `.j` files (and the game's `.ai`, `.pld`)."),
             key("strict", Kind::Flag, "0", "Strict JASS: exactly the game's, for a program put together by a builder of one's own (`file=`); off, jass-vm."),
             many("file", Kind::File, "With `strict=1`, one per line: the files of the one program the game runs, glued in this order."),
-            key("vm", Kind::Flag, "0", "The map's JASS run by wc3-run's VM (jass-vm), not the game's: its program, `war3map.jvm`, built of the map's code and run in place of `war3map.j` (which the game still compiles). Built into the map's `war3map.bni`."),
+            key("vm", Kind::Flag, "", "How wc3-run runs the map's JASS: left out, by its own VM (jass-vm), `war3map.j` compiled by it; `1` the same, of a program built of the map's code (`war3map.jvm`, run in place of `war3map.j`, which the game still compiles); `0` by the game's VM. Built into the map's `war3map.bni`."),
             key("string_limit", Kind::Number, "1023", "`long-string`: a string literal's most bytes (0: no limit)."),
             key("concat_limit", Kind::Number, "4092", "`long-string`: a concatenation's most bytes (0: no limit)."),
         ],

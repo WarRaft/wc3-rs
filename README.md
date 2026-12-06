@@ -1037,7 +1037,7 @@ AngelScript call, and a map's `war3map.j` is still the game's file
 | any       | `enable` | file, project | `1`; `[cjass]` `0` | the language is read |
 | `[jass]`  | `strict` | file, project | `0` | strict JASS: exactly the game's (see the [`jass-rs` README](../jass-rs/README.md#strict-jass-and-jass-vm)); off, jass-vm |
 | `[jass]`  | `file` | project | — | with `strict=1`, one per line: the files of the one program the game runs, glued in this order (`jass_rs::strict::check`); `strict=1` without any is an error, and so is `[vjass]`, `[zinc]` or `[cjass]` on with it |
-| `[jass]`  | `vm` | project | `0` | the map's JASS run by wc3-run's VM (jass-vm), not the game's: its program, `war3map.jvm`, built of the map's code (a map of `script=jass`) and run in place of `war3map.j`, which the game still compiles; `[jass] vm=1` in `war3map.bni` too, what wc3-run reads |
+| `[jass]`  | `vm` | project | — | how wc3-run runs the map's JASS: left out, by its own VM (jass-vm), the `war3map.j` built compiled by it; `1` the same, of a program built of the map's code (`war3map.jvm`, a map of `script=jass`) run in place of `war3map.j`, which the game still compiles; `0` by the game's VM; `[jass] vm=` in `war3map.bni` too, what wc3-run reads |
 | `[jass]`  | `string_limit`, `concat_limit` | file, project | 1023, 4092 | as today |
 | `[cjass]` | a feature's name (below) | file, project | `enable`'s value | that feature on or off |
 | `[lint]`  | a rule or group id | file, project | the rule's | as today, and per file (below) |

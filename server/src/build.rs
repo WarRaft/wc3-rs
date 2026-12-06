@@ -196,10 +196,10 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     }
     // wc3-run's VM (`[jass] vm=1`, jass-vm): the program it runs, made of
     // the same code; the game's JASS still built (its `main` and `config`).
-    if project.vm && b.script != wc3_build::jass::Script::Jass {
+    if project.vm == Some(true) && b.script != wc3_build::jass::Script::Jass {
         notes.push(format!("[jass] vm=1 runs a map's JASS on wc3-run's VM: a map of script={} has none, and no program is made for it", b.script.extension()));
     }
-    let program = project.vm && b.script == wc3_build::jass::Script::Jass;
+    let program = project.vm == Some(true) && b.script == wc3_build::jass::Script::Jass;
     let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program };
     let script = wc3_build::whole::script(&input).map_err(said)?;
     notes.extend(script.notes);

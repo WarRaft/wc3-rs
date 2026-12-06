@@ -117,9 +117,11 @@ pub struct Project {
     /// `[features]`: what the map asks of wc3-run beyond the original
     /// game ([`FEATURES`]'s names on), built into `war3map.bni` too.
     pub features: Vec<String>,
-    /// `[jass] vm=1`: the map's JASS run by wc3-run's VM (jass-vm), its
-    /// program (`war3map.jvm`) built; `[jass] vm=1` in `war3map.bni` too.
-    pub vm: bool,
+    /// `[jass] vm`: wc3-run runs a map's JASS on its VM (jass-vm) unless
+    /// it's `0` (the game's VM; `[jass] vm=0` in `war3map.bni`); `1` its
+    /// program (`war3map.jvm`) built of the map's code too (`vm=1` in
+    /// `war3map.bni`), left out wc3-run compiles the `war3map.j` built.
+    pub vm: Option<bool>,
 }
 
 /// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
@@ -131,12 +133,12 @@ impl Project {
     /// `[jass] vm`, `[graphics]`); none when it asks nothing. Read by
     /// wc3-run as the game reads its tables: plain `key=value` lines.
     pub fn run_file(&self) -> Option<String> {
-        if self.features.is_empty() && !self.vm && !self.graphics.any() {
+        if self.features.is_empty() && self.vm.is_none() && !self.graphics.any() {
             return None;
         }
         let mut t = String::from("// What this map asks of wc3-run: the project's [features], [jass] vm and [graphics] (wc3.bni).\n");
-        if self.vm {
-            t += "[jass]\nvm=1\n";
+        if let Some(vm) = self.vm {
+            t += &format!("[jass]\nvm={}\n", u8::from(vm));
         }
         if !self.features.is_empty() {
             t += "[features]\n";
@@ -634,8 +636,8 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                     if (language, key) == ("jass", "vm") {
                         match item.fields.as_slice() {
-                            [f] if f.text().trim() == "1" => project.vm = true,
-                            [f] if f.text().trim() == "0" => project.vm = false,
+                            [f] if f.text().trim() == "1" => project.vm = Some(true),
+                            [f] if f.text().trim() == "0" => project.vm = Some(false),
                             _ => issues.push(at_name(name, Level::Error, "'vm' is 1 or 0".into())),
                         }
                         continue;
