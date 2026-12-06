@@ -1682,14 +1682,37 @@ fn angelscript_types_known_to_as_rs() {
             if let ServerMsg::File { id, diagnostics, .. } = m
                 && id == a
             {
-                found = diagnostics.iter().filter(|d| d.rule != crate::angelscript::RULE && d.message.contains("data type")).map(|d| (d.range.start.line, d.message.clone())).collect();
+                // (as-rs's, or the compiler's at its line: said once)
+                found = diagnostics.iter().filter(|d| d.message.contains("data type")).map(|d| (d.range.start.line, d.message.to_lowercase())).collect();
             }
         }
         found
     };
-    assert_eq!(parse_errors(&mut ws), [(4, "identifier 'Bar' is not a data type".to_string())]);
+    assert_eq!(parse_errors(&mut ws), [(4, "identifier 'bar' is not a data type".to_string())]);
     // Bar declared in b.as (edited, not saved): a.as read again.
     let b = tmp.0.join("root/b.as");
     ws.open(path_id(&b), Some(b.clone()), Language::AngelScript, 2, "class Foo {}\nclass Bar {}\n".into());
     assert_eq!(parse_errors(&mut ws), Vec::new());
+}
+
+/// AngelScript's compiler's error on a line where as-rs says one: left
+/// out, as-rs's said (the compiler's alone: a case as-rs misses).
+#[test]
+fn angelscript_errors_said_once() {
+    let tmp = project("ws-as-once", &[
+        ("wc3.bni", "[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n"),
+        ("root/common.j", "type agent extends handle\n"),
+        ("root/war3map.as", "void main() {\n    int a = ;\n}\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    let id = path_id(&tmp.0.join("root/war3map.as"));
+    let mut said = Vec::new();
+    for m in ws.take_reports_waiting() {
+        if let ServerMsg::File { id: i, diagnostics, .. } = m
+            && i == id
+        {
+            said = diagnostics.iter().filter(|d| d.level == parser_rs::Level::Error).map(|d| (d.range.start.line, d.rule == crate::angelscript::RULE)).collect();
+        }
+    }
+    assert!(!said.is_empty() && said.iter().all(|(line, compiler)| *line == 1 && !*compiler), "{said:?}");
 }

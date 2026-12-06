@@ -775,9 +775,13 @@ impl Workspace {
         ids.dedup();
         for id in ids {
             let e = &self.files[&id];
+            // AngelScript's compiler's errors on a line where as-rs says
+            // one: left out (the same problem said once, ours). One of the
+            // compiler's alone is a case as-rs doesn't catch.
+            let ours: HashSet<u32> = e.own.iter().filter(|d| d.level == parser_rs::Level::Error).map(|d| d.range.start.line).collect();
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
-            diagnostics.extend(e.compiler.iter().cloned());
+            diagnostics.extend(e.compiler.iter().filter(|d| d.level != parser_rs::Level::Error || !ours.contains(&d.range.start.line)).cloned());
             // The problems its textmacros' bodies cause where they're used.
             diagnostics.extend(self.macro_diagnostics(&id));
             // What its `@lint-ignore`s suppress, of both.
