@@ -125,6 +125,20 @@ const ROOT = 'root'
 /** Where a map a project was made of is kept as it was. */
 const BACKUP = '.backup'
 
+/**
+ * A copy of `map` in the project's `.backup/` (another name when one is
+ * there: `Map (2).w3x`), `.backup/` in its `.gitignore` (`ignored`). The copy's path.
+ */
+function backUp(project, map, ignored = true) {
+    const backups = path.join(project, BACKUP)
+    fs.mkdirSync(backups, {recursive: true})
+    let backup = path.join(backups, path.basename(map))
+    for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${path.basename(map, path.extname(map))} (${n})${path.extname(map)}`)
+    fs.copyFileSync(map, backup)
+    if (ignored) ignore(project, [`${BACKUP}/`])
+    return backup
+}
+
 /** The nearest `wc3.bni` at `dir` or above it. */
 function manifestAbove(dir) {
     for (;;) {
@@ -237,11 +251,7 @@ function registerNewProject(context) {
         if (game === undefined) return null
         // The original kept as it was, out of version control; the
         // project's own copy the lowest root.
-        const backups = path.join(project, BACKUP)
-        fs.mkdirSync(backups, {recursive: true})
-        let backup = path.join(backups, path.basename(map))
-        for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${path.basename(map, path.extname(map))} (${n})${path.extname(map)}`)
-        fs.copyFileSync(map, backup)
+        const backup = backUp(project, map, false)
         if (!same) fs.renameSync(map, path.join(project, base))
         fs.mkdirSync(path.join(project, ROOT), {recursive: true})
         fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [base, ROOT]}))
@@ -278,4 +288,4 @@ function registerNewProject(context) {
     )
 }
 
-module.exports = {registerNewProject, manifest, mapStatus, isGame}
+module.exports = {registerNewProject, manifest, mapStatus, isGame, backUp}

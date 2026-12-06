@@ -139,14 +139,18 @@ async function steps(only) {
             fs.writeFileSync(bni, text.replace(/^\/\/ game=.*$/m, `game=${JSON.stringify(game)}`))
             // Convert to Folder with no folder root: root/ made, root=root
             // right under the map, which goes (every file named).
-            const plain = fs.readFileSync(bni, 'utf8').replace(/^root=root\n/m, '')
+            // Its (listfile) over it goes with it once it's empty.
+            const plain = fs.readFileSync(bni, 'utf8').replace(/^root=root\n/m, '').replace(/^root=map\.w3x$/m, 'root=map.w3x\nroot="(listfile)"')
             fs.writeFileSync(bni, plain)
+            fs.writeFileSync(path.join(loose, '(listfile)'), 'war3map.j\r\n')
             fs.rmSync(path.join(loose, 'root'), {recursive: true, force: true})
             const done = await vscode.commands.executeCommand('wc3.map.toFolder', vscode.Uri.file(made), {yes: true, noTrash: true})
             check(done?.folder === path.join(loose, 'root') && done.removed, `converted into root/${done?.error ? `, not: ${done.error}` : ''}`)
             const after = fs.readFileSync(bni, 'utf8').match(/^root=.*$/gm)
             check(JSON.stringify(after) === '["root=root"]', `roots: root= the folder in the map's place (${after})`)
             check(fs.existsSync(path.join(loose, 'root', 'war3map.w3i')), "the map's files in root/")
+            check(!fs.existsSync(made) && !fs.existsSync(path.join(loose, '(listfile)')) && done.listfile, 'the emptied map gone with its (listfile)')
+            check(done.backup && fs.existsSync(done.backup) && path.dirname(done.backup) === path.join(loose, '.backup'), `the map as it was in .backup/ (${done.backup})`)
             // A (listfile) root right over a map: root=root goes under it.
             const two = path.join(loose, 'two')
             fs.mkdirSync(two)

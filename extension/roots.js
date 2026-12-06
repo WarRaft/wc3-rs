@@ -132,4 +132,29 @@ function folderForMap(project, map, folder, keep) {
     return true
 }
 
-module.exports = {addRoot, folderFor, folderForMap, folderOver, rootOf}
+/** The map's `(listfile)` root: a file root of that name right over it, before any folder root. */
+function listfileOver(project, map) {
+    const manifest = path.join(project, 'wc3.bni')
+    if (!fs.existsSync(manifest)) return null
+    const roots = rootLines(project, fs.readFileSync(manifest, 'utf8').split(/\r?\n/))
+    const i = roots.findIndex(r => same(r.root, map))
+    if (i < 0) return null
+    for (const r of roots.slice(i + 1)) {
+        if (isMap(r.root) || !(fs.existsSync(r.root) && fs.statSync(r.root).isFile())) return null
+        if (path.basename(r.root).toLowerCase() === '(listfile)') return r.root
+    }
+    return null
+}
+
+/** The root `root`'s line taken out of `[map]`. */
+function dropRoot(project, root) {
+    const manifest = path.join(project, 'wc3.bni')
+    if (!fs.existsSync(manifest)) return
+    const lines = fs.readFileSync(manifest, 'utf8').split(/\r?\n/)
+    const r = rootLines(project, lines).find(r => same(r.root, root))
+    if (!r) return
+    lines.splice(r.line, 1)
+    fs.writeFileSync(manifest, lines.join('\n'))
+}
+
+module.exports = {addRoot, dropRoot, listfileOver, folderFor, folderForMap, folderOver, rootOf}

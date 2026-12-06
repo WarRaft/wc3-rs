@@ -382,8 +382,10 @@ impl MapFs {
 
     /// The map's named files (its listing, see the module docs) written
     /// into `folder` at their paths (`Units\a.txt` as `Units/a.txt`), as
-    /// JSON: how many (`written`), how many of its files have no name and
-    /// stay only in it (`unnamed`). A folder that isn't empty only with
+    /// JSON: how many (`written`) and their names (`taken`), how many of its files have no name and
+    /// stay only in it (`unnamed`). Taken out: while some have no name the
+    /// written ones leave the map; with none, the map is left as it is, for
+    /// its caller to remove (it has nothing the folder hasn't). A folder that isn't empty only with
     /// `overwrite` (its files of the same names replaced, the rest kept).
     pub fn extract(&mut self, path: &Path, folder: &Path, overwrite: bool) -> FsResult<Vec<u8>> {
         let (archive, _) = locate(path).ok_or(FsError::NotFound)?;
@@ -395,7 +397,7 @@ impl MapFs {
         let names = listing.names.clone();
         let unnamed = listing.unnamed;
         let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
-        let mut written = 0;
+        let mut taken = Vec::new();
         for name in &names {
             // A name that would leave the folder isn't written.
             let Some(to) = storm_rs::archive::extract_path(folder, name) else { continue };
@@ -404,9 +406,17 @@ impl MapFs {
                 std::fs::create_dir_all(parent).map_err(|e| FsError::Other(format!("{}: {e}", parent.display())))?;
             }
             std::fs::write(&to, bytes).map_err(|e| FsError::Other(format!("{}: {e}", to.display())))?;
-            written += 1;
+            taken.push(name.clone());
         }
-        Ok(serde_json::json!({"written": written, "unnamed": unnamed}).to_string().into_bytes())
+        drop(mpq);
+        let written = taken.len();
+        // Taken out: what the folder has now leaves the map (one safe
+        // write, see the module docs), the files without a name staying.
+        // With none left the map is empty: its caller removes it.
+        if unnamed > 0 && !taken.is_empty() {
+            self.apply(&archive, taken.iter().cloned().map(Change::Remove).collect())?;
+        }
+        Ok(serde_json::json!({"written": written, "unnamed": unnamed, "taken": taken}).to_string().into_bytes())
     }
 
     pub fn read(&mut self, path: &Path) -> FsResult<Vec<u8>> {

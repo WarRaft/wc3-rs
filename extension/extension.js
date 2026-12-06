@@ -1317,7 +1317,7 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we" disabled>Open in World Editor</button></section>
 <section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open" disabled>${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
 <section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button><p id="status" class="note"></p><div id="names"></div></section>
-<section><h2>Map as a folder</h2><p>The map's named files written into the project's folder root over it (root/, made when it has none), which takes the map's place: the map is then worked on as files, kept in version control. Files still without a name keep the map under the folder.</p><button id="folder" disabled>Convert to Folder</button></section>
+<section><h2>Map as a folder</h2><p>The map's named files taken out into the project's folder root over it (root/, made when it has none): the map is then worked on as files, kept in version control. Files still without a name stay in the map, under the folder; their names leave the project's (listfile), which goes once empty; with none left the map is empty and goes. A copy of it as it was is kept in .backup/ first.</p><button id="folder" disabled>Convert to Folder</button></section>
 </div>
 <script>
 const vscode = acquireVsCodeApi()
@@ -1507,7 +1507,7 @@ vscode.postMessage({type: 'ready'})
             const over = roots.folderOver(project, map)
             const go = await window.showInformationMessage(
                 `Convert ${path.basename(map)} to a folder?`,
-                {modal: true, detail: `Its files are written into ${over ? workspace.asRelativePath(over) + ', the project\'s folder root over it' : 'root/, made and written as a root right over it'}, which takes the map's place. A file in the folder is the map's file. Files without a name (a protected map's) can't be written into a folder: the map stays under it for them, unchanged. With every file named, ${path.basename(map)} is moved to the trash.`},
+                {modal: true, detail: `Its files are written into ${over ? workspace.asRelativePath(over) + ', the project\'s folder root over it' : 'root/, made and written as a root right over it'}, which takes the map's place. A file in the folder is the map's file. The files written are taken out of the map; files without a name (a protected map's) can't be written into a folder: the map stays under it with only them. Their names leave its (listfile), which goes once empty. With every file named, the map is empty: it is moved to the trash. A copy of the map as it was is kept in .backup/ first.`},
                 'Convert',
             )
             if (go !== 'Convert') return null
@@ -1536,6 +1536,8 @@ vscode.postMessage({type: 'ready'})
                 folder = uri.fsPath
             } else return null
         }
+        // The map as it was, first: in .backup/.
+        const backup = require('./project-new').backUp(project, map)
         let said
         try {
             said = json(await fsRequest(FS_OP.EXTRACT, mapFolderUri(map), {to: Uri.file(folder), flags: overwrite ? FS_FLAG.OVERWRITE : 0}))
@@ -1544,9 +1546,27 @@ vscode.postMessage({type: 'ready'})
             return {error: e.message}
         }
         const kept = said.unnamed > 0
+        // Its (listfile): the names taken out of it; emptied (or the map
+        // emptied), it goes, its root= too.
+        let listfile = roots.listfileOver(project, map)
+        if (listfile) {
+            const taken = new Set((said.taken ?? []).map(n => n.toLowerCase().replace(/\//g, '\\')))
+            const left = fs.readFileSync(listfile, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l && !taken.has(l.toLowerCase().replace(/\//g, '\\')))
+            if (kept && left.length) {
+                fs.writeFileSync(listfile, left.join('\r\n') + '\r\n')
+                listfile = null
+            } else roots.dropRoot(project, listfile)
+        }
         const rooted = roots.folderForMap(project, map, folder, kept)
         // Nothing left in it the folder hasn't: it goes.
         let removed = false
+        if (listfile) {
+            try {
+                await workspace.fs.delete(Uri.file(listfile), {useTrash: !options.noTrash})
+            } catch (e) {
+                window.showWarningMessage(`WC3: ${path.basename(listfile)} couldn't be moved to the trash: ${e.message}`)
+            }
+        }
         if (!kept) {
             const asFolder = (workspace.workspaceFolders ?? []).findIndex(f => f.uri.toString() === mapFolderUri(map).toString())
             if (asFolder >= 0) workspace.updateWorkspaceFolders(asFolder, 1)
@@ -1557,12 +1577,12 @@ vscode.postMessage({type: 'ready'})
                 window.showWarningMessage(`WC3: ${path.basename(map)} couldn't be moved to the trash: ${e.message}`)
             }
         }
-        const result = {...said, folder, rooted, kept, removed}
+        const result = {...said, folder, rooted, kept, removed, listfile, backup}
         const where = workspace.asRelativePath(folder)
         window.showInformationMessage(
             `WC3: ${said.written} files of ${path.basename(map)} written into ${where}` +
-            (rooted ? (kept ? `, the project's root over the map; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : kept ? `; ${said.unnamed} files without a name stay only in the map.` : '.') +
-            (removed ? ` ${path.basename(map)} moved to the trash.` : ''),
+            (rooted ? (kept ? `, the project's root over the map, and taken out of it; ${said.unnamed} files without a name stay in the map under it.` : ", the project's root in the map's place.") : kept ? `; ${said.unnamed} files without a name stay only in the map.` : '.') +
+            (removed ? ` ${path.basename(map)} moved to the trash.` : '') + (listfile ? ' Its (listfile), emptied, too.' : '') + ` The map as it was: ${workspace.asRelativePath(backup)}.`,
             'Reveal',
         ).then(c => c && commands.executeCommand('revealInExplorer', Uri.file(folder)))
         return result

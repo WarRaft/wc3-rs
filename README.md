@@ -447,9 +447,12 @@ too (the game chosen meanwhile: nothing asked, the notice gone).
 - **Convert to Folder** (and the MCP server's `map_to_folder`) writes a
   map's named files into the project's folder root over it (file roots
   between them passed over); with none, `root/` is made and written as
-  `root=root` right under the map (under its `(listfile)`). The folder
-  takes the map's place; the map stays under it while some of its files
-  have no name.
+  `root=root` right under the map (under its `(listfile)`). A copy of
+  the map as it was goes into `.backup/` first. The files are taken out:
+  those written leave the map and their names its `(listfile)`; the map
+  stays under the folder with only its files without a name. A
+  `(listfile)` left empty goes (the file and its `root=`); a map left
+  empty goes too (to the trash), its `(listfile)` with it.
 
 A folder with a **`wc3.bni`** file in it is a **project**, the way a folder
 with `Cargo.toml` is a Rust package. Every file in that folder and below

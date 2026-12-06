@@ -240,3 +240,24 @@ fn a_maps_named_files_written_into_a_folder() {
     assert_eq!(std::fs::read(folder.join("war3map.j")).unwrap(), b"// j\n");
     assert_eq!(std::fs::read(folder.join("mine.txt")).unwrap(), b"mine");
 }
+
+/// Files without a name keep the map: the ones written leave it.
+#[test]
+fn the_files_taken_out_leave_a_map_that_stays() {
+    let tmp = TempDir::new("mapfs-take");
+    let map = tmp.0.join("Kept.w3x");
+    storm_rs::archive::MpqArchiveBuilder::new(&map)
+        .options(storm_rs::archive::MpqCreateOptions::default().create_listfile(false))
+        .add_file("war3map.j", b"// j\n".to_vec())
+        .add_file("Lost\\Nobody.txt", b"no one says my name".to_vec())
+        .build()
+        .unwrap();
+    let mut fs = MapFs::default();
+    let folder = tmp.0.join("root");
+    let said: serde_json::Value = serde_json::from_slice(&fs.extract(&map, &folder, false).unwrap()).unwrap();
+    assert_eq!((said["written"].as_u64(), said["unnamed"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(std::fs::read(folder.join("war3map.j")).unwrap(), b"// j\n");
+    let after = MpqArchive::open(&map).unwrap();
+    assert!(!after.has_file("war3map.j"), "taken out of the map");
+    assert_eq!(after.read_file("Lost\\Nobody.txt").unwrap(), b"no one says my name");
+}
