@@ -411,6 +411,10 @@ right click (`extension/project-new.js`):
   Convert Map to Folder takes out of the map goes there). A map in
   `.backup/`, or in a folder that's a project already, makes none.
 
+A map's copy in `.backup/` is named by when it was made:
+`YYYY-MM-DD_HH:MM:SS_<its name>` (`2026-12-06_05:34:12_map.w3x`, local
+time; on Windows, which takes no `:` in a name, `HH-MM-SS`).
+
 Both make `.gitignore` or add the lines it lacks: `.DS_Store`, `build/`,
 `.wc3/`; from a map `.backup/`, and `map.w3x` itself when it's over
 90 MB (GitHub refuses files over 100 MB). Both ask for the game's

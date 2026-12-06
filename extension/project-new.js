@@ -126,14 +126,21 @@ const ROOT = 'root'
 const BACKUP = '.backup'
 
 /**
- * A copy of `map` in the project's `.backup/` (another name when one is
- * there: `Map (2).w3x`), `.backup/` in its `.gitignore` (`ignored`). The copy's path.
+ * A copy of `map` in the project's `.backup/`, named by when it was made:
+ * `YYYY-MM-DD_HH:MM:SS_<its name>` (local time; on Windows, which takes no
+ * `:` in a name, `HH-MM-SS`), ` (2)` ... when the second is taken;
+ * `.backup/` in its `.gitignore` (`ignored`). The copy's path.
  */
 function backUp(project, map, ignored = true) {
     const backups = path.join(project, BACKUP)
     fs.mkdirSync(backups, {recursive: true})
-    let backup = path.join(backups, path.basename(map))
-    for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${path.basename(map, path.extname(map))} (${n})${path.extname(map)}`)
+    const d = new Date()
+    const two = n => String(n).padStart(2, '0')
+    const sep = process.platform === 'win32' ? '-' : ':'
+    const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}${sep}${two(d.getMinutes())}${sep}${two(d.getSeconds())}`
+    const name = path.basename(map)
+    let backup = path.join(backups, `${stamp}_${name}`)
+    for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${stamp}_${path.basename(name, path.extname(name))} (${n})${path.extname(name)}`)
     fs.copyFileSync(map, backup)
     if (ignored) ignore(project, [`${BACKUP}/`])
     return backup

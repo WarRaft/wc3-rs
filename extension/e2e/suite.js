@@ -150,7 +150,7 @@ async function steps(only) {
             check(JSON.stringify(after) === '["root=root"]', `roots: root= the folder in the map's place (${after})`)
             check(fs.existsSync(path.join(loose, 'root', 'war3map.w3i')), "the map's files in root/")
             check(!fs.existsSync(made) && !fs.existsSync(path.join(loose, '(listfile)')) && done.listfile, 'the emptied map gone with its (listfile)')
-            check(done.backup && fs.existsSync(done.backup) && path.dirname(done.backup) === path.join(loose, '.backup'), `the map as it was in .backup/ (${done.backup})`)
+            check(done.backup && fs.existsSync(done.backup) && path.dirname(done.backup) === path.join(loose, '.backup') && /^\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d_map\.w3x$/.test(path.basename(done.backup)), `the map as it was in .backup/ (${path.basename(done.backup ?? '')})`)
             // A (listfile) root right over a map: root=root goes under it.
             const two = path.join(loose, 'two')
             fs.mkdirSync(two)
@@ -211,11 +211,13 @@ async function steps(only) {
             const size = fs.statSync(original).size
             check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(original), {game}) === folder, 'made')
             check(!fs.existsSync(original), 'the map moved')
-            check(fs.statSync(path.join(folder, '.backup', 'Last Guards.w3x')).size === size, 'the original in .backup/')
+            const backups = fs.readdirSync(path.join(folder, '.backup'))
+            const kept = backups.find(n => /^\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d_Last Guards\.w3x$/.test(n))
+            check(!!kept && fs.statSync(path.join(folder, ".backup", kept)).size === size, `the original in .backup/ as YYYY-MM-DD_HH:MM:SS_Last Guards.w3x (${backups})`)
             check(fs.statSync(path.join(folder, 'map.w3x')).size === size, 'the project\'s copy map.w3x')
             check(/^\[map\]\nroot=map\.w3x\nroot=root$/m.test(fs.readFileSync(path.join(folder, 'wc3.bni'), 'utf8')), 'roots: map.w3x, then root')
             check(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8') === '.DS_Store\nbuild/\n.wc3/\n.backup/\n', '.gitignore made (the map under 90 MB not in it)')
-            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(folder, '.backup', 'Last Guards.w3x')), {game}) === null && !fs.existsSync(path.join(folder, '.backup', 'wc3.bni')), 'a backup: no project made of it')
+            check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(folder, ".backup", kept)), {game}) === null && !fs.existsSync(path.join(folder, '.backup', 'wc3.bni')), 'a backup: no project made of it')
             check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(path.join(folder, 'map.w3x')), {game}) === null, 'a project\'s map: not made again')
         }},
         {name: 'map-page-revived', run: async () => {
