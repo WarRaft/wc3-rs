@@ -1289,6 +1289,9 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 .err { color: var(--vscode-errorForeground); }
 #names { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); max-height: 50vh; overflow: auto; border: 1px solid var(--vscode-panel-border); padding: .5em .8em; margin-top: .8em; white-space: pre; }
 #names:empty { display: none; }
+#status { margin: .8em 0 0; }
+#status:empty, #said:empty { display: none; }
+#said { margin: -.8em 0 1.4em; }
 .notice { border-left: 3px solid var(--vscode-editorWarning-foreground); background: var(--vscode-textBlockQuote-background); border-radius: 0 4px 4px 0; padding: .9em 1.2em 1em; margin: 0 0 1.4em; max-width: 46em; }
 .notice[hidden] { display: none; }
 .notice h2 { font-size: 1.15em; font-weight: 600; margin: 0 0 .4em; color: var(--vscode-editorWarning-foreground); }
@@ -1308,15 +1311,14 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <h1>${html(path.basename(map))}</h1>
 <p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
 <div id="project" class="notice" hidden></div>
+<p id="said" class="warn"></p>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
 <div class="actions-list">
 <section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we" disabled>Open in World Editor</button></section>
 <section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open" disabled>${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
-<section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button></section>
+<section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button><p id="status" class="note"></p><div id="names"></div></section>
 <section><h2>Map as a folder</h2><p>The map's named files written into the project's folder root over it (root/, made when it has none), which takes the map's place: the map is then worked on as files, kept in version control. Files still without a name keep the map under the folder.</p><button id="folder" disabled>Convert to Folder</button></section>
 </div>
-<p id="status" class="note"></p>
-<div id="names"></div>
 <script>
 const vscode = acquireVsCodeApi()
 const $ = id => document.getElementById(id)
@@ -1390,9 +1392,8 @@ window.addEventListener('message', ({data: m}) => {
             void box.offsetWidth
             box.classList.add('flash')
             box.scrollIntoView({block: 'nearest'})
-            $('status').className = 'warn'
-            $('status').textContent = m.refused + ': ' + title.toLowerCase() + ' (see above).'
-        } else if (!say && $('status').className === 'warn') $('status').textContent = ''
+            $('said').textContent = m.refused + ': ' + title.toLowerCase() + '.'
+        } else $('said').textContent = ''
     } else if (m.type === 'error') {
         enable(true)
         $('status').className = 'err'
