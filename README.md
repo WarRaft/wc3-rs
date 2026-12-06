@@ -1,400 +1,114 @@
 # wc3-rs
-The ultimate high-performance Rust ecosystem for Warcraft III map development, modding, and asset parsing.
 
-<a href="https://send.monobank.ua/jar/7uKvD6jK8T"><img src="extension/images/donate.svg" alt="Donate via monobank jar" width="200" height="52"></a>
+A Warcraft III map editor in VS Code: a map is a project of plain files
+(scripts, triggers, object data, terrain, placed things, imports …) edited
+here as text and in visual editors (a World Editor of its own, trigger,
+object, AI, info editors, model viewer), built into a `.w3x`, run in the
+game. Its one binary `wc3` is the language server (`wc3 server`), the MCP
+server (`wc3 mcp`), the build and more; the extension is in `extension/`.
+The public page is `extension/README.md` (Marketplace), not this file.
 
-## Open tasks
+## At a glance
 
-What's known to be next, so work can pick up where it stopped (each
-item's details are in its section below):
+- **Code:**
+  - `server/src/` — the language server and project model (crate
+    `wc3_server`, also a library for wc3-mcp): `workspace.rs` (files,
+    checks, reports), `index.rs` (symbols, hover, rawcodes, jassdoc),
+    `analysis.rs`, `rename.rs`, `format.rs`, `hints.rs`, `project.rs`
+    (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
+    `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
+    `angelscript.rs` + `as_worker.rs` (AngelScript's compiler in a worker
+    process per map), `jassdoc.rs`, `test_map.rs`, `publish.rs`,
+    `texture.rs`, `models.rs`, one module per map file (`cameras`,
+    `regions`, `sounds`, `terrain`, `placement`, `imports`, `minimap`,
+    `mapinfo`, `trigstr`, `customtext`, `replays` …), `server.rs`,
+    `protocol.rs`.
+  - `editor/src/` — the World Editor's and model viewer's Rust side
+    (`session.rs`, `terrain.rs`, `cliffs.rs`, `placed.rs`, `objdata.rs`,
+    `pathing.rs`, `minimap.rs`, `viewer.rs`, `anim.rs`, `edit.rs`,
+    `gltf.rs`, `classic.rs`, `capture.rs` …).
+  - `cli/src/main.rs` — `wc3`: `server`, `mcp`, `build`, `test`,
+    `settings`, `editor` (World Editor backend, one per project), `model`
+    (viewer backend), `publish-info`, `as-worker`, `rmbg`.
+  - `extension/` — `extension.js`, `world-editor.js`, `model-viewer.js`,
+    `ai-editor.js`, `storage-explorer.js`, `webview/`, `syntaxes/`,
+    `e2e/` (`run.js`, `suite.js`), `bin/` (the built `wc3-*`).
+  - `CJASS.md` — cJass's manual.
+- **Build:** `server/build-mac.sh` (this Mac only, quick),
+  `server/build.sh` (macOS universal, Linux, Windows into
+  `extension/bin/`), `server/build-conf.sh` (one-time toolchain setup),
+  `server/publish.sh` (Marketplace, one package per platform).
+- **Test:** `cargo test` in `server/` and `editor/`; e2e in real VS Code:
+  `node extension/e2e/run.js current` (`CURRENT` in `run.js`: only the
+  work in hand has steps). Real maps: `../maps` (projects with `wc3.bni`);
+  tests on them take paths from env vars (`WC3_PROJECT`, `MAP`,
+  `EXTRACT_MAP` …).
+- **MCP for Claude Code:** `.mcp.json` runs `extension/bin/wc3-macos mcp`.
+- **Related:** every crate in `../` (parsers, file formats, wc3-build,
+  wc3-mcp, storm-rs, wc3-run …); parser design in
+  [parser-rs](../parser-rs/README.md#principles).
 
-- **Now: editing models** (`.mdx`, `.mdl`), after Retera's Model Studio
-  (`../ReterasModelStudio-master`), aimed at MCP: tools a model (an AI
-  agent) edits them with. Done (2026-11-29): `mdx-rs`'s `edit` (one
-  operation at a time, as Retera's actions: a model's name and blend
-  time, a texture's path and replaceable id and wraps, a material's
-  priority plane, a layer's filter mode, texture, alpha, unshaded and
-  two-sided, an animation's name, interval, speed, rarity, looping and
-  its deletion, a node renamed, a geoset deleted with what refers to it,
-  the whole model scaled or moved, the extents recalculated; what can't
-  be done changes nothing), and wc3-mcp's `mdx_edit` (those, in order)
-  and `mdx_write` (MDL text, whole or lines of the model's replaced:
-  everything else, vertices and keys included). Then the keys (a node's
-  translation, rotation in Euler degrees or a quaternion, scaling: one
-  set or deleted at a frame, a track's interpolation and global
-  sequence, a track deleted: `mdx_edit`'s `set_key` ...), and the
-  editor's text mode: a `.mdx` opens as MDL (the server's `models`, the
-  objects' scheme: saved back as the model), a `.mdl` as itself, both the
-  language `mdl` (highlighted, its errors at their lines), and **Convert
-  Model** both ways. Then bones added (`add_bone`, `set_parent`,
-  `set_pivot`) and vertices rigged to them (`rig`: all, by index, in a
-  box, or a bone's; matrix groups, Reforged's skin weights), and a
-  geoset or an animation taken from another model (`import_geoset`,
-  `import_sequence`, as its `ImportPanel`; visibility not yet), a
-  geoset split, team colour added under it (or some of its triangles),
-  normals flipped or made again (`split_geoset`, `add_team_color`,
-  `flip_normals`, `recalculate_normals`). And the model viewer: a
-  `.mdx` opens drawn (`wc3 model`, `editor/src/viewer.rs`: the World
-  Editor's `placed::load_parsed` of the model with the animation picked
-  as its only one, its textures through the file's project, up to 1024
-  pixels a side; the page `webview/model.js` over `editor/objects.js`
-  and `particles.js`), following its MDL text live; and edited there (Edit: the bind pose,
-  vertices picked by a box, moved, turned, scaled by a drag, deleted,
-  split off, team colour, normals, rigged to a bone; each an `mdx-rs`
-  operation the viewer's process does on the text, `viewer::EDIT`, the
-  changed lines replaced, VS Code's undo taking it back). Then bones in
-  the viewer (picked, their pivots moved, added, put under another) and
-  keys (Animate: an animation at a frame, the bones there from
-  `anim::Skeleton` in the view's JSON, `skeleton`; a drag a key of the
-  frame: `key_move`, `key_turn`, `key_scale` worked out in the parent's
-  space by `viewer::pose_key`, `key_delete`). Then materials and
-  textures in the viewer (its Materials panel; `mdx-rs`'s `AddTexture`,
-  `AddMaterial`, `AddLayer`, `DeleteLayer`, `SetGeosetMaterial`), its
-  animation smooth (baked 60 a second, the shader between two frames,
-  the World Editor's too) and a still frame exact (`viewer::VIEW`'s
-  frame: `anim::Rate::At`, one frame sampled within the animation).
-  Then geosets' visibility: keyed in the viewer (its Materials panel:
-  shown at the frame, a key, the first in the animation with one at its
-  start as it was), brought by `import_geoset` (its keys by the
-  animations' names); and the viewer's first line its name and what's
-  in it, the controls under it. Then, of WhiteoutFlakes
-  (`../WhiteoutFlakes-master`, a renderer and viewer: its
-  `tools/basic_viewer`), the viewer's View: grid, particles, bones,
-  attachments and events named (`mdx-rs`'s `Model::extras`), collision
-  shapes, the model's cameras (`Model::cameras`), speed, non-looping held
-  or looped, the game's light of a tileset's day and its time. Next, the
-  rest of the best of the two:
-  - Done: export to glTF (`editor/src/gltf.rs`, the viewer's Export,
-    wc3-mcp's `mdx_export`), Save As classic (`mdx_rs::convert`; every
-    HD model of the storage converts), with its textures as BLP
-    (`editor/src/classic.rs`: beside it, their paths from the map's root
-    folder; team colour from the ORM's alpha a layer under the diffuse:
-    Reforged's Footman saved so is drawn as the game's units are). A fix
-    on the way, the World Editor's too: a material's layers at one depth
-    drawn over each other (`depthFunc(LEQUAL)`; a classic model's
-    texture over its team colour was lost). And Save As Reforged from
-    classic (`convert::to_reforged`: 1100, the legacy shader, as
-    Blizzard's SD models in Reforged; every classic model converts and
-    comes back);
-  - Done too: animations layered (the viewer's Layers: each its weight,
-    on a bone and what's under it; `anim::Layer`, mixed where the bones
-    are worked out);
-  - Done too: events' sounds played (`SNDx` through the game's
-    `AnimLookups.slk` and `AnimSounds.slk`, as the animation passes them);
-  - Done too: the trees' and cliffs' replaceable textures of the tileset
-    picked (`viewer::replaceables`: `DestructableData.slk`'s texFile by
-    texID, `CliffTypes.slk`);
-  - Done too: SD and HD (the viewer's Graphics: the game's model of the
-    file's name of Reforged's SD or HD files, `viewer::game_name`);
-  - Done too: frames exported (PNGs, a sheet, a GIF; angles, transparent,
-    cut: `editor/src/capture.rs`);
-  - Done too: the storage explorer (`extension/storage-explorer.js`:
-    the game's files as tiles with pictures, `wc3game:` read-only, copied
-    into the project): everything of WhiteoutFlakes' for Warcraft III
-    taken but its renderer's own lighting (IBL, shadows, bloom, depth of
-    field) and its other games;
-  - Done too: particle and ribbon emitters edited (the viewer's
-    Particles; `SetEmitter`, `AddEmitter`, `SetRibbon`, `AddRibbon`);
-  - Done too: texture animations drawn and edited (Materials;
-    `*TextureAnimation*` ops);
-  - Done too: lights edited (Effects; `SetLight`, `AddLight`); colours
-    read as the game does (a static one red, green, blue, keys blue
-    first: Waric's);
-  - Done too: attachment points edited (Effects; `SetAttachment`,
-    `AddAttachment`);
-  - Done too: cameras edited (Effects; `SetCamera`, `AddCamera`,
-    `DeleteCamera`);
-  - Done too: animations added, empty or copied (Animations;
-    `AddSequence`, `Model::copy_frames`), their extents measured from
-    their frames (`editor::extents`, `measure_extents`; about Blizzard's
-    own: the Footman's Decay Bone theirs bigger, something of the flesh
-    counted);
-  - nodes deleted with the rest renumbered (`DeleteNode`; the edit
-    mode's picked bones, the Effects' items).
-  - Reforged's skin read right: its bones places in the geoset's
-    matrices (`MATS`), not node ids (mdx-rs `Geoset::skin_of`); the HD
-    models drawn, exported (glTF, classic), rigged and their nodes
-    deleted by it.
-  Everything after this item is **low
-  priority** (the user, 2026-11-29): AngelScript in the game, Wine's
-  slowness, the research items, vJASS's leftovers, the natives' base,
-  the campaign editor.
+## Rules
 
-- **The build** (see [Building a map](#building-a-map)).
-  - Of JassHelper's manual (its every example run by `wc3-build`'s
-    `tests/manual.rs`): all of it is read and built (`//! external` runs
-    its tool on the map: `[external]`); what its examples still fail on
-    is the manual's own (typos, errors shown on purpose, fragments).
-    Gone through again (2026-11-29): 92 of 121 blocks clean, each of the
-    29 others the manual's (an undeclared `pair`, `B.msg()` for `A`, `set
-    B.deleg`, `return s=`, a Zinc `;` left out, a `globals` of a struct's
-    `.create()` it calls illegal ...); interfaces' and `stub` operators and
-    index space past 8190 (`struct X[10000]`, `extends array [20000]`,
-    Zinc's `struct[20000]`) built. Fixed then: a `constant key` needs no
-    value (`constant-without-value`), and an instance's array field
-    without a size is said as JassHelper says it (`Expected [size].`:
-    it needs one), not as something not built yet.
-  - The code checked over the real projects (2026-11-29): a map's own
-    script (`war3map.j` in a map: World Editor's or a build's) has its
-    style left unsaid (`empty-branch`, `unused-local`: thousands of
-    World Editor's empty `else`s, CruiserCommand's 1254), what's wrong
-    still said; a Reforged storage's frame files found by the path a
-    map's names (`file_at`: the `:` after `War3.w3mod` a separator), and
-    the game's `.fdf` files under `UI\FrameDef` the list doesn't name
-    read too (a map's may include them: `InfoPanelTemplates.fdf`).
-  - Lua runs in the game (2026-11-29: Diablo Reforged's Lua map loaded
-    in Reforged on macOS, Test Map); AngelScript not yet (UjAPI: the
-    lowest priority, below). JassHelper's own manual is in
-    `../JassHelper-manual/Writerside/topics`: what's left of vJASS is
-    checked against it.
-- **The World Editor** (see [World Editor](#world-editor)): its steps,
-  in order; the first not done is next. Done: 1 (the shell), 2 (terrain), 3 (cliffs), 4 (doodads and units),
-  5 (overlays), 6 (editing: terrain brushes, things placed, regions,
-  pathing, cameras, a thing's properties, sounds, the object
-  editor's first part), 7 (in step with the rest), 8a (animation), 8b (particles),
-  8c (light), 8d (the map's size and tiles), the leftovers; Reforged HD
-  a (the storage), b (the game's layers), c (`.dds`), d (its
-  models), e (the HD shaders), f (2.0's mods and HD terrain).
-  What's left of it, beyond the steps:
-  - Test Map with the classic game on macOS: 1.26a in wc3-run (Wine
-    dropped, 2026-12-01); Reforged on macOS runs (a Lua map loaded:
-    Diablo Reforged); AngelScript (UjAPI) at the lowest priority;
-  - done: the AI editor, in steps: (1) done: `../wai-rs` reads and writes
-    `.wai` (Blizzard's two byte for byte; the community's layout
-    corrected on them); (2) done: its text form, as the other files
-    have (`wai_rs::text`: BNI, a condition's test as a trigger's line;
-    the server's `ai.rs`, the functions' parameter counts from the
-    layers' `TriggerData.txt` and `AIEditorData.txt`, `Names::
-    ai_functions`; VS Code shows and saves it, e2e `wai`; MCP
-    `wai_text`, `wai_write`); (3) done: the AI Editor (`wc3.ai`,
-    `extension/ai-editor.js`, `webview/ai.js`): a `.wai` opens in it
-    (WC3: Open in AI Editor over its text), World Editor's tabs over its
-    text form: General (name, race, workers and buildings, the options),
-    Heroes (three, the chances of their orders, skills), Conditions,
-    Building, Harvesting, Targets, Attacking (minimum forces, delay,
-    repeat, waves, groups and their units); every change written back
-    into the text as `wai_rs::text` writes it (the page's own reading and
-    writing give Blizzard's two back unchanged), the text's own changes
-    on the page at once; objects named beside their ids (the server's
-    `OBJECT_NAMES` query, the project's game and map), the AI's heroes
-    (`1HIA`) by theirs. A condition's test is the trigger editor's
-    phrase: its values clicked to pick a preset, an object, a call or a
-    value typed, `ƒ` another condition function, `✎` its line as text;
-    through the trigger editor's own machinery (`ai::condition`, the
-    `AI_CONDITION` query: the test as a trigger of one condition, viewed,
-    its choices, edited, the condition line it then has), with the AI
-    editor's functions among the calls (`Names::ai_ui`:
-    `[AIFunctions]`, `[AIFunctionStrings]`, `wai_rs::trigger_data_with_ai`,
-    `trigger_strings_with_ai`); objects' ids in it named. Export AI
-    Script: the `.ai` World Editor exports of the text as it is now
-    (`ai::condition`'s `op::SCRIPT`, `wai_rs::script`, the date local
-    time as World Editor writes it), saved where the user picks (beside
-    the file by default). e2e `ai-editor` (the export as World Editor's
-    byte for byte but the date); (4) the script
-    it makes (`.ai` over `common.ai`), as World Editor's Export: done
-    in `wai_rs::script` (byte for byte as World Editor 1.26 exported
-    Blizzard's two, the user's exports in `../wai-rs/tests/blizzard`,
-    but the date; `Names::ai_words`; MCP `wai_script`); what neither
-    export has is made as the rest suggests (`../wai-rs` README).
-- **Languages as sections** (see [Languages](#languages)): done. The
-  sections (`[jass]`, `[vjass]`, `[zinc]`, `[cjass]`, `[lua]`, `[as]`,
-  `enable`, `[jass] strict` and `file=`), a file's header settings, lint
-  in comments; one engine for macros and includes with every token's
-  source (`parser-rs`'s `expand`); `//! import` and cJass's `include` as
-  text put in place (units); cJass's features each switched by name, a
-  feature off a file uses an error with its fix; cJass's library as
-  AdicHelper ships it; JassHelper's preprocessor as its source
-  (`../vjass`, 0.A.2.B) reads.
-- **Every real map built** (2026-11-29, `../maps`'s eleven projects, each
-  built from a project of its own beside it): none has an error, and
-  each `war3map.j` the build makes checks clean as strict JASS over the
-  game's `common.j`, `Blizzard.j` (UJAPI's for The Castle). A map with
-  no triggers and no project's code (a protected one: LastGuards, LiA,
-  Edemium, Castle Revival and Diablo Reforged in Lua) keeps its own
-  script, the `war3map.wct` left in it not built; Edemium's own has its
-  author's return-bug casts.
-- **Extended declarations of functions** (`jass-rs`'s `doc`). A function's declaration says more than its types: what its
-  arguments mean, so the editor helps where they're written.
-  - **Typed rawcodes**: a function that takes a unit's, an ability's, an
-    item's id doesn't take any rawcode (`CreateUnit(p, 'hfoo', ...)`):
-    checked against the object data, completed, linked to the object.
-  - **Colors**: a function that takes a color as three (or four)
-    arguments (`SetUnitVertexColor(u, r, g, b, a)`) gets a color picker
-    over them.
-  - **Strings**: what a string argument is, a path to a file
-    (`BlzLoadTOCFile`), a frame's name (`BlzCreateFrame`), a frame's
-    type, a key: linked, checked and completed as such. Today strings
-    link softly, by their text alone (see
-    [Frame definitions](#frame-definitions-fdf)); a declaration will
-    pin what a literal means.
-  - **Where it's written** (decided, 2026-11-29): a doc comment above
-    the declaration, jassdoc's format with our tags (`@param unitid
-    @rawcode unit`, `@param path @file`, `@frame`, `@frametype`,
-    `@color red green blue alpha`), for the game's natives and a map's
-    own functions alike; `jass-rs`'s `doc` reads them (`comment_above`,
-    `parse`; it was the crate `native-rs`, 2026-12-04). The game's
-    natives are described by jassdoc, read from the user's own copy
-    (`[project] jassdoc=`, the server's `jassdoc.rs`; jassbot's page
-    says its data is free, but the repository has no license file),
-    till the base is the site's (below).
-  - done: a JASS declaration's doc comment shown in its hover (the
-    server's `index::hover`, `jass_rs::doc::Doc::markdown`): description,
-    arguments with their meanings, notes, bugs, patch, async; a game's
-    native or function (its scripts have no comments) by its name in
-    the project's jassdoc (`index::jassdoc`, read once while its
-    `common.j` is unchanged), MCP `jass_natives` too;
-  - done: a rawcode literal passed where a declaration's doc comment
-    says an object's id goes (`@param t @rawcode unit|item`): its hover
-    the object's name and kind, the game's or the map's, or that no
-    object of those kinds has it (`index::rawcode_argument`, the call
-    and argument found on the line; `rawcode_hover` with the project's
-    objects' names, read only then); a warning, `unknown-object`, for
-    one no object of those kinds has (the workspace's `check_objects`,
-    with the names' check: `index::rawcode_arguments` over the file, each
-    callee looked up once; a code check of CruiserCommand as fast as
-    before); typing one (after `'`) completes it with the objects of
-    those kinds, each its id and name (`index::rawcode_typed`,
-    `rawcode_completion`). As the names' check, a file that doesn't
-    parse isn't checked, and the objects changed are seen when the code
-    is checked again. e2e `rawcodes` (the Diablo map: Footman, 899
-    units);
-  - done: colors: a call's arguments its callee's doc comment says
-    make a color (`@color r g b a`, alpha optional), each a number
-    written (0-255; `$ff`, `0xff` too), side by side in their order:
-    VS Code's color square on them (the `Colors` query, `code_colors`),
-    a color picked written back as many numbers as there were. e2e
-    `colors`;
-  - done: strings: a path passed where a declaration's doc comment says
-    a file goes (`@param path @file`) that neither the project nor its
-    layers have (`missing-file`: a resource as the game looks it up, its
-    kind by its extension, every kind's for none; the layers opened once
-    per lookup, `Workspace::layers`, till they change on disk), and a
-    name where a frame goes (`@frame`) that nothing declares, where the
-    game's frame files are seen (`unknown-name`): the workspace's
-    `check_arguments`, with the objects' ids'; `index::string_arguments`.
-    A code check of CruiserCommand as fast as before. e2e `strings`.
-  - done: a link on an object's id there (`file_links`:
-    `object:<kinds>`) to the object in the World Editor's object editor:
-    the file's project's editor opened (`wc3.showObject`), the object of
-    the first kind that has it picked and scrolled to
-    (`Panel::showObject`). e2e `rawcodes`.
-  - The game's natives say nothing of rawcodes, colors, files or frames
-    yet: jassdoc has no such tags; they come with the user's own base of
-    the natives (low priority, above).
-- **MCP: what the editor can do and the agent can't yet** (see
-  [MCP](#mcp); navigation, `code_definition` / `code_references` /
-  `code_symbols`, is done). In order:
-  - done: `obj_values`, an object's every field as the game sees it (the
-    game's tables and profiles with the map's object data over them:
-    `wc3_editor::objdata::rows`, the object editor's own), not only what
-    the map changes (`obj_get`); `obj_find`, the objects (the game's and
-    the map's) by name or a field's value (the units with more than 1000
-    hit points);
-  - done: `map_derive`, what World Editor makes again on save after the
-    terrain or what's placed changed (`w3e_brush`, `w3e_tiles`,
-    `doo_new` ...): `war3map.wpm` (`wc3_editor::pathing`, made anew:
-    what a brush painted can't be told from the files), the minimap's
-    `war3mapMap.blp` and `war3map.mmp` (`wc3_editor::minimap`), through
-    `Session::derive` (save's own code). On three Blizzard maps: the
-    icons byte for byte, the pathing 99.3–99.6% of cells;
-  - done: `game_read` / `game_find`, a file as the project's layers find
-    it (`game=` and roots, last found wins: `game::Lookup`; with a kind
-    as the game looks a resource up, `resource::find`), whether paths
-    are there and where from, the names matching a mask; `game_missing`,
-    the paths a map names that neither its files nor the game's have:
-    the object data's models, icons and textures (a doodad's or
-    destructable's model of variations its first, `Name0`; `.mdl`
-    alone, the "no model" way, not a path), the sounds' files, the
-    script's string literals with a resource's extension. On the
-    projects' maps what it finds is missing indeed (Diablo's stripped
-    imports; `null.mdl`, `dammi.mdl`: a model left out on purpose);
-  - done: `code_format`, a file formatted as the editor does
-    (`format::edits`, the project's dialect), written or shown;
-  - done: `blp_image` (BLP, DDS, TGA, `.shd` to PNG, by the server's
-    `texture` decoder; from disk, a map, or the layers as the game finds
-    a texture) and `blp_write` (PNG, JPEG, GIF, TGA, BLP, DDS to a BLP1
-    JPEG, blp-rs with libjpeg-turbo; alpha when there is any, mips);
-  - done: `trg_jass` in Lua and AngelScript (`language`: the server's
-    `triggers::converted`, as `TriggerLua` / `TriggerAngelScript`, over
-    the layers' common.j and Blizzard.j);
-  - done: FDF, `fdf_frames` (a file's frames as a tree: kind, type,
-    name, what it inherits; or a frame by name in every `.fdf` the
-    layers have, with its text) and `code_check` saying it checks frame
-    files too (the workspace's `check_frames`: the sources' `.fdf` and
-    `.toc`);
-  - done: `test_map` (`test_map::run`, as `wc3 test`; its description
-    tells the model to run it only when the user asks: it starts the
-    game).
-- **vJASS's names, what's left** (`jass-rs`'s Symbols, `names`):
-  - done: a struct's members are its struct's (two structs' `path` two
-    symbols, in navigation and rename alike), by the type a use is on
-    (a local's, a parameter's, a global's, a field's declared type,
-    `this`); after a call (a method's `returns`) the type isn't told and
-    the member is matched by its name;
-  - done: a `public` name is one symbol wherever it's spelled, alone in
-    its library, `Lib_name` outside (`Occurrence::public`); a rename
-    changes its own part (`Lib_Start` to `Lib_Go`);
-  - done: a module's methods see the members of the structs implementing
-    it, any file's (`jass_rs::Around`, the workspace's `module_around`;
-    a change to such a struct reads the files declaring modules again),
-    in navigation and the names' check alike.
-- **Low priority: the natives' base on warraft.org** (decided
-  2026-12-04). The natives are posts on the site, uploaded by the user:
-  the truth for their descriptions and tags (`@rawcode unit` ...);
-  translated by the site's translations (website-rs README
-  "Translations"), commented on there. The editor will read them by the
-  site's API (a local copy kept for offline), and then the server's
-  `jassdoc.rs` and `[project] jassdoc=` go.
-- **Low priority, needing research.** What World Editor makes on save
-  by a way of its own that isn't known; each needs that way found out
-  (from Blizzard's maps in the game's folder, not maps edited by hand)
-  before more work is worth it:
-  - **the shadow map** (`war3map.shd`): not made, left as it is. No one
-    has its algorithm (the best fitted model known agrees on 67% of the
-    cells); see "The shadow map" in [World Editor](#world-editor);
-  - **the minimap's picture** (`war3mapMap.blp`): 19 of 255 off World
-    Editor's on average (Blizzard's 108 melee maps), most on Northrend's
-    snow, bluer there: how World Editor lights the ground it renders;
-  - **the minimap's icons** (`war3map.mmp`): World Editor's exactly in
-    96 of the 108 maps, the rest a pixel off here and there on a
-    shorter side: its rounding there. Looked into (2026-11-29): the 12
-    are off only along the playable area's shorter side (y on wide maps,
-    x on SavageStorm and ScorchedBasin), only near its ends, World
-    Editor's a pixel nearer the middle. Tried and worse: one scale for
-    both sides, the shorter side centred unrounded (86 alike); its size
-    rounded down (93) or to the nearest (90) instead of up.
-- **UjAPI (the AngelScript output, its maps in the game): the lowest
-  priority** (decided 2026-12-02). The players it's for haven't taken to
-  it; by the time they do, our own host bot and our own JASS VM
-  ([Running the script ourselves](#running-the-script-ourselves-planned))
-  give what it gives, inside a sandbox. What's built of it stays.
-- **The campaign editor: the lowest priority.** The work is aimed at
-  multiplayer; today's maps make campaigns for several players, and
-  tools to carry data between maps exist already. Not before everything
-  else.
-- **Tests in the editor** ([below](#tests-in-the-editor)): only the work
-  in hand has steps in `extension/e2e/suite.js`; a step goes when its
-  work is done.
-- **Data**: the real maps tested are in `../maps` (Diablo III beta, The
-  Castle, CruiserCommand, LastGuards, three-corridors, Edemium; NewKa, a
-  cJass map saved by an AdicHelper newer than 1.4.1.5, built clean into
-  strict JASS; LiA, protected like LastGuards, its `war3map.j` alone of its
-  code; Castle
-  Revival and Diablo Reforged, Reforged 2.0 maps: `w3i` 39, `doo` 13,
-  `w3r` 7, `w3c` 3, read; their files over 90 MB not in the repository: GitHub's
-  limit), each a project of its own (`wc3.bni`). Edemium's dummy units
-  name models nowhere (`1.mdx`, `null.mdx`), Castle Revival imports text
-  models (`.mdl`): read as Reforged reads them, a `.mdx` not found taken
-  as the `.mdl` of its name (`mdx-rs`'s MDL; a broken one's error at its
-  line), `placed::tests`. three-corridors'
-  custom script is vJASS and Zinc as real libraries write them (95
-  textmacros, 13 Zinc blocks, 43 libraries: Nestharus', Bribe's,
-  BPower's) and builds clean (`wc3-build`'s README, Tests); none uses
-  hooks or Zinc's arrays of several dimensions, which only tests
-  cover. The
-  build's and the server's tests on real maps take their paths from
-  environment variables (`WC3_PROJECT`, `MAP`, `EXTRACT_MAP` ...: see
-  each test).
+- **Text is the one truth.** Visual editors edit the text live; previews
+  (JASS of triggers etc.) follow unsaved text, never only on save.
+- **A project is one map** (`wc3.bni`): `[map] root=` layers over the
+  game's folders, last found wins; game data is never hardcoded, always
+  read through the layers. A file's project is the nearest `wc3.bni`
+  above it.
+- **Hybrid development:** a map's binary files and project files live
+  together indefinitely; no file changes how another is read; extracted
+  folders aren't sources.
+- **One binary** per OS (`wc3`); crate repositories stay split.
+- **Version 0:** our own settings and syntax change outright, no
+  deprecation or migration. Config booleans are `1`/`0`.
+- **The game's way first:** facts from the game (tests in Game.dll via
+  wc3-run, the Windows VM) and the community (Hive, XGM), not Blizzard's
+  docs; JassHelper's and AdicHelper's sources for vJASS and cJass;
+  Blizzard's own maps (not hand-edited ones) for what World Editor makes.
+- **Resources are looked up as the game does:** extension dropped, tried
+  by kind (textures `.dds .tga .blp`, models `.mdx .mdl`, sounds `.flac
+  .wav`).
+- **No hidden UI logic:** show items with counts, do exactly what was
+  clicked.
+- **Patches by meaning:** a root's `X.patch.ext` changes the editor's BNI
+  file `X.ext` by keys (bni-rs `patch`), never by concatenation.
+
+## Status
+
+Open, in priority order (details in the sections below):
+
+- **AngelScript (UjAPI) in the editor:** as-rs and AngelScript's own
+  compiler (as-cpp, a worker per map) both check `war3map.as`; a compiler
+  error on a line as-rs flags is hidden, one alone is a case as-rs misses.
+  `int` → handle is an error until tested in the game (as-cpp README).
+  UjAPI otherwise has the lowest priority (2026-12-02): our own JASS VM
+  and host bot give what it gives, inside a sandbox.
+- **Models:** editing (mdx-rs `edit`, wc3-mcp `mdx_edit`/`mdx_write`) and
+  the viewer (`wc3 model`) have what Retera's Model Studio and
+  WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
+  renderer lighting (IBL, shadows, bloom, depth of field).
+- **Extended declarations** (jass-rs `doc`): hover, `@rawcode`, `@color`,
+  `@file`, `@frame` done; the game's natives get such tags only with the
+  natives' base on warraft.org (low priority, 2026-12-04: posts are the
+  truth, read by the site's API with a local copy; then `jassdoc.rs` and
+  `[project] jassdoc=` go).
+- **Low priority, needing research** (World Editor's own ways, found from
+  Blizzard's maps): the shadow map `war3map.shd` (not made; best model
+  67% of cells: "The shadow map" in World Editor); the minimap picture
+  `war3mapMap.blp` (19/255 off on average, bluer on Northrend snow); the
+  minimap icons `war3map.mmp` (World Editor's exactly in 96 of 108; the
+  rest a pixel off along the playable area's shorter side near its ends;
+  tried and worse: one scale, unrounded centring, size rounded down or to
+  nearest).
+- **The campaign editor:** the lowest priority (the work aims at
+  multiplayer).
+- **Test data:** `../maps` — Diablo III beta, The Castle, CruiserCommand,
+  LastGuards, three-corridors, Edemium, NewKa (cJass, newer AdicHelper),
+  LiA (protected), Castle Revival and Diablo Reforged (Reforged 2.0; files
+  over 90 MB not in git), SSD (AngelScript). Every project builds with no
+  error and its `war3map.j` checks clean as strict JASS (2026-11-29); a map
+  with no triggers or code of the project keeps its own script.
 
 ## Projects
 
