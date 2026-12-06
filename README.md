@@ -886,7 +886,13 @@ Problems panel shows the whole project's errors without opening anything.
   maps also finds the files the editor keeps at the top of a map
   (`war3map.w3i`, `war3mapMisc.txt`, ...) the same way. Maps
   are MPQ archives, read with [`storm-rs`](../storm-rs). A map saved
-  again is re-read; a map that can't be read adds nothing.
+  again is re-read; a map that can't be read adds nothing. The files no
+  name opens (a protected map's) are shown at the top of its tree in
+  `_unknown`, as `File00000123.mdx`: the block and the kind its data
+  looks like (`.mdx`, `.blp`, `.wav`, `.j`, `.txt` ... `.bin`), read by
+  the block (an encrypted one with the key found from its data).
+  Read-only: without its name a file can't be written back or taken
+  into a folder; Restore (listfile) may find it one.
 - **Inside a map: two cases.** A project is one map, so a `.w3x` or
   `.w3m` in it is one of two things, and a file inside it is read
   accordingly (`Workspace::lookup`, `Workspace::scope`):

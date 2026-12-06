@@ -178,12 +178,22 @@ fn a_maps_header_and_its_files_without_names() {
     assert_eq!(info["header"], serde_json::json!({"name": "|cffff0000Red|r Map", "flags": 0x48000, "flagNames": ["use item classification system", "use custom ability skins"], "players": 6}));
     // war3map.j is known without a listfile; the other two aren't.
     assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64()), (Some(1), Some(2)));
-    assert_eq!(dir(&mut fs, &map), vec!["war3map.j"]);
+    // The files no name opens: in _unknown at the top, read-only.
+    assert_eq!(dir(&mut fs, &map), vec!["_unknown/", "war3map.j"]);
+    let unknown = dir(&mut fs, &map.join("_unknown"));
+    assert_eq!(unknown.len(), 2);
+    assert!(unknown.iter().all(|n| n.starts_with("File") && n.ends_with(".txt")), "{unknown:?}");
+    let all: Vec<Vec<u8>> = unknown.iter().map(|n| fs.read(&map.join("_unknown").join(n)).unwrap()).collect();
+    assert!(all.contains(&b"no one says my name".to_vec()), "read without a name");
+    let one = map.join("_unknown").join(&unknown[0]);
+    assert!(fs.stat(&one).unwrap().readonly);
+    assert!(matches!(fs.write(&one, b"x".to_vec(), false, true), Err(FsError::NoPermissions(_))));
+    assert!(matches!(fs.delete(&one, false), Err(FsError::NoPermissions(_))));
 
     let found: serde_json::Value = serde_json::from_slice(&fs.restore_names(&map, false, false).unwrap()).unwrap();
     assert_eq!(found["found"], serde_json::json!(["war3mapImported\\Hidden.txt"]));
     assert_eq!((found["unnamed"].as_u64(), found["written"].as_bool()), (Some(1), Some(false)));
-    assert_eq!(dir(&mut fs, &map), vec!["war3map.j"], "only shown once written");
+    assert_eq!(dir(&mut fs, &map), vec!["_unknown/", "war3map.j"], "only shown once written");
 
     // Written only in a project: into its (listfile), a root right over
     // the map; the map itself unchanged.
@@ -195,7 +205,8 @@ fn a_maps_header_and_its_files_without_names() {
     assert_eq!(std::fs::read(&map).unwrap(), before, "the map unchanged");
     assert_eq!(std::fs::read_to_string(tmp.0.join("(listfile)")).unwrap(), "war3mapImported\\Hidden.txt\r\n");
     assert_eq!(std::fs::read_to_string(tmp.0.join("wc3.bni")).unwrap(), "[map]\nroot=Protected.w3x\nroot=\"(listfile)\"\nroot=root\n");
-    assert_eq!(dir(&mut fs, &map), vec!["war3mapImported/", "war3map.j"]);
+    assert_eq!(dir(&mut fs, &map), vec!["_unknown/", "war3mapImported/", "war3map.j"]);
+    assert_eq!(dir(&mut fs, &map.join("_unknown")).len(), 1, "a name found: out of _unknown");
     assert_eq!(fs.read(&map.join("war3mapImported/Hidden.txt")).unwrap(), b"found by what the script says");
     let info: serde_json::Value = serde_json::from_slice(&fs.info(&map).unwrap()).unwrap();
     assert_eq!((info["files"].as_u64(), info["unnamed"].as_u64(), info["header"]["players"].as_u64()), (Some(2), Some(1), Some(6)));
@@ -212,7 +223,7 @@ fn the_projects_layers_name_the_maps_files() {
         .build()
         .unwrap();
     // Outside a project only what a map always has is named.
-    assert_eq!(dir(&mut MapFs::default(), &map), vec!["war3map.j"]);
+    assert_eq!(dir(&mut MapFs::default(), &map), vec!["_unknown/", "war3map.j"]);
     // In one whose other root has a file of that name, it is.
     std::fs::create_dir_all(tmp.0.join("files/Units")).unwrap();
     std::fs::write(tmp.0.join("files/Units/Moved.txt"), "moved out").unwrap();

@@ -82,6 +82,70 @@ struct Listing {
     readonly: Option<String>,
     /// How many of its files no name opens.
     unnamed: usize,
+    /// Those files, under `_unknown\` (`UNKNOWN`): a name made of the
+    /// block and what the data looks like, the block, the size. Made
+    /// when first asked for (each one read to tell its kind).
+    unknown: Option<Vec<(String, u32, u64)>>,
+}
+
+/// The folder at the top of a map's tree that shows the files no name
+/// opens: `_unknown\File00000123.blp` (its block, its kind by its
+/// data). Read-only: without its name a file can't be written back.
+pub const UNKNOWN: &str = "_unknown";
+
+/// Is `inner` (lowercase or not) `_unknown` or in it?
+fn in_unknown(inner: &str) -> bool {
+    let l = lower(inner);
+    l == UNKNOWN || under(&l, UNKNOWN)
+}
+
+/// The extension a file's data looks like it has.
+fn kind_of(data: &[u8]) -> &'static str {
+    let starts = |p: &[u8]| data.starts_with(p);
+    if starts(b"MDLX") {
+        "mdx"
+    } else if starts(b"BLP0") || starts(b"BLP1") || starts(b"BLP2") {
+        "blp"
+    } else if starts(b"DDS ") {
+        "dds"
+    } else if starts(b"\x89PNG") {
+        "png"
+    } else if starts(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if starts(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+        "wav"
+    } else if starts(b"ID3") || (data.len() > 1 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0) {
+        "mp3"
+    } else if starts(b"OggS") {
+        "ogg"
+    } else if starts(b"fLaC") {
+        "flac"
+    } else if starts(b"MPQ\x1a") {
+        "mpq"
+    } else if starts(b"W3do") {
+        "doo"
+    } else if starts(b"W3E!") {
+        "w3e"
+    } else if starts(b"MP3W") {
+        "wpm"
+    } else if data.len() >= 18 && data[1] <= 1 && matches!(data[2], 2 | 3 | 10 | 11) && matches!(data[16], 8 | 16 | 24 | 32) {
+        "tga"
+    } else if let Ok(text) = std::str::from_utf8(&data[..data.len().min(4096)]) {
+        let t = text.trim_start();
+        if t.contains("endfunction") || t.starts_with("globals") || t.starts_with("function ") || t.starts_with("library ") || t.starts_with("//!") {
+            "j"
+        } else if t.starts_with("ID;") {
+            "slk"
+        } else if t.contains("Frame \"") || t.contains("IncludeFile") {
+            "fdf"
+        } else if t.starts_with("Version ") && t.contains("Model ") {
+            "mdl"
+        } else {
+            "txt"
+        }
+    } else {
+        "bin"
+    }
 }
 
 /// One change to an archive.
@@ -208,10 +272,39 @@ impl MapFs {
             let unnamed = unnamed(&mpq, &names);
             self.listings.insert(
                 archive.to_path_buf(),
-                Listing { stamp: now, base: ms(now.1), names, sizes, written: HashMap::new(), readonly, unnamed },
+                Listing { stamp: now, base: ms(now.1), names, sizes, written: HashMap::new(), readonly, unnamed, unknown: None },
             );
         }
         Ok(self.listings.get_mut(archive).expect("just inserted"))
+    }
+
+    /// The files no name opens, as `_unknown` shows them (see `UNKNOWN`).
+    fn unknown(&mut self, archive: &Path) -> FsResult<Vec<(String, u32, u64)>> {
+        if let Some(u) = &self.listing(archive)?.unknown {
+            return Ok(u.clone());
+        }
+        let names = self.listing(archive)?.names.clone();
+        let mpq = MpqArchive::open(archive).map_err(|e| FsError::Other(format!("can't read {}: {e}", archive.display())))?;
+        let named: HashSet<u32> = names.iter().map(|n| n.as_str()).chain(map::SPECIAL).filter_map(|n| mpq.block_of(n)).collect();
+        let list: Vec<(String, u32, u64)> = mpq
+            .pointed_blocks()
+            .into_iter()
+            .filter(|b| !named.contains(b))
+            .map(|b| {
+                let data = mpq.read_block(b, None).unwrap_or_default();
+                let size = mpq.block_table.get(b as usize).map_or(0, |e| e.file_size as u64);
+                (format!("File{b:08}.{}", if data.is_empty() { "bin" } else { kind_of(&data) }), b, size)
+            })
+            .collect();
+        self.listing(archive)?.unknown = Some(list.clone());
+        Ok(list)
+    }
+
+    /// `_unknown\<name>`'s block and size, if `inner` is one.
+    fn unknown_file(&mut self, archive: &Path, inner: &str) -> FsResult<Option<(u32, u64)>> {
+        let l = lower(inner);
+        let Some(rest) = l.strip_prefix(&format!("{UNKNOWN}\\")) else { return Ok(None) };
+        Ok(self.unknown(archive)?.into_iter().find(|(n, _, _)| lower(n) == rest).map(|(_, b, s)| (b, s)))
     }
 
     /// The spelling of the file `inner` (any case), if it's a file.
@@ -238,6 +331,17 @@ impl MapFs {
 
     pub fn stat(&mut self, path: &Path) -> FsResult<Stat> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if in_unknown(&inner) && self.listing(&archive)?.unnamed > 0 {
+            let base = self.listing(&archive)?.base;
+            const NOTE: &str = "a file no name opens: read-only (Restore (listfile) may find its name)";
+            if lower(&inner) == UNKNOWN {
+                return Ok(Stat { kind: Kind::Dir, size: 0, mtime: base, readonly: true, note: NOTE.into() });
+            }
+            if let Some((_, size)) = self.unknown_file(&archive, &inner)? {
+                return Ok(Stat { kind: Kind::File, size, mtime: base, readonly: true, note: NOTE.into() });
+            }
+            return Err(FsError::NotFound);
+        }
         if let Some(name) = self.file(&archive, &inner)? {
             let listing = self.listing(&archive)?;
             let key = lower(&name);
@@ -271,6 +375,9 @@ impl MapFs {
     /// first, then by name.
     pub fn read_dir(&mut self, path: &Path) -> FsResult<Vec<(String, Kind)>> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if lower(&inner) == UNKNOWN && self.listing(&archive)?.unnamed > 0 {
+            return Ok(self.unknown(&archive)?.into_iter().map(|(n, _, _)| (n, Kind::File)).collect());
+        }
         if !self.is_dir(&archive, &inner)? {
             return Err(if self.file(&archive, &inner)?.is_some() { FsError::NotADirectory } else { FsError::NotFound });
         }
@@ -301,7 +408,11 @@ impl MapFs {
                 }
             }
         }
-        out.sort_by(|a, b| (a.1 == Kind::File).cmp(&(b.1 == Kind::File)).then_with(|| lower(&a.0).cmp(&lower(&b.0))));
+        // The files no name opens, at the top.
+        if dir.is_empty() && self.listing(&archive)?.unnamed > 0 && seen.insert(UNKNOWN.into()) {
+            out.push((UNKNOWN.to_string(), Kind::Dir));
+        }
+        out.sort_by(|a, b| (a.1 == Kind::File).cmp(&(b.1 == Kind::File)).then_with(|| (a.0 != UNKNOWN).cmp(&(b.0 != UNKNOWN))).then_with(|| lower(&a.0).cmp(&lower(&b.0))));
         Ok(out)
     }
 
@@ -421,6 +532,13 @@ impl MapFs {
 
     pub fn read(&mut self, path: &Path) -> FsResult<Vec<u8>> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if in_unknown(&inner) && self.listing(&archive)?.unnamed > 0 {
+            let Some((block, _)) = self.unknown_file(&archive, &inner)? else {
+                return Err(if lower(&inner) == UNKNOWN { FsError::IsADirectory } else { FsError::NotFound });
+            };
+            let mpq = MpqArchive::open(&archive).map_err(|e| FsError::Other(e.to_string()))?;
+            return mpq.read_block(block, None).map_err(|e| FsError::Other(format!("can't read {inner}: {e}")));
+        }
         let Some(name) = self.file(&archive, &inner)? else {
             return Err(if self.is_dir(&archive, &inner)? { FsError::IsADirectory } else { FsError::NotFound });
         };
@@ -442,6 +560,9 @@ impl MapFs {
 
     pub fn write(&mut self, path: &Path, data: Vec<u8>, create: bool, overwrite: bool) -> FsResult<()> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if in_unknown(&inner) {
+            return Err(FsError::NoPermissions("_unknown holds the files no name opens: read-only (without its name a file can't be written back)".into()));
+        }
         if inner.is_empty() {
             return Err(FsError::IsADirectory);
         }
@@ -461,6 +582,9 @@ impl MapFs {
 
     pub fn create_dir(&mut self, path: &Path) -> FsResult<()> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if in_unknown(&inner) {
+            return Err(FsError::NoPermissions("_unknown holds the files no name opens: read-only (without its name a file can't be written back)".into()));
+        }
         if self.file(&archive, &inner)?.is_some() || self.is_dir(&archive, &inner)? {
             return Err(FsError::Exists);
         }
@@ -474,6 +598,9 @@ impl MapFs {
 
     pub fn delete(&mut self, path: &Path, recursive: bool) -> FsResult<()> {
         let (archive, inner) = locate(path).ok_or(FsError::NotFound)?;
+        if in_unknown(&inner) {
+            return Err(FsError::NoPermissions("_unknown holds the files no name opens: read-only (without its name a file can't be written back)".into()));
+        }
         if inner.is_empty() {
             return Err(FsError::NoPermissions("delete the map file itself to remove the map".into()));
         }
@@ -500,6 +627,9 @@ impl MapFs {
     pub fn rename(&mut self, from: &Path, to: &Path, overwrite: bool) -> FsResult<()> {
         let (src, src_inner) = locate(from).ok_or(FsError::NotFound)?;
         let (dst, dst_inner) = locate(to).ok_or(FsError::NotFound)?;
+        if in_unknown(&src_inner) || in_unknown(&dst_inner) {
+            return Err(FsError::NoPermissions("_unknown holds the files no name opens: read-only (without its name a file can't be written back)".into()));
+        }
         if src_inner.is_empty() || dst_inner.is_empty() {
             return Err(FsError::NoPermissions("a map is renamed as a file on disk".into()));
         }
