@@ -118,6 +118,7 @@ const {
     SymbolKind,
     WorkspaceEdit,
     Diagnostic,
+    DiagnosticTag,
     DiagnosticRelatedInformation,
     EventEmitter,
     SemanticTokens,
@@ -502,6 +503,9 @@ const generated = new Set()
 const generatedChanged = new EventEmitter()
 
 /** @param {import('./protocol.js').ServerMessage & {kind: 'file'}} msg */
+/** Lint rules whose code does nothing: shown faded. */
+const FADED = new Set(['unused-local', 'unused-assignment'])
+
 function onFile(msg) {
     // A file that left the model comes with `generated` off.
     if (msg.generated !== generated.has(msg.id)) {
@@ -519,6 +523,8 @@ function onFile(msg) {
         diagnostic.source = 'wc3'
         // The lint rule, as named in `[lint]` of wc3.bni.
         if (d.rule) diagnostic.code = d.rule
+        // Code that does nothing shown faded.
+        if (FADED.has(d.rule)) diagnostic.tags = [DiagnosticTag.Unnecessary]
         if (d.fix) fixes.set(diagnostic, d.fix)
         // Places that go with it: a macro's problem, where it's used.
         if (d.related.length) {

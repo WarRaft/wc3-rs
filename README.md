@@ -92,10 +92,10 @@ Open, in priority order (details in the sections below):
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
   renderer lighting (IBL, shadows, bloom, depth of field).
 - **Extended declarations** (jass-rs `doc`): hover, `@rawcode`, `@color`,
-  `@file`, `@frame` done; the game's natives get such tags only with the
-  natives' base on warraft.org (low priority, 2026-12-04: posts are the
-  truth, read by the site's API with a local copy; then `jassdoc.rs` and
-  `[project] jassdoc=` go).
+  `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
+  descriptions are warraft.org's posts, built in (jass-rs
+  `declarations.rs`, made by its `declarations.sh`): the editor needs no
+  network; `[project] jassdoc=` is a folder over them (to go).
 - **Low priority, needing research** (World Editor's own ways, found from
   Blizzard's maps): the shadow map `war3map.shd` (not made; best model
   67% of cells: "The shadow map" in World Editor); the minimap picture
@@ -2065,7 +2065,8 @@ strict=error              // a group: every rule of it
 | `modifier-outside-library` | Zinc | on | `private`/`public` outside a library |
 | `duplicate-declaration` | JASS, Zinc, AngelScript | on | a name declared twice in a scope (a JASS parameter or local again: a warning; the last one is found, an earlier never: a typo) |
 | `unused-lint-ignore` | JASS, Zinc, Lua, AngelScript | on | a `@lint-ignore` that suppresses nothing |
-| `unused-local` | JASS, Zinc, Lua, AngelScript | on | a local (or Lua local function) never used |
+| `unused-local` | JASS, Zinc, Lua, AngelScript | on | a local (or Lua local function) never used (shown faded) |
+| `unused-assignment` | JASS | on | a value set to a local (a parameter) nothing reads; a handle's set to null aside (shown faded) |
 | `shadowed-variable` | AngelScript | on | a local hiding an outer variable |
 | `missing-return` | JASS, Zinc, AngelScript | on | a function (or `get`) with a return type that may not return |
 | `infinite-loop` | JASS, Zinc, Lua, AngelScript | **off** | a loop with no way out (`loop` without `exitwhen`, `while (true)` without `break`/`return`) |
@@ -2246,7 +2247,8 @@ redundant-parentheses=0
 | fix | where | what goes |
 |---|---|---|
 | `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
-| `unused-local` | any JASS | a local its function never names, its line, when its value calls nothing (literals, `null`, `function F`, arithmetic of those but `/`, `%`) |
+| `unused-set` | any JASS | a value set to a local (a parameter) nothing reads, when making it does at most `@effect read`; a handle's set to null only with its local |
+| `unused-local` | any JASS | a local its function never names, when its value does at most `@effect read` (a line goes; a comment on it stays) |
 | `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, doubled |
 | `redundant-call` | not strict | `call` before a call |
 | `redundant-set` | not strict | `set` before an assignment |

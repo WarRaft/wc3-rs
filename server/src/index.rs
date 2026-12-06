@@ -593,7 +593,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 }
             }
             if kind == QueryKind::Hover {
-                let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
+                let base = Some(base_of(ws, id));
                 return Answer { locations: Vec::new(), text: hover(ws, target, &found, base.as_deref()) };
             }
             for (id, doc, o) in found {
@@ -814,7 +814,7 @@ fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
     let decl_line = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
-    let base = ws.settings(id).and_then(|p| p.jassdoc.as_deref()).map(jassdoc);
+    let base = Some(base_of(ws, id));
     let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line)
         .map(|c| jass_rs::doc::parse(&c))
         .filter(|d| !d.is_empty())
@@ -1109,6 +1109,17 @@ pub fn object_names(ids: &str, names: &crate::names::Names) -> String {
         }
     }
     format!("{{{}}}", out.join(","))
+}
+
+/// The descriptions of the game's declarations for `id`: its project's
+/// jassdoc= folder over the site's base built in, else that base.
+pub fn base_of(ws: &Workspace, id: &str) -> std::sync::Arc<crate::jassdoc::Base> {
+    use std::sync::{Arc, OnceLock};
+    static NONE: OnceLock<Arc<crate::jassdoc::Base>> = OnceLock::new();
+    match ws.settings(id).and_then(|p| p.jassdoc.as_deref()) {
+        Some(folder) => jassdoc(folder),
+        None => NONE.get_or_init(|| Arc::new(crate::jassdoc::Base::default())).clone(),
+    }
 }
 
 /// The jassdoc folder `folder` read, once while its `common.j` is

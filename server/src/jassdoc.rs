@@ -54,15 +54,23 @@ impl Base {
         self.comments.is_empty()
     }
 
-    /// `name`'s doc comment, read.
+    /// `name`'s doc comment, read: this folder's, else the site's base
+    /// built in (`jass_rs::declarations`, so the editor needs no network).
     pub fn get(&self, name: &str) -> Option<Doc> {
-        self.comments.get(name).map(|(c, _, _)| parse(c))
+        self.comments.get(name).map(|(c, _, _)| parse(c)).or_else(|| bundled(name))
     }
 
     /// The file and line `name` is declared on.
     pub fn place(&self, name: &str) -> Option<(&'static str, usize)> {
         self.comments.get(name).map(|(_, f, l)| (*f, *l))
     }
+}
+
+/// `name`'s doc comment in the site's base built in.
+pub fn bundled(name: &str) -> Option<Doc> {
+    let all = jass_rs::declarations::DECLARATIONS;
+    let i = all.binary_search_by(|(n, _, _)| (*n).cmp(name)).ok()?;
+    Some(parse(all[i].2)).filter(|d| !d.is_empty())
 }
 
 /// The name `line` declares: a native's, a function's, a global's or a

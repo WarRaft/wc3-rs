@@ -13,3 +13,11 @@ fn a_folder_read_by_name() {
     assert_eq!((b.get("B"), b.place("C")), (None, Some(("Blizzard.j", 5))));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_sites_base_is_built_in() {
+    // No folder: a native's description and tags from the base.
+    let d = Base::default().get("Sin").expect("Sin in the base");
+    assert!(d.text.contains("sine") && d.tags.iter().any(|(t, _)| t == "pure"), "{d:?}");
+    assert!(bundled("NoSuchNative").is_none());
+}
