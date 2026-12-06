@@ -1682,6 +1682,26 @@ compiler this toolchain's. Put off: made once stage 1 runs real maps.
   are owned: made by `Create*`, ended by `Destroy*`); events, a trigger
   and its conditions as a function and its closures.
 
+## Hex editor
+
+Any file opens in the hex editor (`wc3.hex`, its right click: Open in
+Hex Editor): offsets, the bytes in hex and as text, drawn on a canvas at
+the screen's pixel ratio, only the rows in view (no element per byte: a
+map of 100 MB scrolls as one of 1 KB). A byte is picked by a click or
+the arrows (Tab: hex or text), typed over in hex or as text, an undo
+each, saved as the file (one no name opens, in `_unknown`, is
+read-only); the bar under it gives the byte's offset and what it and the
+next read as (u8, i8, u16, u32, i32, f32, four characters); Go to takes
+an offset (`0x1F` or `31`). Save As… (right click) copies any file,
+one inside a map too, elsewhere.
+
+A file its editor can't read (a model whose text can't be written, a
+file whose reader fails) opens in the hex editor instead, the error over
+it, what was read before the byte the reader stopped at in another
+colour, that byte in the error's, picked. The server says the byte in
+its error (`(at byte 0x16C)`: `parser_rs::bin::BinError`'s offset; a
+model's text writer, `mdx_rs::mdl::stops_at`, in the file's own bytes).
+
 ## Icons
 
 An icon is kept as its source alone: a picture in the project's icons

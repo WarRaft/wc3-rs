@@ -291,6 +291,16 @@
         "title": "Expand Macros",
         "category": "WC3",
         "icon": "$(unfold)"
+      },
+      {
+        "command": "wc3.hex.open",
+        "title": "Open in Hex Editor",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.saveAs",
+        "title": "Save As…",
+        "category": "WC3"
       }
     ],
     "customEditors": [
@@ -503,6 +513,16 @@
           }
         ],
         "priority": "default"
+      },
+      {
+        "viewType": "wc3.hex",
+        "displayName": "Hex Editor",
+        "selector": [
+          {
+            "filenamePattern": "*"
+          }
+        ],
+        "priority": "option"
       }
     ],
     "views": {
@@ -588,6 +608,14 @@
         {
           "command": "wc3.expandMacros",
           "when": "editorLangId == jass"
+        },
+        {
+          "command": "wc3.hex.open",
+          "when": "false"
+        },
+        {
+          "command": "wc3.saveAs",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -738,6 +766,16 @@
           "command": "wc3.publish",
           "when": "resourceFilename == wc3.bni",
           "group": "navigation"
+        },
+        {
+          "command": "wc3.hex.open",
+          "when": "!explorerResourceIsFolder",
+          "group": "navigation@9"
+        },
+        {
+          "command": "wc3.saveAs",
+          "when": "!explorerResourceIsFolder",
+          "group": "6_copypath@9"
         }
       ],
       "editor/title": [

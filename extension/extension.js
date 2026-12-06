@@ -1983,12 +1983,11 @@ function registerObjects(context) {
                 else await window.showTextDocument(doc, {viewColumn: panel.viewColumn, preview: false})
                 panel.dispose()
             } catch (e) {
-                const message = e instanceof Error ? e.message : String(e)
-                panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 2em; }
-h2 { font-size: 1.2em; font-weight: 600; } p { color: var(--vscode-errorForeground); }</style>
-</head><body><h2>Can't show ${html(path.basename(document.uri.fsPath))} as text</h2><p>${html(message)}</p></body></html>`
+                // Not read: its bytes in the hex editor, the error over
+                // them, what was read before it stopped marked.
+                const message = (e instanceof Error ? e.message : String(e)).replace(/^cannot open \S+\. Detail: /, '').replace(/^[^:]+: (?=Can't)/, '')
+                await require('./hex').showFailed(document.uri, message, panel.viewColumn)
+                panel.dispose()
             }
         },
     }
@@ -3524,6 +3523,7 @@ module.exports = {
         registerManifestPaths(context)
         registerMaps(context)
         require('./project-new').registerNewProject(context)
+        require('./hex').registerHex(context)
         const rmbg = require('./rmbg').registerBackgroundRemoval(context, () => binaryPath(context, 'wc3', path.join(context.extensionPath, '..', 'cli')))
         const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, rmbg, mapScheme: MAP_SCHEME, mapOf})
         registerObjects(context)
@@ -3553,7 +3553,7 @@ module.exports = {
         )
         for (const doc of workspace.textDocuments) onOpen(doc)
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, warraft, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

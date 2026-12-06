@@ -20,7 +20,12 @@ pub fn convert(op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
     match op {
         TO_TEXT => {
             let model = mdx_rs::parse_file(data).map_err(|e| format!("Can't read {file}: {e}"))?;
-            mdx_rs::mdl::to_mdl(&model).map(String::into_bytes).map_err(|e| format!("Can't show {file}: {e}"))
+            // Where its text stops being written, in the file's own bytes:
+            // a viewer marks what was read before it.
+            mdx_rs::mdl::to_mdl(&model).map(String::into_bytes).map_err(|e| match mdx_rs::mdl::stops_at(&model, data) {
+                Some(at) => format!("Can't show {file}: {e} (at byte 0x{at:X})"),
+                None => format!("Can't show {file}: {e}"),
+            })
         }
         TO_BYTES => mdx_rs::mdl::to_mdx(data).map_err(|e| format!("Can't save {file}: {e}")),
         _ => Err(format!("unknown op {op}")),
