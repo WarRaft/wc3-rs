@@ -2217,7 +2217,9 @@ redundant-parentheses=0
 - **A source with the code it goes with:** every JASS file it sees that's
   the project's own (not the game's, not strict, not inside an archive).
   **A map's `war3map.j` alone** (strict: one whole program) and kept
-  the game's JASS: only fixes that don't need jass-vm.
+  the game's JASS. Every other file is jass-vm's, the target: vJASS's,
+  Zinc's and cJass's features are only switched on over it, so a vJASS
+  file loses `call`, `set`, `local` too.
 - **A fix doesn't write what lint reports:** `redundant-call`, `-set`,
   `-local` aren't made where `implicit-keyword` is on (the group
   `strict`), `redundant-nothing` where `implicit-signature` is.
@@ -2228,10 +2230,10 @@ redundant-parentheses=0
 |---|---|---|
 | `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
 | `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, doubled |
-| `redundant-call` | jass-vm | `call` before a call |
-| `redundant-set` | jass-vm | `set` before an assignment |
-| `redundant-local` | jass-vm | `local` before a local |
-| `redundant-nothing` | jass-vm | `takes nothing`, `returns nothing` |
+| `redundant-call` | not strict | `call` before a call |
+| `redundant-set` | not strict | `set` before an assignment |
+| `redundant-local` | not strict | `local` before a local |
+| `redundant-nothing` | not strict | `takes nothing`, `returns nothing` |
 
 ## Tests in the editor
 

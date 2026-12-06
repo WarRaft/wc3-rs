@@ -77,5 +77,5 @@ fn fix_and_its_fixes_hovered() {
     let text = "[fix]\nredundant-call=0\n";
     assert!(hover(text, 0, 2).is_some_and(|h| h.contains("Fix button")));
     let h = hover(text, 1, 3).unwrap();
-    assert!(h.contains("'call' before a call removed") && h.contains("jass-vm only"), "{h}");
+    assert!(h.contains("'call' before a call removed") && h.contains("Not in strict JASS"), "{h}");
 }

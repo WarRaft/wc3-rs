@@ -89,10 +89,10 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'fix', run: async () => {
-            log("Fix: the button over a source fixes it and the code it goes with (jass-vm: call, set, local, takes nothing gone), a map's war3map.j alone and strict")
+            log("Fix: the button over a source fixes it and the code it goes with (a vJASS file is jass-vm's: call, set, local, takes nothing gone), a map's war3map.j alone and strict")
             const dir = path.join(root, 'fix-project')
-            const vm = name => `// @vjass.enable=0\nfunction ${name} takes nothing returns nothing\n    local integer i = 0\n    if (i > 0) then\n        call ${name}()\n    else\n    endif\nendfunction\n`
-            const fixed = name => `// @vjass.enable=0\nfunction ${name}\n    integer i = 0\n    if i > 0 then\n        ${name}()\n    endif\nendfunction\n`
+            const vm = name => `function ${name} takes nothing returns nothing\n    local integer i = 0\n    if (i > 0) then\n        call ${name}()\n    else\n    endif\nendfunction\n`
+            const fixed = name => `function ${name}\n    integer i = 0\n    if i > 0 then\n        ${name}()\n    endif\nendfunction\n`
             const script = 'function main takes nothing returns nothing\n    if (true) then\n        call main()\n    endif\nendfunction\n'
             const files = {
                 'wc3.bni': '[map]\nroot=map\n[code]\nsources=src\n[fix]\nempty-else=1\n',

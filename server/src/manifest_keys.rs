@@ -335,7 +335,7 @@ pub fn hover(text: &str, line: u32, character: u32) -> Option<String> {
     let section = lines[..line as usize].iter().rev().find_map(|l| l.trim_start().strip_prefix('[').and_then(|r| r.split(']').next()).map(str::trim))?;
     if section == "fix" {
         let f = jass_rs::fix::kind(key)?;
-        let only = if f.jass_vm { " In jass-vm only." } else { "" };
+        let only = if f.strict { "" } else { " Not in strict JASS (a map's war3map.j)." };
         return Some(format!("**{key}** ([fix])\n\nFix: {}.{only} 1 or 0; left out: 1.", f.does));
     }
     let (_, k) = find(section, key)?;
