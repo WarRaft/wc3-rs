@@ -1637,7 +1637,7 @@ fn angelscript_built_by_its_compiler() {
     let compiler = |ws: &mut Workspace, file: &str| -> Vec<(u32, String)> {
         let id = path_id(&tmp.0.join(file));
         let mut found = Vec::new();
-        for m in ws.take_reports() {
+        for m in ws.take_reports_waiting() {
             if let ServerMsg::File { id: i, diagnostics, .. } = m
                 && i == id
             {
@@ -1654,4 +1654,10 @@ fn angelscript_built_by_its_compiler() {
     let id = path_id(&tmp.0.join("root/AS/a.as"));
     ws.open(id, Some(tmp.0.join("root/AS/a.as")), Language::AngelScript, 2, "void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n}\n".into());
     assert_eq!(compiler(&mut ws, "root/AS/a.as"), Vec::new());
+    // The natives changed on disk: registered again (GetUnitX gone).
+    let common = tmp.0.join("root/common.j");
+    std::fs::write(&common, "type agent extends handle\ntype unit extends agent\nnative GetUnitY takes unit u returns real\n").unwrap();
+    ws.disk_changed(std::slice::from_ref(&common));
+    let a = compiler(&mut ws, "root/AS/a.as");
+    assert!(a.iter().any(|(line, m)| *line == 2 && m.contains("GetUnitX")), "{a:?}");
 }

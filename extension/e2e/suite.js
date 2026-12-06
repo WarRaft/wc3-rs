@@ -89,7 +89,7 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'as-compiler', run: async () => {
-            log("AngelScript: the map's script built by AngelScript's own compiler (as-cpp), an included file's problem said in it, gone once it's fixed in the editor")
+            log("AngelScript: the map's script built by AngelScript's own compiler (as-cpp, a worker process), an included file's problem said in it, gone once it's fixed in the editor, the natives registered again when common.j changes")
             const dir = path.join(root, 'as-project')
             const files = {
                 'wc3.bni': '[map]\nroot=root\n[code]\nsources=root\n[as]\nnatives=common.j\n',
@@ -121,6 +121,10 @@ async function steps(only) {
             await until(() => !vscode.languages.getDiagnostics(uri).some(d => /missing/.test(d.message)), 'nothing said once fixed (unsaved)', 30000)
             check(true, 'fixed in the editor, not saved: nothing said')
             await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            // The natives changed on disk: the worker registers them again.
+            fs.writeFileSync(path.join(dir, 'root', 'common.j'), 'type agent extends handle\ntype unit extends agent\nnative GetUnitY takes unit u returns real\n')
+            const gone = await until(() => vscode.languages.getDiagnostics(uri).find(d => /GetUnitX/.test(d.message)), 'common.j changed on disk: its natives registered again', 30000)
+            check(gone.range.start.line === 2, `GetUnitX gone from common.j: said at line 3 (${gone.message})`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

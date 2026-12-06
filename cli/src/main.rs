@@ -24,6 +24,8 @@
 //!   it (`wc3_server::publish`): its name, and its preview and minimap
 //!   written to the folder as WebP, as JSON: `{name, preview, minimap}`
 //!   (the pictures' paths, null when the map has none);
+//! - `wc3 as-worker`: AngelScript's compiler for `wc3 server`, started
+//!   by it, one per map, killed when a newer text comes (`as_worker`);
 //! - `wc3 rmbg`: background removal for the extension (`rmbg`), started
 //!   when a picture's background is removed, killed to cancel.
 //!
@@ -38,6 +40,8 @@ fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
     match mode.as_str() {
         "server" => wc3_server::server::run_stdio(),
+        // The server's AngelScript compiler, started by it (not in USAGE).
+        "as-worker" => wc3_server::as_worker::run_stdio(),
         "mcp" => wc3_mcp::run(),
         "build" => build(std::env::args().skip(2).collect()),
         "editor" => editor(std::env::args().skip(2).collect()),

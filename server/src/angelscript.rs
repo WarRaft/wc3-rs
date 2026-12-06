@@ -1,10 +1,10 @@
 //! A map's AngelScript (`war3map.as`, else `Scripts\war3map.as`) built by
-//! AngelScript's own compiler (as-cpp), as UjAPI builds it: its
-//! `#include "AS\\x.as"`s the map's files (its roots, then the game),
-//! JASS's natives and globals in `Jass::` (`[as] natives=`, `Scripts\common.j`
-//! when none). What the compiler says, each file's.
+//! AngelScript's own compiler (as-cpp, in a worker: `as_worker`), as UjAPI
+//! builds it: its `#include "AS\\x.as"`s the map's files (its roots, then
+//! the game), JASS's natives and globals in `Jass::` (`[as] natives=`, the
+//! game's `common.j` and `common.ai` when none). What the compiler says,
+//! each file's.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use parser_rs::Level;
@@ -18,49 +18,13 @@ pub const RULE: &str = "as-compiler";
 /// The map's scripts: where AngelScript (UjAPI) looks for them, in order.
 pub const SCRIPTS: [&str; 2] = ["war3map.as", "Scripts\\war3map.as"];
 
-/// Engines with natives registered, by the natives' texts (registering
-/// common.j's and UjAPI's 3900 is most of a check).
-#[derive(Default)]
-pub struct Engines(std::sync::Mutex<HashMap<u64, as_cpp::Engine>>);
-
-/// A file of the map read: its section's name (its path when it's a file
-/// on disk, else its name in the map) and its bytes.
-pub type Read<'a> = dyn Fn(&str) -> Option<(String, Vec<u8>)> + 'a;
+/// The natives' JASS files when `[as] natives=` names none: the game's
+/// (UjAPI has both in `Jass::`).
+pub const NATIVES: [&str; 2] = ["Scripts\\common.j", "Scripts\\common.ai"];
 
 /// `#include "AS\\x.as"`'s name in the map (`AS\x.as`).
 pub fn include_name(include: &str) -> String {
     include.replace("\\\\", "\\").replace('/', "\\")
-}
-
-/// The map's script built (none: the map has no `war3map.as`): what the
-/// compiler said; `natives` the JASS files of `[as] natives=`.
-pub fn compile(engines: &Engines, natives: &[String], read: &Read) -> Option<Vec<as_cpp::Message>> {
-    let (name, text) = SCRIPTS.iter().find_map(|n| read(n))?;
-    let default = ["Scripts\\common.j".to_string()];
-    let names = if natives.is_empty() { &default[..] } else { natives };
-    let jass: Vec<(String, String)> = names.iter().filter_map(|n| read(n).map(|(s, b)| (s, crate::document::decode(b)))).collect();
-    let key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        jass.hash(&mut h);
-        h.finish()
-    };
-    let mut said = Vec::new();
-    let mut engines = engines.0.lock().unwrap_or_else(|e| e.into_inner());
-    if !engines.contains_key(&key) {
-        // One set of natives kept (another's engine let go).
-        engines.clear();
-        let mut e = as_cpp::Engine::new();
-        let files: Vec<(&str, &str)> = jass.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
-        let (_, problems) = as_cpp::wc3::register(&mut e, &files);
-        said.extend(problems.into_iter().map(|p| as_cpp::Message { section: name.clone(), row: 0, col: 0, kind: as_cpp::Kind::Warning, text: format!("registering the natives: {p}") }));
-        engines.insert(key, e);
-    }
-    let engine = engines.get_mut(&key).expect("made");
-    let mut include = |inc: &str, _from: &str| read(&include_name(inc));
-    let (_, messages) = engine.build("war3map", &[(&name, &text)], &[], &mut include);
-    said.extend(messages);
-    Some(said)
 }
 
 /// The compiler's messages in the file whose section is `section`, as

@@ -103,6 +103,9 @@ struct Entry {
     /// A script a build made (`Project::is_generated`), from its last
     /// analysis: the next build makes it anew.
     generated: bool,
+    /// What AngelScript's compiler said in it, at its last build of the
+    /// file's map (`as_worker`).
+    compiler: Vec<analysis::Diagnostic>,
 }
 
 impl Entry {
@@ -120,6 +123,7 @@ impl Entry {
             usage: None,
             program: None,
             expansion: None,
+            compiler: Vec::new(),
             declarations: None,
             own: Vec::new(),
             macro_own: Vec::new(),
@@ -211,8 +215,10 @@ pub struct Workspace {
     /// file last changed, and the triggers with the names they were read
     /// with (`refresh_triggers_beside`).
     beside: HashMap<PathBuf, (Option<std::time::SystemTime>, Option<Beside>)>,
-    /// AngelScript's engines, natives registered (`angelscript::compile`).
-    as_engines: crate::angelscript::Engines,
+    /// AngelScript's compiler, a worker per map (`as_worker`).
+    as_workers: crate::as_worker::Workers,
+    /// Files whose compiler's problems changed since they were reported.
+    republish: HashSet<String>,
 }
 
 /// A map's triggers read from its `war3map.wtg`, and the names (the
@@ -420,7 +426,68 @@ impl Workspace {
 
     /// Is the model empty of work?
     pub fn is_idle(&self) -> bool {
-        self.dirty.is_empty() && self.cleared.is_empty()
+        self.dirty.is_empty() && self.cleared.is_empty() && self.republish.is_empty()
+    }
+
+    /// AngelScript's compiler run as a process (`program as-worker`), not
+    /// a thread: what the editor's server does.
+    pub fn compiler_process(&mut self, program: PathBuf) {
+        self.as_workers.set_spawn(crate::as_worker::Spawn::Process(program));
+    }
+
+    /// Called when a build of AngelScript's compiler is done (from its
+    /// thread): the server's loop woken.
+    pub fn on_background(&mut self, notify: Arc<dyn Fn() + Send + Sync>) {
+        self.as_workers.set_notify(notify);
+    }
+
+    /// What AngelScript's compiler said since, put in its files (those
+    /// whose problems changed reported again).
+    pub fn poll_background(&mut self) {
+        let done = self.as_workers.take();
+        self.compiled(done);
+    }
+
+    /// [`take_reports`](Self::take_reports), then again once AngelScript's
+    /// compiler is done: every file's report with what it says (the newest
+    /// of each file). For one answer of everything (`wc3 mcp`, tests).
+    pub fn take_reports_waiting(&mut self) -> Vec<ServerMsg> {
+        let mut out = self.take_reports();
+        let done = self.as_workers.wait();
+        self.compiled(done);
+        for msg in self.take_reports() {
+            if let ServerMsg::File { id, .. } = &msg
+                && let Some(at) = out.iter().position(|m| matches!(m, ServerMsg::File { id: i, .. } if i == id))
+            {
+                out[at] = msg;
+            } else {
+                out.push(msg);
+            }
+        }
+        out
+    }
+
+    /// Builds done: each map's AngelScript files with what was said in them.
+    fn compiled(&mut self, done: Vec<crate::as_worker::Done>) {
+        for d in done {
+            let mine: Vec<(String, PathBuf)> = self
+                .files
+                .iter()
+                .filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript)
+                .filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?)))
+                .collect();
+            for (id, path) in mine {
+                if self.lookup(&path) != d.lookup {
+                    continue;
+                }
+                let e = self.files.get_mut(&id).expect("listed");
+                let said = crate::angelscript::diagnostics(&d.messages, &path.to_string_lossy(), &e.doc.text);
+                if e.compiler != said {
+                    e.compiler = said;
+                    self.republish.insert(id);
+                }
+            }
+        }
     }
 
     /// Analyzes every changed file, in parallel, keeps its symbols for the
@@ -673,8 +740,9 @@ impl Workspace {
         named.extend(self.check_frames(&frames).into_iter().map(|(id, d)| (id, d, Vec::new())));
         drop(_busy);
         // An AngelScript file analyzed: its map's script built again by
-        // AngelScript's compiler, what it says in each of its files.
-        named.extend(self.check_angelscript(&analyzed).into_iter().map(|(id, d)| (id, d, Vec::new())));
+        // AngelScript's compiler, in its worker (what it says comes back
+        // later: `poll_background`).
+        self.check_angelscript(&analyzed);
         let analyzed: HashSet<String> = analyzed.into_iter().collect();
         let mut ids: Vec<String> = analyzed.iter().cloned().collect();
         for (id, diags, at_macros) in named {
@@ -690,12 +758,15 @@ impl Workspace {
             entry.macro_named = at_macros;
         }
         ids.extend(macro_files.into_iter().filter(|f| self.files.contains_key(f)));
+        self.poll_background();
+        ids.extend(std::mem::take(&mut self.republish).into_iter().filter(|f| self.files.contains_key(f)));
         ids.sort();
         ids.dedup();
         for id in ids {
             let e = &self.files[&id];
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
+            diagnostics.extend(e.compiler.iter().cloned());
             // The problems its textmacros' bodies cause where they're used.
             diagnostics.extend(self.macro_diagnostics(&id));
             // What its `@lint-ignore`s suppress, of both.
@@ -707,50 +778,59 @@ impl Workspace {
     }
 
     /// The maps of the AngelScript files `ids` (each project's lookup)
-    /// built by AngelScript's own compiler (`angelscript::compile`): every
-    /// AngelScript file of those maps with what it says in it (nothing:
-    /// none). A file's text is the editor's when it's in the model.
-    fn check_angelscript(&mut self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
-        let mut lookups: Vec<crate::game::Lookup> = Vec::new();
+    /// built by AngelScript's own compiler, each in its worker (its
+    /// natives read again: a changed one registered again). A file's text
+    /// is the editor's when it's in the model.
+    fn check_angelscript(&mut self, ids: &[String]) {
+        let mut lookups: Vec<(crate::game::Lookup, PathBuf)> = Vec::new();
+        let is_as = |e: &Entry| !e.game && e.doc.language == Language::AngelScript;
         for id in ids {
-            let Some(path) = self.files.get(id).filter(|e| !e.game && e.doc.language == Language::AngelScript).and_then(|e| e.doc.path.clone()) else { continue };
+            let Some(e) = self.files.get(id) else { continue };
+            let Some(path) = e.doc.path.clone() else { continue };
+            // An AngelScript file, or one of the natives' JASS files of
+            // its project (`[as] natives=`, else the game's): its map's
+            // script built again (a changed native registered again).
+            let path = if is_as(e) {
+                path
+            } else {
+                let names = self.settings_for(&path).map(|p| p.as_natives.clone()).filter(|n| !n.is_empty());
+                let names: Vec<String> = names.unwrap_or_else(|| crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect());
+                let at = path.to_string_lossy().replace('/', "\\").to_lowercase();
+                if !names.iter().any(|n| at.ends_with(&format!("\\{}", n.to_lowercase()))) {
+                    continue;
+                }
+                // The map's own AngelScript file stands for it.
+                let lookup = self.lookup(&path);
+                let scripts: Vec<PathBuf> = self.files.values().filter(|e| is_as(e)).filter_map(|e| e.doc.path.clone()).collect();
+                let Some(script) = scripts.into_iter().find(|p| self.lookup(p) == lookup) else { continue };
+                script
+            };
             let lookup = self.lookup(&path);
-            if lookup != crate::game::Lookup::default() && !lookups.contains(&lookup) {
-                lookups.push(lookup);
+            if lookup != crate::game::Lookup::default() && !lookups.iter().any(|(l, _)| *l == lookup) {
+                lookups.push((lookup, path));
             }
         }
-        let mut out = Vec::new();
-        for lookup in lookups {
-            let _busy = crate::status::busy("Building the map's AngelScript");
+        for (lookup, first) in lookups {
             let game = self.layers.entry(lookup.clone()).or_insert_with(|| Arc::new(lookup.open().0)).clone();
-            // The files of this map: theirs whatever it says.
-            let mine: Vec<(String, PathBuf)> = self
-                .files
-                .iter()
-                .filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript)
-                .filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?)))
-                .collect();
-            let mine: Vec<(String, PathBuf)> = mine.into_iter().filter(|(_, p)| self.lookup(p) == lookup).collect();
-            let Some((_, first)) = mine.first() else { continue };
-            let natives = self.settings_for(first).map(|p| p.as_natives.clone()).unwrap_or_default();
-            let files = &self.files;
-            let read = |name: &str| -> Option<(String, Vec<u8>)> {
+            // The editor's texts of the map's files (AngelScript's): what
+            // an include reads.
+            let texts: HashMap<String, String> = self.files.iter().filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript).map(|(id, e)| (id.clone(), e.doc.text.clone())).collect();
+            let read = move |name: &str| -> Option<(String, String)> {
                 let (bytes, source) = game.read(name)?;
                 match source {
                     crate::game::Source::File(p) => {
-                        let text = files.get(&path_id(&p)).map(|e| e.doc.text.clone().into_bytes());
-                        Some((p.to_string_lossy().into_owned(), text.unwrap_or(bytes)))
+                        let text = texts.get(&path_id(&p)).cloned();
+                        Some((p.to_string_lossy().into_owned(), text.unwrap_or_else(|| crate::document::decode(bytes))))
                     }
-                    _ => Some((name.to_string(), bytes)),
+                    _ => Some((name.to_string(), crate::document::decode(bytes))),
                 }
             };
-            let Some(messages) = crate::angelscript::compile(&self.as_engines, &natives, &read) else { continue };
-            for (id, path) in mine {
-                let text = &self.files[&id].doc.text;
-                out.push((id.clone(), crate::angelscript::diagnostics(&messages, &path.to_string_lossy(), text)));
-            }
+            let Some(script) = crate::angelscript::SCRIPTS.iter().find_map(|n| read(n)) else { continue };
+            let names = self.settings_for(&first).map(|p| p.as_natives.clone()).unwrap_or_default();
+            let names: Vec<String> = if names.is_empty() { crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect() } else { names };
+            let natives: Vec<(String, String)> = names.iter().filter_map(|n| read(n)).collect();
+            self.as_workers.submit(&lookup, crate::as_worker::Job { natives, script, read: Box::new(include_reader(read)) });
         }
-        out
     }
 
     /// The problems the bodies of the textmacros file `id` declares cause
@@ -1892,3 +1972,8 @@ fn is_built_script(doc: &Document, in_map: bool) -> bool {
 #[cfg(test)]
 #[path = "workspace.test.rs"]
 mod tests;
+
+/// An include's reader: `read` of its name in the map.
+fn include_reader(read: impl Fn(&str) -> Option<(String, String)> + Send) -> impl Fn(&str) -> Option<(String, String)> + Send {
+    move |inc| read(&crate::angelscript::include_name(inc))
+}

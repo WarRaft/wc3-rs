@@ -8,7 +8,9 @@
 //! `Blizzard.j` takes ~15 ms), so one thread fed by a channel is enough.
 //! What doesn't need the model, the maps' file system and textures, is
 //! answered on a thread of its own ([`serve_files`]), so the Explorer
-//! isn't kept waiting while the projects load.
+//! isn't kept waiting while the projects load. AngelScript's compiler runs
+//! in a process of its own (`as_worker`), its results an
+//! [`Event::Background`].
 
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -29,6 +31,9 @@ pub enum Event {
     Client(ClientMsg),
     /// Files changed on disk (from the watcher).
     Disk(Vec<PathBuf>),
+    /// Work done beside the loop (AngelScript's compiler, `as_worker`):
+    /// its results taken and the files they change reported.
+    Background,
     /// The editor is gone: input closed or unreadable.
     Exit,
 }
@@ -47,7 +52,13 @@ pub fn run_stdio() {
     std::thread::spawn(move || send_status(status));
     let (file_out, changed) = (out.clone(), events.clone());
     std::thread::spawn(move || serve_files(files_inbox, file_out, changed));
-    if let Err(err) = Server::new(out, Some(events)).run(inbox) {
+    let mut server = Server::new(out, Some(events));
+    // AngelScript's compiler in a process of its own: this binary's
+    // `as-worker` (`wc3 as-worker`, `wc3-server as-worker`).
+    if let Ok(me) = std::env::current_exe() {
+        server.workspace.compiler_process(me);
+    }
+    if let Err(err) = server.run(inbox) {
         // Most likely the editor stopped reading: nothing left to do.
         eprintln!("wc3 server: {err}");
     }
@@ -198,9 +209,16 @@ struct Query {
 
 impl<W: Write> Server<W> {
     pub fn new(out: W, watch_events: Option<Sender<Event>>) -> Server<W> {
+        let mut workspace = Workspace::default();
+        if let Some(events) = watch_events.clone() {
+            let events = Mutex::new(events);
+            workspace.on_background(Arc::new(move || {
+                let _ = events.lock().unwrap_or_else(|e| e.into_inner()).send(Event::Background);
+            }));
+        }
         Server {
             out,
-            workspace: Workspace::default(),
+            workspace,
             watch_events,
             watcher: None,
             watched: HashSet::new(),
@@ -248,6 +266,7 @@ impl<W: Write> Server<W> {
                 });
                 self.workspace.disk_changed(&paths)
             }
+            Event::Background => self.workspace.poll_background(),
             Event::Exit => return false,
         }
         // Loading a project may have brought folders to watch.
