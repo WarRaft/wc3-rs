@@ -85,6 +85,17 @@ pub fn game_declarations(read: &dyn Fn(&str) -> Option<Vec<u8>>, ai: bool) -> Ve
 }
 
 /// The build's own errors in the `war3map.j` it made: the script read as
+/// Why the program for wc3-run's VM isn't made: errors when the project
+/// asks for it (`[jass] vm=1`), else notes (wc3-run compiles the
+/// `war3map.j` built as it loads it, or the game's VM runs it).
+fn program_not_made(project: &Project, why: Vec<String>, notes: &mut Vec<String>, errors: &mut Vec<String>) {
+    if project.vm == Some(true) {
+        errors.extend(why.into_iter().map(|w| format!("war3map.jvm: {w}")));
+    } else {
+        notes.extend(why.into_iter().map(|w| format!("war3map.jvm isn't made (wc3-run compiles war3map.j as it loads it): {w}")));
+    }
+}
+
 /// strict JASS, the game's (`jass_rs::strict::check`: a parse error, a
 /// rule of the group `strict` such as a call above its function, a
 /// declaration twice, a name or type over the game's `common.j` and
@@ -183,27 +194,45 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         && let Some((name, bytes)) = &own_script
     {
         notes.push(format!("the map has no triggers and the project no code: its own script ({name}) is kept as it is"));
-        // Written as it is, under its name (a build's own made else).
-        let kept = [(name.clone(), bytes.clone())];
+        // Written as it is, under its name (a build's own made else); its
+        // program for wc3-run's VM of it as the game reads it, and what the
+        // map asks of wc3-run.
+        let mut kept = vec![(name.clone(), bytes.clone())];
+        let mut errors = Vec::new();
+        if project.vm != Some(false) && !name.ends_with(".lua") {
+            let texts: Vec<(&str, Vec<u8>)> = [("common.j", "Scripts\\common.j"), ("Blizzard.j", "Scripts\\Blizzard.j")].iter().filter_map(|(n, path)| read(path).map(|b| (*n, b))).chain([("war3map.j", bytes.clone())]).collect();
+            let texts: Vec<(&str, &[u8])> = texts.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+            match wc3_build::bytecode::strict(&texts) {
+                Ok(p) => kept.push((wc3_build::bytecode::FILE.into(), p.write())),
+                Err(e) => program_not_made(project, vec![e], &mut notes, &mut errors),
+            }
+        }
+        if let Some(text) = project.run_file() {
+            kept.push(("war3map.bni".into(), text.into_bytes()));
+        }
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
-        return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors: Vec::new() });
+        return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors });
     }
     if triggers == "none"
         && let Some((name, _)) = &own_script
     {
         notes.push(format!("the map has no triggers: its own script ({name}) is replaced by one made of its files and the project's code, which has none of the map's own code"));
     }
-    // wc3-run's VM (`[jass] vm=1`, jass-vm): the program it runs, made of
-    // the same code; the game's JASS still built (its `main` and `config`).
+    // wc3-run's VM (jass-vm; unless `[jass] vm=0`): the program it runs,
+    // made of the same code; the game's JASS still built (its `main` and
+    // `config`).
     if project.vm == Some(true) && b.script != wc3_build::jass::Script::Jass {
         notes.push(format!("[jass] vm=1 runs a map's JASS on wc3-run's VM: a map of script={} has none, and no program is made for it", b.script.extension()));
     }
-    let program = project.vm == Some(true) && b.script == wc3_build::jass::Script::Jass;
+    let program = project.vm != Some(false) && b.script == wc3_build::jass::Script::Jass;
     let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program };
     let script = wc3_build::whole::script(&input).map_err(said)?;
     notes.extend(script.notes);
     let mut errors = said(script.problems.clone());
+    if !script.program_problems.is_empty() {
+        program_not_made(project, said(script.program_problems.clone()), &mut notes, &mut errors);
+    }
     if b.script == wc3_build::jass::Script::Jass {
         errors.extend(strict_check(&script.text, &read, &Project::jass_lint_options(&project.settings, None)));
     }
