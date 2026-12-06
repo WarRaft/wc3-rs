@@ -428,7 +428,9 @@ to be worked on, a titled notice with what to do under it: in no project
 game's folder or one that isn't (Choose the Game's Folder…: written as
 `[project] game=`; Open wc3.bni), a project whose roots it isn't one of
 (Add It as a Root), roots that are wrong (one missing, given twice,
-holding another: Open wc3.bni). Nothing watches for changes: the page
+holding another: Open wc3.bni). Until it has them every action is off
+(Open as Folder too): without a project and its game nothing is done.
+Nothing watches for changes: the page
 checks again when it shows and before every action. Open in World
 Editor, Restore (listfile), Deep search and Convert to Folder, clicked
 while something's lacking (the game's folder deleted since, say), do

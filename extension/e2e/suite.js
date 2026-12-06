@@ -104,8 +104,9 @@ async function steps(only) {
             fs.copyFileSync(map, lone)
             await page(lone)
             await state(lone, 'none', 'no project: said')
-            const lp = await until(() => api.mapPages.get(lone).shown || api.mapPages.get(lone).pageError, 'its info shown')
-            check(lp.enabled && !api.mapPages.get(lone).pageError, `its info shown, its buttons on${api.mapPages.get(lone).pageError ? `, not: ${api.mapPages.get(lone).pageError}` : ''}`)
+            const lp = await until(() => api.mapPages.get(lone).shown?.ready || api.mapPages.get(lone).pageError, 'its info shown')
+            const on = api.mapPages.get(lone).shown?.enabled
+            check(on?.length === 0 && !api.mapPages.get(lone).pageError, `no project: every action off${api.mapPages.get(lone).pageError ? `, not: ${api.mapPages.get(lone).pageError}` : ` (on: ${on})`}`)
             await shot('map-page-no-project')
             // A project made, without a game.
             check(await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(lone), {game: null}) === loose, 'a project made of it, no game')
@@ -127,6 +128,8 @@ async function steps(only) {
             check(pg.status.state === 'noGame', 'written behind its back: not seen yet')
             pg.receive({type: 'game'})
             await state(made, 'ok', "Choose the Game's Folder: checked first, the game there, nothing asked")
+            await until(() => pg.shown?.enabled?.length === 5, 'every action on')
+            check(true, 'its project right: every action on')
             await shot('map-page-ok')
             // The game's folder gone after: the World Editor's button says so.
             fs.writeFileSync(bni, text.replace(/^\/\/ game=.*$/m, `game=${JSON.stringify(path.join(loose, 'gone'))}`))

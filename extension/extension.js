@@ -1310,8 +1310,8 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <div id="project" class="notice" hidden></div>
 <table id="info"><tr><td>Reading</td><td class="note">...</td></tr></table>
 <div class="actions-list">
-<section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we">Open in World Editor</button></section>
-<section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open">${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
+<section><h2>World Editor</h2><p>The project's World Editor on this map: its terrain, what's placed on it, its objects and triggers, saved into the project's roots.</p><button id="we" disabled>Open in World Editor</button></section>
+<section><h2>Files</h2><p>${isOpen() ? 'The map is open as a folder in the explorer: its files read and changed in place, the map written safely on each save.' : 'The map opened as a folder in the explorer: its files read and changed in place, the map written safely on each save.'}</p><button id="open" disabled>${isOpen() ? 'Show in Explorer' : 'Open as Folder'}</button></section>
 <section><h2>Names of the files</h2><p>A protected map leaves names out of its (listfile), and a file without a name can't be shown or taken out. Restore finds them from what the map's files mention and the project's and the game's names; Deep search also tries every string the map holds with every extension (slower). The names go into the project's (listfile), a root over the map: the map itself isn't changed.</p><button id="restore" disabled>Restore (listfile)</button> <button id="deep" disabled class="secondary">Deep search</button></section>
 <section><h2>Map as a folder</h2><p>The map's named files written into the project's folder root over it (root/, made when it has none), which takes the map's place: the map is then worked on as files, kept in version control. Files still without a name keep the map under the folder.</p><button id="folder" disabled>Convert to Folder</button></section>
 </div>
@@ -1336,7 +1336,16 @@ const SAY = {
     notRoot: s => ['Not one of the roots', "This map is in a project but isn't one of its roots: the project's World Editor, builds and names work on its roots, not on this map.", [['root', 'Add It as a Root'], ['manifest', 'Open wc3.bni', true]]],
     badRoot: s => ["The project's roots are wrong", 'Its root ' + s.root + ' ' + s.problem + '. The project reads its map from its roots: fix them in its wc3.bni.', [['manifest', 'Open wc3.bni']]],
 }
-const enable = on => { $('restore').disabled = !on; $('deep').disabled = !on; $('folder').disabled = !on }
+// Without a project and its game's folder nothing is done: every action
+// off until the project's check passes (the rest also until the map's
+// info is read). Which are on, said to the host (the tests look).
+let ready = false, projectOk = false
+const ACTIONS = ['we', 'open', 'restore', 'deep', 'folder']
+const apply = () => {
+    for (const id of ACTIONS) $(id).disabled = !(projectOk && (ready || id === 'we' || id === 'open'))
+    vscode.postMessage({type: 'shown', ready, enabled: ACTIONS.filter(id => !$(id).disabled)})
+}
+const enable = on => { ready = on; apply() }
 // A mistake in this script said to the host (the tests look).
 window.onerror = message => vscode.postMessage({type: 'pageError', message: String(message)})
 window.addEventListener('message', ({data: m}) => {
@@ -1352,7 +1361,6 @@ window.addEventListener('message', ({data: m}) => {
         if (i.readonly) rows.push(['Writing', '<span class="warn">' + esc(i.readonly) + '</span>'])
         $('info').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('')
         enable(true)
-        vscode.postMessage({type: 'shown', enabled: !$('restore').disabled})
     } else if (m.type === 'busy') {
         enable(false)
         $('status').className = 'note'
@@ -1367,6 +1375,8 @@ window.addEventListener('message', ({data: m}) => {
         const say = SAY[m.status.state]?.(m.status)
         const box = $('project')
         box.hidden = !say
+        projectOk = !say
+        apply()
         if (say) {
             const [title, text, actions] = say
             const el = (tag, props) => Object.assign(document.createElement(tag), props)
@@ -1427,7 +1437,7 @@ vscode.postMessage({type: 'ready'})
                 }
                 return me.result
             }
-            const REFUSED = {we: 'Not opened in the World Editor', restore: 'Not searched', folder: 'Not converted'}
+            const REFUSED = {open: 'Not opened as a folder', we: 'Not opened in the World Editor', restore: 'Not searched', folder: 'Not converted'}
             // (The page's messages: `receive`, for the tests' clicks too.)
             panel.webview.onDidReceiveMessage(me.receive = m => {
                 // Every action checks first: what changed since (the game's
@@ -1437,8 +1447,8 @@ vscode.postMessage({type: 'ready'})
                     me.check()
                 } else if (m.type === 'pageError') me.pageError = m.message
                 else if (m.type === 'shown') me.shown = m
-                else if (m.type === 'open') openMap(document.uri)
                 else if (REFUSED[m.type] && !me.check(REFUSED[m.type])) return
+                else if (m.type === 'open') openMap(document.uri)
                 else if (m.type === 'we') commands.executeCommand('wc3.editor.open', Uri.file(me.status.manifest))
                 else if (m.type === 'manifest') me.check(), me.status.manifest && window.showTextDocument(Uri.file(me.status.manifest))
                 else if (m.type === 'game') {
