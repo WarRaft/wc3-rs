@@ -167,7 +167,7 @@ fn build(args: Vec<String>) {
             for n in &b.notes {
                 eprintln!("note: {n}");
             }
-            let base = b.base.map_or(String::new(), |p| format!(", a copy of {}", p.display()));
+            let base = b.base.map_or(String::new(), |p| format!(", over {}", p.display()));
             let name = if b.name.is_empty() { "default" } else { b.name.as_str() };
             println!("{name}: {} ({} files{base}; triggers: {}; {} {} lines) in {:.1?}", b.out.display(), b.files, b.triggers, b.script, b.script_lines, start.elapsed());
             // Written, with what's wrong in it: 2.

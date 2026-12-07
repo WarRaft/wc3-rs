@@ -330,7 +330,9 @@ As World Editor's: the build (`[test] build`, else the default) copied
 into the game's folder as `Maps\Test\WorldEditTestMap.w3x` and the game
 run with it (`War3.exe -loadfile …` in its folder, not waited for); a
 script with errors isn't run. `wc3 test [name] [--project <path>]`, the
-button over `wc3.bni`, the World Editor's Test map (saves first).
+button in the title of every file of a project (`wc3.inProject`: a
+`wc3.bni` above the active file), the World Editor's Test map (saves
+first).
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
   `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run
@@ -739,13 +741,15 @@ JassHelper's manual (wc3-build README). Zinc goes into the same IR.
   the dialect its settings give, as the editor reads it (a language off
   still builds). Built from `.trg`, the map gets `war3map.wtg` and
   `war3map.wct` made of them.
-- **The archive:** the first root a map → a copy with the rest written in
-  (a protected map's nameless files stay), then compacted
-  (`storm_rs::archive::compact`: replaced space given back, nameless files
-  moved by the hash table, encrypted ones re-encrypted for their place;
-  one that can't be: left, a note). Else a new archive behind an `HM3W`
-  header (name, flags, players from `war3map.w3i`). Written beside `out`
-  first: a failed build leaves the last map.
+- **The archive:** always a new one (the base's table sizes and
+  protection aren't the build's) behind an `HM3W` header (name, flags,
+  players from `war3map.w3i`). The first root a map → its files no name
+  is known for (a protected map's) carried as stored
+  (`storm_rs::archive::carry`: each hash entry at its place in every copy
+  of the old table the bigger new one holds, the places its probe passes
+  kept taken; encrypted with a key of their place → re-encrypted for the
+  new one; a note says how many). Written beside `out` first: a failed
+  build leaves the last map.
 - **A map with no triggers and no project code keeps its own script**
   (a protected one's `Scripts\war3map.j` only: made from files alone it
   would lose its code); with code, the made script replaces it, with a

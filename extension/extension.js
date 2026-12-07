@@ -3261,6 +3261,28 @@ function manifestOf(start) {
 }
 
 /**
+ * The context key `wc3.inProject`, kept as the active editor or tab
+ * changes: whether its file has a `wc3.bni` above it (the button of Test
+ * Map in the title of each of a project's files).
+ *
+ * @returns {import('vscode').Disposable[]}
+ */
+/** The last `wc3.inProject` (the tests read it). */
+const inProject = {value: false}
+
+function inProjectContext() {
+    const update = () => {
+        const input = window.tabGroups.activeTabGroup.activeTab?.input
+        const uri = window.activeTextEditor?.document.uri ?? input?.uri ?? input?.modified
+        const inside = uri instanceof Uri && uri.scheme === 'file' && manifestOf(uri.fsPath) !== null
+        inProject.value = inside
+        commands.executeCommand('setContext', 'wc3.inProject', inside)
+    }
+    update()
+    return [window.onDidChangeActiveTextEditor(update), window.tabGroups.onDidChangeTabs(update), window.tabGroups.onDidChangeTabGroups(update)]
+}
+
+/**
  * The `wc3.bni` a command is about: its argument's (a file's), the
  * active editor's project, the workspace's (asked, `title`, when there
  * are several).
@@ -3484,6 +3506,9 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
+        // `wc3.inProject`: the active file is in a project (a wc3.bni above
+        // it): Test Map over every file of it.
+        ...inProjectContext(),
         // All Settings: wc3.bni with every setting, its own over the
         // defaults (`manifest_keys::full`), read only, beside it; following
         // its text as it's typed.
@@ -3606,7 +3631,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

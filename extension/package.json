@@ -807,7 +807,7 @@
         },
         {
           "command": "wc3.testMap",
-          "when": "resourceFilename == wc3.bni",
+          "when": "wc3.inProject && resourceScheme == file",
           "group": "navigation"
         },
         {

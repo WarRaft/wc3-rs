@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['markup']
+const CURRENT = ['test-button']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,44 +88,19 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'markup', run: async () => {
-            log("A text's markup: War3MapSKIN.txt read as BNI (any case), its color code picked, |r and %d highlighted, its link opened, a link's // not a comment")
-            const file = path.join(root, 'markup', 'War3MapSKIN.txt')
-            fs.mkdirSync(path.dirname(file), {recursive: true})
-            fs.writeFileSync(file, '[FrameDef]\nRESOURCE_UBERTIP_UPKEEP=Полная информация о карте на сайте: |cffffcc00http://xgm.ru/forum|r\nGOLD=Получено %d золота\n')
-            const uri = vscode.Uri.file(file)
-            const doc = await vscode.workspace.openTextDocument(uri)
-            await vscode.window.showTextDocument(doc)
-            // Named in any case: BNI by the extension (bni-names.js).
-            const bni = await until(() => vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString() && d.languageId === 'bni'), `read as BNI (${doc.languageId})`)
-            await vscode.window.showTextDocument(bni)
-            check(true, 'its language: bni')
-            const legend = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokensLegend', uri)
-            const tokens = await until(async () => {
-                const t = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', uri)
-                return t?.data.length ? t : null
-            }, 'its tokens', 60000)
-            // Decoded: line, character, length, type.
-            const decoded = []
-            for (let i = 0, line = 0, ch = 0; i < tokens.data.length; i += 5) {
-                line += tokens.data[i]
-                ch = tokens.data[i] ? tokens.data[i + 1] : ch + tokens.data[i + 1]
-                decoded.push([line, ch, tokens.data[i + 2], legend.tokenTypes[tokens.data[i + 3]]])
-            }
-            const at = (line, text) => decoded.find(([l, c]) => l === line && c === bni.lineAt(line).text.indexOf(text))
-            check(at(1, '|cffffcc00')?.[3] === 'keyword' && at(1, '|r')?.[3] === 'keyword', `|cffffcc00 and |r keywords (${JSON.stringify([at(1, '|cffffcc00'), at(1, '|r')])})`)
-            check(at(2, '%d')?.[3] === 'parameter', `%d a parameter (${JSON.stringify(at(2, '%d'))})`)
-            const colors = await vscode.commands.executeCommand('vscode.executeDocumentColorProvider', uri)
-            const c = colors?.[0]
-            check(colors?.length === 1 && Math.round(c.color.red * 255) === 255 && Math.round(c.color.green * 255) === 204 && c.color.blue === 0, `the color picked: ${JSON.stringify(colors)}`)
-            const presented = await vscode.commands.executeCommand('vscode.executeColorPresentationProvider', new vscode.Color(1, 0, 0, 1), {uri, range: c.range})
-            check(presented?.[0]?.label === '|cffff0000', `written back as a color code: ${presented?.[0]?.label}`)
-            const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', uri)
-            check(links.some(l => l.target?.toString() === 'http://xgm.ru/forum'), `the link opens: ${links.map(l => l.target?.toString()).join(', ')}`)
-            await sleep(1500)
-            const said = vscode.languages.getDiagnostics(uri)
-            check(!said.some(d => /'\/\/'/.test(d.message)), `a link's // no comment${said.length ? ` (${said.map(d => d.message).join('; ')})` : ''}`)
-            await shot('markup')
+        {name: 'test-button', run: async () => {
+            log("Test Map over any file of the project: its button in the title of a code file, not of a file outside the project")
+            const code = vscode.Uri.file(path.join(root, 'triggers', 'Setup.j'))
+            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(code))
+            await until(() => api.inProject.value, 'wc3.inProject over triggers/Setup.j')
+            check(true, 'wc3.inProject over triggers/Setup.j')
+            const menu = ext.packageJSON.contributes.menus['editor/title'].find(m => m.command === 'wc3.testMap')
+            check(menu?.when === 'wc3.inProject && resourceScheme == file', `the button's when: ${menu?.when}`)
+            await shot('test-button')
+            const outside = await vscode.workspace.openTextDocument({content: 'outside', language: 'plaintext'})
+            await vscode.window.showTextDocument(outside)
+            await until(() => !api.inProject.value, 'no wc3.inProject over an untitled file')
+            check(true, 'no wc3.inProject over an untitled file')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

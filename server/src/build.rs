@@ -19,17 +19,18 @@
 //!   text is in the roots' `war3map.wct`, found by the trigger's name; a
 //!   trigger file's `.j` beside it (the project's code) stands for its
 //!   piece there.
-//! - **The archive**: when the first root is a map, a copy of it with the
-//!   rest written in (so a map's files nobody knows the names of, a
-//!   protected map's, stay); else a new one, with the header of a map
-//!   (`HM3W`: its name, flags and players from `war3map.w3i`).
+//! - **The archive**: always a new one (the base's tables, sizes and
+//!   protection aren't the build's), with the header of a map (`HM3W`: its
+//!   name, flags and players from `war3map.w3i`). When the first root is a
+//!   map, its files nobody knows the names of (a protected map's) are
+//!   carried as they're stored (`storm_rs::archive::carry`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jass_rs::Dialect;
-use storm_rs::archive::{MpqArchiveBuilder, create::MpqCreateOptions, folder_files};
-use storm_rs::{AddFileOptions, MpqArchive, MpqArchiveWriter};
+use storm_rs::archive::{MpqArchiveBuilder, carry, create::MpqCreateOptions, folder_files};
+use storm_rs::MpqArchive;
 use wc3_build::whole::{Code, Input};
 use wtg_rs::text::{Declared, Scope};
 
@@ -43,7 +44,7 @@ pub struct Built {
     pub name: String,
     /// Where the map was written.
     pub out: PathBuf,
-    /// The map the archive is a copy of, if it is.
+    /// The map whose files without names the archive carries, if any (the first root, when a map).
     pub base: Option<PathBuf>,
     /// The map's files (the script among them).
     pub files: usize,
@@ -565,7 +566,7 @@ fn left_out(name: &str) -> bool {
 }
 
 /// The map's files, by their names in lowercase: the name to write, where
-/// it comes from. And the map the archive starts as a copy of: the first
+/// it comes from. And the map whose files without names are carried: the first
 /// root, when it's a map.
 fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
     let mut files: BTreeMap<String, (String, From)> = BTreeMap::new();
@@ -856,58 +857,37 @@ fn write(project: &Project, files: &Files, base: Option<&Path>, made: &[(String,
         }
     };
     let result = (|| -> Result<usize, String> {
-        match base {
-            Some(base) => {
-                std::fs::copy(base, &tmp).map_err(|e| format!("{}: {e}", base.display()))?;
-                let mut w = MpqArchiveWriter::open(&tmp).map_err(|e| format!("{}: {e}", base.display()))?;
-                let had = MpqArchive::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
-                // What the base has that isn't the map's.
-                for name in had.list_files().into_iter().filter(|n| left_out(n) && !n.starts_with('(')) {
-                    w.remove_file(&name).map_err(|e| format!("{name}: {e}"))?;
-                }
-                for (name, from) in files.values() {
-                    if matches!(from, From::Archive(0, _)) {
-                        continue;
-                    }
-                    if had.has_file(name) {
-                        w.remove_file(name).map_err(|e| format!("{name}: {e}"))?;
-                    }
-                    w.add_file(name, &bytes(from)?, &AddFileOptions::default()).map_err(|e| format!("{name}: {e}"))?;
-                }
-                for (name, bytes) in made {
-                    // (What isn't the map's is gone already.)
-                    if had.has_file(name) && !left_out(name) {
-                        w.remove_file(name).map_err(|e| format!("{name}: {e}"))?;
-                    }
-                    w.add_file(name, bytes, &AddFileOptions::default()).map_err(|e| format!("{name}: {e}"))?;
-                }
-                w.finish().map_err(|e| format!("{}: {e}", out.display()))?;
-                // The space of the files replaced given back; the copy as
-                // it is when that can't be done (left as it was).
-                if let Err(e) = storm_rs::archive::compact::compact_archive(&tmp) {
-                    notes.push(format!("the copy of {} isn't compacted: {e}", base.display()));
-                }
-                Ok(files.len() + made.len())
-            }
-            None => {
-                let mpq = out.with_extension("w3x.mpq");
-                let _ = std::fs::remove_file(&mpq);
-                let mut b = MpqArchiveBuilder::new(&mpq).options(MpqCreateOptions::v1().create_attributes(true).max_files(((files.len() + made.len()) * 2).max(64) as u32));
-                for (name, from) in files.values() {
-                    b = b.add_file(name.clone(), bytes(from)?);
-                }
-                for (name, bytes) in made {
-                    b = b.add_file(name.clone(), bytes.clone());
-                }
-                b.build().map_err(|e| format!("{}: {e}", out.display()))?;
-                let archive = std::fs::read(&mpq).map_err(|e| format!("{}: {e}", mpq.display()));
-                let _ = std::fs::remove_file(&mpq);
-                let mut whole = header(game);
-                whole.extend(archive?);
-                std::fs::write(&tmp, whole).map_err(|e| format!("{}: {e}", tmp.display()))?;
-                Ok(files.len() + made.len())
+        // Always a new archive: the base's tables, sizes and protection
+        // aren't the build's. Its header made of war3map.w3i.
+        let mut b = MpqArchiveBuilder::new(&tmp)
+            .options(MpqCreateOptions::v1().create_attributes(true).max_files(((files.len() + made.len()) * 2).max(64) as u32))
+            .prefix(header(game));
+        for (name, from) in files.values() {
+            b = b.add_file(name.clone(), bytes(from)?);
+        }
+        for (name, bytes) in made {
+            b = b.add_file(name.clone(), bytes.clone());
+        }
+        // The base's files no name is known for (a protected map's):
+        // carried as they're stored (storm_rs::archive::carry).
+        let mut carried = 0;
+        if let Some(base) = base {
+            let had = MpqArchive::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
+            let mut names = had.list_files();
+            names.extend(files.values().map(|(n, _)| n.clone()));
+            names.extend(made.iter().map(|(n, _)| n.clone()));
+            for raw in carry::unnamed_files(&had, &names).map_err(|e| format!("{}: {e}", base.display()))? {
+                b = b.add_raw(raw);
+                carried += 1;
             }
         }
+        b.build().map_err(|e| format!("{}: {e}", out.display()))?;
+        if carried > 0
+            && let Some(base) = base
+        {
+            notes.push(format!("{carried} files of {} without names carried as they're stored (WC3: Restore (listfile) names them)", base.display()));
+        }
+        Ok(files.len() + made.len() + carried)
     })();
     match result {
         Ok(n) => {
