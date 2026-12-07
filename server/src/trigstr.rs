@@ -1,6 +1,7 @@
 //! Hovers over `TRIGSTR_<n>`, in any file: the text of string `n` from the
 //! map's string table, `war3map.wts` next to the file (in the same folder,
-//! or inside the same map). A table the editor has open, or the project
+//! or inside the same map), else the project's (the last of its roots that
+//! has one: a script in a root's `scripts\` reads the root's). A table the editor has open, or the project
 //! has loaded, is read as it is now, unsaved edits and all; else from disk
 //! or the map.
 
@@ -17,8 +18,15 @@ pub fn hover(ws: &Workspace, id: &str, pos: Position) -> Option<String> {
     let line = lines.line(&doc.text, pos.line as usize);
     let col = lines.column(&doc.text, pos) - 1;
     let (reference, number) = reference_at(line, col)?;
-    let wts = doc.path.as_deref()?.parent()?.join("war3map.wts");
-    let table = wts_rs::parse(&table_text(ws, &wts)?);
+    let file = doc.path.as_deref()?;
+    let beside = file.parent()?.join("war3map.wts");
+    let text = table_text(ws, &beside).or_else(|| {
+        let manifest = crate::project::find_manifest(file)?;
+        let root = manifest.parent()?;
+        let (project, _) = crate::project::load(root, &std::fs::read_to_string(&manifest).ok()?);
+        project.roots.iter().rev().find_map(|r| table_text(ws, &r.join("war3map.wts")))
+    })?;
+    let table = wts_rs::parse(&text);
     let Some(entry) = table.get(number) else {
         return Some(format!("**{reference}**\n\nNot in `war3map.wts`."));
     };

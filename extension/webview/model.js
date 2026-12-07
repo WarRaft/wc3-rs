@@ -767,8 +767,9 @@
         return out.map(([a, b]) => [at(a), at(b)])
     }
 
-    // What's drawn over the model: the vertices (editing), the skeleton,
-    // the attachments and events, the collision shapes, the grid.
+    // What's drawn with the model: the grid under it; the vertices
+    // (editing), the skeleton, the attachments and events, the collision
+    // shapes over it.
     const points = (() => {
         if (!gl) return {draw() {}, dirty: false}
         const vs = `#version 300 es
@@ -893,24 +894,33 @@ void main() { color = v_color; }`
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...lc, ...pc]), gl.DYNAMIC_DRAW)
             me.dirty = false
         }
-        me.draw = mvp => {
+        // Two parts: the grid before the model (its translucent layers,
+        // which write no depth, blended over it, not under it), the rest
+        // after it, over everything.
+        me.draw = (mvp, part) => {
             // Played, what moves moves with the frame.
             const index = timeline() ? now().index : -1
             if (me.dirty || index !== me.index) {
                 me.index = index
                 me.build()
             }
-            if (!me.lines && !me.points) return
+            const grid = part === 'grid'
+            if (grid ? !me.grid : me.lines === me.grid && !me.points) {
+                if (!grid) showLabels(mvp, me.labels)
+                return
+            }
             gl.useProgram(p)
             gl.uniformMatrix4fv(u.mvp, false, mvp)
             gl.uniform1f(u.size, 3 * (window.devicePixelRatio || 1))
             gl.bindVertexArray(vao)
             gl.disable(gl.BLEND)
-            // The grid as deep as it is (the model over it); the skeleton,
-            // the shapes and the points over everything.
-            if (me.grid) {
+            if (grid) {
+                // As deep as it is: the model's opaque parts hide it.
                 gl.enable(gl.DEPTH_TEST)
+                gl.depthMask(true)
                 gl.drawArrays(gl.LINES, 0, me.grid)
+                gl.bindVertexArray(null)
+                return
             }
             gl.disable(gl.DEPTH_TEST)
             gl.drawArrays(gl.LINES, me.grid, me.lines - me.grid)
@@ -1229,8 +1239,9 @@ void main() { color = v_color; }`
         objects.showParticles = show.particles
         const hours = light.now(time / 1000, show.cycle)
         if (show.cycle) $('hours').value = String(hours)
+        points.draw(mvp, 'grid')
         objects.draw(mvp, seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, hours)
-        points.draw(mvp)
+        points.draw(mvp, 'over')
         soundEvents()
         if (state.mode === 'animate' && state.playing) showFrame()
         state.drawn++

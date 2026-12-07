@@ -49,3 +49,16 @@ fn hover_from_the_table_next_to_the_file() {
     ws.open(path_id(&wts), Some(wts.clone()), Language::Wts, 1, "STRING 43\n{\nPaladin\n}\n".into());
     assert!(hover(&ws, &path_id(&j), Position::new(0, 20)).unwrap().contains("\n\nPaladin"));
 }
+
+#[test]
+fn hover_from_the_projects_table_in_a_scripts_folder() {
+    // A root's script in `scripts\`, its table at the root's top.
+    let tmp = TempDir::new("trigstr-project");
+    std::fs::write(tmp.0.join("wc3.bni"), "[map]\nroot=root\n").unwrap();
+    std::fs::create_dir_all(tmp.0.join("root").join("scripts")).unwrap();
+    std::fs::write(tmp.0.join("root").join("war3map.wts"), "STRING 1\r\n{\r\nLast Guards\r\n}\r\n").unwrap();
+    let mut ws = Workspace::default();
+    let j = tmp.0.join("root").join("scripts").join("war3map.j");
+    ws.open(path_id(&j), Some(j.clone()), Language::Jass, 1, "    call SetMapName(\"TRIGSTR_001\")\n".into());
+    assert_eq!(hover(&ws, &path_id(&j), Position::new(0, 25)).unwrap(), "**TRIGSTR_001** · `war3map.wts`, line 1\n\nLast Guards");
+}
