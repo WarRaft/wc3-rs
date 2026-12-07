@@ -2219,6 +2219,11 @@ What the game reads in a text it shows, in BNI values (`war3mapSkin.txt`,
   (the server's `PathLinks`, container `url`); their `//` is no
   `comment-in-value`.
 
+- `TRIGSTR_<n>` (not inside a word): a macro, string `n` of the map's
+  `war3map.wts`; its hover shows the text (the table beside the file,
+  else the project's: the last root with one, so a root's
+  `scripts\war3map.j` reads the root's).
+
 ## Fixes
 
 **The Fix button** (wand, over a JASS file: `wc3.fix`; MCP `code_fix`) rewrites what has
