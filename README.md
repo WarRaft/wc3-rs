@@ -157,8 +157,12 @@ is one map. Code: `server/src/project.rs` (the manifest), `game.rs`
   `game=` folders, then the roots in order; any layer shadows any below;
   names in any case, `/` or `\`. Within a game folder: the folder's loose
   files first, then its archives in reverse of the game's order
-  (`War3.mpq`, `War3x.mpq`, `War3xLocal.mpq`, `War3Patch.mpq`; missing
-  skipped). **Nothing the game's files say is built into the server**
+  (`War3.mpq`, `War3x.mpq`, `War3xLocal.mpq`, the map's tileset's
+  archive, `War3Patch.mpq`; missing skipped). The tileset's archive is
+  `C.mpq` (the letter of the roots' `war3map.w3e`) of the highest archive
+  that has one (War3x.mpq's), opened where it lies: its water, cliffs,
+  splats over the base (Game.dll opens `%c.mpq` at priority 6, War3.mpq
+  2, War3x.mpq 3, War3Patch.mpq 8). **Nothing the game's files say is built into the server**
   (weather and tileset names come from them: `names.rs`).
 - **Resources are found as the game finds them** (wc3-build `resource`,
   `Game::find_resource`): the written extension dropped, the kind's tried

@@ -177,3 +177,38 @@ fn a_resource_the_first_of_its_kind_s_found() {
     assert_eq!(found("Sound\\Hit.flac", Kind::Sound), Some(("Sound\\Hit.wav".into(), "wav over".into())));
     assert_eq!(found("Sound\\Miss.wav", Kind::Sound), None);
 }
+
+#[test]
+fn the_maps_tileset_archive_lies_under_war3patch() {
+    let tmp = TempDir::new("game-tileset");
+    let wc3 = tmp.0.join("wc3");
+    std::fs::create_dir_all(&wc3).unwrap();
+    // War3x.mpq's C.mpq (Felwood): over War3.mpq and War3x.mpq, under
+    // War3Patch.mpq; War3.mpq's C.mpq not opened (Storm finds War3x's).
+    let inner = tmp.0.join("C.mpq");
+    mpq(&inner, &[("ReplaceableTextures\\Cliff\\Cliff0.blp", "felwood"), ("patched.txt", "felwood")]);
+    let bytes = std::fs::read(&inner).unwrap();
+    let old = tmp.0.join("old.mpq");
+    mpq(&old, &[("ReplaceableTextures\\Cliff\\Cliff0.blp", "war3's felwood")]);
+    MpqArchiveBuilder::new(wc3.join("War3.mpq"))
+        .add_file("ReplaceableTextures\\Cliff\\Cliff0.blp", b"base".to_vec())
+        .add_file_with_flags("C.mpq", std::fs::read(&old).unwrap(), storm_rs::MPQ_FILE_EXISTS)
+        .build()
+        .unwrap();
+    MpqArchiveBuilder::new(wc3.join("War3x.mpq")).add_file_with_flags("C.mpq", bytes, storm_rs::MPQ_FILE_EXISTS).build().unwrap();
+    mpq(&wc3.join("War3Patch.mpq"), &[("patched.txt", "patch")]);
+    let map = tmp.0.join("map");
+    std::fs::create_dir_all(&map).unwrap();
+    let mut w3e = b"W3E!\x0b\0\0\0C\x01\0\0\0".to_vec();
+    w3e.extend([0u8; 16]);
+    std::fs::write(map.join("war3map.w3e"), w3e).unwrap();
+
+    let lookup = Lookup { game: vec![wc3.clone()], roots: vec![map], ..Lookup::default() };
+    let (game, errors) = lookup.open();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("felwood"));
+    assert_eq!(text(&game, "patched.txt").as_deref(), Some("patch"));
+    // No map: no tileset's archive.
+    let (game, _) = Game::open(std::slice::from_ref(&wc3));
+    assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("base"));
+}

@@ -9,8 +9,12 @@
 //! 1. `War3.mpq`
 //! 2. `War3x.mpq`
 //! 3. `War3xLocal.mpq`
-//! 4. `War3Patch.mpq`
-//! 5. the folder (`<folder>/Scripts/common.j`)
+//! 4. the map's tileset's archive: `C.mpq` (its letter's) of the highest
+//!    archive above that has one, opened where it lies (Game.dll opens
+//!    `%c.mpq` at priority 6, War3.mpq at 2, War3x.mpq at 3, War3Patch.mpq
+//!    at 8): the tileset's water, cliffs, splats
+//! 5. `War3Patch.mpq`
+//! 6. the folder (`<folder>/Scripts/common.j`)
 //!
 //! A Reforged install (a CASC storage: `.build.info`, `Data`) is a game
 //! folder too: its storage one layer, its mods inside it as the game
@@ -241,10 +245,11 @@ impl Lookup {
     /// Opens every layer. Never fails: a game archive or a root that can't
     /// be opened is left out and reported (`path: error`), and the rest
     /// still apply; a game folder or root that doesn't exist adds nothing.
-    /// A Reforged folder's tileset mod is the map's: its `war3map.w3e`'s
-    /// tileset, of the roots.
+    /// The map's tileset (its `war3map.w3e`'s, of the roots) picks a
+    /// Reforged folder's tileset mod, and a 1.26 folder's tileset archive
+    /// (War3x.mpq's `C.mpq`: [`Game::open_with`]).
     pub fn open(&self) -> (Game, Vec<String>) {
-        let tileset = if self.game.iter().any(|f| crate::casc::is_storage(f)) { self.tileset() } else { None };
+        let tileset = self.tileset();
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
         let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref());
         if let Some((root, icons)) = &self.icons {
@@ -321,7 +326,10 @@ impl Game {
                 }
                 continue;
             }
-            let (l, e) = storm_rs::archive::Layers::open(std::slice::from_ref(folder), &ARCHIVES);
+            // The tileset's archive (`C.mpq` in War3x.mpq: its water,
+            // cliffs, splats) under War3Patch.mpq, as the game opens it.
+            let inner = tileset.map(|t| format!("{}.mpq", t.to_ascii_uppercase()));
+            let (l, e) = storm_rs::archive::Layers::open_with_inner(std::slice::from_ref(folder), &ARCHIVES, inner.as_deref());
             layers.extend(l);
             errors.extend(e);
         }
