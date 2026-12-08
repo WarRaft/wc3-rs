@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['definition']
+const CURRENT = ['references']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,42 +88,41 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'definition', run: async () => {
-            log('F12: a function, a local, a native of the game (its common.j opened from the archive)')
+        {name: 'references', run: async () => {
+            log('Shift+F12: every use of a function, a local; a native\'s uses in the project and its declaration in common.j')
             const file = path.join(root, 'triggers', 'Setup.j')
             fs.writeFileSync(file, [
                 'function Helper takes integer count returns integer',
                 '    local integer total = count * 2',
+                '    set total = total + Helper(0)',
                 '    return total',
                 'endfunction',
                 'function InitTrig_Setup takes nothing returns nothing',
                 '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, I2S(Helper(2)))',
+                '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, "x")',
                 'endfunction',
                 '',
             ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
-            await vscode.window.showTextDocument(doc)
-            const go = async (line, character) => {
+            const editor = await vscode.window.showTextDocument(doc)
+            const refs = async (line, character) => {
                 const got = await until(async () => {
-                    const l = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', doc.uri, new vscode.Position(line, character))
+                    const l = await vscode.commands.executeCommand('vscode.executeReferenceProvider', doc.uri, new vscode.Position(line, character))
                     return l?.length ? l : null
-                }, `a definition at ${line}:${character}`)
-                const l = got[0]
-                return {uri: (l.targetUri ?? l.uri), line: (l.targetRange ?? l.range).start.line}
+                }, `references at ${line}:${character}`)
+                return got.map(l => `${path.basename(l.uri.path)}:${l.range.start.line + 1}:${l.range.start.character + 1}`).sort()
             }
-            const helper = await go(5, 58)
-            check(helper.uri.fsPath === file && helper.line === 0, `Helper: line 1 of Setup.j (${helper.uri.fsPath}:${helper.line + 1})`)
-            const total = await go(2, 12)
-            check(total.uri.fsPath === file && total.line === 1, `total: its local, line 2 (${total.line + 1})`)
-            const native = await go(5, 12)
-            check(/common\.j$/i.test(native.uri.path), `DisplayTextToPlayer: in common.j (${native.uri.toString()})`)
-            const opened = await vscode.workspace.openTextDocument(native.uri)
-            check(/native\s+DisplayTextToPlayer/.test(opened.lineAt(native.line).text), `its line opens: ${opened.lineAt(native.line).text.trim()}`)
-            const shown = await vscode.window.showTextDocument(opened)
-            shown.revealRange(new vscode.Range(native.line, 0, native.line, 0), vscode.TextEditorRevealType.InCenter)
-            shown.selection = new vscode.Selection(native.line, 0, native.line, 0)
-            await sleep(1000)
-            await shot('definition')
+            const helper = await refs(0, 10)
+            check(helper.length === 3, `Helper: its declaration and 2 calls: ${helper.join(' ')}`)
+            const total = await refs(3, 12)
+            check(total.length === 4, `total: 4: ${total.join(' ')}`)
+            const native = await refs(6, 12)
+            check(native.filter(r => r.startsWith('Setup.j')).length === 2 && native.some(r => r.startsWith('common.j')), `DisplayTextToPlayer: 2 here and common.j's: ${native.filter(r => !r.startsWith('Blizzard.j')).join(' ')} (+${native.filter(r => r.startsWith('Blizzard.j')).length} in Blizzard.j)`)
+            editor.selection = new vscode.Selection(0, 10, 0, 10)
+            vscode.commands.executeCommand('editor.action.referenceSearch.trigger')
+            await sleep(2000)
+            await shot('references')
+            await vscode.commands.executeCommand('closeReferenceSearch')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
