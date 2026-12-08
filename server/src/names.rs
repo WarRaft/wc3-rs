@@ -526,6 +526,11 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// The names read already of `lookup`'s layers.
+    pub fn peek(&self, lookup: &Lookup) -> Option<Arc<Names>> {
+        self.read.get(lookup).cloned()
+    }
+
     pub fn get(&mut self, lookup: &Lookup) -> Arc<Names> {
         self.read
             .entry(lookup.clone())

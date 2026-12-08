@@ -308,6 +308,18 @@
         "command": "wc3.saveAs",
         "title": "Save As…",
         "category": "WC3"
+      },
+      {
+        "command": "wc3.mergeApply",
+        "title": "Apply the Merge",
+        "category": "WC3",
+        "icon": "$(check)"
+      },
+      {
+        "command": "wc3.mergeDiscard",
+        "title": "Discard the Merge",
+        "category": "WC3",
+        "icon": "$(close)"
       }
     ],
     "customEditors": [
@@ -627,6 +639,14 @@
         {
           "command": "wc3.saveAs",
           "when": "false"
+        },
+        {
+          "command": "wc3.mergeApply",
+          "when": "false"
+        },
+        {
+          "command": "wc3.mergeDiscard",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -899,6 +919,16 @@
           "command": "wc3.publish",
           "when": "resourceFilename == wc3.bni",
           "group": "navigation"
+        },
+        {
+          "command": "wc3.mergeApply",
+          "when": "resourceScheme == wc3merge || resourceScheme == wc3made",
+          "group": "navigation@1"
+        },
+        {
+          "command": "wc3.mergeDiscard",
+          "when": "resourceScheme == wc3merge || resourceScheme == wc3made",
+          "group": "navigation@2"
         }
       ]
     },

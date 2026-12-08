@@ -220,7 +220,8 @@ pub struct Workspace {
     /// The names of the functions a build makes of each project's map
     /// (`build::map_part`), by the project's folder and when what makes
     /// them last changed ([`Workspace::made_names`]).
-    made: std::sync::Mutex<HashMap<PathBuf, (MadeStamp, Arc<Made>)>>,
+    /// Each project's (by its root), with its roots.
+    made: std::sync::Mutex<HashMap<PathBuf, MadeOf>>,
     /// The triggers (`war3map.wtg`) beside each custom script whose
     /// triggers aren't in the model (not open in the editor), read from
     /// the disk or the map, by the map's folder (or archive): when the
@@ -371,6 +372,12 @@ impl Workspace {
             let texts = self.files.iter().filter(|(_, e)| e.usage.is_some());
             let ids: Vec<String> = texts.map(|(id, _)| id.clone()).collect();
             self.dirty.extend(ids);
+        }
+        // What a build makes of a map: made again when a file of its
+        // project (but code: it's made without it) or of its roots changed.
+        let code = |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["j", "zn", "lua", "as"].contains(&e.to_ascii_lowercase().as_str()));
+        if let Ok(mut made) = self.made.lock() {
+            made.retain(|root, (roots, _)| !paths.iter().filter(|p| !code(p)).any(|p| p.starts_with(root) || roots.iter().any(|r| p.starts_with(r) || r.starts_with(p))));
         }
         // The layers a file or root of theirs changed in: opened again
         // when asked.
@@ -736,10 +743,11 @@ impl Workspace {
             let modules: Vec<String> = self.files.iter().filter(|(_, e)| e.declarations.as_ref().is_some_and(|d| !d.modules.is_empty())).map(|(id, _)| id.clone()).collect();
             self.dirty.extend(modules);
         }
+        // A view's names aren't checked: its problems are its file's.
         let recheck: Vec<String> = if changed {
-            self.files.iter().filter(|(_, e)| e.program.is_some()).map(|(id, _)| id.clone()).collect()
+            self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id)).map(|(id, _)| id.clone()).collect()
         } else {
-            analyzed.iter().filter(|id| self.files.get(*id).is_some_and(|e| e.program.is_some())).cloned().collect()
+            analyzed.iter().filter(|id| !is_view(id) && self.files.get(*id).is_some_and(|e| e.program.is_some())).cloned().collect()
         };
         drop(_busy);
         let _busy = crate::status::busy(format!("Checking names in {} files", recheck.len()));
@@ -1042,41 +1050,21 @@ impl Workspace {
         })
     }
 
-    /// What of the JASS files `ids` (a project's code, not strict, of a
-    /// project with a map) a build makes of the map's files too
-    /// ([`Workspace::made_found`]): an error each, a function's at its
-    /// name, lines of `main` or `config` over them.
+    /// The functions of the JASS files `ids` (a project's code, not
+    /// strict, of a project with a map) a build makes of the map's files
+    /// too: an error each, at its name.
     fn check_made(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
         let mut out = Vec::new();
         for id in ids {
             let Some(e) = self.files.get(id) else { continue };
-            if e.program.is_none() {
-                continue;
-            }
             let text = &e.doc.text;
             let mut found = Vec::new();
-            for m in self.made_found(id) {
-                let (range, message) = if m.whole {
-                    let Some(range) = name_range(text, m.from, &m.name) else { continue };
-                    (range, format!("{}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out, the build's is put in (the lens above shows it)", m.name))
-                } else {
-                    let first = text.lines().nth(m.from - 1).unwrap_or("");
-                    let last = text.lines().nth(m.to - 1).unwrap_or("");
-                    let col = (first.len() - first.trim_start().len()) as u32;
-                    let range = crate::document::Range {
-                        start: crate::document::Position { line: (m.from - 1) as u32, character: col },
-                        end: crate::document::Position { line: (m.to - 1) as u32, character: last.trim_end().encode_utf16().count() as u32 },
-                    };
-                    let lines = if m.from == m.to { "this line".to_string() } else { format!("these {} lines", m.to - m.from + 1) };
-                    // Whose: the entry's own, the functions it calls.
-                    let callees: Vec<&str> = m.of.iter().map(String::as_str).filter(|f| *f != m.name).collect();
-                    let whose = match (m.of.contains(&m.name), callees.as_slice()) {
-                        (_, []) => format!("the build's {} does {lines} itself", m.name),
-                        (true, c) => format!("the build's {} does {lines} itself and in {}, which it calls", m.name, c.join(", ")),
-                        (false, c) => format!("the build's {} does {lines} in {}, which it calls", m.name, c.join(", ")),
-                    };
-                    (range, format!("{whose} (made of the map's files): here they'd run twice; take them out (the lenses above show the build's and compare)"))
-                };
+            for (name, line) in self.made_here(id) {
+                if name == "main" || name == "config" {
+                    continue;
+                }
+                let Some(range) = name_range(text, line + 1, &name) else { continue };
+                let message = format!("{name}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out (the lens at the top of the file merges main and config with the build's)");
                 found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
             }
             out.push((id.clone(), found));
@@ -1084,81 +1072,24 @@ impl Workspace {
         out
     }
 
-    /// What a build of `project`'s map makes of its files: its functions'
-    /// names, and the lines it puts into `main` and `config` (with those of
-    /// the functions they call), made again when its manifest or its roots
-    /// change.
+    /// What a build of `project`'s map makes of its files (its code not
+    /// read): made once, again when a file of its project or roots but
+    /// code changes on disk ([`Workspace::disk_changed`]).
     fn made(&self, project: &Project) -> Arc<Made> {
-        let stamp = made_stamp(project);
-        if let Some((s, made)) = self.made.lock().ok().and_then(|c| c.get(&project.root).cloned())
-            && s == stamp
-        {
+        if let Some((_, made)) = self.made.lock().ok().and_then(|c| c.get(&project.root).cloned()) {
             return made;
         }
-        let made = Arc::new(match crate::build::map_part(project, false) {
+        let lookup = crate::game::Lookup::of(project);
+        let (game, names) = (self.layers.get(&lookup), self.names.peek(&lookup));
+        let opened = game.zip(names.as_ref()).map(|(g, n)| (&**g, &**n));
+        let made = Arc::new(match crate::build::map_part(project, false, opened) {
             Ok(Some(m)) => Made::of(&m),
             _ => Made::default(),
         });
         if let Ok(mut c) = self.made.lock() {
-            c.insert(project.root.clone(), (stamp, made.clone()));
+            c.insert(project.root.clone(), (project.roots.clone(), made.clone()));
         }
         made
-    }
-
-    /// What of the file of code `id` a build makes too: its functions of a
-    /// name the build makes (but `main` and `config`, whose parts merge),
-    /// and in its `main` and `config` the runs of lines the build puts
-    /// there itself (the same statements, each once: a deprotected map's
-    /// script has them, its functions put into these).
-    pub fn made_found(&self, id: &str) -> Vec<MadeFound> {
-        let Some(e) = self.files.get(id) else { return Vec::new() };
-        let Some(program) = e.program.as_deref() else { return Vec::new() };
-        if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(id) {
-            return Vec::new();
-        }
-        let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { return Vec::new() };
-        let made = self.made(project);
-        let text = &e.doc.text;
-        let lines: Vec<&str> = text.lines().collect();
-        let mut out = Vec::new();
-        for (name, line) in top_functions(program) {
-            if !made.names.contains(&name) {
-                continue;
-            }
-            let end = (line..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")).unwrap_or(line);
-            if name != "main" && name != "config" {
-                out.push(MadeFound { name, of: Vec::new(), from: line, to: end, whole: true });
-                continue;
-            }
-            // Each statement of the build's, as many times as it's there,
-            // with the functions it's in.
-            let mut left: HashMap<&str, Vec<&str>> = HashMap::new();
-            for (l, of) in made.lines.get(&name).into_iter().flatten() {
-                left.entry(l.as_str()).or_default().push(of.as_str());
-            }
-            let mut run: Option<(usize, usize, Vec<String>)> = None;
-            for l in line + 1..end {
-                let of = canonical(lines[l - 1]).and_then(|c| left.get_mut(c.as_str())).and_then(|v| (!v.is_empty()).then(|| v.remove(0)));
-                match (of, &mut run) {
-                    (Some(f), Some((_, to, fs))) => {
-                        *to = l;
-                        if !fs.iter().any(|x| x == f) {
-                            fs.push(f.to_string());
-                        }
-                    }
-                    (Some(f), None) => run = Some((l, l, vec![f.to_string()])),
-                    (None, Some(_)) => {
-                        let (from, to, of) = run.take().expect("a run");
-                        out.push(MadeFound { name: name.clone(), of, from, to, whole: false });
-                    }
-                    (None, None) => {}
-                }
-            }
-            if let Some((from, to, of)) = run {
-                out.push(MadeFound { name: name.clone(), of, from, to, whole: false });
-            }
-        }
-        out
     }
 
     /// Every native the files read declare (the game's `common.j`,
@@ -1172,9 +1103,9 @@ impl Workspace {
             .collect()
     }
 
-    /// For the lens of a file of code: its functions (name, 0-based line)
-    /// whose names a build of its project's map makes too, `main` and
-    /// `config` (whose parts merge with the build's) among them.
+    /// The functions of a file of code (name, 0-based line) whose names a
+    /// build of its project's map makes too, `main` and `config` (whose
+    /// parts merge with the build's) among them.
     pub fn made_here(&self, id: &str) -> Vec<(String, usize)> {
         let Some(e) = self.files.get(id) else { return Vec::new() };
         let Some(program) = e.program.as_deref() else { return Vec::new() };
@@ -1186,43 +1117,24 @@ impl Workspace {
         top_functions(program).into_iter().filter(|(n, _)| made.names.contains(n)).map(|(n, l)| (n, l.saturating_sub(1))).collect()
     }
 
-    /// The file of code `id` without what a build makes too of the
-    /// function `name` (the function, or its lines in `main`, `config`;
-    /// all of it without a name, [`Workspace::made_found`]): what to
-    /// compare it with, differing there only.
-    pub fn made_clean(&self, id: &str, name: Option<&str>) -> String {
-        let Some(e) = self.files.get(id) else { return String::new() };
-        let gone: HashSet<usize> = self.made_found(id).iter().filter(|m| name.is_none_or(|n| m.name == n)).flat_map(|m| m.from..=m.to).collect();
-        let mut out = String::with_capacity(e.doc.text.len());
-        for (k, l) in e.doc.text.split_inclusive('\n').enumerate() {
-            if !gone.contains(&(k + 1)) {
-                out.push_str(l);
-            }
+    /// The two texts of the merge of the file of code `id`'s `main` and
+    /// `config` with the build's ([`crate::merge::views`]).
+    pub fn merge_views(&self, id: &str) -> Result<(String, String), String> {
+        let e = self.files.get(id).ok_or("the file isn't open")?;
+        let project = e.settings.as_deref().filter(|p| !p.roots.is_empty()).ok_or("the file's project has no map")?;
+        let made = self.made(project);
+        if made.text.is_empty() {
+            return Err("a build of this project makes nothing of the map's files".into());
         }
-        out
+        crate::merge::views(&e.doc.text, &made.text, &made.names)
     }
 
-    /// What a build of the project of `id` makes of the function `name`,
-    /// in the game's JASS (its code read too, as a build reads it).
-    pub fn made_text(&self, id: &str, name: &str) -> Result<String, String> {
-        let project = self.files.get(id).and_then(|e| e.settings.clone()).ok_or("the file is of no project")?;
-        match crate::build::map_part(&project, true) {
-            Ok(Some(m)) => {
-                let mut text = crate::build::made_function(&m, name).ok_or_else(|| format!("a build of the map makes no {name}"))?;
-                // `main`, `config`: what they call of the build's too, what a
-                // deprotected script has written into them.
-                if name == "main" || name == "config" {
-                    for f in made_reached(&m, name).iter().skip(1) {
-                        if let Some(t) = crate::build::made_function(&m, f) {
-                            text += &format!("\n// The build's {name} calls it.\n{t}");
-                        }
-                    }
-                }
-                Ok(text)
-            }
-            Ok(None) => Err("a build of this project makes nothing of the map's files".into()),
-            Err(e) => Err(e.join("\n")),
-        }
+    /// The file of code `id` with the merge's left text put back
+    /// ([`crate::merge::apply`]).
+    pub fn merge_apply(&self, id: &str, left: &str) -> Result<String, String> {
+        let e = self.files.get(id).ok_or("the file isn't open")?;
+        let project = e.settings.as_deref().filter(|p| !p.roots.is_empty()).ok_or("the file's project has no map")?;
+        crate::merge::apply(&e.doc.text, left, &self.made(project).names)
     }
 
     /// Soft links: each string literal of the code files `ids` whose text
@@ -2320,103 +2232,29 @@ fn include_reader(read: impl Fn(&str) -> Option<(String, String)> + Send) -> imp
     move |inc| read(&crate::angelscript::include_name(inc))
 }
 
+/// A project's roots and what a build makes of them.
+type MadeOf = (Vec<PathBuf>, Arc<Made>);
+
 /// What a build of a project's map makes of its files ([`Workspace::made`]).
 #[derive(Default)]
 pub struct Made {
     /// The names of its functions.
     names: HashSet<String>,
-    /// For `main` and `config`: the statements (`canonical`) the build puts
-    /// there, its own and those of the functions it calls, each with the
-    /// function it's in.
-    lines: HashMap<String, Vec<(String, String)>>,
-}
-
-/// The statements of the build's functions of `name` (`canonical`).
-fn made_body(m: &wc3_build::ir::Module, name: &str) -> Vec<String> {
-    let found: Vec<wc3_build::ir::Function> = m.functions.iter().filter(|f| f.sig.name == name).cloned().collect();
-    let text = wc3_build::jass::print_code(&wc3_build::ir::Module { functions: found, ..Default::default() });
-    text.lines().filter_map(canonical).collect()
-}
-
-/// `entry` (`main`, `config`) and the build's functions it calls, and
-/// they call, in the order they're first called: what it does.
-fn made_reached(m: &wc3_build::ir::Module, entry: &str) -> Vec<String> {
-    let names: HashSet<&str> = m.functions.iter().map(|f| f.sig.name.as_str()).collect();
-    let mut out = vec![entry.to_string()];
-    let mut k = 0;
-    while k < out.len() {
-        for l in made_body(m, &out[k].clone()) {
-            if let Some(called) = l.strip_suffix(" ( )").filter(|c| names.contains(*c) && !c.contains(' '))
-                && !out.iter().any(|o| o == called)
-            {
-                out.push(called.to_string());
-            }
-        }
-        k += 1;
-    }
-    out
+    /// Its functions in the game's JASS (`main` twice: its parts before
+    /// and after the code's).
+    text: String,
 }
 
 impl Made {
     fn of(m: &wc3_build::ir::Module) -> Made {
-        let names: HashSet<String> = m.functions.iter().map(|f| f.sig.name.clone()).collect();
-        let mut lines = HashMap::new();
-        for entry in ["main", "config"] {
-            let all: Vec<(String, String)> = made_reached(m, entry).into_iter().flat_map(|f| made_body(m, &f).into_iter().map(move |l| (l, f.clone()))).collect();
-            lines.insert(entry.to_string(), all);
-        }
-        Made { names, lines }
+        Made { names: m.functions.iter().map(|f| f.sig.name.clone()).collect(), text: wc3_build::jass::print_code(m) }
     }
-}
-
-/// A part of a file of code a build makes too: a whole function (`whole`,
-/// its lines), or a run of lines of `main` or `config` (`name`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct MadeFound {
-    pub name: String,
-    /// A run's: the build's functions its lines are of (`config`'s own,
-    /// `InitCustomTeams` it calls ...).
-    pub of: Vec<String>,
-    /// 1-based, both in.
-    pub from: usize,
-    pub to: usize,
-    pub whole: bool,
-}
-
-/// A line of JASS that's a call or a set, as its tokens say it: `call`,
-/// `set` and how a number is written left out (`$80` is 128, `4928.` is
-/// 4928.0), so the build's and a deprotected script's lines compare.
-fn canonical(line: &str) -> Option<String> {
-    use jass_rs::token::{Kw, Punct, TokenKind};
-    let lexed = parser_rs::tokenize_lossy(line, jass_rs::Dialect::JassVm.spec());
-    let mut toks: Vec<&TokenKind> = lexed.tokens.iter().map(|t| &t.kind).filter(|k| !matches!(k, TokenKind::Eof)).collect();
-    if matches!(toks.first(), Some(TokenKind::Keyword(Kw::Call | Kw::Set))) {
-        toks.remove(0);
-    }
-    // A name called or set, nothing else (an `if`'s `endif` isn't one).
-    let ok = matches!(toks.first(), Some(TokenKind::Ident(_))) && matches!(toks.get(1), Some(TokenKind::Punct(Punct::LParen | Punct::Assign | Punct::LBracket)));
-    if !ok {
-        return None;
-    }
-    let words: Vec<String> = toks
-        .iter()
-        .map(|k| match k {
-            TokenKind::Int(v) => v.to_string(),
-            TokenKind::Real(v) => format!("{v:?}"),
-            TokenKind::Str(s) => format!("{s:?}"),
-            TokenKind::Ident(s) => s.clone(),
-            TokenKind::Keyword(k) => k.to_string(),
-            TokenKind::Punct(p) => p.to_string(),
-            _ => String::new(),
-        })
-        .collect();
-    Some(words.join(" "))
 }
 
 /// A view of code the editor shows (what a build makes, a file without
 /// it, what its textmacros make): highlighted, its problems its file's.
 fn is_view(id: &str) -> bool {
-    id.starts_with("wc3made:") || id.starts_with("wc3expanded:")
+    id.starts_with("wc3made:") || id.starts_with("wc3merge:") || id.starts_with("wc3expanded:")
 }
 
 /// The functions `program` declares by their own names (at its top, in a
@@ -2446,23 +2284,4 @@ fn name_range(text: &str, line: usize, name: &str) -> Option<crate::document::Ra
     let col = at[..start].encode_utf16().count() as u32;
     let line = (line - 1) as u32;
     Some(crate::document::Range { start: crate::document::Position { line, character: col }, end: crate::document::Position { line, character: col + name.encode_utf16().count() as u32 } })
-}
-
-/// When each file a build's map part is made of last changed.
-type MadeStamp = Vec<Option<std::time::SystemTime>>;
-
-/// When what a build makes of a project's map last changed: its manifest,
-/// each root (an archive; a folder's files of what's made of it).
-fn made_stamp(project: &Project) -> MadeStamp {
-    const MAKING: [&str; 12] = ["war3map.w3i", "war3map.w3r", "war3map.w3c", "war3map.w3s", "war3map.doo", "war3mapUnits.doo", "war3map.w3u", "war3map.w3t", "war3map.w3a", "war3map.wtg", "war3map.wct", "war3map.j"];
-    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut out = vec![modified(&project.root.join("wc3.bni"))];
-    for root in &project.roots {
-        if root.is_dir() {
-            out.extend(MAKING.iter().map(|n| modified(&root.join(n))));
-        } else {
-            out.push(modified(root));
-        }
-    }
-    out
 }

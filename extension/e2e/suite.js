@@ -89,42 +89,72 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'made', run: async () => {
-            log('what the build makes, in the code: errors (a function, main\'s line), lenses, the build\'s shown, compared')
+            log('a function the build makes: an error; main and config merged with the build\'s in a diff, applied')
             const file = path.join(root, 'src', 'made.j')
-            const lines = ['function InitCustomTeams takes nothing returns nothing', 'endfunction', 'function main takes nothing returns nothing', '    call InitBlizzard()', '    call DoNotSaveReplay()', 'endfunction', '']
+            const lines = [
+                'function InitCustomTeams takes nothing returns nothing',
+                '    call SetPlayerTeam(Player(0), 0)',
+                'endfunction',
+                'function config takes nothing returns nothing',
+                '    call InitCustomTeams()',
+                'endfunction',
+                'function main takes nothing returns nothing',
+                '    call InitBlizzard()',
+                '    call DoNotSaveReplay()',
+                'endfunction',
+                '',
+            ]
             fs.mkdirSync(path.dirname(file), {recursive: true})
             fs.writeFileSync(file, lines.join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             await vscode.window.showTextDocument(doc)
             const said = await until(() => {
                 const found = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
-                return found.length >= 2 ? found : null
+                return found.length ? found : null
             }, 'made-by-build said', 30000)
-            check(said.map(d => d.range.start.line).join(',') === '0,3' && said.every(d => d.severity === vscode.DiagnosticSeverity.Error), `errors at lines ${said.map(d => d.range.start.line + 1).join(', ')}: ${said.map(d => d.message).join(' | ')}`)
+            await sleep(1000)
+            const all = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
+            check(all.length === 1 && said[0].range.start.line === 0 && said[0].severity === vscode.DiagnosticSeverity.Error, `one error, at InitCustomTeams: ${all.map(d => `${d.range.start.line + 1} ${d.message}`).join(' | ')}`)
             const lenses = await until(async () => {
                 const got = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
-                const made = (got || []).filter(l => /wc3\.(showMade|compareMade)/.test(l.command?.command))
-                return made.length === 4 ? made : null
-            }, 'four lenses (show, compare on InitCustomTeams and main)')
-            check(lenses.map(l => l.range.start.line).join(',') === '0,0,2,2', `lenses: ${lenses.map(l => `${l.range.start.line + 1} ${l.command.title}`).join(' | ')}`)
+                const made = (got || []).filter(l => l.command?.command === 'wc3.mergeMade')
+                return made.length ? made : null
+            }, 'the merge lens')
+            check(lenses.length === 1 && lenses[0].range.start.line === 0, `one lens over the file: ${lenses[0].command.title}`)
             await vscode.commands.executeCommand(lenses[0].command.command, ...lenses[0].command.arguments)
-            const shown = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3made'), 'the build\'s InitCustomTeams shown')
-            const text = await until(() => shown.document.getText().includes('function InitCustomTeams') && shown.document.getText(), 'its text')
-            check(text.startsWith('function InitCustomTeams takes nothing returns nothing'), `the build's: ${text.split('\n').slice(0, 2).join(' / ')}`)
+            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3merge' && d.getText().length > 0), 'the merge\'s left')
+            const right = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.getText().length > 0), 'the merge\'s right')
+            const body = t => t.split('\n').slice(1).join('\n')
+            check(body(left.getText()) === 'function config takes nothing returns nothing\n    call SetPlayerTeam(Player(0), 0)\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call DoNotSaveReplay()\nendfunction\n', `yours, InitCustomTeams put in: ${JSON.stringify(body(left.getText()))}`)
+            check(right.getText().includes('    call SetPlayerTeam(Player(0), 0)\n') && right.getText().includes('    call InitBlizzard()\n') && !right.getText().includes('InitCustomTeams()'), `the build's, alike: ${JSON.stringify(right.getText().split('\n').slice(1, 8))}`)
             const highlighted = async d => until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', d.uri))?.data.length > 0, `${d.uri.toString()} highlighted`)
-            await highlighted(shown.document)
-            check(vscode.languages.getDiagnostics(shown.document.uri).length === 0, 'the build\'s highlighted, no problems said')
-            await sleep(1000)
-            await shot('made-show')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            const compare = lenses.find(l => l.command.command === 'wc3.compareMade' && l.range.start.line === 2)
-            await vscode.commands.executeCommand(compare.command.command, ...compare.command.arguments)
-            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.uri.fragment === 'clean main' && d.getText().length > 0), 'the file without what the build makes of main')
-            const want = [...lines.slice(0, 3), ...lines.slice(4)].join('\n')
-            check(left.getText() === want, `without main's (the rest as it is): ${JSON.stringify(left.getText())}`)
             await highlighted(left)
-            await sleep(1500)
-            await shot('made-compare')
+            await highlighted(right)
+            const problems = [...vscode.languages.getDiagnostics(left.uri), ...vscode.languages.getDiagnostics(right.uri)]
+            check(problems.length === 0, `both highlighted, no problems said: ${problems.slice(0, 5).map(d => `${d.source}/${d.code?.value ?? d.code}: ${d.message}`).join(' | ')}`)
+            // The left side typed in, as a person would.
+            await vscode.commands.executeCommand('workbench.action.compareEditor.focusSecondarySide')
+            const typing = vscode.window.activeTextEditor
+            check(typing?.document.uri.scheme === 'wc3merge', `the left side focused: ${typing?.document.uri.toString()}`)
+            typing.selection = new vscode.Selection(1, 0, 1, 0)
+            await vscode.commands.executeCommand('type', {text: '// mine\n'})
+            check(left.getText().split('\n')[1] === '// mine', 'the left side is edited')
+            await sleep(1000)
+            await shot('made-merge')
+            // What the build does taken out, a function added.
+            const mine = left.getText().split('\n')[0] + '\nfunction Added takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call DoNotSaveReplay()\nendfunction\n'
+            const edit = new vscode.WorkspaceEdit()
+            edit.replace(left.uri, new vscode.Range(0, 0, left.lineCount, 0), mine)
+            await vscode.workspace.applyEdit(edit)
+            const apply = (await vscode.commands.executeCommand('vscode.executeCodeLensProvider', left.uri)).find(l => l.command?.command === 'wc3.mergeApply')
+            await vscode.commands.executeCommand(apply.command.command, ...apply.command.arguments)
+            const want = 'function Added takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call DoNotSaveReplay()\nendfunction\n'
+            await until(() => doc.getText() === want, `applied: ${JSON.stringify(doc.getText())}`, 10000)
+            check(true, `applied, InitCustomTeams and config gone, Added kept: ${JSON.stringify(doc.getText())}`)
+            check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.input?.original?.scheme === 'wc3merge')), 'the diff closed')
+            await sleep(1000)
+            await shot('made-applied')
+            await vscode.commands.executeCommand('workbench.action.files.revert')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file)
         }},

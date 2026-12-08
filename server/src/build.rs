@@ -114,7 +114,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     let (game, mut notes) = lookup.open();
     let names = crate::names::names(&lookup);
     let alone = project.roots.is_empty();
-    let (mut code, variables, initialization, triggers) = code(project, &game, &names, alone)?;
+    let (mut code, variables, initialization, triggers) = code(project, &game, &names, alone, true)?;
     // No triggers (a protected map's `war3map.wtg` taken out): its
     // `war3map.wct` can't be told whose, and is what's left of them, the
     // map's code being its `war3map.j`: not built.
@@ -270,14 +270,21 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
 /// a map whose own script is kept). `with_code`: the code read too, as a
 /// build reads it (what it names gives placed things their `gg_` names);
 /// without it the same functions, sooner.
-pub fn map_part(project: &Project, with_code: bool) -> Result<Option<wc3_build::ir::Module>, Vec<String>> {
+/// `opened`: its layers and names as the editor has them read already.
+pub fn map_part(project: &Project, with_code: bool, opened: Option<(&Game, &crate::names::Names)>) -> Result<Option<wc3_build::ir::Module>, Vec<String>> {
     if project.roots.is_empty() {
         return Ok(None);
     }
     let lookup = Lookup::of(project);
-    let (game, _) = lookup.open();
-    let names = crate::names::names(&lookup);
-    let (mut code, variables, initialization, triggers) = code(project, &game, &names, false)?;
+    let read_now;
+    let (game, names) = match opened {
+        Some(o) => o,
+        None => {
+            read_now = (lookup.open().0, crate::names::names(&lookup));
+            (&read_now.0, &read_now.1)
+        }
+    };
+    let (mut code, variables, initialization, triggers) = code(project, game, names, false, with_code)?;
     if triggers == "none" {
         code.retain(|c| c.name != "war3map.wct");
     }
@@ -285,7 +292,9 @@ pub fn map_part(project: &Project, with_code: bool) -> Result<Option<wc3_build::
     let read_patched = |n: &str| game.read_patched(n);
     // Kept as it is (see `build`): nothing made.
     let own = ["war3map.j", "Scripts\\war3map.j", "war3map.lua"].iter().any(|n| read(n).is_some_and(|b| !String::from_utf8_lossy(&b).trim().is_empty()));
-    if triggers == "none" && code.is_empty() && own {
+    // Without its code read: whether it has any.
+    let has_code = !code.is_empty() || (!with_code && !code_files(project, &["j", "zn"]).is_empty());
+    if triggers == "none" && !has_code && own {
         return Ok(None);
     }
     if !with_code {
@@ -718,7 +727,8 @@ type Made = (Vec<Code>, Vec<wtg_rs::jass::MapVariable>, Vec<String>, String);
 /// The code: the triggers' JASS, the map's custom script and the
 /// project's code; the triggers' variables, the triggers run at map
 /// initialization, and where the triggers came from.
-fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool) -> Result<Made, Vec<String>> {
+/// `own`: the project's code read too (a map's part alone needs none).
+fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool, own: bool) -> Result<Made, Vec<String>> {
     // Each piece's dialect as its settings give it (its project's, its
     // header's over them), as the editor reads it. A language off isn't
     // analyzed, but a build still builds its code.
@@ -863,7 +873,7 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
         }
     }
     // The project's code.
-    for p in code_files(project, &["j", "zn"]) {
+    for p in code_files(project, &["j", "zn"]).into_iter().filter(|_| own) {
         match read_text(&p) {
             Ok(text) => {
                 let name = p.to_string_lossy().into_owned();

@@ -189,6 +189,8 @@ const SHOWN = [
 const EXPANDED_SCHEME = 'wc3expanded'
 /** What a build makes of the map's files: one function, read-only. */
 const MADE_SCHEME = 'wc3made'
+/** The merge's left text (`registerMade`): edited in memory. */
+const MERGE_SCHEME = 'wc3merge'
 /** A piece of a map's custom script, as a document of its own (`registerPieces`). */
 const PIECE_SCHEME = 'wc3code'
 /** A project's `wc3.bni` with every setting, read-only (`allSettings`). */
@@ -430,7 +432,7 @@ function supported(doc) {
         || SHOWN.some(s => s.scheme === doc.uri.scheme)
         // Views of code (what a build makes, a file without it, what
         // textmacros make): highlighted, their problems not said.
-        || doc.uri.scheme === MADE_SCHEME || doc.uri.scheme === EXPANDED_SCHEME
+        || doc.uri.scheme === MADE_SCHEME || doc.uri.scheme === MERGE_SCHEME || doc.uri.scheme === EXPANDED_SCHEME
 }
 
 /** The Explorer's badges of the projects loading (`loading-badges.js`). */
@@ -3674,97 +3676,121 @@ function registerBuild(context, binary) {
 }
 
 /**
- * What of a file of code a build makes too, of the map's files (the
- * server's `made-by-build`: `InitCustomTeams` ..., and the lines of `main`
- * and `config` it puts there itself): on each such function (`main` and
- * `config` too) a lens showing what the build makes of it, read-only
- * beside, and one comparing the file with itself without all of that,
- * to take it out by hand (the diff's own "revert" of each block).
+ * Merging a deprotected script's `main` and `config` with what the build
+ * makes of the map's files: a lens at the top of a JASS file that has
+ * them opens a diff, on the left the file's two functions (editable),
+ * on the right the build's, each with what it calls of the map's part
+ * put in (`InitCustomTeams`, `CreateAllUnits` ...), so they compare line
+ * by line whatever order the calls were in. What the build does taken
+ * out of the left (anything added there too), its Apply lens puts it
+ * back: the two functions replaced, those put in taken out.
  *
  * @param {import('vscode').ExtensionContext} context
  */
 function registerMade(context) {
-    const lenses = new EventEmitter()
+    /** The texts of each merge, by its file's URI. */
+    const texts = new Map()
     const changed = new EventEmitter()
-    const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
-    const clean = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: `clean ${name}`})
-    const source = async uri => {
+    const left = src => Uri.from({scheme: MERGE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString()})
+    const right = src => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString()})
+    const of = uri => texts.get(uri.query)
+    const notFound = uri => FileSystemError.FileNotFound(uri)
+    const sourceOf = async uri => {
         const src = Uri.parse(uri.query)
         return workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
     }
-    context.subscriptions.push(
-        lenses,
-        changed,
-        // The server has read the file again: its lenses, its compared copy.
-        languages.onDidChangeDiagnostics(e => {
-            if (e.uris.some(u => u.scheme === 'file' && window.visibleTextEditors.some(ed => ed.document.uri.toString() === u.toString()))) lenses.fire()
-            for (const uri of e.uris) {
-                if (uri.scheme !== 'file') continue
-                for (const doc of workspace.textDocuments) {
-                    if (doc.uri.scheme === MADE_SCHEME && doc.uri.fragment.startsWith('clean') && doc.uri.query === uri.toString()) changed.fire(doc.uri)
-                }
+    const close = async uri => {
+        for (const group of window.tabGroups.all) {
+            for (const tab of group.tabs) {
+                const input = tab.input
+                if (input?.original?.toString() === uri.toString() || input?.modified?.toString() === uri.toString() || input?.uri?.toString() === uri.toString()) await window.tabGroups.close(tab)
             }
-        }),
+        }
+    }
+    context.subscriptions.push(
+        changed,
         languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
-            onDidChangeCodeLenses: lenses.event,
-            // Of the server's `made-by-build` problems, which come with the
-            // file's highlighting: no query waiting behind its analysis.
             provideCodeLenses(doc) {
-                const made = []
-                for (const d of languages.getDiagnostics(doc.uri)) {
-                    if ((d.code?.value ?? d.code) !== 'made-by-build') continue
-                    // A function's at its name; a run's in main or config.
-                    let line = d.range.start.line
-                    let name = /^(\w+):/.exec(d.message)?.[1]
-                    if (!/^function\s/.test(doc.lineAt(line).text.trim())) {
-                        while (line > 0 && !/^\s*function\s/.test(doc.lineAt(line).text)) line--
-                        name = /^\s*function\s+(\w+)/.exec(doc.lineAt(line).text)?.[1]
-                    }
-                    if (name && !made.some(m => m.line === line)) made.push({name, line})
-                }
-                return made.flatMap(m => {
-                    const at = new Range(m.line, 0, m.line, 0)
-                    const merged = m.name === 'main' || m.name === 'config'
-                    return [
-                        new CodeLens(at, {
-                            title: merged ? `$(eye) What the build puts into ${m.name}` : `$(eye) What the build makes of ${m.name}`,
-                            tooltip: 'The function a build makes of the map\'s files, as it puts it into the map\'s script',
-                            command: 'wc3.showMade',
-                            arguments: [doc.uri, m.name],
-                        }),
-                        new CodeLens(at, {
-                            title: '$(diff) Compare without what the build makes',
-                            tooltip: `This file beside itself without what the build makes of ${m.name}: take each block out with the diff's revert (diffEditor.hideUnchangedRegions folds the rest)`,
-                            command: 'wc3.compareMade',
-                            arguments: [doc.uri, m.name, m.line],
-                        }),
-                    ]
-                })
+                const text = doc.getText()
+                if (!/^\s*function\s+(main|config)\b/m.test(text)) return []
+                return [new CodeLens(new Range(0, 0, 0, 0), {
+                    title: '$(diff) Merge main and config with what the build makes',
+                    tooltip: 'Your main and config beside the build\'s (made of the map\'s files), what they call put in: take out what the build does, then Apply',
+                    command: 'wc3.mergeMade',
+                    arguments: [doc.uri],
+                })]
             },
         }),
+        languages.registerCodeLensProvider([{scheme: MERGE_SCHEME}], {
+            provideCodeLenses(doc) {
+                const at = new Range(0, 0, 0, 0)
+                return [
+                    new CodeLens(at, {title: `$(check) Apply to ${path.posix.basename(doc.uri.path)}`, tooltip: 'Put this main and config back into the file (what else you added too); the functions put in are taken out', command: 'wc3.mergeApply', arguments: [doc.uri]}),
+                    new CodeLens(at, {title: '$(close) Discard', command: 'wc3.mergeDiscard', arguments: [doc.uri]}),
+                ]
+            },
+        }),
+        // The left: in memory, edited and saved there.
+        workspace.registerFileSystemProvider(MERGE_SCHEME, {
+            onDidChangeFile: changed.event,
+            watch: () => new Disposable(() => {}),
+            stat(uri) {
+                const t = of(uri)
+                if (!t) throw notFound(uri)
+                return {type: FileType.File, ctime: 0, mtime: t.mtime, size: Buffer.byteLength(t.left)}
+            },
+            readDirectory: () => [],
+            createDirectory() {},
+            readFile(uri) {
+                const t = of(uri)
+                if (!t) throw notFound(uri)
+                return Buffer.from(t.left)
+            },
+            writeFile(uri, content) {
+                const t = of(uri)
+                if (!t) throw notFound(uri)
+                t.left = Buffer.from(content).toString()
+                t.mtime = Date.now()
+                changed.fire([{type: FileChangeType.Changed, uri}])
+            },
+            delete(uri) { texts.delete(uri.query) },
+            rename() { throw FileSystemError.NoPermissions('the merge is not renamed') },
+        }, {isCaseSensitive: true}),
         workspace.registerTextDocumentContentProvider(MADE_SCHEME, {
-            onDidChange: changed.event,
-            async provideTextDocumentContent(uri) {
-                const doc = await source(uri)
-                const ask = uri.fragment.startsWith('clean') ? `made ${uri.fragment}` : `made ${path.posix.basename(uri.path, '.j')}`
-                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, ask, FIX_TIMEOUT_MS)
-                return answer ? answer.text : '// The language server did not answer.\n'
-            },
+            provideTextDocumentContent: uri => of(uri)?.right ?? '// Open the merge again from its file.\n',
         }),
-        commands.registerCommand('wc3.showMade', async (src, name) => {
-            const doc = await workspace.openTextDocument(shown(src, name))
-            await languages.setTextDocumentLanguage(doc, 'jass')
-            await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: true, preserveFocus: true})
+        commands.registerCommand('wc3.mergeMade', async src => {
+            const doc = await sourceOf({query: src.toString()})
+            const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'merge', FIX_TIMEOUT_MS)
+            const v = answer ? JSON.parse(answer.text) : {error: 'the language server did not answer'}
+            if (v.error) return void window.showWarningMessage(`Merge: ${v.error}`)
+            texts.set(src.toString(), {left: v.left, right: v.right, mtime: Date.now()})
+            const l = left(src)
+            changed.fire([{type: FileChangeType.Changed, uri: l}])
+            for (const uri of [l, right(src)]) await languages.setTextDocumentLanguage(await workspace.openTextDocument(uri), 'jass')
+            await commands.executeCommand('vscode.diff', l, right(src), `${path.basename(src.fsPath)}: yours ↔ what the build makes`)
         }),
-        // Left the file without what the build makes, right the file
-        // itself (edited there): what's only on the right is the build's.
-        // Only `name`'s taken out on the left: the two differ there alone.
-        commands.registerCommand('wc3.compareMade', async (src, name, line) => {
-            const left = clean(src, name)
-            await languages.setTextDocumentLanguage(await workspace.openTextDocument(left), 'jass')
-            await commands.executeCommand('vscode.diff', left, src, `${name}: without what the build makes ↔ as it is`, {
-                selection: typeof line === 'number' ? new Range(line, 0, line, 0) : undefined,
-            })
+        // From its lens (the left's URI) or the title's button (the
+        // diff's right): the merge of the file both are of.
+        commands.registerCommand('wc3.mergeApply', async at => {
+            const uri = left(Uri.parse(at.query))
+            const doc = await sourceOf(uri)
+            const mine = workspace.textDocuments.find(d => d.uri.toString() === uri.toString())?.getText() ?? of(uri)?.left
+            if (mine === undefined) return
+            const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, `merge apply\n${mine}`, FIX_TIMEOUT_MS)
+            const v = answer ? JSON.parse(answer.text) : {error: 'the language server did not answer'}
+            if (v.error) return void window.showWarningMessage(`Merge: ${v.error}`)
+            const edit = new WorkspaceEdit()
+            edit.replace(doc.uri, new Range(0, 0, doc.lineCount, 0), v.text)
+            if (!await workspace.applyEdit(edit)) return void window.showWarningMessage('Merge: the file was not changed')
+            await close(uri)
+            texts.delete(uri.query)
+            await window.showTextDocument(doc)
+        }),
+        commands.registerCommand('wc3.mergeDiscard', async at => {
+            const uri = left(Uri.parse(at.query))
+            await close(uri)
+            texts.delete(uri.query)
         }),
     )
 }

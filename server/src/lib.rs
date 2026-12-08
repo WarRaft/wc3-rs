@@ -63,6 +63,7 @@ pub mod casc;
 pub mod game;
 pub mod glob;
 pub mod index;
+pub mod merge;
 pub mod jassdoc;
 pub mod manifest_keys;
 pub mod map;

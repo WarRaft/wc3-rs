@@ -1747,25 +1747,28 @@ fn a_named_folder_made_checks_the_manifest_again() {
 /// and `config` the lines the build puts there itself (its callees' too,
 /// however written); the lens; what the build makes; the file without it.
 #[test]
-fn a_function_the_build_makes_is_said_and_shown() {
+fn a_function_the_build_makes_is_said_and_merged() {
     let tmp = project("ws-made", &[("wc3.bni", "[map]\nroot=map\n[code]\nsources=src\n")]);
     let info = w3i_rs::Info { version: 25, name: "Arena".into(), flags: 0x40, players: vec![w3i_rs::Player { number: 0, kind: 1, ..Default::default() }], forces: vec![w3i_rs::Force { players: 1, ..Default::default() }], ..Default::default() }.to_bytes().unwrap();
     std::fs::create_dir_all(tmp.0.join("map")).unwrap();
     std::fs::write(tmp.0.join("map/war3map.w3i"), info).unwrap();
     std::fs::create_dir_all(tmp.0.join("src")).unwrap();
     let code = [
+        "globals",
+        "    integer g = 0",
+        "endglobals",
         "function InitCustomTeams takes nothing returns nothing",
+        "    local integer i = 0",
+        "    SetPlayerTeam(Player(i), 0)",
         "endfunction",
         "function Mine takes nothing returns nothing",
         "endfunction",
         "function config",
         "    SetMapName(\"Arena\")",
-        "    SetPlayers($1)",
         "    call Mine()",
-        "    SetPlayerTeam(Player(0), 0)",
+        "    call InitCustomTeams()",
         "endfunction",
         "function main takes nothing returns nothing",
-        "    call InitBlizzard()",
         "    call InitBlizzard()",
         "    call Mine()",
         "endfunction",
@@ -1780,23 +1783,29 @@ fn a_function_the_build_makes_is_said_and_shown() {
         if let ServerMsg::File { id, diagnostics, .. } = msg
             && id == path_id(&src)
         {
-            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).map(|d| (d.range.start.line, d.range.start.character, d.range.end.line)).collect();
+            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).map(|d| (d.range.start.line, d.range.start.character)).collect();
         }
     }
-    // The function; config's two lines, then its callee's; main's one InitBlizzard.
-    assert_eq!(said, vec![(0, 9, 0), (5, 4, 6), (8, 4, 8), (11, 4, 11)]);
+    // The function the build makes, by its name: main's, config's lines aren't.
+    assert_eq!(said, vec![(3, 9)]);
     let id = path_id(&src);
-    assert_eq!(ws.made_here(&id), vec![("InitCustomTeams".to_string(), 0), ("config".to_string(), 4), ("main".to_string(), 10)]);
-    let teams = ws.made_text(&id, "InitCustomTeams").unwrap();
-    assert!(teams.starts_with("function InitCustomTeams takes nothing returns nothing\n"), "{teams}");
-    let main = ws.made_text(&id, "main").unwrap();
-    assert!(main.contains("// After every other part of it.") && main.contains("call InitBlizzard()"), "{main}");
-    assert!(ws.made_text(&id, "Mine").is_err());
-    let clean = ws.made_clean(&id, None);
-    assert_eq!(clean, "function Mine takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction\n");
-    // One function's alone: the rest as it is.
-    assert!(ws.made_clean(&id, Some("main")).contains("function InitCustomTeams") && !ws.made_clean(&id, Some("main")).contains("InitBlizzard()\n    call InitBlizzard"));
-    assert_eq!(ws.made_clean(&id, Some("InitCustomTeams")), code.replacen("function InitCustomTeams takes nothing returns nothing\nendfunction\n", "", 1));
+    let (left, right) = ws.merge_views(&id).unwrap();
+    // Yours: what config calls of the map's part put in.
+    let mine = left.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert_eq!(
+        mine,
+        "function config\n    local integer i\n    SetMapName(\"Arena\")\n    call Mine()\n    set i = 0\n    SetPlayerTeam(Player(i), 0)\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction"
+    );
+    // The build's: the same, written as yours where alike.
+    assert!(right.contains("function config\n") && right.contains("    SetMapName(\"Arena\")\n") && right.contains("SetPlayerTeam(Player(0), 0)") && right.contains("    call InitBlizzard()\n"), "{right}");
+    assert!(!right.contains("call InitCustomTeams()"), "{right}");
+    // Merged: the build's taken out, a function added.
+    let merged = format!("{}\nfunction Added takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call Mine()\nendfunction\n", left.lines().next().unwrap());
+    let text = ws.merge_apply(&id, &merged).unwrap();
+    assert_eq!(
+        text,
+        "globals\n    integer g = 0\nendglobals\nfunction Mine takes nothing returns nothing\nendfunction\nfunction Added takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call Mine()\nendfunction\n"
+    );
 }
 
 /// A native another file declares (the game's common.j, UjAPI's) is the
