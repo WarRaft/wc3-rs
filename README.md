@@ -2257,6 +2257,8 @@ redundant-parentheses=0
 
 | fix | where | what goes |
 |---|---|---|
+| `empty-if` | any JASS | an `if` with nothing in it and no `else`, when its conditions do at most `@effect read` (its lines; a comment inside keeps it) |
+| `empty-then` | any JASS | an `if` with nothing before its `else` (no `elseif`): its condition turned round and the else its body; `==`/`!=` swapped unless a side is real (a real's `==` has an epsilon), `<`/`>=`, `>`/`<=` only of integers, a `not` taken off, else `not (...)` around it (`and` binds looser than `or`: never De Morgan) |
 | `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
 | `unused-set` | any JASS | a value set to a local (a parameter) nothing reads, when making it does at most `@effect read`; a handle's set to null only with its local |
 | `unused-local` | any JASS | a local its function never names, when its value does at most `@effect read` (a line goes; a comment on it stays) |
