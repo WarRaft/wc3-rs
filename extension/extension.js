@@ -428,6 +428,9 @@ function supported(doc) {
     // any text of their language without a file, for their highlighting.
     return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || doc.uri.scheme === ALL_SETTINGS_SCHEME
         || SHOWN.some(s => s.scheme === doc.uri.scheme)
+        // Views of code (what a build makes, a file without it, what
+        // textmacros make): highlighted, their problems not said.
+        || doc.uri.scheme === MADE_SCHEME || doc.uri.scheme === EXPANDED_SCHEME
 }
 
 /** The Explorer's badges of the projects loading (`loading-badges.js`). */
@@ -3684,7 +3687,7 @@ function registerMade(context) {
     const lenses = new EventEmitter()
     const changed = new EventEmitter()
     const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
-    const clean = src => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: 'clean'})
+    const clean = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: `clean ${name}`})
     const source = async uri => {
         const src = Uri.parse(uri.query)
         return workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
@@ -3695,7 +3698,12 @@ function registerMade(context) {
         // The server has read the file again: its lenses, its compared copy.
         languages.onDidChangeDiagnostics(e => {
             lenses.fire()
-            for (const uri of e.uris) if (uri.scheme === 'file') changed.fire(clean(uri))
+            for (const uri of e.uris) {
+                if (uri.scheme !== 'file') continue
+                for (const doc of workspace.textDocuments) {
+                    if (doc.uri.scheme === MADE_SCHEME && doc.uri.fragment.startsWith('clean') && doc.uri.query === uri.toString()) changed.fire(doc.uri)
+                }
+            }
         }),
         languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
             onDidChangeCodeLenses: lenses.event,
@@ -3715,9 +3723,9 @@ function registerMade(context) {
                         }),
                         new CodeLens(at, {
                             title: '$(diff) Compare without what the build makes',
-                            tooltip: 'This file beside itself without what the build makes too: take each block out with the diff\'s revert',
+                            tooltip: `This file beside itself without what the build makes of ${m.name}: take each block out with the diff's revert (diffEditor.hideUnchangedRegions folds the rest)`,
                             command: 'wc3.compareMade',
-                            arguments: [doc.uri, m.line],
+                            arguments: [doc.uri, m.name, m.line],
                         }),
                     ]
                 })
@@ -3727,7 +3735,7 @@ function registerMade(context) {
             onDidChange: changed.event,
             async provideTextDocumentContent(uri) {
                 const doc = await source(uri)
-                const ask = uri.fragment === 'clean' ? 'made clean' : `made ${path.posix.basename(uri.path, '.j')}`
+                const ask = uri.fragment.startsWith('clean') ? `made ${uri.fragment}` : `made ${path.posix.basename(uri.path, '.j')}`
                 const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, ask, FIX_TIMEOUT_MS)
                 return answer ? answer.text : '// The language server did not answer.\n'
             },
@@ -3739,10 +3747,11 @@ function registerMade(context) {
         }),
         // Left the file without what the build makes, right the file
         // itself (edited there): what's only on the right is the build's.
-        commands.registerCommand('wc3.compareMade', async (src, line) => {
-            const left = clean(src)
+        // Only `name`'s taken out on the left: the two differ there alone.
+        commands.registerCommand('wc3.compareMade', async (src, name, line) => {
+            const left = clean(src, name)
             await languages.setTextDocumentLanguage(await workspace.openTextDocument(left), 'jass')
-            await commands.executeCommand('vscode.diff', left, src, `${path.basename(src.fsPath)}: without what the build makes ↔ as it is`, {
+            await commands.executeCommand('vscode.diff', left, src, `${name}: without what the build makes ↔ as it is`, {
                 selection: typeof line === 'number' ? new Range(line, 0, line, 0) : undefined,
             })
         }),

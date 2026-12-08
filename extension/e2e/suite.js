@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['natives-library']
+const CURRENT = ['made']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -111,13 +111,18 @@ async function steps(only) {
             const shown = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3made'), 'the build\'s InitCustomTeams shown')
             const text = await until(() => shown.document.getText().includes('function InitCustomTeams') && shown.document.getText(), 'its text')
             check(text.startsWith('function InitCustomTeams takes nothing returns nothing'), `the build's: ${text.split('\n').slice(0, 2).join(' / ')}`)
+            const highlighted = async d => until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', d.uri))?.data.length > 0, `${d.uri.toString()} highlighted`)
+            await highlighted(shown.document)
+            check(vscode.languages.getDiagnostics(shown.document.uri).length === 0, 'the build\'s highlighted, no problems said')
             await sleep(1000)
             await shot('made-show')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             const compare = lenses.find(l => l.command.command === 'wc3.compareMade' && l.range.start.line === 2)
             await vscode.commands.executeCommand(compare.command.command, ...compare.command.arguments)
-            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.uri.fragment === 'clean' && d.getText().length > 0), 'the file without what the build makes')
-            check(left.getText() === ['function main takes nothing returns nothing', '    call DoNotSaveReplay()', 'endfunction', ''].join('\n'), `without: ${JSON.stringify(left.getText())}`)
+            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.uri.fragment === 'clean main' && d.getText().length > 0), 'the file without what the build makes of main')
+            const want = [...lines.slice(0, 3), ...lines.slice(4)].join('\n')
+            check(left.getText() === want, `without main's (the rest as it is): ${JSON.stringify(left.getText())}`)
+            await highlighted(left)
             await sleep(1500)
             await shot('made-compare')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')

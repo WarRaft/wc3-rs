@@ -1792,8 +1792,11 @@ fn a_function_the_build_makes_is_said_and_shown() {
     let main = ws.made_text(&id, "main").unwrap();
     assert!(main.contains("// After every other part of it.") && main.contains("call InitBlizzard()"), "{main}");
     assert!(ws.made_text(&id, "Mine").is_err());
-    let clean = ws.made_clean(&id);
+    let clean = ws.made_clean(&id, None);
     assert_eq!(clean, "function Mine takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction\n");
+    // One function's alone: the rest as it is.
+    assert!(ws.made_clean(&id, Some("main")).contains("function InitCustomTeams") && !ws.made_clean(&id, Some("main")).contains("InitBlizzard()\n    call InitBlizzard"));
+    assert_eq!(ws.made_clean(&id, Some("InitCustomTeams")), code.replacen("function InitCustomTeams takes nothing returns nothing\nendfunction\n", "", 1));
 }
 
 /// A native another file declares (the game's common.j, UjAPI's) is the

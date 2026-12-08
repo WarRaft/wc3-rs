@@ -632,7 +632,10 @@ impl Workspace {
             let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()) });
             ((*id).clone(), entry.doc.version, a)
         });
-        let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
+        // A view of code (what a build makes, a file without it, what
+        // textmacros make): highlighted, its problems the file's own.
+        let view = |id: &str| id.starts_with("wc3made:") || id.starts_with("wc3expanded:");
+        let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id) || view(id)).cloned().collect();
         let built: HashSet<String> = ids.iter().filter(|id| self.files.get(*id).is_some_and(|e| is_built_script(&e.doc, self.map_of(id).is_some()))).cloned().collect();
         let mut roots: HashMap<String, Option<Arc<Project>>> = jobs.iter().map(|(id, _, p, _)| ((*id).clone(), p.clone())).collect();
         let mut objects: HashMap<String, Option<Arc<Metadata>>> =
@@ -1170,11 +1173,13 @@ impl Workspace {
         top_functions(program).into_iter().filter(|(n, _)| made.names.contains(n)).map(|(n, l)| (n, l.saturating_sub(1))).collect()
     }
 
-    /// The file of code `id` without what a build makes too
-    /// ([`Workspace::made_found`]): what to compare it with.
-    pub fn made_clean(&self, id: &str) -> String {
+    /// The file of code `id` without what a build makes too of the
+    /// function `name` (the function, or its lines in `main`, `config`;
+    /// all of it without a name, [`Workspace::made_found`]): what to
+    /// compare it with, differing there only.
+    pub fn made_clean(&self, id: &str, name: Option<&str>) -> String {
         let Some(e) = self.files.get(id) else { return String::new() };
-        let gone: HashSet<usize> = self.made_found(id).iter().flat_map(|m| m.from..=m.to).collect();
+        let gone: HashSet<usize> = self.made_found(id).iter().filter(|m| name.is_none_or(|n| m.name == n)).flat_map(|m| m.from..=m.to).collect();
         let mut out = String::with_capacity(e.doc.text.len());
         for (k, l) in e.doc.text.split_inclusive('\n').enumerate() {
             if !gone.contains(&(k + 1)) {

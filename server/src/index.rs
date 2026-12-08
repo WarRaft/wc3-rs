@@ -533,7 +533,10 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             return Answer { locations: Vec::new(), text: serde_json::Value::Array(list).to_string() };
         }
         // The file without what a build makes too: to compare it with.
-        QueryKind::Content if query == "made clean" => return Answer { locations: Vec::new(), text: ws.made_clean(id) },
+        QueryKind::Content if query == "made clean" || query.starts_with("made clean ") => {
+            let name = query.strip_prefix("made clean ").map(str::trim);
+            return Answer { locations: Vec::new(), text: ws.made_clean(id, name) };
+        }
         // What a build makes of one of them: its JASS.
         QueryKind::Content if query.starts_with("made ") => {
             let name = query["made ".len()..].trim();
