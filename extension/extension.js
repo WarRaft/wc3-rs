@@ -1173,18 +1173,21 @@ function registerFormatting(context) {
 }
 
 /**
- * Quick fixes: the ones the server sent with the diagnostics at the
- * cursor (removing an empty `else`, say).
+ * Quick fixes (the light bulb): the ones the server sent with the
+ * diagnostics at the cursor (removing an empty `else`, say), and Fix's
+ * fixes that change the lines selected (`QUERY.ACTIONS`: each place alone,
+ * proved to keep the program), with the whole file's Fix (`wc3.fix`)
+ * after them.
  *
  * @param {import('vscode').ExtensionContext} context
  */
 function registerFixes(context) {
     const selector = [...LANGUAGES].map(language => ({language}))
     context.subscriptions.push(languages.registerCodeActionsProvider(selector, {
-        provideCodeActions(doc, _range, ctx) {
+        async provideCodeActions(doc, range, ctx) {
             // VS Code hands over copies: find ours by range and message.
             const ours = diagnostics.get(doc.uri) ?? []
-            return ctx.diagnostics.flatMap(diagnostic => {
+            const fromDiagnostics = ctx.diagnostics.flatMap(diagnostic => {
                 const same = ours.find(o => fixes.has(o) && o.range.isEqual(diagnostic.range) && o.message === diagnostic.message)
                 const fix = same && fixes.get(same)
                 if (!fix) return []
@@ -1195,6 +1198,22 @@ function registerFixes(context) {
                 action.isPreferred = true
                 return [action]
             })
+            if (doc.languageId !== 'jass' || asPiece(doc) || !hasPath(doc.uri)) return fromDiagnostics
+            if (ctx.only && !ctx.only.contains(CodeActionKind.QuickFix)) return fromDiagnostics
+            const answer = await query(QUERY.ACTIONS, idOf(doc), {line: range.start.line, character: 0}, String(range.end.line))
+            const found = JSON.parse(answer?.text || '[]')
+            // One a diagnostic already offers (the same edits) once.
+            const same = new Set(fromDiagnostics.map(a => JSON.stringify(a.edit.get(doc.uri).map(e => [e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character, e.newText]))))
+            const offered = found.filter(f => !same.has(JSON.stringify(f.edits))).map(f => {
+                const action = new CodeAction(f.title, CodeActionKind.QuickFix)
+                action.edit = new WorkspaceEdit()
+                for (const [sl, sc, el, ec, text] of f.edits) action.edit.replace(doc.uri, new Range(sl, sc, el, ec), text)
+                return action
+            })
+            if (!offered.length && !fromDiagnostics.length) return []
+            const all = new CodeAction('Fix the whole file (WC3 Fix)', CodeActionKind.QuickFix)
+            all.command = {command: 'wc3.fix', title: 'WC3 Fix'}
+            return [...fromDiagnostics, ...offered, all]
         },
     }, {providedCodeActionKinds: [CodeActionKind.QuickFix]}))
 }

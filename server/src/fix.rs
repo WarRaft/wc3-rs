@@ -60,16 +60,54 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
 /// written (cJass's, textmacros' and `//! novjass` blocks' lines) is left
 /// as it is.
 pub fn fixed(doc: &Document, project: Option<&Project>) -> jass_rs::fix::Fixed {
-    let unchanged = jass_rs::fix::Fixed { text: doc.text.clone(), counts: Vec::new() };
+    match fixing(doc, project) {
+        Some((dialect, on)) => jass_rs::fix::fix(&doc.text, dialect, on),
+        None => jass_rs::fix::Fixed { text: doc.text.clone(), counts: Vec::new() },
+    }
+}
+
+/// Fix's code actions in JASS file `id` (the editor's light bulb): the
+/// fixes on for it ([`fixing`]) that change its 0-based lines `from..=to`,
+/// each place alone, as JSON: `[{name, title, edits: [[start line, start
+/// character, end line, end character, text]]}]` (UTF-16 positions).
+pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
+    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return "[]".into() };
+    let Some((dialect, on)) = fixing(doc, ws.settings(id)) else { return "[]".into() };
+    let lines = crate::document::LineIndex::new(&doc.text);
+    let found = jass_rs::fix::actions(&doc.text, dialect, on, from as usize + 1, to as usize + 1);
+    let list: Vec<serde_json::Value> = found
+        .iter()
+        .map(|a| {
+            let edits: Vec<serde_json::Value> = a
+                .edits
+                .iter()
+                .map(|e| {
+                    let r = lines.span(&doc.text, e.span);
+                    json!([r.start.line, r.start.character, r.end.line, r.end.character, e.text])
+                })
+                .collect();
+            json!({ "name": a.kind.name, "title": a.kind.title(), "edits": edits })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
+}
+
+/// How `doc` is fixed: its dialect and which fixes are on (the project's
+/// `[fix]`, and none whose lint rule is on for it); `None` when it isn't
+/// (text that isn't JASS as it's written: cJass's, textmacros' and
+/// `//! novjass` blocks').
+fn fixing<'a>(doc: &'a Document, project: Option<&'a Project>) -> Option<(jass_rs::lexer::Dialect, impl Fn(&jass_rs::fix::FixKind) -> bool + 'a)> {
     let (settings, _) = Project::file_settings(project, &doc.text, doc.language);
     if !settings.jass || settings.cjass_on() || ["//! textmacro", "//! novjass", "//! inject"].iter().any(|d| doc.text.contains(d)) {
-        return unchanged;
+        return None;
     }
     let dialect = analysis::jass_dialect(doc, project);
-    let rule_on = |rule: &'static str| !project::apply_lint(vec![parser_rs::Diagnostic::warning(rule, "", 1)], project, &settings.lint).is_empty();
-    jass_rs::fix::fix(&doc.text, dialect, |kind| {
+    let lint = settings.lint;
+    let on = move |kind: &jass_rs::fix::FixKind| {
+        let rule_on = |rule: &'static str| !project::apply_lint(vec![parser_rs::Diagnostic::warning(rule, "", 1)], project, &lint).is_empty();
         !project.is_some_and(|p| p.fixes_off.contains(kind.name)) && kind.rule.is_none_or(|r| !rule_on(r))
-    })
+    };
+    Some((dialect, on))
 }
 
 /// The lines `new` changes of `old`: their range (from a line's start to

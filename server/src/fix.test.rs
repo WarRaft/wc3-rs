@@ -90,3 +90,17 @@ fn the_manifest_says_what_it_cannot_read_in_fix() {
     let (project, _) = crate::project::load(std::path::Path::new("/p"), "[fix]\nempty-else=0\n");
     assert!(project.fixes_off.contains("empty-else"));
 }
+
+#[test]
+fn actions_at_the_lines_asked() {
+    let (tmp, ws) = workspace("fix-actions", "[code]\nsources=src\n", &[("src/a.j", "function F takes nothing returns nothing\n    if (1 < 2) then\n        call F()\n    else\n    endif\nendfunction\n")]);
+    let id = id(&tmp, "src/a.j");
+    let got: serde_json::Value = serde_json::from_str(&actions(&ws, &id, 1, 1)).unwrap();
+    let names: Vec<_> = got.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect();
+    assert!(names.contains(&"redundant-parentheses".to_string()), "{got}");
+    let p = got.as_array().unwrap().iter().find(|a| a["name"] == "redundant-parentheses").unwrap();
+    assert_eq!(p["title"], "Remove the redundant parentheses");
+    assert_eq!(p["edits"][0], serde_json::json!([1, 7, 1, 8, ""]));
+    let none: serde_json::Value = serde_json::from_str(&actions(&ws, &id, 2, 2)).unwrap();
+    assert!(none.as_array().unwrap().iter().all(|a| a["name"] != "redundant-parentheses"), "{none}");
+}

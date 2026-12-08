@@ -132,6 +132,10 @@ pub enum QueryKind {
     /// Signature help: the call the position is in, its function's
     /// declaration and doc, as JSON (`signature_help`); empty when none.
     SignatureHelp,
+    /// Code actions: Fix's fixes that change the lines from the
+    /// position's to the query's (a 0-based line), each place alone
+    /// (`fix::actions`), as JSON.
+    Actions,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -532,6 +536,10 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
         QueryKind::Fix => return crate::fix::fix(ws, id),
+        QueryKind::Actions => {
+            let to = query.trim().parse::<u32>().unwrap_or(pos.line).max(pos.line);
+            return Answer { locations: Vec::new(), text: crate::fix::actions(ws, id, pos.line, to) };
+        }
         QueryKind::SignatureHelp => return Answer { locations: Vec::new(), text: signature_help(ws, id, pos) },
         QueryKind::Folding => {
             let text = ws.file(id).map_or(String::new(), |(doc, _)| {

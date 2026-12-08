@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['highlight']
+const CURRENT = ['actions']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,39 +88,57 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'highlight', run: async () => {
-            log('the symbol under the cursor lit by meaning: not the same word in another function, a comment, a string; set ones written')
+        {name: 'actions', run: async () => {
+            log('the light bulb: Fix\'s fixes at the cursor\'s line, one a fix; applied; none on a line with nothing to fix')
             const file = path.join(root, 'triggers', 'Setup.j')
             fs.writeFileSync(file, [
-                'function A takes nothing returns integer',
-                '    local integer total = 1 // total in a comment',
-                '    set total = total + 1',
-                '    if total == 2 then',
-                '        call BJDebugMsg("total")',
+                'function A takes nothing returns nothing',
+                '    if (1 < 2) then',
+                '        call BJDebugMsg("a")',
+                '    else',
                 '    endif',
-                '    return total',
-                'endfunction',
-                'function B takes nothing returns nothing',
-                '    local integer total = 5',
+                '    if (2 < 3) then',
+                '        call BJDebugMsg("b")',
+                '    endif',
                 'endfunction',
                 '',
             ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             const editor = await vscode.window.showTextDocument(doc)
-            const lit = await until(async () => {
-                const got = await vscode.commands.executeCommand('vscode.executeDocumentHighlights', doc.uri, new vscode.Position(2, 17))
-                return got?.length ? got : null
-            }, 'highlights of total')
-            const places = lit.map(h => `${h.range.start.line + 1}:${h.range.start.character + 1}${h.kind === vscode.DocumentHighlightKind.Write ? 'w' : 'r'}`).sort()
-            check(places.join(' ') === '2:19w 3:17r 3:9w 4:8r 7:12r', `total in A: its 5 places: ${places.join(' ')}`)
-            check(!lit.some(h => h.range.start.line === 9), 'not B\'s total')
-            check(!lit.some(h => h.range.start.line === 1 && h.range.start.character > 25), 'not the comment\'s word')
-            check(!lit.some(h => h.range.start.line === 4), 'not the string\'s')
-            const kinds = Object.fromEntries(lit.map(h => [`${h.range.start.line + 1}:${h.range.start.character + 1}`, h.kind === vscode.DocumentHighlightKind.Write ? 'write' : 'read']))
-            check(kinds['2:19'] === 'write' && kinds['3:9'] === 'write' && kinds['3:17'] === 'read' && kinds['4:8'] === 'read', `written: declared, set; read: the rest (${JSON.stringify(kinds)})`)
-            editor.selection = new vscode.Selection(2, 17, 2, 17)
+            const at = async (line, wanted = true) => {
+                const range = new vscode.Range(line, 6, line, 6)
+                if (!wanted) {
+                    await sleep(1000)
+                    return await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, vscode.CodeActionKind.QuickFix.value) ?? []
+                }
+                return await until(async () => {
+                    let got
+                    try {
+                        got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, vscode.CodeActionKind.QuickFix.value)
+                    } catch {
+                        // Canceled while the file opens: asked again.
+                        return null
+                    }
+                    return got?.length ? got : null
+                }, `actions at line ${line + 1}`)
+            }
+            const two = await at(1)
+            const titles = two.map(a => a.title)
+            check(titles.includes('Remove the redundant parentheses'), `line 2: ${titles.join(' | ')}`)
+            check(titles.at(-1) === 'Fix the whole file (WC3 Fix)', 'and the whole file\'s Fix last')
+            const else_ = (await at(3)).map(a => a.title)
+            check(else_.some(t => /empty 'else'/.test(t)), `line 4: ${else_.join(' | ')}`)
+            const none = await at(2, false)
+            check(!none.some(a => a.title === 'Remove the redundant parentheses'), `line 3: no parentheses (${none.map(a => a.title).join(' | ') || 'nothing'})`)
+            await vscode.workspace.applyEdit(two.find(a => a.title === 'Remove the redundant parentheses').edit)
+            check(doc.lineAt(1).text === '    if 1 < 2 then' && doc.lineAt(5).text === '    if (2 < 3) then', `applied on its line alone: ${doc.lineAt(1).text.trim()} / ${doc.lineAt(5).text.trim()}`)
+            editor.selection = new vscode.Selection(5, 6, 5, 6)
+            await at(5)
+            vscode.commands.executeCommand('editor.action.quickFix')
             await sleep(1500)
-            await shot('highlight')
+            await shot('actions')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

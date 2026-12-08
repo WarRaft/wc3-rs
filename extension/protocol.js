@@ -113,6 +113,7 @@ const QUERY = {
     FOLDING: 29,
     /** Signature help: the call at the position, JSON (`index::signature_help`). */
     SIGNATURE_HELP: 30,
+    ACTIONS: 31,
     /** No kind of the server's: answered empty, and only once the
      * changes before it are analyzed (the projects loaded). */
     LOADED: 255,
