@@ -187,6 +187,8 @@ const SHOWN = [
 ]
 /** A JASS file as its textmacros make it, read-only (`registerExpand`). */
 const EXPANDED_SCHEME = 'wc3expanded'
+/** What a build makes of the map's files: one function, read-only. */
+const MADE_SCHEME = 'wc3made'
 /** A piece of a map's custom script, as a document of its own (`registerPieces`). */
 const PIECE_SCHEME = 'wc3code'
 /** A project's `wc3.bni` with every setting, read-only (`allSettings`). */
@@ -3668,6 +3670,52 @@ function registerBuild(context, binary) {
     return {settingsPages: pages.pages}
 }
 
+/**
+ * The functions of a file of code that a build makes too, of the map's
+ * files (`InitCustomTeams` ..., the server's `made-by-build`; `main` and
+ * `config`, whose parts merge with the build's): a lens on each opening
+ * what the build makes of it, read-only beside.
+ *
+ * @param {import('vscode').ExtensionContext} context
+ */
+function registerMade(context) {
+    const lenses = new EventEmitter()
+    const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
+    context.subscriptions.push(
+        lenses,
+        // Said again as the server's problems come (it has read the file).
+        languages.onDidChangeDiagnostics(() => lenses.fire()),
+        languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
+            onDidChangeCodeLenses: lenses.event,
+            async provideCodeLenses(doc) {
+                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'made')
+                let made = []
+                try { made = JSON.parse(answer?.text || '[]') } catch { /* no answer */ }
+                return made.map(m => new CodeLens(new Range(m.line, 0, m.line, 0), {
+                    title: m.name === 'main' || m.name === 'config' ? `$(eye) What the build puts into ${m.name}` : `$(eye) What the build makes of ${m.name}`,
+                    tooltip: 'The function a build makes of the map\'s files, as it puts it into the map\'s script',
+                    command: 'wc3.showMade',
+                    arguments: [doc.uri, m.name],
+                }))
+            },
+        }),
+        workspace.registerTextDocumentContentProvider(MADE_SCHEME, {
+            async provideTextDocumentContent(uri) {
+                const src = Uri.parse(uri.query)
+                const doc = workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
+                const name = path.posix.basename(uri.path, '.j')
+                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, `made ${name}`, FIX_TIMEOUT_MS)
+                return answer ? answer.text : '// The language server did not answer.\n'
+            },
+        }),
+        commands.registerCommand('wc3.showMade', async (src, name) => {
+            const doc = await workspace.openTextDocument(shown(src, name))
+            await languages.setTextDocumentLanguage(doc, 'jass')
+            await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: true, preserveFocus: true})
+        }),
+    )
+}
+
 /** The lens and the mark of generated scripts (see `generated`). */
 function registerGenerated(context) {
     const lenses = new EventEmitter()
@@ -3735,6 +3783,7 @@ module.exports = {
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
         registerTxt2Preview(context)
         registerGenerated(context)
+        registerMade(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)

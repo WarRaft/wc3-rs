@@ -1741,3 +1741,35 @@ fn a_named_folder_made_checks_the_manifest_again() {
     ws.disk_changed(std::slice::from_ref(&other));
     assert!(missing(&mut ws).is_empty());
 }
+
+/// A function of the code a build makes of the map's files (a map's
+/// script deprotected into the sources): an error at its name; `main`
+/// merges, so it has the lens alone; what the build makes, its JASS.
+#[test]
+fn a_function_the_build_makes_is_said_and_shown() {
+    let tmp = project("ws-made", &[("wc3.bni", "[map]\nroot=map\n[code]\nsources=src\n")]);
+    let info = w3i_rs::Info { version: 25, name: "Arena".into(), ..Default::default() }.to_bytes().unwrap();
+    std::fs::create_dir_all(tmp.0.join("map")).unwrap();
+    std::fs::write(tmp.0.join("map/war3map.w3i"), info).unwrap();
+    std::fs::create_dir_all(tmp.0.join("src")).unwrap();
+    let code = "function InitCustomTeams takes nothing returns nothing\nendfunction\nfunction Mine takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
+    let src = tmp.0.join("src/main.j");
+    std::fs::write(&src, code).unwrap();
+    let mut ws = init(&tmp.0);
+    let mut said = Vec::new();
+    for msg in ws.take_reports() {
+        if let ServerMsg::File { id, diagnostics, .. } = msg
+            && id == path_id(&src)
+        {
+            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).collect();
+        }
+    }
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!((said[0].range.start.line, said[0].range.start.character, said[0].range.end.character), (0, 9, 24));
+    assert_eq!(ws.made_here(&path_id(&src)), vec![("InitCustomTeams".to_string(), 0), ("main".to_string(), 4)]);
+    let teams = ws.made_text(&path_id(&src), "InitCustomTeams").unwrap();
+    assert!(teams.starts_with("function InitCustomTeams takes nothing returns nothing\n"), "{teams}");
+    let main = ws.made_text(&path_id(&src), "main").unwrap();
+    assert!(main.contains("// After every other part of it.") && main.contains("call InitBlizzard()"), "{main}");
+    assert!(ws.made_text(&path_id(&src), "Mine").is_err());
+}

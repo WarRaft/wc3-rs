@@ -213,6 +213,10 @@ pub struct Workspace {
     /// The names each map's files declare (`map_names`), by the map's
     /// folder (or archive) and when its files last changed.
     placed: std::sync::Mutex<HashMap<PathBuf, (MapState, Placed)>>,
+    /// The names of the functions a build makes of each project's map
+    /// (`build::map_part`), by the project's folder and when what makes
+    /// them last changed ([`Workspace::made_names`]).
+    made: std::sync::Mutex<HashMap<PathBuf, MadeNames>>,
     /// The triggers (`war3map.wtg`) beside each custom script whose
     /// triggers aren't in the model (not open in the editor), read from
     /// the disk or the map, by the map's folder (or archive): when the
@@ -727,6 +731,13 @@ impl Workspace {
         let mut named = self.check_names(&recheck);
         // Objects' ids, files and frames where a declaration says one
         // goes: are they there?
+        // A function of the code that a build makes too (`made-by-build`).
+        for (id, found) in self.check_made(&recheck) {
+            match named.iter_mut().find(|n| n.0 == id) {
+                Some(n) => n.1.extend(found),
+                None => named.push((id, found, Vec::new())),
+            }
+        }
         for (id, found) in self.check_arguments(&recheck) {
             match named.iter_mut().find(|n| n.0 == id) {
                 Some(n) => n.1.extend(found),
@@ -1014,6 +1025,85 @@ impl Workspace {
             let (named, at_macros) = analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref());
             ((*id).clone(), named, at_macros)
         })
+    }
+
+    /// The functions of the JASS files `ids` (a project's code, not strict,
+    /// of a project with a map) of a name its build makes of the map's
+    /// files (`InitCustomTeams` ...: a map's script deprotected into the
+    /// sources has them): an error each, at its name. `main` and `config`
+    /// merge with the build's: not said (their lens shows the build's).
+    fn check_made(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+        let mut out = Vec::new();
+        for id in ids {
+            let Some(e) = self.files.get(id) else { continue };
+            let Some(program) = e.program.as_deref() else { continue };
+            if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(id) {
+                continue;
+            }
+            let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { continue };
+            let made = self.made_names(project);
+            let mut found = Vec::new();
+            for (name, line) in top_functions(program) {
+                if !made.contains(&name) || name == "main" || name == "config" {
+                    continue;
+                }
+                let Some(range) = name_range(&e.doc.text, line, &name) else { continue };
+                found.push(analysis::Diagnostic {
+                    range,
+                    level: parser_rs::Level::Error,
+                    message: format!("{name}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out, the build's is put in (the lens above shows it)"),
+                    rule: parser_rs::rule::MADE_BY_BUILD,
+                    fix: None,
+                    related: Vec::new(),
+                });
+            }
+            out.push((id.clone(), found));
+        }
+        out
+    }
+
+    /// The names of the functions a build of `project`'s map makes of its
+    /// files, made again when its manifest or its roots change.
+    pub fn made_names(&self, project: &Project) -> Arc<HashSet<String>> {
+        let stamp = made_stamp(project);
+        if let Some((s, names)) = self.made.lock().ok().and_then(|c| c.get(&project.root).cloned())
+            && s == stamp
+        {
+            return names;
+        }
+        let names: Arc<HashSet<String>> = Arc::new(match crate::build::map_part(project, false) {
+            Ok(Some(m)) => m.functions.iter().map(|f| f.sig.name.clone()).collect(),
+            _ => HashSet::new(),
+        });
+        if let Ok(mut c) = self.made.lock() {
+            c.insert(project.root.clone(), (stamp, names.clone()));
+        }
+        names
+    }
+
+    /// For the lens of a file of code: its functions (name, 0-based line)
+    /// whose names a build of its project's map makes too, `main` and
+    /// `config` (whose parts merge with the build's) among them.
+    pub fn made_here(&self, id: &str) -> Vec<(String, usize)> {
+        let Some(e) = self.files.get(id) else { return Vec::new() };
+        let Some(program) = e.program.as_deref() else { return Vec::new() };
+        if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) {
+            return Vec::new();
+        }
+        let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { return Vec::new() };
+        let made = self.made_names(project);
+        top_functions(program).into_iter().filter(|(n, _)| made.contains(n)).map(|(n, l)| (n, l.saturating_sub(1))).collect()
+    }
+
+    /// What a build of the project of `id` makes of the function `name`,
+    /// in the game's JASS (its code read too, as a build reads it).
+    pub fn made_text(&self, id: &str, name: &str) -> Result<String, String> {
+        let project = self.files.get(id).and_then(|e| e.settings.clone()).ok_or("the file is of no project")?;
+        match crate::build::map_part(&project, true) {
+            Ok(Some(m)) => crate::build::made_function(&m, name).ok_or_else(|| format!("a build of the map makes no {name}")),
+            Ok(None) => Err("a build of this project makes nothing of the map's files".into()),
+            Err(e) => Err(e.join("\n")),
+        }
     }
 
     /// Soft links: each string literal of the code files `ids` whose text
@@ -2109,4 +2199,54 @@ mod tests;
 /// An include's reader: `read` of its name in the map.
 fn include_reader(read: impl Fn(&str) -> Option<(String, String)> + Send) -> impl Fn(&str) -> Option<(String, String)> + Send {
     move |inc| read(&crate::angelscript::include_name(inc))
+}
+
+/// The functions `program` declares by their own names (at its top, in a
+/// library or scope but not private or public, which a build renames):
+/// each with its line (1-based).
+fn top_functions(program: &jass_rs::Program) -> Vec<(String, usize)> {
+    fn walk(items: &[jass_rs::ast::TopLevel], out: &mut Vec<(String, usize)>) {
+        use jass_rs::ast::{Access, TopLevel};
+        for item in items {
+            match item {
+                TopLevel::Function(f) if f.sig.modifiers.access == Access::Default => out.push((f.sig.name.clone(), f.sig.line)),
+                TopLevel::Library(l) => walk(&l.items, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&program.items, &mut out);
+    out
+}
+
+/// Where `name` is on line `line` (1-based) of `text`, after `function`.
+fn name_range(text: &str, line: usize, name: &str) -> Option<crate::document::Range> {
+    let at = text.lines().nth(line.checked_sub(1)?)?;
+    let from = at.find("function").map_or(0, |k| k + "function".len());
+    let start = from + at[from..].find(name)?;
+    let col = at[..start].encode_utf16().count() as u32;
+    let line = (line - 1) as u32;
+    Some(crate::document::Range { start: crate::document::Position { line, character: col }, end: crate::document::Position { line, character: col + name.encode_utf16().count() as u32 } })
+}
+
+/// When each file a build's map part is made of last changed.
+type MadeStamp = Vec<Option<std::time::SystemTime>>;
+/// A project's names of what its build makes, and when they were read.
+type MadeNames = (MadeStamp, Arc<HashSet<String>>);
+
+/// When what a build makes of a project's map last changed: its manifest,
+/// each root (an archive; a folder's files of what's made of it).
+fn made_stamp(project: &Project) -> MadeStamp {
+    const MAKING: [&str; 12] = ["war3map.w3i", "war3map.w3r", "war3map.w3c", "war3map.w3s", "war3map.doo", "war3mapUnits.doo", "war3map.w3u", "war3map.w3t", "war3map.w3a", "war3map.wtg", "war3map.wct", "war3map.j"];
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut out = vec![modified(&project.root.join("wc3.bni"))];
+    for root in &project.roots {
+        if root.is_dir() {
+            out.extend(MAKING.iter().map(|n| modified(&root.join(n))));
+        } else {
+            out.push(modified(root));
+        }
+    }
+    out
 }

@@ -2083,6 +2083,7 @@ strict=error              // a group: every rule of it
 | `statement-outside-function` | JASS, Zinc | on | a statement at the top level |
 | `modifier-outside-library` | Zinc | on | `private`/`public` outside a library |
 | `duplicate-declaration` | JASS, Zinc, AngelScript | on | a name declared twice in a scope (a JASS parameter or local again: a warning; the last one is found, an earlier never: a typo) |
+| `made-by-build` | JASS | on | an error: a function of the project's code (not strict) of a name a build makes of the map's files (`InitCustomTeams`, `CreateAllUnits`, `InitGlobals` ...; the map's own war3map.j deprotected into the sources has them): it would be a second. The lens above it shows what the build makes; `main` and `config` merge with the build's, so they have the lens alone |
 | `unused-lint-ignore` | JASS, Zinc, Lua, AngelScript | on | a `@lint-ignore` that suppresses nothing |
 | `unused-local` | JASS, Zinc, Lua, AngelScript | on | a local (or Lua local function) never used (shown faded) |
 | `unused-assignment` | JASS | on | a value set to a local (a parameter) nothing reads; a handle's set to null aside (shown faded) |

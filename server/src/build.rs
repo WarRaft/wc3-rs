@@ -264,6 +264,63 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
 /// one a path in the map's files or what the build made (its script)
 /// names, and the disabled button of each, which the game asks for by
 /// itself; not one a root has (its own file wins).
+/// What a build of the project's map makes of its files alone, around
+/// its code ([`wc3_build::whole::map_part`]: `config`, `main`'s parts,
+/// `InitCustomTeams` ...); `None` when a build makes none (code alone, or
+/// a map whose own script is kept). `with_code`: the code read too, as a
+/// build reads it (what it names gives placed things their `gg_` names);
+/// without it the same functions, sooner.
+pub fn map_part(project: &Project, with_code: bool) -> Result<Option<wc3_build::ir::Module>, Vec<String>> {
+    if project.roots.is_empty() {
+        return Ok(None);
+    }
+    let lookup = Lookup::of(project);
+    let (game, _) = lookup.open();
+    let names = crate::names::names(&lookup);
+    let (mut code, variables, initialization, triggers) = code(project, &game, &names, false)?;
+    if triggers == "none" {
+        code.retain(|c| c.name != "war3map.wct");
+    }
+    let read = |n: &str| game.read(n).map(|(b, _)| b);
+    let read_patched = |n: &str| game.read_patched(n);
+    // Kept as it is (see `build`): nothing made.
+    let own = ["war3map.j", "Scripts\\war3map.j", "war3map.lua"].iter().any(|n| read(n).is_some_and(|b| !String::from_utf8_lossy(&b).trim().is_empty()));
+    if triggers == "none" && code.is_empty() && own {
+        return Ok(None);
+    }
+    if !with_code {
+        code.clear();
+    }
+    let import = |from: &str, path: &str| -> Option<(String, String)> {
+        let rel = path.replace('\\', "/");
+        let candidates = [Path::new(from).parent().map(|d| d.join(&rel)), Some(project.root.join(&rel))];
+        if let Some(p) = candidates.into_iter().flatten().find(|p| p.is_file()) {
+            return std::fs::read(&p).ok().map(|b| (p.to_string_lossy().into_owned(), crate::document::decode(b)));
+        }
+        game.read(&path.replace('/', "\\")).map(|(b, _)| (path.to_string(), crate::document::decode(b)))
+    };
+    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: false, inline: false, dead_code: false, string_hash: false, script: wc3_build::jass::Script::Jass, import: &import, program: false };
+    wc3_build::whole::map_part(&input)
+        .map(Some)
+        .map_err(|e| e.into_iter().map(|e| if e.origin.line > 0 { format!("{}:{}: {}", e.origin.file, e.origin.line, e.message) } else { format!("{}: {}", e.origin.file, e.message) }).collect())
+}
+
+/// The functions [`map_part`] makes of the name `name` (`main`'s two
+/// parts), in the game's JASS, as a build puts them in.
+pub fn made_function(module: &wc3_build::ir::Module, name: &str) -> Option<String> {
+    let found: Vec<&wc3_build::ir::Function> = module.functions.iter().filter(|f| f.sig.name == name).collect();
+    let n = found.len();
+    let mut out = String::new();
+    for (k, f) in found.into_iter().enumerate() {
+        let one = wc3_build::ir::Module { functions: vec![f.clone()], ..Default::default() };
+        if n > 1 {
+            out += if k == 0 { "// Before every other part of it (the code's, the triggers').\n" } else { "\n// After every other part of it.\n" };
+        }
+        out += &wc3_build::jass::print_code(&one);
+    }
+    (n > 0).then_some(out)
+}
+
 fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Game, notes: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>, Vec<String>> {
     let catalog = crate::icons::Catalog::new(&project.root, &project.icons);
     if catalog.is_empty() {

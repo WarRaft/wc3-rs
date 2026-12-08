@@ -526,6 +526,18 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             return Answer { locations: Vec::new(), text };
         }
+        // The functions of a file of code a build makes too (the lens):
+        // JSON `[{name, line}]`, line 0-based.
+        QueryKind::Content if query == "made" => {
+            let list: Vec<serde_json::Value> = ws.made_here(id).into_iter().map(|(name, line)| serde_json::json!({"name": name, "line": line})).collect();
+            return Answer { locations: Vec::new(), text: serde_json::Value::Array(list).to_string() };
+        }
+        // What a build makes of one of them: its JASS.
+        QueryKind::Content if query.starts_with("made ") => {
+            let name = query["made ".len()..].trim();
+            let text = ws.made_text(id, name).unwrap_or_else(|e| format!("// {}\n", e.replace('\n', "\n// ")));
+            return Answer { locations: Vec::new(), text };
+        }
         QueryKind::Content => {
             let text = match ws.file(id) {
                 Some((doc, _)) => doc.text.clone(),

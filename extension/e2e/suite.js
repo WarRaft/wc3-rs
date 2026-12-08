@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['actions-langs']
+const CURRENT = ['made']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,50 +88,33 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'actions-langs', run: async () => {
-            log('the light bulb in Zinc, Lua, AngelScript: an unused local, an empty else; applied')
-            const files = {
-                'Fixes.zn': ['//! zinc', 'library Fixes {', '    function F() {', '        integer a = 1;', '        if (true) { F(); } else {}', '    }', '}', '//! endzinc', ''],
-                'fixes.lua': ['local function f()', '  local a = 1', '  if x then f() else end', 'end', 'f()', ''],
-                'fixes.as': ['void f() {', '  int a = 1;', '  if (true) { f(); } else {}', '}', ''],
-            }
-            let shown
-            for (const [name, lines] of Object.entries(files)) {
-                const file = path.join(root, 'src', name)
-                fs.mkdirSync(path.dirname(file), {recursive: true})
-                fs.writeFileSync(file, lines.join('\n'))
-                const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
-                shown = await vscode.window.showTextDocument(doc)
-                const local = lines.findIndex(l => /\ba = 1/.test(l))
-                const branch = lines.findIndex(l => /else/.test(l))
-                const at = line => until(async () => {
-                    let got
-                    try {
-                        got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, new vscode.Range(line, 2, line, 2), vscode.CodeActionKind.QuickFix.value)
-                    } catch {
-                        // Canceled while the file opens: asked again.
-                        return null
-                    }
-                    return got?.length ? got : null
-                }, `actions in ${name} at ${line + 1}`)
-                const l = (await at(local)).map(a => a.title)
-                check(l.includes('Remove the unused local'), `${name} line ${local + 1}: ${l.join(' | ')}`)
-                const e = await at(branch)
-                check(e.some(a => /empty 'else'/.test(a.title)), `${name} line ${branch + 1}: ${e.map(a => a.title).join(' | ')}`)
-                await vscode.workspace.applyEdit(e.find(a => /empty 'else'/.test(a.title)).edit)
-                check(!/else/.test(doc.getText()), `${name}: its else gone: ${doc.lineAt(branch).text.trim()}`)
-                if (name === 'fixes.lua') {
-                    shown.selection = new vscode.Selection(local, 4, local, 4)
-                    await at(local)
-                    vscode.commands.executeCommand('editor.action.quickFix')
-                    await sleep(1500)
-                    await shot('actions-lua')
-                    await vscode.commands.executeCommand('hideCodeActionWidget')
-                }
-                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-                fs.rmSync(file)
-            }
+        {name: 'made', run: async () => {
+            log('a function the build makes, in the code: an error at its name, a lens showing the build\'s')
+            const file = path.join(root, 'src', 'made.j')
+            const lines = ['function InitCustomTeams takes nothing returns nothing', 'endfunction', 'function main takes nothing returns nothing', 'endfunction', '']
+            fs.mkdirSync(path.dirname(file), {recursive: true})
+            fs.writeFileSync(file, lines.join('\n'))
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
+            await vscode.window.showTextDocument(doc)
+            const said = await until(() => {
+                const found = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
+                return found.length ? found : null
+            }, 'made-by-build said', 30000)
+            check(said.length === 1 && said[0].range.start.line === 0 && said[0].severity === vscode.DiagnosticSeverity.Error, `one error at InitCustomTeams: ${said.map(d => d.message).join(' | ')}`)
+            const lenses = await until(async () => {
+                const got = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
+                const made = (got || []).filter(l => l.command?.command === 'wc3.showMade')
+                return made.length === 2 ? made : null
+            }, 'two lenses (InitCustomTeams, main)')
+            check(lenses.map(l => l.range.start.line).join(',') === '0,2', `lenses on lines ${lenses.map(l => l.range.start.line + 1).join(', ')}: ${lenses.map(l => l.command.title).join(' | ')}`)
+            await vscode.commands.executeCommand(lenses[0].command.command, ...lenses[0].command.arguments)
+            const shown = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3made'), 'the build\'s InitCustomTeams shown')
+            const text = await until(() => shown.document.getText().includes('function InitCustomTeams') && shown.document.getText(), 'its text')
+            check(text.startsWith('function InitCustomTeams takes nothing returns nothing'), `the build's: ${text.split('\n').slice(0, 3).join(' / ')}`)
+            await sleep(1500)
+            await shot('made')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file)
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
