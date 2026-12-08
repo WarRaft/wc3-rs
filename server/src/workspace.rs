@@ -210,6 +210,10 @@ pub struct Workspace {
     dirty: HashSet<String>,
     /// Files the editor should forget: they left the model.
     cleared: Vec<String>,
+    /// The natives every file of code was last highlighted with
+    /// (`natives_seen`): when they change (the game's scripts read), the
+    /// open files are highlighted again.
+    natives: Arc<HashSet<String>>,
     /// The names each map's files declare (`map_names`), by the map's
     /// folder (or archive) and when its files last changed.
     placed: std::sync::Mutex<HashMap<PathBuf, (MapState, Placed)>>,
@@ -570,6 +574,7 @@ impl Workspace {
             .collect();
         drop(busy);
         let as_types = self.as_types(&ids);
+        let natives = Arc::clone(&self.natives);
         let mut jobs: Vec<Job> = Vec::new();
         for (id, (project, objects)) in ids.iter().zip(settings) {
             if let Some(entry) = self.files.get(id) {
@@ -624,7 +629,7 @@ impl Workspace {
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, as_types.get(*id).map(|t| t.as_ref()));
+            let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()) });
             ((*id).clone(), entry.doc.version, a)
         });
         let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id)).cloned().collect();
@@ -670,6 +675,14 @@ impl Workspace {
                 entry.tokens = a.tokens;
                 analyzed.push(id);
             }
+        }
+        // The natives seen changed (the game's scripts, UjAPI's, read): the
+        // open files of code highlighted again with them.
+        let seen = self.natives_seen();
+        if seen != *self.natives {
+            self.natives = Arc::new(seen);
+            let open: Vec<String> = self.files.iter().filter(|(_, e)| e.open && matches!(e.doc.language, Language::Jass | Language::Zinc | Language::Lua | Language::AngelScript)).map(|(id, _)| id.clone()).collect();
+            self.dirty.extend(open);
         }
         // cJass's includes: the files put into others aren't read alone. A
         // file in an include cycle is a unit of its own (none of them is
@@ -1130,6 +1143,17 @@ impl Workspace {
             }
         }
         out
+    }
+
+    /// Every native the files read declare (the game's `common.j`,
+    /// `common.ai`, UjAPI's, a project's own): highlighted as the game's
+    /// library wherever they're named.
+    fn natives_seen(&self) -> HashSet<String> {
+        self.files
+            .values()
+            .filter_map(|e| e.declarations.as_deref())
+            .flat_map(|d| d.functions.iter().filter(|(_, s)| s.native).map(|(n, _)| n.clone()))
+            .collect()
     }
 
     /// For the lens of a file of code: its functions (name, 0-based line)

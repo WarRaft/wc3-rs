@@ -389,6 +389,25 @@ pub fn stray_settings(doc: &Document, first: u32, last: u32) -> String {
 
 /// `tokens` with the header's settings of `text` and its `@lint-ignore`s
 /// shown as what they are (`parser_rs::settings::highlight`), encoded.
+/// The game's natives (`natives`: every one its project sees, the game's
+/// `common.j`, UjAPI's ...) called or named in a file: `defaultLibrary`, as
+/// a native the file declares is (a theme's `function.defaultLibrary`
+/// colors them). The rest of the game's scripts' (Blizzard.j's
+/// functions) are code like the map's.
+fn game_library(mut tokens: Vec<parser_rs::SemanticToken>, text: &str, natives: Option<&std::collections::HashSet<String>>) -> Vec<parser_rs::SemanticToken> {
+    use parser_rs::semantic::{SemanticModifier, SemanticType};
+    let Some(natives) = natives.filter(|n| !n.is_empty()) else { return tokens };
+    let lines: Vec<&str> = text.lines().collect();
+    for t in tokens.iter_mut().filter(|t| t.ty == SemanticType::Function && t.line == t.end_line) {
+        let Some(line) = t.line.checked_sub(1).and_then(|l| lines.get(l)) else { continue };
+        let name: String = line.chars().skip(t.start_col.saturating_sub(1)).take(t.end_col.saturating_sub(t.start_col)).collect();
+        if natives.contains(&name) {
+            t.mods = t.mods.with(SemanticModifier::DefaultLibrary);
+        }
+    }
+    tokens
+}
+
 fn with_settings(mut tokens: Vec<parser_rs::SemanticToken>, text: &str, language: Language) -> Vec<u32> {
     let comment = line_comment(language);
     parser_rs::settings::highlight(&parser_rs::settings::header(text, comment), &mut tokens);
@@ -923,13 +942,14 @@ pub fn analyze(doc: &Document, project: Option<&Project>, highlight: bool, objec
 /// [`analyze`], with what other files' structs give this file's modules
 /// (`jass_rs::Around`: their members, which a module's methods name alone).
 pub fn analyze_around(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around) -> Analysis {
-    analyze_with(doc, project, highlight, objects, expansion, around, None)
+    analyze_with(doc, project, highlight, objects, expansion, around, Seen::default())
 }
 
 /// [`analyze_around`], an AngelScript file read knowing `as_types`: the
 /// types of its map (its natives', the add-ons', its files'), asked where
 /// AngelScript's parser asks (`as_rs::parse_with_types`).
-pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around, as_types: Option<&std::collections::HashSet<String>>) -> Analysis {
+pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around, seen: Seen) -> Analysis {
+    let Seen { as_types, natives } = seen;
     let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion, as_types);
     let text = doc.text.as_str();
     let mut program = None;
@@ -942,7 +962,7 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
             program = jass_rs::parse_with(expansion.map_or(text, |e| e.map.text.as_str()), dialect).ok().map(Arc::new);
             let (tokens, symbols) = if highlight {
                 let (tokens, symbols) = jass_rs::semantic_tokens_and_symbols_around(text, dialect, around);
-                (with_settings(tokens, text, doc.language), symbols)
+                (with_settings(game_library(tokens, text, natives), text, doc.language), symbols)
             } else {
                 (Vec::new(), jass_rs::symbols_around(text, dialect, around))
             };
@@ -957,17 +977,17 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
         }
         Language::Zinc => {
             let (tokens, symbols, _) = zinc_rs::semantic_tokens_and_symbols_at(text, 1, 1);
-            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
+            let tokens = if highlight { with_settings(game_library(tokens, text, natives), text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::Lua => {
             let (tokens, symbols) = lua_rs::semantic_tokens_and_symbols(text);
-            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
+            let tokens = if highlight { with_settings(game_library(tokens, text, natives), text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::AngelScript => {
             let (tokens, symbols) = as_rs::semantic_tokens_and_symbols(text);
-            let tokens = if highlight { with_settings(tokens, text, doc.language) } else { Vec::new() };
+            let tokens = if highlight { with_settings(game_library(tokens, text, natives), text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
         Language::Fdf => {
@@ -982,6 +1002,14 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
     let declarations = code.then(|| Arc::new(declarations(program.as_deref(), &symbols)));
     let literals = literals(doc, project);
     Analysis { diagnostics, tokens, symbols, program, declarations, literals, macro_found }
+}
+
+/// What the rest of a file's project declares, for its reading: an
+/// AngelScript file's types, the natives (highlighted as the game's).
+#[derive(Default, Clone, Copy)]
+pub struct Seen<'a> {
+    pub as_types: Option<&'a std::collections::HashSet<String>>,
+    pub natives: Option<&'a std::collections::HashSet<String>>,
 }
 
 /// `deltaLine, deltaStartChar, length, tokenType, tokenModifiers` per

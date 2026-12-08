@@ -1795,3 +1795,44 @@ fn a_function_the_build_makes_is_said_and_shown() {
     let clean = ws.made_clean(&id);
     assert_eq!(clean, "function Mine takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction\n");
 }
+
+/// A native another file declares (the game's common.j, UjAPI's) is the
+/// game's library where it's named, in every language: a theme colors
+/// `function.defaultLibrary`.
+#[test]
+fn natives_named_elsewhere_are_the_default_library() {
+    let tmp = project("ws-natives", &[("wc3.bni", "[code]\nsources=.\n"), ("natives.j", "native Foo takes nothing returns nothing\n")]);
+    let mut ws = init(&tmp.0);
+    while !ws.is_idle() {
+        ws.take_reports();
+    }
+    let library = parser_rs::SemanticModifier::DefaultLibrary.bit();
+    for (name, text) in [("a.j", "function A takes nothing returns nothing\n    call Foo()\n    call A()\nendfunction\n"), ("b.lua", "Foo()\n"), ("c.zn", "//! zinc\nlibrary C { function c() { Foo(); } }\n//! endzinc\n")] {
+        let file = tmp.0.join(name);
+        let lang = match name.rsplit('.').next() { Some("lua") => Language::Lua, Some("zn") => Language::Zinc, _ => Language::Jass };
+        ws.open(path_id(&file), Some(file.clone()), lang, 1, text.into());
+        let mut tokens = Vec::new();
+        while !ws.is_idle() || tokens.is_empty() {
+            for msg in ws.take_reports() {
+                if let ServerMsg::File { id, tokens: t, .. } = msg
+                    && id == path_id(&file)
+                {
+                    tokens = t;
+                }
+            }
+            if ws.is_idle() { break; }
+        }
+        // Each token: its line and column, and whether it's the library's.
+        let (mut line, mut at) = (0, 0);
+        let mut found = Vec::new();
+        for t in tokens.chunks(5) {
+            if t[0] > 0 { at = 0; }
+            line += t[0];
+            at += t[1];
+            found.push((line, at, t[2], t[4] & library != 0));
+        }
+        let foo = text.lines().enumerate().find_map(|(l, s)| s.find("Foo").map(|c| (l as u32, c as u32))).unwrap();
+        assert!(found.contains(&(foo.0, foo.1, 3, true)), "{name}: {found:?}");
+        assert!(found.iter().filter(|f| f.3).count() == 1, "{name}: only Foo: {found:?}");
+    }
+}

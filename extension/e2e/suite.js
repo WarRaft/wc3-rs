@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['made']
+const CURRENT = ['natives-library']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -122,6 +122,42 @@ async function steps(only) {
             await shot('made-compare')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file)
+        }},
+        {name: 'natives-library', run: async () => {
+            log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')
+            const files = {'lib.j': ['function L takes nothing returns real', '    call L()', '    return GetUnitX(null)', 'endfunction', ''], 'lib.lua': ['L()', 'GetUnitX(nil)', '']}
+            for (const [name, lines] of Object.entries(files)) {
+                const file = path.join(root, 'src', name)
+                fs.mkdirSync(path.dirname(file), {recursive: true})
+                fs.writeFileSync(file, lines.join('\n'))
+                const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
+                await vscode.window.showTextDocument(doc)
+                const legend = await until(() => vscode.commands.executeCommand('vscode.provideDocumentSemanticTokensLegend', doc.uri), 'the legend')
+                const library = 1 << legend.tokenModifiers.indexOf('defaultLibrary')
+                const at = lines.findIndex(l => l.includes('GetUnitX'))
+                const col = lines[at].indexOf('GetUnitX')
+                const own = lines.findIndex(l => /\bL\(/.test(l))
+                const mods = (data, line, c) => {
+                    let [l, ch] = [0, 0]
+                    for (let i = 0; i < data.length; i += 5) {
+                        if (data[i] > 0) ch = 0
+                        l += data[i]
+                        ch += data[i + 1]
+                        if (l === line && ch === c) return data[i + 4]
+                    }
+                    return null
+                }
+                const got = await until(async () => {
+                    const t = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', doc.uri)
+                    const m = t && mods(t.data, at, col)
+                    return m !== null && (m & library) ? t : null
+                }, `${name}: GetUnitX the default library`, 30000)
+                check(true, `${name}: GetUnitX is function.defaultLibrary`)
+                const mine = mods(got.data, own, lines[own].indexOf('L('))
+                check(mine !== null && !(mine & library), `${name}: L (the code's own) isn't`)
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+                fs.rmSync(file)
+            }
         }},
     ]
     // What's run: `only`'s names (all without it), with what they need.
