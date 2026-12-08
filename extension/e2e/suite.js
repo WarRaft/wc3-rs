@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['rename']
+const CURRENT = ['definition']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,50 +88,42 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'rename', run: async () => {
-            log('F2: a local, a function (each use), a parameter renamed; the game\'s native refused')
+        {name: 'definition', run: async () => {
+            log('F12: a function, a local, a native of the game (its common.j opened from the archive)')
             const file = path.join(root, 'triggers', 'Setup.j')
             fs.writeFileSync(file, [
                 'function Helper takes integer count returns integer',
                 '    local integer total = count * 2',
-                '    set total = total + 1',
                 '    return total',
                 'endfunction',
                 'function InitTrig_Setup takes nothing returns nothing',
-                '    call Helper(Helper(1))',
                 '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, I2S(Helper(2)))',
                 'endfunction',
                 '',
             ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
-            const editor = await vscode.window.showTextDocument(doc)
-            const rename = async (line, character, to) => {
-                const edit = await until(() => vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', doc.uri, new vscode.Position(line, character), to), `a rename at ${line}:${character}`)
-                return edit.get(doc.uri).map(e => `${e.range.start.line}:${e.range.start.character}`).sort()
+            await vscode.window.showTextDocument(doc)
+            const go = async (line, character) => {
+                const got = await until(async () => {
+                    const l = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', doc.uri, new vscode.Position(line, character))
+                    return l?.length ? l : null
+                }, `a definition at ${line}:${character}`)
+                const l = got[0]
+                return {uri: (l.targetUri ?? l.uri), line: (l.targetRange ?? l.range).start.line}
             }
-            const total = await rename(2, 9, 'sum')
-            check(total.length === 4, `total: its 4 places: ${total.join(' ')}`)
-            const helper = await rename(6, 10, 'Twice')
-            check(helper.length === 4, `Helper: its declaration and 3 calls: ${helper.join(' ')}`)
-            const count = await rename(1, 28, 'n')
-            check(count.length === 2, `count: the parameter and its use: ${count.join(' ')}`)
-            let refused = ''
-            try {
-                await vscode.commands.executeCommand('vscode.prepareRename', doc.uri, new vscode.Position(7, 12))
-            } catch (e) {
-                refused = e.message
-            }
-            check(!!refused, `the game's native not renamed: ${refused}`)
-            // Done as F2 does: applied, the file shows the new names.
-            const applied = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', doc.uri, new vscode.Position(6, 10), 'Twice')
-            await vscode.workspace.applyEdit(applied)
-            check(doc.getText().split('Twice').length - 1 === 4, 'applied: Twice 4 times')
-            editor.selection = new vscode.Selection(6, 10, 6, 10)
-            vscode.commands.executeCommand('editor.action.rename')
-            await sleep(1500)
-            await shot('rename')
-            await vscode.commands.executeCommand('workbench.action.closeQuickOpen')
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            const helper = await go(5, 58)
+            check(helper.uri.fsPath === file && helper.line === 0, `Helper: line 1 of Setup.j (${helper.uri.fsPath}:${helper.line + 1})`)
+            const total = await go(2, 12)
+            check(total.uri.fsPath === file && total.line === 1, `total: its local, line 2 (${total.line + 1})`)
+            const native = await go(5, 12)
+            check(/common\.j$/i.test(native.uri.path), `DisplayTextToPlayer: in common.j (${native.uri.toString()})`)
+            const opened = await vscode.workspace.openTextDocument(native.uri)
+            check(/native\s+DisplayTextToPlayer/.test(opened.lineAt(native.line).text), `its line opens: ${opened.lineAt(native.line).text.trim()}`)
+            const shown = await vscode.window.showTextDocument(opened)
+            shown.revealRange(new vscode.Range(native.line, 0, native.line, 0), vscode.TextEditorRevealType.InCenter)
+            shown.selection = new vscode.Selection(native.line, 0, native.line, 0)
+            await sleep(1000)
+            await shot('definition')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
