@@ -578,3 +578,18 @@ fn signature_help_in_zinc_lua_and_angelscript() {
     let c = at("c.as", 1, 20);
     assert_eq!((c["label"].clone(), c["active"].clone()), (serde_json::json!("void Move3(int x, float y = 1)"), serde_json::json!(1)), "{c}");
 }
+
+#[test]
+fn a_declaration_over_lines() {
+    let zinc = "function Move(\n    integer x, // across\n    real y\n) -> real {\n}\n";
+    assert_eq!(parameters(&declaration_text(zinc, 1, false), "Move").map(|(l, p)| (l, p.len())), Some(("function Move(integer x, real y) -> real".to_string(), 2)));
+    let lua = "function Move2(a, -- the first\n  b)\nend\n";
+    assert_eq!(parameters(&declaration_text(lua, 1, true), "Move2").unwrap().0, "function Move2(a, b)");
+    // JASS's one line; one already closed, alone.
+    assert_eq!(declaration_text("native A takes integer a returns nothing\nnative B takes nothing returns nothing\n", 1, false), "native A takes integer a returns nothing");
+    assert_eq!(declaration_text("void f(int a) {\n    g(1);\n}\n", 1, false).trim(), "void f(int a) {");
+    let (tmp, ws) = workspace("index-signature-lines", &[("c.as", "void Move3(int x,\n           float y = 1) {}\nvoid G() { Move3(1, ); }\n")]);
+    let t = answer(&ws, QueryKind::SignatureHelp, &id(&tmp, "c.as"), Position::new(2, 20), "").text;
+    let c: serde_json::Value = serde_json::from_str(&t).unwrap();
+    assert_eq!((c["label"].clone(), c["active"].clone()), (serde_json::json!("void Move3(int x, float y = 1)"), serde_json::json!(1)));
+}

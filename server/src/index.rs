@@ -990,7 +990,7 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
     else {
         return String::new();
     };
-    let written = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
+    let written = declaration_text(&decl_doc.text, decl.line, decl_doc.language == Language::Lua);
     let Some((label, params)) = parameters(&written, &function) else { return String::new() };
     // Doc comments: `//` ones (JASS's format) where the language has them.
     let described = (decl_doc.language != Language::Lua)
@@ -1017,6 +1017,55 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
     .to_string()
 }
 
+/// The declaration at 1-based `line` of `text`, its lines joined while its
+/// parentheses are open (`function f(integer a,` then `real b)`): from
+/// its line up to the one closing them, each without its comment (`--`
+/// in Lua, `//` else), at most 32. JASS's (`takes`) is one line.
+pub fn declaration_text(text: &str, line: usize, lua: bool) -> String {
+    let lines = LineIndex::new(text);
+    let first = lines.line(text, line - 1);
+    if first.contains(" takes ") {
+        return first.to_string();
+    }
+    let comment = if lua { "--" } else { "//" };
+    let mut out = String::new();
+    let (mut depth, mut opened) = (0i32, false);
+    let count = parser_rs::lines::lines(text).count();
+    for n in line - 1..(line - 1 + 32).min(count) {
+        let l = lines.line(text, n);
+        // Up to its comment, outside strings.
+        let mut quoted = None;
+        let mut end = l.len();
+        let mut chars = l.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match (quoted, c) {
+                (Some(q), _) if c == q => quoted = None,
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quoted = Some(c),
+                (None, '(') => {
+                    depth += 1;
+                    opened = true;
+                }
+                (None, ')') => depth -= 1,
+                (None, _) if l[i..].starts_with(comment) => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&l[..end]);
+        out.push(' ');
+        if opened && depth <= 0 {
+            break;
+        }
+    }
+    out
+}
+
 /// A declaration line's label (its spaces made one, a `{` and what
 /// follows dropped) and its parameters: each its place in the label
 /// (UTF-16 offsets, end-exclusive) and its name. JASS's `takes a x, b y
@@ -1025,7 +1074,8 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
 /// AngelScript's `void f(int a, float b = 1)` (the name the last word
 /// before a `=`). No parameters found: `None`.
 pub fn parameters(written: &str, name: &str) -> Option<(String, Vec<(usize, usize, String)>)> {
-    let mut label = written.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Lines joined leave `( a` and `b )`.
+    let mut label = written.split_whitespace().collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")");
     let (from, to, jass) = if let Some(takes) = label.find(" takes ").map(|i| i + " takes ".len()) {
         let end = label[takes..].find(" returns ").map_or(label.len(), |i| takes + i);
         (takes, end, true)
