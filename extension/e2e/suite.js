@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['signature']
+const CURRENT = ['rename']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,25 +88,49 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'signature', run: async () => {
-            log('signature help: typing a call shows its declaration, the argument at the cursor, its doc')
+        {name: 'rename', run: async () => {
+            log('F2: a local, a function (each use), a parameter renamed; the game\'s native refused')
             const file = path.join(root, 'triggers', 'Setup.j')
-            fs.writeFileSync(file, 'function InitTrig_Setup takes nothing returns nothing\n    \nendfunction\n')
+            fs.writeFileSync(file, [
+                'function Helper takes integer count returns integer',
+                '    local integer total = count * 2',
+                '    set total = total + 1',
+                '    return total',
+                'endfunction',
+                'function InitTrig_Setup takes nothing returns nothing',
+                '    call Helper(Helper(1))',
+                '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, I2S(Helper(2)))',
+                'endfunction',
+                '',
+            ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             const editor = await vscode.window.showTextDocument(doc)
-            editor.selection = new vscode.Selection(1, 4, 1, 4)
-            await vscode.commands.executeCommand('type', {text: 'call DisplayTextToPlayer(GetLocalPlayer(), 0, '})
-            // The cursor (a ")" closed after it by the editor).
-            const help = await until(() => vscode.commands.executeCommand('vscode.executeSignatureHelpProvider', doc.uri, editor.selection.active, ','), 'signature help after the second comma')
-            const sig = help.signatures[help.activeSignature]
-            check(/^native DisplayTextToPlayer takes player toPlayer, real x, real y, string message returns nothing$/.test(sig.label), `its declaration: ${sig.label}`)
-            check(help.activeParameter === 2, `the third argument, y: ${help.activeParameter}`)
-            const y = sig.parameters[2].label
-            check(sig.label.slice(y[0], y[1]) === 'real y', `y's place: ${sig.label.slice(y[0], y[1])}`)
-            check(/warraft\.org/.test(sig.documentation?.value ?? ''), 'its doc, the site\'s link in it')
-            await vscode.commands.executeCommand('editor.action.triggerParameterHints')
+            const rename = async (line, character, to) => {
+                const edit = await until(() => vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', doc.uri, new vscode.Position(line, character), to), `a rename at ${line}:${character}`)
+                return edit.get(doc.uri).map(e => `${e.range.start.line}:${e.range.start.character}`).sort()
+            }
+            const total = await rename(2, 9, 'sum')
+            check(total.length === 4, `total: its 4 places: ${total.join(' ')}`)
+            const helper = await rename(6, 10, 'Twice')
+            check(helper.length === 4, `Helper: its declaration and 3 calls: ${helper.join(' ')}`)
+            const count = await rename(1, 28, 'n')
+            check(count.length === 2, `count: the parameter and its use: ${count.join(' ')}`)
+            let refused = ''
+            try {
+                await vscode.commands.executeCommand('vscode.prepareRename', doc.uri, new vscode.Position(7, 12))
+            } catch (e) {
+                refused = e.message
+            }
+            check(!!refused, `the game's native not renamed: ${refused}`)
+            // Done as F2 does: applied, the file shows the new names.
+            const applied = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', doc.uri, new vscode.Position(6, 10), 'Twice')
+            await vscode.workspace.applyEdit(applied)
+            check(doc.getText().split('Twice').length - 1 === 4, 'applied: Twice 4 times')
+            editor.selection = new vscode.Selection(6, 10, 6, 10)
+            vscode.commands.executeCommand('editor.action.rename')
             await sleep(1500)
-            await shot('signature')
+            await shot('rename')
+            await vscode.commands.executeCommand('workbench.action.closeQuickOpen')
             await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
