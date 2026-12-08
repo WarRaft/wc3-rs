@@ -133,6 +133,17 @@ for MANIFEST in "${MANIFESTS[@]}"; do
   WIN_EXE="$DIST_DIR/$NAME-windows.exe"
   cp "$TARGET_DIR/x86_64-pc-windows-gnu/release/$NAME.exe" "$WIN_EXE"
   strip_safe "$WIN_EXE" windows
+  # Only Windows' own DLLs: one of MinGW's (libstdc++-6.dll ...) isn't on
+  # a clean Windows, and the server wouldn't start (0xC0000135).
+  OBJDUMP="$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-objdump 2>/dev/null | head -1)"
+  if [ -n "$OBJDUMP" ]; then
+    FOREIGN="$("$OBJDUMP" -p "$WIN_EXE" | sed -n 's/.*DLL Name: //p' | grep -viE '^(kernel32|advapi32|userenv|ws2_32|bcrypt|bcryptprimitives|ntdll|ole32|oleaut32|shell32|user32|gdi32|crypt32|secur32|ncrypt|api-ms-win-.*)\.dll$' || true)"
+    if [ -n "$FOREIGN" ]; then
+      echo "❌ $WIN_EXE needs DLLs a clean Windows hasn't: $FOREIGN"; exit 1
+    fi
+  else
+    msg "⚠️  no llvm-objdump (rustup component add llvm-tools): the Windows binary's DLLs not checked"
+  fi
   maybe_upx "$WIN_EXE"
   file "$WIN_EXE"
 done
