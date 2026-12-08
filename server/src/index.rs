@@ -956,13 +956,17 @@ fn call_of(line: &[char], start: usize) -> Option<(String, usize)> {
     (begin < end).then(|| (line[begin..end].iter().collect(), commas))
 }
 
-/// Signature help at `pos` of JASS file `id`: the call it's in (`call_of`,
-/// outside a comment), its function's or native's declaration line (its
-/// spaces made one) as the label, each parameter's place in it (UTF-16
-/// offsets), the argument the cursor's on, the doc comment (its own, else
+/// Signature help at `pos` of code file `id` (JASS, Zinc, Lua,
+/// AngelScript): the call it's in (`call_of`, outside a comment), its
+/// function's, method's or native's declaration line (its spaces made
+/// one, a `{` after it dropped) as the label, each parameter's place in it
+/// (UTF-16 offsets: [`parameters`]), the argument the cursor's on, the doc comment (its own, else
 /// the game's: the site's base) and each parameter's text. JSON, or empty.
 pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
-    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return String::new() };
+    let Some((doc, _)) = ws.file(id).filter(|(d, _)| matches!(d.language, Language::Jass | Language::Zinc | Language::Lua | Language::AngelScript)) else {
+        return String::new();
+    };
+    let lua = doc.language == Language::Lua;
     let lines = LineIndex::new(&doc.text);
     let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
     let at = (lines.column(&doc.text, pos) - 1).min(line.len());
@@ -972,7 +976,8 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
         match line[i] {
             '"' => quoted = !quoted,
             '\\' if quoted => {}
-            '/' if !quoted && line.get(i + 1) == Some(&'/') => return String::new(),
+            '/' if !quoted && !lua && line.get(i + 1) == Some(&'/') => return String::new(),
+            '-' if !quoted && lua && line.get(i + 1) == Some(&'-') => return String::new(),
             _ => {}
         }
     }
@@ -980,26 +985,17 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
     let Some((decl_id, decl_doc, decl)) = ws
         .scope(id)
         .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
-        .filter(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, SymbolKind::Function | SymbolKind::Native))
+        .filter(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, SymbolKind::Function | SymbolKind::Native | SymbolKind::Method))
         .min_by_key(|(fid, _, _)| ws.is_game(fid))
     else {
         return String::new();
     };
-    let label = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some(takes) = label.find(" takes ").map(|i| i + " takes ".len()) else { return String::new() };
-    let end = label[takes..].find(" returns ").map_or(label.len(), |i| takes + i);
-    let utf16 = |byte: usize| label[..byte].encode_utf16().count();
-    let mut params = Vec::new();
-    if label[takes..end].trim() != "nothing" {
-        let mut start = takes;
-        for part in label[takes..end].split(',') {
-            let lead = part.len() - part.trim_start().len();
-            let a = start + lead;
-            params.push((utf16(a), utf16(a + part.trim().len()), part.split_whitespace().nth(1).unwrap_or("").to_string()));
-            start += part.len() + 1;
-        }
-    }
-    let described = jass_rs::doc::comment_above(&decl_doc.text, decl.line)
+    let written = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
+    let Some((label, params)) = parameters(&written, &function) else { return String::new() };
+    // Doc comments: `//` ones (JASS's format) where the language has them.
+    let described = (decl_doc.language != Language::Lua)
+        .then(|| jass_rs::doc::comment_above(&decl_doc.text, decl.line))
+        .flatten()
         .map(|c| jass_rs::doc::parse(&c))
         .filter(|d| !d.is_empty())
         .or_else(|| ws.is_game(decl_id).then(|| base_of(ws, id).get(&function)).flatten());
@@ -1019,6 +1015,71 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
         "doc": docs.trim(),
     })
     .to_string()
+}
+
+/// A declaration line's label (its spaces made one, a `{` and what
+/// follows dropped) and its parameters: each its place in the label
+/// (UTF-16 offsets, end-exclusive) and its name. JASS's `takes a x, b y
+/// returns` (`nothing`: none); else the parentheses after the name: Zinc's
+/// `function f(integer a) -> real`, Lua's `function f(a, b)`,
+/// AngelScript's `void f(int a, float b = 1)` (the name the last word
+/// before a `=`). No parameters found: `None`.
+pub fn parameters(written: &str, name: &str) -> Option<(String, Vec<(usize, usize, String)>)> {
+    let mut label = written.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (from, to, jass) = if let Some(takes) = label.find(" takes ").map(|i| i + " takes ".len()) {
+        let end = label[takes..].find(" returns ").map_or(label.len(), |i| takes + i);
+        (takes, end, true)
+    } else {
+        // The `(` after the name, to its `)`.
+        let at = label.match_indices(name).map(|(i, _)| i + name.len()).find(|&i| label[i..].trim_start().starts_with('('))?;
+        let open = at + label[at..].find('(')? + 1;
+        let mut depth = 0i32;
+        let close = label[open..].char_indices().find_map(|(i, c)| match c {
+            '(' | '<' | '[' => {
+                depth += 1;
+                None
+            }
+            ')' | '>' | ']' if depth > 0 => {
+                depth -= 1;
+                None
+            }
+            ')' => Some(open + i),
+            _ => None,
+        })?;
+        if let Some(brace) = label[close..].find('{') {
+            label.truncate(close + brace);
+            label = label.trim_end().to_string();
+        }
+        (open, close, false)
+    };
+    let utf16 = |byte: usize| label[..byte].encode_utf16().count();
+    let inner = &label[from..to];
+    let mut params = Vec::new();
+    if !(inner.trim().is_empty() || jass && inner.trim() == "nothing") {
+        // Commas at its top (not in `array<a, b>`).
+        let mut parts = Vec::new();
+        let (mut depth, mut start) = (0i32, 0);
+        for (i, c) in inner.char_indices() {
+            match c {
+                '(' | '<' | '[' => depth += 1,
+                ')' | '>' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push((start, i));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push((start, inner.len()));
+        for (a, b) in parts {
+            let part = &inner[a..b];
+            let lead = part.len() - part.trim_start().len();
+            let at = from + a + lead;
+            let name = part.split('=').next().unwrap_or("").split_whitespace().last().unwrap_or("").trim_start_matches(['&', '@']).to_string();
+            params.push((utf16(at), utf16(at + part.trim().len()), name));
+        }
+    }
+    Some((label, params))
 }
 
 /// What file `id` sees of `function`: its arguments' names and its doc

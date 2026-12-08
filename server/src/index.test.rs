@@ -539,3 +539,42 @@ fn signature_help_in_a_call() {
     assert_eq!(at(7, 14)["active"], 0);
     assert!(at(8, 12).is_null());
 }
+
+#[test]
+fn parameters_of_each_form() {
+    let names = |w: &str, n: &str| {
+        let (label, ps) = parameters(w, n).unwrap();
+        (label.clone(), ps.iter().map(|(a, b, n)| (label.encode_utf16().collect::<Vec<_>>()[*a..*b].iter().map(|u| char::from_u32(*u as u32).unwrap()).collect::<String>(), n.clone())).collect::<Vec<_>>())
+    };
+    assert_eq!(names("native   Foo  takes integer a, real b returns nothing", "Foo"), ("native Foo takes integer a, real b returns nothing".into(), vec![("integer a".into(), "a".into()), ("real b".into(), "b".into())]));
+    assert_eq!(names("function Bar takes nothing returns nothing", "Bar").1, vec![]);
+    assert_eq!(names("    private function f(integer a, real b) -> real {", "f"), ("private function f(integer a, real b) -> real".into(), vec![("integer a".into(), "a".into()), ("real b".into(), "b".into())]));
+    assert_eq!(names("local function g(x, y)", "g").1, vec![("x".into(), "x".into()), ("y".into(), "y".into())]);
+    assert_eq!(names("void h(dictionary<int, string> &in d, float k = 1.0) {", "h").1, vec![("dictionary<int, string> &in d".into(), "d".into()), ("float k = 1.0".into(), "k".into())]);
+    assert_eq!(names("void e() {", "e").1, vec![]);
+}
+
+#[test]
+fn signature_help_in_zinc_lua_and_angelscript() {
+    let (tmp, ws) = workspace(
+        "index-signature-langs",
+        &[
+            ("common.j", COMMON),
+            ("a.zn", "//! zinc\nlibrary A {\n    // Moves.\n    // @param x Where.\n    function Move(integer x, real y) {}\n    function F() { Move(1, ); }\n}\n//! endzinc\n"),
+            ("b.lua", "function Move2(x, y)\nend\nMove2(1, )\n-- Move2(\n"),
+            ("c.as", "void Move3(int x, float y = 1) {}\nvoid G() { Move3(1, ); }\n"),
+        ],
+    );
+    let at = |file: &str, line, character| -> serde_json::Value {
+        let t = answer(&ws, QueryKind::SignatureHelp, &id(&tmp, file), Position::new(line, character), "").text;
+        if t.is_empty() { serde_json::Value::Null } else { serde_json::from_str(&t).unwrap() }
+    };
+    let z = at("a.zn", 5, 27);
+    assert_eq!(z["label"], "function Move(integer x, real y)", "{z}");
+    assert_eq!((z["active"].clone(), z["paramDocs"][0].clone()), (serde_json::json!(1), serde_json::json!("Where.")));
+    let l = at("b.lua", 2, 9);
+    assert_eq!((l["label"].clone(), l["active"].clone()), (serde_json::json!("function Move2(x, y)"), serde_json::json!(1)), "{l}");
+    assert!(at("b.lua", 3, 9).is_null());
+    let c = at("c.as", 1, 20);
+    assert_eq!((c["label"].clone(), c["active"].clone()), (serde_json::json!("void Move3(int x, float y = 1)"), serde_json::json!(1)), "{c}");
+}

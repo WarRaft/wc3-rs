@@ -1057,7 +1057,7 @@ function registerQueries(context) {
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
         // The parameters of the call being typed (`QUERY.SIGNATURE_HELP`).
-        languages.registerSignatureHelpProvider(['jass', 'wct'].map(language => ({language})), {
+        languages.registerSignatureHelpProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
             provideSignatureHelp: async (doc, pos) => {
                 const answer = await query(QUERY.SIGNATURE_HELP, ...target(doc, pos))
                 if (!answer?.text) return null
