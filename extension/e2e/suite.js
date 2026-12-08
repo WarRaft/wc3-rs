@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['test-button']
+const CURRENT = ['sticky']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,19 +88,28 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'test-button', run: async () => {
-            log("Test Map over any file of the project: its button in the title of a code file, not of a file outside the project")
-            const code = vscode.Uri.file(path.join(root, 'triggers', 'Setup.j'))
-            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(code))
-            await until(() => api.inProject.value, 'wc3.inProject over triggers/Setup.j')
-            check(true, 'wc3.inProject over triggers/Setup.j')
-            const menu = ext.packageJSON.contributes.menus['editor/title'].find(m => m.command === 'wc3.testMap')
-            check(menu?.when === 'wc3.inProject && resourceScheme == file', `the button's when: ${menu?.when}`)
-            await shot('test-button')
-            const outside = await vscode.workspace.openTextDocument({content: 'outside', language: 'plaintext'})
-            await vscode.window.showTextDocument(outside)
-            await until(() => !api.inProject.value, 'no wc3.inProject over an untitled file')
-            check(true, 'no wc3.inProject over an untitled file')
+        {name: 'sticky', run: async () => {
+            log('sticky scroll: a long function\'s line stays at the top inside it; the outline nests by blocks')
+            const file = path.join(root, 'triggers', 'Setup.j')
+            const body = Array.from({length: 80}, (_, i) => `        call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, "line ${i}")`).join('\n')
+            fs.writeFileSync(file, `library Sticky\n    function Long takes nothing returns nothing\n${body}\n    endfunction\n    function Short takes nothing returns nothing\n    endfunction\nendlibrary\nfunction InitTrig_Setup takes nothing returns nothing\nendfunction\n`)
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
+            const editor = await vscode.window.showTextDocument(doc)
+            const symbols = await until(async () => {
+                const got = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri)
+                return got?.length ? got : null
+            }, 'the outline of Setup.j')
+            const lib = symbols.find(x => x.name === 'Sticky')
+            check(lib && lib.range.start.line === 0 && lib.range.end.line === 85, `library Sticky lines 1-86: ${lib && `${lib.range.start.line + 1}-${lib.range.end.line + 1}`}`)
+            const long = lib?.children.find(x => x.name === 'Long')
+            check(long && long.range.start.line === 1 && long.range.end.line === 82, `function Long in it, lines 2-83: ${long && `${long.range.start.line + 1}-${long.range.end.line + 1}`}`)
+            check(long.selectionRange.start.line === 1 && long.selectionRange.start.character === 13, 'its name selected: Long')
+            check(lib.children.some(x => x.name === 'Short') && symbols.some(x => x.name === 'InitTrig_Setup'), 'Short in the library, InitTrig_Setup after it')
+            // Inside Long: its line and the library's stay at the top.
+            editor.revealRange(new vscode.Range(50, 0, 50, 0), vscode.TextEditorRevealType.AtTop)
+            editor.selection = new vscode.Selection(55, 8, 55, 8)
+            await sleep(1000)
+            await shot('sticky')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

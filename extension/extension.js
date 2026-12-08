@@ -595,6 +595,32 @@ function toSymbol(l) {
 }
 
 /**
+ * A file's outline as a tree of blocks: each declaration its whole block
+ * where the server gives one (a function to its `endfunction`), else its
+ * name, under the block it's in. VS Code's sticky scroll, breadcrumbs and
+ * outline follow the cursor by these ranges.
+ *
+ * @param {import('./protocol.js').WireLocation[]} list
+ */
+function blockTree(list) {
+    const roots = []
+    /** @type {DocumentSymbol[]} */
+    const open = []
+    const items = list.map(l => {
+        const name = new Range(...l.range)
+        const range = l.block ? new Range(...l.block).union(name) : name
+        return new DocumentSymbol(l.name, l.container, SYMBOL_KIND[l.kind] ?? SymbolKind.Variable, range, name)
+    }).sort((a, b) => a.range.start.compareTo(b.range.start) || b.range.end.compareTo(a.range.end))
+    for (const s of items) {
+        while (open.length && !open[open.length - 1].range.contains(s.range)) open.pop()
+        if (open.length) open[open.length - 1].children.push(s)
+        else roots.push(s)
+        open.push(s)
+    }
+    return roots
+}
+
+/**
  * A frame file's outline as a tree: each declaration under the nearest
  * one before it that its container names (a frame in its parent, a key
  * in its table, which has no declaration of its own: a node for it).
@@ -948,8 +974,9 @@ function registerQueries(context) {
         languages.registerDocumentSymbolProvider(selector, {
             provideDocumentSymbols: async doc => {
                 if (doc.languageId === 'fdf') return frameTree(await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0}))
-                const all = (await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0})).map(toSymbol)
-                if (doc.uri.scheme !== PIECE_SCHEME) return all
+                const found = await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0})
+                if (doc.uri.scheme !== PIECE_SCHEME) return blockTree(found)
+                const all = found.map(toSymbol)
                 // A piece's own, in its lines.
                 return all.map(s => ({s, l: backTo(doc, s.location)})).filter(x => x.l.uri.scheme === PIECE_SCHEME)
                     .map(({s, l}) => new SymbolInformation(s.name, s.kind, s.containerName, l))

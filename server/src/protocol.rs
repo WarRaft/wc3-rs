@@ -557,6 +557,11 @@ impl ServerMsg {
                     w.string(&l.name);
                     w.string(&l.container);
                     w.u8(symbol_kind_code(l.kind));
+                    // The block: a flag, then its range.
+                    w.u8(l.block.is_some() as u8);
+                    if let Some(b) = l.block {
+                        w.range(b);
+                    }
                 });
                 kind::ANSWER
             }
@@ -680,6 +685,7 @@ impl ServerMsg {
                 text: r.string()?,
                 locations: r.list(|r| {
                     Ok(Location {
+                        block: None,
                         id: r.string()?,
                         range: r.range()?,
                         name: r.string()?,
@@ -687,6 +693,10 @@ impl ServerMsg {
                         kind: *SYMBOL_KINDS
                             .get(r.u8()? as usize)
                             .ok_or_else(|| DecodeError("unknown symbol kind".into()))?,
+                    })
+                    .and_then(|mut l| {
+                        l.block = if r.u8()? == 1 { Some(r.range()?) } else { None };
+                        Ok(l)
                     })
                 })?,
             },

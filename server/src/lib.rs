@@ -38,6 +38,7 @@
 pub mod analysis;
 pub mod angelscript;
 pub mod as_worker;
+pub mod blocks;
 pub mod build;
 pub mod cameras;
 pub mod models;

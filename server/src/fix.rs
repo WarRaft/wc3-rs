@@ -49,7 +49,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             }
         }
         let (range, text) = changed(&doc.text, &fixed.text);
-        locations.push(Location { id: fid.clone(), range, name: text, kind: SymbolKind::Local, container: String::new() });
+        locations.push(Location { block: None, id: fid.clone(), range, name: text, kind: SymbolKind::Local, container: String::new() });
     }
     let counts: serde_json::Map<String, serde_json::Value> = counts.into_iter().map(|(n, c)| (n.to_string(), json!(c))).collect();
     let text = json!({ "files": locations.len(), "counts": counts }).to_string();

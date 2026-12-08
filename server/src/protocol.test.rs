@@ -109,8 +109,8 @@ fn answers_round_trip() {
         request: 42,
         text: "**hi**".into(),
         locations: vec![
-            Location { id: "/a.j".into(), range: range(1, 2, 1, 5), name: "Foo".into(), kind: SymbolKind::Native, container: String::new() },
-            Location { id: "/b.as".into(), range: range(0, 0, 0, 3), name: "Red".into(), kind: SymbolKind::EnumMember, container: "Game::Ui".into() },
+            Location { block: None, id: "/a.j".into(), range: range(1, 2, 1, 5), name: "Foo".into(), kind: SymbolKind::Native, container: String::new() },
+            Location { block: None, id: "/b.as".into(), range: range(0, 0, 0, 3), name: "Red".into(), kind: SymbolKind::EnumMember, container: "Game::Ui".into() },
         ],
     };
     let frame = msg.encode();

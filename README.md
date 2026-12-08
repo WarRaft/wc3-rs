@@ -2197,7 +2197,7 @@ apart from code's names). BNI has none. Code: `server/src/index.rs`,
 | definition (F12) | the declarations, any file |
 | references (Shift+F12) | every occurrence, declarations included unless asked otherwise |
 | hover | declaration lines with file, line, namespace; or "not declared in the project"; a doc comment's text ([Status](#status)) |
-| outline | declarations except parameters and locals |
+| outline, sticky scroll, breadcrumbs | declarations except parameters and locals, each its whole block where it has one (`server/src/blocks.rs`: JASS's `function`…`endfunction`, `struct`, `library`, `scope` …; `{}` in cJass, Zinc, AngelScript; Lua's `end`), nested by blocks: inside a long function its line stays at the top |
 | workspace symbols (Ctrl+T) | the same, name containing the text (any case) |
 | rename (F2) | every occurrence in every project file, or why not |
 

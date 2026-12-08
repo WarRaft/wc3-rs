@@ -429,7 +429,7 @@ class Reader {
 /**
  * @typedef {{severity: number, range: [number, number, number, number], message: string, rule: string, fix: WireFix | null, related: {id: string, range: [number, number, number, number], message: string}[]}} WireDiagnostic
  * @typedef {{title: string, edits: {range: [number, number, number, number], text: string}[]}} WireFix
- * @typedef {{id: string, range: [number, number, number, number], name: string, container: string, kind: string}} WireLocation
+ * @typedef {{id: string, range: [number, number, number, number], name: string, container: string, kind: string, block: [number, number, number, number] | null}} WireLocation
  * @typedef {{kind: 'file', id: string, version: number, diagnostics: WireDiagnostic[], tokens: Uint32Array, generated: boolean}
  *         | {kind: 'legend', types: string[], modifiers: string[]}
  *         | {kind: 'answer', request: number, text: string, locations: WireLocation[]}
@@ -479,7 +479,10 @@ function decode(kind, body) {
             const text = r.string()
             const locations = []
             for (let n = r.u32(); n > 0; n--) {
-                locations.push({id: r.string(), range: r.range(), name: r.string(), container: r.string(), kind: SYMBOL_KINDS[r.u8()]})
+                const l = {id: r.string(), range: r.range(), name: r.string(), container: r.string(), kind: SYMBOL_KINDS[r.u8()], block: null}
+                // A declaration's whole block (outline, sticky scroll).
+                if (r.u8() === 1) l.block = r.range()
+                locations.push(l)
             }
             return {kind: 'answer', request, text, locations}
         }

@@ -22,7 +22,7 @@ pub fn format(ws: &Workspace, id: &str, pos: Position, unit: &str) -> Answer {
     let lines = pos.line as usize + 1..=(pos.character as usize).saturating_add(1);
     let locations = edits(doc, ws.settings(id), unit, lines)
         .into_iter()
-        .map(|e| Location {
+        .map(|e| Location { block: None,
             id: id.to_string(),
             range: range(&e),
             name: e.text,

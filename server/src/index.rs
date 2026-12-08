@@ -169,7 +169,7 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
         .into_iter()
         .filter_map(|p| {
             let target = ws.file_at(id, &p.text)?;
-            Some(Location {
+            Some(Location { block: None,
                 id: target.to_string(),
                 range: lines.range(text, p.span.start_line, p.span.start_col, p.span.end_col),
                 name: p.text,
@@ -182,7 +182,7 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
     // (the World Editor's object editor): its id the name, its kinds
     // (`unit,item`; none: any) after `object:`.
     for (line, col, arg) in rawcode_arguments(ws, id) {
-        locations.push(Location {
+        locations.push(Location { block: None,
             id: String::new(),
             range: lines.range(text, line, col + 1, col + 5),
             name: arg.code,
@@ -194,7 +194,7 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
     for (n, line, m) in markup(text) {
         if m.kind == parser_rs::markup::MarkupKind::Link {
             let url: String = line.chars().skip(m.start).take(m.end - m.start).collect();
-            locations.push(Location { id: url.clone(), range: lines.range(text, n, m.start + 1, m.end + 1), name: url, kind: SymbolKind::Constant, container: "url".into() });
+            locations.push(Location { block: None, id: url.clone(), range: lines.range(text, n, m.start + 1, m.end + 1), name: url, kind: SymbolKind::Constant, container: "url".into() });
         }
     }
     Answer { locations, text: String::new() }
@@ -255,7 +255,7 @@ fn frame_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
     found.dedup_by(|a, b| a.1.name == b.1.name);
     let locations = found
         .into_iter()
-        .map(|(fid, o)| Location {
+        .map(|(fid, o)| Location { block: None,
             id: fid.to_string(),
             range,
             name: o.name.clone(),
@@ -294,7 +294,7 @@ fn manifest_paths(ws: &Workspace, kind: QueryKind, id: &str, pos: Position) -> A
     };
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
-    let location = |id: &std::path::Path, range: Range, name: String, container: &str| Location {
+    let location = |id: &std::path::Path, range: Range, name: String, container: &str| Location { block: None,
         id: id.to_string_lossy().into_owned(),
         range,
         name,
@@ -333,6 +333,10 @@ pub struct Location {
     /// The namespace a declaration lives in (`A::B`); empty for the
     /// global one and for anything that isn't a declaration.
     pub container: String,
+    /// A declaration's whole block (a function from `function` to
+    /// `endfunction`), for the outline and sticky scroll: `None` for a
+    /// name alone.
+    pub block: Option<Range>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -602,8 +606,16 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::DocumentSymbols => {
             if let Some((doc, symbols)) = ws.file(id) {
+                let lines = LineIndex::new(&doc.text);
                 for o in symbols.iter().filter(|o| o.declaration && !o.kind.is_local()) {
                     out.push(id, doc, o);
+                    // Its block, from its line's start to its end line's end.
+                    if let Some(end) = crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col) {
+                        let last = lines.line(&doc.text, end - 1).chars().count();
+                        let start = Position::new(o.line as u32 - 1, 0);
+                        let stop = lines.range(&doc.text, end, last + 1, last + 1).end;
+                        out.locations.last_mut().expect("just pushed").block = Some(Range::new(start, stop));
+                    }
                 }
             }
         }
@@ -894,7 +906,7 @@ pub fn rawcode_completion(arg: &RawcodeArgument, range: Range, names: &crate::na
     for k in wanted {
         let Some(objects) = names.objects.of.get(&object_kind(k)) else { continue };
         for (code, n) in objects {
-            locations.push(Location {
+            locations.push(Location { block: None,
                 id: String::new(),
                 range,
                 name: code.clone(),
@@ -1160,7 +1172,7 @@ pub(crate) struct Out<'a> {
 impl<'a> Out<'a> {
     pub(crate) fn push(&mut self, id: &'a str, doc: &Document, o: &Occurrence) {
         let lines = self.lines.entry(id).or_insert_with(|| LineIndex::new(&doc.text));
-        self.locations.push(Location {
+        self.locations.push(Location { block: None,
             id: id.to_string(),
             range: lines.range(&doc.text, o.line, o.col, o.end_col),
             name: o.name.clone(),
