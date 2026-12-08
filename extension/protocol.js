@@ -109,6 +109,8 @@ const QUERY = {
     AI_CONDITION: 27,
     /** Fix: the file and the code it goes with, every fix on (`fix::fix`). */
     FIX: 28,
+    /** Folding: the file's blocks, `start end` (0-based lines) a line each. */
+    FOLDING: 29,
     /** No kind of the server's: answered empty, and only once the
      * changes before it are analyzed (the projects loaded). */
     LOADED: 255,

@@ -480,3 +480,22 @@ fn a_texts_links_open_and_its_color_codes_pick() {
     let colors = answer(&ws, QueryKind::Colors, &id(&tmp, "a.j"), Position::new(0, 0), "");
     assert_eq!(colors.text, "[[1,21,1,31,16,32,48,128]]");
 }
+
+#[test]
+fn names_complete_what_the_file_sees() {
+    let main = "globals\n    integer Count = 0\nendglobals\nfunction A takes integer p returns nothing\n    local real x = 0\n    set x = \n    // here\nendfunction\nfunction B takes nothing returns nothing\n    local real y\nendfunction\n";
+    let (tmp, ws) = workspace("index-names", &[("common.j", COMMON), ("main.j", main)]);
+    let at = |line, character| answer(&ws, QueryKind::Completion, &id(&tmp, "main.j"), Position::new(line, character), "");
+    let a = at(5, 12);
+    assert_eq!(a.text, "names");
+    let names: Vec<&str> = a.locations.iter().map(|l| l.name.as_str()).collect();
+    for n in ["GetUnitX", "Count", "A", "B", "p", "x", "set", "endfunction"] {
+        assert!(names.contains(&n), "{n}: {names:?}");
+    }
+    // B's local isn't A's.
+    assert!(!names.contains(&"y"), "{names:?}");
+    let native = a.locations.iter().find(|l| l.name == "GetUnitX").unwrap();
+    assert_eq!(native.container, "native GetUnitX takes unit whichUnit returns real");
+    // In a comment: nothing.
+    assert!(at(6, 10).locations.is_empty());
+}

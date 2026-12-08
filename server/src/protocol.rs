@@ -255,7 +255,7 @@ fn kind_code(kind: Kind) -> u8 {
     }
 }
 
-const QUERY_KINDS: [QueryKind; 29] = [
+const QUERY_KINDS: [QueryKind; 30] = [
     QueryKind::Definition,
     QueryKind::References,
     QueryKind::Hover,
@@ -285,6 +285,7 @@ const QUERY_KINDS: [QueryKind; 29] = [
     QueryKind::ObjectNames,
     QueryKind::AiCondition,
     QueryKind::Fix,
+    QueryKind::Folding,
 ];
 
 const SYMBOL_KINDS: [SymbolKind; 19] = [

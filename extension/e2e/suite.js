@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['sticky']
+const CURRENT = ['fold-complete']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,28 +88,57 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'sticky', run: async () => {
-            log('sticky scroll: a long function\'s line stays at the top inside it; the outline nests by blocks')
+        {name: 'fold-complete', run: async () => {
+            log('blocks fold (the closer shown); names complete: the game\'s natives, the function\'s locals, keywords, with docs')
             const file = path.join(root, 'triggers', 'Setup.j')
-            const body = Array.from({length: 80}, (_, i) => `        call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, "line ${i}")`).join('\n')
-            fs.writeFileSync(file, `library Sticky\n    function Long takes nothing returns nothing\n${body}\n    endfunction\n    function Short takes nothing returns nothing\n    endfunction\nendlibrary\nfunction InitTrig_Setup takes nothing returns nothing\nendfunction\n`)
+            fs.writeFileSync(file, [
+                'library Folds',
+                '    function Long takes integer count returns nothing',
+                '        local real angle = 0',
+                '        if count > 0 then',
+                '            set angle = 1',
+                '            set angle = 2',
+                '        else',
+                '            set angle = 3',
+                '        endif',
+                '        set angle = ',
+                '    endfunction',
+                'endlibrary',
+                'function InitTrig_Setup takes nothing returns nothing',
+                'endfunction',
+                '',
+            ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             const editor = await vscode.window.showTextDocument(doc)
-            const symbols = await until(async () => {
-                const got = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri)
+            const folds = await until(async () => {
+                const got = await vscode.commands.executeCommand('vscode.executeFoldingRangeProvider', doc.uri)
                 return got?.length ? got : null
-            }, 'the outline of Setup.j')
-            const lib = symbols.find(x => x.name === 'Sticky')
-            check(lib && lib.range.start.line === 0 && lib.range.end.line === 85, `library Sticky lines 1-86: ${lib && `${lib.range.start.line + 1}-${lib.range.end.line + 1}`}`)
-            const long = lib?.children.find(x => x.name === 'Long')
-            check(long && long.range.start.line === 1 && long.range.end.line === 82, `function Long in it, lines 2-83: ${long && `${long.range.start.line + 1}-${long.range.end.line + 1}`}`)
-            check(long.selectionRange.start.line === 1 && long.selectionRange.start.character === 13, 'its name selected: Long')
-            check(lib.children.some(x => x.name === 'Short') && symbols.some(x => x.name === 'InitTrig_Setup'), 'Short in the library, InitTrig_Setup after it')
-            // Inside Long: its line and the library's stay at the top.
-            editor.revealRange(new vscode.Range(50, 0, 50, 0), vscode.TextEditorRevealType.AtTop)
-            editor.selection = new vscode.Selection(55, 8, 55, 8)
-            await sleep(1000)
-            await shot('sticky')
+            }, 'the folding ranges of Setup.j')
+            const has = (a, b) => folds.some(f => f.start === a && f.end === b)
+            check(has(0, 10), 'library Folds folds to the line before endlibrary')
+            check(has(1, 9), 'function Long folds to the line before endfunction')
+            check(has(3, 5) && has(6, 7), 'the if folds to its else, the else to its endif')
+            const at = new vscode.Position(9, 20)
+            const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, at, undefined, 400)
+            const label = i => typeof i.label === 'string' ? i.label : i.label.label
+            const item = name => list.items.find(i => label(i) === name)
+            check(!!item('DisplayTextToPlayer') && /native DisplayTextToPlayer\s+takes/.test(item('DisplayTextToPlayer').detail), `a native with its declaration: ${item('DisplayTextToPlayer')?.detail}`)
+            check(!!item('angle') && !!item('count') && !!item('Long'), 'the local, the parameter, the function')
+            check(!!item('endfunction'), 'a keyword')
+            // Docs come when an item's chosen: resolved up to GetUnitX.
+            const nth = list.items.findIndex(i => label(i) === 'GetUnitX')
+            const resolved = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, at, undefined, nth + 1)
+            const docs = resolved.items.find(i => label(i) === 'GetUnitX')?.documentation
+            check(!!docs && /warraft\.org/.test(docs.value ?? docs), `GetUnitX's docs, the site's link in them`)
+            await vscode.commands.executeCommand('editor.foldAll')
+            await vscode.commands.executeCommand('editor.unfold', {selectionLines: [0, 1]})
+            editor.selection = new vscode.Selection(at, at)
+            await vscode.commands.executeCommand('type', {text: 'GetUnitX'.slice(0, 6)})
+            await sleep(1500)
+            await shot('fold-complete')
+            await vscode.commands.executeCommand('hideSuggestWidget')
+            await vscode.commands.executeCommand('undo')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

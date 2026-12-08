@@ -125,6 +125,10 @@ pub enum QueryKind {
     /// goes with (`fix::fix`): a location per file, its `range` the lines
     /// changed and its `name` their text; the text, JSON of what changed.
     Fix,
+    /// Folding: the file's blocks that fold (`blocks::folds`), as text:
+    /// `start end` (0-based lines, the end the line before the closer's) a
+    /// line each.
+    Folding,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -243,7 +247,7 @@ fn frame_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
         let col = lines.column(text, pos);
         match ws.literals(id).iter().find(|l| l.span.start_line == line && l.span.start_col <= col && col <= l.span.end_col) {
             Some(l) => lines.range(text, line, l.span.start_col, l.span.end_col),
-            None => return Answer::default(),
+            None => return name_completion(ws, id, pos),
         }
     };
     let mut found: Vec<(&str, &Occurrence)> = ws
@@ -264,6 +268,108 @@ fn frame_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
         })
         .collect();
     Answer { locations, text: String::new() }
+}
+
+/// The words of a language that start a statement or join an expression,
+/// for completion.
+fn keywords(language: crate::document::Language) -> &'static [&'static str] {
+    use crate::document::Language as L;
+    match language {
+        L::Jass => &[
+            "function", "takes", "returns", "nothing", "endfunction", "local", "set", "call", "if", "then", "elseif", "else", "endif", "loop",
+            "exitwhen", "endloop", "return", "and", "or", "not", "true", "false", "null", "constant", "native", "type", "extends", "array",
+            "globals", "endglobals", "library", "endlibrary", "requires", "initializer", "scope", "endscope", "struct", "endstruct", "method",
+            "endmethod", "static", "private", "public", "this", "thistype", "module", "endmodule", "implement", "interface", "endinterface",
+            "integer", "real", "boolean", "string", "handle", "code",
+        ],
+        L::Zinc => &[
+            "library", "requires", "function", "method", "struct", "module", "interface", "static", "private", "public", "if", "else", "while",
+            "for", "do", "break", "return", "true", "false", "null", "this", "thistype", "integer", "real", "boolean", "string", "handle", "code", "nothing",
+        ],
+        L::Lua => &["function", "local", "end", "if", "then", "elseif", "else", "for", "in", "do", "while", "repeat", "until", "return", "break", "and", "or", "not", "true", "false", "nil"],
+        L::AngelScript => &[
+            "void", "int", "uint", "float", "double", "bool", "string", "auto", "const", "class", "interface", "enum", "namespace", "funcdef",
+            "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "true", "false", "null", "cast",
+            "private", "protected", "override", "final", "and", "or", "not",
+        ],
+        _ => &[],
+    }
+}
+
+/// Completion of a name in code (not in a string or a comment): what the
+/// file sees (its project's declarations and the game's scripts it's run
+/// with, `Workspace::scope`; a `public` one outside its namespace by its
+/// outer name), the locals and parameters of the function the cursor is
+/// in, declared by its line, and the language's keywords. Each a location
+/// of its declaration (a keyword: no file), its declaration's line as the
+/// container; the text `names` says what they are.
+fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
+    use crate::document::Language as L;
+    let Some((doc, own)) = ws.file(id) else { return Answer::default() };
+    if !matches!(doc.language, L::Jass | L::Zinc | L::Lua | L::AngelScript) {
+        return Answer::default();
+    }
+    let lines = LineIndex::new(&doc.text);
+    let line = pos.line as usize + 1;
+    // In a comment: nothing.
+    let before: String = lines.line(&doc.text, pos.line as usize).chars().take(lines.column(&doc.text, pos) - 1).collect();
+    let comment = if doc.language == L::Lua { "--" } else { "//" };
+    let mut quoted = false;
+    let mut prev = ' ';
+    for c in before.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if !quoted && format!("{prev}{c}") == comment {
+            return Answer::default();
+        }
+        prev = c;
+    }
+    let here = own.iter().filter(|o| o.declaration && o.line <= line).map(|o| o.namespace.as_str()).next_back().unwrap_or("");
+    // The function the cursor's in: the innermost block of one around it.
+    let function = own
+        .iter()
+        .filter(|o| o.declaration && matches!(o.kind, SymbolKind::Function | SymbolKind::Method) && o.line <= line)
+        .filter_map(|o| crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col).map(|end| (o.line, end)))
+        .filter(|(_, end)| *end >= line)
+        .max_by_key(|(start, _)| *start);
+    let mut found: Vec<(&str, &Document, &Occurrence, String)> = Vec::new();
+    for (fid, d, symbols) in ws.scope(id) {
+        for o in symbols.iter().filter(|o| o.declaration && o.scope != Scope::Data) {
+            let name = if o.kind.is_local() {
+                // Its function's own, declared by the cursor's line.
+                let inside = fid == id && function.is_some_and(|(a, b)| a <= o.line && o.line <= b) && o.line <= line;
+                if !inside {
+                    continue;
+                }
+                o.name.clone()
+            } else {
+                match &o.public {
+                    Some(outer) if !here.starts_with(o.namespace.as_str()) || o.namespace.is_empty() => outer.clone(),
+                    _ => o.name.clone(),
+                }
+            };
+            found.push((fid, d, o, name));
+        }
+    }
+    // One per name: the project's over the game's.
+    found.sort_by(|a, b| (&a.3, ws.is_game(a.0), a.0, a.2.line).cmp(&(&b.3, ws.is_game(b.0), b.0, b.2.line)));
+    found.dedup_by(|a, b| a.3 == b.3);
+    let mut out = Out::default();
+    let mut indexes: HashMap<&str, LineIndex> = HashMap::new();
+    for (fid, d, o, name) in found {
+        out.push(fid, d, o);
+        let l = out.locations.last_mut().expect("just pushed");
+        let text = indexes.entry(fid).or_insert_with(|| LineIndex::new(&d.text));
+        l.container = text.line(&d.text, o.line - 1).trim().to_string();
+        l.name = name;
+    }
+    for k in keywords(doc.language) {
+        if !out.locations.iter().any(|l| l.name == *k) {
+            out.locations.push(Location { block: None, id: String::new(), range: Range::default(), name: k.to_string(), kind: SymbolKind::Constant, container: String::new() });
+        }
+    }
+    Answer { locations: out.locations, text: "names".into() }
 }
 
 /// In a frame file, the text of the string at `pos` (typed or not: an
@@ -407,6 +513,12 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
         QueryKind::Fix => return crate::fix::fix(ws, id),
+        QueryKind::Folding => {
+            let text = ws.file(id).map_or(String::new(), |(doc, _)| {
+                crate::blocks::folds(&doc.text, doc.language).iter().map(|(a, b)| format!("{} {}\n", a - 1, b - 2)).collect()
+            });
+            return Answer { locations: Vec::new(), text };
+        }
         // The server answers it, with the project's names (`object_names`).
         QueryKind::ObjectNames | QueryKind::AiCondition => return Answer::default(),
         // Anywhere but a manifest: paths to the files the file sees.

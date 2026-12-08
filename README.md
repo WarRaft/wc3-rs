@@ -2198,6 +2198,8 @@ apart from code's names). BNI has none. Code: `server/src/index.rs`,
 | references (Shift+F12) | every occurrence, declarations included unless asked otherwise |
 | hover | declaration lines with file, line, namespace; or "not declared in the project"; a doc comment's text ([Status](#status)) |
 | outline, sticky scroll, breadcrumbs | declarations except parameters and locals, each its whole block where it has one (`server/src/blocks.rs`: JASS's `function`…`endfunction`, `struct`, `library`, `scope` …; `{}` in cJass, Zinc, AngelScript; Lua's `end`), nested by blocks: inside a long function its line stays at the top |
+| folding | the blocks (`blocks::folds`): JASS's `function`, `if` to `elseif` / `else` / `endif`, `loop`, `globals`, `struct`, `library`, `scope`, `//! textmacro`, `zinc`, `novjass`, `inject`; braces; Lua's `function` `if` `do` `repeat`; `/* */` over lines. The closer's line stays shown (`function F ⋯` then `endfunction`) |
+| completion | in a string, frames and keys (an object's id where a doc comment says one goes); elsewhere, not in a comment, names: what the file sees (the project's, the game's scripts it's run with), the locals and parameters of the function the cursor's in, the keywords; each its declaration's line beside it, its hover (doc comment, the site's link) once chosen |
 | workspace symbols (Ctrl+T) | the same, name containing the text (any case) |
 | rename (F2) | every occurrence in every project file, or why not |
 

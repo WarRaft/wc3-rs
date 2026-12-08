@@ -108,6 +108,7 @@ const {
     CompletionItemKind,
     DocumentLink,
     DocumentSymbol,
+    FoldingRange,
     Uri,
     Range,
     Location,
@@ -923,10 +924,43 @@ function showPieceDiagnostics(script) {
     }
 }
 
-/** Frames and keys for a string (`QUERY.COMPLETION`). */
+/** A name's kind as a completion item's. */
+const COMPLETION_KIND = {
+    function: CompletionItemKind.Function, native: CompletionItemKind.Function, method: CompletionItemKind.Method,
+    global: CompletionItemKind.Variable, constant: CompletionItemKind.Constant, local: CompletionItemKind.Variable,
+    parameter: CompletionItemKind.Variable, type: CompletionItemKind.Class, library: CompletionItemKind.Module,
+    struct: CompletionItemKind.Struct, interface: CompletionItemKind.Interface, module: CompletionItemKind.Module,
+    field: CompletionItemKind.Field, namespace: CompletionItemKind.Module, class: CompletionItemKind.Class,
+    enum: CompletionItemKind.Enum, 'enum member': CompletionItemKind.EnumMember,
+}
+
+/**
+ * Names in code (`QUERY.COMPLETION`'s `names`): what the file sees, its
+ * function's locals, the keywords; each its declaration's line, its
+ * hover (the doc comment, the site's link) asked when it's chosen.
+ */
+function nameItems(locations) {
+    return locations.map(l => {
+        if (!l.id) return new CompletionItem(l.name, CompletionItemKind.Keyword)
+        const file = l.id.split(/[\\/]/).pop()
+        const item = new CompletionItem({label: l.name, description: file}, COMPLETION_KIND[l.kind] ?? CompletionItemKind.Text)
+        item.detail = l.container
+        item.declaration = {id: l.id, pos: {line: l.range[0], character: l.range[1]}}
+        return item
+    })
+}
+
+/** Frames and keys for a string, names elsewhere (`QUERY.COMPLETION`). */
 const frameNames = {
+    resolveCompletionItem: async item => {
+        if (!item.declaration) return item
+        const answer = await query(QUERY.HOVER, item.declaration.id, item.declaration.pos)
+        if (answer?.text) item.documentation = new MarkdownString(answer.text)
+        return item
+    },
     provideCompletionItems: async (doc, pos) => {
         const answer = await query(QUERY.COMPLETION, idOf(doc), pos)
+        if (answer?.text === 'names') return nameItems(answer.locations)
         return (answer?.locations ?? []).map(l => {
             // An object's id (`constant`): its name and kind beside it.
             const object = l.kind === 'constant'
@@ -1019,6 +1053,13 @@ function registerQueries(context) {
         // in code's strings too (they link by their text alone), asked for
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
+        // Blocks folding: the server's (`QUERY.FOLDING`).
+        languages.registerFoldingRangeProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
+            provideFoldingRanges: async doc => {
+                const answer = await query(QUERY.FOLDING, idOf(doc), {line: 0, character: 0})
+                return (answer?.text ?? '').split('\n').filter(Boolean).map(l => new FoldingRange(...l.split(' ').map(Number)))
+            },
+        }),
         languages.registerCompletionItemProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames, "'"),
         // A path to a file the project sees opens it: a frame file's
         // strings (`IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf"`), a

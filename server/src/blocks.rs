@@ -182,6 +182,174 @@ fn lua(lines: &[&str], line: usize, col: usize) -> Option<usize> {
     if !word.is_empty() { take(&word, last, &mut depth) } else { None }
 }
 
+/// The blocks of `text` that fold, each its first line and its closer's
+/// (1-based: what folds is between, the closer stays shown; an `if`'s
+/// part's closer its `elseif` / `else`): JASS's by their words (`function`,
+/// `if` to `elseif` / `else` / `endif`, `loop`, `globals`, `struct`,
+/// `library`, `//! textmacro` ...), braces (cJass, Zinc, AngelScript),
+/// Lua's `function` `if` `do` `repeat` to `end` `until`; a `/* */`
+/// comment over lines. Nothing between: none.
+pub fn folds(text: &str, language: Language) -> Vec<(usize, usize)> {
+    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+    let mut out = Vec::new();
+    let mut push = |a: usize, b: usize| {
+        if b > a + 1 {
+            out.push((a, b));
+        }
+    };
+    match language {
+        Language::Jass => {
+            jass_folds(&lines, &mut push);
+            brace_folds(&lines, &mut push);
+        }
+        Language::Zinc | Language::AngelScript => brace_folds(&lines, &mut push),
+        Language::Lua => lua_folds(&lines, &mut push),
+        _ => {}
+    }
+    comment_folds(&lines, language == Language::Lua, &mut push);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// JASS's words: an opener's line to its closer's; `elseif` and `else`
+/// end the part before them (on the line before) and start their own.
+fn jass_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
+    let mut open: Vec<(&str, usize)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let n = i + 1;
+        let t = l.trim_start();
+        // `//! textmacro`, `//! zinc`, `//! novjass`, `//! inject`.
+        if let Some(d) = t.strip_prefix("//!") {
+            let w = d.split_whitespace().next().unwrap_or("");
+            match w {
+                "textmacro" | "textmacro_once" | "zinc" | "novjass" | "inject" => open.push((w, n)),
+                "endtextmacro" | "endzinc" | "endnovjass" | "endinject" => {
+                    let want = |o: &str| w == format!("end{}", o.trim_end_matches("_once"));
+                    if let Some(k) = open.iter().rposition(|(o, _)| want(o)) {
+                        push(open[k].1, n);
+                        open.truncate(k);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let Some(w) = head(l) else { continue };
+        match w {
+            "function" | "method" | "struct" | "library" | "library_once" | "scope" | "module" | "interface" | "globals" | "loop" | "if" => {
+                // A method of an interface: a line alone.
+                if w == "method" && open.last().is_some_and(|(o, _)| *o == "interface") {
+                    continue;
+                }
+                open.push((w, n));
+            }
+            "elseif" | "else" => {
+                if let Some(top) = open.last_mut().filter(|(o, _)| *o == "if") {
+                    push(top.1, n);
+                    top.1 = n;
+                }
+            }
+            _ if w.starts_with("end") => {
+                let opener = match w {
+                    "endlibrary" => &["library", "library_once"][..],
+                    "endfunction" => &["function"],
+                    "endmethod" => &["method"],
+                    "endstruct" => &["struct"],
+                    "endscope" => &["scope"],
+                    "endmodule" => &["module"],
+                    "endinterface" => &["interface"],
+                    "endglobals" => &["globals"],
+                    "endloop" => &["loop"],
+                    "endif" => &["if"],
+                    _ => &[][..],
+                };
+                if let Some(k) = open.iter().rposition(|(o, _)| opener.contains(o)) {
+                    push(open[k].1, n);
+                    open.truncate(k);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn brace_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut open = Vec::new();
+    for (n, _, c) in code(lines, 1, 1, false) {
+        match c {
+            '{' => open.push(n),
+            '}' => {
+                if let Some(a) = open.pop() {
+                    push(a, n);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn lua_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut open = Vec::new();
+    let mut word = String::new();
+    let mut last = 0;
+    let mut take = |w: &str, n: usize, open: &mut Vec<usize>| match w {
+        "function" | "if" | "do" | "repeat" => open.push(n),
+        "end" | "until" => {
+            if let Some(a) = open.pop() {
+                push(a, n);
+            }
+        }
+        _ => {}
+    };
+    // `while x do`, `for ... do`: their `do` opens.
+    for (n, _, c) in code(lines, 1, 1, true) {
+        if n != last && !word.is_empty() {
+            take(&word, last, &mut open);
+            word.clear();
+        }
+        last = n;
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+        } else if !word.is_empty() {
+            take(&word, n, &mut open);
+            word.clear();
+        }
+    }
+    if !word.is_empty() {
+        take(&word, last, &mut open);
+    }
+}
+
+/// `/* ... */` (Lua's `--[[ ... ]]`) over lines.
+fn comment_folds(lines: &[&str], lua: bool, push: &mut impl FnMut(usize, usize)) {
+    let (open, close) = if lua { ("--[[", "]]") } else { ("/*", "*/") };
+    let mut start = None;
+    for (i, l) in lines.iter().enumerate() {
+        match start {
+            None => {
+                if let Some(at) = l.find(open) {
+                    if !l[at + open.len()..].contains(close) {
+                        start = Some(i + 1);
+                    }
+                }
+            }
+            Some(a) => {
+                if l.contains(close) {
+                    push(a, i + 1);
+                    start = None;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "blocks.test.rs"]
 mod tests;

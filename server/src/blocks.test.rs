@@ -40,3 +40,15 @@ fn braces_and_lua() {
     assert_eq!(end(lua, Language::Lua, SymbolKind::Function, "f", 1), Some(6));
     assert_eq!(end(lua, Language::Lua, SymbolKind::Function, "g", 7), Some(7));
 }
+
+#[test]
+fn jass_folds() {
+    let src = "globals\n    integer a\nendglobals\n//! textmacro T\nfunction $N$ takes nothing returns nothing\nendfunction\n//! endtextmacro\nfunction F takes nothing returns nothing\n    if a then\n        set a = 1\n    elseif b then\n        set a = 2\n    else\n        set a = 3\n    endif\n    loop\n        exitwhen true\n    endloop\nendfunction\ninterface I\n    method m takes nothing returns nothing\nendinterface\n/*\n comment\n*/\n";
+    assert_eq!(folds(src, Language::Jass), vec![(1, 3), (4, 7), (8, 19), (9, 11), (11, 13), (13, 15), (16, 18), (20, 22), (23, 25)]);
+}
+
+#[test]
+fn brace_and_lua_folds() {
+    assert_eq!(folds("library A {\n    function f() {\n        x = \"{\";\n    }\n}\n", Language::Zinc), vec![(1, 5), (2, 4)]);
+    assert_eq!(folds("function f()\n    for i = 1, 2 do\n        x = 1\n    end\nend\n--[[\nnote\n]]\n", Language::Lua), vec![(1, 5), (2, 4), (6, 8)]);
+}
