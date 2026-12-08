@@ -129,6 +129,9 @@ pub enum QueryKind {
     /// `start end` (0-based lines, the end the line before the closer's) a
     /// line each.
     Folding,
+    /// Signature help: the call the position is in, its function's
+    /// declaration and doc, as JSON (`signature_help`); empty when none.
+    SignatureHelp,
 }
 
 /// The variables the trigger file `id` sees: every global its project's
@@ -529,6 +532,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Completion => return frame_completion(ws, id, pos),
         QueryKind::Format => return crate::format::format(ws, id, pos, query),
         QueryKind::Fix => return crate::fix::fix(ws, id),
+        QueryKind::SignatureHelp => return Answer { locations: Vec::new(), text: signature_help(ws, id, pos) },
         QueryKind::Folding => {
             let text = ws.file(id).map_or(String::new(), |(doc, _)| {
                 crate::blocks::folds(&doc.text, doc.language).iter().map(|(a, b)| format!("{} {}\n", a - 1, b - 2)).collect()
@@ -950,6 +954,71 @@ fn call_of(line: &[char], start: usize) -> Option<(String, usize)> {
     let end = (0..open).rev().find(|&i| !line[i].is_whitespace())? + 1;
     let begin = (0..end).rev().find(|&i| !(line[i].is_alphanumeric() || line[i] == '_')).map_or(0, |i| i + 1);
     (begin < end).then(|| (line[begin..end].iter().collect(), commas))
+}
+
+/// Signature help at `pos` of JASS file `id`: the call it's in (`call_of`,
+/// outside a comment), its function's or native's declaration line (its
+/// spaces made one) as the label, each parameter's place in it (UTF-16
+/// offsets), the argument the cursor's on, the doc comment (its own, else
+/// the game's: the site's base) and each parameter's text. JSON, or empty.
+pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
+    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return String::new() };
+    let lines = LineIndex::new(&doc.text);
+    let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
+    let at = (lines.column(&doc.text, pos) - 1).min(line.len());
+    // In a comment: none.
+    let mut quoted = false;
+    for i in 0..at {
+        match line[i] {
+            '"' => quoted = !quoted,
+            '\\' if quoted => {}
+            '/' if !quoted && line.get(i + 1) == Some(&'/') => return String::new(),
+            _ => {}
+        }
+    }
+    let Some((function, index)) = call_of(&line, at) else { return String::new() };
+    let Some((decl_id, decl_doc, decl)) = ws
+        .scope(id)
+        .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
+        .filter(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, SymbolKind::Function | SymbolKind::Native))
+        .min_by_key(|(fid, _, _)| ws.is_game(fid))
+    else {
+        return String::new();
+    };
+    let label = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some(takes) = label.find(" takes ").map(|i| i + " takes ".len()) else { return String::new() };
+    let end = label[takes..].find(" returns ").map_or(label.len(), |i| takes + i);
+    let utf16 = |byte: usize| label[..byte].encode_utf16().count();
+    let mut params = Vec::new();
+    if label[takes..end].trim() != "nothing" {
+        let mut start = takes;
+        for part in label[takes..end].split(',') {
+            let lead = part.len() - part.trim_start().len();
+            let a = start + lead;
+            params.push((utf16(a), utf16(a + part.trim().len()), part.split_whitespace().nth(1).unwrap_or("").to_string()));
+            start += part.len() + 1;
+        }
+    }
+    let described = jass_rs::doc::comment_above(&decl_doc.text, decl.line)
+        .map(|c| jass_rs::doc::parse(&c))
+        .filter(|d| !d.is_empty())
+        .or_else(|| ws.is_game(decl_id).then(|| base_of(ws, id).get(&function)).flatten());
+    let param_doc = |name: &str| {
+        described.as_ref().and_then(|d| d.params.iter().find(|p| p.name == name)).map_or(String::new(), |p| match &p.meaning {
+            Some(m) if p.text.is_empty() => format!("*({})*", m.words()),
+            Some(m) => format!("*({})* {}", m.words(), p.text),
+            None => p.text.clone(),
+        })
+    };
+    let docs = described.as_ref().map_or(String::new(), |d| d.text.clone()) + &jass_rs::declarations::post_url(&function).filter(|_| ws.is_game(decl_id)).map_or(String::new(), |url| format!("\n\n[warraft.org: {function}, comments]({url})"));
+    serde_json::json!({
+        "label": label,
+        "params": params.iter().map(|(a, b, _)| [a, b]).collect::<Vec<_>>(),
+        "paramDocs": params.iter().map(|(_, _, n)| param_doc(n)).collect::<Vec<_>>(),
+        "active": index.min(params.len().saturating_sub(1)),
+        "doc": docs.trim(),
+    })
+    .to_string()
 }
 
 /// What file `id` sees of `function`: its arguments' names and its doc

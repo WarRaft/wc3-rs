@@ -111,6 +111,8 @@ const QUERY = {
     FIX: 28,
     /** Folding: the file's blocks, `start end` (0-based lines) a line each. */
     FOLDING: 29,
+    /** Signature help: the call at the position, JSON (`index::signature_help`). */
+    SIGNATURE_HELP: 30,
     /** No kind of the server's: answered empty, and only once the
      * changes before it are analyzed (the projects loaded). */
     LOADED: 255,

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['fold-complete']
+const CURRENT = ['signature']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,56 +88,25 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'fold-complete', run: async () => {
-            log('blocks fold (the closer shown); names complete: the game\'s natives, the function\'s locals, keywords, with docs')
+        {name: 'signature', run: async () => {
+            log('signature help: typing a call shows its declaration, the argument at the cursor, its doc')
             const file = path.join(root, 'triggers', 'Setup.j')
-            fs.writeFileSync(file, [
-                'library Folds',
-                '    function Long takes integer count returns nothing',
-                '        local real angle = 0',
-                '        if count > 0 then',
-                '            set angle = 1',
-                '            set angle = 2',
-                '        else',
-                '            set angle = 3',
-                '        endif',
-                '        set angle = ',
-                '    endfunction',
-                'endlibrary',
-                'function InitTrig_Setup takes nothing returns nothing',
-                'endfunction',
-                '',
-            ].join('\n'))
+            fs.writeFileSync(file, 'function InitTrig_Setup takes nothing returns nothing\n    \nendfunction\n')
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             const editor = await vscode.window.showTextDocument(doc)
-            const folds = await until(async () => {
-                const got = await vscode.commands.executeCommand('vscode.executeFoldingRangeProvider', doc.uri)
-                return got?.length ? got : null
-            }, 'the folding ranges of Setup.j')
-            const has = (a, b) => folds.some(f => f.start === a && f.end === b)
-            check(has(0, 10), 'library Folds folds to the line before endlibrary')
-            check(has(1, 9), 'function Long folds to the line before endfunction')
-            check(has(3, 5) && has(6, 7), 'the if folds to its else, the else to its endif')
-            const at = new vscode.Position(9, 20)
-            const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, at, undefined, 400)
-            const label = i => typeof i.label === 'string' ? i.label : i.label.label
-            const item = name => list.items.find(i => label(i) === name)
-            check(!!item('DisplayTextToPlayer') && /native DisplayTextToPlayer\s+takes/.test(item('DisplayTextToPlayer').detail), `a native with its declaration: ${item('DisplayTextToPlayer')?.detail}`)
-            check(!!item('angle') && !!item('count') && !!item('Long'), 'the local, the parameter, the function')
-            check(!!item('endfunction'), 'a keyword')
-            // Docs come when an item's chosen: resolved up to GetUnitX.
-            const nth = list.items.findIndex(i => label(i) === 'GetUnitX')
-            const resolved = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, at, undefined, nth + 1)
-            const docs = resolved.items.find(i => label(i) === 'GetUnitX')?.documentation
-            check(!!docs && /warraft\.org/.test(docs.value ?? docs), `GetUnitX's docs, the site's link in them`)
-            await vscode.commands.executeCommand('editor.foldAll')
-            await vscode.commands.executeCommand('editor.unfold', {selectionLines: [0, 1]})
-            editor.selection = new vscode.Selection(at, at)
-            await vscode.commands.executeCommand('type', {text: 'GetUnitX'.slice(0, 6)})
+            editor.selection = new vscode.Selection(1, 4, 1, 4)
+            await vscode.commands.executeCommand('type', {text: 'call DisplayTextToPlayer(GetLocalPlayer(), 0, '})
+            // The cursor (a ")" closed after it by the editor).
+            const help = await until(() => vscode.commands.executeCommand('vscode.executeSignatureHelpProvider', doc.uri, editor.selection.active, ','), 'signature help after the second comma')
+            const sig = help.signatures[help.activeSignature]
+            check(/^native DisplayTextToPlayer takes player toPlayer, real x, real y, string message returns nothing$/.test(sig.label), `its declaration: ${sig.label}`)
+            check(help.activeParameter === 2, `the third argument, y: ${help.activeParameter}`)
+            const y = sig.parameters[2].label
+            check(sig.label.slice(y[0], y[1]) === 'real y', `y's place: ${sig.label.slice(y[0], y[1])}`)
+            check(/warraft\.org/.test(sig.documentation?.value ?? ''), 'its doc, the site\'s link in it')
+            await vscode.commands.executeCommand('editor.action.triggerParameterHints')
             await sleep(1500)
-            await shot('fold-complete')
-            await vscode.commands.executeCommand('hideSuggestWidget')
-            await vscode.commands.executeCommand('undo')
+            await shot('signature')
             await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},

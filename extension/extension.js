@@ -109,6 +109,9 @@ const {
     DocumentLink,
     DocumentSymbol,
     FoldingRange,
+    SignatureHelp,
+    SignatureInformation,
+    ParameterInformation,
     Uri,
     Range,
     Location,
@@ -1053,6 +1056,21 @@ function registerQueries(context) {
         // in code's strings too (they link by their text alone), asked for
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
+        // The parameters of the call being typed (`QUERY.SIGNATURE_HELP`).
+        languages.registerSignatureHelpProvider(['jass', 'wct'].map(language => ({language})), {
+            provideSignatureHelp: async (doc, pos) => {
+                const answer = await query(QUERY.SIGNATURE_HELP, ...target(doc, pos))
+                if (!answer?.text) return null
+                const s = JSON.parse(answer.text)
+                const info = new SignatureInformation(s.label, s.doc ? new MarkdownString(s.doc) : undefined)
+                info.parameters = s.params.map((p, i) => new ParameterInformation(p, s.paramDocs[i] ? new MarkdownString(s.paramDocs[i]) : undefined))
+                const help = new SignatureHelp()
+                help.signatures = [info]
+                help.activeSignature = 0
+                help.activeParameter = s.active
+                return help
+            },
+        }, {triggerCharacters: ['(', ','], retriggerCharacters: [')']}),
         // Blocks folding: the server's (`QUERY.FOLDING`).
         languages.registerFoldingRangeProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
             provideFoldingRanges: async doc => {

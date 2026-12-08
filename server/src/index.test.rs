@@ -515,3 +515,27 @@ fn a_private_name_completes_only_in_its_library() {
     let elsewhere = names("b.j", 2, 13);
     assert!(!elsewhere.contains(&"Hidden".to_string()) && elsewhere.contains(&"Open".to_string()), "{elsewhere:?}");
 }
+
+#[test]
+fn signature_help_in_a_call() {
+    let main = "// Moves it.\n// @param who The unit.\n// @param x Where to.\nfunction Move takes unit who, real x returns nothing\nendfunction\nfunction F takes unit u returns nothing\n    call Move(u, GetUnitX(u) + 1)\n    call Move(\n    // Move(\nendfunction\n";
+    let (tmp, ws) = workspace("index-signature", &[("common.j", COMMON), ("main.j", main)]);
+    let at = |line, character| -> serde_json::Value {
+        let t = answer(&ws, QueryKind::SignatureHelp, &id(&tmp, "main.j"), Position::new(line, character), "").text;
+        if t.is_empty() { serde_json::Value::Null } else { serde_json::from_str(&t).unwrap() }
+    };
+    // After the comma: the second, x.
+    let h = at(6, 17);
+    assert_eq!(h["label"], "function Move takes unit who, real x returns nothing");
+    assert_eq!(h["params"], serde_json::json!([[20, 28], [30, 36]]));
+    assert_eq!(h["active"], 1);
+    assert_eq!(h["paramDocs"][1], "Where to.");
+    assert_eq!(h["doc"], "Moves it.");
+    // Inside GetUnitX(: its own.
+    let h = at(6, 26);
+    assert_eq!(h["label"], "native GetUnitX takes unit whichUnit returns real");
+    assert_eq!(h["active"], 0);
+    // Just opened; a comment: none.
+    assert_eq!(at(7, 14)["active"], 0);
+    assert!(at(8, 12).is_null());
+}
