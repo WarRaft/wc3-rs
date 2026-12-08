@@ -109,7 +109,7 @@ pub enum QueryKind {
     /// `line` to `character` (0-based, inclusive), each level the query
     /// text (the editor's: four spaces, a tab); a location each, its
     /// `range` a line's indentation and its `name` the new one
-    /// (`format::format`). Lines are only moved, never added or removed.
+    /// (`format::format`). Lines are never added or removed: moved, and spaces added within.
     Format,
     /// The names of the objects whose ids `query` lists (comma-separated):
     /// JSON, each id to its name and kind (`{"hfoo": ["Footman", "unit"]}`),
