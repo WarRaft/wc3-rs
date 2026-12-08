@@ -120,10 +120,10 @@ pub struct Project {
     /// `[features]`: what the map asks of wc3-run beyond the original
     /// game ([`FEATURES`]'s names on), built into `war3map.bni` too.
     pub features: Vec<String>,
-    /// `[jass] vm`: wc3-run runs a map's JASS on its VM (jass-vm) unless
-    /// it's `0` (the game's VM; `[jass] vm=0` in `war3map.bni`); `1` its
-    /// program (`war3map.jvm`) built of the map's code too (`vm=1` in
-    /// `war3map.bni`), left out wc3-run compiles the `war3map.j` built.
+    /// `[jass] vm`: wc3-run runs a map's JASS on its VM (jass-vm, the
+    /// `war3map.j` compiled as it loads it, or the `war3map.jvm` of
+    /// `[build] script=jvm`) unless it's `0` (the game's VM): written into
+    /// `war3map.bni` as it's set. It doesn't change what's built.
     pub vm: Option<bool>,
     /// `[as] natives=`: JASS files of the map (its lookup's names) whose
     /// natives and globals AngelScript's compiler sees in `Jass::`;
@@ -304,7 +304,10 @@ pub struct Build {
     /// `string_hash=1`: `StringHash` of a literal worked out
     /// (`wc3_build::string_hash`).
     pub string_hash: bool,
-    /// `script=jass|lua|as`: the language of the map's script.
+    /// `script=j|lua|as|jvm`: what's in the map's root, `war3map.<it>`:
+    /// the game's JASS, Lua, UjAPI's AngelScript, or wc3-run's VM's
+    /// program alone (no `war3map.j`: wc3-run gives the game the
+    /// program's declarations in its place).
     pub script: wc3_build::jass::Script,
 }
 
@@ -1201,9 +1204,9 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                 match item.fields.as_slice() {
                     [field] => match wc3_build::jass::Script::from_name(field.text().trim()) {
                         Some(s) => build.script = s,
-                        None => issues.push(at_field(field, Level::Error, "'script' is jass, lua or as".into())),
+                        None => issues.push(at_field(field, Level::Error, "'script' is j, lua, as or jvm".into())),
                     },
-                    _ => issues.push(at_name(key, Level::Error, "'script' is jass, lua or as".into())),
+                    _ => issues.push(at_name(key, Level::Error, "'script' is j, lua, as or jvm".into())),
                 }
             }
             Some("uglify") => {

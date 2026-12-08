@@ -137,7 +137,7 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("name", Kind::Text, "the default build", "The build's name, unique in the project. Left out: the default build (one at most)."),
             key("out", Kind::File, "build/<name>.w3x", "Where the map is written."),
-            choice("script", &["jass", "lua", "as"], "jass", "The language of the map's script: JASS, Lua, or AngelScript (UjAPI)."),
+            choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only)."),
             key("uglify", Kind::Flag, "0", "The script's names made short."),
             key("inline", Kind::Flag, "0", "Calls of one-line functions inlined."),
             key("dead_code", Kind::Flag, "0", "What nothing reachable uses left out."),
@@ -380,11 +380,11 @@ pub fn full(text: &str) -> Full {
         Some(match (s.name, k.name) {
             ("build", "out") => {
                 let name = items.iter().rfind(|(k, _)| k == "name").and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.trim().trim_matches('"').to_string()).filter(|n| !n.is_empty());
-                let script = items.iter().rfind(|(k, _)| k == "script").and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.trim().to_string()).unwrap_or_else(|| "jass".into());
+                let script = items.iter().rfind(|(k, _)| k == "script").and_then(|(_, l)| l.split_once('=')).map(|(_, v)| v.trim().to_string()).unwrap_or_else(|| "j".into());
                 if roots {
                     format!("build/{}.w3x", name.as_deref().unwrap_or("map"))
                 } else {
-                    format!("build/war3map.{}", if script == "jass" { "j" } else { &script })
+                    format!("build/war3map.{script}")
                 }
             }
             ("test", "window") => (if cfg!(windows) { "0" } else { "1" }).into(),

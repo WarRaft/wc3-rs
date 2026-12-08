@@ -547,7 +547,7 @@ token's source), wc3-build's `preprocess`, `cjass`, `cjass_syntax`,
 | any | `enable` | file, project | `1`; `[cjass]` `0` | the language is read |
 | `[jass]` | `strict` | file, project | `0` | strict JASS, exactly the game's ([jass-rs](../jass-rs/README.md#strict-jass-and-jass-vm)); off: jass-vm |
 | `[jass]` | `file` | project | — | with `strict=1`, one a line: the files of the one program the game runs, glued in order (`jass_rs::strict::check`); `strict=1` without any is an error, as is vJASS, Zinc or cJass on with it |
-| `[jass]` | `vm` | project | — | how wc3-run runs the map's JASS: left out or `1`, its own VM on `war3map.jvm` built beside `war3map.j` (one that can't be made: a note, an error with `1`; wc3-run then compiles `war3map.j` itself); `0` the game's VM (`vm=0` in `war3map.bni`) |
+| `[jass]` | `vm` | project | — | how wc3-run runs the map's JASS: left out or `1`, its own VM (`war3map.j` compiled as it loads, or the `war3map.jvm` of `[build] script=jvm`); `0` the game's VM (`vm=0` in `war3map.bni`). It doesn't change what's built |
 | `[jass]` | `string_limit`, `concat_limit` | file, project | 1023, 4092 | `long-string` |
 | `[as]` | `natives` | project | `Scripts\common.j`, `Scripts\common.ai` | JASS files (the map's roots, then the game) whose natives and globals are `Jass::` (UjAPI's: `AS\Native\common.j`, `AS\Native\UjAPI.j`) |
 | `[cjass]` | a feature (below) | file, project | `enable`'s value | that feature on or off |
@@ -696,8 +696,13 @@ modules and tests).
 
 ### Outputs
 
-- **`[build] script=jass|lua|as`** (`jass` without it): every source goes
-  through the IR to the one asked; nothing written twice. A Lua map gets
+- **`[build] script=j|lua|as|jvm`** (`j` without it): what's in the
+  map's root, `war3map.<it>`, alone; every source goes through the IR to
+  the one asked; nothing written twice. `jvm`: wc3-run's VM's program
+  alone, no `war3map.j`: the program carries the declarations of the JASS
+  made of the same code (`Program::script`), which wc3-run gives the game
+  as the map's `war3map.j` (the map runs on wc3-run only; `[jass] vm=0`
+  with it is an error). A Lua map gets
   `war3map.lua` and the Lua flag of `war3map.w3i` (1.31's layout; an
   older one is told so).
 - **JASS, as the game reads it:** functions sorted topologically by
@@ -839,8 +844,9 @@ JASS VM" and jass-vm's README.
 ### Stage 1: JASS, vJASS and Zinc run by wc3-run
 
 Status: 1 plain JASS done (2026-12-05, `[jass] vm=1`); 2 vJASS and Zinc
-from the IR done (2026-12-06, `war3map.jvm` beside `war3map.j`, which the
-game still needs for `main`/`config`; `ExecuteFunc` the game's, by name);
+from the IR done (2026-12-06; `ExecuteFunc` the game's, by name); a map of
+its program alone (`[build] script=jvm`, no `war3map.j`: wc3-run gives the
+game the program's declarations) done 2026-12-08;
 3 debugging from the editor: next.
 
 - **Our VM instead of the game's** (Rust, in wc3-run): natives called

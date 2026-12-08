@@ -515,32 +515,38 @@ endfunction
     )
     .unwrap();
     let manifest = "[map]\nroot=base.w3x\n[code]\nsources=src\n[build]\n";
-    std::fs::write(root.join("wc3.bni"), manifest).unwrap();
-    // `vm=0`: none, the game's VM asked for.
-    std::fs::write(root.join("wc3.bni"), format!("{manifest}[jass]\nvm=0\n")).unwrap();
-    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
-    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
-    assert!(!a.has_file(wc3_build::bytecode::FILE));
-    assert!(String::from_utf8(a.read_file("war3map.bni").unwrap()).unwrap().contains("vm=0"));
-    // Left out (the default) or `vm=1`: made.
-    for vm in ["", "[jass]\nvm=1\n"] {
+    // script=j (the default): war3map.j alone, whatever [jass] vm says.
+    for vm in ["", "[jass]\nvm=1\n", "[jass]\nvm=0\n"] {
         std::fs::write(root.join("wc3.bni"), format!("{manifest}{vm}")).unwrap();
         let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
         let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
-        assert!(a.read_file(wc3_build::bytecode::FILE).unwrap().starts_with(b"JVM\0"), "{vm}");
-        // The game's JASS beside it, as without.
+        assert!(!a.has_file(wc3_build::bytecode::FILE), "{vm}");
         assert!(String::from_utf8(a.read_file("war3map.j").unwrap()).unwrap().contains("function main takes nothing returns nothing"));
     }
-    // A program that can't be made: a note left out, an error with vm=1.
+    // script=jvm: war3map.jvm alone, the game's script its declarations.
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}script=jvm\n")).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert!(!a.has_file("war3map.j"));
+    // Its declarations at its end (the game's script): no bodies.
+    let p = a.read_file(wc3_build::bytecode::FILE).unwrap();
+    let text = String::from_utf8_lossy(&p);
+    assert!(p.starts_with(b"JVM\0") && text.contains("function main takes nothing returns nothing") && !text.contains("BJDebugMsg(I2S"), "{text}");
+    // Not with the game's VM asked for.
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}script=jvm\n[jass]\nvm=0\n")).unwrap();
+    assert!(build_at(root, None).is_err());
+    // A program that can't be made: an error.
     std::fs::write(root.join("src/main.j"), "function main takes nothing returns nothing\n    call Nope()\nendfunction\nfunction config takes nothing returns nothing\nendfunction\nfunction Nope takes nothing returns nothing\n    call UnknownNative()\nendfunction\n").unwrap();
-    std::fs::write(root.join("wc3.bni"), manifest).unwrap();
-    if let Ok(b) = build_at(root, None) {
-        assert!(!storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(wc3_build::bytecode::FILE));
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}script=jvm\n")).unwrap();
+    match build_at(root, None) {
+        Ok(b) => assert!(!b.errors.is_empty() && !storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(wc3_build::bytecode::FILE)),
+        Err(e) => assert!(!e.is_empty()),
     }
 }
 
-/// A map's own script kept as it is (no triggers, no code): its program
-/// made of it as the game reads it.
+/// A map's own script kept as it is (no triggers, no code), script=jvm:
+/// its program alone, made of it as the game reads it.
 #[test]
 fn a_kept_scripts_program() {
     let tmp = crate::project::tests::TempDir::new("jassvmkept");
@@ -550,10 +556,11 @@ fn a_kept_scripts_program() {
     let blizzard = b"function BJDebugMsg takes string s returns nothing\nendfunction\nfunction Unused takes nothing returns nothing\nendfunction\n".to_vec();
     let script = b"function main takes nothing returns nothing\n    call BJDebugMsg(I2S(1))\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n".to_vec();
     crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info), ("Scripts\\common.j", common), ("Scripts\\Blizzard.j", blizzard), ("war3map.j", script)]);
-    std::fs::write(root.join("wc3.bni"), "[map]\nroot=base.w3x\n[build]\n").unwrap();
+    std::fs::write(root.join("wc3.bni"), "[map]\nroot=base.w3x\n[build]\nscript=jvm\n").unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let a = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert!(!a.has_file("war3map.j"));
     // Its names in it: Blizzard.j's the script uses, not the rest.
     let p = a.read_file(wc3_build::bytecode::FILE).unwrap();
     let has = |n: &[u8]| p.windows(n.len()).any(|w| w == n);
