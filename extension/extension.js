@@ -3671,40 +3671,64 @@ function registerBuild(context, binary) {
 }
 
 /**
- * The functions of a file of code that a build makes too, of the map's
- * files (`InitCustomTeams` ..., the server's `made-by-build`; `main` and
- * `config`, whose parts merge with the build's): a lens on each opening
- * what the build makes of it, read-only beside.
+ * What of a file of code a build makes too, of the map's files (the
+ * server's `made-by-build`: `InitCustomTeams` ..., and the lines of `main`
+ * and `config` it puts there itself): on each such function (`main` and
+ * `config` too) a lens showing what the build makes of it, read-only
+ * beside, and one comparing the file with itself without all of that,
+ * to take it out by hand (the diff's own "revert" of each block).
  *
  * @param {import('vscode').ExtensionContext} context
  */
 function registerMade(context) {
     const lenses = new EventEmitter()
+    const changed = new EventEmitter()
     const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
+    const clean = src => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: 'clean'})
+    const source = async uri => {
+        const src = Uri.parse(uri.query)
+        return workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
+    }
     context.subscriptions.push(
         lenses,
-        // Said again as the server's problems come (it has read the file).
-        languages.onDidChangeDiagnostics(() => lenses.fire()),
+        changed,
+        // The server has read the file again: its lenses, its compared copy.
+        languages.onDidChangeDiagnostics(e => {
+            lenses.fire()
+            for (const uri of e.uris) if (uri.scheme === 'file') changed.fire(clean(uri))
+        }),
         languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
             onDidChangeCodeLenses: lenses.event,
             async provideCodeLenses(doc) {
                 const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'made')
                 let made = []
                 try { made = JSON.parse(answer?.text || '[]') } catch { /* no answer */ }
-                return made.map(m => new CodeLens(new Range(m.line, 0, m.line, 0), {
-                    title: m.name === 'main' || m.name === 'config' ? `$(eye) What the build puts into ${m.name}` : `$(eye) What the build makes of ${m.name}`,
-                    tooltip: 'The function a build makes of the map\'s files, as it puts it into the map\'s script',
-                    command: 'wc3.showMade',
-                    arguments: [doc.uri, m.name],
-                }))
+                return made.flatMap(m => {
+                    const at = new Range(m.line, 0, m.line, 0)
+                    const merged = m.name === 'main' || m.name === 'config'
+                    return [
+                        new CodeLens(at, {
+                            title: merged ? `$(eye) What the build puts into ${m.name}` : `$(eye) What the build makes of ${m.name}`,
+                            tooltip: 'The function a build makes of the map\'s files, as it puts it into the map\'s script',
+                            command: 'wc3.showMade',
+                            arguments: [doc.uri, m.name],
+                        }),
+                        new CodeLens(at, {
+                            title: '$(diff) Compare without what the build makes',
+                            tooltip: 'This file beside itself without what the build makes too: take each block out with the diff\'s revert',
+                            command: 'wc3.compareMade',
+                            arguments: [doc.uri, m.line],
+                        }),
+                    ]
+                })
             },
         }),
         workspace.registerTextDocumentContentProvider(MADE_SCHEME, {
+            onDidChange: changed.event,
             async provideTextDocumentContent(uri) {
-                const src = Uri.parse(uri.query)
-                const doc = workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
-                const name = path.posix.basename(uri.path, '.j')
-                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, `made ${name}`, FIX_TIMEOUT_MS)
+                const doc = await source(uri)
+                const ask = uri.fragment === 'clean' ? 'made clean' : `made ${path.posix.basename(uri.path, '.j')}`
+                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, ask, FIX_TIMEOUT_MS)
                 return answer ? answer.text : '// The language server did not answer.\n'
             },
         }),
@@ -3712,6 +3736,15 @@ function registerMade(context) {
             const doc = await workspace.openTextDocument(shown(src, name))
             await languages.setTextDocumentLanguage(doc, 'jass')
             await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: true, preserveFocus: true})
+        }),
+        // Left the file without what the build makes, right the file
+        // itself (edited there): what's only on the right is the build's.
+        commands.registerCommand('wc3.compareMade', async (src, line) => {
+            const left = clean(src)
+            await languages.setTextDocumentLanguage(await workspace.openTextDocument(left), 'jass')
+            await commands.executeCommand('vscode.diff', left, src, `${path.basename(src.fsPath)}: without what the build makes ↔ as it is`, {
+                selection: typeof line === 'number' ? new Range(line, 0, line, 0) : undefined,
+            })
         }),
     )
 }

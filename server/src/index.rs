@@ -532,6 +532,8 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             let list: Vec<serde_json::Value> = ws.made_here(id).into_iter().map(|(name, line)| serde_json::json!({"name": name, "line": line})).collect();
             return Answer { locations: Vec::new(), text: serde_json::Value::Array(list).to_string() };
         }
+        // The file without what a build makes too: to compare it with.
+        QueryKind::Content if query == "made clean" => return Answer { locations: Vec::new(), text: ws.made_clean(id) },
         // What a build makes of one of them: its JASS.
         QueryKind::Content if query.starts_with("made ") => {
             let name = query["made ".len()..].trim();

@@ -1743,33 +1743,55 @@ fn a_named_folder_made_checks_the_manifest_again() {
 }
 
 /// A function of the code a build makes of the map's files (a map's
-/// script deprotected into the sources): an error at its name; `main`
-/// merges, so it has the lens alone; what the build makes, its JASS.
+/// script deprotected into the sources): an error at its name; in `main`
+/// and `config` the lines the build puts there itself (its callees' too,
+/// however written); the lens; what the build makes; the file without it.
 #[test]
 fn a_function_the_build_makes_is_said_and_shown() {
     let tmp = project("ws-made", &[("wc3.bni", "[map]\nroot=map\n[code]\nsources=src\n")]);
-    let info = w3i_rs::Info { version: 25, name: "Arena".into(), ..Default::default() }.to_bytes().unwrap();
+    let info = w3i_rs::Info { version: 25, name: "Arena".into(), flags: 0x40, players: vec![w3i_rs::Player { number: 0, kind: 1, ..Default::default() }], forces: vec![w3i_rs::Force { players: 1, ..Default::default() }], ..Default::default() }.to_bytes().unwrap();
     std::fs::create_dir_all(tmp.0.join("map")).unwrap();
     std::fs::write(tmp.0.join("map/war3map.w3i"), info).unwrap();
     std::fs::create_dir_all(tmp.0.join("src")).unwrap();
-    let code = "function InitCustomTeams takes nothing returns nothing\nendfunction\nfunction Mine takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
+    let code = [
+        "function InitCustomTeams takes nothing returns nothing",
+        "endfunction",
+        "function Mine takes nothing returns nothing",
+        "endfunction",
+        "function config",
+        "    SetMapName(\"Arena\")",
+        "    SetPlayers($1)",
+        "    call Mine()",
+        "    SetPlayerTeam(Player(0), 0)",
+        "endfunction",
+        "function main takes nothing returns nothing",
+        "    call InitBlizzard()",
+        "    call InitBlizzard()",
+        "    call Mine()",
+        "endfunction",
+        "",
+    ]
+    .join("\n");
     let src = tmp.0.join("src/main.j");
-    std::fs::write(&src, code).unwrap();
+    std::fs::write(&src, &code).unwrap();
     let mut ws = init(&tmp.0);
     let mut said = Vec::new();
     for msg in ws.take_reports() {
         if let ServerMsg::File { id, diagnostics, .. } = msg
             && id == path_id(&src)
         {
-            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).collect();
+            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).map(|d| (d.range.start.line, d.range.start.character, d.range.end.line)).collect();
         }
     }
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert_eq!((said[0].range.start.line, said[0].range.start.character, said[0].range.end.character), (0, 9, 24));
-    assert_eq!(ws.made_here(&path_id(&src)), vec![("InitCustomTeams".to_string(), 0), ("main".to_string(), 4)]);
-    let teams = ws.made_text(&path_id(&src), "InitCustomTeams").unwrap();
+    // The function; config's two lines, then its callee's; main's one InitBlizzard.
+    assert_eq!(said, vec![(0, 9, 0), (5, 4, 6), (8, 4, 8), (11, 4, 11)]);
+    let id = path_id(&src);
+    assert_eq!(ws.made_here(&id), vec![("InitCustomTeams".to_string(), 0), ("config".to_string(), 4), ("main".to_string(), 10)]);
+    let teams = ws.made_text(&id, "InitCustomTeams").unwrap();
     assert!(teams.starts_with("function InitCustomTeams takes nothing returns nothing\n"), "{teams}");
-    let main = ws.made_text(&path_id(&src), "main").unwrap();
+    let main = ws.made_text(&id, "main").unwrap();
     assert!(main.contains("// After every other part of it.") && main.contains("call InitBlizzard()"), "{main}");
-    assert!(ws.made_text(&path_id(&src), "Mine").is_err());
+    assert!(ws.made_text(&id, "Mine").is_err());
+    let clean = ws.made_clean(&id);
+    assert_eq!(clean, "function Mine takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction\n");
 }

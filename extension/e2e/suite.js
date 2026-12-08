@@ -89,30 +89,37 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'made', run: async () => {
-            log('a function the build makes, in the code: an error at its name, a lens showing the build\'s')
+            log('what the build makes, in the code: errors (a function, main\'s line), lenses, the build\'s shown, compared')
             const file = path.join(root, 'src', 'made.j')
-            const lines = ['function InitCustomTeams takes nothing returns nothing', 'endfunction', 'function main takes nothing returns nothing', 'endfunction', '']
+            const lines = ['function InitCustomTeams takes nothing returns nothing', 'endfunction', 'function main takes nothing returns nothing', '    call InitBlizzard()', '    call DoNotSaveReplay()', 'endfunction', '']
             fs.mkdirSync(path.dirname(file), {recursive: true})
             fs.writeFileSync(file, lines.join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             await vscode.window.showTextDocument(doc)
             const said = await until(() => {
                 const found = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
-                return found.length ? found : null
+                return found.length >= 2 ? found : null
             }, 'made-by-build said', 30000)
-            check(said.length === 1 && said[0].range.start.line === 0 && said[0].severity === vscode.DiagnosticSeverity.Error, `one error at InitCustomTeams: ${said.map(d => d.message).join(' | ')}`)
+            check(said.map(d => d.range.start.line).join(',') === '0,3' && said.every(d => d.severity === vscode.DiagnosticSeverity.Error), `errors at lines ${said.map(d => d.range.start.line + 1).join(', ')}: ${said.map(d => d.message).join(' | ')}`)
             const lenses = await until(async () => {
                 const got = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
-                const made = (got || []).filter(l => l.command?.command === 'wc3.showMade')
-                return made.length === 2 ? made : null
-            }, 'two lenses (InitCustomTeams, main)')
-            check(lenses.map(l => l.range.start.line).join(',') === '0,2', `lenses on lines ${lenses.map(l => l.range.start.line + 1).join(', ')}: ${lenses.map(l => l.command.title).join(' | ')}`)
+                const made = (got || []).filter(l => /wc3\.(showMade|compareMade)/.test(l.command?.command))
+                return made.length === 4 ? made : null
+            }, 'four lenses (show, compare on InitCustomTeams and main)')
+            check(lenses.map(l => l.range.start.line).join(',') === '0,0,2,2', `lenses: ${lenses.map(l => `${l.range.start.line + 1} ${l.command.title}`).join(' | ')}`)
             await vscode.commands.executeCommand(lenses[0].command.command, ...lenses[0].command.arguments)
             const shown = await until(() => vscode.window.visibleTextEditors.find(e => e.document.uri.scheme === 'wc3made'), 'the build\'s InitCustomTeams shown')
             const text = await until(() => shown.document.getText().includes('function InitCustomTeams') && shown.document.getText(), 'its text')
-            check(text.startsWith('function InitCustomTeams takes nothing returns nothing'), `the build's: ${text.split('\n').slice(0, 3).join(' / ')}`)
+            check(text.startsWith('function InitCustomTeams takes nothing returns nothing'), `the build's: ${text.split('\n').slice(0, 2).join(' / ')}`)
+            await sleep(1000)
+            await shot('made-show')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            const compare = lenses.find(l => l.command.command === 'wc3.compareMade' && l.range.start.line === 2)
+            await vscode.commands.executeCommand(compare.command.command, ...compare.command.arguments)
+            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.uri.fragment === 'clean' && d.getText().length > 0), 'the file without what the build makes')
+            check(left.getText() === ['function main takes nothing returns nothing', '    call DoNotSaveReplay()', 'endfunction', ''].join('\n'), `without: ${JSON.stringify(left.getText())}`)
             await sleep(1500)
-            await shot('made')
+            await shot('made-compare')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file)
         }},
