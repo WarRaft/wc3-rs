@@ -2264,7 +2264,7 @@ redundant-parentheses=0
 | `empty-else` | any JASS | an empty `else` (its lines, when it has its own; a comment inside keeps it) |
 | `unused-set` | any JASS | a value set to a local (a parameter) nothing reads, when making it does at most `@effect read`; a handle's set to null only with its local |
 | `unused-local` | any JASS | a local its function never names, when its value does at most `@effect read` (a line goes; a comment on it stays) |
-| `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, doubled |
+| `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, around an operand of `and`/`or` with neither inside, doubled; a space where words would join (`x)and(y` → `x and y`) |
 | `redundant-call` | not strict | `call` before a call |
 | `redundant-set` | not strict | `set` before an assignment |
 | `redundant-local` | not strict | `local` before a local |
