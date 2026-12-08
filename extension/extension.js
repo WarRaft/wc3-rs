@@ -108,6 +108,8 @@ const {
     CompletionItemKind,
     DocumentLink,
     DocumentSymbol,
+    DocumentHighlight,
+    DocumentHighlightKind,
     FoldingRange,
     SignatureHelp,
     SignatureInformation,
@@ -989,6 +991,22 @@ function registerQueries(context) {
     context.subscriptions.push(
         languages.registerDefinitionProvider(selector, {
             provideDefinition: async (doc, pos) => located(doc, await ask(QUERY.DEFINITION, doc, pos)),
+        }),
+        // The symbol under the cursor, by meaning (not every same word): its
+        // places in this file, the server's references; its declaration
+        // and what sets it (`set x =`, `x =`, `x +=`) written, the rest read.
+        languages.registerDocumentHighlightProvider(selector, {
+            provideDocumentHighlights: async (doc, pos) => {
+                const here = located(doc, await ask(QUERY.REFERENCES, doc, pos)).filter(l => l.uri.toString() === doc.uri.toString())
+                if (!here.length) return []
+                const decls = new Set(located(doc, await ask(QUERY.DEFINITION, doc, pos)).map(l => `${l.uri}#${l.range.start.line}:${l.range.start.character}`))
+                return here.map(l => {
+                    const after = doc.lineAt(l.range.end.line).text.slice(l.range.end.character)
+                    const set = /^\s*(\[[^\]]*\]\s*)?([-+*/]?=)(?!=)/.test(after)
+                    const declared = decls.has(`${l.uri}#${l.range.start.line}:${l.range.start.character}`)
+                    return new DocumentHighlight(l.range, declared || set ? DocumentHighlightKind.Write : DocumentHighlightKind.Read)
+                })
+            },
         }),
         languages.registerReferenceProvider(selector, {
             provideReferences: async (doc, pos, ctx) => {

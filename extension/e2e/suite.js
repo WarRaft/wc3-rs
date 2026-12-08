@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['references']
+const CURRENT = ['highlight']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,41 +88,39 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'references', run: async () => {
-            log('Shift+F12: every use of a function, a local; a native\'s uses in the project and its declaration in common.j')
+        {name: 'highlight', run: async () => {
+            log('the symbol under the cursor lit by meaning: not the same word in another function, a comment, a string; set ones written')
             const file = path.join(root, 'triggers', 'Setup.j')
             fs.writeFileSync(file, [
-                'function Helper takes integer count returns integer',
-                '    local integer total = count * 2',
-                '    set total = total + Helper(0)',
+                'function A takes nothing returns integer',
+                '    local integer total = 1 // total in a comment',
+                '    set total = total + 1',
+                '    if total == 2 then',
+                '        call BJDebugMsg("total")',
+                '    endif',
                 '    return total',
                 'endfunction',
-                'function InitTrig_Setup takes nothing returns nothing',
-                '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, I2S(Helper(2)))',
-                '    call DisplayTextToPlayer(GetLocalPlayer(), 0, 0, "x")',
+                'function B takes nothing returns nothing',
+                '    local integer total = 5',
                 'endfunction',
                 '',
             ].join('\n'))
             const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
             const editor = await vscode.window.showTextDocument(doc)
-            const refs = async (line, character) => {
-                const got = await until(async () => {
-                    const l = await vscode.commands.executeCommand('vscode.executeReferenceProvider', doc.uri, new vscode.Position(line, character))
-                    return l?.length ? l : null
-                }, `references at ${line}:${character}`)
-                return got.map(l => `${path.basename(l.uri.path)}:${l.range.start.line + 1}:${l.range.start.character + 1}`).sort()
-            }
-            const helper = await refs(0, 10)
-            check(helper.length === 3, `Helper: its declaration and 2 calls: ${helper.join(' ')}`)
-            const total = await refs(3, 12)
-            check(total.length === 4, `total: 4: ${total.join(' ')}`)
-            const native = await refs(6, 12)
-            check(native.filter(r => r.startsWith('Setup.j')).length === 2 && native.some(r => r.startsWith('common.j')), `DisplayTextToPlayer: 2 here and common.j's: ${native.filter(r => !r.startsWith('Blizzard.j')).join(' ')} (+${native.filter(r => r.startsWith('Blizzard.j')).length} in Blizzard.j)`)
-            editor.selection = new vscode.Selection(0, 10, 0, 10)
-            vscode.commands.executeCommand('editor.action.referenceSearch.trigger')
-            await sleep(2000)
-            await shot('references')
-            await vscode.commands.executeCommand('closeReferenceSearch')
+            const lit = await until(async () => {
+                const got = await vscode.commands.executeCommand('vscode.executeDocumentHighlights', doc.uri, new vscode.Position(2, 17))
+                return got?.length ? got : null
+            }, 'highlights of total')
+            const places = lit.map(h => `${h.range.start.line + 1}:${h.range.start.character + 1}${h.kind === vscode.DocumentHighlightKind.Write ? 'w' : 'r'}`).sort()
+            check(places.join(' ') === '2:19w 3:17r 3:9w 4:8r 7:12r', `total in A: its 5 places: ${places.join(' ')}`)
+            check(!lit.some(h => h.range.start.line === 9), 'not B\'s total')
+            check(!lit.some(h => h.range.start.line === 1 && h.range.start.character > 25), 'not the comment\'s word')
+            check(!lit.some(h => h.range.start.line === 4), 'not the string\'s')
+            const kinds = Object.fromEntries(lit.map(h => [`${h.range.start.line + 1}:${h.range.start.character + 1}`, h.kind === vscode.DocumentHighlightKind.Write ? 'write' : 'read']))
+            check(kinds['2:19'] === 'write' && kinds['3:9'] === 'write' && kinds['3:17'] === 'read' && kinds['4:8'] === 'read', `written: declared, set; read: the rest (${JSON.stringify(kinds)})`)
+            editor.selection = new vscode.Selection(2, 17, 2, 17)
+            await sleep(1500)
+            await shot('highlight')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]
