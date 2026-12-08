@@ -1068,7 +1068,14 @@ impl Workspace {
                         end: crate::document::Position { line: (m.to - 1) as u32, character: last.trim_end().encode_utf16().count() as u32 },
                     };
                     let lines = if m.from == m.to { "this line".to_string() } else { format!("these {} lines", m.to - m.from + 1) };
-                    (range, format!("a build puts {lines} into {} itself, of the map's files: they'd run twice; take them out (the lens above compares)", m.name))
+                    // Whose: the entry's own, the functions it calls.
+                    let callees: Vec<&str> = m.of.iter().map(String::as_str).filter(|f| *f != m.name).collect();
+                    let whose = match (m.of.contains(&m.name), callees.as_slice()) {
+                        (_, []) => format!("the build's {} does {lines} itself", m.name),
+                        (true, c) => format!("the build's {} does {lines} itself and in {}, which it calls", m.name, c.join(", ")),
+                        (false, c) => format!("the build's {} does {lines} in {}, which it calls", m.name, c.join(", ")),
+                    };
+                    (range, format!("{whose} (made of the map's files): here they'd run twice; take them out (the lenses above show the build's and compare)"))
                 };
                 found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
             }
@@ -1120,28 +1127,35 @@ impl Workspace {
             }
             let end = (line..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")).unwrap_or(line);
             if name != "main" && name != "config" {
-                out.push(MadeFound { name, from: line, to: end, whole: true });
+                out.push(MadeFound { name, of: Vec::new(), from: line, to: end, whole: true });
                 continue;
             }
-            let mut left: HashMap<&str, usize> = HashMap::new();
-            for l in made.lines.get(&name).into_iter().flatten() {
-                *left.entry(l.as_str()).or_default() += 1;
+            // Each statement of the build's, as many times as it's there,
+            // with the functions it's in.
+            let mut left: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (l, of) in made.lines.get(&name).into_iter().flatten() {
+                left.entry(l.as_str()).or_default().push(of.as_str());
             }
-            let mut run: Option<(usize, usize)> = None;
+            let mut run: Option<(usize, usize, Vec<String>)> = None;
             for l in line + 1..end {
-                let same = canonical(lines[l - 1]).and_then(|c| left.get_mut(c.as_str())).filter(|n| **n > 0).map(|n| *n -= 1).is_some();
-                match (same, run) {
-                    (true, Some((from, _))) => run = Some((from, l)),
-                    (true, None) => run = Some((l, l)),
-                    (false, Some((from, to))) => {
-                        out.push(MadeFound { name: name.clone(), from, to, whole: false });
-                        run = None;
+                let of = canonical(lines[l - 1]).and_then(|c| left.get_mut(c.as_str())).and_then(|v| (!v.is_empty()).then(|| v.remove(0)));
+                match (of, &mut run) {
+                    (Some(f), Some((_, to, fs))) => {
+                        *to = l;
+                        if !fs.iter().any(|x| x == f) {
+                            fs.push(f.to_string());
+                        }
                     }
-                    (false, None) => {}
+                    (Some(f), None) => run = Some((l, l, vec![f.to_string()])),
+                    (None, Some(_)) => {
+                        let (from, to, of) = run.take().expect("a run");
+                        out.push(MadeFound { name: name.clone(), of, from, to, whole: false });
+                    }
+                    (None, None) => {}
                 }
             }
-            if let Some((from, to)) = run {
-                out.push(MadeFound { name: name.clone(), from, to, whole: false });
+            if let Some((from, to, of)) = run {
+                out.push(MadeFound { name: name.clone(), of, from, to, whole: false });
             }
         }
         out
@@ -1193,7 +1207,19 @@ impl Workspace {
     pub fn made_text(&self, id: &str, name: &str) -> Result<String, String> {
         let project = self.files.get(id).and_then(|e| e.settings.clone()).ok_or("the file is of no project")?;
         match crate::build::map_part(&project, true) {
-            Ok(Some(m)) => crate::build::made_function(&m, name).ok_or_else(|| format!("a build of the map makes no {name}")),
+            Ok(Some(m)) => {
+                let mut text = crate::build::made_function(&m, name).ok_or_else(|| format!("a build of the map makes no {name}"))?;
+                // `main`, `config`: what they call of the build's too, what a
+                // deprotected script has written into them.
+                if name == "main" || name == "config" {
+                    for f in made_reached(&m, name).iter().skip(1) {
+                        if let Some(t) = crate::build::made_function(&m, f) {
+                            text += &format!("\n// The build's {name} calls it.\n{t}");
+                        }
+                    }
+                }
+                Ok(text)
+            }
             Ok(None) => Err("a build of this project makes nothing of the map's files".into()),
             Err(e) => Err(e.join("\n")),
         }
@@ -2300,34 +2326,43 @@ pub struct Made {
     /// The names of its functions.
     names: HashSet<String>,
     /// For `main` and `config`: the statements (`canonical`) the build puts
-    /// there, its own and those of the functions it calls.
-    lines: HashMap<String, Vec<String>>,
+    /// there, its own and those of the functions it calls, each with the
+    /// function it's in.
+    lines: HashMap<String, Vec<(String, String)>>,
+}
+
+/// The statements of the build's functions of `name` (`canonical`).
+fn made_body(m: &wc3_build::ir::Module, name: &str) -> Vec<String> {
+    let found: Vec<wc3_build::ir::Function> = m.functions.iter().filter(|f| f.sig.name == name).cloned().collect();
+    let text = wc3_build::jass::print_code(&wc3_build::ir::Module { functions: found, ..Default::default() });
+    text.lines().filter_map(canonical).collect()
+}
+
+/// `entry` (`main`, `config`) and the build's functions it calls, and
+/// they call, in the order they're first called: what it does.
+fn made_reached(m: &wc3_build::ir::Module, entry: &str) -> Vec<String> {
+    let names: HashSet<&str> = m.functions.iter().map(|f| f.sig.name.as_str()).collect();
+    let mut out = vec![entry.to_string()];
+    let mut k = 0;
+    while k < out.len() {
+        for l in made_body(m, &out[k].clone()) {
+            if let Some(called) = l.strip_suffix(" ( )").filter(|c| names.contains(*c) && !c.contains(' '))
+                && !out.iter().any(|o| o == called)
+            {
+                out.push(called.to_string());
+            }
+        }
+        k += 1;
+    }
+    out
 }
 
 impl Made {
     fn of(m: &wc3_build::ir::Module) -> Made {
         let names: HashSet<String> = m.functions.iter().map(|f| f.sig.name.clone()).collect();
-        let body = |name: &str| -> Vec<String> {
-            let found: Vec<wc3_build::ir::Function> = m.functions.iter().filter(|f| f.sig.name == name).cloned().collect();
-            let text = wc3_build::jass::print_code(&wc3_build::ir::Module { functions: found, ..Default::default() });
-            text.lines().filter_map(canonical).collect()
-        };
         let mut lines = HashMap::new();
         for entry in ["main", "config"] {
-            // Its own, then what it calls of the build's, once each.
-            let mut seen: HashSet<String> = HashSet::from([entry.to_string()]);
-            let mut todo = vec![entry.to_string()];
-            let mut all = Vec::new();
-            while let Some(f) = todo.pop() {
-                for l in body(&f) {
-                    if let Some(called) = l.strip_suffix(" ( )").filter(|c| names.contains(*c) && !c.contains(' '))
-                        && seen.insert(called.to_string())
-                    {
-                        todo.push(called.to_string());
-                    }
-                    all.push(l);
-                }
-            }
+            let all: Vec<(String, String)> = made_reached(m, entry).into_iter().flat_map(|f| made_body(m, &f).into_iter().map(move |l| (l, f.clone()))).collect();
             lines.insert(entry.to_string(), all);
         }
         Made { names, lines }
@@ -2339,6 +2374,9 @@ impl Made {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MadeFound {
     pub name: String,
+    /// A run's: the build's functions its lines are of (`config`'s own,
+    /// `InitCustomTeams` it calls ...).
+    pub of: Vec<String>,
     /// 1-based, both in.
     pub from: usize,
     pub to: usize,

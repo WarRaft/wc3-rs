@@ -3685,8 +3685,6 @@ function registerBuild(context, binary) {
  */
 function registerMade(context) {
     const lenses = new EventEmitter()
-    /** Each file's last lenses the server gave: `{name, line}`. */
-    const last = new Map()
     const changed = new EventEmitter()
     const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
     const clean = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: `clean ${name}`})
@@ -3699,7 +3697,7 @@ function registerMade(context) {
         changed,
         // The server has read the file again: its lenses, its compared copy.
         languages.onDidChangeDiagnostics(e => {
-            lenses.fire()
+            if (e.uris.some(u => u.scheme === 'file' && window.visibleTextEditors.some(ed => ed.document.uri.toString() === u.toString()))) lenses.fire()
             for (const uri of e.uris) {
                 if (uri.scheme !== 'file') continue
                 for (const doc of workspace.textDocuments) {
@@ -3709,13 +3707,20 @@ function registerMade(context) {
         }),
         languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
             onDidChangeCodeLenses: lenses.event,
-            async provideCodeLenses(doc) {
-                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'made')
-                let made = last.get(doc.uri.toString()) ?? []
-                // No answer (the server busy): the last ones stay.
-                if (answer) {
-                    try { made = JSON.parse(answer.text || '[]') } catch { /* kept */ }
-                    last.set(doc.uri.toString(), made)
+            // Of the server's `made-by-build` problems, which come with the
+            // file's highlighting: no query waiting behind its analysis.
+            provideCodeLenses(doc) {
+                const made = []
+                for (const d of languages.getDiagnostics(doc.uri)) {
+                    if ((d.code?.value ?? d.code) !== 'made-by-build') continue
+                    // A function's at its name; a run's in main or config.
+                    let line = d.range.start.line
+                    let name = /^(\w+):/.exec(d.message)?.[1]
+                    if (!/^function\s/.test(doc.lineAt(line).text.trim())) {
+                        while (line > 0 && !/^\s*function\s/.test(doc.lineAt(line).text)) line--
+                        name = /^\s*function\s+(\w+)/.exec(doc.lineAt(line).text)?.[1]
+                    }
+                    if (name && !made.some(m => m.line === line)) made.push({name, line})
                 }
                 return made.flatMap(m => {
                     const at = new Range(m.line, 0, m.line, 0)
