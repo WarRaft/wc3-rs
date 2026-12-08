@@ -125,7 +125,11 @@ fn a_games_native_described_by_the_projects_jassdoc() {
     ws.take_reports();
     let main = tmp.0.join("p/main.j").to_string_lossy().into_owned();
     let a = answer(&ws, QueryKind::Hover, &main, Position::new(4, 22), "");
-    assert!(a.text.starts_with("```jass\nnative GetUnitX") && a.text.ends_with("Where it stands.\n\n- `whichUnit` *(unit id)*"), "{}", a.text);
+    assert!(a.text.starts_with("```jass\nnative GetUnitX") && a.text.contains("Where it stands.\n\n- `whichUnit` *(unit id)*"), "{}", a.text);
+    // Then its post on the site: its comments.
+    let url = jass_rs::declarations::post_url("GetUnitX").expect("the base has GetUnitX");
+    assert!(a.text.ends_with(&format!("\n\n[warraft.org: GetUnitX, comments]({url})")), "{}", a.text);
+    assert!(url.starts_with("https://warraft.org/post/"), "{url}");
 }
 
 #[test]

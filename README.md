@@ -95,7 +95,9 @@ Open, in priority order (details in the sections below):
   `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
   descriptions are warraft.org's posts, built in (jass-rs
   `declarations.rs`, made by its `declarations.sh`): the editor needs no
-  network; `[project] jassdoc=` is a folder over them (to go).
+  network; `[project] jassdoc=` is a folder over them (to go). A hover
+  on one of the game's ends with a link to its post (its comments, what
+  others found): `[warraft.org: Name, comments](…/post/<id>)`.
 - **Low priority, needing research** (World Editor's own ways, found from
   Blizzard's maps): the shadow map `war3map.shd` (not made; best model
   67% of cells: "The shadow map" in World Editor); the minimap picture

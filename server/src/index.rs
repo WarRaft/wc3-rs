@@ -707,6 +707,7 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
         if let Some(d) = base.and_then(|b| b.get(&target.name)).filter(|d| !d.is_empty()) {
             text += &format!("\n\n{}", d.markdown());
         }
+        text += &site_link(&target.name);
         return text;
     }
     let mut parts = Vec::new();
@@ -728,12 +729,21 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
         if let Some(d) = described {
             part += &format!("\n\n{}", d.markdown());
         }
+        if ws.is_game(id) {
+            part += &site_link(&o.name);
+        }
         parts.push(part);
     }
     if decls.len() > MAX_HOVER {
         parts.push(format!("*and {} more declarations*", decls.len() - MAX_HOVER));
     }
     parts.join("\n\n---\n\n")
+}
+
+/// The game's declaration `name`'s post on warraft.org (its comments,
+/// what others found), as a hover's last line; empty when it has none.
+fn site_link(name: &str) -> String {
+    jass_rs::declarations::post_url(name).map_or(String::new(), |url| format!("\n\n[warraft.org: {name}, comments]({url})"))
 }
 
 /// A rawcode literal (`'hfoo'`) passed where a function's doc comment
