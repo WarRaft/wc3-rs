@@ -104,3 +104,27 @@ fn actions_at_the_lines_asked() {
     let none: serde_json::Value = serde_json::from_str(&actions(&ws, &id, 2, 2)).unwrap();
     assert!(none.as_array().unwrap().iter().all(|a| a["name"] != "redundant-parentheses"), "{none}");
 }
+
+#[test]
+fn actions_in_zinc_lua_and_angelscript() {
+    let (tmp, ws) = workspace(
+        "fix-actions-langs",
+        "[code]\nsources=src\n",
+        &[
+            ("src/a.zn", "//! zinc\nlibrary A {\n    function F() {\n        integer a = 1;\n        if (true) { F(); } else {}\n    }\n}\n//! endzinc\n"),
+            ("src/b.lua", "local function f()\n  local a = 1\n  if x then f() else end\nend\nf()\n"),
+            ("src/c.as", "void f() {\n  int a = 1;\n  if (true) { f(); } else {}\n}\n"),
+        ],
+    );
+    let names = |file: &str, line: u32| -> Vec<String> {
+        let got: serde_json::Value = serde_json::from_str(&actions(&ws, &id(&tmp, file), line, line)).unwrap();
+        got.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(names("src/a.zn", 3), ["unused-local"]);
+    assert_eq!(names("src/a.zn", 4), ["empty-else"]);
+    assert_eq!(names("src/b.lua", 1), ["unused-local"]);
+    assert_eq!(names("src/b.lua", 2), ["empty-else"]);
+    assert_eq!(names("src/c.as", 1), ["unused-local"]);
+    assert_eq!(names("src/c.as", 2), ["empty-else"]);
+    assert!(names("src/c.as", 0).is_empty());
+}

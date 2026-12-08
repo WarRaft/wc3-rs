@@ -66,30 +66,47 @@ pub fn fixed(doc: &Document, project: Option<&Project>) -> jass_rs::fix::Fixed {
     }
 }
 
-/// Fix's code actions in JASS file `id` (the editor's light bulb): the
-/// fixes on for it ([`fixing`]) that change its 0-based lines `from..=to`,
-/// each place alone, as JSON: `[{name, title, edits: [[start line, start
+/// The quick fixes of file `id` (the editor's light bulb) that change its
+/// 0-based lines `from..=to`: JASS's Fix's fixes on for it ([`fixing`]),
+/// one action a fix; Zinc's, Lua's, AngelScript's `parser_rs::quickfix`
+/// ones (an empty `else`, an unused local, a modifier that does nothing),
+/// each place alone. As JSON: `[{name, title, edits: [[start line, start
 /// character, end line, end character, text]]}]` (UTF-16 positions).
 pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
-    let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return "[]".into() };
-    let Some((dialect, on)) = fixing(doc, ws.settings(id)) else { return "[]".into() };
+    let Some((doc, _)) = ws.file(id) else { return "[]".into() };
+    let (from, to) = (from as usize + 1, to as usize + 1);
+    // Each language's: (name, title, edits).
+    let found: Vec<(&str, &str, Vec<parser_rs::Edit>)> = match doc.language {
+        Language::Jass => {
+            let Some((dialect, on)) = fixing(doc, ws.settings(id)) else { return "[]".into() };
+            jass_rs::fix::actions(&doc.text, dialect, on, from, to).into_iter().map(|a| (a.kind.name, a.kind.title(), a.edits)).collect()
+        }
+        Language::Zinc => other(zinc_rs::fix::actions(&doc.text, from, to)),
+        Language::Lua => other(lua_rs::fix::actions(&doc.text, from, to)),
+        Language::AngelScript => other(as_rs::fix::actions_with_types(&doc.text, Some(&ws.as_types_seen()), from, to)),
+        _ => return "[]".into(),
+    };
     let lines = crate::document::LineIndex::new(&doc.text);
-    let found = jass_rs::fix::actions(&doc.text, dialect, on, from as usize + 1, to as usize + 1);
     let list: Vec<serde_json::Value> = found
         .iter()
-        .map(|a| {
-            let edits: Vec<serde_json::Value> = a
-                .edits
+        .map(|(name, title, edits)| {
+            let edits: Vec<serde_json::Value> = edits
                 .iter()
                 .map(|e| {
                     let r = lines.span(&doc.text, e.span);
                     json!([r.start.line, r.start.character, r.end.line, r.end.character, e.text])
                 })
                 .collect();
-            json!({ "name": a.kind.name, "title": a.kind.title(), "edits": edits })
+            json!({ "name": name, "title": title, "edits": edits })
         })
         .collect();
     serde_json::Value::Array(list).to_string()
+}
+
+/// Zinc's, Lua's, AngelScript's quick fixes (`parser_rs::quickfix`), as
+/// JASS's are listed.
+fn other(found: Vec<parser_rs::quickfix::Action>) -> Vec<(&'static str, &'static str, Vec<parser_rs::Edit>)> {
+    found.into_iter().map(|a| (a.name, a.title, a.edits)).collect()
 }
 
 /// How `doc` is fixed: its dialect and which fixes are on (the project's

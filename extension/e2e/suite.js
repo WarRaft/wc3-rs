@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['actions']
+const CURRENT = ['actions-langs']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,57 +88,49 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'actions', run: async () => {
-            log('the light bulb: Fix\'s fixes at the cursor\'s line, one a fix; applied; none on a line with nothing to fix')
-            const file = path.join(root, 'triggers', 'Setup.j')
-            fs.writeFileSync(file, [
-                'function A takes nothing returns nothing',
-                '    if (1 < 2) then',
-                '        call BJDebugMsg("a")',
-                '    else',
-                '    endif',
-                '    if (2 < 3) then',
-                '        call BJDebugMsg("b")',
-                '    endif',
-                'endfunction',
-                '',
-            ].join('\n'))
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
-            const editor = await vscode.window.showTextDocument(doc)
-            const at = async (line, wanted = true) => {
-                const range = new vscode.Range(line, 6, line, 6)
-                if (!wanted) {
-                    await sleep(1000)
-                    return await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, vscode.CodeActionKind.QuickFix.value) ?? []
-                }
-                return await until(async () => {
+        {name: 'actions-langs', run: async () => {
+            log('the light bulb in Zinc, Lua, AngelScript: an unused local, an empty else; applied')
+            const files = {
+                'Fixes.zn': ['//! zinc', 'library Fixes {', '    function F() {', '        integer a = 1;', '        if (true) { F(); } else {}', '    }', '}', '//! endzinc', ''],
+                'fixes.lua': ['local function f()', '  local a = 1', '  if x then f() else end', 'end', 'f()', ''],
+                'fixes.as': ['void f() {', '  int a = 1;', '  if (true) { f(); } else {}', '}', ''],
+            }
+            let shown
+            for (const [name, lines] of Object.entries(files)) {
+                const file = path.join(root, 'src', name)
+                fs.mkdirSync(path.dirname(file), {recursive: true})
+                fs.writeFileSync(file, lines.join('\n'))
+                const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
+                shown = await vscode.window.showTextDocument(doc)
+                const local = lines.findIndex(l => /\ba = 1/.test(l))
+                const branch = lines.findIndex(l => /else/.test(l))
+                const at = line => until(async () => {
                     let got
                     try {
-                        got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, vscode.CodeActionKind.QuickFix.value)
+                        got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, new vscode.Range(line, 2, line, 2), vscode.CodeActionKind.QuickFix.value)
                     } catch {
                         // Canceled while the file opens: asked again.
                         return null
                     }
                     return got?.length ? got : null
-                }, `actions at line ${line + 1}`)
+                }, `actions in ${name} at ${line + 1}`)
+                const l = (await at(local)).map(a => a.title)
+                check(l.includes('Remove the unused local'), `${name} line ${local + 1}: ${l.join(' | ')}`)
+                const e = await at(branch)
+                check(e.some(a => /empty 'else'/.test(a.title)), `${name} line ${branch + 1}: ${e.map(a => a.title).join(' | ')}`)
+                await vscode.workspace.applyEdit(e.find(a => /empty 'else'/.test(a.title)).edit)
+                check(!/else/.test(doc.getText()), `${name}: its else gone: ${doc.lineAt(branch).text.trim()}`)
+                if (name === 'fixes.lua') {
+                    shown.selection = new vscode.Selection(local, 4, local, 4)
+                    await at(local)
+                    vscode.commands.executeCommand('editor.action.quickFix')
+                    await sleep(1500)
+                    await shot('actions-lua')
+                    await vscode.commands.executeCommand('hideCodeActionWidget')
+                }
+                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+                fs.rmSync(file)
             }
-            const two = await at(1)
-            const titles = two.map(a => a.title)
-            check(titles.includes('Remove the redundant parentheses'), `line 2: ${titles.join(' | ')}`)
-            check(titles.at(-1) === 'Fix the whole file (WC3 Fix)', 'and the whole file\'s Fix last')
-            const else_ = (await at(3)).map(a => a.title)
-            check(else_.some(t => /empty 'else'/.test(t)), `line 4: ${else_.join(' | ')}`)
-            const none = await at(2, false)
-            check(!none.some(a => a.title === 'Remove the redundant parentheses'), `line 3: no parentheses (${none.map(a => a.title).join(' | ') || 'nothing'})`)
-            await vscode.workspace.applyEdit(two.find(a => a.title === 'Remove the redundant parentheses').edit)
-            check(doc.lineAt(1).text === '    if 1 < 2 then' && doc.lineAt(5).text === '    if (2 < 3) then', `applied on its line alone: ${doc.lineAt(1).text.trim()} / ${doc.lineAt(5).text.trim()}`)
-            editor.selection = new vscode.Selection(5, 6, 5, 6)
-            await at(5)
-            vscode.commands.executeCommand('editor.action.quickFix')
-            await sleep(1500)
-            await shot('actions')
-            await vscode.commands.executeCommand('hideCodeActionWidget')
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
     ]

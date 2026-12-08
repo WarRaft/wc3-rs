@@ -1174,10 +1174,10 @@ function registerFormatting(context) {
 
 /**
  * Quick fixes (the light bulb): the ones the server sent with the
- * diagnostics at the cursor (removing an empty `else`, say), and Fix's
- * fixes that change the lines selected (`QUERY.ACTIONS`: each place alone,
- * proved to keep the program), with the whole file's Fix (`wc3.fix`)
- * after them.
+ * diagnostics at the cursor (removing an empty `else`, say), and those
+ * that change the lines selected (`QUERY.ACTIONS`, proved to keep the
+ * program: JASS's Fix's fixes, then the whole file's Fix, `wc3.fix`;
+ * Zinc's, Lua's, AngelScript's empty `else`, unused local ...).
  *
  * @param {import('vscode').ExtensionContext} context
  */
@@ -1198,7 +1198,7 @@ function registerFixes(context) {
                 action.isPreferred = true
                 return [action]
             })
-            if (doc.languageId !== 'jass' || asPiece(doc) || !hasPath(doc.uri)) return fromDiagnostics
+            if (!['jass', 'zinc', 'lua', 'angelscript'].includes(doc.languageId) || asPiece(doc) || !hasPath(doc.uri)) return fromDiagnostics
             if (ctx.only && !ctx.only.contains(CodeActionKind.QuickFix)) return fromDiagnostics
             const answer = await query(QUERY.ACTIONS, idOf(doc), {line: range.start.line, character: 0}, String(range.end.line))
             const found = JSON.parse(answer?.text || '[]')
@@ -1210,6 +1210,8 @@ function registerFixes(context) {
                 for (const [sl, sc, el, ec, text] of f.edits) action.edit.replace(doc.uri, new Range(sl, sc, el, ec), text)
                 return action
             })
+            // Fix (of the whole file) is JASS's.
+            if (doc.languageId !== 'jass') return [...fromDiagnostics, ...offered]
             if (!offered.length && !fromDiagnostics.length) return []
             const all = new CodeAction('Fix the whole file (WC3 Fix)', CodeActionKind.QuickFix)
             all.command = {command: 'wc3.fix', title: 'WC3 Fix'}

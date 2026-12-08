@@ -895,6 +895,17 @@ impl Workspace {
     /// (`as_cpp::wc3::types`, kept while the natives stay the same), the
     /// types its AngelScript files declare): as-rs asks them where
     /// AngelScript's parser does.
+    /// The AngelScript types known without reading the game again: the
+    /// host's last read (`as_types`') and those every AngelScript file
+    /// here declares. For what reads one file now (its quick fixes).
+    pub fn as_types_seen(&self) -> HashSet<String> {
+        let mut types: HashSet<String> = self.as_host_types.as_ref().map(|(_, t)| t.iter().cloned().collect()).unwrap_or_default();
+        for e in self.files.values().filter(|e| !e.game && e.doc.language == Language::AngelScript) {
+            types.extend(as_rs::declared_types(&e.doc.text));
+        }
+        types
+    }
+
     fn as_types(&mut self, ids: &[String]) -> HashMap<String, Arc<HashSet<String>>> {
         let mut out = HashMap::new();
         let mut by_map: HashMap<crate::game::Lookup, Arc<HashSet<String>>> = HashMap::new();
