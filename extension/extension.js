@@ -3677,8 +3677,8 @@ function registerBuild(context, binary) {
 
 /**
  * Merging a deprotected script's `main` and `config` with what the build
- * makes of the map's files: a lens at the top of a JASS file that has
- * them opens a diff, on the left the file's two functions (editable),
+ * makes of the map's files: a button in the editor's title of a JASS file
+ * that has them opens a diff, on the left the file's two functions (editable),
  * on the right the build's, each with what it calls of the map's part
  * put in (`InitCustomTeams`, `CreateAllUnits` ...), so they compare line
  * by line whatever order the calls were in. What the build does taken
@@ -3764,18 +3764,6 @@ function registerMade(context) {
         // Not each keystroke (a 34k-line script read whole): on save.
         workspace.onDidSaveTextDocument(d => { if (d === window.activeTextEditor?.document) key() }),
         changed,
-        languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
-            provideCodeLenses(doc) {
-                const text = doc.getText()
-                if (!/^\s*function\s+(main|config)\b/m.test(text)) return []
-                return [new CodeLens(new Range(0, 0, 0, 0), {
-                    title: '$(diff) Merge main and config with what the build makes',
-                    tooltip: 'Your main and config beside the build\'s (made of the map\'s files), what they call put in: take out what the build does, then Apply',
-                    command: 'wc3.mergeMade',
-                    arguments: [doc.uri],
-                })]
-            },
-        }),
         languages.registerCodeLensProvider([{scheme: MERGE_SCHEME}], {
             provideCodeLenses(doc) {
                 const at = new Range(0, 0, 0, 0)

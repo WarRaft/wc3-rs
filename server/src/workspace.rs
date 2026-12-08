@@ -1064,7 +1064,7 @@ impl Workspace {
                     continue;
                 }
                 let Some(range) = name_range(text, line + 1, &name) else { continue };
-                let message = format!("{name}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out (the lens at the top of the file merges main and config with the build's)");
+                let message = format!("{name}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out (the Merge button in the editor's title merges main and config with the build's)");
                 found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
             }
             out.push((id.clone(), found));

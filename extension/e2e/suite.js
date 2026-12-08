@@ -115,12 +115,8 @@ async function steps(only) {
             await sleep(1000)
             const all = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
             check(all.length === 1 && said[0].range.start.line === 0 && said[0].severity === vscode.DiagnosticSeverity.Error, `one error, at InitCustomTeams: ${all.map(d => `${d.range.start.line + 1} ${d.message}`).join(' | ')}`)
-            const lenses = await until(async () => {
-                const got = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
-                const made = (got || []).filter(l => l.command?.command === 'wc3.mergeMade')
-                return made.length ? made : null
-            }, 'the merge lens')
-            check(lenses.length === 1 && lenses[0].range.start.line === 0, `one lens over the file: ${lenses[0].command.title}`)
+            const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
+            check(!(lenses || []).some(l => l.command?.command === 'wc3.mergeMade'), 'no lens over the file: the button in the title only')
             // The title's button: the same command, of the active file.
             await vscode.commands.executeCommand('wc3.mergeMade')
             const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3merge' && d.getText().length > 0), 'the merge\'s left')
