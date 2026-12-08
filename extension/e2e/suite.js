@@ -134,12 +134,8 @@ async function steps(only) {
             const problems = [...vscode.languages.getDiagnostics(left.uri), ...vscode.languages.getDiagnostics(right.uri)]
             check(problems.length === 0, `both highlighted, no problems said: ${problems.slice(0, 5).map(d => `${d.source}/${d.code?.value ?? d.code}: ${d.message}`).join(' | ')}`)
             // The left side typed in, as a person would.
-            const typing = await until(async () => {
-                await vscode.commands.executeCommand('workbench.action.compareEditor.focusSecondarySide')
-                await sleep(200)
-                const ed = vscode.window.activeTextEditor
-                return ed?.document.uri.scheme === 'wc3merge' ? ed : null
-            }, 'the left side focused', 10000).catch(() => vscode.window.activeTextEditor)
+            const typing = await until(() => vscode.window.activeTextEditor?.document.uri.scheme === 'wc3merge' && vscode.window.activeTextEditor, 'the left side focused', 10000).catch(() => vscode.window.activeTextEditor)
+            check(vscode.window.visibleTextEditors.some(e => e.document.uri.scheme === 'wc3made' && e.viewColumn !== typing?.viewColumn), 'the build\'s beside it')
             check(typing?.document.uri.scheme === 'wc3merge', `the left side focused: ${typing?.document.uri.toString()}`)
             typing.selection = new vscode.Selection(1, 0, 1, 0)
             await vscode.commands.executeCommand('type', {text: '// mine\n'})
@@ -156,7 +152,7 @@ async function steps(only) {
             const want = 'function Added takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call DoNotSaveReplay()\nendfunction\n'
             await until(() => doc.getText() === want, `applied: ${JSON.stringify(doc.getText())}`, 10000)
             check(true, `applied, InitCustomTeams and config gone, Added kept: ${JSON.stringify(doc.getText())}`)
-            check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.input?.original?.scheme === 'wc3merge')), 'the diff closed')
+            check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => ['wc3merge', 'wc3made'].includes(t.input?.uri?.scheme))), 'both closed')
             await sleep(1000)
             await shot('made-applied-title-button')
             await vscode.commands.executeCommand('workbench.action.files.revert')

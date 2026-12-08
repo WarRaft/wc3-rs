@@ -3703,7 +3703,9 @@ function registerMade(context) {
         for (const group of window.tabGroups.all) {
             for (const tab of group.tabs) {
                 const input = tab.input
-                if (input?.original?.toString() === uri.toString() || input?.modified?.toString() === uri.toString() || input?.uri?.toString() === uri.toString()) await window.tabGroups.close(tab)
+                // Both sides: the merge's of the same file.
+                const of = input?.uri ?? input?.modified
+                if (of && (of.scheme === MERGE_SCHEME || of.scheme === MADE_SCHEME) && of.query === uri.query) await window.tabGroups.close(tab)
             }
         }
     }
@@ -3715,7 +3717,49 @@ function registerMade(context) {
         if (v !== shownKey) commands.executeCommand('setContext', 'wc3.mergeable', shownKey = v)
     }
     key()
+    // The same lines on both sides (each once, as many times as on the
+    // other; `function`, `endfunction`, comments, blank lines aside): red,
+    // to be taken out of the left.
+    const same = window.createTextEditorDecorationType({
+        backgroundColor: 'rgba(255, 60, 60, 0.22)',
+        isWholeLine: true,
+        overviewRulerColor: 'rgba(255, 60, 60, 0.8)',
+        overviewRulerLane: 4,
+    })
+    const plain = t => !t || t.startsWith('//') || /^(function|endfunction)\b/.test(t)
+    const sameLines = (a, b) => {
+        const left = new Map()
+        b.split('\n').forEach(l => { const t = l.trim(); if (!plain(t)) left.set(t, (left.get(t) ?? 0) + 1) })
+        const out = []
+        a.split('\n').forEach((l, k) => {
+            const t = l.trim()
+            const n = left.get(t)
+            if (!plain(t) && n) {
+                left.set(t, n - 1)
+                out.push(new Range(k, 0, k, 0))
+            }
+        })
+        return out
+    }
+    const mark = () => {
+        for (const ed of window.visibleTextEditors) {
+            const uri = ed.document.uri
+            if (uri.scheme !== MERGE_SCHEME && uri.scheme !== MADE_SCHEME) continue
+            const t = of(uri)
+            if (!t) continue
+            const l = uri.scheme === MERGE_SCHEME ? ed.document.getText() : workspace.textDocuments.find(d => d.uri.toString() === left(Uri.parse(uri.query)).toString())?.getText() ?? t.left
+            ed.setDecorations(same, uri.scheme === MERGE_SCHEME ? sameLines(l, t.right) : sameLines(t.right, l))
+        }
+    }
+    let marking
     context.subscriptions.push(
+        same,
+        window.onDidChangeVisibleTextEditors(mark),
+        workspace.onDidChangeTextDocument(e => {
+            if (e.document.uri.scheme !== MERGE_SCHEME) return
+            clearTimeout(marking)
+            marking = setTimeout(mark, 150)
+        }),
         window.onDidChangeActiveTextEditor(key),
         // Not each keystroke (a 34k-line script read whole): on save.
         workspace.onDidSaveTextDocument(d => { if (d === window.activeTextEditor?.document) key() }),
@@ -3781,7 +3825,10 @@ function registerMade(context) {
             const l = left(src)
             changed.fire([{type: FileChangeType.Changed, uri: l}])
             for (const uri of [l, right(src)]) await languages.setTextDocumentLanguage(await workspace.openTextDocument(uri), 'jass')
-            await commands.executeCommand('vscode.diff', l, right(src), `${path.basename(src.fsPath)}: yours ↔ what the build makes`)
+            // Side by side, not a diff: what's the same is what's marked.
+            await window.showTextDocument(l, {preview: false})
+            await window.showTextDocument(right(src), {viewColumn: ViewColumn.Beside, preview: false, preserveFocus: true})
+            mark()
         }),
         // From its lens (the left's URI) or the title's button (the
         // diff's right): the merge of the file both are of.

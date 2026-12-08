@@ -1763,6 +1763,9 @@ fn a_function_the_build_makes_is_said_and_merged() {
         "endfunction",
         "function Mine takes nothing returns nothing",
         "endfunction",
+        "function InitGlobals takes nothing returns nothing",
+        "    set g = 1",
+        "endfunction",
         "function config",
         "    SetMapName(\"Arena\")",
         "    call Mine()",
@@ -1770,6 +1773,7 @@ fn a_function_the_build_makes_is_said_and_merged() {
         "endfunction",
         "function main takes nothing returns nothing",
         "    call InitBlizzard()",
+        "    call InitGlobals()",
         "    call Mine()",
         "endfunction",
         "",
@@ -1788,23 +1792,26 @@ fn a_function_the_build_makes_is_said_and_merged() {
     }
     // The function the build makes, by its name: main's, config's lines aren't.
     assert_eq!(said, vec![(3, 9)]);
+    // Your own InitGlobals (no triggers' variables: the build makes none)
+    // put in on both sides, after InitBlizzard as World Editor's main has it.
     let id = path_id(&src);
     let (left, right) = ws.merge_views(&id).unwrap();
     // Yours: what config calls of the map's part put in.
     let mine = left.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(
         mine,
-        "function config\n    local integer i\n    SetMapName(\"Arena\")\n    call Mine()\n    set i = 0\n    SetPlayerTeam(Player(i), 0)\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call Mine()\nendfunction"
+        "function config\n    local integer i\n    SetMapName(\"Arena\")\n    call Mine()\n    set i = 0\n    SetPlayerTeam(Player(i), 0)\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    set g = 1\n    call Mine()\nendfunction"
     );
     // The build's: the same, written as yours where alike.
-    assert!(right.contains("function config\n") && right.contains("    SetMapName(\"Arena\")\n") && right.contains("SetPlayerTeam(Player(0), 0)") && right.contains("    call InitBlizzard()\n"), "{right}");
+    assert!(right.contains("function config\n") && right.contains("    SetMapName(\"Arena\")\n") && right.contains("SetPlayerTeam(Player(0), 0)") && right.contains("    call InitBlizzard()\n    set g = 1\n"), "{right}");
     assert!(!right.contains("call InitCustomTeams()"), "{right}");
     // Merged: the build's taken out, a function added.
     let merged = format!("{}\nfunction Added takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call Mine()\nendfunction\n", left.lines().next().unwrap());
     let text = ws.merge_apply(&id, &merged).unwrap();
     assert_eq!(
         text,
-        "globals\n    integer g = 0\nendglobals\nfunction Mine takes nothing returns nothing\nendfunction\nfunction Added takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call Mine()\nendfunction\n"
+        // InitGlobals' lines taken out: called again.
+        "globals\n    integer g = 0\nendglobals\nfunction Mine takes nothing returns nothing\nendfunction\nfunction InitGlobals takes nothing returns nothing\n    set g = 1\nendfunction\nfunction Added takes nothing returns nothing\nendfunction\nfunction config\n    call Mine()\nendfunction\nfunction main takes nothing returns nothing\n    call InitGlobals()\n    call Mine()\nendfunction\n"
     );
 }
 
