@@ -333,6 +333,16 @@ fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
         .filter_map(|o| crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col).map(|end| (o.line, end)))
         .filter(|(_, end)| *end >= line)
         .max_by_key(|(start, _)| *start);
+    // The file's libraries and scopes, each its lines: a `private` name is
+    // its innermost one's alone.
+    let libraries: Vec<(usize, usize)> = own
+        .iter()
+        .filter(|o| o.declaration && matches!(o.kind, SymbolKind::Library | SymbolKind::Namespace))
+        .filter_map(|o| crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col).map(|end| (o.line, end)))
+        .collect();
+    let private_here = |at: usize| {
+        libraries.iter().filter(|(a, b)| *a <= at && at <= *b).max_by_key(|(a, _)| *a).is_some_and(|(a, b)| *a <= line && line <= *b)
+    };
     let mut found: Vec<(&str, &Document, &Occurrence, String)> = Vec::new();
     for (fid, d, symbols) in ws.scope(id) {
         for o in symbols.iter().filter(|o| o.declaration && o.scope != Scope::Data) {
@@ -340,6 +350,12 @@ fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
                 // Its function's own, declared by the cursor's line.
                 let inside = fid == id && function.is_some_and(|(a, b)| a <= o.line && o.line <= b) && o.line <= line;
                 if !inside {
+                    continue;
+                }
+                o.name.clone()
+            } else if matches!(o.scope, Scope::Local(_)) {
+                // `private`: only inside its library or scope.
+                if fid != id || !private_here(o.line) {
                     continue;
                 }
                 o.name.clone()

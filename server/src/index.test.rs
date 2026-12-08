@@ -499,3 +499,19 @@ fn names_complete_what_the_file_sees() {
     // In a comment: nothing.
     assert!(at(6, 10).locations.is_empty());
 }
+
+#[test]
+fn a_private_name_completes_only_in_its_library() {
+    let lib = "library A\n    private function Hidden takes nothing returns nothing\n    endfunction\n    function Open takes nothing returns nothing\n        call \n    endfunction\nendlibrary\nfunction Outside takes nothing returns nothing\n    call \nendfunction\n";
+    let other = "library B\n    function Elsewhere takes nothing returns nothing\n        call \n    endfunction\nendlibrary\n";
+    let (tmp, ws) = workspace("index-private", &[("a.j", lib), ("b.j", other)]);
+    let names = |file: &str, line, character| -> Vec<String> {
+        answer(&ws, QueryKind::Completion, &id(&tmp, file), Position::new(line, character), "").locations.into_iter().map(|l| l.name).collect()
+    };
+    let inside = names("a.j", 4, 13);
+    assert!(inside.contains(&"Hidden".to_string()) && inside.contains(&"Open".to_string()), "{inside:?}");
+    let after = names("a.j", 8, 9);
+    assert!(!after.contains(&"Hidden".to_string()) && after.contains(&"Open".to_string()), "{after:?}");
+    let elsewhere = names("b.j", 2, 13);
+    assert!(!elsewhere.contains(&"Hidden".to_string()) && elsewhere.contains(&"Open".to_string()), "{elsewhere:?}");
+}
