@@ -320,6 +320,12 @@
         "title": "Discard the Merge",
         "category": "WC3",
         "icon": "$(close)"
+      },
+      {
+        "command": "wc3.mergeMade",
+        "title": "Merge main and config with what the build makes",
+        "category": "WC3",
+        "icon": "$(git-merge)"
       }
     ],
     "customEditors": [
@@ -647,6 +653,10 @@
         {
           "command": "wc3.mergeDiscard",
           "when": "false"
+        },
+        {
+          "command": "wc3.mergeMade",
+          "when": "wc3.mergeable"
         }
       ],
       "view/title": [
@@ -929,6 +939,11 @@
           "command": "wc3.mergeDiscard",
           "when": "resourceScheme == wc3merge || resourceScheme == wc3made",
           "group": "navigation@2"
+        },
+        {
+          "command": "wc3.mergeMade",
+          "when": "wc3.mergeable && resourceScheme == file && !isInDiffEditor",
+          "group": "navigation@1"
         }
       ]
     },

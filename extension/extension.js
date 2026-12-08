@@ -3707,7 +3707,18 @@ function registerMade(context) {
             }
         }
     }
+    // The title's button: on a JASS file with main or config.
+    const mergeable = doc => doc?.languageId === 'jass' && doc.uri.scheme === 'file' && /^\s*function\s+(main|config)\b/m.test(doc.getText())
+    let shownKey
+    const key = () => {
+        const v = mergeable(window.activeTextEditor?.document)
+        if (v !== shownKey) commands.executeCommand('setContext', 'wc3.mergeable', shownKey = v)
+    }
+    key()
     context.subscriptions.push(
+        window.onDidChangeActiveTextEditor(key),
+        // Not each keystroke (a 34k-line script read whole): on save.
+        workspace.onDidSaveTextDocument(d => { if (d === window.activeTextEditor?.document) key() }),
         changed,
         languages.registerCodeLensProvider([{language: 'jass', scheme: 'file'}], {
             provideCodeLenses(doc) {
@@ -3760,6 +3771,8 @@ function registerMade(context) {
             provideTextDocumentContent: uri => of(uri)?.right ?? '// Open the merge again from its file.\n',
         }),
         commands.registerCommand('wc3.mergeMade', async src => {
+            src = src ?? window.activeTextEditor?.document.uri
+            if (!src) return
             const doc = await sourceOf({query: src.toString()})
             const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'merge', FIX_TIMEOUT_MS)
             const v = answer ? JSON.parse(answer.text) : {error: 'the language server did not answer'}

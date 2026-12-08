@@ -121,7 +121,8 @@ async function steps(only) {
                 return made.length ? made : null
             }, 'the merge lens')
             check(lenses.length === 1 && lenses[0].range.start.line === 0, `one lens over the file: ${lenses[0].command.title}`)
-            await vscode.commands.executeCommand(lenses[0].command.command, ...lenses[0].command.arguments)
+            // The title's button: the same command, of the active file.
+            await vscode.commands.executeCommand('wc3.mergeMade')
             const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3merge' && d.getText().length > 0), 'the merge\'s left')
             const right = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.getText().length > 0), 'the merge\'s right')
             const body = t => t.split('\n').slice(1).join('\n')
@@ -133,8 +134,12 @@ async function steps(only) {
             const problems = [...vscode.languages.getDiagnostics(left.uri), ...vscode.languages.getDiagnostics(right.uri)]
             check(problems.length === 0, `both highlighted, no problems said: ${problems.slice(0, 5).map(d => `${d.source}/${d.code?.value ?? d.code}: ${d.message}`).join(' | ')}`)
             // The left side typed in, as a person would.
-            await vscode.commands.executeCommand('workbench.action.compareEditor.focusSecondarySide')
-            const typing = vscode.window.activeTextEditor
+            const typing = await until(async () => {
+                await vscode.commands.executeCommand('workbench.action.compareEditor.focusSecondarySide')
+                await sleep(200)
+                const ed = vscode.window.activeTextEditor
+                return ed?.document.uri.scheme === 'wc3merge' ? ed : null
+            }, 'the left side focused', 10000).catch(() => vscode.window.activeTextEditor)
             check(typing?.document.uri.scheme === 'wc3merge', `the left side focused: ${typing?.document.uri.toString()}`)
             typing.selection = new vscode.Selection(1, 0, 1, 0)
             await vscode.commands.executeCommand('type', {text: '// mine\n'})
@@ -153,7 +158,7 @@ async function steps(only) {
             check(true, `applied, InitCustomTeams and config gone, Added kept: ${JSON.stringify(doc.getText())}`)
             check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.input?.original?.scheme === 'wc3merge')), 'the diff closed')
             await sleep(1000)
-            await shot('made-applied')
+            await shot('made-applied-title-button')
             await vscode.commands.executeCommand('workbench.action.files.revert')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(file)
