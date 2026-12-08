@@ -629,13 +629,12 @@ impl Workspace {
         let results = parallel_map(&jobs, |(id, entry, project, objects)| {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
-            let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()) });
+            let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()), view: is_view(id) });
             ((*id).clone(), entry.doc.version, a)
         });
         // A view of code (what a build makes, a file without it, what
         // textmacros make): highlighted, its problems the file's own.
-        let view = |id: &str| id.starts_with("wc3made:") || id.starts_with("wc3expanded:");
-        let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id) || view(id)).cloned().collect();
+        let quiet: HashSet<String> = ids.iter().filter(|id| self.is_map_script(id) || is_view(id)).cloned().collect();
         let built: HashSet<String> = ids.iter().filter(|id| self.files.get(*id).is_some_and(|e| is_built_script(&e.doc, self.map_of(id).is_some()))).cloned().collect();
         let mut roots: HashMap<String, Option<Arc<Project>>> = jobs.iter().map(|(id, _, p, _)| ((*id).clone(), p.clone())).collect();
         let mut objects: HashMap<String, Option<Arc<Metadata>>> =
@@ -2374,6 +2373,12 @@ fn canonical(line: &str) -> Option<String> {
         })
         .collect();
     Some(words.join(" "))
+}
+
+/// A view of code the editor shows (what a build makes, a file without
+/// it, what its textmacros make): highlighted, its problems its file's.
+fn is_view(id: &str) -> bool {
+    id.starts_with("wc3made:") || id.starts_with("wc3expanded:")
 }
 
 /// The functions `program` declares by their own names (at its top, in a

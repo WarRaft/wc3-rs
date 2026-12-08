@@ -949,8 +949,9 @@ pub fn analyze_around(doc: &Document, project: Option<&Project>, highlight: bool
 /// types of its map (its natives', the add-ons', its files'), asked where
 /// AngelScript's parser asks (`as_rs::parse_with_types`).
 pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, objects: Option<&Metadata>, expansion: Option<&Expanded>, around: &jass_rs::Around, seen: Seen) -> Analysis {
-    let Seen { as_types, natives } = seen;
-    let (diagnostics, macro_found) = diagnostics_found(doc, project, objects, expansion, as_types);
+    let Seen { as_types, natives, view } = seen;
+    // A view is highlighted only: its problems are its file's.
+    let (diagnostics, macro_found) = if view { Default::default() } else { diagnostics_found(doc, project, objects, expansion, as_types) };
     let text = doc.text.as_str();
     let mut program = None;
     let (tokens, symbols) = match doc.language {
@@ -1010,6 +1011,9 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
 pub struct Seen<'a> {
     pub as_types: Option<&'a std::collections::HashSet<String>>,
     pub natives: Option<&'a std::collections::HashSet<String>>,
+    /// A view of code (what a build makes, a file without it, what its
+    /// textmacros make): highlighting and names, no problems.
+    pub view: bool,
 }
 
 /// `deltaLine, deltaStartChar, length, tokenType, tokenModifiers` per

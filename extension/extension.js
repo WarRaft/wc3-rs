@@ -3685,6 +3685,8 @@ function registerBuild(context, binary) {
  */
 function registerMade(context) {
     const lenses = new EventEmitter()
+    /** Each file's last lenses the server gave: `{name, line}`. */
+    const last = new Map()
     const changed = new EventEmitter()
     const shown = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${name}.j`, query: src.toString()})
     const clean = (src, name) => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString(), fragment: `clean ${name}`})
@@ -3709,8 +3711,12 @@ function registerMade(context) {
             onDidChangeCodeLenses: lenses.event,
             async provideCodeLenses(doc) {
                 const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'made')
-                let made = []
-                try { made = JSON.parse(answer?.text || '[]') } catch { /* no answer */ }
+                let made = last.get(doc.uri.toString()) ?? []
+                // No answer (the server busy): the last ones stay.
+                if (answer) {
+                    try { made = JSON.parse(answer.text || '[]') } catch { /* kept */ }
+                    last.set(doc.uri.toString(), made)
+                }
                 return made.flatMap(m => {
                     const at = new Range(m.line, 0, m.line, 0)
                     const merged = m.name === 'main' || m.name === 'config'
