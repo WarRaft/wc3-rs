@@ -230,6 +230,9 @@ const fixes = new WeakMap()
 
 /** How long a query waits for its answer. */
 const QUERY_TIMEOUT_MS = 5000
+// Fix proves each fix by reading the code again: a deprotected map's
+// script (1.7 MB, 27,000 fixes) takes ~10 s.
+const FIX_TIMEOUT_MS = 300000
 
 let nextRequest = 0
 
@@ -561,16 +564,17 @@ function onFile(msg) {
  * @param {string} id
  * @param {{line: number, character: number}} pos
  * @param {string} [text]
+ * @param {number} [timeout]  ms
  * @returns {Promise<{text: string, locations: import('./protocol.js').WireLocation[]} | null>}
  */
-function query(kind, id, pos, text = '') {
+function query(kind, id, pos, text = '', timeout = QUERY_TIMEOUT_MS) {
     if (!server) return Promise.resolve(null)
     const request = nextRequest = (nextRequest + 1) >>> 0
     return new Promise(resolve => {
         const timer = setTimeout(() => {
             pendingQueries.delete(request)
             resolve(null)
-        }, QUERY_TIMEOUT_MS)
+        }, timeout)
         pendingQueries.set(request, answer => {
             clearTimeout(timer)
             resolve(answer)
@@ -3023,7 +3027,7 @@ function registerExpand(context) {
         commands.registerCommand('wc3.fix', async () => {
             const doc = window.activeTextEditor?.document
             if (!doc || doc.languageId !== 'jass' || !hasPath(doc.uri)) return window.showWarningMessage('WC3: open a JASS file first.')
-            const answer = await query(QUERY.FIX, idOf(doc), {line: 0, character: 0})
+            const answer = await window.withProgress({location: ProgressLocation.Notification, title: 'WC3 Fix: fixing…'}, () => query(QUERY.FIX, idOf(doc), {line: 0, character: 0}, '', FIX_TIMEOUT_MS))
             if (!answer) return window.showErrorMessage('WC3: the language server did not answer.')
             if (!answer.locations.length) return window.showInformationMessage('WC3 Fix: nothing to fix.')
             const edit = new WorkspaceEdit()
