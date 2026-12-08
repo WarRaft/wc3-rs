@@ -386,6 +386,14 @@ impl Workspace {
             self.dirty.extend(self.files.keys().cloned());
             return;
         }
+        // A folder a project names (`sources=`, `root=`) made or removed:
+        // the project's files found again, its manifest checked again
+        // ("source path 'src' does not exist" gone).
+        if paths.iter().any(|p| self.names_folder(p)) {
+            self.sync_disk();
+            self.dirty.extend(self.files.keys().cloned());
+            return;
+        }
 
         // A game folder's archive or script changed: the game files of
         // every set of folders with it in are read again.
@@ -1801,6 +1809,20 @@ impl Workspace {
     /// Every folder whose changes matter: the workspace folders, and the
     /// roots, sources and game folders of every loaded project (which may
     /// lie outside them). Folders inside another listed one are left out.
+    /// Is `path` a folder (or one gone: no extension, not there) that a
+    /// project's `sources=` or `root=` names, or one above such?
+    fn names_folder(&mut self, path: &Path) -> bool {
+        if !(path.is_dir() || (!path.exists() && path.extension().is_none())) {
+            return false;
+        }
+        let manifests: Vec<PathBuf> = self.manifests.iter().cloned().collect();
+        manifests.iter().any(|m| {
+            self.projects.for_file(m).is_some_and(|project| {
+                project.sources.iter().map(|g| &g.base).chain(&project.roots).any(|named| named.starts_with(path))
+            })
+        })
+    }
+
     pub fn watch_paths(&mut self) -> Vec<PathBuf> {
         let mut paths = self.roots.clone();
         let manifests: Vec<PathBuf> = self.manifests.iter().cloned().collect();

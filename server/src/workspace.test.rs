@@ -1716,3 +1716,28 @@ fn angelscript_errors_said_once() {
     }
     assert!(!said.is_empty() && said.iter().all(|(line, compiler)| *line == 1 && !*compiler), "{said:?}");
 }
+
+#[test]
+fn a_named_folder_made_checks_the_manifest_again() {
+    let tmp = project("ws-folder-made", &[("wc3.bni", "[code]\nsources=src\n")]);
+    let mut ws = init(&tmp.0);
+    let missing = |ws: &mut Workspace| {
+        ws.take_reports().into_iter().filter_map(|msg| match msg {
+            ServerMsg::File { id, diagnostics, .. } if id.ends_with("wc3.bni") => Some(diagnostics.iter().any(|d| d.message.contains("does not exist"))),
+            _ => None,
+        }).collect::<Vec<bool>>()
+    };
+    assert_eq!(missing(&mut ws), vec![true]);
+    let src = tmp.0.join("src");
+    std::fs::create_dir(&src).unwrap();
+    ws.disk_changed(std::slice::from_ref(&src));
+    assert_eq!(missing(&mut ws), vec![false]);
+    std::fs::remove_dir(&src).unwrap();
+    ws.disk_changed(std::slice::from_ref(&src));
+    assert_eq!(missing(&mut ws), vec![true]);
+    // Another folder: nothing to check again.
+    let other = tmp.0.join("build");
+    std::fs::create_dir(&other).unwrap();
+    ws.disk_changed(std::slice::from_ref(&other));
+    assert!(missing(&mut ws).is_empty());
+}

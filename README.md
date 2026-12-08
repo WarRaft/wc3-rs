@@ -424,7 +424,10 @@ them all (the Problems panel shows the whole project).
   `game=` folders itself. A changed source (not open) or map is re-read;
   in a game folder only its four archives and `Scripts/common.j`,
   `Blizzard.j`, `common.ai` matter; a changed `wc3.bni` reloads and
-  re-analyzes everything.
+  re-analyzes everything, and so does a folder a project names
+  (`sources=`, `root=`, or one above it) made or removed ("source path
+  'src' does not exist" goes when `src` is made; other folders, a
+  build's, change nothing).
 - **Cost:** parallel; 25 MB of JASS (60 `Blizzard.j`s) loads in ~0.2 s.
 
 ## Languages

@@ -384,11 +384,15 @@ impl<W: Write> Server<W> {
         if self.watcher.is_none() {
             let handler = move |result: notify::Result<notify::Event>| {
                 let Ok(event) = result else { return };
+                // A folder made or removed: one a project names may be it.
+                let folder = matches!(event.kind, notify::EventKind::Create(notify::event::CreateKind::Folder) | notify::EventKind::Remove(notify::event::RemoveKind::Folder));
                 let paths: Vec<PathBuf> = event
                     .paths
                     .into_iter()
                     .filter(|p| {
-                        project::is_manifest(p)
+                        folder
+                            || p.is_dir()
+                            || project::is_manifest(p)
                             || Language::from_path(p).is_some()
                             || crate::map::is_map_name(p)
                             || crate::game::is_archive_name(p)
