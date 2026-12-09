@@ -28,6 +28,34 @@ const EditorObjectEditor = (() => {
         b.onclick = onclick
         return b
     }
+    /**
+     * The list's filters, World Editor's tree's places: melee or campaign
+     * (units), heroes (units, abilities), buildings (units), a race (units,
+     * abilities, buffs, upgrades; Neutral: any other). Each a token
+     * (`what:name`); none of a kind of them chosen: all of it shown.
+     */
+    const FILTERS = [
+        {token: 'mode:Melee', tip: 'Melee', more: "Melee's objects", icon: 'shield-halved', kinds: [0]},
+        {token: 'mode:Campaign', tip: 'Campaign', more: "The campaign's objects", icon: 'book-open', kinds: [0]},
+        {token: 'what:Heroes', tip: 'Heroes', icon: 'crown', kinds: [0, 4]},
+        {token: 'what:Buildings', tip: 'Buildings', icon: 'house', kinds: [0]},
+        {token: 'race:human', tip: 'Human', art: 'ReplaceableTextures\\CommandButtons\\BTNFootman.blp', kinds: [0, 4, 5, 6]},
+        {token: 'race:orc', tip: 'Orc', art: 'ReplaceableTextures\\CommandButtons\\BTNGrunt.blp', kinds: [0, 4, 5, 6]},
+        {token: 'race:undead', tip: 'Undead', art: 'ReplaceableTextures\\CommandButtons\\BTNGhoul.blp', kinds: [0, 4, 5, 6]},
+        {token: 'race:nightelf', tip: 'Night Elf', art: 'ReplaceableTextures\\CommandButtons\\BTNArcher.blp', kinds: [0, 4, 5, 6]},
+        {token: 'race:naga', tip: 'Naga', art: 'ReplaceableTextures\\CommandButtons\\BTNNagaMyrmidon.blp', kinds: [0, 4, 5, 6]},
+        {token: 'race:neutral', tip: 'Neutral', more: 'Creeps, critters, commoners, demons, others', art: 'ReplaceableTextures\\CommandButtons\\BTNFurbolg.blp', kinds: [0, 4, 5, 6]},
+    ]
+    const RACES = ['human', 'orc', 'undead', 'nightelf', 'naga']
+    /** Whether object `o` has filter token `t`. */
+    const has = (o, t) => {
+        const [what, v] = t.split(':')
+        if (what === 'race') return (RACES.includes(o.race) ? o.race : 'neutral') === v
+        return o.group.split(' · ').includes(v)
+    }
+    /** The kinds whose objects have icons (the icon view). */
+    const ICON_KINDS = [0, 1, 4, 5, 6]
+
     /** World Editor's names of the metadata's categories. */
     const CATEGORIES = {
         abil: 'Abilities', art: 'Art', combat: 'Combat', data: 'Data', editor: 'Editor', move: 'Movement', path: 'Pathing',
@@ -86,6 +114,12 @@ const EditorObjectEditor = (() => {
             this.icons = new Map()
             /** World Editor's View > Display Values as Raw Data (Ctrl+D): ids, not names; every value as it's stored. */
             this.raw = false
+            /** The list's filters chosen (`FILTERS`' tokens), the kind's. */
+            this.only = new Set()
+            /** The list as icons, not names (World Editor's View > Display Icons). */
+            this.iconView = false
+            /** Icons asked for, sent together. */
+            this.asking = []
             this.build()
         }
 
@@ -93,6 +127,11 @@ const EditorObjectEditor = (() => {
             this.tabs = el('div', {className: 'obj-tabs'})
             KINDS.forEach((name, k) => {
                 this.tabs.append(iconButton(KIND_ICONS[k], name, null, () => this.showKind(k)))
+            })
+            this.filterBar = el('div', {className: 'obj-tabs obj-filters'})
+            this.viewButton = iconButton('table-cells', 'Icons', 'The list as icons, or as names', () => {
+                this.iconView = !this.iconView
+                this.renderList()
             })
             this.search = el('input', {type: 'search', placeholder: 'Search', className: 'obj-search'})
             this.search.oninput = () => {
@@ -134,7 +173,7 @@ const EditorObjectEditor = (() => {
             })
             this.root.tabIndex = -1
             this.root.append(
-                el('div', {className: 'obj-side'}, this.tabs, this.search, this.list, el('div', {className: 'obj-buttons'}, this.newButton, this.copyButton, this.pasteButton, this.deleteButton, this.exportButton, this.importButton, this.rawButton)),
+                el('div', {className: 'obj-side'}, this.tabs, this.filterBar, this.search, this.list, el('div', {className: 'obj-buttons'}, this.newButton, this.copyButton, this.pasteButton, this.deleteButton, this.exportButton, this.importButton, this.rawButton)),
                 el('div', {className: 'obj-main'}, this.title, this.table),
             )
         }
@@ -171,8 +210,10 @@ const EditorObjectEditor = (() => {
                 this.kind = k
                 this.picked = null
                 this.fields = null
+                this.only.clear()
             }
             for (const [i, b] of [...this.tabs.children].entries()) b.classList.toggle('on', i === k)
+            this.renderFilters()
             this.send(this.encode.objectList(k))
         }
 
@@ -237,20 +278,72 @@ const EditorObjectEditor = (() => {
             } else this.renderFields()
         }
 
+        /** The kind's filters' buttons (`FILTERS`), the icon view's. */
+        renderFilters() {
+            const buttons = FILTERS.filter(f => f.kinds.includes(this.kind)).map(f => {
+                const b = iconButton(f.icon || 'question', f.tip, f.more ? `${f.more}; none chosen: all` : 'None chosen: all', () => {
+                    if (!this.only.delete(f.token)) this.only.add(f.token)
+                    b.classList.toggle('on', this.only.has(f.token))
+                    this.renderList()
+                })
+                if (f.art) b.replaceChildren(this.iconCanvas(f.art, 'obj-filter-art'))
+                b.dataset.token = f.token
+                b.classList.toggle('on', this.only.has(f.token))
+                return b
+            })
+            this.viewButton.disabled = !ICON_KINDS.includes(this.kind)
+            this.filterBar.replaceChildren(...buttons, el('span', {className: 'obj-gap'}), this.viewButton)
+        }
+
+        /** A canvas of the icon at `path`: drawn now, or when it's read (asked once). */
+        iconCanvas(path, className) {
+            const key = path.toLowerCase()
+            const canvas = el('canvas', {className: `obj-icon ${className}`, width: 32, height: 32})
+            canvas.dataset.path = key
+            const image = this.icons.get(key)
+            if (image) paint(canvas, image)
+            else if (image === undefined) {
+                this.icons.set(key, null)
+                if (!this.asking.length) queueMicrotask(() => this.send(this.encode.icons(this.asking.splice(0).map(p => [255, p]))))
+                this.asking.push(path)
+            }
+            return canvas
+        }
+
         renderList() {
             const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean)
-            const shown = this.objects.filter(o => words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w)))
+            // A filter's kind (melee or campaign, heroes or buildings, a
+            // race) any of its chosen ones; none chosen: any.
+            const chosen = [...this.only].filter(t => FILTERS.some(f => f.token === t && f.kinds.includes(this.kind)))
+            const by = new Map()
+            for (const t of chosen) by.set(t.split(':')[0], [...(by.get(t.split(':')[0]) || []), t])
+            const shown = this.objects.filter(o => words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w)) && [...by.values()].every(ts => ts.some(t => has(o, t))))
+            const icons = this.iconView && ICON_KINDS.includes(this.kind)
+            this.viewButton.classList.toggle('on', icons)
+            this.list.classList.toggle('icons', icons)
             // Under their places in World Editor's tree (`Melee · Human · Units`).
             const rows = []
             let group = null
+            let cells = null
             for (const o of shown) {
                 if (o.group !== group) {
                     group = o.group
                     rows.push(el('div', {className: 'obj-group', textContent: group || 'Other'}))
+                    if (icons) rows.push(cells = el('div', {className: 'obj-cells'}))
                 }
-                const row = el('div', {className: `obj-row ${STATES[o.state]}${o.id === this.picked ? ' on' : ''}`, textContent: this.raw ? `${o.id} (${o.name})` : `${o.name} (${o.id})`, title: o.group})
+                const named = this.raw ? `${o.id} (${o.name})` : `${o.name} (${o.id})`
+                const on = o.id === this.picked ? ' on' : ''
+                let row
+                if (icons) {
+                    row = el('div', {className: `obj-row obj-cell ${STATES[o.state]}${on}`, title: named})
+                    if (o.icon) row.append(this.iconCanvas(o.icon, ''))
+                    else row.textContent = o.id
+                    cells.append(row)
+                } else {
+                    row = el('div', {className: `obj-row ${STATES[o.state]}${on}`, textContent: named, title: o.group})
+                    rows.push(row)
+                }
                 row.onclick = () => this.pick(o.id)
-                rows.push(row)
             }
             this.list.replaceChildren(...rows)
             this.newButton.disabled = this.deleteButton.disabled = this.copyButton.disabled = !this.picked
@@ -268,7 +361,7 @@ const EditorObjectEditor = (() => {
         /** An icon read (`icons`, kind 255): drawn where it's shown. */
         setIcon(path, image) {
             this.icons.set(path.toLowerCase(), image)
-            for (const c of this.table.querySelectorAll('canvas.obj-icon')) if (c.dataset.path === path.toLowerCase()) paint(c, image)
+            for (const c of this.root.querySelectorAll('canvas.obj-icon')) if (c.dataset.path === path.toLowerCase()) paint(c, image)
             this.report()
         }
 
@@ -492,7 +585,13 @@ const EditorObjectEditor = (() => {
                 picked: f && f.id === this.picked ? {id: f.id, base: f.base, name: f.name, levels: f.levels, fields: f.fields.map(r => [r.field, r.level, r.value, r.changed, r.hint, r.ty])} : null,
                 raw: this.raw,
                 names: [...this.table.querySelectorAll('.obj-name')].slice(0, 3).map(n => n.textContent),
-                rows: [...this.list.querySelectorAll('.obj-row')].slice(0, 2).map(n => n.textContent),
+                rows: [...this.list.querySelectorAll('.obj-row')].slice(0, 2).map(n => n.textContent || n.title),
+                shown: this.list.querySelectorAll('.obj-row').length,
+                groups: [...this.list.querySelectorAll('.obj-group')].map(g => g.textContent),
+                filters: [...this.filterBar.querySelectorAll('[data-token]')].map(b => b.dataset.token),
+                only: [...this.only],
+                iconView: this.list.classList.contains('icons'),
+                listIcons: [...this.list.querySelectorAll('canvas.obj-icon')].filter(c => c.dataset.painted).length,
                 controls: {
                     selects: this.table.querySelectorAll('select').length,
                     checkboxes: this.table.querySelectorAll('input[type=checkbox]').length,

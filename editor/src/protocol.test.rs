@@ -83,7 +83,7 @@ fn edits_round_trip() {
     rain.volume = 100;
     round_trip(ServerMsg::Sounds(vec![rain, w3s_rs::Sound::new("gg_snd_B", "b.mp3")]));
     round_trip(ServerMsg::SoundData { file: "a.wav".into(), bytes: vec![1, 2, 3], error: String::new() });
-    round_trip(ServerMsg::ObjectList(ObjectListMsg { kind: 0, objects: vec![("hfoo".into(), "Footman".into(), "human".into(), 1)] }));
+    round_trip(ServerMsg::ObjectList(ObjectListMsg { kind: 0, objects: vec![("hfoo".into(), "Footman".into(), "human".into(), 1, "ReplaceableTextures\\CommandButtons\\BTNFootman.blp".into(), "human".into())] }));
     round_trip(ServerMsg::ObjectFields(ObjectFieldsMsg {
         kind: 4,
         id: "A000".into(),

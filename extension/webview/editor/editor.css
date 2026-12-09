@@ -806,6 +806,50 @@ kbd {
     color: var(--vscode-list-activeSelectionForeground);
 }
 
+/* The list's filters: a gap, then the icon view's button at the end. */
+.obj-filters .obj-gap {
+    flex: 1;
+}
+
+.obj-panel canvas.obj-filter-art {
+    width: 20px;
+    height: 20px;
+    border-radius: 2px;
+}
+
+/* The list as icons: each group's in rows, a cell each. */
+.obj-list.icons .obj-cells {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    padding: 3px 4px 6px;
+}
+
+.obj-list.icons .obj-cell {
+    width: 40px;
+    height: 40px;
+    padding: 2px;
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    border: 1px solid transparent;
+}
+
+.obj-list.icons .obj-cell canvas {
+    width: 36px;
+    height: 36px;
+}
+
+.obj-list.icons .obj-cell.changed {
+    border-color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d);
+}
+
+.obj-list.icons .obj-cell.custom {
+    border-color: var(--vscode-gitDecoration-addedResourceForeground, #81b88b);
+}
+
 .obj-main {
     flex: 1;
     display: flex;

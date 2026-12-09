@@ -2024,7 +2024,8 @@
         } else if (msg.type === 'object') {
             // The object editor's, for the tests: `open`, `kind` (`k`),
             // `pick` (`id`), a `field` typed (`field`, `level`, `value`),
-            // `new` (based on the one picked), `delete`, `close`.
+            // `new` (based on the one picked), `delete`, `close`, `filter`
+            // (`token`), `view`.
             if (msg.action === 'open') objectsPanel.open()
             else if (msg.action === 'kind') objectsPanel.showKind(msg.k)
             else if (msg.action === 'pick') objectsPanel.pick(msg.id)
@@ -2036,6 +2037,9 @@
             else if (msg.action === 'delete') objectsPanel.deleteButton.onclick()
             else if (msg.action === 'close') objectsPanel.close()
             else if (msg.action === 'raw') objectsPanel.setRaw(!!msg.on)
+            // A filter's button pressed (`token`), the icon view's (`view`).
+            else if (msg.action === 'filter') objectsPanel.filterBar.querySelector(`[data-token="${msg.token}"]`)?.onclick()
+            else if (msg.action === 'view') objectsPanel.viewButton.onclick()
         } else if (msg.type === 'sound') {
             // The Sounds tool's, for the tests: `new` of a `file`, `pick`
             // one (`index`), a `field` typed (a flag's `bit` checked or not),

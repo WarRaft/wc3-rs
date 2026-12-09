@@ -668,7 +668,7 @@ const EditorProtocol = (() => {
                 return {...m, ground: on ? p : null}
             }
             case KIND.OBJECT_LIST_ANSWER:
-                return {kind: 'objectList', objectKind: r.u8(), objects: r.list(r => ({id: r.string(), name: r.string(), group: r.string(), state: r.u8()}))}
+                return {kind: 'objectList', objectKind: r.u8(), objects: r.list(r => ({id: r.string(), name: r.string(), group: r.string(), state: r.u8(), icon: r.string(), race: r.string()}))}
             case KIND.OBJECT_FIELDS: {
                 const m = {kind: 'objectFields', objectKind: r.u8(), id: r.string(), base: r.string(), name: r.string(), levels: r.u32()}
                 m.fields = r.list(r => ({field: r.string(), name: r.string(), category: r.string(), ty: r.string(), level: r.u32(), column: r.u32(), value: r.string(), default: r.string(), changed: r.u8() !== 0, hint: r.string()}))

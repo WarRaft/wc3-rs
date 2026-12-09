@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['made']
+const CURRENT = ['objectFilters']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,72 +88,38 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'made', run: async () => {
-            log('a function the build makes: an error; main and config merged with the build\'s in a diff, applied')
-            const file = path.join(root, 'src', 'made.j')
-            const lines = [
-                'function InitCustomTeams takes nothing returns nothing',
-                '    call SetPlayerTeam(Player(0), 0)',
-                'endfunction',
-                'function config takes nothing returns nothing',
-                '    call InitCustomTeams()',
-                'endfunction',
-                'function main takes nothing returns nothing',
-                '    call InitBlizzard()',
-                '    call DoNotSaveReplay()',
-                'endfunction',
-                '',
-            ]
-            fs.mkdirSync(path.dirname(file), {recursive: true})
-            fs.writeFileSync(file, lines.join('\n'))
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
-            await vscode.window.showTextDocument(doc)
-            const said = await until(() => {
-                const found = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
-                return found.length ? found : null
-            }, 'made-by-build said', 30000)
-            await sleep(1000)
-            const all = vscode.languages.getDiagnostics(doc.uri).filter(d => d.code === 'made-by-build' || d.code?.value === 'made-by-build')
-            check(all.length === 1 && said[0].range.start.line === 0 && said[0].severity === vscode.DiagnosticSeverity.Error, `one error, at InitCustomTeams: ${all.map(d => `${d.range.start.line + 1} ${d.message}`).join(' | ')}`)
-            const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri)
-            check(!(lenses || []).some(l => l.command?.command === 'wc3.mergeMade'), 'no lens over the file: the button in the title only')
-            // The title's button: the same command, of the active file.
-            await vscode.commands.executeCommand('wc3.mergeMade')
-            const left = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3merge' && d.getText().length > 0), 'the merge\'s left')
-            const right = await until(() => vscode.workspace.textDocuments.find(d => d.uri.scheme === 'wc3made' && d.getText().length > 0), 'the merge\'s right')
-            const body = t => t.split('\n').slice(1).join('\n')
-            check(body(left.getText()) === 'function config takes nothing returns nothing\n    call SetPlayerTeam(Player(0), 0)\nendfunction\nfunction main takes nothing returns nothing\n    call InitBlizzard()\n    call DoNotSaveReplay()\nendfunction\n', `yours, InitCustomTeams put in: ${JSON.stringify(body(left.getText()))}`)
-            check(right.getText().includes('    call SetPlayerTeam(Player(0), 0)\n') && right.getText().includes('    call InitBlizzard()\n') && !right.getText().includes('InitCustomTeams()'), `the build's, alike: ${JSON.stringify(right.getText().split('\n').slice(1, 8))}`)
-            const highlighted = async d => until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', d.uri))?.data.length > 0, `${d.uri.toString()} highlighted`)
-            await highlighted(left)
-            await highlighted(right)
-            const problems = [...vscode.languages.getDiagnostics(left.uri), ...vscode.languages.getDiagnostics(right.uri)]
-            check(problems.length === 0, `both highlighted, no problems said: ${problems.slice(0, 5).map(d => `${d.source}/${d.code?.value ?? d.code}: ${d.message}`).join(' | ')}`)
-            // The left side typed in, as a person would.
-            const typing = await until(() => vscode.window.activeTextEditor?.document.uri.scheme === 'wc3merge' && vscode.window.activeTextEditor, 'the left side focused', 10000).catch(() => vscode.window.activeTextEditor)
-            check(vscode.window.visibleTextEditors.some(e => e.document.uri.scheme === 'wc3made' && e.viewColumn !== typing?.viewColumn), 'the build\'s beside it')
-            check(typing?.document.uri.scheme === 'wc3merge', `the left side focused: ${typing?.document.uri.toString()}`)
-            typing.selection = new vscode.Selection(1, 0, 1, 0)
-            await vscode.commands.executeCommand('type', {text: '// mine\n'})
-            check(left.getText().split('\n')[1] === '// mine', 'the left side is edited')
-            await sleep(1000)
-            await shot('made-merge')
-            // What the build does taken out, a function added.
-            const mine = left.getText().split('\n')[0] + '\nfunction Added takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call DoNotSaveReplay()\nendfunction\n'
-            const edit = new vscode.WorkspaceEdit()
-            edit.replace(left.uri, new vscode.Range(0, 0, left.lineCount, 0), mine)
-            await vscode.workspace.applyEdit(edit)
-            const apply = (await vscode.commands.executeCommand('vscode.executeCodeLensProvider', left.uri)).find(l => l.command?.command === 'wc3.mergeApply')
-            await vscode.commands.executeCommand(apply.command.command, ...apply.command.arguments)
-            const want = 'function Added takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call DoNotSaveReplay()\nendfunction\n'
-            await until(() => doc.getText() === want, `applied: ${JSON.stringify(doc.getText())}`, 10000)
-            check(true, `applied, InitCustomTeams and config gone, Added kept: ${JSON.stringify(doc.getText())}`)
-            check(!vscode.window.tabGroups.all.some(g => g.tabs.some(t => ['wc3merge', 'wc3made'].includes(t.input?.uri?.scheme))), 'both closed')
-            await sleep(1000)
-            await shot('made-applied-title-button')
-            await vscode.commands.executeCommand('workbench.action.files.revert')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(file)
+        {name: 'objectFilters', editor: true, run: async () => {
+            log('the object editor\'s list filtered by melee, campaign, heroes, buildings and race, shown as icons')
+            await we.panel.webview.postMessage({type: 'object', action: 'open'})
+            await we.panel.webview.postMessage({type: 'object', action: 'kind', k: 0})
+            const all = await until(() => we.objects?.kind === 0 && we.objects.count > 0 && we.objects.filters.length && we.objects, 'the units listed')
+            check(all.filters.join() === 'mode:Melee,mode:Campaign,what:Heroes,what:Buildings,race:human,race:orc,race:undead,race:nightelf,race:naga,race:neutral', `the units' filters: ${all.filters.join(', ')}`)
+            const press = async token => {
+                const was = we.objects
+                await we.panel.webview.postMessage({type: 'object', action: 'filter', token})
+                return until(() => we.objects !== was && we.objects, `${token} pressed`)
+            }
+            const orc = await press('race:orc')
+            check(orc.shown > 0 && orc.shown < all.shown && orc.groups.every(g => g.split(' · ').includes('Orc')), `Orc: ${orc.shown} of ${all.shown}, ${orc.groups.join(' | ')}`)
+            const heroes = await press('what:Heroes')
+            check(heroes.shown > 0 && heroes.shown < orc.shown && heroes.groups.every(g => g.endsWith('Orc · Heroes')), `Orc heroes: ${heroes.shown}, ${heroes.groups.join(' | ')}`)
+            const melee = await press('mode:Melee')
+            check(melee.shown > 0 && melee.shown < heroes.shown && melee.groups.every(g => g.endsWith('Melee · Orc · Heroes')), `melee Orc heroes (the map's own too): ${melee.shown}: ${melee.groups.join(' | ')}`)
+            const both = await press('race:human')
+            check(both.shown > melee.shown && both.groups.some(g => g.endsWith('Human · Heroes')) && both.groups.every(g => /Melee · (Human|Orc) · Heroes$/.test(g)), `Human or Orc: ${both.groups.join(' | ')}`)
+            await we.panel.webview.postMessage({type: 'object', action: 'view'})
+            const icons = await until(() => we.objects?.iconView && we.objects.listIcons >= both.shown && we.objects, 'the icons drawn', 30000)
+            check(icons.shown === both.shown, `as icons: ${icons.listIcons} drawn of ${icons.shown}`)
+            await sleep(500)
+            await shot('object-filters-icons')
+            for (const t of ['race:human', 'race:orc', 'what:Heroes', 'mode:Melee']) await press(t)
+            await until(() => we.objects?.shown === all.shown && we.objects.only.length === 0, 'every one again')
+            const units = await press('what:Buildings')
+            check(units.groups.every(g => g.endsWith('· Buildings')), `buildings: ${units.shown}`)
+            await shot('object-buildings-icons')
+            await we.panel.webview.postMessage({type: 'object', action: 'view'})
+            await until(() => we.objects && !we.objects.iconView, 'names again')
+            await we.panel.webview.postMessage({type: 'object', action: 'close'})
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

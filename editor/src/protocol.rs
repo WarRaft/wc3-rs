@@ -510,12 +510,13 @@ pub struct PickedMsg {
 }
 
 /// Kind 150's body: `u8` the kind (`objdata::KINDS`), its objects: a list
-/// of (id, name, group, `u8` 0 the game's, 1 changed, 2 the map's own),
+/// of (id, name, group, `u8` 0 the game's, 1 changed, 2 the map's own,
+/// its icon's path or empty, its race as the tables have it or empty),
 /// the game's in its table's order, then the map's.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ObjectListMsg {
     pub kind: u8,
-    pub objects: Vec<(String, String, String, u8)>,
+    pub objects: Vec<(String, String, String, u8, String, String)>,
 }
 
 /// Kind 151's body: `u8` the kind, the object's id, the id of the one
@@ -1287,11 +1288,13 @@ impl ServerMsg {
             }
             ServerMsg::ObjectList(m) => {
                 w.u8(m.kind);
-                w.list(&m.objects, |w, (id, name, group, state)| {
+                w.list(&m.objects, |w, (id, name, group, state, icon, race)| {
                     w.string(id);
                     w.string(name);
                     w.string(group);
                     w.u8(*state);
+                    w.string(icon);
+                    w.string(race);
                 });
                 kind::OBJECT_LIST_ANSWER
             }
@@ -1692,7 +1695,7 @@ impl ServerMsg {
                 let p = [r.f32()?, r.f32()?, r.f32()?];
                 ServerMsg::Picked(PickedMsg { found, model, instance, file, index, region, text, ground: on.then_some(p) })
             }
-            kind::OBJECT_LIST_ANSWER => ServerMsg::ObjectList(ObjectListMsg { kind: r.u8()?, objects: r.list(|r| Ok((r.string()?, r.string()?, r.string()?, r.u8()?)))? }),
+            kind::OBJECT_LIST_ANSWER => ServerMsg::ObjectList(ObjectListMsg { kind: r.u8()?, objects: r.list(|r| Ok((r.string()?, r.string()?, r.string()?, r.u8()?, r.string()?, r.string()?)))? }),
             kind::OBJECT_FIELDS => {
                 let (kind, id, base, name, levels) = (r.u8()?, r.string()?, r.string()?, r.string()?, r.u32()?);
                 let fields = r.list(|r| {

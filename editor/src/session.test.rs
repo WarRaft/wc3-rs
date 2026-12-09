@@ -892,7 +892,8 @@ fn objects_listed_their_fields_set_reset_made_deleted_undone_saved_and_in_step_w
     let f = fields(&mut s, "hfoo");
     assert_eq!((row(&f, "uhpm").value.as_str(), row(&f, "uhpm").default.as_str(), row(&f, "uhpm").changed), ("500", "420", true));
     assert_eq!(s.types.as_ref().unwrap().get(w3abdhqtu_rs::Kind::Unit, "hfoo", "HP"), Some("500"), "the types follow");
-    assert_eq!(list(&mut s)[2], ("hfoo".into(), "Swordsman".into(), "Melee · human · Units".into(), 1));
+    let o = &list(&mut s)[2];
+    assert_eq!((o.0.as_str(), o.1.as_str(), o.2.as_str(), o.3, o.5.as_str()), ("hfoo", "Swordsman", "Melee · human · Units", 1, "human"), "its race too (the list's filters)");
     s.object_set(0, "hfoo", "uhpm", 0, 0, "");
     assert!(!row(&fields(&mut s, "hfoo"), "uhpm").changed);
     // A custom one: its id World Editor's, its base's changes copied.
@@ -901,7 +902,8 @@ fn objects_listed_their_fields_set_reset_made_deleted_undone_saved_and_in_step_w
     assert!(matches!(&made[1], ServerMsg::ObjectFields(f) if f.id == "h000" && f.base == "hfoo"), "{made:?}");
     assert!(said(&s.object_new(0, "zzzz")).contains("isn't an object"));
     s.object_set(0, "h000", "uhpm", 0, 0, "900");
-    assert_eq!(list(&mut s)[4], ("h000".into(), "Swordsman".into(), "Custom · Melee · human · Units".into(), 2), "its base's name change copied");
+    let o = &list(&mut s)[4];
+    assert_eq!((o.0.as_str(), o.1.as_str(), o.2.as_str(), o.3, o.5.as_str()), ("h000", "Swordsman", "Custom · Melee · human · Units", 2, "human"), "its base's name change copied");
     assert_eq!(row(&fields(&mut s, "h000"), "uhpm").value, "900");
     // Copied and pasted: its base, its changes.
     let pasted = s.object_new(0, "h000");

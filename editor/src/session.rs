@@ -1793,12 +1793,41 @@ impl Session {
     /// An object's name as World Editor shows it: its name field (and
     /// suffix) as the map changes it, else the game's (`WESTRING_`s and
     /// `TRIGSTR_`s resolved, colours off).
-    fn object_name(&self, kind: w3abdhqtu_rs::Kind, object: Option<&w3abdhqtu_rs::Object>, base: &str) -> String {
-        let std = &self.object_tables.standard[&kind];
+    /// An object's value of field `key` at its first level: the map's
+    /// change, else the game's (a list's first).
+    fn object_value(&self, kind: w3abdhqtu_rs::Kind, object: Option<&w3abdhqtu_rs::Object>, base: &str, key: &str) -> Option<String> {
         let meta = &self.object_tables.meta[&kind];
-        let own = |key: &str| -> Option<String> {
+        let own = || -> Option<String> {
             let o = object?;
             let field = meta.keys(kind, o.base).field(key)?;
+            o.mods().filter(|m| m.field == field && m.level <= 1).last().map(|m| crate::objdata::shown(&m.value))
+        };
+        own().or_else(|| self.object_tables.standard[&kind].get(base, key).map(|v| v.split(',').next().unwrap_or("").to_string()))
+    }
+
+    /// An object's icon (the list's icon view): its button's art, a
+    /// buff's; none for doodads and destructables.
+    fn object_icon(&self, kind: w3abdhqtu_rs::Kind, object: Option<&w3abdhqtu_rs::Object>, base: &str) -> String {
+        use w3abdhqtu_rs::Kind;
+        let key = match kind {
+            Kind::Unit | Kind::Item | Kind::Ability | Kind::Upgrade => "Art",
+            Kind::Buff => "Buffart",
+            _ => return String::new(),
+        };
+        self.object_value(kind, object, base, key).unwrap_or_default().trim().to_string()
+    }
+
+    /// An object's race as the tables have it (`human`, `nightelf`,
+    /// `creeps` …; the list's filters), empty where it has none.
+    fn object_race(&self, kind: w3abdhqtu_rs::Kind, base: &str) -> String {
+        self.object_tables.standard[&kind].get(base, "race").unwrap_or("").trim().to_ascii_lowercase()
+    }
+
+    fn object_name(&self, kind: w3abdhqtu_rs::Kind, object: Option<&w3abdhqtu_rs::Object>, base: &str) -> String {
+        let std = &self.object_tables.standard[&kind];
+        let own = |key: &str| -> Option<String> {
+            let o = object?;
+            let field = self.object_tables.meta[&kind].keys(kind, o.base).field(key)?;
             o.mods().filter(|m| m.field == field && m.level <= 1).last().map(|m| crate::objdata::shown(&m.value))
         };
         let game = |key: &str| std.get(base, key).map(|v| v.split(',').next().unwrap_or("").to_string());
@@ -1898,7 +1927,7 @@ impl Session {
         let mut objects = Vec::new();
         for id in &self.object_tables.standard[&kind].ids {
             let changed = data.and_then(|d| d.originals.iter().find(|o| o.base.to_string() == *id));
-            objects.push((id.clone(), self.object_name(kind, changed, id), self.object_group(kind, id), changed.is_some() as u8));
+            objects.push((id.clone(), self.object_name(kind, changed, id), self.object_group(kind, id), changed.is_some() as u8, self.object_icon(kind, changed, id), self.object_race(kind, id)));
         }
         // By their place in World Editor's tree (melee before campaign),
         // then name.
@@ -1907,7 +1936,7 @@ impl Session {
         let mut customs = Vec::new();
         for o in data.map(|d| d.customs.as_slice()).unwrap_or_default() {
             let base = o.base.to_string();
-            customs.push((o.id.to_string(), self.object_name(kind, Some(o), &base), format!("Custom · {}", self.object_group(kind, &base)), 2));
+            customs.push((o.id.to_string(), self.object_name(kind, Some(o), &base), format!("Custom · {}", self.object_group(kind, &base)), 2, self.object_icon(kind, Some(o), &base), self.object_race(kind, &base)));
         }
         customs.sort_by(|a, b| (a.2.contains("Campaign"), &a.2, &a.1, &a.0).cmp(&(b.2.contains("Campaign"), &b.2, &b.1, &b.0)));
         objects.extend(customs);

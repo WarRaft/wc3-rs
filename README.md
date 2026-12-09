@@ -1886,7 +1886,14 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Types: choices from `UI\UnitEditorData.txt` (`ObjectEnums`), lists as
   checkboxes, id lists named and picked (…, searched), icons. WE's tree
   (melee/campaign, race, units/buildings/heroes/special; items by class;
-  abilities by units/heroes/items and race; Custom). Raw data (Ctrl+D):
+  abilities by units/heroes/items and race; Custom). Filters over the
+  list (World Editor's tree's places): Melee, Campaign, Heroes,
+  Buildings (units; heroes for abilities too), a race each (Human, Orc,
+  Undead, Night Elf, Naga, Neutral: any other; the game's button art;
+  units, abilities, buffs, upgrades): one of each kind chosen, none all;
+  the list sends each object's race and icon (`Art`, a buff's
+  `Buffart`, its own change first). Icons/list: the list as the objects'
+  icons, under their groups (not doodads, destructables). Raw data (Ctrl+D):
   ids (`uhpm`, `Hbz1 (2)`) and stored text. Export…/Import… a kind's file.
   A change takes effect at once on what's placed (`Types::apply`) and the
   palette. `TRIGSTR_` fields edit `war3map.wts` (`wts_rs::set_string`, BOM
