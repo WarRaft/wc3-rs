@@ -312,6 +312,30 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? []), view.graphics ?? ''))
     }
 
+    /** The project's folder of `file` (the nearest wc3.bni above it), or null. */
+    function projectOf(file) {
+        for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+            if (fs.existsSync(path.join(dir, 'wc3.bni'))) return dir
+            if (path.dirname(dir) === dir) return null
+        }
+    }
+
+    /**
+     * A model's texture `name` opened: a file of it beside the model or in
+     * its project (at its path, or its name beside the model), else the
+     * project's game files' (a `wc3game:` model's: its project, graphics).
+     */
+    async function openTexture(uri, name) {
+        const game = uri.scheme === 'wc3game' ? Object.fromEntries(new URLSearchParams(uri.query)) : null
+        const root = game?.root || projectOf(uri.fsPath)
+        const rel = name.replace(/\\/g, '/')
+        const dir = path.dirname(uri.fsPath)
+        const found = [root && path.join(root, rel), game ? null : path.join(dir, rel), game ? null : path.join(dir, path.basename(rel))].find(f => f && fs.existsSync(f))
+        if (found) return commands.executeCommand('vscode.open', Uri.file(found), {preview: false})
+        if (!root) throw new Error("not beside the model, and the model isn't in a project (wc3.bni) to look in the game's files")
+        return commands.executeCommand('wc3.storage.openFile', {root, graphics: game?.graphics ?? '', name})
+    }
+
     const provider = {
         resolveCustomTextEditor(document, panel) {
             const {webview} = panel
@@ -342,7 +366,9 @@ ${kitHead(webview, context.extensionUri, nonce)}
 <button id="view-open" title="What the view shows, its light, how fast it plays"><i class="fa-solid fa-eye"></i></button>
 <button id="sequences-open" title="The animations: each its name, frames, looping, speed, rarity; one added empty or copied (its keys with it), one deleted"><i class="fa-solid fa-film"></i></button>
 <button id="particles-open" title="Particle and ribbon emitters, lights, attachment points, cameras (PRE2, RIBB, LITE, ATCH, CAMS): each its fields, a new one"><i class="fa-solid fa-fire"></i></button>
-<button id="materials-open" title="Materials and textures"><i class="fa-solid fa-palette"></i></button>
+<button id="materials-open" title="Materials: the geosets', their layers, the texture animations"><i class="fa-solid fa-palette"></i></button>
+<button id="textures-open" title="Textures: each its picture, file, wraps; opened"><i class="fa-solid fa-image"></i></button>
+<button id="sanity-open" title="Sanity test: what's wrong in the model, or unused (mdx-m3-viewer's)"><i class="fa-solid fa-stethoscope"></i></button>
 <span class="menu"><button id="export-open" title="Save it for other tools, or for the classic game"><i class="fa-solid fa-file-export"></i></button><span id="export-menu" hidden><button id="export-gltf" title="A glTF binary: Blender, three.js, any glTF viewer">glTF (.glb)…</button><button id="export-classic" title="A Reforged model as the classic game reads it (version 800), its textures beside it as BLP">Classic MDX…</button><button id="export-reforged" title="A classic model in Reforged's format (1100), as Blizzard keeps its classic models there">Reforged MDX…</button></span></span>
 <button id="frames-open" title="Frames
 The animation recorded inside a frame you set over the view: an animated WebP with its transparency (or PNGs, a sheet, a GIF), for previews" data-hotkey="Shift+R"><i class="fa-solid fa-video"></i></button>
@@ -396,12 +422,13 @@ The animation from its start, inside the frame; where to write it asked" data-ho
 <span class="anim-only"><input id="timeline" type="range" title="The frame (Left, Right)"><span id="frame-at"></span>
 <button id="do-key-delete" title="The picked bones' keys at this frame deleted (Delete)">Delete keys</button></span>
 <span id="said"></span></div>
-<div class="view"><canvas id="view"></canvas><div id="frame-box" hidden><span data-h="move"></span><span data-h="n"></span><span data-h="s"></span><span data-h="e"></span><span data-h="w"></span><span data-h="ne"></span><span data-h="nw"></span><span data-h="se"></span><span data-h="sw"></span></div><div id="labels"></div><div id="box" hidden></div><div id="sequences" class="side" hidden></div><div id="particles" hidden></div><div id="materials"></div></div>
+<div class="view"><canvas id="view"></canvas><div id="frame-box" hidden><span data-h="move"></span><span data-h="n"></span><span data-h="s"></span><span data-h="e"></span><span data-h="w"></span><span data-h="ne"></span><span data-h="nw"></span><span data-h="se"></span><span data-h="sw"></span></div><div id="labels"></div><div id="box" hidden></div><div id="sequences" class="side" hidden></div><div id="particles" hidden></div><div id="materials" class="side-panel"></div><div id="textures" class="side-panel"></div><div id="sanity" class="side-panel"></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/particles.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/objects.js')}"></script>
+<script nonce="${nonce}" src="${asset('sanity/sanity.js')}"></script>
 <script nonce="${nonce}" src="${asset('model.js')}"></script>
 </body></html>`
             const view = {document, panel, sequence: -1, info: null, rendered: null, disposed: false}
@@ -505,6 +532,17 @@ The animation from its start, inside the frame; where to write it asked" data-ho
                     await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
                 } else if (msg.type === 'rendered') {
                     view.rendered = msg
+                } else if (msg.type === 'sanityModel') {
+                    // The sanity test's: the text as it is now, as MDX (the
+                    // test's MDL reader is older than ours); not a model: the text.
+                    const id = String(++next)
+                    const answer = await new Promise(resolve => {
+                        exports.set(id, resolve)
+                        process().stdin.write(frame(EXPORT, id, document.uri.fsPath, 'mdx', Buffer.from(document.getText(), 'utf8'), ''))
+                    })
+                    panel.webview.postMessage(answer.ok ? {type: 'sanityModel', bytes: new Uint8Array(answer.data)} : {type: 'sanityModel', text: document.getText()})
+                } else if (msg.type === 'openTexture') {
+                    openTexture(document.uri, msg.name).then(undefined, e => window.showErrorMessage(`WC3: ${msg.name}: ${e?.message ?? e}`))
                 } else if (msg.type === 'edit') {
                     const r = await edit(view, msg.ops).catch(e => ({ok: false, error: String(e?.message ?? e)}))
                     view.lastEdit = r

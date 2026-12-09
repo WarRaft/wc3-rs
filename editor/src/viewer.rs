@@ -339,10 +339,14 @@ impl Viewer {
         }
     }
 
-    /// The model `bytes` of `file` as `format` (`gltf`, `classic`): the
-    /// file's bytes and what was left out.
+    /// The model `bytes` of `file` as `format` (`gltf`, `classic`,
+    /// `reforged`; `mdx`: as it is, the sanity test's): the file's bytes
+    /// and what was left out.
     pub fn export(&mut self, file: &Path, format: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
         let m = mdx_rs::parse_file(bytes).map_err(|e| e.to_string())?;
+        if format == "mdx" {
+            return Ok((m.to_bytes().map_err(|e| e.to_string())?, Vec::new()));
+        }
         if format == "classic" {
             let (c, notes) = mdx_rs::convert::to_classic(&m)?;
             return Ok((c.to_bytes().map_err(|e| e.to_string())?, notes));
@@ -360,7 +364,7 @@ impl Viewer {
                 let (c, notes) = mdx_rs::convert::to_classic(&m)?;
                 Ok((c.to_bytes().map_err(|e| e.to_string())?, notes))
             }
-            other => Err(format!("no format {other:?}: gltf, classic, reforged")),
+            other => Err(format!("no format {other:?}: gltf, classic, reforged, mdx")),
         }
     }
 

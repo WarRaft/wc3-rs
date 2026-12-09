@@ -200,6 +200,7 @@
     $('team').addEventListener('change', () => {
         state.team = Number($('team').value)
         place()
+        for (const id of ['materials', 'textures']) paintThumbs($(id))
     })
     $('sequence').addEventListener('change', () => vscode.postMessage({type: 'sequence', index: Number($('sequence').value)}))
     $('play').addEventListener('click', () => setPlaying(!state.playing))
@@ -1257,6 +1258,11 @@ void main() { color = v_color; }`
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
             frames: state.framesSaid ?? null, graphics: i?.graphics ?? '', gameModel: i?.gameModel ?? null, shownFrom: i?.shown ?? '', sounds: {played: sound.played, asked: sound.asked, decoded: [...sound.buffers.values()].filter(Boolean).length, failed: sound.failed}, layers: state.info?.layers ?? 0, show: {...show}, extras: (i?.extras ?? []).length, cameras: (i?.cameras ?? []).map(c => c.name), tileset: i?.tileset ?? '', light: (i?.light ?? []).length, labels: points.labels?.length ?? 0,
+            panels: {
+                materials: document.body.classList.contains('with-materials') && {cards: $('materials').querySelectorAll('.card').length, thumbs: $('materials').querySelectorAll('canvas.thumb:not(.none)').length, textures: [...$('materials').querySelectorAll('h3')].some(h => h.textContent.startsWith('Textures'))},
+                textures: document.body.classList.contains('with-textures') && {count: $('textures').querySelectorAll('.texture').length, thumbs: $('textures').querySelectorAll('canvas.thumb:not(.none)').length, opened: state.openedTexture ?? null},
+                sanity: document.body.classList.contains('with-sanity') && {done: !!sanity.result || !!sanity.failed, failed: sanity.failed, errors: sanity.result?.errors ?? 0, severe: sanity.result?.severe ?? 0, warnings: sanity.result?.warnings ?? 0, unused: sanity.result?.unused ?? 0, nodes: sanity.result ? sanityNodes(sanity.result) : 0},
+            },
         })
     }
 
@@ -1273,77 +1279,213 @@ void main() { color = v_color; }`
         vscode.postMessage({type: 'edit', ops})
     }
 
+    /** A texture's pictures, by its path (lower case, no extension): as the view draws it. */
+    const pictures = new Map()
+    const pictureKey = p => p.toLowerCase().replace(/\//g, '\\').replace(/\.[^.\\]*$/, '')
+    /** `info.textures[i]`'s picture drawn on a canvas of its size, or null (not found, replaceable from the tileset). */
+    function picture(t) {
+        if (!t) return null
+        const key = t.replaceableId === 1 ? 'replaceabletextures\\teamcolor\\teamcolor00' : t.replaceableId === 2 ? 'replaceabletextures\\teamglow\\teamglow00' : pictureKey(t.path)
+        const p = pictures.get(key) ?? (t.replaceableId > 2 ? [...pictures.entries()].find(([k]) => k.startsWith('replaceabletextures\\') && !/team(color|glow)/.test(k))?.[1] : null)
+        if (!p) return null
+        if (!p.canvas) {
+            const c = document.createElement('canvas')
+            c.width = p.width
+            c.height = p.height
+            const rgba = new Uint8ClampedArray(p.rgba.buffer, p.rgba.byteOffset, p.width * p.height * 4)
+            c.getContext('2d').putImageData(new ImageData(rgba, p.width, p.height), 0, 0)
+            p.canvas = c
+        }
+        return p.canvas
+    }
+    /** The pictures of `root`'s `canvas[data-thumb]` (a texture's index) drawn. */
+    function paintThumbs(root) {
+        for (const c of root.querySelectorAll('canvas[data-thumb]')) {
+            const t = state.info?.textures?.[Number(c.dataset.thumb)]
+            const src = picture(t)
+            const g = c.getContext('2d')
+            g.clearRect(0, 0, c.width, c.height)
+            // Team colour, team glow: the player's colour (as the view draws them).
+            if (!src && (t?.replaceableId === 1 || t?.replaceableId === 2)) {
+                const [r, gr, b] = TEAMS[state.team][1]
+                if (t.replaceableId === 1) g.fillStyle = `rgb(${r},${gr},${b})`
+                else {
+                    const glow = g.createRadialGradient(c.width / 2, c.height / 2, 0, c.width / 2, c.height / 2, c.width / 2)
+                    glow.addColorStop(0, `rgba(${r},${gr},${b},1)`)
+                    glow.addColorStop(1, `rgba(${r},${gr},${b},0)`)
+                    g.fillStyle = glow
+                }
+                g.fillRect(0, 0, c.width, c.height)
+                c.classList.remove('none')
+                continue
+            }
+            c.classList.toggle('none', !src)
+            if (!src) continue
+            const k = Math.min(c.width / src.width, c.height / src.height)
+            const w = src.width * k
+            const h = src.height * k
+            g.imageSmoothingQuality = 'high'
+            g.drawImage(src, (c.width - w) / 2, (c.height - h) / 2, w, h)
+        }
+    }
+    const texName = (t, i) => `${i}: ${t.replaceableId ? (REPLACEABLE.find(r => r[0] === t.replaceableId)?.[1] ?? `replaceable ${t.replaceableId}`) : t.path.split(/[\\/]/).pop() || '(none)'}`
+    const opts = (list, sel) => list.map(([v, n]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('')
+    /** A panel's text inputs being typed in: not drawn again under the user. */
+    const typing = root => root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text'
+
     /**
      * The materials' panel (Materials): each geoset's material, each
-     * material's priority plane and layers (filter mode, texture, alpha,
-     * unshaded, two-sided; a layer added or deleted; a material copied),
-     * each texture (its file or the game's replaceable one, its wraps; one
-     * added). Each change is an operation on the text, as the rest.
+     * material's priority plane and layers (its texture's picture, filter
+     * mode, texture, alpha, unshaded, two-sided; a layer added or deleted;
+     * a material copied), the texture animations. Each change is an
+     * operation on the text, as the rest.
      */
     function materials() {
         const root = $('materials')
         const info = state.info
-        if (!info?.materials || root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text') return
+        if (!info?.materials || !document.body.classList.contains('with-materials') || typing(root)) return
         const top = root.scrollTop
-        const texName = (t, i) => `${i}: ${t.replaceableId ? (REPLACEABLE.find(r => r[0] === t.replaceableId)?.[1] ?? `replaceable ${t.replaceableId}`) : t.path.split(/[\\/]/).pop() || '(none)'}`
         const texOptions = sel => info.textures.map((t, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(texName(t, i))}</option>`).join('')
-        const opts = (list, sel) => list.map(([v, n]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('')
-        let html = '<h3>Geosets</h3>'
+        const icon = (act, data, fa, title, disabled = false) => `<button class="icon" data-act="${act}" ${data} title="${esc(title)}"${disabled ? ' disabled' : ''}><i class="fa-solid fa-${fa}"></i></button>`
+        let html = `<h3>Geosets <span class="count">${info.geosetMaterials.length}</span></h3><div class="list">`
         // Animating: shown at the frame (a key there); else all through.
         const keyed = state.mode === 'animate' && bounds()
         const at = keyed ? now().frame : null
         html += info.geosetMaterials.map((mat, g) => {
             const v = info.visibility?.[g] ?? {alpha: 1, keys: [], global: false}
             const here = keyed && v.keys.includes(at)
-            const shown = `<label title="${keyed ? `Shown at frame ${at}: a key there` : 'Shown all through (where no key says)'}"><input type="checkbox" data-act="shown" data-g="${g}"${v.alpha > 0 ? ' checked' : ''}${v.global ? ' disabled' : ''}>${keyed ? `at ${at}` : 'Shown'}</label>`
-            const key = here ? `<button data-act="del-shown" data-g="${g}" title="Its visibility's key at ${at} deleted"><i class="fa-solid fa-key"></i> ×</button>` : ''
+            const shown = `<label class="check" title="${keyed ? `Shown at frame ${at}: a key there` : 'Shown all through (where no key says)'}"><input type="checkbox" data-act="shown" data-g="${g}"${v.alpha > 0 ? ' checked' : ''}${v.global ? ' disabled' : ''}>${keyed ? `at ${at}` : 'Shown'}</label>`
+            const key = here ? icon('del-shown', `data-g="${g}"`, 'key', `Its visibility's key at ${at} deleted`) : ''
             const keys = keyed && v.keys.length ? `<span class="keys" title="Its visibility's keys in the animation">keys ${v.keys.join(', ')}</span>` : ''
-            return `<div class="row">Geoset ${g} <select data-act="geoset" data-g="${g}">${opts(info.materials.map((_, i) => [i, `Material ${i}`]), mat)}</select> ${shown} ${key} ${keys}</div>`
+            return `<div class="row"><span class="label">Geoset ${g}</span><select data-act="geoset" data-g="${g}">${opts(info.materials.map((_, i) => [i, `Material ${i}`]), mat)}</select>${shown}${key}${keys}</div>`
         }).join('')
-        html += '<h3>Materials</h3>'
+        html += `</div><h3>Materials <span class="count">${info.materials.length}</span></h3>`
         info.materials.forEach((m, mi) => {
-            html += `<div class="material"><div class="row"><b>Material ${mi}</b> <label>Priority <input type="number" data-act="priority" data-m="${mi}" value="${m.priorityPlane}" style="width:4em"></label> <button data-act="copy" data-m="${mi}" title="A copy of it">Copy</button> <button data-act="add-layer" data-m="${mi}" title="A layer on top: the first texture, blended">+ Layer</button></div>`
+            html += `<div class="card"><div class="card-head"><b>Material ${mi}</b><label class="dim" title="Its priority plane: drawn after those under it">Priority <input type="number" class="small" data-act="priority" data-m="${mi}" value="${m.priorityPlane}"></label><span class="spacer"></span>${icon('add-layer', `data-m="${mi}"`, 'plus', 'A layer on top: the first texture, blended')}${icon('copy', `data-m="${mi}"`, 'copy', 'A copy of it')}</div>`
             m.layers.forEach((l, li) => {
-                html += `<div class="layer"><div class="row">Layer ${li}${l.hd ? ' (HD)' : ''} <select data-act="filter" data-m="${mi}" data-l="${li}">${opts(FILTERS.map((f, i) => [i, f]), l.filterMode)}</select> <button data-act="del-layer" data-m="${mi}" data-l="${li}" title="Delete the layer"${m.layers.length < 2 ? ' disabled' : ''}><i class="fa-solid fa-trash"></i></button></div>`
-                html += `<div class="row"><select data-act="texture" data-m="${mi}" data-l="${li}">${texOptions(l.texture)}</select></div>`
-                html += `<div class="row"><label title="What its texture coordinates do (TXAN)">Texture animation <select data-act="texanim" data-m="${mi}" data-l="${li}">${opts([[-1, '(none)'], ...(info.textureAnimations ?? []).map((_, i) => [i, `Animation ${i}`])], l.textureAnimation)}</select></label></div>`
-                html += `<div class="row"><label>Alpha <input type="number" min="0" max="1" step="0.05" data-act="alpha" data-m="${mi}" data-l="${li}" value="${l.alpha}" style="width:4em"></label> <label><input type="checkbox" data-act="unshaded" data-m="${mi}" data-l="${li}"${l.shading & 1 ? ' checked' : ''}>Unshaded</label> <label><input type="checkbox" data-act="two-sided" data-m="${mi}" data-l="${li}"${l.shading & 16 ? ' checked' : ''}>Two-sided</label></div></div>`
+                html += `<div class="layer"><canvas class="thumb" width="40" height="40" data-thumb="${l.texture}" title="${esc(info.textures[l.texture]?.path ?? '')}"></canvas><div class="layer-body">`
+                html += `<div class="row"><span class="dim">Layer ${li}${l.hd ? ' · HD' : ''}</span><select data-act="filter" data-m="${mi}" data-l="${li}" title="Its filter mode">${opts(FILTERS.map((f, i) => [i, f]), l.filterMode)}</select><span class="spacer"></span>${icon('del-layer', `data-m="${mi}" data-l="${li}"`, 'trash', 'Delete the layer', m.layers.length < 2)}</div>`
+                html += `<div class="row"><select class="grow" data-act="texture" data-m="${mi}" data-l="${li}" title="Its texture">${texOptions(l.texture)}</select></div>`
+                html += `<div class="row"><label class="dim" title="Its alpha: 0 to 1">Alpha <input type="number" class="small" min="0" max="1" step="0.05" data-act="alpha" data-m="${mi}" data-l="${li}" value="${l.alpha}"></label><label class="check"><input type="checkbox" data-act="unshaded" data-m="${mi}" data-l="${li}"${l.shading & 1 ? ' checked' : ''}>Unshaded</label><label class="check"><input type="checkbox" data-act="two-sided" data-m="${mi}" data-l="${li}"${l.shading & 16 ? ' checked' : ''}>Two-sided</label></div>`
+                html += `<div class="row"><label class="dim" title="What its texture coordinates do (TXAN)">Texture animation <select data-act="texanim" data-m="${mi}" data-l="${li}">${opts([[-1, '(none)'], ...(info.textureAnimations ?? []).map((_, i) => [i, `Animation ${i}`])], l.textureAnimation)}</select></label></div>`
+                html += '</div></div>'
             })
             html += '</div>'
         })
         // The texture animations (Retera's): each track's keys, its
         // interpolation and global sequence; a key at the frame shown.
-        html += '<h3>Texture animations</h3>'
+        html += `<h3>Texture animations <span class="count">${(info.textureAnimations ?? []).length}</span></h3>`
         const b = bounds()
         const here = state.mode === 'animate' && b ? now().frame : (b?.start ?? 0)
         const TRACKS = [['translation', 'Translation', 'u, v'], ['rotation', 'Rotation', 'degrees'], ['scaling', 'Scaling', 'u, v']]
         const INTERP = ['None', 'Linear', 'Hermite', 'Bezier']
         ;(info.textureAnimations ?? []).forEach((a, ai) => {
-            html += `<div class="material"><div class="row"><b>Animation ${ai}</b> <button data-act="ta-copy" data-a="${ai}" title="A copy of it">Copy</button> <button data-act="ta-del" data-a="${ai}" title="Delete it (the layers with it: none)"><i class="fa-solid fa-trash"></i></button></div>`
+            html += `<div class="card"><div class="card-head"><b>Animation ${ai}</b><span class="spacer"></span>${icon('ta-copy', `data-a="${ai}"`, 'copy', 'A copy of it')}${icon('ta-del', `data-a="${ai}"`, 'trash', 'Delete it (the layers with it: none)')}</div>`
             for (const [k, name, what] of TRACKS) {
                 const t = a[k]
-                html += `<div class="layer"><div class="row">${name} <span class="dim">(${what})</span>`
-                if (t) html += ` <select data-act="ta-interp" data-a="${ai}" data-k="${k}">${opts(INTERP.map((n, i) => [i, n]), t.interpolation)}</select> <select data-act="ta-global" data-a="${ai}" data-k="${k}" title="A global sequence: looping on its own">${opts([[-1, '(the animation)'], ...(info.globalSequences ?? []).map((g, i) => [i, `Global ${i} (${g})`])], t.global)}</select>`
-                html += ` <button data-act="ta-key" data-a="${ai}" data-k="${k}" title="A key at frame ${here}: the value it has there">+ Key at ${here}</button></div>`
+                html += `<div class="track"><div class="row">${name} <span class="dim">${what}</span>`
+                if (t) html += `<select data-act="ta-interp" data-a="${ai}" data-k="${k}">${opts(INTERP.map((n, i) => [i, n]), t.interpolation)}</select><select data-act="ta-global" data-a="${ai}" data-k="${k}" title="A global sequence: looping on its own">${opts([[-1, '(the animation)'], ...(info.globalSequences ?? []).map((g, i) => [i, `Global ${i} (${g})`])], t.global)}</select>`
+                html += `<span class="spacer"></span><button class="ghost" data-act="ta-key" data-a="${ai}" data-k="${k}" title="A key at frame ${here}: the value it has there"><i class="fa-solid fa-plus"></i> ${here}</button></div>`
                 for (const key of t?.keys ?? []) {
                     const vals = k === 'rotation' ? [key.value] : key.value.slice(0, 2)
-                    html += `<div class="row">frame ${key.frame} ${vals.map((v, i) => `<input type="number" step="${k === 'rotation' ? 5 : 0.05}" data-act="ta-value" data-a="${ai}" data-k="${k}" data-f="${key.frame}" data-i="${i}" value="${Math.round(v * 1000) / 1000}" style="width:5em">`).join('')} <button data-act="ta-del-key" data-a="${ai}" data-k="${k}" data-f="${key.frame}" title="Delete the key"><i class="fa-solid fa-trash"></i></button></div>`
+                    html += `<div class="row"><span class="dim frame">${key.frame}</span>${vals.map((v, i) => `<input type="number" step="${k === 'rotation' ? 5 : 0.05}" data-act="ta-value" data-a="${ai}" data-k="${k}" data-f="${key.frame}" data-i="${i}" value="${Math.round(v * 1000) / 1000}">`).join('')}${icon('ta-del-key', `data-a="${ai}" data-k="${k}" data-f="${key.frame}"`, 'trash', 'Delete the key')}</div>`
                 }
                 html += '</div>'
             }
             html += '</div>'
         })
-        html += `<div class="row"><button data-act="ta-add" title="A texture animation without keys">+ Texture animation</button> <button data-act="ta-scroll" title="A new one scrolling the texture once along U through the animation shown, linear">+ Scroll</button></div>`
-        html += '<h3>Textures</h3>'
-        info.textures.forEach((t, ti) => {
-            html += `<div class="texture${t.error ? ' missing' : ''}" title="${esc(t.error)}"><div class="row">${ti}: <select data-act="replaceable" data-t="${ti}">${opts(REPLACEABLE, t.replaceableId)}</select> <label><input type="checkbox" data-act="wrap-w" data-t="${ti}"${t.flags & 1 ? ' checked' : ''}>Wrap W</label> <label><input type="checkbox" data-act="wrap-h" data-t="${ti}"${t.flags & 2 ? ' checked' : ''}>Wrap H</label></div>`
-            if (!t.replaceableId) html += `<div class="row"><input type="text" data-act="path" data-t="${ti}" value="${esc(t.path)}" title="The file (Enter)"></div>`
-            html += '</div>'
-        })
-        html += `<div class="row"><input type="text" id="new-texture" placeholder="Textures\\New.blp"> <button data-act="add-texture">+ Texture</button></div>`
+        html += `<div class="row"><button class="ghost" data-act="ta-add" title="A texture animation without keys"><i class="fa-solid fa-plus"></i> Texture animation</button><button class="ghost" data-act="ta-scroll" title="A new one scrolling the texture once along U through the animation shown, linear"><i class="fa-solid fa-plus"></i> Scroll</button></div>`
         root.innerHTML = html
+        paintThumbs(root)
         root.scrollTop = top
     }
+
+    /**
+     * The textures' panel (Textures): each texture its picture (as the
+     * view draws it), file or the game's replaceable one, wraps, the
+     * materials using it; opened (the texture viewer: the file beside the
+     * model or in the project, else the game's); one added.
+     */
+    function textures() {
+        const root = $('textures')
+        const info = state.info
+        if (!info?.textures || !document.body.classList.contains('with-textures') || typing(root)) return
+        const top = root.scrollTop
+        const users = info.textures.map((_, ti) => info.materials.map((m, mi) => m.layers.some(l => l.texture === ti) ? mi : -1).filter(mi => mi >= 0))
+        let html = `<h3>Textures <span class="count">${info.textures.length}</span></h3>`
+        info.textures.forEach((t, ti) => {
+            const name = t.replaceableId ? REPLACEABLE.find(r => r[0] === t.replaceableId)?.[1] ?? `Replaceable ${t.replaceableId}` : t.path.split(/[\\/]/).pop() || '(none)'
+            const openable = !t.replaceableId ? !!t.path : t.replaceableId <= 2
+            html += `<div class="card texture${t.error ? ' missing' : ''}"${t.error ? ` title="${esc(t.error)}"` : ''}><div class="tex"><canvas class="thumb big" width="64" height="64" data-thumb="${ti}"></canvas><div class="layer-body">`
+            html += `<div class="row"><b class="name">${ti}: ${esc(name)}</b><span class="spacer"></span><button class="icon" data-act="open-texture" data-t="${ti}" title="Open it in the texture viewer"${openable ? '' : ' disabled'}><i class="fa-solid fa-up-right-from-square"></i></button></div>`
+            if (!t.replaceableId) html += `<div class="row"><input type="text" class="grow" data-act="path" data-t="${ti}" value="${esc(t.path)}" title="The file (Enter)"></div>`
+            if (t.error) html += `<div class="row error">${esc(t.error)}</div>`
+            html += `<div class="row"><select data-act="replaceable" data-t="${ti}" title="Its file, or the game's replaceable texture">${opts(REPLACEABLE, t.replaceableId)}</select><label class="check"><input type="checkbox" data-act="wrap-w" data-t="${ti}"${t.flags & 1 ? ' checked' : ''}>Wrap W</label><label class="check"><input type="checkbox" data-act="wrap-h" data-t="${ti}"${t.flags & 2 ? ' checked' : ''}>Wrap H</label></div>`
+            html += `<div class="row dim">${users[ti].length ? `Material ${users[ti].join(', ')}` : 'Unused'}</div>`
+            html += '</div></div></div>'
+        })
+        html += `<div class="row"><input type="text" class="grow" id="new-texture" placeholder="Textures\\New.blp"><button class="ghost" data-act="add-texture"><i class="fa-solid fa-plus"></i> Texture</button></div>`
+        root.innerHTML = html
+        paintThumbs(root)
+        root.scrollTop = top
+    }
+
+    /**
+     * The sanity test's panel (mdx-m3-viewer's, `sanity/sanity.js`): run
+     * on the model's text as it is now, again on each change while shown;
+     * its counts, then each object with something to say, as a tree.
+     */
+    const sanity = {result: null, failed: '', asked: false}
+    function askSanity() {
+        if (!document.body.classList.contains('with-sanity') || sanity.asked) return
+        sanity.asked = true
+        vscode.postMessage({type: 'sanityModel'})
+    }
+    function runSanity(model) {
+        sanity.asked = false
+        try {
+            if (!window.mdxSanity) throw new Error('the sanity test is not loaded')
+            sanity.result = window.mdxSanity.test(window.mdxSanity.parse(model))
+            sanity.failed = ''
+        } catch (e) {
+            sanity.result = null
+            sanity.failed = String(e?.message ?? e)
+        }
+        sanityPanel()
+        say()
+    }
+    const SANITY = [['error', 'Errors', 'circle-xmark'], ['severe', 'Severe', 'triangle-exclamation'], ['warning', 'Warnings', 'circle-exclamation'], ['unused', 'Unused', 'circle-minus']]
+    function sanityPanel() {
+        const root = $('sanity')
+        if (!document.body.classList.contains('with-sanity')) return
+        const r = sanity.result
+        let html = `<h3>Sanity test <span class="spacer"></span><button class="icon" id="sanity-again" title="Again, on the text as it is now"><i class="fa-solid fa-rotate"></i></button></h3>`
+        if (sanity.failed) html += `<div class="row error">${esc(sanity.failed)}</div>`
+        else if (!r) html += '<div class="row dim">Testing…</div>'
+        else {
+            const counts = {error: r.errors, severe: r.severe, warning: r.warnings, unused: r.unused}
+            html += `<div class="row sanity-counts">${SANITY.map(([k, n, fa]) => `<span class="sanity-count ${k}${counts[k] ? '' : ' zero'}" title="${n}"><i class="fa-solid fa-${fa}"></i> ${counts[k]} ${n.toLowerCase()}</span>`).join('')}</div>`
+            const bad = n => n.errors || n.severe || n.warnings || n.uses === 0 || n.nodes.some(c => c.type !== 'node' || bad(c))
+            const unused = n => n.nodes.reduce((k, c) => k + (c.type === 'unused' ? 1 : c.type === 'node' ? unused(c) : 0), 0)
+            const icon = Object.fromEntries(SANITY.map(([k, , fa]) => [k, fa]))
+            const tree = (n, depth) => n.nodes.map(c => {
+                if (c.type !== 'node') return `<div class="issue ${c.type}"><i class="fa-solid fa-${icon[c.type] ?? 'circle-info'}"></i><span>${esc(c.message)}</span></div>`
+                if (!bad(c)) return ''
+                const sum = [c.errors && `${c.errors} error${c.errors > 1 ? 's' : ''}`, c.severe && `${c.severe} severe`, c.warnings && `${c.warnings} warning${c.warnings > 1 ? 's' : ''}`, c.uses === 0 && 'unused', unused(c) && `${unused(c)} unused`].filter(Boolean).join(', ')
+                const cls = c.errors ? 'error' : c.severe ? 'severe' : c.warnings ? 'warning' : 'unused'
+                return `<details class="node"${depth < 1 && (c.errors || c.severe) ? ' open' : ''}><summary><span class="mark ${cls}"></span>${esc(c.name)} <span class="dim">${sum}</span></summary>${tree(c, depth + 1)}</details>`
+            }).join('')
+            const body = tree(r, 0)
+            html += body || '<div class="row dim">Nothing to say: the model is sane.</div>'
+        }
+        root.innerHTML = html
+        $('sanity-again')?.addEventListener('click', () => {
+            sanity.asked = false
+            askSanity()
+        })
+    }
+    const sanityNodes = n => n.nodes.reduce((k, c) => k + (c.type === 'node' ? 1 + sanityNodes(c) : 0), 0)
+
     const onMaterials = e => {
         const el = e.target.closest('[data-act]')
         if (!el) return
@@ -1376,6 +1518,13 @@ void main() { color = v_color; }`
                 const before = [...keys].reverse().find(x => x.frame <= frame) ?? keys[0]
                 if (k === 'rotation') change({op: 'set_texture_animation_key', index: a, track: k, frame, angle: before?.value ?? 0})
                 else change({op: 'set_texture_animation_key', index: a, track: k, frame, value: before?.value ?? (k === 'scaling' ? [1, 1, 1] : [0, 0, 0])})
+            }
+            else if (act === 'open-texture') {
+                const tex = state.info.textures[t]
+                const name = tex.replaceableId === 1 ? 'ReplaceableTextures\\TeamColor\\TeamColor00.blp' : tex.replaceableId === 2 ? 'ReplaceableTextures\\TeamGlow\\TeamGlow00.blp' : tex.path
+                state.openedTexture = name
+                vscode.postMessage({type: 'openTexture', name})
+                say()
             }
             else if (act === 'add-texture') {
                 const path = $('new-texture').value.trim()
@@ -1717,13 +1866,24 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
         particles()
     })
 
-    $('materials').addEventListener('click', onMaterials)
-    $('materials').addEventListener('change', onMaterials)
-    $('materials-open').addEventListener('click', () => {
-        document.body.classList.toggle('with-materials')
-        $('materials-open').classList.toggle('on', document.body.classList.contains('with-materials'))
-        materials()
-    })
+    for (const id of ['materials', 'textures']) {
+        $(id).addEventListener('click', onMaterials)
+        $(id).addEventListener('change', onMaterials)
+    }
+    /** A side panel (materials, textures, sanity) shown or not. */
+    function sidePanel(name, on) {
+        document.body.classList.toggle(`with-${name}`, on)
+        $(`${name}-open`).classList.toggle('on', on)
+        if (name === 'materials') materials()
+        else if (name === 'textures') textures()
+        else {
+            sanity.result = null
+            sanity.failed = ''
+            sanityPanel()
+            askSanity()
+        }
+    }
+    for (const name of ['materials', 'textures', 'sanity']) $(`${name}-open`).addEventListener('click', () => sidePanel(name, !document.body.classList.contains(`with-${name}`)))
 
     const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 
@@ -1810,10 +1970,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 document.body.classList.toggle('with-particles', data.particles)
                 particles()
             }
-            if (data.materials !== undefined) {
-                document.body.classList.toggle('with-materials', data.materials)
-                materials()
-            }
+            for (const name of ['materials', 'textures', 'sanity']) if (data[name] !== undefined) sidePanel(name, data[name])
+            if (data.openTexture !== undefined) $('textures').querySelector(`[data-act="open-texture"][data-t="${data.openTexture}"]`)?.click()
             if (data.run) {
                 if (data.bone) $('rig-bone').value = data.bone
                 if (data.parent !== undefined) $('parent-bone').value = data.parent
@@ -1821,6 +1979,10 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 run(data.run)
             }
             say()
+            return
+        }
+        if (data.type === 'sanityModel') {
+            runSanity(data.bytes ? data.bytes.buffer.slice(data.bytes.byteOffset, data.bytes.byteOffset + data.bytes.byteLength) : data.text)
             return
         }
         if (data.type === 'framesGo') {
@@ -1919,6 +2081,9 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
         if (objects) {
             const msg = EditorProtocol.decode(EditorProtocol.KIND.OBJECTS, data.body)
             objects.set(msg)
+            // Their pictures, for the panels.
+            if (msg.firstTexture === 0) pictures.clear()
+            for (const t of msg.textures) if (t.width && !t.error && t.rgba?.length >= t.width * t.height * 4) pictures.set(pictureKey(t.path), t)
             place()
             state.mesh = new Map((msg.models[0]?.geosets ?? []).map(g => [g.index, g.positions]))
         }
@@ -1939,6 +2104,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             if (state.mode !== 'edit' && info.at !== Math.round(bounds().start + state.paused)) askAt()
         }
         materials()
+        textures()
+        askSanity()
         showFrame()
         showPicked()
     })

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['objectFilters']
+const CURRENT = ['modelPanels']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,51 +88,36 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'objectFilters', editor: true, run: async () => {
-            log('the object editor\'s list filtered by melee, campaign, heroes, buildings and race, shown as icons')
-            await we.panel.webview.postMessage({type: 'object', action: 'open'})
-            await we.panel.webview.postMessage({type: 'object', action: 'kind', k: 0})
-            const all = await until(() => we.objects?.kind === 0 && we.objects.count > 0 && we.objects.filters.length && we.objects, 'the units listed')
-            check(all.filters.join() === 'mode:Melee,mode:Campaign,what:Heroes,what:Buildings,race:human,race:orc,race:undead,race:nightelf,race:naga,race:neutral', `the units' filters: ${all.filters.join(', ')}`)
-            const press = async token => {
-                const was = we.objects
-                await we.panel.webview.postMessage({type: 'object', action: 'filter', token})
-                return until(() => we.objects !== was && we.objects, `${token} pressed`)
-            }
-            const orc = await press('race:orc')
-            check(orc.shown > 0 && orc.shown < all.shown && orc.groups.every(g => g.split(' · ').includes('Orc')), `Orc: ${orc.shown} of ${all.shown}, ${orc.groups.join(' | ')}`)
-            const heroes = await press('what:Heroes')
-            check(heroes.shown > 0 && heroes.shown < orc.shown && heroes.groups.every(g => g.endsWith('Orc · Heroes')), `Orc heroes: ${heroes.shown}, ${heroes.groups.join(' | ')}`)
-            const melee = await press('mode:Melee')
-            check(melee.shown > 0 && melee.shown < heroes.shown && melee.groups.every(g => g.endsWith('Melee · Orc · Heroes')), `melee Orc heroes (the map's own too): ${melee.shown}: ${melee.groups.join(' | ')}`)
-            const both = await press('race:human')
-            check(both.shown > melee.shown && both.groups.some(g => g.endsWith('Human · Heroes')) && both.groups.every(g => /Melee · (Human|Orc) · Heroes$/.test(g)), `Human or Orc: ${both.groups.join(' | ')}`)
-            await we.panel.webview.postMessage({type: 'object', action: 'view'})
-            const icons = await until(() => we.objects?.iconView && we.objects.listIcons >= both.shown && we.objects, 'the icons drawn', 30000)
-            check(icons.shown === both.shown, `as icons: ${icons.listIcons} drawn of ${icons.shown}`)
+        {name: 'modelPanels', run: async () => {
+            log('the model viewer\'s materials, textures (each opened) and sanity test panels')
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx'})
+            const key = () => [...api.modelViews.keys()].find(k => /HeroBladeMaster\.mdx/i.test(k))
+            const uri = await until(key, 'the model viewer opened', 30000)
+            const view = () => api.modelViews.get(uri)
+            await until(() => view().rendered?.name && view().rendered, 'the model drawn', 60000)
+            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri, ...what})
+            await test({materials: true})
+            await sleep(1500)
+            await shot('model-materials')
+            const panels = view().rendered.panels
+            check(panels?.materials && !panels.materials.textures, `materials without the textures: ${JSON.stringify(panels?.materials)}`)
+            await test({materials: false, textures: true})
+            const shown = await until(() => view().rendered.panels?.textures?.thumbs >= 6 && view().rendered.panels.textures, 'the textures listed with their pictures', 30000)
+            check(shown.count === 8, `textures: ${shown.count}, ${shown.thumbs} pictures`)
             await sleep(500)
-            await shot('object-filters-icons')
-            for (const t of ['race:human', 'race:orc', 'what:Heroes', 'mode:Melee']) await press(t)
-            await until(() => we.objects?.shown === all.shown && we.objects.only.length === 0, 'every one again')
-            const units = await press('what:Buildings')
-            check(units.groups.every(g => g.endsWith('· Buildings')), `buildings: ${units.shown}`)
-            await shot('object-buildings-icons')
-            check(true, 'the places\' filters and the view on a line, the races under it')
-            await we.panel.webview.postMessage({type: 'object', action: 'view'})
-            await until(() => we.objects && !we.objects.iconView, 'names again')
-            // A model field's eye: the model in the model viewer.
-            await we.panel.webview.postMessage({type: 'object', action: 'pick', id: 'Obla'})
-            const blade = await until(() => we.objects?.picked?.id === 'Obla' && we.objects.controls.models > 0 && we.objects, 'the Blademaster\'s fields')
-            check(blade.controls.models >= 1, `model fields with an eye: ${blade.controls.models}`)
-            await we.panel.webview.postMessage({type: 'object', action: 'model', field: 'umdl'})
-            await until(() => we.openedModel, 'a model asked for')
-            check(/HeroBladeMaster\.mdx$/i.test(we.openedModel), `the model asked for: ${we.openedModel}`)
-            const tab = await until(() => vscode.window.tabGroups.all.flatMap(g => g.tabs).find(t => t.input?.viewType?.endsWith('wc3.model')), 'the model viewer opened', 30000)
-            check(/HeroBladeMaster\.mdx/i.test(tab.input.uri.path), `the model viewer on ${tab.input.uri.path}`)
-            await sleep(3000)
-            await shot('object-model-viewer')
+            await shot('model-textures')
+            await test({openTexture: 0})
+            const tab = await until(() => vscode.window.tabGroups.all.flatMap(g => g.tabs).find(t => /\.blp$/i.test(t.input?.uri?.path ?? '')), 'the texture opened', 30000)
+            check(/HeroBladeMaster\.blp$/i.test(tab.input.uri.path), `the texture opened: ${tab.input.uri.toString()}`)
+            await sleep(1500)
+            await shot('model-texture-opened')
             await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
-            await we.panel.webview.postMessage({type: 'object', action: 'close'})
+            await test({textures: false, sanity: true})
+            const sane = await until(() => view().rendered.panels?.sanity?.done && view().rendered.panels.sanity, 'the sanity test done', 30000)
+            check(!sane.failed && sane.nodes > 0, `sanity: ${sane.errors} errors, ${sane.severe} severe, ${sane.warnings} warnings, ${sane.unused} unused (${sane.failed || 'parsed'})`)
+            await sleep(500)
+            await shot('model-sanity')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

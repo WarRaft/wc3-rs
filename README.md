@@ -91,6 +91,14 @@ Open, in priority order (details in the sections below):
   the viewer (`wc3 model`) have what Retera's Model Studio and
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
   renderer lighting (IBL, shadows, bloom, depth of field).
+  The viewer's side panels (`webview/model.js`, `.side-panel`): Materials
+  (geosets, layers with their texture's picture, texture animations),
+  Textures (each its picture as drawn, file or replaceable, wraps, the
+  materials using it; opened: the file beside the model or in the
+  project, else the game's via `wc3.storage.openFile`), Sanity test
+  (mdx-m3-viewer's, `webview/sanity/sanity.js`: its built page without
+  the page, `window.mdxSanity`; run on the text as MDX, the viewer's
+  `mdx` export: its MDL reader is older than ours; again on each change).
 - **Extended declarations** (jass-rs `doc`): hover, `@rawcode`, `@color`,
   `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
   descriptions are warraft.org's posts, built in (jass-rs
