@@ -1892,8 +1892,12 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Undead, Night Elf, Naga, Neutral: any other; the game's button art;
   units, abilities, buffs, upgrades): one of each kind chosen, none all;
   the list sends each object's race and icon (`Art`, a buff's
-  `Buffart`, its own change first). Icons/list: the list as the objects'
-  icons, under their groups (not doodads, destructables). Raw data (Ctrl+D):
+  `Buffart`, its own change first); the places' and the view's on a
+  line, the races' under it. Icons/list: the list as the objects'
+  icons, under their groups (not doodads, destructables). A model's
+  field (`model`, `modelList`: its first) has an eye: the model in the
+  model viewer (`wc3.storage.openFile`: the game's files, the
+  project's roots over them; no extension: `.mdx`). Raw data (Ctrl+D):
   ids (`uhpm`, `Hbz1 (2)`) and stored text. Export…/Import… a kind's file.
   A change takes effect at once on what's placed (`Types::apply`) and the
   palette. `TRIGSTR_` fields edit `war3map.wts` (`wts_rs::set_string`, BOM

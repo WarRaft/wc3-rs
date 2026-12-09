@@ -662,6 +662,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                     ? window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, `war3map.${ext}`)), filters, saveLabel: 'Export', title: 'Export the object data'})
                     : window.showOpenDialog({canSelectMany: false, filters, openLabel: 'Import', title: "Import object data in place of the map's"}).then(u => u?.[0])
                 asked.then(uri => uri && panel.webview.postMessage({type: 'objectFile', action: msg.action, kind: msg.kind, path: uri.fsPath}))
+            } else if (msg.type === 'openModel') {
+                // A model field's eye: the model (the project's game files, its roots over them) in the model viewer.
+                editor.openedModel = msg.name
+                commands.executeCommand('wc3.storage.openFile', {root: editor.root, name: msg.name}).then(undefined, e => window.showErrorMessage(`WC3: ${msg.name}: ${e.message}`))
             } else if (msg.type === 'testMap') {
                 // Saved: the map built and the game run with it.
                 commands.executeCommand('wc3.testMap', Uri.file(path.join(editor.root, 'wc3.bni'))).then(r => (editor.tested = r))

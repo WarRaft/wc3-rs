@@ -128,7 +128,7 @@ const EditorObjectEditor = (() => {
             KINDS.forEach((name, k) => {
                 this.tabs.append(iconButton(KIND_ICONS[k], name, null, () => this.showKind(k)))
             })
-            this.filterBar = el('div', {className: 'obj-tabs obj-filters'})
+            this.filterBar = el('div', {className: 'obj-filters'})
             this.viewButton = iconButton('table-cells', 'Icons', 'The list as icons, or as names', () => {
                 this.iconView = !this.iconView
                 this.renderList()
@@ -292,7 +292,11 @@ const EditorObjectEditor = (() => {
                 return b
             })
             this.viewButton.disabled = !ICON_KINDS.includes(this.kind)
-            this.filterBar.replaceChildren(...buttons, el('span', {className: 'obj-gap'}), this.viewButton)
+            // The places' on a line with the view's, the races' under it.
+            const races = buttons.filter(b => b.dataset.token.startsWith('race:'))
+            const rows = [el('div', {className: 'obj-tabs'}, ...buttons.filter(b => !races.includes(b)), el('span', {className: 'obj-gap'}), this.viewButton)]
+            if (races.length) rows.push(el('div', {className: 'obj-tabs'}, ...races))
+            this.filterBar.replaceChildren(...rows)
         }
 
         /** A canvas of the icon at `path`: drawn now, or when it's read (asked once). */
@@ -406,7 +410,7 @@ const EditorObjectEditor = (() => {
             }
             const kinds = this.raw ? undefined : ID_KINDS[r.ty]
             const hint = this.raw ? '' : r.hint
-            if (!hint && r.ty !== 'icon' && !kinds) return input
+            if (!hint && r.ty !== 'icon' && !kinds && !/^model/i.test(r.ty)) return input
             const box = el('div', {className: 'obj-value-box'}, input)
             if (kinds) {
                 // The objects to pick from, by name.
@@ -414,6 +418,22 @@ const EditorObjectEditor = (() => {
                 pick.onclick = () => this.openPicker(r, kinds, send)
                 box.classList.add('with-pick')
                 box.prepend(el('div', {className: 'obj-pick-row'}, input, pick))
+            }
+            if (/^model/i.test(r.ty)) {
+                // A model's path: opened in the model viewer (the game's
+                // files, the project's over them; no extension: .mdx).
+                const view = el('button', {className: 'obj-pick obj-model', title: 'Open in the model viewer'})
+                view.innerHTML = '<i class="fa-solid fa-eye"></i>'
+                view.onclick = () => {
+                    const name = input.value.split(',')[0].trim()
+                    if (name) this.said({openModel: /\.md[xl]$/i.test(name) ? name : `${name}.mdx`})
+                }
+                const row = box.querySelector('.obj-pick-row')
+                if (row) row.append(view)
+                else {
+                    box.classList.add('with-pick')
+                    box.prepend(el('div', {className: 'obj-pick-row'}, input, view))
+                }
             }
             if (hint) box.append(el('div', {className: 'obj-hint', textContent: hint}))
             if (r.ty === 'icon' && r.value.trim()) {
@@ -595,6 +615,7 @@ const EditorObjectEditor = (() => {
                 controls: {
                     selects: this.table.querySelectorAll('select').length,
                     checkboxes: this.table.querySelectorAll('input[type=checkbox]').length,
+                    models: this.table.querySelectorAll('button.obj-model').length,
                     icons: [...this.table.querySelectorAll('canvas.obj-icon')].filter(c => c.dataset.painted).length,
                 },
             })

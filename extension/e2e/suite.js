@@ -117,8 +117,21 @@ async function steps(only) {
             const units = await press('what:Buildings')
             check(units.groups.every(g => g.endsWith('· Buildings')), `buildings: ${units.shown}`)
             await shot('object-buildings-icons')
+            check(true, 'the places\' filters and the view on a line, the races under it')
             await we.panel.webview.postMessage({type: 'object', action: 'view'})
             await until(() => we.objects && !we.objects.iconView, 'names again')
+            // A model field's eye: the model in the model viewer.
+            await we.panel.webview.postMessage({type: 'object', action: 'pick', id: 'Obla'})
+            const blade = await until(() => we.objects?.picked?.id === 'Obla' && we.objects.controls.models > 0 && we.objects, 'the Blademaster\'s fields')
+            check(blade.controls.models >= 1, `model fields with an eye: ${blade.controls.models}`)
+            await we.panel.webview.postMessage({type: 'object', action: 'model', field: 'umdl'})
+            await until(() => we.openedModel, 'a model asked for')
+            check(/HeroBladeMaster\.mdx$/i.test(we.openedModel), `the model asked for: ${we.openedModel}`)
+            const tab = await until(() => vscode.window.tabGroups.all.flatMap(g => g.tabs).find(t => t.input?.viewType?.endsWith('wc3.model')), 'the model viewer opened', 30000)
+            check(/HeroBladeMaster\.mdx/i.test(tab.input.uri.path), `the model viewer on ${tab.input.uri.path}`)
+            await sleep(3000)
+            await shot('object-model-viewer')
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
             await we.panel.webview.postMessage({type: 'object', action: 'close'})
         }},
         {name: 'natives-library', run: async () => {

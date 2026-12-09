@@ -732,9 +732,9 @@
         e.stopImmediatePropagation()
         mapPickAt(e.clientX, e.clientY)
     }, true)
-    // The panel's report, or a dialog it asks for (Export…, Import…: the extension's).
+    // The panel's report, or a dialog it asks for (Export…, Import…: the extension's), or a model to open.
     const objectsPanel = new EditorObjectEditor.Panel($('objects-panel'), send, encode, objects =>
-        vscode.postMessage(objects.dialog ? {type: 'objectFile', action: objects.dialog, kind: objects.kind} : {type: 'objects', objects}))
+        vscode.postMessage(objects.dialog ? {type: 'objectFile', action: objects.dialog, kind: objects.kind} : objects.openModel ? {type: 'openModel', name: objects.openModel} : {type: 'objects', objects}))
     // The tools: a window of their own too.
     const toolsPanel = {
         get isOpen() {
@@ -2040,6 +2040,8 @@
             // A filter's button pressed (`token`), the icon view's (`view`).
             else if (msg.action === 'filter') objectsPanel.filterBar.querySelector(`[data-token="${msg.token}"]`)?.onclick()
             else if (msg.action === 'view') objectsPanel.viewButton.onclick()
+            // A model field's button (`field`: its id).
+            else if (msg.action === 'model') objectsPanel.table.querySelector(`[data-field="${msg.field}"]`)?.closest('.obj-value-box')?.querySelector('button.obj-model')?.onclick()
         } else if (msg.type === 'sound') {
             // The Sounds tool's, for the tests: `new` of a `file`, `pick`
             // one (`index`), a `field` typed (a flag's `bit` checked or not),

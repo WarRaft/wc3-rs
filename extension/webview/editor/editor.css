@@ -806,6 +806,13 @@ kbd {
     color: var(--vscode-list-activeSelectionForeground);
 }
 
+/* The list's filters: the places' and the view's on a line, the races' under it. */
+.obj-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
 /* The list's filters: a gap, then the icon view's button at the end. */
 .obj-filters .obj-gap {
     flex: 1;
