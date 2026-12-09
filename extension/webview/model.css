@@ -187,7 +187,7 @@ body.editing .panel, body.animating .panel {
    hairline, icon buttons without a box till hovered. */
 .side-panel {
     display: none;
-    flex: 0 0 24em;
+    flex: 0 0 26em;
     overflow-y: auto;
     padding: 4px 10px 10px;
     border-left: 1px solid var(--vscode-panel-border, transparent);
@@ -276,6 +276,17 @@ body.with-sanity #sanity {
 
 .side-panel input.small {
     width: 4em;
+}
+
+.side-panel input.tiny {
+    width: 3em;
+}
+
+/* A layer's alpha, unshaded, two-sided: one line. */
+.side-panel .row.flags {
+    flex-wrap: nowrap;
+    gap: 8px;
+    white-space: nowrap;
 }
 
 .side-panel label {
