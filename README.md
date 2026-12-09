@@ -64,7 +64,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   progress (`wc3.model.previewHost`: viewers out of sight in frames of
   it, each the editor's page with its scripts inlined), each model a
   `wc3game:` file of the project picked (its game's textures), by
-  `wc3.model.frames` (a 256 px square, `Stand` round as an animated WebP
+  `wc3.model.frames` (a 256 px square round what the model draws over its animation: a small probe of the whole view first, 0.5% of the drawn trimmed at each side, a little room; `Stand` round as an animated WebP
   of 45 frames at most, libwebp's encoder in `wc3 model` (capture.rs: a
   frame only what changed), none for a model that doesn't move; its first
   frame a still); `n` at once found as it

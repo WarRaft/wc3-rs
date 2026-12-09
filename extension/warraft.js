@@ -526,8 +526,8 @@ function registerWarRaft(context, pickManifest, binary) {
                     await new Promise(r => setTimeout(r, i ? 500 : 800))
                     const r = await commands.executeCommand('wc3.model.frames', {
                         uri: view.document.uri.toString(), square: SIZE, still: true, to: dir, name: m.key,
-                        // Closer than the fit (its bounding sphere's: room to spare).
-                        camera: {zoom: 1.3},
+                        // Farther than the fit: the square found in the view (all of it in it).
+                        camera: {zoom: 0.8},
                         show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
                         // (Its whole round in 45 frames at most: a long one fewer a second.)
                         frames: {format: 'webp', fps: 15, max: 45, quality: 0.8, angles: 1, transparent: true},

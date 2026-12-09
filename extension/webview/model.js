@@ -1105,6 +1105,8 @@ void main() { color = v_color; }`
      * The animation's frames inside the frame (see above), each `1 / fps`
      * of a second on from its start, round the model at `angles` angles;
      * each sent to the extension: a WebP still (`webp`), or its pixels.
+     * `probe`: the whole view instead, nothing sent: how much is drawn
+     * in each column and row of it, all frames together (`{cols, rows}`).
      */
     async function captureFrames(o) {
         const q = state.info?.sequences?.[state.info.sequence]
@@ -1124,10 +1126,12 @@ void main() { color = v_color; }`
         const b = boxPixels()
         const W = Math.max(1, Math.round(b.vw * dpr * scale))
         const H = Math.max(1, Math.round(b.vh * dpr * scale))
-        const bx = Math.round(b.x * dpr * scale)
-        const by = Math.round(b.y * dpr * scale)
-        const w = Math.max(1, Math.min(W - bx, Math.round(b.w * dpr * scale)))
-        const h = Math.max(1, Math.min(H - by, Math.round(b.h * dpr * scale)))
+        const bx = o.probe ? 0 : Math.round(b.x * dpr * scale)
+        const by = o.probe ? 0 : Math.round(b.y * dpr * scale)
+        const w = o.probe ? W : Math.max(1, Math.min(W - bx, Math.round(b.w * dpr * scale)))
+        const h = o.probe ? H : Math.max(1, Math.min(H - by, Math.round(b.h * dpr * scale)))
+        const cols = new Float64Array(w)
+        const rows = new Float64Array(h)
         const max = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)
         if (W > max || H > max) return {error: `${W}×${H} is past what this GPU draws (${max}): a smaller scale`}
         const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1)
@@ -1180,6 +1184,17 @@ void main() { color = v_color; }`
                     gl.readPixels(bx, H - by - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
                     const rgba = new Uint8Array(w * h * 4)
                     for (let y = 0; y < h; y++) rgba.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
+                    if (o.probe) {
+                        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                            const a = rgba[(y * w + x) * 4 + 3]
+                            if (a > 8) {
+                                cols[x] += a
+                                rows[y] += a
+                            }
+                        }
+                        sent++
+                        continue
+                    }
                     // (A WebP's: its first frame a WebP still too, the page's.)
                     let webp
                     if (o.format === 'webp' && sent === 0) {
@@ -1207,7 +1222,27 @@ void main() { color = v_color; }`
             state.frameScale = undefined
             state.frameMax = undefined
         }
-        return {frames: sent, width: w, height: h}
+        return o.probe ? {cols, rows, width: w, height: h} : {frames: sent, width: w, height: h}
+    }
+
+    /**
+     * Where a probe (`captureFrames`' `probe`) says the model draws: the
+     * box of its columns and rows less `trim` of what's drawn at each side
+     * (a particle flown far left out), as fractions of the view; null:
+     * nothing drawn.
+     */
+    function drawnBox({cols, rows, width, height}, trim = 0.005) {
+        const span = (a, n) => {
+            const all = a.reduce((x, y) => x + y, 0)
+            if (!all) return null
+            let lo = 0, hi = n - 1, sum = 0
+            while (lo < n - 1 && sum + a[lo] <= all * trim) sum += a[lo++]
+            sum = 0
+            while (hi > lo && sum + a[hi] <= all * trim) sum += a[hi--]
+            return [lo / n, (hi + 1) / n]
+        }
+        const x = span(cols, width), y = span(rows, height)
+        return x && y ? {x: x[0], y: y[0], w: x[1] - x[0], h: y[1] - y[0]} : null
     }
     /** The frames' file name: the model's and the animation's. */
     const framesName = () => `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/_+$/, '')
@@ -1897,7 +1932,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
 
     const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 
-    window.addEventListener('message', ({data}) => {
+    window.addEventListener('message', async ({data}) => {
         // For the tests: the camera turned as a drag would; what the
         // mouse and the panel do.
         if (data.type === 'turn') {
@@ -1944,12 +1979,26 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             // A square frame of `square` pixels, in the middle (a script's:
             // a preview): the box, and the scale making it so many.
             if (data.square) {
+                // A square of `square` px round what the model draws over
+                // its animation (a probe of the whole view, small, first),
+                // a little room about it; nothing found: the view's middle.
                 setFraming(true)
                 const r = canvas.getBoundingClientRect()
-                const side = Math.min(r.width, r.height) * 0.94
-                Object.assign(frameBox, {w: side / r.width, h: side / r.height, x: (1 - side / r.width) / 2, y: (1 - side / r.height) / 2})
+                const dpr = window.devicePixelRatio || 1
+                Object.assign(frameBox, {x: 0, y: 0, w: 1, h: 1})
                 placeBox()
-                state.frameScale = data.square / (side * (window.devicePixelRatio || 1))
+                const probe = await captureFrames({fps: 6, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
+                const d = probe.error ? null : drawnBox(probe)
+                let side = Math.min(r.width, r.height) * 0.94
+                let cx = r.width / 2, cy = r.height / 2
+                if (d) {
+                    side = Math.min(Math.max(d.w * r.width, d.h * r.height) * 1.08, Math.min(r.width, r.height))
+                    cx = Math.min(Math.max((d.x + d.w / 2) * r.width, side / 2), r.width - side / 2)
+                    cy = Math.min(Math.max((d.y + d.h / 2) * r.height, side / 2), r.height - side / 2)
+                }
+                Object.assign(frameBox, {w: side / r.width, h: side / r.height, x: (cx - side / 2) / r.width, y: (cy - side / 2) / r.height})
+                placeBox()
+                state.frameScale = data.square / (side * dpr)
             }
             if (data.frames) {
                 // (A script's: at most so many frames, fewer a second for a long one.)
