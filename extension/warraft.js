@@ -446,17 +446,21 @@ function registerWarRaft(context, pickManifest, binary) {
      * Models' previews made here for the site (its right `previews`,
      * website-rs previews.rs): the site hands out a few models without one
      * at a time, each marked taken (others' makers skip it a while); each
-     * opened in the model viewer from the game of the project picked (a
-     * `wc3game:` file: its textures the game's, as the game finds them),
-     * its `Stand` drawn round as an animated WebP of `SIZE` px square and
-     * its first frame as a still; both sent, the still as pixels; one that
-     * can't be drawn said so to the site (not handed out again). Drawn one
-     * at a time (the GPU's), sent while the next is drawn. Stopped by its
-     * notification's Cancel, or with `{limit}` (a script's).
+     * drawn in the background, in a viewer of the previews' panel
+     * (`wc3.model.previewHost`: only the progress shown) from the game of
+     * the project picked (a `wc3game:` file: its textures the game's, as
+     * the game finds them), its `Stand` round as an animated WebP of `SIZE`
+     * px square and its first frame as a still; both sent, the still as
+     * pixels; one that can't be drawn said so to the site (not handed out
+     * again). `n` at once, found as it goes: every `WINDOW` made, one more
+     * if that went faster than before, else back the other way (1 to half
+     * the cores, 6 at most). Paused or stopped from the panel (or closed),
+     * or after `{limit}` (a script's).
      */
     async function makePreviews(arg) {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
         const SIZE = 256
+        const WINDOW = 10
         const t = await signedIn()
         if (!t) return null
         const me = await request('GET', 'me', {token: t})
@@ -465,88 +469,178 @@ function registerWarRaft(context, pickManifest, binary) {
         if (!manifest) return null
         const root = path.dirname(manifest)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-previews-'))
-        out.show(true)
         log(`Model previews for ${site()}, as ${me.name}; the game of ${manifest}`)
-        const done = {made: 0, failed: 0}
-        const sending = new Set()
-        /** One drawn: its files sent, the model's preview kept (or why not). */
-        const send = async (m, r) => {
-            const base = m.gamepath.split('\\').pop().replace(/\.[^.]+$/, '')
-            try {
-                const still = r.files.find(f => f.endsWith('_still.webp'))
-                const anim = r.frames > 1 ? r.files.find(f => !f.endsWith('_still.webp')) : null
-                const s = await request('POST', 'files', {token: t, file: still, headers: {'X-Name': encodeURIComponent(`${base} preview.webp`), 'X-As': 'pixels'}})
-                const a = anim ? await request('POST', 'files', {token: t, file: anim, headers: {'X-Name': encodeURIComponent(`${base}.webp`)}}) : null
-                await request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null}})
-                done.made++
-                log(`   ${m.gamepath}: ${r.frames} frame(s)`)
-            } catch (e) {
-                done.failed++
-                log(`   ${m.gamepath}: not sent: ${e.message}`)
-            } finally {
-                for (const f of r.files) fs.rmSync(f, {force: true})
+        const host = await commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+        const limit = given.limit ?? Infinity
+        const max = Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)))
+        const st = {made: 0, failed: 0, n: Math.min(2, max), max, rate: 0, left: null, paused: false, stopped: false, done: false, state: '', now: new Map(), log: []}
+        const say = s => {
+            log(`   ${s}`)
+            st.log.unshift(s)
+            st.log.length = Math.min(st.log.length, 30)
+        }
+        const show = still => host.progress({made: st.made, failed: st.failed, n: st.n, max: st.max, rate: st.rate, left: st.left, paused: st.paused, done: st.done, state: st.state, now: [...st.now.values()], log: st.log, still})
+        // Those waiting (paused workers, the loop below) woken by any change.
+        const waiting = []
+        const wake = () => waiting.splice(0).forEach(r => r())
+        const woken = () => new Promise(r => waiting.push(r))
+        host.onUi(action => {
+            if (action === 'pause') st.paused = !st.paused
+            else if (action === 'stop') {
+                if (st.done) return host.dispose()
+                st.stopped = true
             }
+            st.state = st.stopped ? 'stopping: the ones being drawn finished' : st.paused ? 'paused' : ''
+            wake()
+            show()
+        })
+        host.onClose(() => {
+            st.stopped = true
+            wake()
+        })
+
+        // The models handed out, taken one by one (more asked for when none are left).
+        const queue = []
+        let asked = 0
+        let claiming = null
+        let empty = false
+        const take = async () => {
+            while (!queue.length && !empty && asked < limit) {
+                claiming ??= request('GET', `previews/claim?n=${Math.min(Math.max(4, st.n * 2), 8, limit - asked)}`, {token: t}).then(b => {
+                    asked += b.length
+                    queue.push(...b)
+                    if (!b.length) empty = true
+                }).finally(() => (claiming = null))
+                await claiming
+            }
+            return queue.shift() ?? null
         }
-        const failed = async (m, why) => {
-            done.failed++
-            log(`   ${m.gamepath}: ${why}`)
-            await request('PUT', `previews/${m.key}`, {token: t, json: {failed: why}}).catch(() => {})
-        }
-        /** One drawn in the viewer: what was written, or why not. */
+
+        /** One drawn in a viewer of the panel: what was written, or why not. */
         const draw = async m => {
-            const uri = Uri.from({scheme: 'wc3game', path: `${root}/${m.gamepath.replace(/\\/g, '/')}`, query: new URLSearchParams({root, graphics: ''}).toString()})
-            await commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false, preserveFocus: true})
+            const view = await host.open(root, m.gamepath)
             try {
                 // Drawn once its model came (a few tries while it loads).
-                for (let i = 0; i < 20; i++) {
+                for (let i = 0; i < 40; i++) {
                     await new Promise(r => setTimeout(r, i ? 500 : 800))
                     const r = await commands.executeCommand('wc3.model.frames', {
-                        uri: uri.toString(), square: SIZE, still: true, to: dir, name: m.key,
+                        uri: view.document.uri.toString(), square: SIZE, still: true, to: dir, name: m.key,
                         // Closer than the fit (its bounding sphere's: room to spare).
                         camera: {zoom: 1.3},
                         show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
-                        frames: {format: 'webp', fps: 15, quality: 0.85, angles: 1, transparent: true},
+                        // (Its whole round in 45 frames at most: a long one fewer a second.)
+                        frames: {format: 'webp', fps: 15, max: 45, quality: 0.8, angles: 1, transparent: true},
                     })
                     if (r?.ok) return r
                     if (r && r.error !== 'nothing drawn') return r
                 }
                 return {ok: false, error: 'not drawn (the model or its textures not read)'}
             } finally {
-                for (const g of window.tabGroups.all) for (const tab of g.tabs) {
-                    if (tab.input?.uri?.toString() === uri.toString()) await window.tabGroups.close(tab).catch(() => {})
-                }
+                host.close(view)
             }
         }
-        const limit = given.limit ?? Infinity
-        await window.withProgress({location: ProgressLocation.Notification, title: 'WC3: model previews', cancellable: true}, async (p, cancel) => {
-            let taken = 0
-            while (!cancel.isCancellationRequested && taken < limit) {
-                const batch = await request('GET', `previews/claim?n=${Math.min(4, limit - taken)}`, {token: t})
-                taken += batch.length
-                if (!batch.length) {
-                    log('   none left without a preview')
-                    break
-                }
-                for (const m of batch) {
-                    if (cancel.isCancellationRequested) break
-                    p.report({message: `${done.made} made, ${done.failed} not: ${m.gamepath}`})
-                    const r = await draw(m)
-                    if (!r?.ok) {
-                        await failed(m, r?.error ?? 'not drawn')
-                        continue
+        /** One drawn: its files sent, the model's preview kept (or why not). */
+        const send = async (m, r) => {
+            const base = m.gamepath.split('\\').pop().replace(/\.[^.]+$/, '')
+            const still = r.files.find(f => f.endsWith('_still.webp'))
+            const anim = r.frames > 1 ? r.files.find(f => !f.endsWith('_still.webp')) : null
+            // A connection dropped tried again (twice, a few seconds after).
+            const again = async f => {
+                for (let i = 0; ; i++) {
+                    try {
+                        return await f()
+                    } catch (e) {
+                        if (i >= 2 || e instanceof Stop) throw e
+                        await new Promise(r => setTimeout(r, 2000 * (i + 1)))
                     }
-                    // Sent while the next is drawn (two at most).
-                    const job = send(m, r).finally(() => sending.delete(job))
-                    sending.add(job)
-                    if (sending.size > 2) await Promise.race(sending)
                 }
             }
-            await Promise.all(sending)
-        })
+            try {
+                const s = await again(() => request('POST', 'files', {token: t, file: still, headers: {'X-Name': encodeURIComponent(`${base} preview.webp`), 'X-As': 'pixels'}}))
+                const a = anim ? await again(() => request('POST', 'files', {token: t, file: anim, headers: {'X-Name': encodeURIComponent(`${base}.webp`)}})) : null
+                await again(() => request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null}}))
+                return `data:image/webp;base64,${fs.readFileSync(still).toString('base64')}`
+            } finally {
+                for (const f of r.files) fs.rmSync(f, {force: true})
+            }
+        }
+
+        // The speed of the last `WINDOW` made, and `n` moved by it.
+        let since = Date.now()
+        let counted = 0
+        let before = null
+        let step = 1
+        const tick = () => {
+            if (++counted < WINDOW) return
+            const rate = counted / ((Date.now() - since) / 60000)
+            const was = st.n
+            st.rate = rate
+            if (before !== null && rate < before * 1.05) step = -step
+            if (before === null || rate < before * 0.95 || rate >= before * 1.05) st.n = Math.max(1, Math.min(max, st.n + step))
+            say(`${rate.toFixed(1)} a minute at ${was} at once: now ${st.n}`)
+            before = rate
+            since = Date.now()
+            counted = 0
+            wake()
+        }
+
+        let running = 0
+        const worker = async () => {
+            running++
+            try {
+                while (!st.stopped && running <= st.n) {
+                    if (st.paused) {
+                        await woken()
+                        continue
+                    }
+                    const m = await take()
+                    if (!m) break
+                    st.now.set(m.key, m.gamepath)
+                    show()
+                    let still
+                    try {
+                        const r = await draw(m)
+                        if (!r?.ok) {
+                            st.failed++
+                            say(`${m.gamepath}: ${r?.error ?? 'not drawn'}`)
+                            await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
+                        } else {
+                            still = await send(m, r)
+                            st.made++
+                            log(`   ${m.gamepath}: ${r.frames} frame(s)`)
+                        }
+                    } catch (e) {
+                        st.failed++
+                        say(`${m.gamepath}: not sent: ${e.message}`)
+                    }
+                    st.now.delete(m.key)
+                    tick()
+                    show(still)
+                }
+            } finally {
+                running--
+                wake()
+            }
+        }
+        // Workers kept at `n` (one more started when it grows; one leaves when it shrinks).
+        const workers = new Set()
+        show()
+        while (true) {
+            while (!st.stopped && !st.paused && running < st.n && (queue.length || (!empty && asked < limit))) {
+                const w = worker().finally(() => workers.delete(w))
+                workers.add(w)
+                await new Promise(r => setTimeout(r, 50))
+            }
+            if (!workers.size) break
+            await Promise.race([woken(), ...workers])
+        }
         fs.rmSync(dir, {recursive: true, force: true})
-        log(`   ${done.made} made, ${done.failed} not`)
-        window.showInformationMessage(`WC3: model previews: ${done.made} made${done.failed ? `, ${done.failed} not (see the output "WC3 Publish")` : ''}.`)
-        return done
+        st.done = true
+        st.state = st.stopped ? 'stopped' : empty ? 'none left without a preview' : 'done'
+        say(`${st.made} made, ${st.failed} not (${st.state})`)
+        show()
+        if (given.limit) host.dispose()
+        return {made: st.made, failed: st.failed, n: st.n, rate: st.rate}
     }
 
     /** The file a command is about: given (the explorer's), else the active one's. */

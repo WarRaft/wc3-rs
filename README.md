@@ -60,10 +60,14 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
   model previews", the command palette only; the site's right
   `previews`): the site hands out its game models without one (each
-  marked taken); each opened in the model viewer as a `wc3game:` file of
-  the project picked (its game's textures), drawn by `wc3.model.frames`
-  (a 256 px square, `Stand` round as an animated WebP and its first frame
-  a still), sent while the next is drawn; e2e `previews`.
+  marked taken); drawn in the background in one panel showing only the
+  progress (`wc3.model.previewHost`: viewers out of sight in frames of
+  it, each the editor's page with its scripts inlined), each model a
+  `wc3game:` file of the project picked (its game's textures), by
+  `wc3.model.frames` (a 256 px square, `Stand` round as an animated WebP
+  of 45 frames at most, its first frame a still); `n` at once found as it
+  goes (every 10 made: one more while faster, else back; half the cores,
+  6 at most); pause and stop in the panel; e2e `previews`.
 
 ## Rules
 

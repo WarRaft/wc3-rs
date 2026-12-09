@@ -1202,6 +1202,7 @@ void main() { color = v_color; }`
             state.aspect = undefined
             state.capturing = false
             state.frameScale = undefined
+            state.frameMax = undefined
         }
         return {frames: sent, width: w, height: h}
     }
@@ -1209,7 +1210,11 @@ void main() { color = v_color; }`
     const framesName = () => `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/_+$/, '')
     $('frames-go').addEventListener('click', () => vscode.postMessage({type: 'framesStart', options: framesOptions(), name: framesName()}))
     function framesOptions() {
-        return {format: $('frames-format').value, fps: Math.max(1, Math.min(60, Number($('frames-fps').value) || 15)), scale: state.frameScale ?? (Number($('frames-scale').value) || 1), quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
+        const q = state.info?.sequences?.[state.info.sequence]
+        const seconds = q ? Math.max(0, q.end - q.start) / 1000 : 0
+        let fps = Math.max(1, Math.min(60, Number($('frames-fps').value) || 15))
+        if (state.frameMax && seconds * fps > state.frameMax) fps = state.frameMax / seconds
+        return {format: $('frames-format').value, fps, scale: state.frameScale ?? (Number($('frames-scale').value) || 1), quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
     }
 
     function draw(time) {
@@ -1944,7 +1949,10 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 state.frameScale = data.square / (side * (window.devicePixelRatio || 1))
             }
             if (data.frames) {
-                for (const [k, v] of Object.entries(data.frames)) {
+                // (A script's: at most so many frames, fewer a second for a long one.)
+                const {max, ...frames} = data.frames
+                state.frameMax = max
+                for (const [k, v] of Object.entries(frames)) {
                     const el = $(`frames-${k}`)
                     if (el.type === 'checkbox') el.checked = v
                     else el.value = String(v)

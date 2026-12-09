@@ -15,7 +15,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const {spawn} = require('child_process')
-const {window, workspace, commands, Uri, Range, WorkspaceEdit, EndOfLine} = require('vscode')
+const {window, workspace, commands, Uri, Range, WorkspaceEdit, EndOfLine, ViewColumn} = require('vscode')
 const {kitHead} = require('./webview-kit')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
@@ -336,23 +336,271 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         return commands.executeCommand('wc3.storage.openFile', {root, graphics: game?.graphics ?? '', name})
     }
 
-    const provider = {
-        resolveCustomTextEditor(document, panel) {
-            const {webview} = panel
-            webview.options = {enableScripts: true, localResourceRoots: [media]}
-            const nonce = crypto.randomBytes(16).toString('base64')
-            const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
-            webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">
+    /** A view's page's message (an editor's, or a page of the previews' host). */
+    async function handle(view, msg) {
+        const {panel, document} = view
+        if (msg.type === 'ready') ask(view)
+        else if (msg.type === 'sequence') {
+            view.sequence = msg.index
+            view.at = null
+            ask(view)
+        } else if (msg.type === 'export') {
+            const r = await exportModel(view, msg.format)
+            if (r) panel.webview.postMessage({type: 'exported', ...r})
+        } else if (msg.type === 'sound') {
+            const id = String(++next)
+            const r = await new Promise(resolve => {
+                sounds.set(id, resolve)
+                process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
+            })
+            panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
+        } else if (msg.type === 'framesStart') {
+            // Where the frames go: a folder (or the tests' own).
+            let dir = msg.to
+            if (!dir) {
+                const picked = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, defaultUri: Uri.file(path.dirname(document.uri.fsPath)), openLabel: 'Write the frames here'})
+                dir = picked?.[0]?.fsPath
+            }
+            if (!dir) return
+            view.frames = {dir, name: msg.name, options: msg.options, list: [], still: !!view.framesStill}
+            panel.webview.postMessage({type: 'framesGo', options: msg.options})
+        } else if (msg.type === 'framesFrame') {
+            view.frames?.list.push(msg)
+        } else if (msg.type === 'framesEnd') {
+            const f = view.frames
+            view.frames = null
+            if (!f || msg.error) {
+                panel.webview.postMessage({type: 'framesDone', ok: false, error: msg.error ?? 'no frames'})
+                view.framesResolve?.({ok: false, error: msg.error ?? 'no frames'})
+                view.framesResolve = null
+                return
+            }
+            const o = f.options
+            if (o.format === 'webp') {
+                // Each angle an animated WebP: the page's frames (WebP stills) as its frames.
+                const written = []
+                const per = Math.max(1, Math.round(f.list.length / o.angles))
+                for (let a = 0; a < o.angles; a++) {
+                    const list = f.list.slice(a * per, (a + 1) * per)
+                    if (!list.length) continue
+                    const file = path.join(f.dir, `${f.name}${o.angles > 1 ? `_${a + 1}` : ''}.webp`)
+                    fs.writeFileSync(file, animatedWebp(list.map(x => Buffer.from(x.webp.buffer ?? x.webp, x.webp.byteOffset ?? 0, x.webp.byteLength ?? x.webp.length)), list[0].width, list[0].height, o.fps))
+                    written.push(file)
+                }
+                // Its first frame alone too (a preview's still), when asked.
+                if (f.still && f.list[0]) {
+                    const file = path.join(f.dir, `${f.name}_still.webp`)
+                    const x = f.list[0].webp
+                    fs.writeFileSync(file, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
+                    written.push(file)
+                }
+                view.framesWritten = written
+                const done = {type: 'framesDone', ok: true, files: written, frames: f.list.length, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]}
+                panel.webview.postMessage(done)
+                view.framesResolve?.(done)
+                view.framesResolve = null
+                return
+            }
+            const id = String(++next)
+            const frames = f.list.map(x => {
+                const head = Buffer.alloc(8)
+                head.writeUInt32LE(x.width, 0)
+                head.writeUInt32LE(x.height, 4)
+                return Buffer.concat([head, Buffer.from(x.rgba.buffer ?? x.rgba, x.rgba.byteOffset ?? 0, x.rgba.byteLength ?? x.rgba.length)])
+            })
+            const r = await new Promise(resolve => {
+                packs.set(id, resolve)
+                process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), ...frames))
+            })
+            if (!r.ok) {
+                panel.webview.postMessage({type: 'framesDone', ok: false, error: r.error})
+                return
+            }
+            const written = []
+            for (const file of r.files) {
+                const at = path.join(f.dir, file.name)
+                await workspace.fs.writeFile(Uri.file(at), file.data)
+                written.push(at)
+            }
+            view.framesWritten = written
+            panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: r.notes})
+        } else if (msg.type === 'graphics') {
+            view.graphics = msg.graphics
+            ask(view)
+        } else if (msg.type === 'layers') {
+            view.layers = msg.layers
+            ask(view)
+        } else if (msg.type === 'tileset') {
+            view.tileset = msg.letter
+            ask(view)
+        } else if (msg.type === 'at') {
+            // Still: the frame exactly; playing: the animation.
+            if (view.at !== msg.frame) {
+                view.at = msg.frame
+                ask(view)
+            }
+        } else if (msg.type === 'openText') {
+            await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
+        } else if (msg.type === 'rendered') {
+            view.rendered = msg
+        } else if (msg.type === 'sanityModel') {
+            // The sanity test's: the text as it is now, as MDX (the
+            // test's MDL reader is older than ours); not a model: the text.
+            const id = String(++next)
+            const answer = await new Promise(resolve => {
+                exports.set(id, resolve)
+                process().stdin.write(frame(EXPORT, id, document.uri.fsPath, 'mdx', Buffer.from(document.getText(), 'utf8'), ''))
+            })
+            panel.webview.postMessage(answer.ok ? {type: 'sanityModel', bytes: new Uint8Array(answer.data)} : {type: 'sanityModel', text: document.getText()})
+        } else if (msg.type === 'openTexture') {
+            openTexture(document.uri, msg.name).then(undefined, e => window.showErrorMessage(`WC3: ${msg.name}: ${e?.message ?? e}`))
+        } else if (msg.type === 'edit') {
+            const r = await edit(view, msg.ops).catch(e => ({ok: false, error: String(e?.message ?? e)}))
+            view.lastEdit = r
+            panel.webview.postMessage({type: 'edited', ok: r.ok, said: r.said ?? [], error: r.error ?? ''})
+        }
+    }
+
+    /**
+     * The previews' host (`wc3.model.previewHost`, warraft.js's model
+     * previews): one panel showing only its progress (what the caller
+     * sends: `progress(state)`), the viewers drawing out of sight under
+     * it, each `model.js` in a frame of its own as an editor's page (its
+     * messages through the panel, `handle`d as an editor's). `open(root,
+     * name)`: the game's model `name` of the project at `root` (a
+     * `wc3game:` file, its textures the game's) in a new viewer, its view
+     * (`views`' by its URI: `wc3.model.frames` draws it); `close(view)`.
+     * `onUi(f)`: the panel's buttons (`pause`, `stop`); `onClose(f)`.
+     */
+    function previewHost(title) {
+        const panel = window.createWebviewPanel('wc3Previews', title, {viewColumn: ViewColumn.Beside, preserveFocus: true}, {enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media]})
+        const {webview} = panel
+        const nonce = crypto.randomBytes(16).toString('base64')
+        const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
+        const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data: blob:; media-src blob: data:; frame-src 'self' about: data:; script-src 'nonce-${nonce}'`
+        // A viewer's page: the editor's, its VS Code API the panel's (by
+        // its id), its scripts and styles in it (a frame of the page's own
+        // isn't served the webview's files); no sanity test.
+        const inline = file => fs.readFileSync(path.join(media.fsPath, file), 'utf8').replace(/<\/(script|style)/gi, '<\\/$1')
+        const scripts = ['kit.js', 'editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'model.js']
+        const page = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<script nonce="${nonce}">window.acquireVsCodeApi = () => ({postMessage: m => parent.fromFrame(__FRAME_ID__, m), getState: () => null, setState: () => {}})
+window.addEventListener('error', e => parent.fromFrame(__FRAME_ID__, {type: 'pageError', error: String(e.message)}))</script>
+<style>${inline('kit.css')}${inline('model.css')}</style>
+</head><body>${viewerBody(asset, nonce).replace(/<script[^>]*src=[^>]*><\/script>\s*/g, '')}
+${scripts.map(f => `<script nonce="${nonce}">${inline(f)}</script>`).join('\n')}</body></html>`
+        webview.html = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
 ${kitHead(webview, context.extensionUri, nonce)}
-<link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">
 <style>
-@font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${asset('fontawesome/fa-solid-900.woff2')}") format("woff2"); }
-.fa-solid { font-family: "Font Awesome 6 Free"; font-weight: 900; }
-</style>
-<link rel="stylesheet" href="${asset('model.css')}">
-</head><body>
-<div class="bar title"><span id="name"></span><span id="about"></span></div>
+body { margin: 0; overflow: hidden; }
+#frames { position: fixed; left: 0; top: 0; }
+#frames iframe { position: absolute; left: 0; top: 0; width: 640px; height: 640px; border: 0; }
+#ui { position: fixed; inset: 0; z-index: 1; overflow: auto; padding: 16px 20px; background: var(--vscode-editor-background); color: var(--vscode-foreground); font-family: var(--vscode-font-family); }
+#ui h2 { margin: 0 0 8px; font-weight: 600; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 8px 0; }
+.stats b { font-variant-numeric: tabular-nums; }
+.dim { opacity: .7; }
+.bar { height: 6px; background: var(--vscode-progressBar-background); opacity: .25; border-radius: 3px; overflow: hidden; margin: 8px 0; }
+.bar > i { display: block; height: 100%; background: var(--vscode-progressBar-background); opacity: 1; }
+.now { margin: 8px 0; font-family: var(--vscode-editor-font-family); font-size: 12px; }
+.made { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.made img { width: 64px; height: 64px; background: var(--vscode-editorWidget-background); border-radius: 4px; }
+.log { margin-top: 10px; font-family: var(--vscode-editor-font-family); font-size: 12px; white-space: pre-wrap; }
+button { margin-right: 6px; }
+</style></head><body>
+<div id="frames"></div>
+<div id="ui"><h2>${title}</h2><div id="state" class="dim">Starting…</div></div>
+<script nonce="${nonce}">
+(() => {
+    const vscode = acquireVsCodeApi()
+    const PAGE = ${JSON.stringify(page).replace(/<\//g, '<\\/')}
+    window.fromFrame = (id, m) => vscode.postMessage({type: 'frame', id, msg: m})
+    const frames = new Map()
+    const box = document.getElementById('frames')
+    const ui = document.getElementById('ui')
+    const made = []
+    const esc = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c])
+    function draw(p) {
+        if (p.still) made.unshift(p.still)
+        made.length = Math.min(made.length, 40)
+        const all = p.made + p.failed
+        ui.innerHTML = '<h2>${title}</h2>'
+            + '<div class="stats"><span>made <b>' + p.made + '</b></span><span>not <b>' + p.failed + '</b></span><span>at once <b>' + p.n + '</b> of ' + p.max + '</span><span><b>' + p.rate.toFixed(1) + '</b> a minute</span>' + (p.left !== null ? '<span>left on the site <b>' + p.left + '</b></span>' : '') + '</div>'
+            + (p.left ? '<div class="bar"><i style="width:' + Math.min(100, all / (all + p.left) * 100) + '%"></i></div>' : '')
+            + '<div><button id="pause">' + (p.paused ? 'Go on' : 'Pause') + '</button><button id="stop">' + (p.done ? 'Done' : 'Stop') + '</button> <span class="dim">' + esc(p.state) + '</span></div>'
+            + '<div class="now">' + p.now.map(esc).join('<br>') + '</div>'
+            + '<div class="dim">Keep this panel in sight (another group or window is fine): hidden behind a tab, VS Code slows it down.</div>'
+            + '<div class="made">' + made.map(u => '<img src="' + u + '">').join('') + '</div>'
+            + '<div class="log">' + p.log.map(esc).join('\\n') + '</div>'
+        document.getElementById('pause').onclick = () => vscode.postMessage({type: 'ui', action: 'pause'})
+        document.getElementById('stop').onclick = () => vscode.postMessage({type: 'ui', action: 'stop'})
+    }
+    window.addEventListener('message', e => {
+        const d = e.data
+        if (d.type === 'open') {
+            const f = document.createElement('iframe')
+            f.srcdoc = PAGE.replace('__FRAME_ID__', JSON.stringify(d.id))
+            frames.set(d.id, f)
+            box.append(f)
+        } else if (d.type === 'close') {
+            frames.get(d.id)?.remove()
+            frames.delete(d.id)
+        } else if (d.type === 'to') frames.get(d.id)?.contentWindow?.postMessage(d.msg, '*')
+        else if (d.type === 'progress') draw(d)
+    })
+})()
+</script></body></html>`
+        const mine = new Map()
+        let next = 0
+        let onUi = () => {}
+        let onClose = () => {}
+        webview.onDidReceiveMessage(m => {
+            if (m.type === 'frame') {
+                const view = mine.get(m.id)
+                if (view && !view.disposed) handle(view, m.msg)
+            } else if (m.type === 'ui') onUi(m.action)
+        })
+        panel.onDidDispose(() => {
+            for (const view of mine.values()) close(view)
+            onClose()
+        })
+        function close(view) {
+            view.disposed = true
+            mine.delete(view.hostId)
+            views.delete(view.document.uri.toString())
+            webview.postMessage({type: 'close', id: view.hostId}).then(undefined, () => {})
+        }
+        return {
+            async open(root, name) {
+                const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
+                if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
+                const text = data.toString('utf8')
+                const uri = Uri.from({scheme: 'wc3game', path: `${root}/${name.replace(/\\/g, '/')}`, query: new URLSearchParams({root, graphics: ''}).toString()})
+                const id = ++next
+                const view = {
+                    hostId: id,
+                    document: {uri, getText: () => text},
+                    panel: {webview: {postMessage: msg => webview.postMessage({type: 'to', id, msg})}, viewColumn: undefined},
+                    sequence: -1, info: null, rendered: null, disposed: false,
+                }
+                mine.set(id, view)
+                views.set(uri.toString(), view)
+                await webview.postMessage({type: 'open', id})
+                return view
+            },
+            close,
+            progress: state => webview.postMessage({type: 'progress', ...state}),
+            onUi: f => (onUi = f),
+            onClose: f => (onClose = f),
+            dispose: () => panel.dispose(),
+        }
+    }
+
+    /** The viewer page's body: its bars, panels, view and scripts (`asset`: a file of `webview/` as the page reaches it). */
+    function viewerBody(asset, nonce) {
+        return `<div class="bar title"><span id="name"></span><span id="about"></span></div>
 <div class="bar">
 <select id="sequence" title="The animation"></select>
 <button id="play" title="Play or pause"><i class="fa-solid fa-pause"></i></button>
@@ -430,7 +678,26 @@ The animation from its start, inside the frame; where to write it asked" data-ho
 <script nonce="${nonce}" src="${asset('editor/objects.js')}"></script>
 <script nonce="${nonce}" src="${asset('sanity/sanity.js')}"></script>
 <script nonce="${nonce}" src="${asset('model.js')}"></script>
-</body></html>`
+`
+    }
+
+    const provider = {
+        resolveCustomTextEditor(document, panel) {
+            const {webview} = panel
+            webview.options = {enableScripts: true, localResourceRoots: [media]}
+            const nonce = crypto.randomBytes(16).toString('base64')
+            const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
+            webview.html = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
+<link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">
+<style>
+@font-face { font-family: "Font Awesome 6 Free"; font-style: normal; font-weight: 900; font-display: block; src: url("${asset('fontawesome/fa-solid-900.woff2')}") format("woff2"); }
+.fa-solid { font-family: "Font Awesome 6 Free"; font-weight: 900; }
+</style>
+<link rel="stylesheet" href="${asset('model.css')}">
+</head><body>
+${viewerBody(asset, nonce)}</body></html>`
             const view = {document, panel, sequence: -1, info: null, rendered: null, disposed: false}
             views.set(document.uri.toString(), view)
             let timer = null
@@ -439,128 +706,7 @@ The animation from its start, inside the frame; where to write it asked" data-ho
                 clearTimeout(timer)
                 timer = setTimeout(() => ask(view), 300)
             })
-            webview.onDidReceiveMessage(async msg => {
-                if (msg.type === 'ready') ask(view)
-                else if (msg.type === 'sequence') {
-                    view.sequence = msg.index
-                    view.at = null
-                    ask(view)
-                } else if (msg.type === 'export') {
-                    const r = await exportModel(view, msg.format)
-                    if (r) panel.webview.postMessage({type: 'exported', ...r})
-                } else if (msg.type === 'sound') {
-                    const id = String(++next)
-                    const r = await new Promise(resolve => {
-                        sounds.set(id, resolve)
-                        process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
-                    })
-                    panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
-                } else if (msg.type === 'framesStart') {
-                    // Where the frames go: a folder (or the tests' own).
-                    let dir = msg.to
-                    if (!dir) {
-                        const picked = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, defaultUri: Uri.file(path.dirname(document.uri.fsPath)), openLabel: 'Write the frames here'})
-                        dir = picked?.[0]?.fsPath
-                    }
-                    if (!dir) return
-                    view.frames = {dir, name: msg.name, options: msg.options, list: [], still: !!view.framesStill}
-                    panel.webview.postMessage({type: 'framesGo', options: msg.options})
-                } else if (msg.type === 'framesFrame') {
-                    view.frames?.list.push(msg)
-                } else if (msg.type === 'framesEnd') {
-                    const f = view.frames
-                    view.frames = null
-                    if (!f || msg.error) {
-                        panel.webview.postMessage({type: 'framesDone', ok: false, error: msg.error ?? 'no frames'})
-                        view.framesResolve?.({ok: false, error: msg.error ?? 'no frames'})
-                        view.framesResolve = null
-                        return
-                    }
-                    const o = f.options
-                    if (o.format === 'webp') {
-                        // Each angle an animated WebP: the page's frames (WebP stills) as its frames.
-                        const written = []
-                        const per = Math.max(1, Math.round(f.list.length / o.angles))
-                        for (let a = 0; a < o.angles; a++) {
-                            const list = f.list.slice(a * per, (a + 1) * per)
-                            if (!list.length) continue
-                            const file = path.join(f.dir, `${f.name}${o.angles > 1 ? `_${a + 1}` : ''}.webp`)
-                            fs.writeFileSync(file, animatedWebp(list.map(x => Buffer.from(x.webp.buffer ?? x.webp, x.webp.byteOffset ?? 0, x.webp.byteLength ?? x.webp.length)), list[0].width, list[0].height, o.fps))
-                            written.push(file)
-                        }
-                        // Its first frame alone too (a preview's still), when asked.
-                        if (f.still && f.list[0]) {
-                            const file = path.join(f.dir, `${f.name}_still.webp`)
-                            const x = f.list[0].webp
-                            fs.writeFileSync(file, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
-                            written.push(file)
-                        }
-                        view.framesWritten = written
-                        const done = {type: 'framesDone', ok: true, files: written, frames: f.list.length, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]}
-                        panel.webview.postMessage(done)
-                        view.framesResolve?.(done)
-                        view.framesResolve = null
-                        return
-                    }
-                    const id = String(++next)
-                    const frames = f.list.map(x => {
-                        const head = Buffer.alloc(8)
-                        head.writeUInt32LE(x.width, 0)
-                        head.writeUInt32LE(x.height, 4)
-                        return Buffer.concat([head, Buffer.from(x.rgba.buffer ?? x.rgba, x.rgba.byteOffset ?? 0, x.rgba.byteLength ?? x.rgba.length)])
-                    })
-                    const r = await new Promise(resolve => {
-                        packs.set(id, resolve)
-                        process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), ...frames))
-                    })
-                    if (!r.ok) {
-                        panel.webview.postMessage({type: 'framesDone', ok: false, error: r.error})
-                        return
-                    }
-                    const written = []
-                    for (const file of r.files) {
-                        const at = path.join(f.dir, file.name)
-                        await workspace.fs.writeFile(Uri.file(at), file.data)
-                        written.push(at)
-                    }
-                    view.framesWritten = written
-                    panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: r.notes})
-                } else if (msg.type === 'graphics') {
-                    view.graphics = msg.graphics
-                    ask(view)
-                } else if (msg.type === 'layers') {
-                    view.layers = msg.layers
-                    ask(view)
-                } else if (msg.type === 'tileset') {
-                    view.tileset = msg.letter
-                    ask(view)
-                } else if (msg.type === 'at') {
-                    // Still: the frame exactly; playing: the animation.
-                    if (view.at !== msg.frame) {
-                        view.at = msg.frame
-                        ask(view)
-                    }
-                } else if (msg.type === 'openText') {
-                    await window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
-                } else if (msg.type === 'rendered') {
-                    view.rendered = msg
-                } else if (msg.type === 'sanityModel') {
-                    // The sanity test's: the text as it is now, as MDX (the
-                    // test's MDL reader is older than ours); not a model: the text.
-                    const id = String(++next)
-                    const answer = await new Promise(resolve => {
-                        exports.set(id, resolve)
-                        process().stdin.write(frame(EXPORT, id, document.uri.fsPath, 'mdx', Buffer.from(document.getText(), 'utf8'), ''))
-                    })
-                    panel.webview.postMessage(answer.ok ? {type: 'sanityModel', bytes: new Uint8Array(answer.data)} : {type: 'sanityModel', text: document.getText()})
-                } else if (msg.type === 'openTexture') {
-                    openTexture(document.uri, msg.name).then(undefined, e => window.showErrorMessage(`WC3: ${msg.name}: ${e?.message ?? e}`))
-                } else if (msg.type === 'edit') {
-                    const r = await edit(view, msg.ops).catch(e => ({ok: false, error: String(e?.message ?? e)}))
-                    view.lastEdit = r
-                    panel.webview.postMessage({type: 'edited', ok: r.ok, said: r.said ?? [], error: r.error ?? ''})
-                }
-            })
+            webview.onDidReceiveMessage(msg => handle(view, msg))
             panel.onDidDispose(() => {
                 view.disposed = true
                 clearTimeout(timer)
@@ -599,10 +745,20 @@ The animation from its start, inside the frame; where to write it asked" data-ho
             if (!view) return null
             return new Promise(resolve => {
                 view.framesStill = !!still
-                view.framesResolve = resolve
+                // Not drawn in 2 minutes: given up (a page that never answers).
+                const late = setTimeout(() => {
+                    view.framesResolve = null
+                    resolve({ok: false, error: 'no frames in 2 minutes'})
+                }, 120000)
+                view.framesResolve = r => {
+                    clearTimeout(late)
+                    resolve(r)
+                }
                 view.panel.webview.postMessage({type: 'test', fit: true, ...what})
             })
         }),
+        // The previews' host (see `previewHost`): warraft.js's.
+        commands.registerCommand('wc3.model.previewHost', title => previewHost(title ?? 'WC3: Model previews')),
         // For the tests: another animation, as the page's list picks it.
         commands.registerCommand('wc3.model.sequence', ({uri, index}) => {
             const view = views.get(uri)
