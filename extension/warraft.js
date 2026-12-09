@@ -443,6 +443,54 @@ function registerWarRaft(context, pickManifest, binary) {
     }
 
     /**
+     * A model's or a texture's post on the site opened here (its "Open in
+     * VS Code": `vscode://WarRaft.wc3/open?site=&post=`): the game's from
+     * the game of a project picked (as its storage explorer opens it, a
+     * model with the game's textures); one uploaded downloaded into a
+     * folder of its own, a model with the textures uploaded with it
+     * (named `<key>.<ext>`, as it names them), and opened. Only the site
+     * set (`wc3.warraft.url`): a link to another isn't followed.
+     * `{post, manifest}`: a script's (its project).
+     */
+    async function openFromSite({site: from, post, manifest} = {}) {
+        if (from && new URL(from).origin !== new URL(site()).origin) throw new Stop(`a link of ${from}, not of the site set (${site()}: the setting wc3.warraft.url)`)
+        if (!/^[0-9a-f]{24}$/.test(post ?? '')) throw new Stop('no post')
+        const got = await request('GET', `posts/${post}`, {})
+        const p = got.post ?? got
+        const kind = p.tags?.some(t => t.id === 'model') ? 'model' : p.tags?.some(t => t.id === 'texture') ? 'texture' : null
+        if (!kind) throw new Stop(`${p.title ?? post}: not a model's or a texture's post`)
+        const file = (p.files ?? []).find(f => f.asset) ?? p.files?.[0]
+        // The game's: from the user's own game.
+        if (file?.game || (!file && p.gamepaths?.length)) {
+            const gamepath = (p.text.match(/<gamepath>([^<]+)<\/gamepath>/) ?? [])[1]
+            if (!gamepath) throw new Stop(`${p.title}: the game's, but no <gamepath>`)
+            const m = manifest ?? await pickManifest(undefined, `Open ${p.title ?? gamepath} from the game of which project?`)
+            if (!m) return null
+            await commands.executeCommand('wc3.storage.openFile', {root: path.dirname(m), graphics: '', name: gamepath.trim()})
+            return {opened: gamepath.trim(), from: 'game'}
+        }
+        if (!file) throw new Stop(`${p.title ?? post}: no file`)
+        const dir = path.join(os.tmpdir(), 'wc3-warraft', post)
+        fs.mkdirSync(dir, {recursive: true})
+        const bytes = async url => {
+            const r = await fetch(new URL(url, site()))
+            if (!r.ok) throw new Error(`${url}: ${r.status}`)
+            return Buffer.from(await r.arrayBuffer())
+        }
+        const at = path.join(dir, file.name)
+        fs.writeFileSync(at, await bytes(file.url))
+        for (const t of p.textures ?? []) {
+            if (!t.file || !t.key) continue
+            const ext = path.extname(t.file.name) || '.blp'
+            fs.writeFileSync(path.join(dir, `${t.key}${ext.toLowerCase()}`), await bytes(t.file.url))
+        }
+        const uri = Uri.file(at)
+        if (kind === 'model') await commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false})
+        else await commands.executeCommand('vscode.open', uri, {preview: false})
+        return {opened: at, from: 'site'}
+    }
+
+    /**
      * Models' previews made here for the site (its right `previews`,
      * website-rs previews.rs): the site hands out a few models without one
      * at a time, each marked taken (others' makers skip it a while); each
@@ -731,6 +779,12 @@ function registerWarRaft(context, pickManifest, binary) {
         bar,
         window.registerUriHandler({
             handleUri(uri) {
+                // A post's "Open in VS Code" (a model's or a texture's).
+                if (uri.path === '/open') {
+                    const q = new URLSearchParams(uri.query)
+                    commands.executeCommand('wc3.warraft.open', {site: q.get('site'), post: q.get('post')})
+                    return
+                }
                 if (uri.path !== '/auth') return
                 const q = new URLSearchParams(uri.query)
                 const resolve = pending.get(q.get('state') ?? '')
@@ -738,6 +792,11 @@ function registerWarRaft(context, pickManifest, binary) {
                 if (resolve && q.get('token')) resolve(q.get('token'))
             },
         }),
+        commands.registerCommand('wc3.warraft.open', arg => openFromSite(arg).catch(e => {
+            log(`   not opened: ${e.message}`)
+            window.showErrorMessage(`WC3: not opened: ${e.message}`)
+            return {error: e.message}
+        })),
         commands.registerCommand('wc3.warraft.signIn', () => signIn().catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.warraft.signOut', async () => {
             await context.secrets.delete(secretKey())
