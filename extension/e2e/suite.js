@@ -7,12 +7,13 @@
 const vscode = require('vscode')
 const fs = require('fs')
 const path = require('path')
+const os = require('os')
 
 /**
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['publish']
+const CURRENT = ['previews']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,6 +89,28 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'previews', run: async () => {
+            log('Models\' previews made here for the site (the right "previews"): the site hands out its game models without one (each marked taken), the model viewer draws each from the project\'s game, its Stand round as an animated WebP and a still, both sent; the posts show them. Needs a WarRaft site (E2E_SITE) with a few of the game\'s models imported (import-game.sh) and a token with "previews" (E2E_SITE_TOKEN)')
+            const site = process.env.E2E_SITE
+            const token = process.env.E2E_SITE_TOKEN
+            check(!!site && !!token, 'E2E_SITE and E2E_SITE_TOKEN given')
+            await vscode.workspace.getConfiguration('wc3').update('warraft.url', site, vscode.ConfigurationTarget.Global)
+            await api.warraft.setToken(token)
+            const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
+            const done = await vscode.commands.executeCommand('wc3.makePreviews', {manifest: manifest.fsPath, limit: 3})
+            log(`  ${JSON.stringify(done)}`)
+            check(done?.made === 3 && !done.failed, '3 made, none failed')
+            const posts = await get('posts?kind=model')
+            const shown = posts.filter(p => p.preview)
+            log(`  ${shown.map(p => `${p.title}: ${p.preview.url}${p.animation ? ` + ${p.animation.url}` : ''}`).join('\n  ')}`)
+            check(shown.length >= 3, 'the models\' posts have their previews')
+            check(shown.some(p => p.animation), 'and their animations')
+            // The still looked at: a square, drawn (not all one colour).
+            const still = Buffer.from(await (await fetch(`${site}${shown[0].preview.url}`)).arrayBuffer())
+            fs.writeFileSync(path.join(process.env.E2E_OUT ?? os.tmpdir(), 'preview-still.webp'), still)
+            if (shown[0].animation) fs.writeFileSync(path.join(process.env.E2E_OUT ?? os.tmpdir(), 'preview-animation.webp'), Buffer.from(await (await fetch(`${site}${shown[0].animation.url}`)).arrayBuffer()))
+            check(still.length > 500, `the still has its bytes (${still.length})`)
+        }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
             const site = process.env.E2E_SITE

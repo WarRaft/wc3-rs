@@ -463,7 +463,7 @@ The animation from its start, inside the frame; where to write it asked" data-ho
                         dir = picked?.[0]?.fsPath
                     }
                     if (!dir) return
-                    view.frames = {dir, name: msg.name, options: msg.options, list: []}
+                    view.frames = {dir, name: msg.name, options: msg.options, list: [], still: !!view.framesStill}
                     panel.webview.postMessage({type: 'framesGo', options: msg.options})
                 } else if (msg.type === 'framesFrame') {
                     view.frames?.list.push(msg)
@@ -472,6 +472,8 @@ The animation from its start, inside the frame; where to write it asked" data-ho
                     view.frames = null
                     if (!f || msg.error) {
                         panel.webview.postMessage({type: 'framesDone', ok: false, error: msg.error ?? 'no frames'})
+                        view.framesResolve?.({ok: false, error: msg.error ?? 'no frames'})
+                        view.framesResolve = null
                         return
                     }
                     const o = f.options
@@ -486,8 +488,18 @@ The animation from its start, inside the frame; where to write it asked" data-ho
                             fs.writeFileSync(file, animatedWebp(list.map(x => Buffer.from(x.webp.buffer ?? x.webp, x.webp.byteOffset ?? 0, x.webp.byteLength ?? x.webp.length)), list[0].width, list[0].height, o.fps))
                             written.push(file)
                         }
+                        // Its first frame alone too (a preview's still), when asked.
+                        if (f.still && f.list[0]) {
+                            const file = path.join(f.dir, `${f.name}_still.webp`)
+                            const x = f.list[0].webp
+                            fs.writeFileSync(file, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
+                            written.push(file)
+                        }
                         view.framesWritten = written
-                        panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]})
+                        const done = {type: 'framesDone', ok: true, files: written, frames: f.list.length, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]}
+                        panel.webview.postMessage(done)
+                        view.framesResolve?.(done)
+                        view.framesResolve = null
                         return
                     }
                     const id = String(++next)
@@ -577,6 +589,19 @@ The animation from its start, inside the frame; where to write it asked" data-ho
         commands.registerCommand('wc3.model.export', async ({uri, format, to}) => {
             const view = views.get(uri)
             return view ? exportModel(view, format, to) : null
+        }),
+        // A script's frames (a preview: `{uri, square, frames, show,
+        // camera, to, name, still}`, `webview/model.js`'s `test`): what was
+        // written, once it is (`{ok, files, frames}` or `{ok: false, error}`);
+        // null when the model isn't open.
+        commands.registerCommand('wc3.model.frames', ({uri, still, ...what}) => {
+            const view = views.get(uri)
+            if (!view) return null
+            return new Promise(resolve => {
+                view.framesStill = !!still
+                view.framesResolve = resolve
+                view.panel.webview.postMessage({type: 'test', fit: true, ...what})
+            })
         }),
         // For the tests: another animation, as the page's list picks it.
         commands.registerCommand('wc3.model.sequence', ({uri, index}) => {

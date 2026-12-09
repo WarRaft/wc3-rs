@@ -1117,7 +1117,8 @@ void main() { color = v_color; }`
         const length = q ? Math.max(0, q.end - q.start) : 0
         const per = Math.max(1, Math.round(length / 1000 * o.fps) + (q && !q.looping ? 1 : 0))
         const dpr = window.devicePixelRatio || 1
-        const scale = Math.max(1, o.scale || 1)
+        // (Under 1 a script's: a frame of so many pixels, `square`.)
+        const scale = Math.max(0.01, o.scale || 1)
         // The whole view at its pixels times the scale (its shape, so the
         // frame is where it's seen), the frame's part of it read.
         const b = boxPixels()
@@ -1200,6 +1201,7 @@ void main() { color = v_color; }`
             state.yaw = yaw
             state.aspect = undefined
             state.capturing = false
+            state.frameScale = undefined
         }
         return {frames: sent, width: w, height: h}
     }
@@ -1207,7 +1209,7 @@ void main() { color = v_color; }`
     const framesName = () => `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/_+$/, '')
     $('frames-go').addEventListener('click', () => vscode.postMessage({type: 'framesStart', options: framesOptions(), name: framesName()}))
     function framesOptions() {
-        return {format: $('frames-format').value, fps: Math.max(1, Math.min(60, Number($('frames-fps').value) || 15)), scale: Number($('frames-scale').value) || 1, quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
+        return {format: $('frames-format').value, fps: Math.max(1, Math.min(60, Number($('frames-fps').value) || 15)), scale: state.frameScale ?? (Number($('frames-scale').value) || 1), quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
     }
 
     function draw(time) {
@@ -1930,6 +1932,16 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             if (data.frameBox) {
                 Object.assign(frameBox, data.frameBox)
                 placeBox()
+            }
+            // A square frame of `square` pixels, in the middle (a script's:
+            // a preview): the box, and the scale making it so many.
+            if (data.square) {
+                setFraming(true)
+                const r = canvas.getBoundingClientRect()
+                const side = Math.min(r.width, r.height) * 0.94
+                Object.assign(frameBox, {w: side / r.width, h: side / r.height, x: (1 - side / r.width) / 2, y: (1 - side / r.height) / 2})
+                placeBox()
+                state.frameScale = data.square / (side * (window.devicePixelRatio || 1))
             }
             if (data.frames) {
                 for (const [k, v] of Object.entries(data.frames)) {

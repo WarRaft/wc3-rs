@@ -332,6 +332,11 @@
         "title": "Merge main and config with what the build makes",
         "category": "WC3",
         "icon": "$(git-merge)"
+      },
+      {
+        "command": "wc3.makePreviews",
+        "title": "Make model previews",
+        "category": "WarRaft"
       }
     ],
     "customEditors": [

@@ -55,6 +55,13 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   WarRaft (`wc3.publishAsset`, warraft.js; a model or a texture, and the
   files a model names that aren't the game's, found through the
   project's layers else beside it, uploaded first; e2e `publishAsset`).
+- **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
+  model previews", the command palette only; the site's right
+  `previews`): the site hands out its game models without one (each
+  marked taken); each opened in the model viewer as a `wc3game:` file of
+  the project picked (its game's textures), drawn by `wc3.model.frames`
+  (a 256 px square, `Stand` round as an animated WebP and its first frame
+  a still), sent while the next is drawn; e2e `previews`.
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 
