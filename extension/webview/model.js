@@ -1180,12 +1180,15 @@ void main() { color = v_color; }`
                     gl.readPixels(bx, H - by - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
                     const rgba = new Uint8Array(w * h * 4)
                     for (let y = 0; y < h; y++) rgba.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
-                    if (o.format === 'webp') {
+                    // (A WebP's: its first frame a WebP still too, the page's.)
+                    let webp
+                    if (o.format === 'webp' && sent === 0) {
                         sc.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), w, h), 0, 0)
                         const blob = await new Promise(r => still.toBlob(r, 'image/webp', o.quality ?? 1))
                         if (!blob) throw new Error('this page writes no WebP')
-                        vscode.postMessage({type: 'framesFrame', width: w, height: h, webp: new Uint8Array(await blob.arrayBuffer())})
-                    } else vscode.postMessage({type: 'framesFrame', width: w, height: h, rgba})
+                        webp = new Uint8Array(await blob.arrayBuffer())
+                    }
+                    vscode.postMessage({type: 'framesFrame', width: w, height: h, rgba, webp})
                     sent++
                     $('frames-said').textContent = `frame ${sent} of ${per * o.angles}`
                     await new Promise(r => setTimeout(r, 0))

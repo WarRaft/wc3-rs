@@ -11,7 +11,7 @@ fn dot(x: u32, y: u32) -> Frame {
 #[test]
 fn frames_as_pngs_a_sheet_and_a_gif() {
     let frames = vec![dot(1, 1), dot(2, 1), dot(2, 2)];
-    let o = Options { format: Format::Png, fps: 10, crop: false, angles: 1 };
+    let o = Options { format: Format::Png, fps: 10.0, crop: false, angles: 1, quality: 0.8 };
     let (files, _) = pack(frames.clone(), "Walk", o).unwrap();
     assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["Walk_000.png", "Walk_001.png", "Walk_002.png"]);
     assert_eq!(&files[0].1[..4], b"\x89PNG");
@@ -29,4 +29,18 @@ fn frames_as_pngs_a_sheet_and_a_gif() {
     let (files, _) = pack(frames, "Walk", Options { format: Format::Gif, ..o }).unwrap();
     assert_eq!((files[0].0.as_str(), &files[0].1[..6]), ("Walk.gif", &b"GIF89a"[..]));
     assert!(pack(vec![dot(0, 0), Frame { width: 2, height: 2, rgba: vec![0; 16] }], "x", o).is_err());
+}
+
+#[test]
+fn frames_as_an_animated_webp() {
+    let frames = vec![dot(1, 1), dot(2, 1), dot(2, 2), dot(2, 2)];
+    let o = Options { format: Format::Webp, fps: 2.5, crop: false, angles: 1, quality: 0.8 };
+    let (files, _) = pack(frames.clone(), "Stand", o).unwrap();
+    let b = &files[0].1;
+    assert_eq!((files[0].0.as_str(), &b[..4], &b[8..12]), ("Stand.webp", &b"RIFF"[..], &b"WEBP"[..]));
+    assert!(b.windows(4).any(|w| w == b"ANIM"), "animated");
+    // Two angles: a file each; lossless too.
+    let (files, notes) = pack(frames, "Stand", Options { angles: 2, quality: 1.0, ..o }).unwrap();
+    assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["Stand_1.webp", "Stand_2.webp"]);
+    assert!(notes[0].contains("lossless"), "{notes:?}");
 }

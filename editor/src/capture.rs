@@ -1,7 +1,9 @@
 //! An animation's frames as files, as WhiteoutFlakes' viewer exports them
 //! (its capture sinks): the frames the model viewer's page drew (RGBA, top
 //! to bottom), each a PNG, or a sheet of them (a PNG, a row of each angle
-//! when there are more than one), or a GIF going round; cut to the box
+//! when there are more than one), or a GIF going round, or an animated
+//! WebP going round (libwebp's WebPAnimEncoder: each frame only what
+//! changed from the one before, its transparency kept; one an angle); cut to the box
 //! all of them draw in when asked (their alpha above none: a transparent
 //! background's).
 
@@ -11,6 +13,7 @@ pub enum Format {
     Png,
     Sheet,
     Gif,
+    Webp,
 }
 
 impl Format {
@@ -19,6 +22,7 @@ impl Format {
             "png" => Format::Png,
             "sheet" => Format::Sheet,
             "gif" => Format::Gif,
+            "webp" => Format::Webp,
             _ => return None,
         })
     }
@@ -32,15 +36,17 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
-/// How they're written: as what, how many a second (a GIF's delay), cut
-/// to what they draw, a sheet's columns (0: the frames of an angle, all
-/// on its row; or about square with one).
+/// How they're written: as what, how many a second (a GIF's delay; a
+/// long animation's fewer than one), cut to what they draw, a sheet's
+/// columns (0: the frames of an angle, all on its row; or about square
+/// with one), a WebP's quality (1: lossless, else lossy 0 to 1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     pub format: Format,
-    pub fps: u32,
+    pub fps: f64,
     pub crop: bool,
     pub angles: u32,
+    pub quality: f32,
 }
 
 /// The box all `frames` draw in (alpha above 0): x, y, width, height.
@@ -111,7 +117,7 @@ pub fn pack(mut frames: Vec<Frame>, base: &str, o: Options) -> Result<(Vec<(Stri
             {
                 let mut enc = GifEncoder::new_with_speed(&mut bytes, 10);
                 enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
-                let delay = blp::image::Delay::from_numer_denom_ms(1000, o.fps.max(1));
+                let delay = blp::image::Delay::from_numer_denom_ms((1000.0 / o.fps.max(0.01)).round().max(1.0) as u32, 1);
                 for f in &frames {
                     let img = blp::image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone()).ok_or("a frame's size")?;
                     enc.encode_frame(blp::image::Frame::from_parts(img, 0, 0, delay)).map_err(|e| e.to_string())?;
@@ -120,8 +126,39 @@ pub fn pack(mut frames: Vec<Frame>, base: &str, o: Options) -> Result<(Vec<(Stri
             notes.push(format!("a GIF of {n} frames at {} a second, going round", o.fps));
             vec![(format!("{base}.gif"), bytes)]
         }
+        Format::Webp => {
+            let angles = o.angles.max(1) as usize;
+            let per = n.div_ceil(angles).max(1);
+            let ms = 1000.0 / o.fps.max(0.01);
+            let mut out = Vec::new();
+            for (a, list) in frames.chunks(per).enumerate() {
+                out.push((if angles > 1 { format!("{base}_{}.webp", a + 1) } else { format!("{base}.webp") }, animated_webp(list, ms, o.quality)?));
+            }
+            notes.push(format!("{n} frames at {:.1} a second, an animated WebP{} ({})", o.fps, if angles > 1 { " an angle" } else { "" }, if o.quality >= 1.0 { "lossless".to_string() } else { format!("lossy, quality {:.0}", o.quality * 100.0) }));
+            out
+        }
     };
     Ok((out, notes))
+}
+
+/// `frames` (all one size) as an animated WebP going round, each `ms`
+/// long: libwebp's encoder at its smallest (a frame only what changed).
+fn animated_webp(frames: &[Frame], ms: f64, quality: f32) -> Result<Vec<u8>, String> {
+    use webp_animation::{Encoder, EncoderOptions, EncodingConfig, EncodingType, LossyEncodingConfig};
+    let first = &frames[0];
+    let lossless = quality >= 1.0;
+    let config = EncodingConfig {
+        encoding_type: if lossless { EncodingType::Lossless } else { EncodingType::Lossy(LossyEncodingConfig::default()) },
+        quality: if lossless { 75.0 } else { (quality * 100.0).clamp(0.0, 100.0) },
+        method: 4,
+    };
+    let options = EncoderOptions { minimize_size: true, encoding_config: Some(config), ..Default::default() };
+    let mut enc = Encoder::new_with_options((first.width, first.height), options).map_err(|e| format!("WebP: {e:?}"))?;
+    for (i, f) in frames.iter().enumerate() {
+        enc.add_frame(&f.rgba, (i as f64 * ms).round() as i32).map_err(|e| format!("WebP: {e:?}"))?;
+    }
+    let data = enc.finalize((frames.len() as f64 * ms).round() as i32).map_err(|e| format!("WebP: {e:?}"))?;
+    Ok(data.to_vec())
 }
 
 #[cfg(test)]

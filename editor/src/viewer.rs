@@ -56,8 +56,8 @@ pub const SOUND: u8 = 7;
 /// `.flac`, `.wav` ...), or `0` and why not.
 pub const SOUNDED: u8 = 8;
 /// Frames to write: strings `id`, the files' base name, the format (`png`,
-/// `sheet`, `gif`), frames a second, `1` to cut them to what they draw,
-/// the angles; then each frame: its width and height (`u32`s) and its
+/// `sheet`, `gif`, `webp`), frames a second, `1` to cut them to what they
+/// draw, the angles, a WebP's quality (`1` lossless); then each frame: its width and height (`u32`s) and its
 /// pixels (RGBA, top to bottom).
 pub const PACK: u8 = 9;
 /// Its answer: strings `id`, `1` and what was done (JSON), or `0` and why
@@ -125,9 +125,9 @@ pub fn pack_answer(body: &[u8]) -> Vec<u8> {
     let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
     let id = text(0);
     let answer = (|| -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
-        let format = crate::capture::Format::of(&text(2)).ok_or(format!("no format {:?}: png, sheet, gif", text(2)))?;
-        let o = crate::capture::Options { format, fps: text(3).parse().unwrap_or(15), crop: text(4) == "1", angles: text(5).parse().unwrap_or(1) };
-        let frames = p[6.min(p.len())..]
+        let format = crate::capture::Format::of(&text(2)).ok_or(format!("no format {:?}: png, sheet, gif, webp", text(2)))?;
+        let o = crate::capture::Options { format, fps: text(3).parse().unwrap_or(15.0), crop: text(4) == "1", angles: text(5).parse().unwrap_or(1), quality: text(6).parse().unwrap_or(1.0) };
+        let frames = p[7.min(p.len())..]
             .iter()
             .map(|f| {
                 let u = |i: usize| f.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().expect("4"))).ok_or("a frame's size");

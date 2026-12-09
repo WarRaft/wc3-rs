@@ -506,10 +506,11 @@ function registerWarRaft(context, pickManifest, binary) {
         let empty = false
         const take = async () => {
             while (!queue.length && !empty && asked < limit) {
-                claiming ??= request('GET', `previews/claim?n=${Math.min(Math.max(4, st.n * 2), 8, limit - asked)}`, {token: t}).then(b => {
-                    asked += b.length
-                    queue.push(...b)
-                    if (!b.length) empty = true
+                claiming ??= request('GET', `previews/claim?n=${Math.min(Math.max(4, st.n * 2), 8, limit - asked)}`, {token: t}).then(({models, left}) => {
+                    asked += models.length
+                    queue.push(...models)
+                    st.left = left
+                    if (!models.length) empty = true
                 }).finally(() => (claiming = null))
                 await claiming
             }
@@ -543,7 +544,8 @@ function registerWarRaft(context, pickManifest, binary) {
         const send = async (m, r) => {
             const base = m.gamepath.split('\\').pop().replace(/\.[^.]+$/, '')
             const still = r.files.find(f => f.endsWith('_still.webp'))
-            const anim = r.frames > 1 ? r.files.find(f => !f.endsWith('_still.webp')) : null
+            // (Nothing moving: the still alone.)
+            const anim = r.moving ? r.files.find(f => !f.endsWith('_still.webp')) : null
             // A connection dropped tried again (twice, a few seconds after).
             const again = async f => {
                 for (let i = 0; ; i++) {
@@ -602,11 +604,13 @@ function registerWarRaft(context, pickManifest, binary) {
                         const r = await draw(m)
                         if (!r?.ok) {
                             st.failed++
+                            if (st.left) st.left--
                             say(`${m.gamepath}: ${r?.error ?? 'not drawn'}`)
                             await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
                         } else {
                             still = await send(m, r)
                             st.made++
+                            if (st.left) st.left--
                             log(`   ${m.gamepath}: ${r.frames} frame(s)`)
                         }
                     } catch (e) {

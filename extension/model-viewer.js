@@ -59,46 +59,6 @@ function frame(kind, ...parts) {
  * @param {string} binary  the `wc3` binary
  * @param {string} OBJECTS_SCHEME
  */
-/**
- * An animated WebP of `frames` (each a WebP still of `width` by
- * `height`, as the page's canvas writes them), `fps` a second, looping:
- * the frames' image chunks (ALPH, VP8, VP8L) each in an ANMF, drawn over
- * nothing (no blending), under VP8X (animation, alpha) and ANIM.
- * @param {Buffer[]} frames
- */
-function animatedWebp(frames, width, height, fps) {
-    const chunk = (id, data) => {
-        const b = Buffer.alloc(8 + data.length + (data.length & 1))
-        b.write(id, 0, 'ascii')
-        b.writeUInt32LE(data.length, 4)
-        data.copy(b, 8)
-        return b
-    }
-    const u24 = v => Buffer.from([v & 255, (v >> 8) & 255, (v >> 16) & 255])
-    const image = f => {
-        const out = []
-        for (let at = 12; at + 8 <= f.length;) {
-            const id = f.toString('ascii', at, at + 4)
-            const n = f.readUInt32LE(at + 4)
-            const total = 8 + n + (n & 1)
-            if (id === 'ALPH' || id === 'VP8 ' || id === 'VP8L') out.push(f.subarray(at, at + total))
-            at += total
-        }
-        return Buffer.concat(out)
-    }
-    const duration = Math.max(1, Math.round(1000 / fps))
-    const body = Buffer.concat([
-        Buffer.from('WEBP'),
-        chunk('VP8X', Buffer.concat([Buffer.from([0x12, 0, 0, 0]), u24(width - 1), u24(height - 1)])),
-        chunk('ANIM', Buffer.from([0, 0, 0, 0, 0, 0])),
-        ...frames.map(f => chunk('ANMF', Buffer.concat([u24(0), u24(0), u24(width - 1), u24(height - 1), u24(duration), Buffer.from([0x02]), image(f)]))),
-    ])
-    const head = Buffer.alloc(8)
-    head.write('RIFF', 0, 'ascii')
-    head.writeUInt32LE(body.length, 4)
-    return Buffer.concat([head, body])
-}
-
 function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open views, by their document's URI, for the tests. */
@@ -376,31 +336,6 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 return
             }
             const o = f.options
-            if (o.format === 'webp') {
-                // Each angle an animated WebP: the page's frames (WebP stills) as its frames.
-                const written = []
-                const per = Math.max(1, Math.round(f.list.length / o.angles))
-                for (let a = 0; a < o.angles; a++) {
-                    const list = f.list.slice(a * per, (a + 1) * per)
-                    if (!list.length) continue
-                    const file = path.join(f.dir, `${f.name}${o.angles > 1 ? `_${a + 1}` : ''}.webp`)
-                    fs.writeFileSync(file, animatedWebp(list.map(x => Buffer.from(x.webp.buffer ?? x.webp, x.webp.byteOffset ?? 0, x.webp.byteLength ?? x.webp.length)), list[0].width, list[0].height, o.fps))
-                    written.push(file)
-                }
-                // Its first frame alone too (a preview's still), when asked.
-                if (f.still && f.list[0]) {
-                    const file = path.join(f.dir, `${f.name}_still.webp`)
-                    const x = f.list[0].webp
-                    fs.writeFileSync(file, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
-                    written.push(file)
-                }
-                view.framesWritten = written
-                const done = {type: 'framesDone', ok: true, files: written, frames: f.list.length, notes: [`${f.list.length} frames, ${f.list[0]?.width}×${f.list[0]?.height}, ${o.fps} a second`]}
-                panel.webview.postMessage(done)
-                view.framesResolve?.(done)
-                view.framesResolve = null
-                return
-            }
             const id = String(++next)
             const frames = f.list.map(x => {
                 const head = Buffer.alloc(8)
@@ -410,10 +345,12 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
             })
             const r = await new Promise(resolve => {
                 packs.set(id, resolve)
-                process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), ...frames))
+                process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), String(o.quality ?? 1), ...frames))
             })
             if (!r.ok) {
                 panel.webview.postMessage({type: 'framesDone', ok: false, error: r.error})
+                view.framesResolve?.({ok: false, error: r.error})
+                view.framesResolve = null
                 return
             }
             const written = []
@@ -422,8 +359,22 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
                 await workspace.fs.writeFile(Uri.file(at), file.data)
                 written.push(at)
             }
+            // A WebP's first frame alone too (a preview's still), when asked.
+            if (f.still && f.list[0]?.webp) {
+                const at = path.join(f.dir, `${f.name}_still.webp`)
+                const x = f.list[0].webp
+                fs.writeFileSync(at, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
+                written.push(at)
+            }
+            // Whether anything moves (every frame the first's: a still).
+            const px = x => Buffer.from(x.rgba.buffer ?? x.rgba, x.rgba.byteOffset ?? 0, x.rgba.byteLength ?? x.rgba.length)
+            const first = f.list[0] && px(f.list[0])
+            const moving = f.list.some(x => !px(x).equals(first))
             view.framesWritten = written
-            panel.webview.postMessage({type: 'framesDone', ok: true, files: written, notes: r.notes})
+            const done = {type: 'framesDone', ok: true, files: written, frames: f.list.length, moving, notes: r.notes}
+            panel.webview.postMessage(done)
+            view.framesResolve?.(done)
+            view.framesResolve = null
         } else if (msg.type === 'graphics') {
             view.graphics = msg.graphics
             ask(view)
@@ -773,4 +724,4 @@ ${viewerBody(asset, nonce)}</body></html>`
     return views
 }
 
-module.exports = {registerModelViewer, animatedWebp}
+module.exports = {registerModelViewer}
