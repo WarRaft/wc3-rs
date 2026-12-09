@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['modelGlow']
+const CURRENT = ['modelText']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,14 +88,26 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'modelGlow', run: async () => {
-            log('a hero model\'s team glow drawn (TeamGlow00 in the player\'s colour)')
-            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx'})
+        {name: 'modelText', run: async () => {
+            log('a model\'s text (MDX as MDL) highlighted: its semantic tokens')
+            const file = path.join(root, 'Units', 'Orc', 'HeroBladeMaster', 'HeroBladeMaster.mdx')
+            const {data} = await vscode.workspace.fs.readFile(vscode.Uri.file(file)).then(() => ({data: 1}), () => ({data: 0}))
+            if (!data) {
+                await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx'})
+            } else {
+                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
+            }
             const key = () => [...api.modelViews.keys()].find(k => /HeroBladeMaster\.mdx/i.test(k))
             const uri = await until(key, 'the model viewer opened', 30000)
-            await until(() => api.modelViews.get(uri).rendered?.name, 'the model drawn', 60000)
-            await sleep(3000)
-            await shot('model-glow')
+            log(`  the view's document: ${uri}`)
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(uri))
+            log(`  language ${doc.languageId}, scheme ${doc.uri.scheme}, ${doc.lineCount} lines`)
+            await vscode.window.showTextDocument(doc, {preview: false})
+            const tokens = await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', doc.uri))?.data?.length, 'semantic tokens', 20000).catch(e => (log(`  ${e.message}`), 0))
+            log(`  tokens: ${tokens / 5}`)
+            await sleep(1500)
+            await shot('model-text')
+            check(tokens > 0, `semantic tokens: ${tokens / 5}`)
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

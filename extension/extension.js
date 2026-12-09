@@ -187,6 +187,8 @@ const SHOWN = [
 ]
 /** A JASS file as its textmacros make it, read-only (`registerExpand`). */
 const EXPANDED_SCHEME = 'wc3expanded'
+/** The game's files (storage-explorer.js): a model as its MDL text. */
+const GAME_SCHEME = require('./storage-explorer').SCHEME
 /** What a build makes of the map's files: one function, read-only. */
 const MADE_SCHEME = 'wc3made'
 /** The merge's left text (`registerMade`): edited in memory. */
@@ -425,7 +427,8 @@ function send(frame) {
 /** @param {import('vscode').TextDocument} doc */
 function supported(doc) {
     if (!LANGUAGES.has(doc.languageId)) return false
-    if (OBJECT_LANGUAGES.has(doc.languageId)) return doc.uri.scheme === OBJECTS_SCHEME
+    // A game's model (`wc3game:`) is its MDL text as the objects' are.
+    if (OBJECT_LANGUAGES.has(doc.languageId)) return doc.uri.scheme === OBJECTS_SCHEME || (doc.languageId === 'mdx' && doc.uri.scheme === GAME_SCHEME)
     // A trigger's JASS (Show JASS), a project's all settings: analyzed as
     // any text of their language without a file, for their highlighting.
     return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || doc.uri.scheme === ALL_SETTINGS_SCHEME
@@ -433,6 +436,8 @@ function supported(doc) {
         // Views of code (what a build makes, a file without it, what
         // textmacros make): highlighted, their problems not said.
         || doc.uri.scheme === MADE_SCHEME || doc.uri.scheme === MERGE_SCHEME || doc.uri.scheme === EXPANDED_SCHEME
+        // The game's files: highlighted, their problems not said.
+        || doc.uri.scheme === GAME_SCHEME
 }
 
 /** The Explorer's badges of the projects loading (`loading-badges.js`). */
@@ -533,7 +538,7 @@ function onFile(msg) {
     // project's all settings: none, its wc3.bni says them (the view is
     // highlighted, not checked: it repeats [build] as wc3.bni does).
     const uri = uriOf(msg.id)
-    diagnostics.set(uri, uri.scheme === ALL_SETTINGS_SCHEME ? [] : msg.diagnostics.map(d => {
+    diagnostics.set(uri, uri.scheme === ALL_SETTINGS_SCHEME || uri.scheme === GAME_SCHEME ? [] : msg.diagnostics.map(d => {
         const [sl, sc, el, ec] = d.range
         const diagnostic = new Diagnostic(new Range(sl, sc, el, ec), d.message, d.severity)
         diagnostic.source = 'wc3'
