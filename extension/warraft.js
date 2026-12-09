@@ -561,7 +561,9 @@ function registerWarRaft(context, pickManifest, binary) {
                     log(`   ${name}: ${f.id}`)
                     ids.push(f.id)
                 }
-                const head = [`<title>${title.trim()}</title>`, `<files>${[...ids].reverse().join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
+                // A model's post, a texture's (its kind: the site's Models, Textures).
+                const kind = /\.(mdx|mdl)$/i.test(file) ? 'model' : 'texture'
+                const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${[...ids].reverse().join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
                 return (await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})).id
             })
             log(`   the post ${site()}/post/${id}`)

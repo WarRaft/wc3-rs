@@ -115,6 +115,8 @@ async function steps(only) {
             check(done?.post && done.files === 2, `published, 2 files: ${JSON.stringify(done)}`)
             const p = (await get(`posts/${done.post}`)).post
             check(p.title === 'E2E asset' && p.gamepaths?.[0] === 'm:units\\orc\\grunt\\grunt', `the post: its title, its game path: ${JSON.stringify({title: p.title, gamepaths: p.gamepaths})}`)
+            const models = await get('posts?kind=model')
+            check(p.tags.some(t => t.id === 'model') && models.some(m => m.id === done.post), 'a model\'s post (<model></model>): tagged model, among Models')
             const mf = p.files.find(f => f.name === 'E2E.mdx'), tf = p.files.find(f => f.name === 'Custom.tga')
             check(mf?.asset && tf?.asset, `the model (as MDX) and its texture, both assets: ${p.files.map(f => `${f.name} ${f.asset?.slice(0, 8)}`).join(', ')}`)
             const bytes = Buffer.from(await (await fetch(`${site}${mf.url}`)).arrayBuffer()).toString('latin1')
