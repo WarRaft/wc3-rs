@@ -35,8 +35,7 @@ use crate::types::Types;
 pub mod texture {
     /// The player's colour (replaceable 1).
     pub const TEAM_COLOR: i32 = -1;
-    /// Not drawn: team glow (replaceable 2), or a replaceable texture
-    /// nothing gives.
+    /// Not drawn: a replaceable texture nothing gives.
     pub const NONE: i32 = -2;
 }
 
@@ -60,6 +59,9 @@ pub struct Layer {
     pub reflections: i32,
     /// Its texture animation's index (`TXAN`), or -1.
     pub texture_animation: i32,
+    /// Its texture team glow (replaceable 2): the game's
+    /// `TeamGlow00`'s shape in the player's colour.
+    pub glow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -715,6 +717,7 @@ pub fn load_parsed(
         .map(|t| match t.replaceable_id {
             0 => texture(&t.path.text()),
             1 => texture::TEAM_COLOR,
+            2 => texture("ReplaceableTextures\\TeamGlow\\TeamGlow00.blp"),
             id => match replaceable.iter().find(|(r, _)| *r == id) {
                 Some((_, file)) => texture(file),
                 None => texture::NONE,
@@ -791,6 +794,7 @@ pub fn load_parsed(
                             team: slot(4),
                             reflections: slot(5),
                             texture_animation: if (l.texture_animation_id as usize) < texanims { l.texture_animation_id as i32 } else { -1 },
+                            glow: !hd && m.textures().get(l.diffuse(version) as usize).is_some_and(|t| t.replaceable_id == 2),
                         }
                     })
                     .collect()

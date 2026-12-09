@@ -194,6 +194,8 @@ void main() {
     // Hidden as its animation says at this frame.
     if (v_geoset.a <= 0.001) discard;
     color = u_source == 1 ? vec4(v_team, 1.0) : texture(u_texture, v_uv);
+    // Team glow: TeamGlow00's (red's) shape, in the player's colour.
+    if (u_source == 2) color = vec4(v_team * max(color.r, max(color.g, color.b)), color.a);
     color.rgb *= v_tint * v_geoset.rgb;
     color.a *= u_alpha * v_geoset.a;
     if (u_cutout && color.a < 0.75) discard;
@@ -512,7 +514,7 @@ void main() {
                             const translucent = l.filterMode >= 2
                             if (translucent !== (pass === 1) || l.texture < TEAM_COLOR) continue
                             this.blend(l.filterMode)
-                            gl.uniform1i(p.u_source, l.texture === TEAM_COLOR ? 1 : 0)
+                            gl.uniform1i(p.u_source, l.texture === TEAM_COLOR ? 1 : l.glow ? 2 : 0)
                             gl.bindTexture(gl.TEXTURE_2D, l.texture >= 0 ? this.textures[l.texture] ?? this.white : this.white)
                             gl.uniform1f(p.u_alpha, l.alpha)
                             gl.uniform1i(p.u_texanim, m.anim && l.texanim >= 0 && l.texanim < m.anim.texanims ? m.anim.bones * 4 + m.anim.geosets + l.texanim * 2 : -1)

@@ -1236,7 +1236,7 @@ impl ServerMsg {
                             w.u32(l.filter_mode);
                             w.u32(l.shading);
                             w.f32(l.alpha);
-                            w.u8(l.hd as u8);
+                            w.u8(l.hd as u8 | (l.glow as u8) << 1);
                             for t in [l.normal, l.orm, l.emissive, l.team, l.reflections, l.texture_animation] {
                                 w.u32(t as u32);
                             }
@@ -1641,12 +1641,14 @@ impl ServerMsg {
                             uvs: r.f32s()?,
                             indices: r.bytes()?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
                             layers: r.list(|r| {
+                                let (texture, filter_mode, shading, alpha, flags) = (r.u32()? as i32, r.u32()?, r.u32()?, r.f32()?, r.u8()?);
                                 Ok(crate::placed::Layer {
-                                    texture: r.u32()? as i32,
-                                    filter_mode: r.u32()?,
-                                    shading: r.u32()?,
-                                    alpha: r.f32()?,
-                                    hd: r.u8()? != 0,
+                                    texture,
+                                    filter_mode,
+                                    shading,
+                                    alpha,
+                                    hd: flags & 1 != 0,
+                                    glow: flags & 2 != 0,
                                     normal: r.u32()? as i32,
                                     orm: r.u32()? as i32,
                                     emissive: r.u32()? as i32,

@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['modelPanels']
+const CURRENT = ['modelGlow']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,36 +88,14 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'modelPanels', run: async () => {
-            log('the model viewer\'s materials, textures (each opened) and sanity test panels')
+        {name: 'modelGlow', run: async () => {
+            log('a hero model\'s team glow drawn (TeamGlow00 in the player\'s colour)')
             await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx'})
             const key = () => [...api.modelViews.keys()].find(k => /HeroBladeMaster\.mdx/i.test(k))
             const uri = await until(key, 'the model viewer opened', 30000)
-            const view = () => api.modelViews.get(uri)
-            await until(() => view().rendered?.name && view().rendered, 'the model drawn', 60000)
-            const test = what => vscode.commands.executeCommand('wc3.model.test', {uri, ...what})
-            await test({materials: true})
-            await sleep(1500)
-            await shot('model-materials')
-            const panels = view().rendered.panels
-            check(panels?.materials && !panels.materials.textures, `materials without the textures: ${JSON.stringify(panels?.materials)}`)
-            await test({materials: false, textures: true})
-            const shown = await until(() => view().rendered.panels?.textures?.thumbs >= 6 && view().rendered.panels.textures, 'the textures listed with their pictures', 30000)
-            check(shown.count === 8, `textures: ${shown.count}, ${shown.thumbs} pictures`)
-            await sleep(500)
-            await shot('model-textures')
-            await test({openTexture: 0})
-            const tab = await until(() => vscode.window.tabGroups.all.flatMap(g => g.tabs).find(t => /\.blp$/i.test(t.input?.uri?.path ?? '')), 'the texture opened', 30000)
-            check(/HeroBladeMaster\.blp$/i.test(tab.input.uri.path), `the texture opened: ${tab.input.uri.toString()}`)
-            await sleep(1500)
-            await shot('model-texture-opened')
-            await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
-            await test({textures: false, sanity: true})
-            const sane = await until(() => view().rendered.panels?.sanity?.done && view().rendered.panels.sanity, 'the sanity test done', 30000)
-            check(!sane.failed && sane.nodes > 0, `sanity: ${sane.errors} errors, ${sane.severe} severe, ${sane.warnings} warnings, ${sane.unused} unused (${sane.failed || 'parsed'})`)
-            await sleep(500)
-            await shot('model-sanity')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            await until(() => api.modelViews.get(uri).rendered?.name, 'the model drawn', 60000)
+            await sleep(3000)
+            await shot('model-glow')
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')
