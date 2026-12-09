@@ -36,6 +36,19 @@
 //   9. `[publish] version=` and `post=` written to wc3.bni by its
 //      helpers (manifest-edit.js, the Project Settings page's: the key's
 //      line only, the rest of the text as it was), the document saved.
+//
+// Publishing an asset (`wc3.publishAsset`, a model or a texture; the
+// site's asset store, website-rs README "Asset store"):
+//   1. signed in;
+//   2. what's uploaded (`wc3 asset-plan`): the file, and of a model the
+//      files it names that aren't the game's (found through the
+//      project's layers, else beside it; theirs in turn), what's named
+//      first; the game's left as written; any found nowhere said;
+//   3. the title (the file's name) and, optional, the game's path it
+//      replaces (`<gamepath>`) and a text: none needed;
+//   4. shown and asked; then each uploaded as an asset (`X-As: asset`, a
+//      model with `X-Asset-Files`: its paths to what the site gave), the
+//      post made: the title, the files, the game's path, the text.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range, StatusBarAlignment} = require('vscode')
 const {execFile} = require('child_process')
@@ -484,6 +497,83 @@ function registerWarRaft(context, pickManifest, binary) {
         }
     }
 
+    /** The file a command is about: given (the explorer's), else the active one's. */
+    const fileOf = arg => {
+        if (arg instanceof Uri) return arg
+        const input = window.tabGroups.activeTabGroup.activeTab?.input
+        return input?.uri instanceof Uri ? input.uri : window.activeTextEditor?.document.uri ?? null
+    }
+
+    /**
+     * @param {unknown} arg a file (the explorer's), else the active one's;
+     * a script's `{file, title, gamepath?, text?}`: nothing asked.
+     */
+    const publishAsset = async arg => {
+        const given = arg && typeof arg === 'object' && !(arg instanceof Uri) && typeof arg.file === 'string' ? arg : null
+        const uri = given ? Uri.file(given.file) : fileOf(arg)
+        if (!uri || uri.scheme !== 'file' || !/\.(mdx|mdl|blp|tga|dds)$/i.test(uri.fsPath)) throw new Stop('a model (.mdx .mdl) or a texture (.blp .tga .dds) on disk')
+        const file = uri.fsPath
+        out.show(true)
+        log(`Publishing ${file} as an asset`)
+        log('1. Signed in')
+        const t = await signedIn()
+        if (!t) throw new Stop('not signed in')
+        const exe = binary()
+        if (!exe) throw new Stop('no wc3 binary')
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-asset-'))
+        try {
+            log('2. What it needs')
+            /** @type {{items: {file: string, name: string, named: Record<string, number>}[], game: string[], missing: string[]}} */
+            const plan = JSON.parse(await run(exe, ['asset-plan', file, folder]))
+            for (const i of plan.items) log(`   ${i.file}`)
+            if (plan.game.length) log(`   the game's: ${plan.game.join(', ')}`)
+            if (plan.missing.length) log(`   found nowhere: ${plan.missing.join(', ')}`)
+
+            log('3. The post')
+            const stem = path.basename(file).replace(/\.[^.]+$/, '')
+            const ask = async o => (given ? null : window.showInputBox(o))
+            const title = given?.title ?? await ask({title: 'WC3: publish an asset (1/3)', prompt: 'The post\'s title', value: stem, validateInput: v => (v.trim() ? null : 'a title')})
+            if (title === undefined) throw new Stop('cancelled')
+            const gamepath = given ? given.gamepath ?? '' : await ask({title: 'WC3: publish an asset (2/3)', prompt: 'The game\'s file it replaces (optional): Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx', placeHolder: 'none'})
+            if (gamepath === undefined) throw new Stop('cancelled')
+            const text = given ? given.text ?? '' : await ask({title: 'WC3: publish an asset (3/3)', prompt: 'A few words about it (optional)', placeHolder: 'none'})
+            if (text === undefined) throw new Stop('cancelled')
+
+            log('4. Uploading')
+            const size = plan.items.reduce((n, i) => n + fs.statSync(i.file).size, 0)
+            const detail = [
+                `${plan.items.length} file${plan.items.length > 1 ? 's' : ''}, ${mb(size)}: ${plan.items.map(i => i.name).join(', ')}`,
+                plan.game.length ? `The game's, left as they are: ${plan.game.length}` : null,
+                plan.missing.length ? `Found nowhere (left as written): ${plan.missing.join(', ')}` : null,
+                gamepath.trim() ? `Replaces: ${gamepath.trim()}` : null,
+            ].filter(Boolean).join('\n')
+            log(`   ${detail.replace(/\n/g, '\n   ')}`)
+            const go = given ? 'Publish' : await window.showInformationMessage(`Publish "${title.trim()}" to WarRaft?`, {modal: true, detail}, 'Publish')
+            if (go !== 'Publish') throw new Stop('cancelled')
+            const id = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${title.trim()}…`}, async p => {
+                const ids = []
+                for (const [n, i] of plan.items.entries()) {
+                    p.report({message: `${n + 1}/${plan.items.length} ${i.name}`})
+                    const named = Object.fromEntries(Object.entries(i.named).map(([at, k]) => [at, ids[k]]))
+                    const name = i.name
+                    const headers = {'X-Name': encodeURIComponent(name), 'X-As': 'asset', ...(Object.keys(named).length ? {'X-Asset-Files': encodeURIComponent(JSON.stringify(named))} : {})}
+                    const f = await request('POST', 'files', {token: t, file: i.file, headers})
+                    log(`   ${name}: ${f.id}`)
+                    ids.push(f.id)
+                }
+                const head = [`<title>${title.trim()}</title>`, `<files>${[...ids].reverse().join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
+                return (await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})).id
+            })
+            log(`   the post ${site()}/post/${id}`)
+            window.showInformationMessage(`WC3: ${title.trim()} published on WarRaft.`, 'Open').then(o => {
+                if (o) env.openExternal(Uri.parse(`${site()}/post/${id}`))
+            })
+            return {post: id, files: plan.items.length}
+        } finally {
+            fs.rmSync(folder, {recursive: true, force: true})
+        }
+    }
+
     context.subscriptions.push(
         out,
         bar,
@@ -509,6 +599,11 @@ function registerWarRaft(context, pickManifest, binary) {
             const picked = await window.showQuickPick(items, {title: account ? `WarRaft: ${account.name}` : 'WarRaft'})
             picked?.go()
         }),
+        commands.registerCommand('wc3.publishAsset', arg => publishAsset(arg).catch(e => {
+            log(`   stopped: ${e.message}`)
+            window.showErrorMessage(`WC3: not published: ${e.message}`)
+            return null
+        })),
         commands.registerCommand('wc3.publish', arg => publish(arg).catch(e => {
             // Shown, not waited on (a script's call gets its answer).
             log(`   stopped: ${e.message}`)

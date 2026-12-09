@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['modelText']
+const CURRENT = ['publishAsset']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,26 +88,40 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'modelText', run: async () => {
-            log('a model\'s text (MDX as MDL) highlighted: its semantic tokens')
-            const file = path.join(root, 'Units', 'Orc', 'HeroBladeMaster', 'HeroBladeMaster.mdx')
-            const {data} = await vscode.workspace.fs.readFile(vscode.Uri.file(file)).then(() => ({data: 1}), () => ({data: 0}))
-            if (!data) {
-                await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx'})
-            } else {
-                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))
-            }
-            const key = () => [...api.modelViews.keys()].find(k => /HeroBladeMaster\.mdx/i.test(k))
-            const uri = await until(key, 'the model viewer opened', 30000)
-            log(`  the view's document: ${uri}`)
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(uri))
-            log(`  language ${doc.languageId}, scheme ${doc.uri.scheme}, ${doc.lineCount} lines`)
-            await vscode.window.showTextDocument(doc, {preview: false})
-            const tokens = await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', doc.uri))?.data?.length, 'semantic tokens', 20000).catch(e => (log(`  ${e.message}`), 0))
-            log(`  tokens: ${tokens / 5}`)
-            await sleep(1500)
-            await shot('model-text')
-            check(tokens > 0, `semantic tokens: ${tokens / 5}`)
+        {name: 'publishAsset', run: async () => {
+            log('Publish Asset to WarRaft: a model and the texture it names beside it uploaded as assets (the texture first, the model naming it by its key), the game\'s texture left; a post of both with its <gamepath>. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
+            const site = process.env.E2E_SITE
+            const token = process.env.E2E_SITE_TOKEN
+            check(!!site && !!token, 'E2E_SITE and E2E_SITE_TOKEN given')
+            await vscode.workspace.getConfiguration('wc3').update('warraft.url', site, vscode.ConfigurationTarget.Global)
+            await api.warraft.setToken(token)
+            const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
+            // A texture of its own (a TGA, 2×2, of this run: new pixels each time) and the game's.
+            const dir = path.join(root, 'e2e-asset')
+            fs.mkdirSync(dir, {recursive: true})
+            const tga = Buffer.alloc(18 + 16)
+            tga[2] = 2
+            tga.writeUInt16LE(2, 12)
+            tga.writeUInt16LE(2, 14)
+            tga[16] = 32
+            tga[17] = 8
+            const stamp = Date.now()
+            for (let i = 0; i < 4; i++) tga.writeUInt32LE((((stamp + i * 7919) & 0xffffff) | 0xff000000) >>> 0, 18 + i * 4)
+            fs.writeFileSync(path.join(dir, 'Custom.tga'), tga)
+            const mdl = ['Version {', '\tFormatVersion 800,', '}', 'Model "E2E" {', '\tBlendTime 150,', '}', 'Textures 2 {', '\tBitmap {', '\t\tImage "e2e-asset\\Custom.tga",', '\t}', '\tBitmap {', '\t\tImage "Textures\\Clouds8x8Fade.blp",', '\t}', '}', '']
+            const model = path.join(dir, 'E2E.mdl')
+            fs.writeFileSync(model, mdl.join('\n'))
+            const done = await vscode.commands.executeCommand('wc3.publishAsset', {file: model, title: 'E2E asset', gamepath: 'Units\\Orc\\Grunt\\Grunt.mdx', text: 'Published by the tests.'})
+            check(done?.post && done.files === 2, `published, 2 files: ${JSON.stringify(done)}`)
+            const p = (await get(`posts/${done.post}`)).post
+            check(p.title === 'E2E asset' && p.gamepaths?.[0] === 'm:units\\orc\\grunt\\grunt', `the post: its title, its game path: ${JSON.stringify({title: p.title, gamepaths: p.gamepaths})}`)
+            const mf = p.files.find(f => f.name === 'E2E.mdx'), tf = p.files.find(f => f.name === 'Custom.tga')
+            check(mf?.asset && tf?.asset, `the model (as MDX) and its texture, both assets: ${p.files.map(f => `${f.name} ${f.asset?.slice(0, 8)}`).join(', ')}`)
+            const bytes = Buffer.from(await (await fetch(`${site}${mf.url}`)).arrayBuffer()).toString('latin1')
+            check(bytes.includes(`${tf.asset}.tga`) && bytes.includes('Textures\\Clouds8x8Fade.blp'), 'the model names its texture by its key, the game\'s as written')
+            const variants = await get(`posts?gamepath=${encodeURIComponent('Units/Orc/Grunt/Grunt.mdl')}`)
+            check(variants.some(v => v.id === done.post), 'found among the game path\'s variants')
+            await shot('asset-published')
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

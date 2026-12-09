@@ -95,6 +95,7 @@ dependencies = [
  "jpeg-decoder",
  "num_enum",
  "psd",
+ "sha2 0.10.9",
  "turbojpeg",
 ]
 
@@ -856,6 +857,7 @@ version = "0.1.0"
 dependencies = [
  "parser-rs",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

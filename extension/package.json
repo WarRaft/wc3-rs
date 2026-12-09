@@ -231,6 +231,12 @@
         "icon": "$(cloud-upload)"
       },
       {
+        "command": "wc3.publishAsset",
+        "title": "Publish Asset to WarRaft…",
+        "category": "WC3",
+        "icon": "$(cloud-upload)"
+      },
+      {
         "command": "wc3.warraft.signIn",
         "title": "Sign In to WarRaft",
         "category": "WC3"
@@ -809,6 +815,11 @@
           "group": "navigation"
         },
         {
+          "command": "wc3.publishAsset",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(mdx|mdl|blp|tga|dds)$/i",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.hex.open",
           "when": "!explorerResourceIsFolder",
           "group": "navigation@9"
@@ -928,6 +939,11 @@
         {
           "command": "wc3.publish",
           "when": "resourceFilename == wc3.bni",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.publishAsset",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(mdx|mdl|blp|tga|dds)$/i",
           "group": "navigation"
         },
         {
