@@ -22,10 +22,6 @@
 //!   views (`wc3_editor::viewer::run`);
 //! - `wc3 asset-plan <model or texture> <folder>`: what publishing it as
 //!   an asset uploads (the files it names that aren't the game's), JSON.
-//! - `wc3 publish-info <map> <folder>`: what publishing the map shows of
-//!   it (`wc3_server::publish`): its name, and its preview and minimap
-//!   written to the folder as WebP, as JSON: `{name, preview, minimap}`
-//!   (the pictures' paths, null when the map has none);
 //! - `wc3 as-worker`: AngelScript's compiler for `wc3 server`, started
 //!   by it, one per map, killed when a newer text comes (`as_worker`);
 //! - `wc3 rmbg`: background removal for the extension (`rmbg`), started
@@ -36,7 +32,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  publish-info  a map's name, preview and minimap (WebP) for publishing: wc3 publish-info <map> <folder>\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -49,7 +45,6 @@ fn main() {
         "editor" => editor(std::env::args().skip(2).collect()),
         "model" => std::process::exit(wc3_editor::viewer::run()),
         "rmbg" => rmbg::run(),
-        "publish-info" => publish_info(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
         "settings" => settings(std::env::args().skip(2).collect()),
@@ -63,35 +58,6 @@ fn main() {
             std::process::exit(2);
         }
     }
-}
-
-/// `wc3 publish-info <map> <folder>`: 1 when the map can't be read.
-fn publish_info(args: Vec<String>) {
-    let [map, folder] = &args[..] else {
-        eprintln!("usage: wc3 publish-info <map> <folder>");
-        std::process::exit(2);
-    };
-    let info = match wc3_server::publish::info(std::path::Path::new(map)) {
-        Ok(i) => i,
-        Err(e) => {
-            eprintln!("wc3: {e}");
-            std::process::exit(1);
-        }
-    };
-    let folder = std::path::Path::new(folder);
-    let write = |name: &str, data: Option<Vec<u8>>| {
-        data.map(|d| {
-            let at = folder.join(name);
-            std::fs::write(&at, d).unwrap_or_else(|e| {
-                eprintln!("wc3: {}: {e}", at.display());
-                std::process::exit(1);
-            });
-            at.to_string_lossy().into_owned()
-        })
-    };
-    let preview = write("preview.webp", info.preview);
-    let minimap = write("minimap.webp", info.minimap);
-    println!("{}", serde_json::json!({"name": info.name, "preview": preview, "minimap": minimap}));
 }
 
 /// `wc3 asset-plan <model or texture> <folder>`: what publishing it as

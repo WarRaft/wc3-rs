@@ -21,7 +21,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
     `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
     `angelscript.rs` + `as_worker.rs` (AngelScript's compiler in a worker
-    process per map), `jassdoc.rs`, `test_map.rs`, `publish.rs`,
+    process per map), `jassdoc.rs`, `test_map.rs`, `asset_upload.rs`,
     `texture.rs`, `models.rs`, one module per map file (`cameras`,
     `regions`, `sounds`, `terrain`, `placement`, `imports`, `minimap`,
     `mapinfo`, `trigstr`, `customtext`, `replays` …), `server.rs`,
@@ -32,7 +32,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     `gltf.rs`, `classic.rs`, `capture.rs` …).
   - `cli/src/main.rs` — `wc3`: `server`, `mcp`, `build`, `test`,
     `settings`, `editor` (World Editor backend, one per project), `model`
-    (viewer backend), `publish-info`, `asset-plan` (`server/src/asset_upload.rs`),
+    (viewer backend), `asset-plan` (`server/src/asset_upload.rs`),
     `as-worker`, `rmbg`.
   - `extension/` — `extension.js`, `world-editor.js`, `model-viewer.js`,
     `ai-editor.js`, `storage-explorer.js`, `webview/`, `syntaxes/`,

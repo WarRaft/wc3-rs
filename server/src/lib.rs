@@ -72,7 +72,6 @@ pub mod objects;
 pub mod paths;
 pub mod project;
 pub mod protocol;
-pub mod publish;
 pub mod asset_upload;
 pub mod rename;
 pub mod server;

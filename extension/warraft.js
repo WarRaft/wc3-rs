@@ -19,21 +19,16 @@
 //      empty, the post is the version and its file;
 //   4. the map built (the check: a build with errors in its script isn't
 //      published);
-//   5. its name and pictures (`wc3 publish-info`: the header's name, the
-//      preview, a map may have none, and the minimap, as WebP);
-//   6. the room: the sizes of what's sent against the site's limits and
-//      what the user uses (nothing sent when the map won't fit); the
-//      pictures sent as pixels (what they show: the same of every
-//      version kept once, taking the user's room once);
-//   7. what's to be published shown, and asked (the map, its size, the
-//      version, the pictures or what's new, the room);
-//   8. the files uploaded, the post made. The first time the map's own:
-//      the project's README.md (a post's text, its elements the site's:
-//      <title>, <tags> …) with ours first: #map, the file, the pictures,
-//      the title (the map's name; not when the README has its own).
-//      After that a version's, answering it (<reply>): its title (the
-//      name and the version), the file, what's new, nothing else;
-//   9. `[publish] version=` and `post=` written to wc3.bni by its
+//   5. the room: the map's size against the site's limits and what the
+//      user uses (nothing sent when it won't fit);
+//   6. what's to be published shown, and asked;
+//   7. the map uploaded, the post made: the same as a map uploaded on the
+//      site (the site makes the rest of it, one way: `<map></map>`, the
+//      title, the preview and minimap out of the map; website-rs
+//      posts.rs, maps.rs). The first time the map's own: the file and the
+//      project's README.md (a post's text, its elements the site's). After
+//      that a version's, answering it (<reply>): the file, what's new;
+//   8. `[publish] version=` and `post=` written to wc3.bni by its
 //      helpers (manifest-edit.js, the Project Settings page's: the key's
 //      line only, the rest of the text as it was), the document saved.
 //
@@ -206,21 +201,6 @@ function run(binary, args) {
     return new Promise((resolve, reject) => execFile(binary, args, (e, out, err) => (e ? reject(new Error(err.trim() || e.message)) : resolve(out))))
 }
 
-/**
- * A map's name and pictures (`wc3 publish-info`), the pictures written
- * to a folder of their own.
- * @returns {Promise<{name: string, preview: string | null, minimap: string | null, folder: string}>}
- */
-async function mapInfo(binary, map) {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-publish-'))
-    try {
-        return {...JSON.parse(await run(binary, ['publish-info', map, folder])), folder}
-    } catch (e) {
-        fs.rmSync(folder, {recursive: true, force: true})
-        throw e
-    }
-}
-
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
 /** A step that stops publishing: its message shown (not waited on). */
@@ -390,111 +370,76 @@ function registerWarRaft(context, pickManifest, binary) {
         if (!map || !fs.existsSync(map)) throw new Stop('where the build wrote the map is unknown (see the output "WC3 Build")')
         log(`   ${map}`)
 
-        log('5. Its name and pictures')
-        const info = await mapInfo(exe, map)
-        try {
-            const name = info.name || path.basename(root)
-            log(`   "${name}"; preview ${info.preview ? 'yes' : 'none'}, minimap ${info.minimap ? 'yes' : 'none'}`)
+        log('5. The room on the site')
+        const size = fs.statSync(map).size
+        const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}` : 'files', {token: t}).catch(e => {
+            throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
+        })
+        const limits = room?.limits
+        if (!limits || typeof room.used !== 'number') throw new Stop(`the site's limits couldn't be read (GET /api/files gave ${JSON.stringify(room)?.slice(0, 120)})`)
+        log(`   limits: a file up to ${mb(limits.file)}, your files together up to ${mb(limits.user)} (used ${mb(room.used)})`)
+        if (size > limits.file) throw new Stop(`${path.basename(map)} is ${mb(size)}: over the site's limit for a file, ${mb(limits.file)}`)
+        // A version's upload frees the ones it updates (same major).
+        const freed = room.freed ?? 0
+        if (freed) log(`   the versions it updates free ${mb(freed)}`)
+        const free = Math.max(0, limits.user - room.used + freed)
+        if (size > free) throw new Stop(`no room: the map is ${mb(size)}, your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
+        log(`   ${mb(size)} of ${mb(free)} free`)
 
-            log('6. The room on the site')
-            // The pictures with the map's own post only.
-            const sizes = [map, ...(post ? [] : [info.preview, info.minimap])].filter(Boolean).map(f => ({f, size: fs.statSync(f).size, image: f !== map}))
-            const room = await request('GET', post ? `files?map=${post}&version=${encodeURIComponent(version)}` : 'files', {token: t}).catch(e => {
-                throw new Stop(`the site's limits couldn't be read (GET /api/files): ${e.message}`)
-            })
-            const limits = room?.limits
-            if (!limits || typeof room.used !== 'number') throw new Stop(`the site's limits couldn't be read (GET /api/files gave ${JSON.stringify(room)?.slice(0, 120)})`)
-            const list = sizes.map(x => `${path.basename(x.f)} ${mb(x.size)}`).join(', ')
-            log(`   limits: a file up to ${mb(limits.file)}, an image up to ${mb(limits.image)}, your files together up to ${mb(limits.user)} (used ${mb(room.used)})`)
-            log(`   sending: ${list}`)
-            for (const x of sizes) {
-                const max = x.image ? limits.image : limits.file
-                if (x.size > max) throw new Stop(`${path.basename(x.f)} is ${mb(x.size)}: over the site's limit for ${x.image ? 'an image' : 'a file'}, ${mb(max)}`)
+        // The map's post's text: the project's README.md, if it has one.
+        // The rest the site makes of the map, as of one uploaded there (its
+        // posts.rs: <map></map>, the title, the preview and minimap).
+        const readme = post ? null : fs.readdirSync(root).find(f => f.toLowerCase() === 'readme.md')
+        const body = post ? notes : readme ? fs.readFileSync(path.join(root, readme), 'utf8').trim() : ''
+
+        log('6. Asked')
+        if (!scripted) {
+            const what = [
+                `${post ? 'A new version of the map' : 'The map'} ${path.basename(map)} ${version}${last ? ` (after ${last})` : ''}: ${mb(size)}`,
+                post
+                    ? `What's new: ${!notes ? 'nothing said' : notes.length > 300 ? `${notes.slice(0, 300)}…` : notes}`
+                    : `Text: ${readme ?? 'none (no README.md)'}; the title, preview and minimap the site takes from the map`,
+                `Room: ${mb(size)} of ${mb(free)} free`,
+                `To: ${site()}, as ${account?.name}`,
+            ].join('\n')
+            const go = await window.showInformationMessage('Publish to WarRaft?', {modal: true, detail: what}, 'Publish')
+            if (go !== 'Publish') {
+                log('   not published')
+                return null
             }
-            // The map's room asked here; the pictures are kept as pixels
-            // (the same preview of every version: once), what they take
-            // the server says.
-            const need = fs.statSync(map).size
-            // A version's upload frees the ones it updates (same major).
-            const freed = room.freed ?? 0
-            if (freed) log(`   the versions it updates free ${mb(freed)}`)
-            const free = Math.max(0, limits.user - room.used + freed)
-            if (need > free) throw new Stop(`no room: the map is ${mb(need)}, your limit is ${mb(limits.user)} for all your files, ${mb(room.used)} used, ${mb(free)} free. Delete old files on the site's "Мои файлы" (${site()}/files)`)
-            log(`   ${mb(need)} of ${mb(free)} free`)
-
-            // The map's post's text: the project's README.md, if it has one.
-            const readme = post ? null : fs.readdirSync(root).find(f => f.toLowerCase() === 'readme.md')
-            const body = post ? notes : readme ? fs.readFileSync(path.join(root, readme), 'utf8').trim() : ''
-            const own = !post && /^<title>/m.test(body)
-            const title = own ? null : post ? `${name} ${version}` : name
-
-            log('7. Asked')
-            if (!scripted) {
-                const what = [
-                    `${post ? 'A new version of' : 'The map'} "${name}" ${version}${last ? ` (after ${last})` : ''}`,
-                    `${path.basename(map)}: ${mb(sizes[0].size)}`,
-                    ...(post
-                        ? [`What's new: ${!notes ? 'nothing said' : notes.length > 300 ? `${notes.slice(0, 300)}…` : notes}`]
-                        : [`Pictures: ${[info.preview && 'preview', info.minimap && 'minimap'].filter(Boolean).join(', ') || 'none'}`,
-                            `Text: ${readme ? `${readme}${own ? ' (its own title)' : ''}` : 'none (no README.md)'}`]),
-                    `Room: ${mb(need)} of ${mb(free)} free`,
-                    `To: ${site()}, as ${account?.name}`,
-                ].join('\n')
-                const go = await window.showInformationMessage('Publish to WarRaft?', {modal: true, detail: what}, 'Publish')
-                if (go !== 'Publish') {
-                    log('   not published')
-                    return null
-                }
-            }
-
-            log('8. Uploading')
-            const result = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${name} ${version}…`}, async p => {
-                let shown = 0
-                const file = await request('POST', 'files', {
-                    token: t,
-                    file: map,
-                    headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
-                    progress: (sent, total) => {
-                        const now = Math.floor(sent / total * 90)
-                        if (now > shown) {
-                            p.report({increment: now - shown, message: `${Math.round(sent / total * 100)}%`})
-                            shown = now
-                        }
-                    },
-                })
-                log(`   ${path.basename(map)}: ${file.id}`)
-                p.report({message: 'pictures'})
-                const pictures = {}
-                for (const key of post ? [] : ['preview', 'minimap']) {
-                    if (!info[key]) continue
-                    pictures[key] = (await request('POST', 'files', {token: t, file: info[key], headers: {'X-Name': encodeURIComponent(path.basename(info[key])), 'X-As': 'pixels'}})).id
-                    log(`   ${key}: ${pictures[key]}`)
-                }
-                p.report({message: 'the post'})
-                const head = [
-                    title && `<title>${title}</title>`,
-                    // A map's post (the site's `kind`, its tag `map`, its row in `maps`).
-                    !post && '<map></map>',
-                    post && `<reply>${post}</reply>`,
-                    `<files>${file.id}</files>`,
-                    ...Object.entries(pictures).map(([k, id]) => `<${k}>${id}</${k}>`),
-                ].filter(Boolean).join('\n')
-                const made = await request('POST', 'posts', {token: t, json: {text: body ? `${head}\n\n${body}` : head}})
-                return {file, id: made.id}
-            })
-            log(`   the post ${site()}/post/${result.id}`)
-
-            log('9. wc3.bni')
-            const mapPost = post || result.id
-            await writePublish(manifest, {version, post: mapPost})
-            log(`   [publish] version=${version} post=${mapPost}`)
-            window.showInformationMessage(`WC3: ${name} ${version} published on WarRaft.`, 'Open').then(go => {
-                if (go) env.openExternal(Uri.parse(`${site()}/post/${result.id}`))
-            })
-            return {post: result.id, mapPost, file: result.file}
-        } finally {
-            fs.rmSync(info.folder, {recursive: true, force: true})
         }
+
+        log('7. Uploading')
+        const result = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${path.basename(map)} ${version}…`}, async p => {
+            let shown = 0
+            const file = await request('POST', 'files', {
+                token: t,
+                file: map,
+                headers: {'X-Name': encodeURIComponent(path.basename(map)), 'X-Version': encodeURIComponent(version), ...(post ? {'X-Map': post} : {})},
+                progress: (sent, total) => {
+                    const now = Math.floor(sent / total * 90)
+                    if (now > shown) {
+                        p.report({increment: now - shown, message: `${Math.round(sent / total * 100)}%`})
+                        shown = now
+                    }
+                },
+            })
+            log(`   ${path.basename(map)}: ${file.id}`)
+            p.report({message: 'the post'})
+            const head = [post && `<reply>${post}</reply>`, `<files>${file.id}</files>`].filter(Boolean).join('\n')
+            const made = await request('POST', 'posts', {token: t, json: {text: body ? `${head}\n\n${body}` : head}})
+            return {file, id: made.id}
+        })
+        log(`   the post ${site()}/post/${result.id}`)
+
+        log('8. wc3.bni')
+        const mapPost = post || result.id
+        await writePublish(manifest, {version, post: mapPost})
+        log(`   [publish] version=${version} post=${mapPost}`)
+        window.showInformationMessage(`WC3: ${path.basename(map)} ${version} published on WarRaft.`, 'Open').then(go => {
+            if (go) env.openExternal(Uri.parse(`${site()}/post/${result.id}`))
+        })
+        return {post: result.id, mapPost, file: result.file}
     }
 
     /** The file a command is about: given (the explorer's), else the active one's. */
@@ -607,10 +552,10 @@ function registerWarRaft(context, pickManifest, binary) {
             return null
         })),
         commands.registerCommand('wc3.publish', arg => publish(arg).catch(e => {
-            // Shown, not waited on (a script's call gets its answer).
+            // Shown, not waited on (a script's call gets why: `{error}`).
             log(`   stopped: ${e.message}`)
             window.showErrorMessage(`WC3: not published: ${e.message}`)
-            return null
+            return arg?.manifest ? {error: e.message} : null
         })),
     )
     // Who's signed in, shown from the start (the token kept).

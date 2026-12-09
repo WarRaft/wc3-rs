@@ -12,7 +12,7 @@ const path = require('path')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['publishAsset']
+const CURRENT = ['publish']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -88,42 +88,40 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'publishAsset', run: async () => {
-            log('Publish Asset to WarRaft: a model and the texture it names beside it uploaded as assets (the texture first, the model naming it by its key), the game\'s texture left; a post of both with its <gamepath>. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
+        {name: 'publish', run: async () => {
+            log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
             const site = process.env.E2E_SITE
             const token = process.env.E2E_SITE_TOKEN
             check(!!site && !!token, 'E2E_SITE and E2E_SITE_TOKEN given')
             await vscode.workspace.getConfiguration('wc3').update('warraft.url', site, vscode.ConfigurationTarget.Global)
             await api.warraft.setToken(token)
             const get = async route => (await fetch(`${site}/api/${route}`, {headers: {Authorization: `Bearer ${token}`, 'X-Lang': 'en'}})).json()
-            // A texture of its own (a TGA, 2×2, of this run: new pixels each time) and the game's.
-            const dir = path.join(root, 'e2e-asset')
-            fs.mkdirSync(dir, {recursive: true})
-            const tga = Buffer.alloc(18 + 16)
-            tga[2] = 2
-            tga.writeUInt16LE(2, 12)
-            tga.writeUInt16LE(2, 14)
-            tga[16] = 32
-            tga[17] = 8
-            const stamp = Date.now()
-            for (let i = 0; i < 4; i++) tga.writeUInt32LE((((stamp + i * 7919) & 0xffffff) | 0xff000000) >>> 0, 18 + i * 4)
-            fs.writeFileSync(path.join(dir, 'Custom.tga'), tga)
-            const mdl = ['Version {', '\tFormatVersion 800,', '}', 'Model "E2E" {', '\tBlendTime 150,', '}', 'Textures 2 {', '\tBitmap {', '\t\tImage "e2e-asset\\Custom.tga",', '\t}', '\tBitmap {', '\t\tImage "Textures\\Clouds8x8Fade.blp",', '\t}', '}', '']
-            const model = path.join(dir, 'E2E.mdl')
-            fs.writeFileSync(model, mdl.join('\n'))
-            const done = await vscode.commands.executeCommand('wc3.publishAsset', {file: model, title: 'E2E asset', gamepath: 'Units\\Orc\\Grunt\\Grunt.mdx', text: 'Published by the tests.'})
-            check(done?.post && done.files === 2, `published, 2 files: ${JSON.stringify(done)}`)
-            const p = (await get(`posts/${done.post}`)).post
-            check(p.title === 'E2E asset' && p.gamepaths?.[0] === 'm:units\\orc\\grunt\\grunt', `the post: its title, its game path: ${JSON.stringify({title: p.title, gamepaths: p.gamepaths})}`)
-            const models = await get('posts?kind=model')
-            check(p.tags.some(t => t.id === 'model') && models.some(m => m.id === done.post), 'a model\'s post (<model></model>): tagged model, among Models')
-            const mf = p.files.find(f => f.name === 'E2E.mdx'), tf = p.files.find(f => f.name === 'Custom.tga')
-            check(mf?.asset && tf?.asset, `the model (as MDX) and its texture, both assets: ${p.files.map(f => `${f.name} ${f.asset?.slice(0, 8)}`).join(', ')}`)
-            const bytes = Buffer.from(await (await fetch(`${site}${mf.url}`)).arrayBuffer()).toString('latin1')
-            check(bytes.includes(`${tf.asset}.tga`) && bytes.includes('Textures\\Clouds8x8Fade.blp'), 'the model names its texture by its key, the game\'s as written')
-            const variants = await get(`posts?gamepath=${encodeURIComponent('Units/Orc/Grunt/Grunt.mdl')}`)
-            check(variants.some(v => v.id === done.post), 'found among the game path\'s variants')
-            await shot('asset-published')
+            fs.rmSync(path.join(root, 'README.md'), {force: true})
+            const shape = p => ({map: p.text.includes('<map></map>'), title: p.title, preview: !!p.preview, minimap: !!p.minimap, tags: p.tags.map(t => t.id)})
+
+            // From the editor.
+            const first = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.0.0'})
+            check(!!first?.post && first.post === first.mapPost, `the map's post made: ${JSON.stringify(first)}`)
+            const fromEditor = (await get(`posts/${first.post}`)).post
+            log(`  from the editor: ${JSON.stringify(shape(fromEditor))}`)
+            check(fromEditor.text.includes('<map></map>') && fromEditor.title && fromEditor.tags.some(t => t.id === 'map'), 'a map\'s post: <map></map>, a title (the map\'s name), #map')
+            check(fromEditor.preview || fromEditor.minimap, 'its pictures, taken out of the map by the site')
+
+            // The same file uploaded on the site, a post of it alone.
+            const bytes = fs.readFileSync(path.join(root, 'map.w3x'))
+            const up = await (await fetch(`${site}/api/files`, {method: 'POST', headers: {Authorization: `Bearer ${token}`, 'X-Name': 'site.w3x', 'Content-Length': String(bytes.length)}, body: bytes})).json()
+            check(!!up.id, `uploaded on the site: ${JSON.stringify(up).slice(0, 200)}`)
+            const made = await (await fetch(`${site}/api/posts`, {method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'}, body: JSON.stringify({text: `<files>${up.id}</files>`})})).json()
+            const fromSite = (await get(`posts/${made.id}`)).post
+            log(`  from the site: ${JSON.stringify(shape(fromSite))}`)
+            const a = shape(fromEditor), b = shape(fromSite)
+            check(a.map === b.map && a.preview === b.preview && a.minimap === b.minimap && a.tags.join() === b.tags.join(), 'the same post of both (kind, pictures, tags)')
+
+            // A version: answering it, its title the map's and the version.
+            const second = await vscode.commands.executeCommand('wc3.publish', {manifest: manifest.fsPath, version: '1.1.0'})
+            const v = (await get(`posts/${second.post}`)).post
+            check(second?.mapPost === first.post && v.answers.includes(first.post) && v.title === `${fromEditor.title} 1.1.0` && !v.text.includes('<map></map>'), `version 1.1.0 answers it, titled "${v.title}", not a map's post`)
+            await shot('published')
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')
