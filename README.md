@@ -50,6 +50,9 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 - **Related:** every crate in `../` (parsers, file formats, wc3-build,
   wc3-mcp, storm-rs, wc3-run …); parser design in
   [parser-rs](../parser-rs/README.md#principles).
+- **Planned:** the asset store (website-rs README "Asset store"): one
+  model picker (the game's files or the store) wherever a model is named;
+  the viewer's textures that fit a model.
 
 ## Rules
 
