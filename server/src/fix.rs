@@ -5,7 +5,8 @@
 //! JASS file it sees that's the project's own (not the game's, not
 //! strict, not inside an archive). A fix whose lint rule is on for a file
 //! (`implicit-keyword` for `redundant-call` ...) isn't made there: it would
-//! write what's reported.
+//! write what's reported. What the project finds unused (`unused-global`,
+//! `unused-function`) is removed too.
 
 use parser_rs::SymbolKind;
 use serde_json::json;
@@ -38,7 +39,22 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
     let mut locations = Vec::new();
     for fid in &ids {
         let Some((doc, _)) = ws.file(fid) else { continue };
-        let fixed = fixed(doc, ws.settings(fid));
+        let mut fixed = fixed(doc, ws.settings(fid));
+        // What the project finds unused, removed (`unused-global`, `unused-function`).
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
+            let (mut globals, mut functions) = ws.unused_names(fid);
+            if !jass_rs::fix::kind("unused-global").is_some_and(&on) {
+                globals.clear();
+            }
+            if !jass_rs::fix::kind("unused-function").is_some_and(&on) {
+                functions.clear();
+            }
+            if !globals.is_empty() || !functions.is_empty() {
+                let (text, g, f) = jass_rs::fix::remove(&fixed.text, dialect, &globals, &functions);
+                fixed.text = text;
+                fixed.counts.extend([("unused-global", g), ("unused-function", f)].into_iter().filter(|(_, n)| *n > 0));
+            }
+        }
         if fixed.text == doc.text {
             continue;
         }

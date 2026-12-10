@@ -1182,6 +1182,24 @@ impl Workspace {
         out
     }
 
+    /// The globals and functions of file `id` found unused (its
+    /// `unused-global`, `unused-function` warnings as the editor shows
+    /// them: on, not suppressed), for Fix to remove.
+    pub fn unused_names(&self, id: &str) -> (HashSet<String>, HashSet<String>) {
+        let (mut globals, mut functions) = (HashSet::new(), HashSet::new());
+        let Some(e) = self.files.get(id) else { return (globals, functions) };
+        for d in analysis::suppress(&e.doc, e.settings.as_deref(), e.unused.clone()) {
+            // "global 'X' is never used"
+            let Some(name) = d.message.split('\'').nth(1) else { continue };
+            if d.rule == parser_rs::rule::UNUSED_GLOBAL {
+                globals.insert(name.to_string());
+            } else if d.rule == parser_rs::rule::UNUSED_FUNCTION {
+                functions.insert(name.to_string());
+            }
+        }
+        (globals, functions)
+    }
+
     /// What a build of `project`'s map makes of its files (its code not
     /// read): made once, again when a file of its project or roots but
     /// code changes on disk ([`Workspace::disk_changed`]).

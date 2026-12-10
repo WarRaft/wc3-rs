@@ -128,3 +128,30 @@ fn actions_in_zinc_lua_and_angelscript() {
     assert_eq!(names("src/c.as", 2), ["empty-else"]);
     assert!(names("src/c.as", 0).is_empty());
 }
+
+/// What the project finds unused goes with Fix, in every file of it; one
+/// whose warning is suppressed stays, and `[fix] unused-function=0` keeps
+/// functions.
+#[test]
+fn what_nothing_uses_is_removed() {
+    let a = "integer used = 0\ninteger lonely = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Nobody\n    used = 1\nendfunction\nfunction Called\nendfunction\nfunction main\nendfunction\n";
+    let b = "integer alone = 0\nfunction config\n    Called()\nendfunction\n";
+    let (tmp, mut ws) = workspace("fix-unused", "[code]\nsources=.\n", &[("a.j", a), ("b.j", b)]);
+    while !ws.is_idle() {
+        ws.take_reports();
+    }
+    let answer = fix(&ws, &id(&tmp, "a.j"));
+    assert_eq!(
+        fixed_files(&answer, &ws),
+        vec![
+            ("a.j".into(), "integer used = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Called\nendfunction\nfunction main\nendfunction\n".into()),
+            ("b.j".into(), "function config\n    Called()\nendfunction\n".into()),
+        ]
+    );
+    let (tmp, mut ws) = workspace("fix-unused-off", "[code]\nsources=.\n[fix]\nunused-function=0\n", &[("a.j", a), ("b.j", b)]);
+    while !ws.is_idle() {
+        ws.take_reports();
+    }
+    let answer = fix(&ws, &id(&tmp, "a.j"));
+    assert!(fixed_files(&answer, &ws)[0].1.contains("function Nobody"));
+}

@@ -2361,6 +2361,8 @@ redundant-parentheses=0
 | `redundant-local` | not strict | `local` before a local |
 | `redundant-nothing` | not strict | `takes nothing`, `returns nothing` |
 | `redundant-globals` | not strict | `globals` and `endglobals` (each alone on its line; a comment there keeps them), the globals' indentation: jass-vm reads globals anywhere at the top |
+| `unused-global` | not strict | a global the project finds unused (`unused-global`'s warning, on and not suppressed), alone on its line, when its value does at most `@effect read` (`CreateGroup()` stays) |
+| `unused-function` | not strict | a function the project finds unused (`unused-function`'s warning), its lines `function` … `endfunction` (comments above it stay). Fix removes them in every file of the project it fixes; what they alone used goes at the next Fix |
 
 ## Tests in the editor
 
