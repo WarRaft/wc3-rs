@@ -1104,7 +1104,8 @@ impl Workspace {
         // The names used, per set of files seen (one project's files see the same).
         // The names used (as code), and the words of strings (a global's
         // name in `TriggerRegisterVariableEvent`); the functions declared.
-        type Used = (HashSet<String>, HashSet<String>, HashSet<String>);
+        // And each name's references: how many, the file of the last.
+        type Used = (HashSet<String>, HashSet<String>, HashSet<String>, HashMap<String, (usize, String)>);
         let mut used_of: HashMap<Vec<String>, Arc<Used>> = HashMap::new();
         for id in ids {
             let Some(e) = self.files.get(id) else { continue };
@@ -1128,7 +1129,7 @@ impl Workspace {
             let used = used_of
                 .entry(seen)
                 .or_insert_with(|| {
-                    let (mut used, mut strings, mut functions) = (HashSet::new(), HashSet::new(), HashSet::new());
+                    let (mut used, mut strings, mut functions, mut refs) = (HashSet::new(), HashSet::new(), HashSet::new(), HashMap::<String, (usize, String)>::new());
                     for (fid, _, symbols) in self.scope(id) {
                         for o in symbols {
                             if o.declaration {
@@ -1139,6 +1140,9 @@ impl Workspace {
                             }
                             used.insert(o.symbol_name().to_string());
                             used.insert(o.name.clone());
+                            let r = refs.entry(o.symbol_name().to_string()).or_insert((0, String::new()));
+                            r.0 += 1;
+                            r.1 = fid.to_string();
                         }
                         if let Some(f) = self.files.get(fid) {
                             for l in &f.literals {
@@ -1151,12 +1155,14 @@ impl Workspace {
                         }
                     }
                     if let Some(m) = &made {
-                        used.extend(words(&m.text).map(String::from));
+                        let w: Vec<String> = words(&m.text).map(String::from).collect();
+                        strings.extend(w.iter().cloned());
+                        used.extend(w);
                     }
-                    Arc::new((used, strings, functions))
+                    Arc::new((used, strings, functions, refs))
                 })
                 .clone();
-            let (used, strings, functions) = &*used;
+            let (used, strings, functions, refs) = &*used;
             let made_names: HashSet<String> = made.as_ref().map(|m| m.names.clone()).unwrap_or_default();
             let mut found = Vec::new();
             for o in declared {
@@ -1167,6 +1173,24 @@ impl Workspace {
                 let (rule, what) = if o.kind == SymbolKind::Function { (parser_rs::rule::UNUSED_FUNCTION, "function") } else { (parser_rs::rule::UNUSED_GLOBAL, "global") };
                 let d = parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col));
                 found.push(d);
+            }
+            // A function of no parameters doing one thing, called once, in
+            // this file, by name alone (not in a string, nor by what a
+            // build makes): its call can be what it does.
+            if let Some(p) = e.program.as_deref() {
+                let called = jass_rs::inline::called(p);
+                for name in jass_rs::inline::inlinable(p) {
+                    // Its one reference a call (`function F` given as code is one too).
+                    if refs.get(&name).is_some_and(|(n, f)| *n == 1 && f == id) && called.contains(&name) && !strings.contains(&name) {
+                        let line = p.items.iter().find_map(|i| match i {
+                            jass_rs::ast::TopLevel::Function(f) if f.sig.name == name => Some(f.sig.line),
+                            _ => None,
+                        });
+                        if let Some(line) = line {
+                            found.push(parser_rs::Diagnostic::warning(parser_rs::rule::INLINE_FUNCTION, format!("function '{name}' does one thing and is called once: its call can be what it does"), line));
+                        }
+                    }
+                }
             }
             // `ExecuteFunc` of a name told as the map is built that no
             // function has: it calls nothing (where the game's scripts are
@@ -1182,12 +1206,24 @@ impl Workspace {
         out
     }
 
-    /// The globals and functions of file `id` found unused (its
-    /// `unused-global`, `unused-function` warnings as the editor shows
-    /// them: on, not suppressed), for Fix to remove.
-    pub fn unused_names(&self, id: &str) -> (HashSet<String>, HashSet<String>) {
-        let (mut globals, mut functions) = (HashSet::new(), HashSet::new());
-        let Some(e) = self.files.get(id) else { return (globals, functions) };
+    /// File `id`'s program, when it parses.
+    pub fn program(&self, id: &str) -> Option<Arc<jass_rs::Program>> {
+        self.files.get(id)?.program.clone()
+    }
+
+    /// The words of what a build makes of the map of file `id`'s project
+    /// (World Editor's triggers' calls and names).
+    pub fn made_words(&self, id: &str) -> HashSet<String> {
+        let Some(p) = self.files.get(id).and_then(|e| e.settings.as_deref()).filter(|p| !p.roots.is_empty()) else { return HashSet::new() };
+        words(&self.made(p).text).map(String::from).collect()
+    }
+
+    /// The globals and functions of file `id` found unused, and those to
+    /// inline (its `unused-global`, `unused-function`, `inline-function`
+    /// warnings as the editor shows them: on, not suppressed), for Fix.
+    pub fn unused_names(&self, id: &str) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
+        let (mut globals, mut functions, mut inline) = (HashSet::new(), HashSet::new(), HashSet::new());
+        let Some(e) = self.files.get(id) else { return (globals, functions, inline) };
         for d in analysis::suppress(&e.doc, e.settings.as_deref(), e.unused.clone()) {
             // "global 'X' is never used"
             let Some(name) = d.message.split('\'').nth(1) else { continue };
@@ -1195,9 +1231,11 @@ impl Workspace {
                 globals.insert(name.to_string());
             } else if d.rule == parser_rs::rule::UNUSED_FUNCTION {
                 functions.insert(name.to_string());
+            } else if d.rule == parser_rs::rule::INLINE_FUNCTION {
+                inline.insert(name.to_string());
             }
         }
-        (globals, functions)
+        (globals, functions, inline)
     }
 
     /// What a build of `project`'s map makes of its files (its code not

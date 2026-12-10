@@ -21,7 +21,7 @@ fn tokens(language: Language, text: &str) -> Vec<u32> {
 
 #[test]
 fn clean_jass_has_no_diagnostics() {
-    assert!(diags(Language::Jass, "function Foo takes nothing returns nothing\nendfunction").is_empty());
+    assert!(diags(Language::Jass, "function Foo takes nothing returns nothing\n    call Foo()\nendfunction").is_empty());
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn zinc_errors_use_utf16_columns() {
 
 #[test]
 fn vjass_documents_hand_zinc_blocks_to_zinc() {
-    let src = "// a vJASS file\n//! zinc\nlibrary L {\n    function F() {\n        integer unused;\n    }\n}\n//! endzinc\nfunction G takes nothing returns nothing\nendfunction";
+    let src = "// a vJASS file\n//! zinc\nlibrary L {\n    function F() {\n        integer unused;\n    }\n}\n//! endzinc\nfunction G takes nothing returns nothing\n    call G()\nendfunction";
     let d = diags(Language::Jass, src);
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].range.start.line, 4);
@@ -95,7 +95,7 @@ fn jass_takes_the_project_s_settings_under_its_header() {
 #[test]
 fn a_header_s_problems_and_a_language_off() {
     // A bad setting: said at its line, the file still read.
-    let d = diags(Language::Jass, "// @jass.strict=maybe\nfunction F takes nothing returns nothing\nendfunction\n");
+    let d = diags(Language::Jass, "// @jass.strict=maybe\nfunction F takes nothing returns nothing\n    call F()\nendfunction\n");
     assert_eq!(d.iter().map(|d| (d.range.start.line, d.message.as_str())).collect::<Vec<_>>(), [(0, "'strict' is 1 or 0")]);
     // JASS off for the file: nothing else is said.
     assert!(diags(Language::Jass, "// @jass.enable=0\nthis isn't JASS\n").is_empty());

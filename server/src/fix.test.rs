@@ -134,7 +134,7 @@ fn actions_in_zinc_lua_and_angelscript() {
 /// functions.
 #[test]
 fn what_nothing_uses_is_removed() {
-    let a = "integer used = 0\ninteger lonely = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Nobody\n    used = 1\nendfunction\nfunction Called\nendfunction\nfunction main\nendfunction\n";
+    let a = "integer used = 0\ninteger lonely = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Nobody\n    used = 1\nendfunction\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n";
     let b = "integer alone = 0\nfunction config\n    Called()\nendfunction\n";
     let (tmp, mut ws) = workspace("fix-unused", "[code]\nsources=.\n", &[("a.j", a), ("b.j", b)]);
     while !ws.is_idle() {
@@ -144,7 +144,7 @@ fn what_nothing_uses_is_removed() {
     assert_eq!(
         fixed_files(&answer, &ws),
         vec![
-            ("a.j".into(), "integer used = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Called\nendfunction\nfunction main\nendfunction\n".into()),
+            ("a.j".into(), "integer used = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n".into()),
             ("b.j".into(), "function config\n    Called()\nendfunction\n".into()),
         ]
     );
@@ -154,4 +154,21 @@ fn what_nothing_uses_is_removed() {
     }
     let answer = fix(&ws, &id(&tmp, "a.j"));
     assert!(fixed_files(&answer, &ws)[0].1.contains("function Nobody"));
+}
+
+/// A function doing one thing called once goes into its call; an empty
+/// one goes with its calls; one given as code (`function F`) stays.
+#[test]
+fn functions_that_neednt_be_go() {
+    let a = "function Trig_A_Func001C returns boolean\n    return udg_n >= 1\nendfunction\nfunction Nothing\nendfunction\nfunction Trig_A_Actions\n    if Trig_A_Func001C() then\n        Nothing()\n    endif\nendfunction\nfunction Hit\n    udg_n = 2\nendfunction\nfunction main\n    TriggerAddAction(CreateTrigger(), function Trig_A_Actions)\n    TriggerAddAction(CreateTrigger(), function Hit)\nendfunction\ninteger udg_n = 0\n";
+    let (tmp, mut ws) = workspace("fix-inline", "[code]\nsources=.\n", &[("a.j", a)]);
+    while !ws.is_idle() {
+        ws.take_reports();
+    }
+    let answer = fix(&ws, &id(&tmp, "a.j"));
+    assert_eq!(
+        fixed_files(&answer, &ws),
+        // (the if left empty, its condition only reading: empty-if's)
+        vec![("a.j".into(), "function Trig_A_Actions\nendfunction\nfunction Hit\n    udg_n = 2\nendfunction\nfunction main\n    TriggerAddAction(CreateTrigger(), function Trig_A_Actions)\n    TriggerAddAction(CreateTrigger(), function Hit)\nendfunction\ninteger udg_n = 0\n".into())]
+    );
 }

@@ -1884,8 +1884,9 @@ fn what_nothing_uses_is_said() {
     assert_eq!(unused(&mut ws), Vec::<String>::new());
 }
 
-/// Diagnostics but what nothing uses (`unused-function`, `unused-global`):
-/// the tests' small projects have functions nothing calls.
+/// Diagnostics but what nothing uses and functions that needn't be
+/// (`unused-*`, `empty-function`, `inline-function`): the tests' small
+/// projects have such functions.
 fn used(d: Vec<crate::analysis::Diagnostic>) -> Vec<crate::analysis::Diagnostic> {
-    d.into_iter().filter(|d| d.rule != parser_rs::rule::UNUSED_FUNCTION && d.rule != parser_rs::rule::UNUSED_GLOBAL).collect()
+    d.into_iter().filter(|d| ![parser_rs::rule::UNUSED_FUNCTION, parser_rs::rule::UNUSED_GLOBAL, parser_rs::rule::EMPTY_FUNCTION, parser_rs::rule::INLINE_FUNCTION].contains(&d.rule)).collect()
 }

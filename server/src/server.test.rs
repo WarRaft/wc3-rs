@@ -60,7 +60,7 @@ fn insert(id: &str, version: i32, line: u32, text: &str) -> Event {
     })
 }
 
-const FUNC: &str = "function F takes nothing returns nothing\nendfunction";
+const FUNC: &str = "function F takes nothing returns nothing\n    call F()\nendfunction";
 
 #[test]
 fn the_legend_is_sent_first() {

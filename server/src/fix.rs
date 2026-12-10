@@ -35,14 +35,32 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             }
         }
     }
+    let drop = empties(ws, &ids);
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     let mut locations = Vec::new();
     for fid in &ids {
         let Some((doc, _)) = ws.file(fid) else { continue };
-        let mut fixed = fixed(doc, ws.settings(fid));
+        // Functions that needn't be first (`inline-function`,
+        // `empty-function`): the fixes then tidy what's put in.
+        let mut first = doc.clone();
+        let mut made: Vec<(&'static str, usize)> = Vec::new();
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
+            let (_, _, mut inline) = ws.unused_names(fid);
+            if !jass_rs::fix::kind("inline-function").is_some_and(&on) {
+                inline.clear();
+            }
+            let drop = if jass_rs::fix::kind("empty-function").is_some_and(&on) { drop.clone() } else { Default::default() };
+            if !inline.is_empty() || !drop.is_empty() {
+                let (text, i, d) = jass_rs::inline::apply(&doc.text, dialect, &inline, &drop);
+                first.text = text;
+                made.extend([("inline-function", i), ("empty-function", d)].into_iter().filter(|(_, n)| *n > 0));
+            }
+        }
+        let mut fixed = fixed(&first, ws.settings(fid));
+        fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).
         if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
-            let (mut globals, mut functions) = ws.unused_names(fid);
+            let (mut globals, mut functions, _) = ws.unused_names(fid);
             if !jass_rs::fix::kind("unused-global").is_some_and(&on) {
                 globals.clear();
             }
@@ -70,6 +88,43 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
     let counts: serde_json::Map<String, serde_json::Value> = counts.into_iter().map(|(n, c)| (n.to_string(), json!(c))).collect();
     let text = json!({ "files": locations.len(), "counts": counts }).to_string();
     Answer { locations, text }
+}
+
+/// The empty functions of the files `ids` that can go (`empty-function`):
+/// every mention of each in them (and in all they see) its declaration or
+/// a call that goes with it, none in what a build makes of the map.
+fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> {
+    use std::collections::{HashMap, HashSet};
+    let mut names: HashSet<String> = HashSet::new();
+    for fid in ids {
+        if let Some(p) = ws.program(fid) {
+            names.extend(jass_rs::inline::empty(&p).into_iter().map(|f| f.sig.name.clone()));
+        }
+    }
+    if names.is_empty() {
+        return names;
+    }
+    let (mut named, mut calls): (HashMap<String, usize>, HashMap<String, usize>) = Default::default();
+    let Some(first) = ids.first() else { return HashSet::new() };
+    for (fid, doc, _) in ws.scope(first) {
+        if doc.language != Language::Jass {
+            continue;
+        }
+        let dialect = analysis::jass_dialect(doc, ws.settings(fid));
+        for (n, c) in jass_rs::inline::mentions(&doc.text, dialect, &names) {
+            *named.entry(n).or_default() += c;
+        }
+        if ids.iter().any(|i| i == fid)
+            && let Some(p) = ws.program(fid)
+        {
+            for (n, c) in jass_rs::inline::removable_calls(&p, &doc.text, dialect, &names) {
+                *calls.entry(n).or_default() += c;
+            }
+        }
+    }
+    let made = ws.made_words(first);
+    names.retain(|n| named.get(n).copied().unwrap_or(0) == 1 + calls.get(n).copied().unwrap_or(0) && !made.contains(n));
+    names
 }
 
 /// `doc` with the fixes on for it made. Text that isn't JASS as it's
