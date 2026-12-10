@@ -2167,6 +2167,8 @@ strict=error              // a group: every rule of it
 | `empty-function` | JASS | on | a function of no parameters with nothing in it (`main`, `config` aside; one with parameters may be a stub a doc comment declares) |
 | `inline-function` | JASS | on | a function of no parameters doing one thing, called once by name in its own file (project-wide: no other reference, no string, nothing a build makes names it): World Editor's `Trig_X_Func001C` conditions |
 | `unused-assignment` | JASS | on | a value set to a local (a parameter) nothing reads; a handle's set to null aside (shown faded) |
+| `life-405` | JASS | on | a unit's life compared with 0.405 (`GetUnitState(u, UNIT_STATE_LIFE) > .405`, `0.405`, `GetUnitStateSwap(UNIT_STATE_LIFE, u)`, the number on either side) to tell whether it's alive: a myth spread through maps, a unit is dead by its flag; common.ai's `UnitAlive(u)` tells it. Only that number |
+| `ai-native` | JASS | on | strict only, an error at its first use: a native of the game's `common.ai` (`UnitAlive` ...) with no `native` of it before the first function (the game loads `common.ai` for AI scripts only); its fix declares it there. Not strict, a map's code uses them as the game's (an AI script sees all of `common.ai`), and a build declares those its script calls. A build's `war3map.j` is checked too |
 | `handle-leak` | JASS | on | strict only, an error at the local: a local of a type going back to `handle` (by `extends`, the game's `common.j`'s and UjAPI's types, the code's own) that may still hold one where its function returns or ends, on any way through it (branches joined, loops twice round; a returned one held too). The game's VM lets go of parameters' handles, not locals': the object's id is never given again. A build's `war3map.j` is checked too (its nulls are the build's: `null_handles`) |
 | `redundant-null` | JASS | on | not strict: a local (a parameter) set to null that nothing reads after: on every way from it to where its function leaves, read nowhere before it's set again (a `return` reading it reads it); a null in a loop stays (what its next round reads isn't worked out): the build nulls what the game's VM needs, wc3-run's VM lets go of all |
 | `shadowed-variable` | AngelScript | on | a local hiding an outer variable |
@@ -2371,6 +2373,7 @@ redundant-parentheses=0
 | `redundant-set` | not strict | `set` before an assignment |
 | `redundant-local` | not strict | `local` before a local |
 | `redundant-nothing` | not strict | `takes nothing`, `returns nothing` |
+| `life-405` | not strict | `life-405`'s comparisons written `UnitAlive(u)` (`>`, `>=`), `not UnitAlive(u)` (`<`, `<=`; in parentheses where it would bind looser) |
 | `redundant-null` | not strict | `redundant-null`'s sets, each alone on its line (a comment there kept) |
 | `redundant-globals` | not strict | `globals` and `endglobals` (each alone on its line; a comment there keeps them), the globals' indentation: jass-vm reads globals anywhere at the top |
 | `unused-global` | not strict | a global the project finds unused (`unused-global`'s warning, on and not suppressed), alone on its line, when its value does at most `@effect read` (`CreateGroup()` stays) |

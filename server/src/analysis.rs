@@ -914,7 +914,7 @@ fn declarations(program: Option<&jass_rs::Program>, symbols: &[Occurrence]) -> D
 /// the rest of its project and the game's scripts declare) has, and each
 /// call of the wrong arity (`jass_rs::names`), with `project`'s `[lint]`
 /// settings.
-pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations], expansion: Option<&Expanded>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
+pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Program, env: &[&Declarations], expansion: Option<&Expanded>, ai: &[jass_rs::ai::Native]) -> (Vec<Diagnostic>, Vec<MacroFound>) {
     let text = doc.text.as_str();
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
@@ -926,6 +926,8 @@ pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Progr
             d.level = parser_rs::Level::Error;
             d
         }));
+        // common.ai's natives it uses, declared before the first function.
+        found.extend(jass_rs::ai::undeclared(&doc.text, program, ai));
     }
     let mut at_macros = Vec::new();
     if let Some(e) = expansion {

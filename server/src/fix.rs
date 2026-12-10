@@ -56,6 +56,17 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.extend([("inline-function", i), ("empty-function", d)].into_iter().filter(|(_, n)| *n > 0));
             }
         }
+        // A life against 0.405 written with UnitAlive (`life-405`).
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid))
+            && dialect != jass_rs::lexer::Dialect::Strict
+            && jass_rs::fix::kind("life-405").is_some_and(&on)
+        {
+            let (text, n) = jass_rs::alive::apply(&first.text, dialect);
+            if n > 0 {
+                first.text = text;
+                made.push(("life-405", n));
+            }
+        }
         let mut fixed = fixed(&first, ws.settings(fid));
         fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).

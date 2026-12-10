@@ -158,6 +158,9 @@ type Job<'a> = (&'a String, &'a Entry, Option<Arc<Project>>, Option<Arc<Metadata
 /// A map's files as last read: when they last changed, its objects.
 type MapState = (Option<std::time::SystemTime>, Option<wc3_build::objects::Objects>);
 
+/// `common.ai`'s natives, and as declarations.
+type AiNatives = (Vec<jass_rs::ai::Native>, jass_rs::names::Declarations);
+
 #[derive(Default)]
 pub struct Workspace {
     roots: Vec<PathBuf>,
@@ -195,6 +198,9 @@ pub struct Workspace {
     /// one) is read with these when they include it, so it sees one file
     /// per game path, the one that project sees.
     context: std::sync::Mutex<Option<Vec<String>>>,
+    /// `common.ai`'s natives, by its id (and its text's length): what a
+    /// map's code uses as the game's (`jass_rs::ai`).
+    ai: std::sync::Mutex<HashMap<String, (usize, Arc<AiNatives>)>>,
     /// The game's metadata for the text forms of object data.
     objects: crate::objects::Cache,
     /// The names ids show as, for the text forms of regions, terrain and
@@ -1064,9 +1070,38 @@ impl Workspace {
             if let Some(d) = &map {
                 env.push(d);
             }
-            let (named, at_macros) = analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref());
+            // common.ai's natives: a map's code's too (not an AI script's,
+            // which sees all of common.ai).
+            let ai = (crate::game::Script::for_file(Path::new(id.as_str())) != crate::game::Script::Ai).then(|| self.ai_natives(id)).flatten();
+            if let Some(a) = &ai {
+                env.push(&a.1);
+            }
+            let natives: &[jass_rs::ai::Native] = ai.as_ref().map_or(&[], |a| a.0.as_slice());
+            let (named, at_macros) = analysis::names(&e.doc, e.settings.as_deref(), program, &env, e.expansion.as_deref(), natives);
             ((*id).clone(), named, at_macros)
         })
+    }
+
+    /// `common.ai`'s natives for `id`'s project (its game's `common.ai`).
+    fn ai_natives(&self, id: &str) -> Option<Arc<AiNatives>> {
+        let e = self.files.get(id)?;
+        let set: Vec<&String> = match e.project.as_ref().and_then(|r| self.project_games.get(r)) {
+            Some(ids) => ids.iter().collect(),
+            None => self.game_set(None)?.iter().collect(),
+        };
+        let ai = set.into_iter().find(|g| crate::game::Script::of(Path::new(g.as_str())) == Some(crate::game::Script::Ai))?;
+        let doc = &self.files.get(ai.as_str())?.doc;
+        let mut cache = self.ai.lock().ok()?;
+        if let Some((len, n)) = cache.get(ai.as_str())
+            && *len == doc.text.len()
+        {
+            return Some(n.clone());
+        }
+        let natives = jass_rs::ai::natives(&doc.text);
+        let d = jass_rs::ai::declarations(&natives);
+        let n = Arc::new((natives, d));
+        cache.insert(ai.clone(), (doc.text.len(), n.clone()));
+        Some(n)
     }
 
     /// The functions of the JASS files `ids` (a project's code, not

@@ -1890,3 +1890,33 @@ fn what_nothing_uses_is_said() {
 fn used(d: Vec<crate::analysis::Diagnostic>) -> Vec<crate::analysis::Diagnostic> {
     d.into_iter().filter(|d| ![parser_rs::rule::UNUSED_FUNCTION, parser_rs::rule::UNUSED_GLOBAL, parser_rs::rule::EMPTY_FUNCTION, parser_rs::rule::INLINE_FUNCTION].contains(&d.rule)).collect()
 }
+
+#[test]
+fn common_ais_natives_in_a_maps_code() {
+    const COMMON: &str = "type agent extends handle\ntype widget extends agent\ntype unit extends widget\nnative KillUnit takes unit whichUnit returns nothing\n";
+    const COMMON_AI: &str = "native UnitAlive takes unit id returns boolean\nfunction InitAI takes nothing returns nothing\nendfunction\n";
+    let tmp = project("ws-ai-natives", &[
+        ("game/README", ""),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
+        ("p/b.j", "function F takes unit u returns boolean\n    InitAI()\n    return UnitAlive(u)\nendfunction\n"),
+        ("p/s.j", "// @jass.strict=1\nfunction S takes unit u returns boolean\n    return UnitAlive(u)\nendfunction\n"),
+        ("p/t.j", "// @jass.strict=1\nnative UnitAlive takes unit id returns boolean\nfunction T takes unit u returns boolean\n    return UnitAlive(u)\nendfunction\n"),
+    ]);
+    crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", COMMON), ("Scripts\\common.ai", COMMON_AI)]);
+    let mut ws = init(&tmp.0);
+    let r: HashMap<String, Vec<String>> = ws
+        .take_reports()
+        .into_iter()
+        .map(|m| match m {
+            ServerMsg::File { id, diagnostics, .. } => (id, used(diagnostics).into_iter().map(|d| format!("{}: {}", d.rule, d.message)).collect()),
+            _ => unreachable!(),
+        })
+        .collect();
+    let of = |f: &str| r.get(&path_id(&tmp.0.join(f))).cloned().unwrap_or_default();
+    // jass-vm: common.ai's natives known, its functions not.
+    assert_eq!(of("p/b.j"), ["unknown-name: the function 'InitAI' is declared nowhere"], "{r:?}");
+    // Strict: declared before the first function, or an error.
+    let s = of("p/s.j");
+    assert!(s.len() == 1 && s[0].starts_with("ai-native: 'UnitAlive' is common.ai's native"), "{s:?}");
+    assert!(of("p/t.j").is_empty(), "{r:?}");
+}

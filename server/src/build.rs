@@ -93,12 +93,18 @@ pub fn game_declarations(read: &dyn Fn(&str) -> Option<Vec<u8>>, ai: bool) -> Ve
 /// jass-vm; what the game runs is strict, and anything here is the
 /// build's mistake, not the code's.
 pub fn strict_check(script: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, options: &jass_rs::lint::Options) -> Vec<String> {
-    let env = game_declarations(read, false);
+    let mut env = game_declarations(read, false);
+    // common.ai's natives: declared before the first function, or an error.
+    let ai = read("Scripts\\common.ai").map(|b| jass_rs::ai::natives(&crate::document::decode(b))).unwrap_or_default();
+    env.push(jass_rs::ai::declarations(&ai));
     let env: Vec<&jass_rs::names::Declarations> = env.iter().collect();
+    let undeclared = jass_rs::parse_with(script, jass_rs::Dialect::Strict).map(|p| jass_rs::ai::undeclared(script, &p, &ai)).unwrap_or_default();
     jass_rs::strict::check_with(&[("war3map.j", script)], &env, options)
         .into_iter()
-        .filter(|f| f.diagnostic.level == parser_rs::Level::Error)
-        .map(|f| format!("war3map.j:{}: the build made what the game doesn't read (strict JASS): {}", f.diagnostic.line, f.diagnostic.message))
+        .map(|f| f.diagnostic)
+        .chain(undeclared)
+        .filter(|d| d.level == parser_rs::Level::Error)
+        .map(|d| format!("war3map.j:{}: the build made what the game doesn't read (strict JASS): {}", d.line, d.message))
         .collect()
 }
 
@@ -148,7 +154,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         let text = |n: &str| read(n).map(crate::document::decode).unwrap_or_default();
         // AngelScript's: common.j's names in Jass::, what's used of Blizzard.j.
         let (common_j, blizzard_j) = if b.script == wc3_build::jass::Script::AngelScript { (text("Scripts\\common.j"), text("Scripts\\Blizzard.j")) } else { Default::default() };
-        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j, game_types: read("Scripts\\common.j").map(|b| wc3_build::from_jass::types(&crate::document::decode(b))).unwrap_or_default() };
+        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j, game_types: read("Scripts\\common.j").map(|b| wc3_build::from_jass::types(&crate::document::decode(b))).unwrap_or_default(), ai_natives: read("Scripts\\common.ai").map(|b| wc3_build::from_jass::native_signatures(&crate::document::decode(b))).unwrap_or_default() };
         // The game's declarations: an overload's arguments' types by them.
         let game_declared = game_declarations(&read, false);
         let env: Vec<&jass_rs::names::Declarations> = game_declared.iter().collect();
