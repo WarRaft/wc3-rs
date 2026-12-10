@@ -318,6 +318,63 @@ function serverBinaryPath(context) {
 }
 
 /**
+ * Splitting a script into files (`wc3.jass.split`, the button over a `.j`
+ * and its Explorer menu): a map's `war3map.j` taken apart into a
+ * project's code by what its parts are (`wc3 split`,
+ * `wc3_server::split`): triggers, JassHelper's structs and libraries,
+ * cJass's, the map's (what a build makes again), functions with what only
+ * they call, shared globals. What it would write is shown first; the
+ * files go into a folder of the file's name beside it, and the file is
+ * removed. The tests pass `{yes: true}` for the answer; the command gives
+ * back the folder and its files.
+ *
+ * @param {import('vscode').ExtensionContext} context
+ * @param {string} binary
+ */
+function registerSplit(context, binary) {
+    const wc3 = args => new Promise(resolve => {
+        const child = spawn(binary, args)
+        let out = '', err = ''
+        child.stdout.on('data', d => { out += d })
+        child.stderr.on('data', d => { err += d })
+        child.on('error', e => resolve({code: -1, out, err: e.message}))
+        child.on('close', code => resolve({code, out, err}))
+    })
+    context.subscriptions.push(commands.registerCommand('wc3.jass.split', async (arg, opts) => {
+        const uri = arg instanceof Uri ? arg : window.activeTextEditor?.document.uri
+        if (!uri || uri.scheme !== 'file' || !/\.j$/i.test(uri.fsPath)) return window.showWarningMessage('WC3: split which .j file?')
+        const doc = workspace.textDocuments.find(d => d.uri.fsPath === uri.fsPath)
+        if (doc?.isDirty) await doc.save()
+        const file = uri.fsPath
+        const to = file.replace(/\.j$/i, '')
+        const plan = await wc3(['split', file, '--to', to, '--dry'])
+        if (plan.code !== 0) return window.showErrorMessage(`WC3: ${plan.err.trim() || 'the split failed'}`)
+        const {files} = JSON.parse(plan.out)
+        const count = {}
+        for (const f of files) {
+            const kind = f.path.includes('/') ? f.path.split('/')[0] : f.path
+            count[kind] = (count[kind] || 0) + 1
+        }
+        const what = Object.entries(count).map(([k, n]) => k.endsWith('.j') ? k : `${k}/ ${n}`).join(', ')
+        const functions = files.reduce((n, f) => n + f.functions, 0)
+        const go = opts?.yes ? 'Split' : await window.showInformationMessage(
+            `Split ${path.basename(file)} into ${files.length} files in ${path.basename(to)}/?`,
+            {modal: true, detail: `${what}.\n${functions} functions. Files of the same names there are replaced; ${path.basename(file)} is removed.`},
+            'Split',
+        )
+        if (go !== 'Split') return
+        const done = await wc3(['split', file, '--to', to])
+        if (done.code !== 0) return window.showErrorMessage(`WC3: ${done.err.trim() || 'the split failed'}`)
+        for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) {
+            if (tab.input?.uri?.fsPath === file) await window.tabGroups.close(tab)
+        }
+        await commands.executeCommand('revealInExplorer', Uri.file(to))
+        window.showInformationMessage(`WC3: ${path.basename(file)} split into ${files.length} files in ${path.basename(to)}/`)
+        return {to, files}
+    }))
+}
+
+/**
  * Registers the MCP server (`wc3 mcp`) with VS Code
  * (`contributes.mcpServerDefinitionProviders`, id `wc3`): chat agents in
  * VS Code get its tools for the game's files (SLK, MPQ, object data,
@@ -3912,6 +3969,7 @@ module.exports = {
         registerTriggerJass(context)
         registerExpand(context)
         const {settingsPages} = registerBuild(context, command)
+        registerSplit(context, command)
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
         registerTxt2Preview(context)
         registerGenerated(context)

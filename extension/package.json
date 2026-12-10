@@ -213,6 +213,12 @@
         "icon": "$(file-symlink-directory)"
       },
       {
+        "command": "wc3.jass.split",
+        "title": "Split into Files…",
+        "category": "WC3",
+        "icon": "$(split-horizontal)"
+      },
+      {
         "command": "wc3.build",
         "title": "Build Map…",
         "category": "WC3",
@@ -710,6 +716,11 @@
       ],
       "explorer/context": [
         {
+          "command": "wc3.jass.split",
+          "when": "resourceScheme == file && resourceExtname == .j",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.project.new",
           "when": "resourceScheme == file && explorerResourceIsFolder",
           "group": "navigation"
@@ -836,6 +847,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "wc3.jass.split",
+          "when": "resourceScheme == file && resourceExtname == .j",
+          "group": "navigation"
+        },
         {
           "command": "wc3.build",
           "when": "resourceFilename == wc3.bni",

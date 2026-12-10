@@ -811,6 +811,37 @@ reads the disk); `wc3 build` runs as its own process; its output goes to
 for errors in the script, the map written). Show JASS, Show Lua, Show
 AngelScript of a trigger: live, from unsaved text ([Triggers](#triggers)).
 
+**WC3: Split into Files…** (button over any `.j`, its Explorer menu; `wc3
+split <file.j> [--to <folder>] [--dry]`, `server/src/split.rs`): a map's
+script (deprotected, `main`/`config` merged, cleaned) taken apart into a
+project's code, into a folder of the file's name beside it, the file then
+removed. What it would write is asked first (a modal: how many files of
+each kind). A file per thing, not per function:
+
+- `triggers/<Name>.j`: a World Editor trigger: `InitTrig_<Name>`,
+  `Trig_<Name>_…`, `gg_trg_<Name>`, and the functions `InitTrig_` gives
+  it with `TriggerAddAction`/`TriggerAddCondition` whatever their names;
+- `structs/<S>.j` (JassHelper's `si__S_F`, `s__S_…`, `sc__`, `sa__`,
+  `st__`), `libraries/<X>.j` (JassHelper's `X__…`; vJASS's own `library`,
+  `scope`, `struct` blocks whole), `cjass.j` (`cj_…`), `vjass.j`
+  (`jasshelper__…`, `f__…`, other vJASS);
+- `map.j`: what World Editor writes from the map's files (`main`,
+  `config`, `InitGlobals`, `Create*`, `InitCustom*`, `Unit<n>_DropItems`
+  …, `gg_` but triggers'): a build makes it again, so it's there to be
+  looked at and deleted;
+- `functions/<F>.j`: the rest, each with the functions only it calls (a
+  timer's callback, a filter);
+- `globals.j`: globals more than one file uses (or none; `InitGlobals`'s
+  uses don't count), a `gg_trg_` of no trigger, types, natives.
+
+A function or global goes where everything using it is (calls, `function
+F` references, `ExecuteFunc("F")` strings): a helper only one trigger
+calls is the trigger's. Every declaration ends up in exactly one file, as
+written, with the comments right above it; a build sorts functions by
+calls, so files need no order. Names alike but for case get `_2`
+(macOS, Windows). Last Guards' script: 1476 functions → 301 triggers, 30
+functions, `map.j`, `globals.j`.
+
 ### Reference: what a build does to the script
 
 Each by its own `[build]` key (off without it), in this order, before

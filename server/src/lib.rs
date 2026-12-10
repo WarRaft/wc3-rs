@@ -76,6 +76,7 @@ pub mod asset_upload;
 pub mod rename;
 pub mod server;
 pub mod sheet;
+pub mod split;
 pub mod status;
 pub mod test_map;
 pub mod texture;

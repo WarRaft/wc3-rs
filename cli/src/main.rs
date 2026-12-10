@@ -20,6 +20,10 @@
 //!   (`wc3_editor::run`);
 //! - `wc3 model`: the model viewer's backend, one for a window's model
 //!   views (`wc3_editor::viewer::run`);
+//! - `wc3 split <file.j> [--to <folder>] [--dry]`: a script split into
+//!   files by what its parts are (`wc3_server::split`), into `folder` (the
+//!   file's name without `.j` beside it), the file removed; `--dry` only
+//!   says what it would write; JSON;
 //! - `wc3 asset-plan <model or texture> <folder>`: what publishing it as
 //!   an asset uploads (the files it names that aren't the game's), JSON.
 //! - `wc3 as-worker`: AngelScript's compiler for `wc3 server`, started
@@ -32,7 +36,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -45,6 +49,7 @@ fn main() {
         "editor" => editor(std::env::args().skip(2).collect()),
         "model" => std::process::exit(wc3_editor::viewer::run()),
         "rmbg" => rmbg::run(),
+        "split" => split(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
         "settings" => settings(std::env::args().skip(2).collect()),
@@ -71,6 +76,31 @@ fn asset_plan(args: Vec<String>) {
     let file = std::path::absolute(file).unwrap_or(file.into());
     match wc3_server::asset_upload::plan(&file, std::path::Path::new(folder)) {
         Ok(v) => println!("{v}"),
+        Err(e) => {
+            eprintln!("wc3: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `wc3 split <file.j> [--to <folder>] [--dry]`: 1 when it can't.
+fn split(args: Vec<String>) {
+    let (mut file, mut to, mut dry) = (None, None, false);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--to" => to = it.next().map(std::path::PathBuf::from),
+            "--dry" => dry = true,
+            _ => file = Some(std::path::PathBuf::from(a)),
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("usage: wc3 split <file.j> [--to <folder>] [--dry]");
+        std::process::exit(2);
+    };
+    let to = to.unwrap_or_else(|| file.with_extension(""));
+    match wc3_server::split::split_file(&file, &to, dry) {
+        Ok(parts) => println!("{}", serde_json::json!({ "to": to, "dry": dry, "files": parts.iter().map(|p| p.json()).collect::<Vec<_>>() })),
         Err(e) => {
             eprintln!("wc3: {e}");
             std::process::exit(1);
