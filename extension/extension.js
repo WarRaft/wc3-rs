@@ -582,7 +582,7 @@ const generatedChanged = new EventEmitter()
 
 /** @param {import('./protocol.js').ServerMessage & {kind: 'file'}} msg */
 /** Lint rules whose code does nothing: shown faded. */
-const FADED = new Set(['unused-local', 'unused-assignment'])
+const FADED = new Set(['unused-local', 'unused-assignment', 'unused-function', 'unused-global'])
 
 function onFile(msg) {
     // A file that left the model comes with `generated` off.
