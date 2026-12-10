@@ -2156,6 +2156,8 @@ strict=error              // a group: every rule of it
 | `made-by-build` | JASS | on | an error, by name: in the project's code (not strict), a function a build makes of the map's files (`InitCustomTeams`, `RunInitializationTriggers` ...: it would be a second). `main` and `config` merge with the build's, so their lines aren't checked (call order would trip a line check): a button in the editor's title of a file with them (no lens), "Merge main and config with what the build makes", opens two editors side by side (not a diff: what's the same is what's marked): left the file's `main` and `config` (editable, in memory) with what they call of World Editor's put in (`Init*`, `Create*`, `InitTrig_*`, the build's: locals hoisted, renamed when a name is taken by another type); right `main` and `config` as World Editor's script would have them: the build's, and the file's own World Editor functions the build doesn't make (a protected map's files of them gone) called in World Editor's order (`InitSounds` ... `CreateAllUnits` before `InitBlizzard`, `InitGlobals` after, `InitCustomTriggers` before the triggers run), put in the same way, lines written as the left's where their tokens are alike. The lines both have are red (and in the overview ruler): take them out of the left, add anything (functions, globals); Apply (title ✓, or its lens) puts the left back where the first of them was, `main`, `config` and every function the build makes taken out, the file's own World Editor functions whose lines were all taken out of `main` called again at its top, the file left unsaved; ✗ discards. MCP `code_merge` does the same (`show`: the duplicates' lines and the rest; `apply`: a given left, or the left without every duplicate). The build's part is made once per project (map roots and names as the editor has them, the project's code not read) and again when a non-code file of the project or a root changes on disk |
 | `unused-lint-ignore` | JASS, Zinc, Lua, AngelScript | on | a `@lint-ignore` that suppresses nothing |
 | `unused-local` | JASS, Zinc, Lua, AngelScript | on | a local (or Lua local function) never used (shown faded) |
+| `unused-function` | JASS | on | a warning at its name: a function of the project's code (not strict, not the game's, not a map's own script) no file of code calls or names (`function F`, `initializer`), no string names (`ExecuteFunc("F")`) and what a build makes of the map's files (triggers) doesn't name; by name alone, `main` and `config` never. Checked again over every file whenever code is analyzed (a call in one is another's use) |
+| `unused-global` | JASS | on | the same for a global (a constant): nothing reads or sets it but its declaration (a string naming it counts: `TriggerRegisterVariableEvent`) |
 | `unused-assignment` | JASS | on | a value set to a local (a parameter) nothing reads; a handle's set to null aside (shown faded) |
 | `shadowed-variable` | AngelScript | on | a local hiding an outer variable |
 | `missing-return` | JASS, Zinc, AngelScript | on | a function (or `get`) with a return type that may not return |
@@ -2340,7 +2342,8 @@ redundant-parentheses=0
   file loses `call`, `set`, `local` too.
 - **A fix doesn't write what lint reports:** `redundant-call`, `-set`,
   `-local` aren't made where `implicit-keyword` is on (the group
-  `strict`), `redundant-nothing` where `implicit-signature` is.
+  `strict`), `redundant-nothing` where `implicit-signature` is,
+  `redundant-globals` where `global-outside-globals` is.
 
 ### Reference: fixes
 
@@ -2356,6 +2359,7 @@ redundant-parentheses=0
 | `redundant-set` | not strict | `set` before an assignment |
 | `redundant-local` | not strict | `local` before a local |
 | `redundant-nothing` | not strict | `takes nothing`, `returns nothing` |
+| `redundant-globals` | not strict | `globals` and `endglobals` (each alone on its line; a comment there keeps them), the globals' indentation: jass-vm reads globals anywhere at the top |
 
 ## Tests in the editor
 

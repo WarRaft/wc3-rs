@@ -91,6 +91,9 @@ struct Entry {
     macro_named: Vec<analysis::MacroFound>,
     /// Its names checked against its project ([`Workspace::check_names`]).
     named: Vec<analysis::Diagnostic>,
+    /// Its functions and globals nothing uses ([`Workspace::check_unused`]):
+    /// checked again whenever any code is analyzed (a use elsewhere).
+    unused: Vec<analysis::Diagnostic>,
     /// Its highlighting, from its last analysis, sent again with a new
     /// check of its names.
     tokens: Vec<u32>,
@@ -133,6 +136,7 @@ impl Entry {
             macro_own: Vec::new(),
             macro_named: Vec::new(),
             named: Vec::new(),
+            unused: Vec::new(),
             tokens: Vec::new(),
             settings: None,
             strict: false,
@@ -811,6 +815,20 @@ impl Workspace {
             entry.macro_named = at_macros;
         }
         ids.extend(macro_files.into_iter().filter(|f| self.files.contains_key(f)));
+        // Functions and globals nothing uses (`unused-function`,
+        // `unused-global`): every file of code again when some code was
+        // analyzed (a use in one is another's).
+        if !analyzed.is_empty() {
+            let code: Vec<String> = self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id)).map(|(id, _)| id.clone()).collect();
+            let _busy = crate::status::busy(format!("Finding what's unused in {} files", code.len()));
+            for (id, found) in self.check_unused(&code) {
+                let entry = self.files.get_mut(&id).expect("checked");
+                if entry.unused != found {
+                    entry.unused = found;
+                    ids.push(id);
+                }
+            }
+        }
         self.poll_background();
         ids.extend(std::mem::take(&mut self.republish).into_iter().filter(|f| self.files.contains_key(f)));
         ids.sort();
@@ -823,6 +841,7 @@ impl Workspace {
             let ours: HashSet<u32> = e.own.iter().filter(|d| d.level == parser_rs::Level::Error).map(|d| d.range.start.line).collect();
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
+            diagnostics.extend(e.unused.iter().cloned());
             diagnostics.extend(e.compiler.iter().filter(|d| d.level != parser_rs::Level::Error || !ours.contains(&d.range.start.line)).cloned());
             // The problems its textmacros' bodies cause where they're used.
             diagnostics.extend(self.macro_diagnostics(&id));
@@ -1068,6 +1087,73 @@ impl Workspace {
                 found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
             }
             out.push((id.clone(), found));
+        }
+        out
+    }
+
+    /// The functions and globals the JASS files `ids` (a project's code,
+    /// not strict) declare that nothing uses: no reference in any file of
+    /// code they see, no word of what a build makes of the map's files
+    /// (World Editor's triggers call and set them), no string of the
+    /// code (`ExecuteFunc("F")`). By name alone: a name used anywhere is
+    /// used. `main`, `config` and what a build makes (`made-by-build`'s)
+    /// aren't said. A warning each, at its name.
+    fn check_unused(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
+        use parser_rs::{Scope, SymbolKind};
+        let mut out = Vec::new();
+        // The names used, per set of files seen (one project's files see the same).
+        let mut used_of: HashMap<Vec<String>, Arc<HashSet<String>>> = HashMap::new();
+        for id in ids {
+            let Some(e) = self.files.get(id) else { continue };
+            if e.game || e.strict || e.settings.is_none() || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(id) || is_view(id) {
+                continue;
+            }
+            let declared: Vec<&Occurrence> = e
+                .symbols
+                .iter()
+                .take(e.own_symbols)
+                .filter(|o| o.declaration && o.scope == Scope::Project && matches!(o.kind, SymbolKind::Function | SymbolKind::Global | SymbolKind::Constant))
+                .filter(|o| o.name != "main" && o.name != "config")
+                .collect();
+            if declared.is_empty() {
+                out.push((id.clone(), Vec::new()));
+                continue;
+            }
+            let mut seen: Vec<String> = self.scope(id).map(|(fid, _, _)| fid.to_string()).collect();
+            seen.sort();
+            let made = e.settings.as_deref().filter(|p| !p.roots.is_empty()).map(|p| self.made(p));
+            let used = used_of
+                .entry(seen)
+                .or_insert_with(|| {
+                    let mut used = HashSet::new();
+                    for (fid, _, symbols) in self.scope(id) {
+                        for o in symbols.iter().filter(|o| !o.declaration) {
+                            used.insert(o.symbol_name().to_string());
+                            used.insert(o.name.clone());
+                        }
+                        if let Some(f) = self.files.get(fid) {
+                            for l in &f.literals {
+                                used.extend(words(&l.text).map(String::from));
+                            }
+                        }
+                    }
+                    if let Some(m) = &made {
+                        used.extend(words(&m.text).map(String::from));
+                    }
+                    Arc::new(used)
+                })
+                .clone();
+            let made_names: HashSet<String> = made.as_ref().map(|m| m.names.clone()).unwrap_or_default();
+            let mut found = Vec::new();
+            for o in declared {
+                if used.contains(o.symbol_name()) || used.contains(&o.name) || made_names.contains(&o.name) {
+                    continue;
+                }
+                let (rule, what) = if o.kind == SymbolKind::Function { (parser_rs::rule::UNUSED_FUNCTION, "function") } else { (parser_rs::rule::UNUSED_GLOBAL, "global") };
+                let d = parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col));
+                found.push(d);
+            }
+            out.push((id.clone(), analysis::project_lint(&e.doc, e.settings.as_deref(), found)));
         }
         out
     }
@@ -2253,6 +2339,11 @@ impl Made {
 
 /// A view of code the editor shows (what a build makes, a file without
 /// it, what its textmacros make): highlighted, its problems its file's.
+/// The names in JASS text (its identifiers, its strings' words).
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
 fn is_view(id: &str) -> bool {
     id.starts_with("wc3made:") || id.starts_with("wc3merge:") || id.starts_with("wc3expanded:")
 }

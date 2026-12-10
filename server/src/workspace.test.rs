@@ -949,7 +949,7 @@ fn names_are_checked_across_the_project() {
         ws.take_reports()
             .into_iter()
             .map(|m| match m {
-                ServerMsg::File { id, diagnostics, .. } => (id, diagnostics.into_iter().map(|d| format!("{}: {}", d.rule, d.message)).collect()),
+                ServerMsg::File { id, diagnostics, .. } => (id, used(diagnostics).into_iter().map(|d| format!("{}: {}", d.rule, d.message)).collect()),
                 _ => unreachable!(),
             })
             .collect()
@@ -1239,7 +1239,7 @@ fn code_a_textmacro_makes_is_code() {
     crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
     let mut ws = init(&tmp.0);
     let msgs: Vec<_> = ws.take_reports().into_iter().filter_map(|m| match m {
-        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, diagnostics)),
+        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, used(diagnostics))),
         _ => None,
     }).collect();
     let of = |f: &str| msgs.iter().find(|(id, _)| *id == path_id(&tmp.0.join(f))).map(|(_, d)| d.iter().map(|d| (d.range.start.line, d.message.clone())).collect::<Vec<_>>()).unwrap_or_default();
@@ -1285,7 +1285,7 @@ fn imported_files_are_the_project_s() {
     crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);
     let mut ws = init(&tmp.0.join("p"));
     let msgs: Vec<_> = ws.take_reports().into_iter().filter_map(|m| match m {
-        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, diagnostics)),
+        crate::protocol::ServerMsg::File { id, diagnostics, .. } => Some((id, used(diagnostics))),
         _ => None,
     }).collect();
     let main = path_id(&tmp.0.join("p/src/main.j"));
@@ -1321,7 +1321,7 @@ fn cjass_includes_are_units() {
     for _ in 0..2 {
         for m in ws.take_reports() {
             if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
-                all.insert(id, diagnostics);
+                all.insert(id, used(diagnostics));
             }
         }
     }
@@ -1430,7 +1430,7 @@ fn an_import_is_its_text_in_place() {
     for _ in 0..2 {
         for m in ws.take_reports() {
             if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
-                all.insert(id, diagnostics);
+                all.insert(id, used(diagnostics));
             }
         }
     }
@@ -1462,7 +1462,7 @@ fn an_import_follows_its_file_s_edits() {
         for _ in 0..2 {
             for m in ws.take_reports() {
                 if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
-                    all.insert(id, diagnostics);
+                    all.insert(id, used(diagnostics));
                 }
             }
         }
@@ -1546,7 +1546,7 @@ fn a_module_s_bare_names_of_another_file_s_struct_are_known() {
     for _ in 0..3 {
         for m in ws.take_reports() {
             if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = m {
-                all.insert(id, diagnostics);
+                all.insert(id, used(diagnostics));
             }
         }
     }
@@ -1854,4 +1854,38 @@ fn natives_named_elsewhere_are_the_default_library() {
         assert!(found.contains(&(foo.0, foo.1, 3, true)), "{name}: {found:?}");
         assert!(found.iter().filter(|f| f.3).count() == 1, "{name}: only Foo: {found:?}");
     }
+}
+
+/// A function or a global of the project's code nothing uses, in any of
+/// its files or a string: a warning at its name; used from another file,
+/// it isn't, as soon as that file says so.
+#[test]
+fn what_nothing_uses_is_said() {
+    let a_text = "globals\n    integer used = 0\n    integer lonely = 0\nendglobals\nfunction Called takes nothing returns nothing\nendfunction\nfunction ByName takes nothing returns nothing\nendfunction\nfunction Nobody takes nothing returns nothing\n    set used = 1\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
+    let b_text = "function B takes nothing returns nothing\n    call Called()\n    call ExecuteFunc(\"ByName\")\nendfunction\nfunction config takes nothing returns nothing\n    call B()\nendfunction\n";
+    let tmp = project("ws-unused", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", a_text), ("b.j", b_text)]);
+    let (a, b) = (tmp.0.join("a.j"), tmp.0.join("b.j"));
+    let mut ws = init(&tmp.0);
+    let unused = |ws: &mut Workspace| {
+        let mut said = None;
+        while !ws.is_idle() {
+            for msg in ws.take_reports() {
+                if let ServerMsg::File { id, diagnostics, .. } = msg
+                    && id == path_id(&a)
+                {
+                    said = Some(diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::UNUSED_FUNCTION || d.rule == parser_rs::rule::UNUSED_GLOBAL).map(|d| d.message).collect::<Vec<_>>());
+                }
+            }
+        }
+        said.expect("a.j said again")
+    };
+    assert_eq!(unused(&mut ws), ["global 'lonely' is never used", "function 'Nobody' is never used"]);
+    ws.open(path_id(&b), Some(b.clone()), Language::Jass, 2, format!("{b_text}function C takes nothing returns nothing\n    call Nobody()\n    set lonely = 2\nendfunction\n"));
+    assert_eq!(unused(&mut ws), Vec::<String>::new());
+}
+
+/// Diagnostics but what nothing uses (`unused-function`, `unused-global`):
+/// the tests' small projects have functions nothing calls.
+fn used(d: Vec<crate::analysis::Diagnostic>) -> Vec<crate::analysis::Diagnostic> {
+    d.into_iter().filter(|d| d.rule != parser_rs::rule::UNUSED_FUNCTION && d.rule != parser_rs::rule::UNUSED_GLOBAL).collect()
 }

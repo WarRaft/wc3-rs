@@ -838,6 +838,17 @@ impl Out<'_> {
     }
 }
 
+/// Lint diagnostics found outside a file's own analysis (the project's
+/// `unused-function`, `unused-global`): under its lint settings, as the
+/// editor shows them.
+pub fn project_lint(doc: &Document, project: Option<&Project>, found: Vec<parser_rs::Diagnostic>) -> Vec<Diagnostic> {
+    let text = doc.text.as_str();
+    let lines = LineIndex::new(text);
+    let o = Out { text, lines: &lines };
+    let (settings, _) = Project::file_settings(project, text, doc.language);
+    project::apply_lint(found, project, &settings.lint).into_iter().map(|d| o.lint(d)).collect()
+}
+
 /// Everything known about one document.
 #[derive(Debug, Clone, Default)]
 pub struct Analysis {
