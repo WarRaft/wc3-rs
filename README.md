@@ -363,7 +363,9 @@ the system's file manager); typing completes from the disk (folders for
 As World Editor's: the build (`[test] build`, else the default) copied
 into the game's folder as `Maps\Test\WorldEditTestMap.w3x` and the game
 run with it (`War3.exe -loadfile …` in its folder, not waited for); a
-script with errors isn't run. `wc3 test [name] [--project <path>]`, the
+script with errors isn't run. `wc3 test [name] [--project <path>]`
+(`--no-start`: built and copied, what starts the game printed as JSON:
+`test_map::prepare`), the
 button in the title of every file of a project (`wc3.inProject`: a
 `wc3.bni` above the active file), the World Editor's Test map (saves
 first).
@@ -389,6 +391,16 @@ first).
   with any of `player<N>`, `speed`, `fog`, `victory`, Test Map writes
   `Maps\Test\WorldEditTestGame.wgc` beside the map and loads it instead:
   the slots without a lobby (no slots: Player 1 a user of a random race).
+- **From the editor** the game runs in a terminal of its own ("Warcraft
+  III", `extension/debug.js`): wc3-run's log there, closing it ends the
+  game.
+- **Debug the Map** (F5 on a JASS/Zinc file, or a launch configuration of
+  type `wc3`, `project` its folder): Test Map with `WC3RUN_DEBUG=<port>`,
+  the extension's debug adapter (Debug Adapter Protocol, inline) listening
+  there. Breakpoints in `.j`/`.zn` files, continue, step over/in/out,
+  pause, each frame's variables; they're our VM's (wc3-run's "Our JASS
+  VM"): a map built `script=jvm` has its sources' files and lines, one
+  built otherwise has `war3map.j`'s.
 
 ### Reference: `[external]`
 

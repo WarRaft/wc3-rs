@@ -3608,6 +3608,7 @@ function allSettings(binary) {
 function registerBuild(context, binary) {
     const output = window.createOutputChannel('WC3 Build')
     const settings = require('./project-settings')
+    const debug = require('./debug')
     const pages = settings.registerProjectSettings(context, binary)
     let running = false
 
@@ -3669,7 +3670,8 @@ function registerBuild(context, binary) {
     // III 1.26a, run by wc3-run, or Reforged), one asked for when there's
     // none; then the map built, copied into the game's folder, the game run
     // with it (`wc3 test`, `wc3_server::test_map`); what it says to the
-    // same output.
+    // same output; the game in a terminal of its own ("Warcraft III": its
+    // log there, debug.js).
     const test = async arg => {
         if (running) return window.showWarningMessage('WC3: a build is running.')
         const manifest = await pickManifest(arg, 'Test the map of which project?')
@@ -3691,21 +3693,11 @@ function registerBuild(context, binary) {
         }
         running = true
         output.clear()
-        const args = ['test', '--project', root]
-        output.appendLine(`> wc3 ${args.join(' ')}`)
         const result = await window.withProgress(
             {location: ProgressLocation.Notification, title: `WC3: testing the map of ${path.basename(root)}…`},
-            () => new Promise(resolve => {
-                const child = spawn(binary, args, {cwd: root})
-                let out = ''
-                let err = ''
-                child.stdout.on('data', d => { out += d; output.append(d.toString()) })
-                child.stderr.on('data', d => { err += d; output.append(d.toString()) })
-                child.on('error', e => resolve({code: -1, out: '', err: e.message}))
-                child.on('close', code => resolve({code, out, err}))
-            }),
+            () => debug.prepare(binary, root, text => output.append(text)),
         ).finally(() => { running = false })
-        if (result.code === 0) window.showInformationMessage('WC3: the game started with the map.')
+        if (result.code === 0) debug.startGame(result.launch)
         else {
             output.show(true)
             const first = /^error: (.*)$/m.exec(result.err)?.[1] ?? 'see the output "WC3 Build"'
@@ -3713,7 +3705,7 @@ function registerBuild(context, binary) {
                 if (go) pages.open(manifest)
             })
         }
-        return {code: result.code, output: result.out + result.err}
+        return {code: result.code, output: (result.launch?.done ?? '') + result.err}
     }
 
     const lenses = new EventEmitter()
@@ -3723,6 +3715,9 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
+        // Debug the Map (F5): the debug type `wc3`, breakpoints in the map's
+        // code on wc3-run's VM.
+        ...debug.registerDebugger(binary, pickManifest, output),
         // `wc3.inProject`: the active file is in a project (a wc3.bni above
         // it): Test Map over every file of it.
         ...inProjectContext(),

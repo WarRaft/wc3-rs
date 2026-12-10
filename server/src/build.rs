@@ -236,7 +236,10 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     }
     // What's in the map's root: the script, or the program alone.
     let mut made = match (&script.program, b.script) {
-        (Some(p), wc3_build::jass::Script::Jvm) => vec![(wc3_build::bytecode::FILE.into(), p.clone())],
+        (Some(p), wc3_build::jass::Script::Jvm) => {
+            let p = wc3_build::bytecode::files_from(p, &project.root.to_string_lossy()).map_err(|e| vec![format!("war3map.jvm: {e}")])?;
+            vec![(wc3_build::bytecode::FILE.into(), p)]
+        }
         (None, wc3_build::jass::Script::Jvm) => return Err(if errors.is_empty() { vec!["war3map.jvm isn't made".into()] } else { errors }),
         _ => vec![(format!("war3map.{}", b.script.extension()), script.text.clone().into_bytes())],
     };

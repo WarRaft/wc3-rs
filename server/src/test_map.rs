@@ -228,6 +228,21 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
 /// else the default), copied in as [`TEST_MAP`], the game started (not
 /// waited for). What was done, or what's wrong.
 pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
+    let (done, launch) = prepare(path, name)?;
+    std::process::Command::new(&launch.program)
+        .args(&launch.args)
+        .current_dir(&launch.cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| vec![format!("{}: {e}", launch.program)])?;
+    Ok(format!("{done}; {} {}", launch.program, launch.args.join(" ")))
+}
+
+/// [`run`] but the game's start: what was done and what starts it (the
+/// editor runs it itself: its output in a terminal, a debugger with it).
+pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<String>> {
     let path = crate::project::normalize(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
     let probe = if path.is_dir() { path.join(crate::project::MANIFEST) } else { path.clone() };
     let manifest = crate::project::find_manifest(&probe).ok_or_else(|| vec![format!("{}: no {} here or above", path.display(), crate::project::MANIFEST)])?;
@@ -263,15 +278,7 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
         std::fs::write(&wgc, config(&project, &map).write()).map_err(|e| vec![format!("{}: {e}", wgc.display())])?;
         done.push(format!("{} ({map}, {} players)", wgc.display(), project.test.players.len().max(1)));
     }
-    std::process::Command::new(&launch.program)
-        .args(&launch.args)
-        .current_dir(&launch.cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| vec![format!("{}: {e}", launch.program)])?;
-    Ok(format!("{}; {} {}", done.join("; "), launch.program, launch.args.join(" ")))
+    Ok((done.join("; "), launch))
 }
 
 #[cfg(test)]

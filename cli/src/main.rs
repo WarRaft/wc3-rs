@@ -120,18 +120,28 @@ fn editor(args: Vec<String>) {
     std::process::exit(wc3_editor::run(&project));
 }
 
-/// `wc3 test [name] [--project <path>]`: 1 when it can't.
+/// `wc3 test [name] [--project <path>] [--no-start]`: 1 when it can't;
+/// `--no-start`: built and copied, what starts the game printed (JSON).
 fn test(args: Vec<String>) {
     let mut name = None;
     let mut project = std::path::PathBuf::from(".");
+    let mut start = true;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--project" | "-p" => project = it.next().map(Into::into).unwrap_or(project),
+            // Built and copied, not started: what starts it, as JSON (the
+            // editor starts it itself).
+            "--no-start" => start = false,
             _ => name = Some(a),
         }
     }
-    match wc3_server::test_map::run(&project, name.as_deref()) {
+    let r = if start {
+        wc3_server::test_map::run(&project, name.as_deref())
+    } else {
+        wc3_server::test_map::prepare(&project, name.as_deref()).map(|(done, l)| serde_json::json!({"done": done, "program": l.program, "args": l.args, "cwd": l.cwd}).to_string())
+    };
+    match r {
         Ok(done) => println!("{done}"),
         Err(errors) => {
             for e in errors.iter().take(50) {

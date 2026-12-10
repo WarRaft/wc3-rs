@@ -50,7 +50,8 @@
     "onFileSystem:wc3map",
     "onFileSystem:wc3code",
     "onMcpCollection:wc3",
-    "onUri"
+    "onUri",
+    "onDebugResolve:wc3"
   ],
   "contributes": {
     "commands": [
@@ -2706,6 +2707,54 @@
       {
         "view": "wc3.maps",
         "contents": "A project is a folder with a wc3.bni: the game it's for, the map's roots (folders of its files, or a map), its code, its builds.\n[New Project](command:wc3.project.new)\n[New Project from Map](command:wc3.project.fromMap)\nRead about wc3.bni in the [README](https://github.com/WarRaft/wc3-rs#projects)."
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "jass"
+      },
+      {
+        "language": "zinc"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "wc3",
+        "label": "Warcraft III (wc3-run's JASS VM)",
+        "languages": [
+          "jass",
+          "zinc"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "project": {
+                "type": "string",
+                "description": "The project's folder (its wc3.bni); else the active file's project.",
+                "default": "${workspaceFolder}"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "wc3",
+            "request": "launch",
+            "name": "Debug the Map",
+            "project": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Warcraft III: Debug the Map",
+            "body": {
+              "type": "wc3",
+              "request": "launch",
+              "name": "Debug the Map",
+              "project": "^\"\\${workspaceFolder}\""
+            }
+          }
+        ]
       }
     ]
   }
