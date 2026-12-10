@@ -278,12 +278,12 @@ const SYMBOL_KIND = {
  * Resolves the binary the extension ships, `wc3` (`wc3 server`, the
  * language backend; `wc3 mcp`, the MCP server).
  *
- * Prefers the packaged, cross-compiled binary under `./bin/` (produced by
+ * The newest of the packaged, cross-compiled binary under `./bin/` (produced by
  * `server/build.sh` / `server/build-mac.sh`: `<name>-macos` /
  * `<name>-linux` / `<name>-windows.exe`). It lives inside the extension
  * folder itself, because `vsce` only packages files under the folder that
- * holds `package.json`. Falls back to a local dev build
- * (`<crate>/target/{release,debug}/<name>`) so day-to-day development
+ * holds `package.json`) and a local dev build
+ * (`<crate>/target/{release,debug}/<name>`), so day-to-day development
  * doesn't require the full cross-compile.
  *
  * @param {import('vscode').ExtensionContext} context
@@ -295,14 +295,16 @@ function binaryPath(context, name, crateDir) {
     const suffix = {win32: 'windows.exe', darwin: 'macos', linux: 'linux'}[process.platform]
     if (!suffix) return null
 
-    const packaged = path.join(context.extensionPath, 'bin', `${name}-${suffix}`)
-    if (fs.existsSync(packaged)) return packaged
-
+    // The newest of the packaged one and the dev builds: in a checkout a
+    // packaged binary left from the last release is older than the code.
     const devName = process.platform === 'win32' ? `${name}.exe` : name
-    const release = path.join(crateDir, 'target', 'release', devName)
-    if (fs.existsSync(release)) return release
-
-    return path.join(crateDir, 'target', 'debug', devName)
+    const found = [
+        path.join(context.extensionPath, 'bin', `${name}-${suffix}`),
+        path.join(crateDir, 'target', 'release', devName),
+        path.join(crateDir, 'target', 'debug', devName),
+    ].filter(p => fs.existsSync(p))
+    if (!found.length) return path.join(crateDir, 'target', 'debug', devName)
+    return found.reduce((a, b) => fs.statSync(b).mtimeMs > fs.statSync(a).mtimeMs ? b : a)
 }
 
 /**
