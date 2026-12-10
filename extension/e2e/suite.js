@@ -90,9 +90,9 @@ async function steps(only) {
     }
     const STEPS = [
         {name: 'preview-glow', run: async () => {
-            log('A preview with a transparent background (as made for the site): additive light (a glow, particles\' quads) its brightness of opacity, no black boxes. Arcane Vault: drawn over black and over white, its still written')
+            log('A preview with a transparent background (as made for the site): additive light (a glow, particles\' quads) its brightness of opacity, no black boxes. Power Generator (CrystalShield): drawn over black and over white, its still written')
             const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
-            const view = await host.open(root, 'Buildings\\Human\\ArcaneVault\\ArcaneVault.mdx')
+            const view = await host.open(root, 'Doodads\\Cityscape\\Props\\CrystalShield\\CrystalShield.mdx')
             const dir = path.join(out, 'preview')
             fs.mkdirSync(dir, {recursive: true})
             let r
@@ -100,7 +100,7 @@ async function steps(only) {
                 for (let i = 0; i < 40; i++) {
                     await sleep(i ? 500 : 800)
                     r = await vscode.commands.executeCommand('wc3.model.frames', {
-                        uri: view.document.uri.toString(), square: 256, still: true, to: dir, name: 'vault',
+                        uri: view.document.uri.toString(), square: 256, still: true, to: dir, name: 'crystal',
                         camera: {zoom: 0.8},
                         show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
                         frames: {format: 'webp', fps: 15, max: 15, quality: 0.9, angles: 1, transparent: true},
