@@ -2330,7 +2330,9 @@ What the game reads in a text it shows, in BNI values (`war3mapSkin.txt`,
 ## Fixes
 
 **The Fix button** (wand, over a JASS file: `wc3.fix`; MCP `code_fix`) rewrites what has
-one meaning only, as unsaved edits: `jass_rs::fix` (rules in the
+one meaning only, in the file and every file of the project's code it
+changes, each saved (one with unsaved changes of its own before left
+unsaved, said), the tabs it opened closed: `jass_rs::fix` (rules in the
 [jass-rs README](../jass-rs/README.md#fixes)), the server's `Fix` query
 (`fix.rs`). Each fix is named, all on; `[fix] <name>=0` turns one off.
 

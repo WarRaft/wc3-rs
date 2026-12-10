@@ -3217,21 +3217,40 @@ function registerExpand(context) {
             },
         }),
         // Fix: every fix the project's [fix] leaves on, in the file and the
-        // code it goes with (a map's war3map.j alone), as unsaved edits.
+        // code it goes with (a map's war3map.j alone). Each file it changes
+        // saved (one with unsaved changes of its own before left unsaved),
+        // the tabs it opened closed: a project's files aren't left open.
         commands.registerCommand('wc3.fix', async () => {
             const doc = window.activeTextEditor?.document
             if (!doc || doc.languageId !== 'jass' || !hasPath(doc.uri)) return window.showWarningMessage('WC3: open a JASS file first.')
             const answer = await window.withProgress({location: ProgressLocation.Notification, title: 'WC3 Fix: fixing…'}, () => query(QUERY.FIX, idOf(doc), {line: 0, character: 0}, '', FIX_TIMEOUT_MS))
             if (!answer) return window.showErrorMessage('WC3: the language server did not answer.')
             if (!answer.locations.length) return window.showInformationMessage('WC3 Fix: nothing to fix.')
+            const tabs = () => window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri)
+            const shownBefore = new Set(tabs().map(t => t.input.uri.toString()))
+            const dirtyBefore = new Set(workspace.textDocuments.filter(d => d.isDirty).map(d => d.uri.toString()))
             const edit = new WorkspaceEdit()
             for (const l of answer.locations) edit.replace(uriOf(l.id), toLocation(l).range, l.name)
             await workspace.applyEdit(edit)
+            const touched = new Set(answer.locations.map(l => uriOf(l.id).toString()))
+            let kept = 0
+            for (const d of workspace.textDocuments) {
+                const k = d.uri.toString()
+                if (!touched.has(k) || !d.isDirty) continue
+                if (dirtyBefore.has(k)) kept++
+                else await d.save()
+            }
+            for (const t of tabs()) {
+                const k = t.input.uri.toString()
+                if (touched.has(k) && !shownBefore.has(k) && !t.isDirty) await window.tabGroups.close(t, true)
+            }
             const said = JSON.parse(answer.text || '{}')
             const counts = Object.entries(said.counts || {})
             const places = counts.reduce((n, [, c]) => n + c, 0)
-            const files = answer.locations.length
-            window.showInformationMessage(`WC3 Fix: ${places} ${places === 1 ? 'place' : 'places'}${files > 1 ? ` in ${files} files` : ''} (${counts.map(([k, c]) => `${k} ${c}`).join(', ')}), not saved.`)
+            const files = touched.size
+            const saved = kept ? `saved but ${kept} with unsaved changes of their own` : 'saved'
+            window.showInformationMessage(`WC3 Fix: ${places} ${places === 1 ? 'place' : 'places'}${files > 1 ? ` in ${files} files` : ''} (${counts.map(([k, c]) => `${k} ${c}`).join(', ')}), ${saved}.`)
+            return {places, files, kept}
         }),
         commands.registerCommand('wc3.expandMacros', async uri => {
             const src = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri

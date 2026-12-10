@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['preview-glow']
+const CURRENT = ['split', 'fix-saves']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -137,6 +137,26 @@ async function steps(only) {
             check(kinds.triggers > 0 && fs.existsSync(path.join(done.to, 'map.j')), 'triggers and the map\'s')
             await vscode.window.showTextDocument(vscode.Uri.file(path.join(done.to, done.files.find(f => f.path.startsWith('triggers/')).path)))
             await shot('split-trigger')
+        }},
+        {name: 'fix-saves', run: async () => {
+            log('Fix after Split into Files (wc3.fix over a file of the split): every file it changes saved, no tab of them left open but the ones open before')
+            const dir = path.join(root, 'split', 'main')
+            check(fs.existsSync(dir), 'the split there (step split first)')
+            const map = path.join(dir, 'map.j')
+            const before = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri).map(t => t.input.uri.fsPath)
+            await vscode.window.showTextDocument(vscode.Uri.file(map))
+            const open = new Set([...before, map])
+            const done = await until(async () => {
+                const r = await vscode.commands.executeCommand('wc3.fix')
+                return r?.files ? r : null
+            }, 'Fix changing something', 120000)
+            log(`  ${JSON.stringify(done)}`)
+            check(done.files > 1, `files changed (${done.files})`)
+            const dirty = vscode.workspace.textDocuments.filter(d => d.isDirty && d.uri.scheme === 'file').map(d => d.uri.fsPath)
+            check(!dirty.length, `nothing unsaved (${dirty.length})`)
+            const extra = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri && !open.has(t.input.uri.fsPath))
+            check(!extra.length, `no tab opened (${extra.map(t => t.label).join(', ')})`)
+            await shot('fix-saves')
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')
