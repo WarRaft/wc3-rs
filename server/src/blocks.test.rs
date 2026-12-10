@@ -52,3 +52,12 @@ fn brace_and_lua_folds() {
     assert_eq!(folds("library A {\n    function f() {\n        x = \"{\";\n    }\n}\n", Language::Zinc), vec![(1, 5), (2, 4)]);
     assert_eq!(folds("function f()\n    for i = 1, 2 do\n        x = 1\n    end\nend\n--[[\nnote\n]]\n", Language::Lua), vec![(1, 5), (2, 4), (6, 8)]);
 }
+
+#[test]
+#[ignore]
+fn tmp_folds_of_file() {
+    let text = std::fs::read_to_string(std::env::var("FOLDS_FILE").unwrap()).unwrap();
+    let f = folds(&text, Language::Jass);
+    println!("count {}", f.len());
+    println!("first {:?}", &f[..5.min(f.len())]);
+}

@@ -230,6 +230,9 @@ const shownAt = new Map()
 
 /** Documents open in the editor that the server knows: id → languageId. */
 const tracked = new Map()
+/** Folding asked again (no answer came: the server busy). */
+const foldsChanged = new EventEmitter()
+const FOLDS_AGAIN_MS = 1000
 
 /**
  * VS Code reports a language change as close + open of the same document
@@ -1174,9 +1177,14 @@ function registerQueries(context) {
             },
         }, {triggerCharacters: ['(', ','], retriggerCharacters: [')']}),
         // Blocks folding: the server's (`QUERY.FOLDING`).
+        // No answer (asked as the file opens, while the server's still
+        // reading a big project): asked again a moment later, till one
+        // comes (else VS Code keeps none till the text's changed).
         languages.registerFoldingRangeProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
+            onDidChangeFoldingRanges: foldsChanged.event,
             provideFoldingRanges: async doc => {
                 const answer = await query(QUERY.FOLDING, idOf(doc), {line: 0, character: 0})
+                if (!answer) setTimeout(() => foldsChanged.fire(), FOLDS_AGAIN_MS)
                 return (answer?.text ?? '').split('\n').filter(Boolean).map(l => new FoldingRange(...l.split(' ').map(Number)))
             },
         }),
