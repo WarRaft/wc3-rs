@@ -750,7 +750,10 @@
             }
         }
         const [v0, v1] = e.vertices
-        if (e.shape === 0 || e.shape === 1) {
+        if (!v0) return out
+        // A box; the game's version's 1 and 3 (a vertex of x and y alone,
+        // what they are in the game not known) as a box of what's given.
+        if (e.shape === 0 || e.shape === 1 || (e.shape !== 2 && !v1)) {
             const lo = v0.map((v, k) => Math.min(v, (v1 ?? v0)[k]))
             const hi = v0.map((v, k) => Math.max(v, (v1 ?? v0)[k]))
             const c = (x, y, z) => [x ? hi[0] : lo[0], y ? hi[1] : lo[1], z ? hi[2] : lo[2]]
