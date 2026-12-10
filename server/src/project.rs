@@ -340,6 +340,7 @@ impl Project {
             source,
             string_limit: settings.string_limit.unwrap_or(vanilla.string_limit),
             concat_limit: settings.concat_limit.unwrap_or(vanilla.concat_limit),
+            strict: false,
         }
     }
 

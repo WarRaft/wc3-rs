@@ -535,7 +535,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
             // Read through its textmacros (`textmacro_expansion`): what it
             // makes is said back where it's caused.
             let source = expansion.map_or(text, |e| e.map.text.as_str());
-            let options = Project::jass_lint_options(&settings, Some(source));
+            let options = jass_rs::lint::Options { strict: dialect == jass_rs::Dialect::Strict, ..Project::jass_lint_options(&settings, Some(source)) };
             let back = |p: (usize, usize)| expansion.map_or((p.0, p.1, None), |e| e.back(p.0, p.1));
             jass_rs::parse_with(source, dialect).map_err(|mut err| {
                 let (line, col, note) = back((err.line, err.col));
@@ -919,6 +919,14 @@ pub fn names(doc: &Document, project: Option<&Project>, program: &jass_rs::Progr
     let lines = LineIndex::new(text);
     let out = Out { text, lines: &lines };
     let mut found = jass_rs::names::check(program, env);
+    // Strict JASS: a local left holding a handle, the game's leak.
+    let strict = doc.language == Language::Jass && jass_dialect(doc, project) == jass_rs::Dialect::Strict;
+    if strict {
+        found.extend(jass_rs::leak::check(program, env).into_iter().map(|mut d| {
+            d.level = parser_rs::Level::Error;
+            d
+        }));
+    }
     let mut at_macros = Vec::new();
     if let Some(e) = expansion {
         found = found

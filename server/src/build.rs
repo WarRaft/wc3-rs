@@ -148,7 +148,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         let text = |n: &str| read(n).map(crate::document::decode).unwrap_or_default();
         // AngelScript's: common.j's names in Jass::, what's used of Blizzard.j.
         let (common_j, blizzard_j) = if b.script == wc3_build::jass::Script::AngelScript { (text("Scripts\\common.j"), text("Scripts\\Blizzard.j")) } else { Default::default() };
-        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j };
+        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j, game_types: read("Scripts\\common.j").map(|b| wc3_build::from_jass::types(&crate::document::decode(b))).unwrap_or_default() };
         // The game's declarations: an overload's arguments' types by them.
         let game_declared = game_declarations(&read, false);
         let env: Vec<&jass_rs::names::Declarations> = game_declared.iter().collect();

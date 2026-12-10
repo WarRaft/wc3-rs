@@ -861,6 +861,11 @@ warned with these names).
   `ExecuteFunc("name")` (a name known only at run time keeps them all) or
   a class's methods, and globals nothing reachable reads or sets, left
   out (Diablo III beta with `inline` too: 53 functions, 66 globals).
+- Always, for `script=jass`: a local of a handle's type (by `extends`
+  back to `handle` in the game's `common.j`) is set to null before each
+  `return` and at its function's end, the game's VM's leak made up for
+  in the build; the code (jass-vm) writes no nulls of its own. A returned
+  local goes through a global `wc3__ret_<type>`.
 - `uglify=1`: everything not the game's (natives, `common.j`,
   `Blizzard.j`, `common.ai`) renamed to the shortest free names (`a`, `b`,
   … `a1`); locals and parameters again per function. A name given as a
@@ -2162,6 +2167,8 @@ strict=error              // a group: every rule of it
 | `empty-function` | JASS | on | a function of no parameters with nothing in it (`main`, `config` aside; one with parameters may be a stub a doc comment declares) |
 | `inline-function` | JASS | on | a function of no parameters doing one thing, called once by name in its own file (project-wide: no other reference, no string, nothing a build makes names it): World Editor's `Trig_X_Func001C` conditions |
 | `unused-assignment` | JASS | on | a value set to a local (a parameter) nothing reads; a handle's set to null aside (shown faded) |
+| `handle-leak` | JASS | on | strict only, an error at the local: a local of a type going back to `handle` (by `extends`, the game's `common.j`'s and UjAPI's types, the code's own) that may still hold one where its function returns or ends, on any way through it (branches joined, loops twice round; a returned one held too). The game's VM lets go of parameters' handles, not locals': the object's id is never given again. A build's `war3map.j` is checked too (its nulls are the build's: `null_handles`) |
+| `redundant-null` | JASS | on | not strict: a local (a parameter) set to null right before a `return` (not one reading it) or its function's end, only other such sets between: the build nulls what the game's VM needs, wc3-run's VM lets go of all |
 | `shadowed-variable` | AngelScript | on | a local hiding an outer variable |
 | `missing-return` | JASS, Zinc, AngelScript | on | a function (or `get`) with a return type that may not return |
 | `infinite-loop` | JASS, Zinc, Lua, AngelScript | **off** | a loop with no way out (`loop` without `exitwhen`, `while (true)` without `break`/`return`) |
@@ -2362,6 +2369,7 @@ redundant-parentheses=0
 | `redundant-set` | not strict | `set` before an assignment |
 | `redundant-local` | not strict | `local` before a local |
 | `redundant-nothing` | not strict | `takes nothing`, `returns nothing` |
+| `redundant-null` | not strict | `redundant-null`'s sets, each alone on its line (a comment there kept) |
 | `redundant-globals` | not strict | `globals` and `endglobals` (each alone on its line; a comment there keeps them), the globals' indentation: jass-vm reads globals anywhere at the top |
 | `unused-global` | not strict | a global the project finds unused (`unused-global`'s warning, on and not suppressed), alone on its line, when its value does at most `@effect read` (`CreateGroup()` stays) |
 | `unused-function` | not strict | a function the project finds unused (`unused-function`'s warning), its lines `function` … `endfunction` (comments above it stay). Fix removes them in every file of the project it fixes; what they alone used goes at the next Fix |
