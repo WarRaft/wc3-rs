@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['split']
+const CURRENT = ['preview-glow']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,30 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'preview-glow', run: async () => {
+            log('A preview with a transparent background (as made for the site): additive light (a glow, particles\' quads) its brightness of opacity, no black boxes. Arcane Vault: drawn over black and over white, its still written')
+            const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+            const view = await host.open(root, 'Buildings\\Human\\ArcaneVault\\ArcaneVault.mdx')
+            const dir = path.join(out, 'preview')
+            fs.mkdirSync(dir, {recursive: true})
+            let r
+            try {
+                for (let i = 0; i < 40; i++) {
+                    await sleep(i ? 500 : 800)
+                    r = await vscode.commands.executeCommand('wc3.model.frames', {
+                        uri: view.document.uri.toString(), square: 256, still: true, to: dir, name: 'vault',
+                        camera: {zoom: 0.8},
+                        show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
+                        frames: {format: 'webp', fps: 15, max: 15, quality: 0.9, angles: 1, transparent: true},
+                    })
+                    if (r?.ok || (r && r.error !== 'nothing drawn')) break
+                }
+            } finally {
+                host.close(view)
+            }
+            log(`  ${JSON.stringify(r)}`)
+            check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
         {name: 'split', run: async () => {
             log('A map\'s script split into files from the button over a .j (wc3.jass.split): triggers with their variables and helpers, JassHelper\'s structs and libraries, cJass\'s, the map\'s, shared functions and globals; nothing lost, the file removed. On a deprotected map\'s script: E2E_SPLIT, else Last Guards\' src/main.j')
             const given = process.env.E2E_SPLIT || '/Volumes/TrascendSSD/Work/Last-Guards/src/main.j'

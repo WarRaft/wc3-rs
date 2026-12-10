@@ -1102,6 +1102,30 @@ void main() { color = v_color; }`
     })
 
     /**
+     * A transparent frame of the same frame drawn over black and over
+     * white: what changed between them is how much shows through. Each
+     * channel's opacity is 1 - (white - black); the pixel's the most of
+     * them, its colour what it adds over black. Additive light (a glow, a
+     * particle's quad) is then its brightness of opacity, not a black box
+     * as drawing over nothing makes it (its alpha written whole).
+     *
+     * @param {Uint8Array} black
+     * @param {Uint8Array} white
+     */
+    function unblend(black, white) {
+        const out = new Uint8Array(black.length)
+        for (let i = 0; i < black.length; i += 4) {
+            let a = 0
+            for (let c = 0; c < 3; c++) a = Math.max(a, 255 - (white[i + c] - black[i + c]))
+            a = Math.max(0, Math.min(255, a))
+            out[i + 3] = a
+            if (a === 0) continue
+            for (let c = 0; c < 3; c++) out[i + c] = Math.min(255, Math.round(black[i + c] * 255 / a))
+        }
+        return out
+    }
+
+    /**
      * The animation's frames inside the frame (see above), each `1 / fps`
      * of a second on from its start, round the model at `angles` angles;
      * each sent to the extension: a WebP still (`webp`), or its pixels.
@@ -1166,24 +1190,27 @@ void main() { color = v_color; }`
             for (let a = 0; a < o.angles; a++) {
                 state.yaw = yaw + a * 2 * Math.PI / o.angles
                 for (let k = 0; k < per; k++) {
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, msFb)
-                    gl.viewport(0, 0, W, H)
-                    if (o.transparent) gl.clearColor(0, 0, 0, 0)
-                    else gl.clearColor(bg[0] ?? 0.1, bg[1] ?? 0.1, bg[2] ?? 0.1, 1)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
                     const {forward, right, up, eye: e} = basis()
                     // (Its end a millisecond before: the frame after it is the first again.)
                     const seconds = Math.min(k / o.fps, Math.max(0, length - 1) / 1000)
-                    objects.once = once()
-                    objects.draw(matrix(), seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, light.now(performance.now() / 1000, false))
-                    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFb)
-                    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb)
-                    gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
-                    // The frame's part (GL's rows bottom up).
-                    gl.readPixels(bx, H - by - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-                    const rgba = new Uint8Array(w * h * 4)
-                    for (let y = 0; y < h; y++) rgba.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
+                    // The frame drawn over a background: its part read (GL's rows bottom up).
+                    const shot = (/** @type {number[]} */ c) => {
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, msFb)
+                        gl.viewport(0, 0, W, H)
+                        gl.clearColor(c[0], c[1], c[2], 1)
+                        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+                        objects.once = once()
+                        objects.draw(matrix(), seconds, {right, up, forward, view: forward, eye: e}, show.gameLight && state.info?.light?.length ? light : null, light.now(performance.now() / 1000, false))
+                        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFb)
+                        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb)
+                        gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+                        gl.readPixels(bx, H - by - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+                        const out = new Uint8Array(w * h * 4)
+                        for (let y = 0; y < h; y++) out.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
+                        return out
+                    }
+                    const rgba = o.transparent ? unblend(shot([0, 0, 0]), shot([1, 1, 1])) : shot([bg[0] ?? 0.1, bg[1] ?? 0.1, bg[2] ?? 0.1])
                     if (o.probe) {
                         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
                             const a = rgba[(y * w + x) * 4 + 3]
