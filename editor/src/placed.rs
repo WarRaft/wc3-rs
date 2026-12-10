@@ -31,90 +31,8 @@ use wc3_server::game::Game;
 use crate::terrain::Draw;
 use crate::types::Types;
 
-/// A texture a layer is drawn with.
-pub mod texture {
-    /// The player's colour (replaceable 1).
-    pub const TEAM_COLOR: i32 = -1;
-    /// Not drawn: a replaceable texture nothing gives.
-    pub const NONE: i32 = -2;
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Layer {
-    /// An index into [`Objects::textures`], or [`texture`]'s.
-    pub texture: i32,
-    pub filter_mode: u32,
-    pub shading: u32,
-    pub alpha: f32,
-    /// Reforged's HD layer (its textures by slot, more than a diffuse
-    /// one): its normal map, ORM (occlusion, roughness, metalness; its
-    /// alpha where team colour goes), emissive, team colour and
-    /// reflections (an environment map) textures, each as
-    /// [`texture`](Self::texture) ([`texture::NONE`] for none).
-    pub hd: bool,
-    pub normal: i32,
-    pub orm: i32,
-    pub emissive: i32,
-    pub team: i32,
-    pub reflections: i32,
-    /// Its texture animation's index (`TXAN`), or -1.
-    pub texture_animation: i32,
-    /// Its texture team glow (replaceable 2): the game's
-    /// `TeamGlow00`'s shape in the player's colour.
-    pub glow: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Geoset {
-    pub positions: Vec<f32>,
-    pub normals: Vec<f32>,
-    pub uvs: Vec<f32>,
-    pub indices: Vec<u16>,
-    pub layers: Vec<Layer>,
-    /// Each vertex's bones and weights (`anim::skin`), when the model's
-    /// bones are baked.
-    pub skin: Vec<u8>,
-    /// Its index in the model: its colour's texel (`anim::Baked`).
-    pub index: u32,
-    /// Reforged's tangents (`TANG`), four a vertex (the fourth the
-    /// bitangent's sign); none without them.
-    pub tangents: Vec<f32>,
-}
-
-/// A model and where it stands.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Model {
-    pub path: String,
-    pub geosets: Vec<Geoset>,
-    /// The box of its vertices, the model's units.
-    pub min: [f32; 3],
-    pub max: [f32; 3],
-    /// Each one placed, [`INSTANCE`] floats: x, y, z (cells, layers),
-    /// angle (radians), scale x, y, z (of the model's units to cells),
-    /// tint r, g, b, the player's colour r, g, b (0-1), kind (0 doodad, 1
-    /// destructable, 2 unit, 3 item), its index in its file, 0.
-    pub instances: Vec<f32>,
-    pub error: String,
-    /// Its `Stand`, baked (`anim::bake`); `None` when nothing moves.
-    pub anim: Option<crate::anim::Baked>,
-    /// Its particle emitters (`particles::emitters`).
-    pub emitters: Vec<crate::particles::Emitter>,
-    /// Its ribbons (`particles::ribbons`).
-    pub ribbons: Vec<crate::particles::Ribbon>,
-}
-
-/// Floats per instance.
-pub const INSTANCE: usize = 16;
-
-/// A texture, RGBA, rows top to bottom.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Texture {
-    pub path: String,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-    pub error: String,
-}
+/// What a model is as the page draws it: mdx-rs `view`'s.
+pub use mdx_rs::view::{texture, Geoset, Layer, Model, Texture, INSTANCE};
 
 /// One thing placed, for [`Objects::pick`] and what it says.
 #[derive(Debug, Clone, PartialEq)]
@@ -696,8 +614,6 @@ pub fn load_parsed(
     beside: Option<&std::path::Path>,
     layers: &[crate::anim::Layer],
 ) -> Model {
-    let mut model = Model { path: path.to_string(), ..Default::default() };
-    let m = m.clone();
     let mut texture = |file: &str| -> i32 {
         let key = file.to_ascii_lowercase();
         if let Some(&i) = texture_of.get(&key) {
@@ -711,112 +627,7 @@ pub fn load_parsed(
         texture_of.insert(key, textures.len() - 1);
         textures.len() as i32 - 1
     };
-    let texs: Vec<i32> = m
-        .textures()
-        .iter()
-        .map(|t| match t.replaceable_id {
-            0 => texture(&t.path.text()),
-            1 => texture::TEAM_COLOR,
-            2 => texture("ReplaceableTextures\\TeamGlow\\TeamGlow00.blp"),
-            id => match replaceable.iter().find(|(r, _)| *r == id) {
-                Some((_, file)) => texture(file),
-                None => texture::NONE,
-            },
-        })
-        .collect();
-    model.anim = crate::anim::bake_layered(&m, rate, layers);
-    model.emitters = crate::particles::emitters(&m, &mut |id, replaceable| match replaceable {
-        1 => texture::TEAM_COLOR,
-        0 => texs.get(id as usize).copied().unwrap_or(texture::NONE),
-        _ => texture::NONE,
-    });
-    model.ribbons = crate::particles::ribbons(&m, &mut |id| texs.get(id as usize).copied().unwrap_or(texture::NONE));
-    let slots = crate::anim::Skeleton::of(&m).slots;
-    let version = m.version();
-    let texanims = m.texture_animations().len();
-    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    // A geoset hidden all through Stand (its alpha 0 in every frame
-    // baked, or at its start when nothing is): not drawn.
-    let hidden = |gi: usize| match &model.anim {
-        Some(a) => {
-            let row = a.bones as usize * crate::anim::BONE + a.geosets as usize * 4;
-            (0..a.frames as usize).all(|f| a.matrices[f * row + a.bones as usize * crate::anim::BONE + gi * 4 + 3] <= 0.0)
-        }
-        None => !m.shown(gi, "Stand"),
-    };
-    let skinned = model.anim.as_ref().is_some_and(|a| a.bones > 0);
-    for (gi, g) in m.geosets().iter().enumerate() {
-        // Reforged's models have each part at four levels of detail (LOD 0
-        // the closest): only the first drawn, as HiveWE does; the others
-        // over it were four times the work.
-        let far = g.lod.as_ref().is_some_and(|(lod, _)| *lod != 0);
-        if far || hidden(gi) || g.uv_sets.is_empty() || g.uv_sets[0].len() != g.vertices.len() || g.normals.len() != g.vertices.len() {
-            continue;
-        }
-        for v in &g.vertices {
-            for k in 0..3 {
-                min[k] = min[k].min(v[k]);
-                max[k] = max[k].max(v[k]);
-            }
-        }
-        let layers = m
-            .materials()
-            .get(g.material_id as usize)
-            .map(|mat| {
-                mat.layers
-                    .iter()
-                    .map(|l| {
-                        let slots = l.textures(version).unwrap_or_default();
-                        let hd = slots.len() > 1;
-                        // A replaceable texture of an HD layer (a tree's):
-                        // its stand-in with the slot's suffix
-                        // (`LordaeronFallTree_Diffuse`, `_Normal`, `_ORM`,
-                        // `_Emissive`), as HiveWE takes it: the texture
-                        // doesn't say which it is, its slot does.
-                        let mut slot = |n: u32| -> i32 {
-                            let Some(t) = slots.iter().find(|t| t.slot == n) else { return texture::NONE };
-                            let rid = m.textures().get(t.texture_id as usize).map_or(0, |x| x.replaceable_id);
-                            if let (true, Some((_, file)), Some(suffix)) = (hd && rid > 1, replaceable.iter().find(|(r, _)| *r == rid), ["_Diffuse", "_Normal", "_ORM", "_Emissive"].get(n as usize)) {
-                                return texture(&format!("{}{suffix}.blp", strip_extension(file)));
-                            }
-                            texs.get(t.texture_id as usize).copied().unwrap_or(texture::NONE)
-                        };
-                        let diffuse = if hd { slot(0) } else { texs.get(l.diffuse(version) as usize).copied().unwrap_or(texture::NONE) };
-                        Layer {
-                            texture: diffuse,
-                            filter_mode: l.filter_mode,
-                            shading: l.shading,
-                            alpha: l.alpha,
-                            hd: slots.len() > 1,
-                            normal: slot(1),
-                            orm: slot(2),
-                            emissive: slot(3),
-                            team: slot(4),
-                            reflections: slot(5),
-                            texture_animation: if (l.texture_animation_id as usize) < texanims { l.texture_animation_id as i32 } else { -1 },
-                            glow: !hd && m.textures().get(l.diffuse(version) as usize).is_some_and(|t| t.replaceable_id == 2),
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        model.geosets.push(Geoset {
-            positions: g.vertices.iter().flatten().copied().collect(),
-            normals: g.normals.iter().flatten().copied().collect(),
-            uvs: g.uv_sets[0].iter().flatten().copied().collect(),
-            indices: g.faces.clone(),
-            layers,
-            skin: if skinned { crate::anim::skin(g, &slots, version) } else { Vec::new() },
-            index: gi as u32,
-            tangents: g.tangents.as_ref().filter(|t| t.len() == g.vertices.len()).map(|t| t.iter().flatten().copied().collect()).unwrap_or_default(),
-        });
-    }
-    // Nothing shown (a model of particles alone): nothing to draw yet,
-    // and nothing to pick.
-    if !model.geosets.is_empty() {
-        (model.min, model.max) = (min, max);
-    }
-    model
+    mdx_rs::view::draw(path, m, replaceable, &mut texture, rate, layers)
 }
 
 #[cfg(test)]

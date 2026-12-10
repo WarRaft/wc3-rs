@@ -1214,64 +1214,8 @@ impl ServerMsg {
                 kind::CLIFFS
             }
             ServerMsg::Objects(o) => {
-                w.u32(o.first_texture);
-                w.u32(o.first_model);
-                w.list(&o.textures, |w, t| {
-                    w.string(&t.path);
-                    w.u32(t.width);
-                    w.u32(t.height);
-                    w.bytes(&t.rgba);
-                    w.string(&t.error);
-                });
-                w.list(&o.models, |w, m| {
-                    w.string(&m.path);
-                    m.min.iter().chain(&m.max).for_each(|v| w.f32(*v));
-                    w.list(&m.geosets, |w, g| {
-                        w.f32s(&g.positions);
-                        w.f32s(&g.normals);
-                        w.f32s(&g.uvs);
-                        w.u16s(&g.indices);
-                        w.list(&g.layers, |w, l| {
-                            w.u32(l.texture as u32);
-                            w.u32(l.filter_mode);
-                            w.u32(l.shading);
-                            w.f32(l.alpha);
-                            w.u8(l.hd as u8 | (l.glow as u8) << 1);
-                            for t in [l.normal, l.orm, l.emissive, l.team, l.reflections, l.texture_animation] {
-                                w.u32(t as u32);
-                            }
-                        });
-                        w.bytes(&g.skin);
-                        w.u32(g.index);
-                        w.f32s(&g.tangents);
-                    });
-                    w.f32s(&m.instances);
-                    w.string(&m.error);
-                    let a = m.anim.clone().unwrap_or_default();
-                    w.u32(a.bones);
-                    w.u32(a.geosets);
-                    w.u32(a.texanims);
-                    w.u32(a.frames);
-                    w.f32(a.fps);
-                    w.f32s(&a.matrices);
-                    w.list(&m.emitters, |w, e| {
-                        w.f32s(&e.params);
-                        w.f32s(&e.segments);
-                        w.f32s(&e.head);
-                        w.f32s(&e.tail);
-                        w.u32(e.texture as u32);
-                        w.f32(e.fps);
-                        w.f32s(&e.frames);
-                    });
-                    w.list(&m.ribbons, |w, r| {
-                        w.f32s(&r.params);
-                        w.f32s(&r.color);
-                        w.u32(r.texture as u32);
-                        w.f32(r.fps);
-                        w.f32s(&r.frames);
-                    });
-                });
-                w.list(&o.notes, |w, n| w.string(n));
+                // mdx-rs `view`'s form (WarRaft's viewer reads it too).
+                w.buf.extend(mdx_rs::view::encode_objects(o.first_texture, o.first_model, &o.textures, &o.models, &o.notes));
                 kind::OBJECTS
             }
             ServerMsg::Picked(p) => {

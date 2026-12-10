@@ -597,7 +597,7 @@ impl Viewer {
         let bind = sequence == BIND_POSE;
         // The frame within the animation, when one's asked for.
         let at = at.filter(|_| !bind).and_then(|f| chosen.and_then(|c| seqs.get(c)).map(|s| f.clamp(s.start, s.end)));
-        let shown = if bind { still(&m) } else { only(&m, chosen) };
+        let shown = if bind { mdx_rs::view::still(&m) } else { mdx_rs::view::only(&m, chosen) };
         // Still: that frame alone, its keys about it in the animation.
         let rate = at.map_or(RATE, crate::anim::Rate::At);
         // Played over it: each its sequence's frames, its root node.
@@ -925,21 +925,6 @@ impl Viewer {
     }
 }
 
-/// `m` with the animation `chosen` its only one, named `Stand` (what the
-/// World Editor's drawing bakes and shows a geoset in).
-fn only(m: &mdx_rs::Model, chosen: Option<usize>) -> mdx_rs::Model {
-    let mut out = m.clone();
-    for c in &mut out.chunks {
-        if let mdx_rs::Chunk::Sequences(v) = c {
-            let picked: Vec<mdx_rs::Sequence> = chosen.and_then(|i| v.get(i).cloned()).into_iter().collect();
-            *v = picked;
-            if let Some(s) = v.first_mut() {
-                s.name = mdx_rs::Fixed::new("Stand", 80);
-            }
-        }
-    }
-    out
-}
 
 /// A key set by a drag in the view (the viewer's own operations, made
 /// `set_key`s here): `node` at `frame` of the animation it's in, its
@@ -957,7 +942,7 @@ fn pose_key(m: &mdx_rs::Model, o: &serde_json::Value) -> Result<mdx_rs::edit::Op
     let globals = m.global_sequences();
     let since = frame - seq.start;
     // Its parent's matrix at the frame.
-    let only = only(m, m.sequences().iter().position(|s| std::ptr::eq(s, seq)));
+    let only = mdx_rs::view::only(m, m.sequences().iter().position(|s| std::ptr::eq(s, seq)));
     let sk = crate::anim::Skeleton::of(&only);
     let tl = crate::anim::Timeline::of(&only);
     let world = sk.world_at(&only, &tl, frame, since);
@@ -1054,13 +1039,6 @@ fn inverse3(m: &crate::anim::Mat) -> [[f32; 3]; 3] {
     ]
 }
 
-/// `m` as its file has it, still: no animations, every geoset shown (no
-/// geoset animations).
-fn still(m: &mdx_rs::Model) -> mdx_rs::Model {
-    let mut out = m.clone();
-    out.chunks.retain(|c| !matches!(c, mdx_rs::Chunk::Sequences(_) | mdx_rs::Chunk::GeosetAnimations(_)));
-    out
-}
 
 /// A JSON string.
 fn json(s: &str) -> String {

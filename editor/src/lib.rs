@@ -10,7 +10,8 @@
 //! - [`textures`]: the ground's and the water's pictures, decoded;
 //! - [`protocol`]: the frames.
 
-pub mod anim;
+/// The animation baked, particles: mdx-rs `view`'s (WarRaft's viewer draws with them too).
+pub use mdx_rs::view::anim;
 pub mod cliffs;
 pub mod constants;
 pub mod edit;
@@ -21,7 +22,7 @@ pub mod minimap;
 pub mod objdata;
 pub mod overlays;
 pub mod pathing;
-pub mod particles;
+pub use mdx_rs::view::particles;
 pub mod picture;
 pub mod placed;
 pub mod png;
