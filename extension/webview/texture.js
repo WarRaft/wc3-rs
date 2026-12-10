@@ -42,7 +42,8 @@ const ZOOM_MAX = 64
 const ZOOM_STEP = 1.25
 
 /** What the page remembers across reloads of the same editor. */
-const state = Object.assign({mip: 0, channels: 'rgba', background: 'checker', zoom: 'fit', flag: 0, view: 'picture'}, vscode.getState() || {})
+// A picture opened anew starts in the zoom mode last chosen in any (fit or 1:1).
+const state = Object.assign({mip: 0, channels: 'rgba', background: 'checker', zoom: document.body.dataset.zoom === '1' ? 1 : 'fit', flag: 0, view: 'picture'}, vscode.getState() || {})
 
 /** Is the texture a pathing map: has it cells? */
 function isPathing() {
@@ -149,6 +150,8 @@ function setZoom(zoom, anchor = null) {
     const ax = anchor ? (anchor.x - rect.left) / before : 0
     const ay = anchor ? (anchor.y - rect.top) / before : 0
     state.zoom = next
+    // Fit or 1:1 chosen: remembered for the pictures opened next.
+    if (next === 'fit' || next === 1) vscode.postMessage({type: 'zoomMode', zoom: next})
     layout()
     if (anchor) {
         const after = scale()

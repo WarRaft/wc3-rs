@@ -74,6 +74,8 @@ function withSetting(text, key, value) {
 
 /** Grid Cut's: where the last grid the viewer saved with is kept. */
 const LAST_GRID = 'wc3.gridCut.last'
+/** The viewer's last zoom mode, `fit` or `1` (1:1): a picture opened next starts in it. */
+const LAST_ZOOM = 'wc3.image.zoom'
 
 /** Grid Cut's arithmetic (`webview/grid.js`, the page's too). */
 const Grid = require('./webview/grid.js')
@@ -163,7 +165,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
 .fa-solid { font-family: "Font Awesome 6 Free"; font-weight: 900; }
 </style>
 <link rel="stylesheet" href="${asset('texture.css')}">
-</head><body>
+</head><body data-zoom="${context.globalState.get(LAST_ZOOM) === 1 ? 1 : 'fit'}">
 <div id="loading" class="message"><p>Decoding…</p></div>
 <div id="error" class="message" hidden><h2>Can't show this picture</h2><p id="error-text"></p></div>
 <div id="viewer" hidden>
@@ -366,6 +368,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             /** The page's message; what it starts, to wait on. */
             function onMessage(msg) {
                 if (msg.type === 'ready') return load()
+                if (msg.type === 'zoomMode') return context.globalState.update(LAST_ZOOM, msg.zoom === 1 ? 1 : 'fit')
                 if (msg.type === 'save') return saveMip(uri, msg.mip, msg.png).catch(fail)
                 if (msg.type === 'convert') return commands.executeCommand('wc3.image.convert', uri).then(undefined, fail)
                 if (msg.type === 'editSave') return saveEdited(msg).catch(fail)
