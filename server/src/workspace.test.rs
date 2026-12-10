@@ -1920,3 +1920,20 @@ fn common_ais_natives_in_a_maps_code() {
     assert!(s.len() == 1 && s[0].starts_with("ai-native: 'UnitAlive' is common.ai's native"), "{s:?}");
     assert!(of("p/t.j").is_empty(), "{r:?}");
 }
+
+/// Merge on the map's own script (a root's war3map.j, the build keeping
+/// it): says to move it into the project's code (Edemium's: the button
+/// did nothing to see).
+#[test]
+fn merge_on_the_map_s_own_script_says_to_move_it() {
+    let tmp = project("ws-merge-own", &[("wc3.bni", "[map]\nroot=map\n")]);
+    let info = w3i_rs::Info { version: 25, name: "Arena".into(), flags: 0x40, players: vec![w3i_rs::Player { number: 0, kind: 1, ..Default::default() }], forces: vec![w3i_rs::Force { players: 1, ..Default::default() }], ..Default::default() }.to_bytes().unwrap();
+    std::fs::create_dir_all(tmp.0.join("map")).unwrap();
+    std::fs::write(tmp.0.join("map/war3map.w3i"), info).unwrap();
+    let script = tmp.0.join("map/war3map.j");
+    std::fs::write(&script, "function config takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n").unwrap();
+    let mut ws = init(&tmp.0);
+    ws.take_reports();
+    let e = ws.merge_views(&path_id(&script)).unwrap_err();
+    assert!(e.contains("the map's own script") && e.contains("sources=src"), "{e}");
+}

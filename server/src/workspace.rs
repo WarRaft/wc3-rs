@@ -1325,6 +1325,11 @@ impl Workspace {
         let project = e.settings.as_deref().filter(|p| !p.roots.is_empty()).ok_or("the file's project has no map")?;
         let made = self.made(project);
         if made.text.is_empty() {
+            // The map's own script (a root's war3map.j): a build keeps it
+            // as it is; merged only once it's the project's code.
+            if e.strict || self.is_map_script(id) {
+                return Err("this is the map's own script (war3map.j in a map root): a build keeps it as it is and makes nothing to merge with. Move it into the project's code (e.g. src/war3map.j, with sources=src under [code] in wc3.bni); the build then makes main and config of the map's files, and Merge takes out what it makes again".into());
+            }
             return Err("a build of this project makes nothing of the map's files".into());
         }
         crate::merge::views(&e.doc.text, &made.text, &made.names)
