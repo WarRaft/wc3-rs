@@ -67,6 +67,17 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.push(("life-405", n));
             }
         }
+        // A boolean against true, false or null written as itself
+        // (`boolean-compare`).
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid))
+            && jass_rs::fix::kind("boolean-compare").is_some_and(&on)
+        {
+            let (text, n) = jass_rs::boolean::apply(&first.text, dialect);
+            if n > 0 {
+                first.text = text;
+                made.push(("boolean-compare", n));
+            }
+        }
         let mut fixed = fixed(&first, ws.settings(fid));
         fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).
