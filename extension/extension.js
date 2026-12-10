@@ -218,6 +218,15 @@ let serverStatus = null
 
 /** @type {import('vscode').DiagnosticCollection} */
 let diagnostics
+/**
+ * Where each file's problems are shown: id → the URI they were set on. A
+ * file's URI changes with what's on disk (a map's file is `wc3map:` while
+ * the map is a file, `file:` once it's gone: turned into a folder,
+ * deleted), so its problems are cleared where they were shown, not where
+ * it would be now.
+ * @type {Map<string, import('vscode').Uri>}
+ */
+const shownAt = new Map()
 
 /** Documents open in the editor that the server knows: id → languageId. */
 const tracked = new Map()
@@ -597,6 +606,10 @@ function onFile(msg) {
     // project's all settings: none, its wc3.bni says them (the view is
     // highlighted, not checked: it repeats [build] as wc3.bni does).
     const uri = uriOf(msg.id)
+    const before = shownAt.get(msg.id)
+    if (before && before.toString() !== uri.toString()) diagnostics.delete(before)
+    if (msg.diagnostics.length) shownAt.set(msg.id, uri)
+    else shownAt.delete(msg.id)
     diagnostics.set(uri, uri.scheme === ALL_SETTINGS_SCHEME || uri.scheme === GAME_SCHEME ? [] : msg.diagnostics.map(d => {
         const [sl, sc, el, ec] = d.range
         const diagnostic = new Diagnostic(new Range(sl, sc, el, ec), d.message, d.severity)
