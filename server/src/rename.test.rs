@@ -268,3 +268,14 @@ fn a_public_name_renamed_with_its_library_s_spelling() {
     got.sort();
     assert_eq!(got, [("lib.j".to_string(), 1, 20, 25), ("lib.j".to_string(), 4, 13, 18), ("out.j".to_string(), 1, 13, 18)]);
 }
+
+/// `ExecuteFunc("Helper")` (or of a constant of "Helper") is a call of
+/// it: renamed with it, in the string, from the string too.
+#[test]
+fn execute_funcs_string_is_renamed_with_its_function() {
+    let user = "globals\n    constant string NAME = \"Helper\"\nendglobals\nfunction Main takes nothing returns nothing\n    call ExecuteFunc(\"Helper\")\n    call ExecuteFunc(NAME)\nendfunction\n";
+    let (tmp, ws) = workspace("ren-exec", &[("lib.j", LIB), ("main.j", user)]);
+    let want = vec![("lib.j".into(), 0, 9), ("main.j".into(), 1, 28), ("main.j".into(), 4, 22)];
+    assert_eq!(edits(&ren(&ws, &tmp, "lib.j", 0, 10, "Assist")), want);
+    assert_eq!(edits(&ren(&ws, &tmp, "main.j", 4, 24, "Assist")), want);
+}

@@ -838,6 +838,31 @@ impl Out<'_> {
     }
 }
 
+/// What `ExecuteFunc` calls in `program`, where the name is one literal
+/// written as a function's name: a reference to the function there (so
+/// it's renamed, found, used with it).
+fn execute_references(program: &jass_rs::Program) -> Vec<Occurrence> {
+    let ident = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    jass_rs::execute::calls(program)
+        .into_iter()
+        .filter_map(|c| {
+            let (name, at) = (c.name?, c.literal?);
+            ident(&name).then(|| Occurrence {
+                name,
+                line: at.start_line,
+                col: at.start_col,
+                end_col: at.end_col,
+                kind: parser_rs::SymbolKind::Function,
+                declaration: false,
+                scope: parser_rs::Scope::Project,
+                namespace: String::new(),
+                qualifier: None,
+                public: None,
+            })
+        })
+        .collect()
+}
+
 /// Lint diagnostics found outside a file's own analysis (the project's
 /// `unused-function`, `unused-global`): under its lint settings, as the
 /// editor shows them.
@@ -981,10 +1006,17 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
             // Read through its preprocessors: its names as they make them
             // (cJass's `nothing F() { }` declares `F`), each where it's
             // written in this file; a macro's body's are the macro's.
-            let symbols = match expansion {
+            let mut symbols = match expansion {
                 Some(e) => written_symbols(e, jass_rs::symbols_around(&e.map.text, dialect, around)),
                 None => symbols,
             };
+            // `ExecuteFunc("F")` (or of a constant, a local set once, of
+            // "F"): a call of F, written in that string.
+            if expansion.is_none()
+                && let Some(p) = program.as_deref()
+            {
+                symbols.extend(execute_references(p));
+            }
             (tokens, symbols)
         }
         Language::Zinc => {

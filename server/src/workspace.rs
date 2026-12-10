@@ -1094,15 +1094,18 @@ impl Workspace {
     /// The functions and globals the JASS files `ids` (a project's code,
     /// not strict) declare that nothing uses: no reference in any file of
     /// code they see, no word of what a build makes of the map's files
-    /// (World Editor's triggers call and set them), no string of the
-    /// code (`ExecuteFunc("F")`). By name alone: a name used anywhere is
+    /// (World Editor's triggers call and set them), no `ExecuteFunc` whose
+    /// name is told as the map is built (`jass_rs::execute`). By name alone: a name used anywhere is
     /// used. `main`, `config` and what a build makes (`made-by-build`'s)
     /// aren't said. A warning each, at its name.
     fn check_unused(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
         use parser_rs::{Scope, SymbolKind};
         let mut out = Vec::new();
         // The names used, per set of files seen (one project's files see the same).
-        let mut used_of: HashMap<Vec<String>, Arc<HashSet<String>>> = HashMap::new();
+        // The names used (as code), and the words of strings (a global's
+        // name in `TriggerRegisterVariableEvent`); the functions declared.
+        type Used = (HashSet<String>, HashSet<String>, HashSet<String>);
+        let mut used_of: HashMap<Vec<String>, Arc<Used>> = HashMap::new();
         for id in ids {
             let Some(e) = self.files.get(id) else { continue };
             if e.game || e.strict || e.settings.is_none() || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(id) || is_view(id) {
@@ -1115,7 +1118,7 @@ impl Workspace {
                 .filter(|o| o.declaration && o.scope == Scope::Project && matches!(o.kind, SymbolKind::Function | SymbolKind::Global | SymbolKind::Constant))
                 .filter(|o| o.name != "main" && o.name != "config")
                 .collect();
-            if declared.is_empty() {
+            if declared.is_empty() && !e.doc.text.contains("ExecuteFunc") {
                 out.push((id.clone(), Vec::new()));
                 continue;
             }
@@ -1125,33 +1128,54 @@ impl Workspace {
             let used = used_of
                 .entry(seen)
                 .or_insert_with(|| {
-                    let mut used = HashSet::new();
+                    let (mut used, mut strings, mut functions) = (HashSet::new(), HashSet::new(), HashSet::new());
                     for (fid, _, symbols) in self.scope(id) {
-                        for o in symbols.iter().filter(|o| !o.declaration) {
+                        for o in symbols {
+                            if o.declaration {
+                                if matches!(o.kind, SymbolKind::Function | SymbolKind::Native) {
+                                    functions.insert(o.symbol_name().to_string());
+                                }
+                                continue;
+                            }
                             used.insert(o.symbol_name().to_string());
                             used.insert(o.name.clone());
                         }
                         if let Some(f) = self.files.get(fid) {
                             for l in &f.literals {
-                                used.extend(words(&l.text).map(String::from));
+                                strings.extend(words(&l.text).map(String::from));
                             }
+                        }
+                        // What `ExecuteFunc` calls, told as the map is built ("A" + "B" too).
+                        if let Some(p) = self.files.get(fid).and_then(|f| f.program.as_deref()) {
+                            used.extend(jass_rs::execute::calls(p).into_iter().filter_map(|c| c.name));
                         }
                     }
                     if let Some(m) = &made {
                         used.extend(words(&m.text).map(String::from));
                     }
-                    Arc::new(used)
+                    Arc::new((used, strings, functions))
                 })
                 .clone();
+            let (used, strings, functions) = &*used;
             let made_names: HashSet<String> = made.as_ref().map(|m| m.names.clone()).unwrap_or_default();
             let mut found = Vec::new();
             for o in declared {
-                if used.contains(o.symbol_name()) || used.contains(&o.name) || made_names.contains(&o.name) {
+                let global = o.kind != SymbolKind::Function;
+                if used.contains(o.symbol_name()) || used.contains(&o.name) || made_names.contains(&o.name) || (global && strings.contains(&o.name)) {
                     continue;
                 }
                 let (rule, what) = if o.kind == SymbolKind::Function { (parser_rs::rule::UNUSED_FUNCTION, "function") } else { (parser_rs::rule::UNUSED_GLOBAL, "global") };
                 let d = parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col));
                 found.push(d);
+            }
+            // `ExecuteFunc` of a name told as the map is built that no
+            // function has: it calls nothing (where the game's scripts are
+            // seen: their functions are names too).
+            if let Some(p) = e.program.as_deref().filter(|_| functions.contains("ExecuteFunc")) {
+                for c in jass_rs::execute::calls(p) {
+                    let Some(name) = c.name.filter(|n| !functions.contains(n)) else { continue };
+                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc(\"{name}\"): no function '{name}' is declared: it calls nothing"), c.line).at(c.literal.unwrap_or(c.arg)));
+                }
             }
             out.push((id.clone(), analysis::project_lint(&e.doc, e.settings.as_deref(), found)));
         }

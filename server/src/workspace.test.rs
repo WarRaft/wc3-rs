@@ -1862,7 +1862,7 @@ fn natives_named_elsewhere_are_the_default_library() {
 #[test]
 fn what_nothing_uses_is_said() {
     let a_text = "globals\n    integer used = 0\n    integer lonely = 0\nendglobals\nfunction Called takes nothing returns nothing\nendfunction\nfunction ByName takes nothing returns nothing\nendfunction\nfunction Nobody takes nothing returns nothing\n    set used = 1\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
-    let b_text = "function B takes nothing returns nothing\n    call Called()\n    call ExecuteFunc(\"ByName\")\nendfunction\nfunction config takes nothing returns nothing\n    call B()\nendfunction\n";
+    let b_text = "globals\n    constant string PART = \"By\"\nendglobals\nfunction B takes nothing returns nothing\n    call Called()\n    call ExecuteFunc(PART + \"Name\")\nendfunction\nfunction config takes nothing returns nothing\n    call B()\nendfunction\n";
     let tmp = project("ws-unused", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", a_text), ("b.j", b_text)]);
     let (a, b) = (tmp.0.join("a.j"), tmp.0.join("b.j"));
     let mut ws = init(&tmp.0);
