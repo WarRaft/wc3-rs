@@ -1,16 +1,16 @@
-//! Where a declaration's block ends: a function from `function` to
-//! `endfunction`, a struct, a library ... For the outline's and sticky
-//! scroll's ranges (`QueryKind::DocumentSymbols`), worked out from the
-//! text alone, so a file that doesn't parse has them too.
+//! A file's blocks, by its language's crate, all one model
+//! (`parser_rs::blocks`): `jass_rs::blocks` (JASS's words and cJass's
+//! `{ }`), `zinc_rs::blocks`, `as_rs::blocks` (`{ }`), `lua_rs::blocks`
+//! (`function` ... `end`, `repeat` ... `until`). From them: where a
+//! declaration's block ends (outline, sticky scroll), what folds, what
+//! function a line is in; what a line break closes is the crates'
+//! `close_after` (`index.rs`, query `close`). Worked out by tokens, so a
+//! file that doesn't parse has them too.
 //!
-//! - **JASS, vJASS:** `jass_rs::blocks`, by tokens (the formatter's and
-//!   a line break's closing too: one model, `parser_rs::blocks`).
-//! - **cJass, Zinc, AngelScript:** the first `{` after the name (before a
-//!   `;`: a prototype has none) to its `}`.
-//! - **Lua:** a `function` to its `end`, counting `function` `if` `do`
-//!   `repeat` against `end` `until`.
-//!
-//! Strings and comments are skipped. No block found: `None`.
+//! A declaration's block: JASS's the word block on its line of its kind
+//! (`function` ... `endfunction`); a `{ }` one's the `{` its statement
+//! has after the name (`parser_rs::blocks::body`: none for a prototype,
+//! `function f();`); Lua's the `function` on its line.
 //!
 //! Worked out once a file is analyzed, with its symbols ([`Blocks`], the
 //! workspace's per file): the outline, sticky scroll, folding, what
@@ -39,14 +39,13 @@ impl Blocks {
     /// The blocks of `text` (version `version`), its declarations' among
     /// `symbols` (its analysis').
     pub fn of(text: &str, language: Language, dialect: jass_rs::Dialect, version: i32, symbols: &[Occurrence]) -> Blocks {
-        let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
-        let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, dialect));
+        let found = Found::of(text, language, dialect);
         let ends = symbols
             .iter()
             .filter(|o| o.declaration)
-            .filter_map(|o| end_in(&lines, language, jass.as_deref(), o.kind, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
+            .filter_map(|o| found.end(o.kind, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
             .collect();
-        Blocks { version, ends, folds: folds_in(&lines, language, jass.as_deref()) }
+        Blocks { version, ends, folds: found.folds(text, language) }
     }
 
     /// The last line of the block `o` (a declaration) opens.
@@ -66,224 +65,83 @@ impl Blocks {
     }
 }
 
+/// A file's blocks by its language: its words' and its `{ }`.
+struct Found {
+    language: Language,
+    words: Vec<Block>,
+    braces: Vec<Block>,
+}
+
+impl Found {
+    fn of(text: &str, language: Language, dialect: jass_rs::Dialect) -> Found {
+        let (words, braces) = match language {
+            Language::Jass => (jass_rs::blocks::blocks(text, dialect), jass_rs::blocks::braces(text)),
+            Language::Zinc => (Vec::new(), zinc_rs::blocks::blocks(text)),
+            Language::AngelScript => (Vec::new(), as_rs::blocks::blocks(text)),
+            Language::Lua => (lua_rs::blocks::blocks(text), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        Found { language, words, braces }
+    }
+
+    /// The last line of the block of a declaration of `kind` whose name
+    /// is at `line` and ends at codepoint column `end_col`.
+    fn end(&self, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
+        use SymbolKind as K;
+        if !matches!(kind, K::Function | K::Method | K::Library | K::Struct | K::Interface | K::Module | K::Namespace | K::Class | K::Enum) {
+            return None;
+        }
+        let word = |opener: &str| self.words.iter().find(|b| b.line == line && b.opener == opener).and_then(|b| b.end);
+        let brace = || parser_rs::blocks::body(&self.braces, line, end_col).and_then(|b| b.end);
+        match self.language {
+            Language::Jass => {
+                let opener = match kind {
+                    K::Function => "function",
+                    K::Method => "method",
+                    K::Library => "library",
+                    K::Namespace => "scope",
+                    K::Struct => "struct",
+                    K::Interface => "interface",
+                    K::Module => "module",
+                    _ => "",
+                };
+                word(opener).or_else(brace)
+            }
+            Language::Lua => word("function"),
+            _ => brace(),
+        }
+    }
+
+    /// What folds ([`folds`]).
+    fn folds(&self, text: &str, language: Language) -> Vec<(usize, usize)> {
+        let mut out = parser_rs::blocks::folds(&self.words);
+        out.extend(parser_rs::blocks::folds(&self.braces));
+        let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+        comment_folds(&lines, language == Language::Lua, &mut |a, b| {
+            if b > a + 1 {
+                out.push((a, b));
+            }
+        });
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
 /// The last line (1-based) of the block declared at `line` by the name
-/// ending at codepoint column `end_col` (1-based, exclusive).
-/// (JASS read as vJASS.)
+/// ending at codepoint column `end_col` (1-based, exclusive). (JASS read
+/// as vJASS.)
 pub fn end_line(text: &str, language: Language, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
-    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
-    let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, jass_rs::Dialect::VJass));
-    end_in(&lines, language, jass.as_deref(), kind, line, end_col)
-}
-
-fn end_in(lines: &[&str], language: Language, jass: Option<&[Block]>, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
-    use SymbolKind as K;
-    if !matches!(kind, K::Function | K::Method | K::Library | K::Struct | K::Interface | K::Module | K::Namespace | K::Class | K::Enum) {
-        return None;
-    }
-    match language {
-        Language::Jass => jass.and_then(|b| jass_end(b, kind, line)).or_else(|| braces(lines, line, end_col)),
-        Language::Zinc | Language::AngelScript => braces(&lines, line, end_col),
-        Language::Lua => lua(&lines, line, end_col),
-        _ => None,
-    }
-}
-
-/// A JASS declaration's block, of `kind` opened at `line`: its end.
-fn jass_end(blocks: &[Block], kind: SymbolKind, line: usize) -> Option<usize> {
-    let opener = match kind {
-        SymbolKind::Function => "function",
-        SymbolKind::Method => "method",
-        SymbolKind::Library => "library",
-        SymbolKind::Namespace => "scope",
-        SymbolKind::Struct => "struct",
-        SymbolKind::Interface => "interface",
-        SymbolKind::Module => "module",
-        _ => return None,
-    };
-    blocks.iter().find(|b| b.line == line && b.opener == opener)?.end
-}
-
-/// Each character of `lines` from `line` (1-based) at codepoint column
-/// `col` (1-based) on, outside strings and comments, with its line
-/// (1-based): `--` comments for Lua, `//` and `/* */` else.
-fn code(lines: &[&str], line: usize, col: usize, lua: bool) -> Vec<(usize, usize, char)> {
-    let mut out = Vec::new();
-    let mut block = false;
-    for (n, l) in lines.iter().enumerate().skip(line - 1) {
-        let chars: Vec<char> = l.chars().collect();
-        let mut i = if n + 1 == line { col.saturating_sub(1) } else { 0 };
-        while i < chars.len() {
-            let c = chars[i];
-            let next = chars.get(i + 1).copied();
-            if block {
-                if c == '*' && next == Some('/') {
-                    block = false;
-                    i += 1;
-                }
-            } else if (!lua && c == '/' && next == Some('/')) || (lua && c == '-' && next == Some('-')) {
-                break;
-            } else if !lua && c == '/' && next == Some('*') {
-                block = true;
-                i += 1;
-            } else if c == '"' || c == '\'' {
-                i += 1;
-                while i < chars.len() && chars[i] != c {
-                    i += if chars[i] == '\\' { 2 } else { 1 };
-                }
-            } else {
-                out.push((n + 1, i, c));
-            }
-            i += 1;
-        }
-    }
-    out
-}
-
-fn braces(lines: &[&str], line: usize, col: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (n, _, c) in code(lines, line, col, false) {
-        match c {
-            ';' if depth == 0 => return None,
-            '{' => depth += 1,
-            '}' if depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(n);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn lua(lines: &[&str], line: usize, col: usize) -> Option<usize> {
-    // From the line's start: `function` before the name opens it.
-    let _ = col;
-    let mut depth = 0usize;
-    let mut word = String::new();
-    let mut last = 0;
-    let take = |w: &str, n: usize, depth: &mut usize| -> Option<usize> {
-        match w {
-            "function" | "if" | "do" | "repeat" => *depth += 1,
-            "end" | "until" if *depth > 0 => {
-                *depth -= 1;
-                if *depth == 0 {
-                    return Some(n);
-                }
-            }
-            _ => {}
-        }
-        None
-    };
-    for (n, _, c) in code(lines, line, 1, true) {
-        if n != last && !word.is_empty() {
-            if let Some(e) = take(&word, last, &mut depth) {
-                return Some(e);
-            }
-            word.clear();
-        }
-        last = n;
-        if c.is_alphanumeric() || c == '_' {
-            word.push(c);
-        } else if !word.is_empty() {
-            if let Some(e) = take(&word, n, &mut depth) {
-                return Some(e);
-            }
-            word.clear();
-        }
-    }
-    if !word.is_empty() { take(&word, last, &mut depth) } else { None }
+    Found::of(text, language, jass_rs::Dialect::VJass).end(kind, line, end_col)
 }
 
 /// The blocks of `text` that fold, each its first line and its closer's
 /// (1-based: what folds is between, the closer stays shown; an `if`'s
-/// part's closer its `elseif` / `else`): JASS's by their words (`function`,
-/// `if` to `elseif` / `else` / `endif`, `loop`, `globals`, `struct`,
-/// `library`, `//! textmacro` ...), braces (cJass, Zinc, AngelScript),
-/// Lua's `function` `if` `do` `repeat` to `end` `until`; a `/* */`
-/// comment over lines. Nothing between: none.
+/// part's closer its `elseif` / `else`): its blocks
+/// (`parser_rs::blocks::folds`), and a `/* */` comment over lines.
+/// Nothing between: none.
 pub fn folds(text: &str, language: Language, dialect: jass_rs::Dialect) -> Vec<(usize, usize)> {
-    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
-    let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, dialect));
-    folds_in(&lines, language, jass.as_deref())
-}
-
-fn folds_in(lines: &[&str], language: Language, jass: Option<&[Block]>) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut push = |a: usize, b: usize| {
-        if b > a + 1 {
-            out.push((a, b));
-        }
-    };
-    match language {
-        Language::Jass => {
-            for (a, b) in parser_rs::blocks::folds(jass.unwrap_or_default()) {
-                push(a, b);
-            }
-            brace_folds(lines, &mut push);
-        }
-        Language::Zinc | Language::AngelScript => brace_folds(&lines, &mut push),
-        Language::Lua => lua_folds(&lines, &mut push),
-        _ => {}
-    }
-    comment_folds(&lines, language == Language::Lua, &mut push);
-    out.sort();
-    out.dedup();
-    out
-}
-
-fn brace_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
-    if lines.is_empty() {
-        return;
-    }
-    let mut open = Vec::new();
-    for (n, _, c) in code(lines, 1, 1, false) {
-        match c {
-            '{' => open.push(n),
-            '}' => {
-                if let Some(a) = open.pop() {
-                    push(a, n);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn lua_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
-    if lines.is_empty() {
-        return;
-    }
-    let mut open = Vec::new();
-    let mut word = String::new();
-    let mut last = 0;
-    let mut take = |w: &str, n: usize, open: &mut Vec<usize>| match w {
-        "function" | "if" | "do" | "repeat" => open.push(n),
-        "end" | "until" => {
-            if let Some(a) = open.pop() {
-                push(a, n);
-            }
-        }
-        _ => {}
-    };
-    // `while x do`, `for ... do`: their `do` opens.
-    for (n, _, c) in code(lines, 1, 1, true) {
-        if n != last && !word.is_empty() {
-            take(&word, last, &mut open);
-            word.clear();
-        }
-        last = n;
-        if c.is_alphanumeric() || c == '_' {
-            word.push(c);
-        } else if !word.is_empty() {
-            take(&word, n, &mut open);
-            word.clear();
-        }
-    }
-    if !word.is_empty() {
-        take(&word, last, &mut open);
-    }
+    Found::of(text, language, dialect).folds(text, language)
 }
 
 /// `/* ... */` (Lua's `--[[ ... ]]`) over lines.

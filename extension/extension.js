@@ -4005,19 +4005,22 @@ function registerMade(context) {
 
 /**
  * A line broken after a block's opener closes what's left open there
- * (the server's `close`: `jass_rs::blocks`, the formatter's blocks):
- * `loop` gets `endloop` under it, `if x` its `then` and `endif`, a
- * `//! textmacro` its `//! endtextmacro`. The new line goes one level in
- * (the formatter's level), the closer at the opener's; the cursor stays on
- * the new line. Not on undo or redo, nor when the line broken left text
- * on the new line.
+ * (the server's `close`: each language's `blocks::close_after`, the same
+ * blocks as folding and formatting): JASS's `loop` gets `endloop` under
+ * it, `if x` its `then` and `endif`, a `//! textmacro` its
+ * `//! endtextmacro`; Lua's `function f()` its `end`, `while x` its `do`
+ * and `end`, `repeat` its `until`; a `{` left open (Zinc, AngelScript,
+ * cJass) its `}`. The closer stands at the opener's line's indent, the
+ * new line one unit in, the cursor on it. Not on undo or redo, nor when
+ * the line broken left text on the new line.
  */
 function registerCloseBlocks(context) {
+    const languages = new Set(['jass', 'zinc', 'angelscript', 'lua'])
     context.subscriptions.push(workspace.onDidChangeTextDocument(async e => {
         if (e.reason !== undefined) return
         const editor = window.activeTextEditor
         const doc = e.document
-        if (!editor || editor.document !== doc || doc.languageId !== 'jass' || e.contentChanges.length !== 1) return
+        if (!editor || editor.document !== doc || !languages.has(doc.languageId) || e.contentChanges.length !== 1) return
         const c = e.contentChanges[0]
         if (c.rangeLength !== 0 || !/^\r?\n[ \t]*$/.test(c.text)) return
         const line = c.range.start.line
@@ -4028,14 +4031,16 @@ function registerCloseBlocks(context) {
         if (!answer?.text || doc.version !== version || window.activeTextEditor !== editor) return
         const v = JSON.parse(answer.text)
         const unit = editor.options.insertSpaces ? ' '.repeat(Number(editor.options.tabSize) || 4) : '\t'
-        const indent = unit.repeat(v.level + 1)
+        const opener = doc.lineAt(line).text
+        const base = opener.slice(0, opener.length - opener.trimStart().length)
+        const indent = base + unit
         const ok = await editor.edit(b => {
-            if (v.then != null) {
+            if (v.insert) {
                 // Codepoints to the editor's UTF-16 columns.
-                const col = [...doc.lineAt(line).text].slice(0, v.then).join('').length
-                b.insert(new Position(line, col), ' then')
+                const col = [...opener].slice(0, v.at).join('').length
+                b.insert(new Position(line, col), v.insert)
             }
-            if (v.closer) b.replace(doc.lineAt(inside).range, `${indent}\n${unit.repeat(v.level)}${v.closer}`)
+            if (v.closer) b.replace(doc.lineAt(inside).range, `${indent}\n${base}${v.closer}`)
         }, {undoStopBefore: false, undoStopAfter: true})
         if (ok && v.closer) {
             const at = new Position(inside, indent.length)

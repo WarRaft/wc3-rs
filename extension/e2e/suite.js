@@ -152,6 +152,35 @@ async function steps(only) {
             await shot('close-blocks')
             await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             fs.rmSync(file, {force: true})
+
+            // Lua: `end`, a `while`'s `do`.
+            const lua = path.join(root, 'src', 'close.lua')
+            fs.writeFileSync(lua, '')
+            const le = await vscode.window.showTextDocument(vscode.Uri.file(lua))
+            await sleep(2500)
+            const lt = () => le.document.getText().replace(/\r/g, '')
+            await type('function f()')
+            await enter()
+            await until(() => lt().includes('end'), 'end', 5000)
+            await type('while x')
+            await enter()
+            await until(() => lt().includes('do'), 'do', 5000)
+            check(lt() === 'function f()\n    while x do\n        \n    end\nend', `Lua closed: ${JSON.stringify(lt())}`)
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            fs.rmSync(lua, {force: true})
+
+            // Zinc: a `{` left open (one typed VS Code closes itself).
+            const zn = path.join(root, 'src', 'close.zn')
+            fs.writeFileSync(zn, 'library A {\n    function f() {\n}\n')
+            const ze = await vscode.window.showTextDocument(vscode.Uri.file(zn))
+            await sleep(2500)
+            ze.selection = new vscode.Selection(1, 18, 1, 18)
+            await vscode.commands.executeCommand('type', {text: '\n'})
+            const zt = () => ze.document.getText().replace(/\r/g, '')
+            await until(() => (zt().match(/}/g) || []).length === 2, 'the second }', 5000)
+            check(zt() === 'library A {\n    function f() {\n        \n    }\n}\n', `Zinc closed: ${JSON.stringify(zt())}`)
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            fs.rmSync(zn, {force: true})
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

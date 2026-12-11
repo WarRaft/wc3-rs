@@ -526,19 +526,22 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         // and the file with the merged text put back (`merge apply`, the
         // text after the line): JSON, `{left, right}`, `{text}` or `{error}`.
         // A line broken after the line at `pos` (`close`): what's left open
-        // there closed (`jass_rs::blocks::close_after`): JSON, the closer
-        // (`endloop` ...) and where the opener's missing `then` goes
-        // (0-based column, codepoints), the opener's level; or nothing.
+        // there closed (the language's `blocks::close_after`: JASS's,
+        // Zinc's, AngelScript's, Lua's): JSON, the closer (`endloop`, `}`,
+        // `end` ...) and what the opener's line lacks (`then`, `do`) with
+        // its 0-based column (codepoints); or nothing.
         QueryKind::Content if query == "close" => {
-            let text = ws.file(id).filter(|(doc, _)| doc.language == Language::Jass).and_then(|(doc, _)| {
-                let dialect = crate::analysis::jass_dialect(doc, ws.settings(id));
+            let text = ws.file(id).and_then(|(doc, _)| {
                 let line = pos.line as usize + 1;
-                let c = jass_rs::blocks::close_after(&doc.text, dialect, line)?;
-                // The opener's level (the formatter's): the closer's; the
-                // line inside, one more.
-                let levels = parser_rs::blocks::levels(&jass_rs::blocks::blocks(&doc.text, dialect), parser_rs::format::line_count(&doc.text));
-                let level = levels.get(line - 1).copied().unwrap_or(0);
-                Some(serde_json::json!({"closer": c.closer, "then": c.then_at.map(|col| col - 1), "level": level}).to_string())
+                let c = match doc.language {
+                    Language::Jass => jass_rs::blocks::close_after(&doc.text, crate::analysis::jass_dialect(doc, ws.settings(id)), line),
+                    Language::Zinc => zinc_rs::blocks::close_after(&doc.text, line),
+                    Language::AngelScript => as_rs::blocks::close_after(&doc.text, line),
+                    Language::Lua => lua_rs::blocks::close_after(&doc.text, line),
+                    _ => None,
+                }?;
+                let (at, insert) = c.insert.map_or((None, None), |(col, text)| (Some(col - 1), Some(text)));
+                Some(serde_json::json!({"closer": c.closer, "at": at, "insert": insert}).to_string())
             });
             return Answer { locations: Vec::new(), text: text.unwrap_or_default() };
         }
