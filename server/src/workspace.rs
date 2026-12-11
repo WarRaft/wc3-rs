@@ -1074,7 +1074,7 @@ impl Workspace {
             }
             // A map's custom script: what World Editor's script declares
             // for it too.
-            let map = self.map_declarations(id);
+            let map = self.map_declarations(id).or_else(|| self.placed_declarations(id));
             if let Some(d) = &map {
                 env.push(d);
             }
@@ -1625,6 +1625,33 @@ impl Workspace {
         let types = names.as_ref().and_then(|n| n.types.as_ref());
         for (name, ty) in self.map_names(dir, types).iter() {
             text += &format!("{ty} {name}\n");
+        }
+        text += "endglobals\n";
+        Some(jass_rs::names::Declarations::of(&jass_rs::parse(&text).ok()?))
+    }
+
+    /// What a build declares for a project's code (not strict) of the
+    /// things its map's roots place and name (`gg_unit_h000_0004`,
+    /// `gg_rct_`, `gg_dest_`, `gg_cam_`, sounds: [`Workspace::map_names`]),
+    /// every root's (a later root's file replaces an earlier one's: the
+    /// names of each root that has it, the build's being the last's).
+    /// `None` without roots.
+    fn placed_declarations(&self, id: &str) -> Option<jass_rs::names::Declarations> {
+        let e = self.files.get(id).filter(|e| !e.game && !e.strict)?;
+        let project = e.settings.as_deref().filter(|p| !p.roots.is_empty())?;
+        let names = self.names.peek(&crate::game::Lookup::of(project));
+        let types = names.as_ref().and_then(|n| n.types.as_ref());
+        let mut seen = HashSet::new();
+        let mut text = String::from("globals\n");
+        for root in project.roots.iter().rev() {
+            for (name, ty) in self.map_names(root, types).iter() {
+                if seen.insert(name.clone()) {
+                    text += &format!("{ty} {name}\n");
+                }
+            }
+        }
+        if seen.is_empty() {
+            return None;
         }
         text += "endglobals\n";
         Some(jass_rs::names::Declarations::of(&jass_rs::parse(&text).ok()?))

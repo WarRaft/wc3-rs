@@ -1195,6 +1195,36 @@ fn a_custom_scripts_world_editor_names_from_the_maps_triggers() {
     assert_eq!(errors, ["the variable 'udg_typo' is declared nowhere"]);
 }
 
+/// A project's code names what its map's roots place as a build declares
+/// it (`gg_rct_`, ...): Edemium's, whose main.j had them from World
+/// Editor's script and now has them from the build.
+#[test]
+fn a_projects_code_sees_what_its_map_places() {
+    let tmp = project("ws-placed", &[
+        ("game/Scripts/common.j", "type rect extends handle\nnative RemoveRect takes rect r returns nothing\n"),
+        ("p/src/a.j", "function F takes nothing returns nothing\n    call RemoveRect(gg_rct_Spawn)\n    call RemoveRect(gg_rct_Typo)\nendfunction\n"),
+    ]);
+    std::fs::write(tmp.0.join("p/wc3.bni"), format!("[project]\ngame={}\n[map]\nroot=map\n[code]\nsources=src\n", tmp.0.join("game").display())).unwrap();
+    let mut regions = w3r_rs::Regions::new();
+    regions.regions.push(w3r_rs::Region::new("Spawn", -256.0, -256.0, 256.0, 256.0, 0));
+    std::fs::create_dir_all(tmp.0.join("p/map")).unwrap();
+    std::fs::write(tmp.0.join("p/map/war3map.w3r"), regions.to_bytes().unwrap()).unwrap();
+    let path = tmp.0.join("p/src/a.j");
+    let mut ws = init(&tmp.0);
+    let errors: Vec<String> = ws
+        .take_reports()
+        .into_iter()
+        .filter_map(|m| match m {
+            ServerMsg::File { id, diagnostics, .. } if id == path_id(&path) => Some(diagnostics),
+            _ => None,
+        })
+        .flatten()
+        .filter(|d| d.level == Level::Error)
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(errors, ["the variable 'gg_rct_Typo' is declared nowhere"]);
+}
+
 /// A project's strict program (`[jass] strict=1`, `file=` lines): its
 /// files are one glued in their order, each seeing those before it (the
 /// game knows a function from its declaration down), wherever they are.
