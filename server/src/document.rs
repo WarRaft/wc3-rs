@@ -2,6 +2,7 @@
 //! through incremental edits, and the position math between the editor's
 //! UTF-16 `(line, character)` and the parsers' 1-based codepoint columns.
 
+use std::sync::{Arc, OnceLock};
 use std::path::{Path, PathBuf};
 
 use parser_rs::ColumnEncoding;
@@ -251,11 +252,61 @@ pub struct Document {
     pub path: Option<PathBuf>,
     /// `text`'s lines, found when first asked for.
     lines: LinesOnce,
+    /// What `text` parses to, each reading found when first asked for.
+    parsed: Parsed,
+}
+
+/// A text's readings, each made once a version when first asked for: the
+/// analysis and every query of the version read the same (a text form's
+/// hints, hover, colors, the trigger editor's views).
+#[derive(Debug, Clone, Default)]
+struct Parsed {
+    bni: OnceLock<Arc<bni_rs::Document>>,
+    trigger: OnceLock<Arc<wtg_rs::text::ParsedTrigger>>,
+    triggers: OnceLock<Arc<wtg_rs::text::Parsed>>,
+    slk: OnceLock<Arc<slk_rs::Document>>,
+    txt2: OnceLock<Arc<txt2_rs::Document>>,
 }
 
 impl Document {
     pub fn new(language: Language, version: i32, text: String, path: Option<PathBuf>) -> Document {
-        Document { language, version, text, path, lines: LinesOnce::default() }
+        Document { language, version, text, path, lines: LinesOnce::default(), parsed: Parsed::default() }
+    }
+
+    /// The text read as BNI, as the server reads its file: triggers'
+    /// text forms, a trigger's own and an AI file's each value the rest of
+    /// its line, calls with their own syntax (`wtg_rs::text::parse_bni`);
+    /// a game's `.txt` / `.ini` as the game ([`bni_reading`]); the rest as
+    /// text forms (`bni_rs::parse_text`).
+    pub fn bni(&self) -> &bni_rs::Document {
+        self.parsed.bni.get_or_init(|| {
+            let path = self.path.as_deref();
+            let calls = path.is_some_and(|p| crate::triggers::has_call_values(p) || crate::ai::is_ai_file(p));
+            Arc::new(if calls { wtg_rs::text::parse_bni(&self.text) } else { bni_rs::Parser::parse_as(&self.text, bni_reading(path), &|_| false) })
+        })
+    }
+
+    /// The text read as one trigger's (`.trg`; `wtg_rs::text::trigger_from_text`,
+    /// without the editor's data).
+    pub fn trigger(&self) -> &wtg_rs::text::ParsedTrigger {
+        self.parsed.trigger.get_or_init(|| Arc::new(wtg_rs::text::trigger_from_text(&self.text, None)))
+    }
+
+    /// The text read as a map's triggers (`.wtg`; `wtg_rs::text::from_text`:
+    /// `from_bni` of [`Document::bni`], a `.wtg`'s read as triggers read
+    /// it), without the editor's data.
+    pub fn triggers(&self) -> &wtg_rs::text::Parsed {
+        self.parsed.triggers.get_or_init(|| Arc::new(wtg_rs::text::from_bni(self.bni(), &self.text, None)))
+    }
+
+    /// The text read as SYLK (`slk_rs::parse`).
+    pub fn slk(&self) -> &slk_rs::Document {
+        self.parsed.slk.get_or_init(|| Arc::new(slk_rs::parse(&self.text)))
+    }
+
+    /// The text read as txt2 (`txt2_rs::parse`).
+    pub fn txt2(&self) -> &txt2_rs::Document {
+        self.parsed.txt2.get_or_init(|| Arc::new(txt2_rs::parse(&self.text)))
     }
 
     /// Where each line of the text starts: found once for the text as it
@@ -271,6 +322,7 @@ impl Document {
         let end = lines.offset(&self.text, range.end).max(start);
         self.text.replace_range(start..end, new_text);
         self.lines = LinesOnce::default();
+        self.parsed = Parsed::default();
     }
 }
 

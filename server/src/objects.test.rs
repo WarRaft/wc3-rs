@@ -1,5 +1,10 @@
 use super::*;
 
+/// A text form of objects as a document.
+fn obj(text: impl AsRef<str>) -> crate::document::Document {
+    crate::document::Document::new(crate::document::Language::Bni, 0, text.as_ref().to_string(), Some("all.w3o".into()))
+}
+
 const UNITS: &[u8] = &[
     2, 0, 0, 0, // version
     1, 0, 0, 0, b'h', b'f', b'o', b'o', 0, 0, 0, 0, // one original: hfoo
@@ -101,8 +106,8 @@ fn names_from_the_game() {
     assert!(text.contains("\nuhpm=500\n"), "{text}");
     assert_eq!(convert(TO_BYTES, "war3map.w3u", text.as_bytes(), &units).unwrap(), UNITS_SAVED);
     let line = text.lines().position(|l| l == "uhpm=500").unwrap() as u32;
-    assert_eq!(hints_with(&text, line, line, &units), format!("[[{line},8,\"Hit Points Maximum\"]]"));
-    assert_eq!(hints_with(&text, 0, 1, &units), "[]");
+    assert_eq!(hints_with(&text, &crate::document::LineIndex::new(&text), &bni_rs::parse_text(&text), line, line, &units), format!("[[{line},8,\"Hit Points Maximum\"]]"));
+    assert_eq!(hints_with(&text, &crate::document::LineIndex::new(&text), &bni_rs::parse_text(&text), 0, 1, &units), "[]");
 
     // A collection: each kind's block with its metadata, lines kept.
     let units = std::sync::Arc::new(units);
@@ -114,9 +119,9 @@ fn names_from_the_game() {
     let text = String::from_utf8(convert_collection(TO_TEXT, "all.w3o", &bytes, &meta).unwrap()).unwrap();
     assert!(text.starts_with("[w3o]\nversion=1\n\n[w3u]\n"), "{text}");
     let line = text.lines().position(|l| l == "uhpm=500").unwrap() as u32;
-    assert_eq!(hints(&text, 0, 100, &meta), format!("[[{line},8,\"Hit Points Maximum\"]]"));
+    assert_eq!(hints(&obj(&text), 0, 100, &meta), format!("[[{line},8,\"Hit Points Maximum\"]]"));
     let pos = crate::document::Position { line, character: 1 };
-    assert!(hover(&text, pos, &meta).unwrap().contains("Hit Points Maximum"));
+    assert!(hover(&obj(&text), pos, &meta).unwrap().contains("Hit Points Maximum"));
     let saved = convert_collection(TO_BYTES, "all.w3o", text.as_bytes(), &meta).unwrap();
     assert_eq!(w3o_rs::parse(&saved).unwrap().kinds.iter().flatten().count(), 2);
     let bad = text.replace("uhpm=500", "uhpm=x");
@@ -183,18 +188,19 @@ C;X1;Y3;K\"aher\"\nC;X2;K\"Hero Ability\"\nC;X3;K\"bool\"\nC;X6;K0\nC;X7;K0\n";
     let objects = "C;X1;Y1;K\"alias\"\nC;X2;K\"code\"\nC;X1;Y2;K\"AIbz\"\nC;X2;K\"AHbz\"\n";
     let meta = Metadata::from_tables(table, &[]).with_codes(objects);
     let text = "[w3a]\nversion=2\n[A000]\n_parent=AIbz\nHbz1[2].A=x\naher=1\nzzzz=1\n";
-    let at = |line, character| hover_with(text, Position::new(line, character), &meta);
+    let at = |line, character| hover_with(text, &crate::document::LineIndex::new(text), &bni_rs::parse_text(text), Position::new(line, character), &meta);
     assert_eq!(
         at(4, 2).unwrap(),
         "**Number of Waves** `Hbz1`\n\n`int`: a whole number · 1 to 99999 in World Editor  \nper level · data column A (`.A`)\n\nData of `AHbz`, `ACbz`. `AIbz` has the data of `AHbz`."
     );
     assert_eq!(at(5, 0).unwrap(), "**Hero Ability** `aher`\n\n`bool`: a whole number · 0 or 1");
-    let strings = hover_with("[w3a]\nversion=2\n[A000]\nanam=\"x\"\n", Position::new(3, 0), &Metadata::from_tables("C;X1;Y1;K\"ID\"\nC;X2;K\"type\"\nC;X3;K\"field\"\nC;X1;Y2;K\"anam\"\nC;X2;K\"string\"\nC;X3;K\"Name\"\n", &[]));
+    let strings_text = "[w3a]\nversion=2\n[A000]\nanam=\"x\"\n";
+    let strings = hover_with(strings_text, &crate::document::LineIndex::new(strings_text), &bni_rs::parse_text(strings_text), Position::new(3, 0), &Metadata::from_tables("C;X1;Y1;K\"ID\"\nC;X2;K\"type\"\nC;X3;K\"field\"\nC;X1;Y2;K\"anam\"\nC;X2;K\"string\"\nC;X3;K\"Name\"\n", &[]));
     assert_eq!(strings.unwrap(), "**Name** `anam`\n\n`string`");
     assert_eq!(at(6, 1).unwrap(), "`zzzz`\n\nNot a field of abilities in this game's metadata.");
     // Off a key: on a value, on `[A000]`.
     assert_eq!(at(4, 11), None);
     assert_eq!(at(2, 1), None);
     // No game.
-    assert!(hover_with(text, Position::new(4, 0), &Metadata::default()).unwrap().contains("isn't in a project with `game=`"));
+    assert!(hover_with(text, &crate::document::LineIndex::new(text), &bni_rs::parse_text(text), Position::new(4, 0), &Metadata::default()).unwrap().contains("isn't in a project with `game=`"));
 }

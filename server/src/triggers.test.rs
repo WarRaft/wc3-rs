@@ -1,5 +1,25 @@
 use super::*;
 
+/// A document of `text` at `path` (its readings the server's).
+fn at(path: &str, text: &str) -> &'static crate::document::Document {
+    Box::leak(Box::new(crate::document::Document::new(crate::document::Language::Bni, 0, text.to_string(), Some(path.into()))))
+}
+
+/// A trigger file of `text`.
+fn trg(text: impl AsRef<str>) -> &'static crate::document::Document {
+    at("t.trg", text.as_ref())
+}
+
+/// Files of (path, text), as documents.
+fn docs(files: &[(&'static str, &str)]) -> Vec<(&'static str, &'static crate::document::Document)> {
+    files.iter().map(|&(id, t)| (id, at(id, t))).collect()
+}
+
+/// A map's triggers of `text`.
+fn wtg(text: impl AsRef<str>) -> &'static crate::document::Document {
+    at("war3map.wtg", text.as_ref())
+}
+
 const DATA: &str = "[TriggerEvents]\nMapInitializationEvent=0,nothing\n[TriggerActions]\nDoNothing=0,nothing\n";
 const TEXT: &str = "[wtg]\nversion=7\ngame=2\n\n[trigger]\nname=\"Init\"\ndescription=\"\"\ncategory=0\nevent=MapInitializationEvent()\naction=DoNothing()\n";
 
@@ -17,10 +37,9 @@ fn text_and_back_with_the_editors_data() {
 #[test]
 fn diagnostics_only_for_trigger_text() {
     let text = TEXT.replace("action=", "acton=");
-    let doc = bni_rs::parse(&text);
-    let errors = diagnostics(Some(Path::new("war3map.wtg")), &doc, &text);
+    let errors = diagnostics(at("war3map.wtg", &text));
     assert_eq!(errors.iter().map(|e| e.line).collect::<Vec<_>>(), [10]);
-    assert!(diagnostics(Some(Path::new("war3map.ini")), &doc, &text).is_empty());
+    assert!(diagnostics(at("war3map.ini", &text)).is_empty());
 }
 
 #[test]
@@ -118,7 +137,7 @@ fn trg_diagnostics_and_tokens() {
 #[test]
 fn trg_view() {
     let names = crate::names::Names::default();
-    let v = view(TRG, &names, &[], &Triggers::of("", TRG, &[]));
+    let v = view(trg(TRG), &names, &[], &Triggers::of("", TRG, &[]));
     assert!(v.starts_with("{\"trigger\":true,\"script\":\"gg_trg_Spawn\",\"variables\":[],\"name\":\"Spawn\",\"description\":\"\",\"enabled\":1,"), "{v}");
     assert!(v.contains("\"data\":false"), "{v}");
     assert!(v.contains("\"labels\":[\"Events\",\"Conditions\",\"Actions\",\"Variables\"]"), "{v}");
@@ -205,14 +224,14 @@ fn trg_line_breaks_kept() {
 
 #[test]
 fn extract_as_files() {
-    let answer = extract(TEXT, None);
+    let answer = extract(wtg(TEXT), None);
     assert_eq!(answer, "{\"folders\":[],\"files\":[[\"000_Init.trg\",\"[trigger]\\u000aname=\\\"Init\\\"\\u000adescription=\\\"\\\"\\u000aevent=MapInitializationEvent()\\u000aaction=DoNothing()\\u000a\"]]}");
-    assert!(extract("[wtg]\nversion=9\n", None).starts_with("{\"error\":\"Can't extract the triggers: line 2:"));
+    assert!(extract(wtg("[wtg]\nversion=9\n"), None).starts_with("{\"error\":\"Can't extract the triggers: line 2:"));
 }
 
 #[test]
 fn trg_view_of_variables() {
-    let v = view("[variable]\nname=\"hero\"\ntype=\"unit\"\narray=1\nsize=12\n", &crate::names::Names::default(), &[], &Triggers::of("", "", &[]));
+    let v = view(trg("[variable]\nname=\"hero\"\ntype=\"unit\"\narray=1\nsize=12\n"), &crate::names::Names::default(), &[], &Triggers::of("", "", &[]));
     assert!(v.starts_with("{\"trigger\":false,\"script\":\"gg_trg_u\",\"variables\":[{\"line\":1,\"scope\":\"global\",\"name\":\"hero\",\"type\":\"unit\",\"type_name\":\"unit\",\"array\":true,\"size\":12,\"initial\":null}],"), "{v}");
 }
 
@@ -315,7 +334,7 @@ fn trg_view_marks_undeclared_variables() {
     let names = crate::names::Names::default();
     let text = "[trigger]\naction=SetVariable($a, $b)\naction=SetVariable($gg_trg_X, $a)\n";
     let a = wtg_rs::Variable { name: "a".into(), kind: "integer".into(), unknown: 1, is_array: 0, array_size: 1, has_initial: 0, initial: String::new() };
-    let v = view(text, &names, &[Declared { variable: a, scope: Scope::Global }], &Triggers::of("/m/X.trg", text, &[]));
+    let v = view(trg(text), &names, &[Declared { variable: a, scope: Scope::Global }], &Triggers::of("/m/X.trg", text, &[]));
     assert!(v.contains("{\"r\":\"v\",\"t\":\"variable\",\"p\":\"0\",\"s\":[\"a\"]}"), "{v}");
     assert!(v.contains("{\"r\":\"u\",\"t\":\"\",\"p\":\"1\",\"s\":[\"b\"]}"), "{v}");
     assert!(v.contains("\"errors\":[[2,\"the variable `b` isn't declared in the project's trigger files ([variable])\"]]"), "{v}");
@@ -353,7 +372,7 @@ fn private_and_local_variables_seen_where_they_are() {
     assert_eq!(names(2), ["g", "p"]);
     assert!(choices(text, 3, "2", &ui, &seen).contains("[\"l\",\"WESTRING_TRIGTYPE_player\",false,\"local\"]"));
     // The view: the same.
-    let v = view(text, &crate::names::Names::default(), &seen, &Triggers::of("", text, &[]));
+    let v = view(trg(text), &crate::names::Names::default(), &seen, &Triggers::of("", text, &[]));
     assert!(v.contains("[2,\"the local `l` isn't seen here"), "{v}");
     assert!(!v.contains("[3,\"the local") && !v.contains("[5,\"") && !v.contains("[7,\""), "{v}");
     // A new local brings its trigger; a private one is written with its scope.
@@ -365,15 +384,15 @@ fn private_and_local_variables_seen_where_they_are() {
 #[test]
 fn trg_jass() {
     let names = crate::names::Names::default();
-    let j = jass("[trigger]\nname=\"T\"\naction=DoNothing()\n", "/m/b.trg", &names, &[]);
+    let j = jass(trg("[trigger]\nname=\"T\"\naction=DoNothing()\n"), "/m/b.trg", &names, &[]);
     assert!(j.contains("function Trig_T_Actions\n    DoNothing()\nendfunction"), "{j}");
-    let j = jass("[trigger]\nwhat=1\naction=DoNothing()\n", "/m/b.trg", &names, &[]);
+    let j = jass(trg("[trigger]\nwhat=1\naction=DoNothing()\n"), "/m/b.trg", &names, &[]);
     assert!(j.starts_with("// The text has 1 problem(s); what reads is built:\n//   line 2:"), "{j}");
     // As World Editor names it: a byte each, a `u` at the end; a trigger
     // without a name, as its file.
-    let j = jass("[trigger]\nname=\"Шляпа непонятная\"\n", "/m/b.trg", &names, &[]);
+    let j = jass(trg("[trigger]\nname=\"Шляпа непонятная\"\n"), "/m/b.trg", &names, &[]);
     assert!(j.contains(&format!("trigger gg_trg_{}u = CreateTrigger()", "_".repeat(31))), "{j}");
-    let j = jass("[trigger]\naction=DoNothing()\n", "/m/000_Spawn.trg", &names, &[]);
+    let j = jass(trg("[trigger]\naction=DoNothing()\n"), "/m/000_Spawn.trg", &names, &[]);
     assert!(j.contains("function Trig_000_Spawn_Actions"), "{j}");
 }
 
@@ -419,7 +438,7 @@ fn changing_a_variable_in_its_project() {
     let jass = "function F takes nothing returns nothing\n    call X(udg_p) // udg_p\n    call X(\"udg_p\")\nendfunction\n";
     let names = jass_rs::semantic::symbols(jass, jass_rs::Dialect::VJass);
     let q = "[variable]\nname=\"q\"\ntype=\"unit\"\nsize=1\n";
-    let project = Project { me: "/m/a.trg", others: vec![("/m/b.trg", other, &[]), ("/m/c.trg", own, &[]), ("/m/s.j", jass, &names), ("/m/q.trg", q, &[])] };
+    let project = Project { me: "/m/a.trg", others: vec![("/m/b.trg", at("/m/b.trg", other), &[]), ("/m/c.trg", at("/m/c.trg", own), &[]), ("/m/s.j", at("/m/s.j", &jass), &names), ("/m/q.trg", at("/m/q.trg", q), &[])] };
     let check = |arg: &str| edit_in(me, op::CHECK_VARIABLE, 1, arg, &ui, &project);
 
     // A rename: the uses here and in b.trg (not c.trg's own p, not in a
@@ -461,7 +480,7 @@ fn changing_a_variable_in_its_project() {
     assert_eq!(check("p\nplayer\n0\n\n\n"), "{\"renamed\":0,\"places\":[]}");
     // Clashes: another file's global, or hiding one.
     assert!(check("q\nplayer\n0\n\n\n").contains("q.trg declares a variable q already"));
-    let alone = Project { me: "/m/c.trg", others: vec![("/m/q.trg", q, &[])] };
+    let alone = Project { me: "/m/c.trg", others: vec![("/m/q.trg", at("/m/q.trg", q), &[])] };
     assert!(edit_in(own, op::SET_VARIABLE, 1, "q\nunit\n0\n\nprivate\n", &ui, &alone).contains("q is a global of q.trg: this file's would hide it"));
 }
 
@@ -538,7 +557,7 @@ fn references_to_triggers_checked() {
         "action=SetVariable($gg_trg_Spawn_1, $gg_rct_Area)\n",   // 4: none; a region's isn't checked
         "action=SetVariable($gg_trg_Init, $gg_trg_Init)\n",      // 5: both Inits
     ), hat);
-    let v = view(&text, &names, &[], &Triggers::of("/m/9.trg", &text, &others));
+    let v = view(trg(&text), &names, &[], &Triggers::of("/m/9.trg", &text, &docs(&others)));
     assert!(v.contains("[2,\"the map's script would name 4.trg gg_trg_Init too: rename one\"]"), "{v}");
     assert!(v.contains(&format!("[3,\"`{hat}` may mean 2 triggers (1.trg, 2.trg): rename one\"]")), "{v}");
     assert!(!v.contains("`gg_trg_Spawn__1`"), "{v}");
@@ -561,7 +580,7 @@ fn renaming_a_trigger_retargets_references() {
     let jass = format!("function F takes nothing returns nothing\n    call TriggerExecute({hat}) // {hat}\nendfunction\n");
     let names = jass_rs::semantic::symbols(&jass, jass_rs::Dialect::VJass);
     let other = "[trigger]\nname=\"Other\"\n";
-    let project = Project { me: "/m/a.trg", others: vec![("/m/b.trg", &b, &[]), ("/m/c.trg", other, &[]), ("/m/s.j", &jass, &names)] };
+    let project = Project { me: "/m/a.trg", others: vec![("/m/b.trg", at("/m/b.trg", &b), &[]), ("/m/c.trg", at("/m/c.trg", other), &[]), ("/m/s.j", at("/m/s.j", &jass), &names)] };
 
     // The name goes into the text as it's typed; the references follow
     // once it's done (RENAMED, from the name before).
@@ -580,7 +599,7 @@ fn renaming_a_trigger_retargets_references() {
     // Named as another: refused, the references left as they are.
     let a = edit_in("[trigger]\nname=\"Other\"\n", op::RENAMED, 0, "Шляпа", &ui, &project);
     assert!(a.contains(&format!("the map's script names c.trg gg_trg_Other too: references to {hat} were left as they are")), "{a}");
-    let quiet = Project { me: "/m/a.trg", others: vec![("/m/b.trg", "[trigger]\naction=SetVariable($gg_trg_X, $gg_trg_X)\n", &[])] };
+    let quiet = Project { me: "/m/a.trg", others: vec![("/m/b.trg", at("/m/b.trg", "[trigger]\naction=SetVariable($gg_trg_X, $gg_trg_X)\n"), &[])] };
     assert!(!edit_in(hat_text, op::RENAMED, 0, "Шляпа", &ui, &quiet).contains("files"));
 }
 
@@ -590,7 +609,7 @@ fn comments_are_no_triggers() {
     let names = crate::names::Names::default();
     let others = [("/m/1.trg", "[trigger]\nname=\"Шляпа\"\ncomment=1\n")];
     let text = "[trigger]\nname=\"Кепка\"\ncomment=1\naction=TriggerExecute($gg_trg___________u)\n";
-    let v = view(text, &names, &[], &Triggers::of("/m/2.trg", text, &others));
+    let v = view(trg(text), &names, &[], &Triggers::of("/m/2.trg", text, &docs(&others)));
     assert!(v.contains("\"errors\":[[4,\"no trigger of the project is named `gg_trg___________u`\"]]"), "{v}");
 }
 
@@ -723,12 +742,12 @@ fn wtg_slices_of_a_real_map() {
     for (k, slice) in map.triggers.iter().enumerate() {
         let nth = k + 1;
         let mut lines = map.lines.clone();
-        slice.put(&mut lines, slice.text.split_inclusive('\n').map(String::from).collect(), None);
+        slice.put(&mut lines, slice.doc.text.split_inclusive('\n').map(String::from).collect(), None);
         assert_eq!(lines, map.lines, "trigger {nth}");
         if nth % 50 == 1 {
             assert!(!wtg_view(&text, nth, &names, None).contains("no field `category`"), "trigger {nth}");
         }
-        if let Some(e) = slice.text.lines().position(|l| eca_line(l).is_some()) {
+        if let Some(e) = slice.doc.text.lines().position(|l| eca_line(l).is_some()) {
             let once = wtg_edit(&text, op::TOGGLE, e + 1, &format!("{nth}\n"), &ui, None);
             let once = answer_applied(&text, &once).unwrap();
             let twice = answer_applied(&once, &wtg_edit(&once, op::TOGGLE, e + 1, &format!("{nth}\n"), &ui, None)).unwrap();
@@ -798,10 +817,10 @@ fn custom_script_is_one_line_in_a_map() {
     let ui = wtg_rs::ui::Ui::default();
     let many = "action=CustomScriptCode(\"call A()\\ncall B()\")";
     // A .trg has it.
-    assert!(diagnostics(Some(Path::new("a.trg")), &bni_rs::parse(&format!("[trigger]\n{many}\n")), &format!("[trigger]\n{many}\n")).is_empty());
+    assert!(diagnostics(at("a.trg", &format!("[trigger]\n{many}\n"))).is_empty());
     // A map's text: a problem at its line, and it doesn't save.
     let text = MAP.replace("action=DoNothing()\n\n", &format!("{many}\n\n"));
-    let errors = diagnostics(Some(Path::new("war3map.wtg")), &bni_rs::parse(&text), &text);
+    let errors = diagnostics(at("war3map.wtg", &text));
     assert_eq!(errors.iter().map(|e| (e.line, e.message.as_str())).collect::<Vec<_>>(), [(18, ONE_LINE)]);
     let data = TriggerData::parse("[TriggerEvents]\nMapInitializationEvent=0,nothing\n[TriggerActions]\nDoNothing=0,nothing\nCustomScriptCode=0,scriptcode\nTriggerExecute=0,trigger\n");
     let err = convert(TO_BYTES, "war3map.wtg", text.as_bytes(), &data).unwrap_err();
@@ -987,8 +1006,8 @@ fn convert_to_custom_text() {
     assert!(custom.contains("custom text already"), "{custom}");
 
     // A .trg: its code as the file beside it (`create`).
-    let trg = "[variable]\nname=\"n\"\ntype=\"integer\"\nscope=local\n\n[trigger]\nname=\"T\"\nevent=MapInitializationEvent()\naction=SetVariable($n, \"3\")\n";
-    let a = convert_trg(trg, "/nowhere/T.trg", &[], &ui);
+    let trg_text = "[variable]\nname=\"n\"\ntype=\"integer\"\nscope=local\n\n[trigger]\nname=\"T\"\nevent=MapInitializationEvent()\naction=SetVariable($n, \"3\")\n";
+    let a = convert_trg(trg(trg_text), "/nowhere/T.trg", &[], &ui);
     assert!(a.contains("\"create\":[\"/nowhere/T.j\",\"// @vjass.enable=1\\u000a//==="), "{a}");
     assert!(a.contains("function Trig_T_Actions takes nothing returns nothing\\u000a    local integer n\\u000a    set n = 3\\u000aendfunction"), "{a}");
     // The local's declaration gone with the actions: the code has it.
@@ -1052,7 +1071,7 @@ fn a_131_tree_saved_and_read_back() {
 
 #[test]
 fn a_131_tree_extracted() {
-    let e = extract(TREE, Some(TREE_WCT));
+    let e = extract(wtg(TREE), Some(TREE_WCT));
     assert!(!e.contains("error"), "{e}");
     // The category's triggers in its folder; the comment at the top (its
     // parent the map) at the root.
@@ -1084,7 +1103,7 @@ fn custom_script_read_as_the_triggers_code() {
     assert!(code[&3].errors.is_empty() && code[&4].errors.is_empty());
 
     // In the view, on its node.
-    let v = view(text.as_str(), &crate::names::Names::default(), &[], &Triggers::of("", "", &[]));
+    let v = view(trg(text.as_str()), &crate::names::Names::default(), &[], &Triggers::of("", "", &[]));
     assert!(v.contains("\"code\":{\"tokens\":[[0,0,5,\"keyword\"]"), "{v}");
 }
 

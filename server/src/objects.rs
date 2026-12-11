@@ -206,19 +206,19 @@ fn to_bytes(kind: Kind, text: &str, meta: &Metadata) -> Result<Vec<u8>, String> 
 
 /// The hover for the field key at `pos` in the text form `text`: what
 /// `meta`, the game's metadata, says about the field. `None` off a key.
-pub fn hover(text: &str, pos: crate::document::Position, meta: &Meta) -> Option<String> {
+pub fn hover(file: &crate::document::Document, pos: crate::document::Position, meta: &Meta) -> Option<String> {
+    let text = file.text.as_str();
     if !meta.is_collection() {
-        return hover_with(text, pos, meta.single());
+        // The document's reading and lines, once a version.
+        return hover_with(text, file.lines(), file.bni(), pos, meta.single());
     }
     let line = pos.line as usize;
     let block = w3o_rs::text::blocks(text).into_iter().find(|b| b.first <= line && line <= b.last)?;
-    hover_with(&block.text, pos, meta.of(block.kind?))
+    hover_with(&block.text, &crate::document::LineIndex::new(&block.text), &bni_rs::parse_text(&block.text), pos, meta.of(block.kind?))
 }
 
-fn hover_with(text: &str, pos: crate::document::Position, meta: &Metadata) -> Option<String> {
-    let lines = crate::document::LineIndex::new(text);
-    let doc = bni_rs::parse_text(text);
-    let at = w3abdhqtu_rs::field_at(&doc, pos.line as usize + 1, lines.column(text, pos), meta)?;
+fn hover_with(text: &str, lines: &crate::document::LineIndex, doc: &bni_rs::Document, pos: crate::document::Position, meta: &Metadata) -> Option<String> {
+    let at = w3abdhqtu_rs::field_at(doc, pos.line as usize + 1, lines.column(text, pos), meta)?;
     let id = w3abdhqtu_rs::id_text(at.field);
     if meta.is_empty() {
         return Some(format!(
@@ -293,15 +293,17 @@ fn hover_with(text: &str, pos: crate::document::Position, meta: &Metadata) -> Op
 /// JSON `[[line, character, "label"], ...]` in editor coordinates (0-based
 /// lines, UTF-16 characters). Only those lines are worked out: the editor
 /// asks for what's in view.
-pub fn hints(text: &str, first: u32, last: u32, meta: &Meta) -> String {
+pub fn hints(file: &crate::document::Document, first: u32, last: u32, meta: &Meta) -> String {
+    let text = file.text.as_str();
     if !meta.is_collection() {
-        return hints_with(text, first, last, meta.single());
+        // The document's reading and lines, once a version.
+        return hints_with(text, file.lines(), file.bni(), first, last, meta.single());
     }
     let mut items = Vec::new();
     for b in w3o_rs::text::blocks(text) {
         let (Some(kind), from, to) = (b.kind, (first as usize).max(b.first), (last as usize).min(b.last)) else { continue };
         if from <= to {
-            let json = hints_with(&b.text, from as u32, to as u32, meta.of(kind));
+            let json = hints_with(&b.text, &crate::document::LineIndex::new(&b.text), &bni_rs::parse_text(&b.text), from as u32, to as u32, meta.of(kind));
             let inner = &json[1..json.len() - 1];
             if !inner.is_empty() {
                 items.push(inner.to_string());
@@ -311,10 +313,8 @@ pub fn hints(text: &str, first: u32, last: u32, meta: &Meta) -> String {
     format!("[{}]", items.join(","))
 }
 
-fn hints_with(text: &str, first: u32, last: u32, meta: &Metadata) -> String {
-    let doc = bni_rs::parse_text(text);
-    let lines = crate::document::LineIndex::new(text);
-    let found = w3abdhqtu_rs::field_hints(&doc, meta, first as usize + 1, last as usize + 1);
+fn hints_with(text: &str, lines: &crate::document::LineIndex, doc: &bni_rs::Document, first: u32, last: u32, meta: &Metadata) -> String {
+    let found = w3abdhqtu_rs::field_hints(doc, meta, first as usize + 1, last as usize + 1);
     let items: Vec<String> = found
         .iter()
         .map(|h| {

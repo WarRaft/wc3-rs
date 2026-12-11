@@ -7,7 +7,6 @@
 
 use slk_rs::{Table, Value};
 
-use crate::document::LineIndex;
 
 /// The sheet of `text` as JSON:
 ///
@@ -19,9 +18,10 @@ use crate::document::LineIndex;
 /// A cell is row, column (from 1), its kind (`n` number, `s` string, `b`
 /// `TRUE`/`FALSE`, `e` an error value, `x` other text, `""` none), the
 /// text it shows, its comment and its formula.
-pub fn table(text: &str) -> String {
-    let doc = slk_rs::parse(text);
-    let table = Table::new(&doc);
+pub fn table(file: &crate::document::Document) -> String {
+    // The document's reading, once a version.
+    let doc = file.slk();
+    let table = Table::new(doc);
     let mut out = format!(
         "{{\"rows\": {}, \"cols\": {}, \"errors\": {}, \"cells\": [",
         table.rows(),
@@ -57,14 +57,14 @@ pub fn table(text: &str) -> String {
 /// input clears the cell; how input becomes a value is
 /// `slk_rs::parse_input` (the cell's kind is kept for text). `[]` when
 /// nothing changes or the cell is out of range.
-pub fn set_cell(text: &str, row: u32, col: u32, input: &str) -> String {
+pub fn set_cell(file: &crate::document::Document, row: u32, col: u32, input: &str) -> String {
     if row == 0 || col == 0 {
         return "[]".into();
     }
-    let doc = slk_rs::parse(text);
-    let table = Table::new(&doc);
+    // The document's reading and lines, once a version.
+    let (text, doc, lines) = (file.text.as_str(), file.slk(), file.lines());
+    let table = Table::new(doc);
     let value = slk_rs::parse_input(input, table.get(row, col).map(|c| &c.value));
-    let lines = LineIndex::new(text);
     let edits: Vec<String> = slk_rs::set_cell(&doc, row, col, value.as_ref())
         .into_iter()
         .map(|e| {

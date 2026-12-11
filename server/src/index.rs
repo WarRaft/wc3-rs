@@ -143,15 +143,14 @@ pub enum QueryKind {
 /// trigger sees them all), and its own private ones and locals, as it's
 /// being edited.
 fn project_variables(ws: &Workspace, id: &str) -> Vec<wtg_rs::text::Declared> {
-    use wtg_rs::text::{Scope, trigger_from_text};
+    use wtg_rs::text::Scope;
     let mut out: Vec<wtg_rs::text::Declared> = ws
         .scope(id)
         .filter(|(fid, d, _)| *fid != id && d.path.as_deref().is_some_and(crate::triggers::is_trg_file))
-        .flat_map(|(_, d, _)| trigger_from_text(&d.text, None).variables)
-        .filter(|d| d.scope == Scope::Global)
+        .flat_map(|(_, d, _)| d.trigger().variables.iter().filter(|d| d.scope == Scope::Global).cloned())
         .collect();
     if let Some((doc, _)) = ws.file(id) {
-        out.extend(trigger_from_text(&doc.text, None).variables);
+        out.extend(doc.trigger().variables.iter().cloned());
     }
     out
 }
@@ -615,8 +614,8 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 return Answer::default();
             };
             let text = match kind {
-                QueryKind::SlkTable => crate::sheet::table(&doc.text),
-                _ => crate::sheet::set_cell(&doc.text, pos.line, pos.character, query),
+                QueryKind::SlkTable => crate::sheet::table(doc),
+                _ => crate::sheet::set_cell(doc, pos.line, pos.character, query),
             };
             return Answer { locations: Vec::new(), text };
         }
@@ -630,9 +629,9 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::InlayHints => {
             let text = match (ws.object_text(id), ws.names_text(id)) {
-                (Some((doc, meta)), _) => crate::objects::hints(&doc.text, pos.line, pos.character, meta),
+                (Some((doc, meta)), _) => crate::objects::hints(doc, pos.line, pos.character, meta),
                 (None, Some((doc, names, usage))) => match doc.path.as_deref() {
-                    Some(path) => crate::hints::hints(&doc.text, path, names, usage, pos.line, pos.character),
+                    Some(path) => crate::hints::hints(doc, path, names, usage, pos.line, pos.character),
                     None => "[]".into(),
                 },
                 (None, None) => "[]".into(),
@@ -642,8 +641,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Txt2Html => {
             let text = match ws.file(id).filter(|(d, _)| d.language == crate::document::Language::Txt2) {
                 Some((doc, _)) => {
-                    let parsed = txt2_rs::parse(&doc.text);
-                    format!("<style>{}</style>\n{}", txt2_rs::html::STYLE, txt2_rs::html::render(&parsed))
+                    format!("<style>{}</style>\n{}", txt2_rs::html::STYLE, txt2_rs::html::render(doc.txt2()))
                 }
                 None => String::new(),
             };
@@ -651,7 +649,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::TriggerExtract => {
             let text = match ws.file(id).filter(|(d, _)| d.path.as_deref().is_some_and(crate::triggers::is_trigger_file)) {
-                Some((doc, _)) => crate::triggers::extract(&doc.text, ws.custom_script_beside(id).as_ref().map(|(_, t)| t.as_str())),
+                Some((doc, _)) => crate::triggers::extract(doc, ws.custom_script_beside(id).as_ref().map(|(_, t)| t.as_str())),
                 None => "{\"error\":\"not the text of triggers (.wtg)\"}".into(),
             };
             return Answer { locations: Vec::new(), text };
@@ -663,7 +661,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             let jass = if doc.path.as_deref().is_some_and(crate::triggers::is_trigger_file) {
                 crate::triggers::wtg_jass(&doc.text, query.trim().parse().unwrap_or(0), names)
             } else {
-                crate::triggers::jass(&doc.text, id, names, &project_variables(ws, id))
+                crate::triggers::jass(doc, id, names, &project_variables(ws, id))
             };
             let script = match kind {
                 QueryKind::TriggerLua => wc3_build::jass::Script::Lua,
@@ -722,17 +720,17 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             let text = match kind {
                 QueryKind::TriggerView => {
-                    let others: Vec<(&str, &str)> = ws.scope(id).filter(|(fid, _, _)| *fid != id).map(|(fid, d, _)| (fid, d.text.as_str())).collect();
-                    let triggers = crate::triggers::Triggers::of(id, &doc.text, &others);
-                    crate::triggers::view(&doc.text, names, &project_variables(ws, id), &triggers)
+                    let others: Vec<(&str, &Document)> = ws.scope(id).filter(|(fid, _, _)| *fid != id).map(|(fid, d, _)| (fid, d)).collect();
+                    let triggers = crate::triggers::Triggers::of_document(id, doc, &others);
+                    crate::triggers::view(doc, names, &project_variables(ws, id), &triggers)
                 }
                 _ if pos.character == crate::triggers::map_op::CONVERT => {
                     let path = doc.path.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                    crate::triggers::convert_trg(&doc.text, &path, &project_variables(ws, id), &names.trigger_ui)
+                    crate::triggers::convert_trg(doc, &path, &project_variables(ws, id), &names.trigger_ui)
                 }
                 _ => {
                     // The project's other files: a variable's uses, renamed or checked.
-                    let others = ws.scope(id).filter(|(fid, _, _)| *fid != id && !ws.is_game(fid)).map(|(fid, d, names)| (fid, d.text.as_str(), names)).collect();
+                    let others = ws.scope(id).filter(|(fid, _, _)| *fid != id && !ws.is_game(fid)).map(|(fid, d, names)| (fid, d, names)).collect();
                     let project = crate::triggers::Project { me: id, others };
                     crate::triggers::edit_in(&doc.text, pos.character, pos.line as usize, query, &names.trigger_ui, &project)
                 }
@@ -752,7 +750,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Colors => {
             let text = match ws.file(id) {
                 Some((doc, _)) => match doc.path.as_deref().filter(|p| crate::hints::has_colors(p)) {
-                    Some(path) => crate::hints::colors(&doc.text, path),
+                    Some(path) => crate::hints::colors_of(&doc.text, doc.lines(), doc.bni(), path),
                     None => "[]".into(),
                 },
                 None => "[]".into(),
@@ -770,7 +768,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::Hover if ws.object_text(id).is_some() => {
             let (doc, meta) = ws.object_text(id).expect("just checked");
-            let text = crate::objects::hover(&doc.text, pos, meta).unwrap_or_default();
+            let text = crate::objects::hover(doc, pos, meta).unwrap_or_default();
             return Answer { locations: Vec::new(), text };
         }
         QueryKind::Definition | QueryKind::References | QueryKind::Hover => {

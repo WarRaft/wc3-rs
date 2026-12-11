@@ -471,8 +471,8 @@ pub fn diagnostics_with(doc: &Document, project: Option<&Project>, objects: Opti
 /// cause, said at the macros.
 fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, expansion: Option<&Expanded>, as_types: Option<&std::collections::HashSet<String>>) -> (Vec<Diagnostic>, Vec<MacroFound>) {
     let text = doc.text.as_str();
-    let lines = LineIndex::new(text);
-    let out = Out { text, lines: &lines };
+    let lines = doc.lines();
+    let out = Out { text, lines };
     // The file's settings, its header's problems first; its language off,
     // nothing else is said.
     let (settings, header_errors) = Project::file_settings(project, text, doc.language);
@@ -567,7 +567,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
         }
         .map(|s| as_rs::lint(&s)),
         Language::Bni => return (bni(doc, project, objects, &out), Vec::new()),
-        Language::Slk => return (slk(project, &out), Vec::new()),
+        Language::Slk => return (slk(doc, project, &out), Vec::new()),
         Language::Wts => return (wts(project, &out), Vec::new()),
         Language::Fdf => return (fdf_rs::parse(text).errors.iter().map(|e| out.error(e)).collect(), Vec::new()),
         Language::Toc => {
@@ -704,47 +704,45 @@ fn in_strict_group(rule: &str) -> bool {
 /// errors that would stop it from saving. A project manifest (`wc3.bni`) also gets its settings
 /// checked, against the text being edited rather than the saved file.
 fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, out: &Out) -> Vec<Diagnostic> {
-    // Triggers' text form and a trigger of its own: each value the rest of
-    // its line, calls with their own syntax (`wtg_rs::text::parse_bni`).
-    // An AI file's text form too (its conditions' tests are such calls).
-    let triggers_text = doc.path.as_deref().is_some_and(|p| crate::triggers::has_call_values(p) || crate::ai::is_ai_file(p));
-    let parsed = if triggers_text { wtg_rs::text::parse_bni(out.text) } else { bni_rs::Parser::parse_as(out.text, crate::document::bni_reading(doc.path.as_deref()), &|_| false) };
+    // As the document reads it (`Document::bni`: triggers' and AI files'
+    // calls with their own syntax), once a version.
+    let parsed = doc.bni();
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
     // The text form of object data (`.w3a` ...): what it can't save, and
     // what the game's metadata says is wrong with its fields.
-    let (errors, mut lint) = crate::objects::diagnostics(&parsed, out.text, objects);
+    let (errors, mut lint) = crate::objects::diagnostics(parsed, out.text, objects);
     diags.extend(errors.iter().map(|e| out.error(e)));
     // The text form of cameras (`.w3c`): what it can't save.
-    let cameras = crate::cameras::diagnostics(doc.path.as_deref(), &parsed);
+    let cameras = crate::cameras::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(cameras.iter().map(|e| out.error(e)));
     // The terrain's header (`.w3e`): what it can't save.
-    let terrain = crate::terrain::diagnostics(doc.path.as_deref(), &parsed);
+    let terrain = crate::terrain::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(terrain.iter().map(|e| out.error(e)));
     // Map info (`.w3i`): what it can't save.
-    let info = crate::mapinfo::diagnostics(doc.path.as_deref(), &parsed);
+    let info = crate::mapinfo::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(info.iter().map(|e| out.error(e)));
     // Regions (`.w3r`): what they can't save.
-    let regions = crate::regions::diagnostics(doc.path.as_deref(), &parsed);
+    let regions = crate::regions::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(regions.iter().map(|e| out.error(e)));
     // Sounds (`.w3s`): what they can't save.
-    let sounds = crate::sounds::diagnostics(doc.path.as_deref(), &parsed);
+    let sounds = crate::sounds::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(sounds.iter().map(|e| out.error(e)));
     // AI files (`.wai`): what they can't save.
-    let ai = crate::ai::diagnostics(doc.path.as_deref(), &parsed, out.text);
+    let ai = crate::ai::diagnostics(doc.path.as_deref(), parsed, out.text);
     diags.extend(ai.iter().map(|e| out.error(e)));
     // Imports (`.imp`): what they can't save.
-    let imports = crate::imports::diagnostics(doc.path.as_deref(), &parsed);
+    let imports = crate::imports::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(imports.iter().map(|e| out.error(e)));
     // Minimap icons (`.mmp`): what they can't save.
-    let icons = crate::minimap::diagnostics(doc.path.as_deref(), &parsed);
+    let icons = crate::minimap::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(icons.iter().map(|e| out.error(e)));
     // Replays (`.w3g`): what they can't save.
-    let replays = crate::replays::diagnostics(doc.path.as_deref(), &parsed);
+    let replays = crate::replays::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(replays.iter().map(|e| out.error(e)));
     // Placed doodads and units (`.doo`): what they can't save.
-    let triggers = crate::triggers::diagnostics(doc.path.as_deref(), &parsed, out.text);
+    let triggers = crate::triggers::diagnostics(doc);
     diags.extend(triggers.iter().map(|e| out.error(e)));
-    let placed = crate::placement::diagnostics(doc.path.as_deref(), &parsed, out.text);
+    let placed = crate::placement::diagnostics(doc.path.as_deref(), parsed, out.text);
     diags.extend(placed.iter().map(|e| out.error(e)));
     // Text forms of binary files repeat their sections by design (a
     // `[unit]` per unit, a `[trigger]` per trigger): only a file of the
@@ -772,8 +770,8 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
 }
 
 /// SYLK never fails as a whole either: its parse errors, then its lint.
-fn slk(project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
-    let parsed = slk_rs::parse(out.text);
+fn slk(doc: &Document, project: Option<&Project>, out: &Out) -> Vec<Diagnostic> {
+    let parsed = doc.slk();
     let mut diags: Vec<Diagnostic> = parsed.errors.iter().map(|e| out.error(e)).collect();
     let lint = project::apply_lint(slk_rs::lint(&parsed), project, &[]);
     diags.extend(lint.into_iter().map(|d| out.lint(d)));

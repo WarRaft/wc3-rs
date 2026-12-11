@@ -70,16 +70,17 @@ pub fn convert(op: u8, name: &str, bytes: &[u8], data: &TriggerData) -> Result<V
 /// What would stop the text form at `path` from saving, past its BNI
 /// errors and past what `UI\TriggerData.txt` says; for a trigger of its
 /// own (`.trg`), what's wrong with it. Nothing for other BNI.
-pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document, text: &str) -> Vec<parser_rs::ParseError> {
+pub fn diagnostics(file: &crate::document::Document) -> Vec<parser_rs::ParseError> {
+    let (path, doc, text) = (file.path.as_deref(), file.bni(), file.text.as_str());
     let bni = &doc.errors;
     if path.is_some_and(is_trg_file) {
-        return wtg_rs::text::trigger_from_text(text, None).errors.into_iter().filter(|e| !bni.contains(e)).collect();
+        return file.trigger().errors.iter().filter(|e| !bni.contains(e)).cloned().collect();
     }
     if !path.is_some_and(is_trigger_file) || !wtg_rs::text::is_trigger_text(doc) {
         return Vec::new();
     }
-    let mut errors: Vec<parser_rs::ParseError> = wtg_rs::text::from_bni(doc, text, None).errors.into_iter().filter(|e| !bni.contains(e)).collect();
-    let lines = crate::document::LineIndex::new(text);
+    let mut errors: Vec<parser_rs::ParseError> = file.triggers().errors.iter().filter(|e| !bni.contains(e)).cloned().collect();
+    let lines = file.lines();
     for i in script_lines(text) {
         let width = lines.line(text, i).chars().count();
         errors.push(parser_rs::ParseError { message: ONE_LINE.into(), line: i + 1, col: 1, end_col: width + 1 });
@@ -121,9 +122,9 @@ fn script_lines(text: &str) -> Vec<usize> {
 /// of the map's script (it's often no code). The map's own custom script
 /// stays the map's, `war3map.wct` (a build reads it, wherever the
 /// triggers are).
-pub fn extract(text: &str, wct: Option<&str>) -> String {
+pub fn extract(doc: &crate::document::Document, wct: Option<&str>) -> String {
     let js = crate::objects::json_string;
-    let p = wtg_rs::text::from_text(text, None);
+    let p = doc.triggers();
     let result = match &p.file {
         Some(f) => extract_files(f, wct),
         None => Err(p.errors.first().map_or("the text has errors".into(), |e| format!("line {}: {}", e.line, e.message))),
@@ -200,19 +201,27 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
 /// `wtg_rs::ui::Span::Value`). `data` is whether the editor's files
 /// were found; the errors are checked against them when they were, but
 /// the tree isn't: a function they don't have shows, as unknown.
-pub fn view(text: &str, names: &crate::names::Names, visible: &[Declared], triggers: &Triggers) -> String {
+pub fn view(file: &crate::document::Document, names: &crate::names::Names, visible: &[Declared], triggers: &Triggers) -> String {
     use wtg_rs::ui::Ui;
+    let text = file.text.as_str();
     let data = (!names.triggers.is_empty()).then_some(&names.triggers);
-    let mut p = wtg_rs::text::trigger_from_text(text, None);
-    if data.is_some() {
-        p.errors = wtg_rs::text::trigger_from_text(text, data).errors;
-    }
+    // The document's reading (once a version); its problems checked
+    // against the editor's data when there is one (a reading of its own).
+    let p = file.trigger();
+    let checked;
+    let p_errors = match data {
+        Some(_) => {
+            checked = wtg_rs::text::trigger_from_text(text, data).errors;
+            &checked
+        }
+        None => &p.errors,
+    };
     let ui: &Ui = &names.trigger_ui;
     let has_trigger = p.trigger.is_some();
     let t = p.trigger.clone().unwrap_or_default();
     let mut v = ui.render(&t, &p.lines);
     let js = crate::objects::json_string;
-    let mut errors: Vec<(usize, String)> = p.errors.iter().map(|e| (e.line, e.message.clone())).collect();
+    let mut errors: Vec<(usize, String)> = p_errors.iter().map(|e| (e.line, e.message.clone())).collect();
     // A variable no trigger file of the project declares, or a local
     // where it isn't seen: unknown.
     let seen = Seen::of(visible, triggers);
@@ -237,7 +246,7 @@ pub fn view(text: &str, names: &crate::names::Names, visible: &[Declared], trigg
     let code = script_code(&t, &p.lines, &p.variables, visible, ui);
     let nodes = |n: &[wtg_rs::ui::Node]| format!("[{}]", n.iter().map(|n| node_json(n, &code)).collect::<Vec<_>>().join(","));
     // Each variable with the line of its section.
-    let doc = wtg_rs::text::parse_bni(text);
+    let doc = file.bni();
     let var_lines = doc.sections.iter().filter(|s| s.name.text == wtg_rs::text::VARIABLE).map(|s| s.line);
     let variables: Vec<String> = p
         .variables
@@ -975,7 +984,7 @@ pub fn edit(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui) ->
 #[derive(Default)]
 pub struct Project<'a> {
     pub me: &'a str,
-    pub others: Vec<(&'a str, &'a str, &'a [parser_rs::Occurrence])>,
+    pub others: Vec<(&'a str, &'a crate::document::Document, &'a [parser_rs::Occurrence])>,
 }
 
 /// [`edit`], in its project: an edit that renames a variable's uses in
@@ -1100,7 +1109,7 @@ fn apply(text: &str, op: u32, line: usize, arg: &str, ui: &wtg_rs::ui::Ui, proje
             let mut was = Doc::new(text);
             was.set_field("name", (!arg.is_empty()).then(|| wtg_rs::text::jass_string(arg)));
             let was = was.lines.concat();
-            let pairs: Vec<(&str, &str)> = project.others.iter().map(|&(id, t, _)| (id, t)).collect();
+            let pairs: Vec<(&str, &crate::document::Document)> = project.others.iter().map(|&(id, d, _)| (id, d)).collect();
             let after = Triggers::of(project.me, text, &pairs);
             let now = format!("gg_trg_{}", after.mine);
             let alike = after.named_alike(project.me);
@@ -1438,7 +1447,7 @@ fn variable_change(text: &str, old: &Declared, new: Option<&Declared>, ui: &wtg_
         .others
         .iter()
         .filter(|(id, _, _)| is_trg_file(Path::new(id)))
-        .map(|&(id, t, _)| (id, t, wtg_rs::text::trigger_from_text(t, None).variables))
+        .map(|&(id, d, _)| (id, d.text.as_str(), d.trigger().variables.clone()))
         .collect();
     let own = wtg_rs::text::trigger_from_text(text, None).variables;
     // A clash: only when the name or the scope changes.
@@ -1460,7 +1469,7 @@ fn variable_change(text: &str, old: &Declared, new: Option<&Declared>, ui: &wtg_
     let kind_in = |vars: &[Declared], v: &str| {
         vars.iter().chain(globals.iter().copied()).find(|d| d.variable.name == v).map(|d| d.variable.kind.clone())
     };
-    let pairs: Vec<(&str, &str)> = project.others.iter().map(|&(id, t, _)| (id, t)).collect();
+    let pairs: Vec<(&str, &crate::document::Document)> = project.others.iter().map(|&(id, d, _)| (id, d)).collect();
     let trigger = Triggers::of(me, text, &pairs).mine;
     let old_jass = jass_name(old, &trigger);
     let jass_changes = new.is_none_or(|n| jass_name(n, &trigger) != old_jass);
@@ -1759,12 +1768,23 @@ pub struct Triggers {
 }
 
 impl Triggers {
-    /// The triggers of the trigger file `me` (its text `text`) and the
-    /// project's other files (id and text; its trigger files count). A
-    /// trigger's name is its `name=`, or its file's.
-    pub fn of(me: &str, text: &str, others: &[(&str, &str)]) -> Triggers {
-        let mut files: Vec<(&str, &str)> = others.iter().copied().filter(|(id, _)| *id != me && is_trg_file(Path::new(id))).collect();
-        files.push((me, text));
+    /// The triggers of the trigger file `me` (its text `text`, as edited)
+    /// and the project's other files (id and document; its trigger files
+    /// count). A trigger's name is its `name=`, or its file's.
+    pub fn of(me: &str, text: &str, others: &[(&str, &crate::document::Document)]) -> Triggers {
+        Triggers::with(me, &wtg_rs::text::trigger_from_text(text, None), others)
+    }
+
+    /// [`Triggers::of`] the document `mine` as it reads (once a version).
+    pub fn of_document(me: &str, mine: &crate::document::Document, others: &[(&str, &crate::document::Document)]) -> Triggers {
+        Triggers::with(me, mine.trigger(), others)
+    }
+
+    /// The triggers of `me` (read as `mine`) and the project's other
+    /// files, each as its document reads.
+    fn with(me: &str, mine: &wtg_rs::text::ParsedTrigger, others: &[(&str, &crate::document::Document)]) -> Triggers {
+        let mut files: Vec<(&str, &wtg_rs::text::ParsedTrigger)> = others.iter().filter(|(id, _)| *id != me && is_trg_file(Path::new(id))).map(|&(id, d)| (id, d.trigger())).collect();
+        files.push((me, mine));
         files.sort_by(|a, b| a.0.cmp(b.0));
         let stem = |id: &str| Path::new(id).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
         // Each trigger: its name, and what the script names it by.
@@ -1773,8 +1793,8 @@ impl Triggers {
             .filter_map(|&(id, t)| {
                 // A comment isn't a trigger: the script has nothing of it
                 // (a disabled one's gg_trg_ it declares).
-                let trigger = wtg_rs::text::trigger_from_text(t, None).trigger.filter(|t| t.is_comment == 0)?;
-                let name = if trigger.name.is_empty() { stem(id) } else { trigger.name };
+                let trigger = t.trigger.as_ref().filter(|t| t.is_comment == 0)?;
+                let name = if trigger.name.is_empty() { stem(id) } else { trigger.name.clone() };
                 let own = format!("gg_trg_{}", wtg_rs::jass::ident(&name));
                 Some((id.to_string(), name, own))
             })
@@ -1896,12 +1916,13 @@ fn replace_at(text: &str, at: &[(usize, usize, usize, String)]) -> String {
 /// ([`retarget_trg`]), code (the names the index found): id, old text,
 /// new text; and `me`'s new text.
 fn retarget_project(me: &str, old: &str, new: &str, project: &Project) -> (String, Vec<(String, String, String)>) {
-    let pairs: Vec<(&str, &str)> = project.others.iter().map(|&(id, t, _)| (id, t)).collect();
+    let pairs: Vec<(&str, &crate::document::Document)> = project.others.iter().map(|&(id, d, _)| (id, d)).collect();
     let before = Triggers::of(me, old, &pairs);
     let after = Triggers::of(me, new, &pairs);
     let mine = retarget_trg(new, &before, &after);
     let mut files = Vec::new();
-    for &(id, t, names) in &project.others {
+    for &(id, d, names) in &project.others {
+        let t = d.text.as_str();
         let changed = if is_trg_file(Path::new(id)) {
             retarget_trg(t, &before, &after)
         } else {
@@ -1923,8 +1944,8 @@ fn retarget_project(me: &str, old: &str, new: &str, project: &Project) -> (Strin
 /// (`wtg_rs::jass::compile`; a trigger without a name is named as the
 /// file), with the variables it sees (`visible`: its own and the
 /// project's globals).
-pub fn jass(text: &str, me: &str, names: &crate::names::Names, visible: &[Declared]) -> String {
-    let p = wtg_rs::text::trigger_from_text(text, None);
+pub fn jass(file: &crate::document::Document, me: &str, names: &crate::names::Names, visible: &[Declared]) -> String {
+    let p = file.trigger();
     let mut out = String::new();
     if !p.errors.is_empty() {
         out += &format!("// The text has {} problem(s); what reads is built:\n", p.errors.len());
@@ -2012,8 +2033,9 @@ struct Slice {
     /// The lines left out of `text` (`category=`; a 1.31 tree's `id=` and
     /// `element=`, the file's, not a `.trg`'s), in order.
     hidden: Vec<usize>,
-    /// The section as a `.trg`'s text.
-    text: String,
+    /// The section as a `.trg`'s text, a document of its own (read as a
+    /// trigger file: its readings found once).
+    doc: crate::document::Document,
     /// Its name, as `name=` says.
     name: String,
 }
@@ -2101,7 +2123,7 @@ impl Map {
                 let hidden: Vec<usize> = (r.start + 1..r.end).filter(|&i| matches!(field_key(&lines[i]), Some("category" | "id" | "element"))).collect();
                 let text = r.clone().filter(|i| !hidden.contains(i)).map(|i| lines[i].as_str()).collect();
                 let name = field_in(&lines, r.start + 1..r.end, "name").and_then(|(_, v)| wtg_rs::text::read_string(v)).unwrap_or_default();
-                Slice { range: r.clone(), category, hidden, text, name }
+                Slice { range: r.clone(), category, hidden, doc: crate::document::Document::new(crate::document::Language::Bni, 0, text, Some("trigger.trg".into())), name }
             })
             .collect();
         Map { lines, eol, sections, triggers }
@@ -2137,10 +2159,10 @@ impl Map {
     }
 
     /// The triggers as a project's trigger files, but `except` (from 1).
-    fn project<'a>(&'a self, ids: &'a [String], except: usize) -> Vec<(&'a str, &'a str, &'a [parser_rs::Occurrence])> {
+    fn project<'a>(&'a self, ids: &'a [String], except: usize) -> Vec<(&'a str, &'a crate::document::Document, &'a [parser_rs::Occurrence])> {
         (1..=self.triggers.len())
             .filter(|&n| n != except)
-            .map(|n| (ids[n - 1].as_str(), self.triggers[n - 1].text.as_str(), &[][..]))
+            .map(|n| (ids[n - 1].as_str(), &self.triggers[n - 1].doc, &[][..]))
             .collect()
     }
 
@@ -2343,9 +2365,9 @@ pub fn wtg_view(text: &str, nth: usize, names: &crate::names::Names, wct: Option
         0 => (String::new(), "null".into()),
         n => {
             let slice = &map.triggers[n - 1];
-            let count = parser_rs::lines::split_inclusive(&slice.text).count();
+            let count = parser_rs::lines::split_inclusive(&slice.doc.text).count();
             let at: Vec<String> = (1..=count).map(|k| slice.line(k).to_string()).collect();
-            (at.join(","), view(&slice.text, names, &visible, &wtg_triggers(&doc, n)))
+            (at.join(","), view(&slice.doc, names, &visible, &wtg_triggers(&doc, n)))
         }
     };
     let wct_json = match wct {
@@ -2477,9 +2499,10 @@ pub fn custom_text_code(t: &wtg_rs::Trigger, stem: &str, own: &[Declared], visib
 /// local to it gone (its code declares them), its globals kept; and its
 /// code as the file beside it (`X.j`, as Extract writes one: `"create":
 /// [path, text]`). `visible`: the project's globals and its own.
-pub fn convert_trg(text: &str, path: &str, visible: &[Declared], ui: &wtg_rs::ui::Ui) -> String {
+pub fn convert_trg(file: &crate::document::Document, path: &str, visible: &[Declared], ui: &wtg_rs::ui::Ui) -> String {
     let js = crate::objects::json_string;
-    let p = wtg_rs::text::trigger_from_text(text, None);
+    let text = file.text.as_str();
+    let p = file.trigger();
     let made = (|| {
         if let Some(e) = p.errors.first() {
             return Err(format!("line {}: {}", e.line, e.message));
@@ -2526,7 +2549,7 @@ pub fn convert_wtg(text: &str, nth: usize, ui: &wtg_rs::ui::Ui, wct: Option<&str
         let wct = wct.ok_or("the map has no custom script (war3map.wct) beside its triggers: its code would have nowhere to go")?;
         let pieces = crate::customtext::pieces(wct);
         let each = pieces.of_triggers(&map.comments())?;
-        let p = wtg_rs::text::trigger_from_text(&slice.text, None);
+        let p = slice.doc.trigger();
         if let Some(e) = p.errors.first() {
             return Err(format!("line {}: {}", slice.line(e.line), e.message));
         }
@@ -2542,7 +2565,7 @@ pub fn convert_wtg(text: &str, nth: usize, ui: &wtg_rs::ui::Ui, wct: Option<&str
         t.ecas.clear();
         let mut new: Vec<String> = parser_rs::lines::split_inclusive(&wtg_rs::text::trigger_to_text(&t)?).map(String::from).collect();
         // The blank line after its section, as it had.
-        if slice.text.ends_with("\n\n") || slice.text.ends_with("\n\r\n") {
+        if slice.doc.text.ends_with("\n\n") || slice.doc.text.ends_with("\n\r\n") {
             new.push("\n".into());
         }
         let mut lines = map.lines.clone();
@@ -2672,13 +2695,13 @@ fn wtg_trigger(map: Map, op: u32, nth: usize, line: usize, arg: &str, ui: &wtg_r
     let ids: Vec<String> = (1..=map.triggers.len()).map(|n| map.id(n)).collect();
     let project = Project { me: &ids[nth - 1], others: map.project(&ids, nth) };
     let slice = &map.triggers[nth - 1];
-    match apply(&slice.text, op, line, arg, ui, &project)? {
+    match apply(&slice.doc.text, op, line, arg, ui, &project)? {
         Done::Text(t) => Ok(Answer::Json(format!("{{\"text\":{}}}", crate::objects::json_string(&t)))),
         Done::Json(t) => Ok(Answer::Json(t)),
         Done::Lines(new, shown, files) => {
             // Its custom script one line, as World Editor's (what was so
             // already isn't this edit's to refuse).
-            if script_lines(&new.concat()).len() > script_lines(&slice.text).len() {
+            if script_lines(&new.concat()).len() > script_lines(&slice.doc.text).len() {
                 return Err(ONE_LINE.into());
             }
             let mut lines = map.lines.clone();
@@ -2906,7 +2929,7 @@ pub fn wtg_jass(text: &str, nth: usize, names: &crate::names::Names) -> String {
     }
     let slice = &map.triggers[nth - 1];
     let visible: Vec<Declared> = wtg_variables(text, &wtg_rs::text::parse_bni(text)).into_iter().map(|(_, d)| d).collect();
-    let p = wtg_rs::text::trigger_from_text(&slice.text, None);
+    let p = slice.doc.trigger();
     let mut out = String::new();
     if !p.errors.is_empty() {
         out += &format!("// The trigger has {} problem(s); what reads is built:\n", p.errors.len());
@@ -2929,7 +2952,7 @@ pub fn wtg_choices(text: &str, line: usize, arg: &str, ui: &wtg_rs::ui::Ui) -> S
         return format!("{{\"error\":{}}}", crate::objects::json_string("no trigger: the file has none"));
     }
     let visible: Vec<Declared> = wtg_variables(text, &wtg_rs::text::parse_bni(text)).into_iter().map(|(_, d)| d).collect();
-    choices(&map.triggers[nth - 1].text, line, path, ui, &visible)
+    choices(&map.triggers[nth - 1].doc.text, line, path, ui, &visible)
 }
 
 /// The parameter at `path` (see `wtg_rs::ui::Span::Value`) of `params`.

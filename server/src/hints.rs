@@ -50,8 +50,11 @@ pub fn has_colors(path: &Path) -> bool {
 /// character, red, green, blue, alpha], ...]`, the range being the
 /// value's, in editor coordinates.
 pub fn colors(text: &str, path: &Path) -> String {
-    let doc = bni_rs::parse_text(text);
-    let lines = LineIndex::new(text);
+    colors_of(text, &LineIndex::new(text), &bni_rs::parse_text(text), path)
+}
+
+/// [`colors`] of a text already read: its lines, its BNI.
+pub fn colors_of(text: &str, lines: &LineIndex, doc: &bni_rs::Document, path: &Path) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let found = match ext.as_str() {
         "w3r" => w3r_rs::text::colors(&doc),
@@ -232,7 +235,7 @@ fn map_info(section: &str, key: &str, v: &str, names: &Names) -> Option<String> 
 /// editor coordinates: after the value each goes with.
 /// `usage` is what a terrain file's points say (`w3e_rs::text::Usage`).
 pub fn hints(
-    text: &str,
+    file: &crate::document::Document,
     path: &Path,
     names: &Names,
     usage: Option<&w3e_rs::text::Usage>,
@@ -240,12 +243,12 @@ pub fn hints(
     last: u32,
 ) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let lines = LineIndex::new(text);
+    // The document's lines and reading, once a version.
+    let (text, lines, doc) = (file.text.as_str(), file.lines(), file.bni());
     let range = first as usize + 1..=last as usize + 1;
     if ext == "wtg" {
-        return triggers(text, &lines, range);
+        return triggers(text, lines, doc, range);
     }
-    let doc = bni_rs::parse_text(text);
     // What's placed (`war3map.doo`, `war3mapUnits.doo`): its header is
     // `[doodads]` or `[units]`.
     let placed = ext == "doo" && doc.sections.first().is_some_and(|h| matches!(h.name.text.as_str(), "doodads" | "units"));
@@ -309,9 +312,8 @@ pub fn hints(
 
 /// The triggers' text form: a trigger's `category=` index, the
 /// category's name.
-fn triggers(text: &str, lines: &LineIndex, range: std::ops::RangeInclusive<usize>) -> String {
-    let doc = wtg_rs::text::parse_bni(text);
-    if !wtg_rs::text::is_trigger_text(&doc) {
+fn triggers(text: &str, lines: &LineIndex, doc: &bni_rs::Document, range: std::ops::RangeInclusive<usize>) -> String {
+    if !wtg_rs::text::is_trigger_text(doc) {
         return "[]".into();
     }
     let categories = wtg_rs::text::categories(&doc);

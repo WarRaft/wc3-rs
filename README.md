@@ -474,6 +474,19 @@ them all (the Problems panel shows the whole project).
   'src' does not exist" goes when `src` is made; other folders, a
   build's, change nothing).
 - **Cost:** parallel; 25 MB of JASS (60 `Blizzard.j`s) loads in ~0.2 s.
+- **Read once a version:** a `Document` (made with `Document::new`, its
+  text changed only through `apply`) finds each reading of its text when
+  first asked and keeps it until the text changes: its lines
+  (`lines`), BNI as its file is read (`bni`: triggers' and AI files'
+  calls with their own syntax, a game's `.txt` as the game), a trigger's
+  (`trigger`), a map's triggers (`triggers`), SYLK (`slk`), txt2
+  (`txt2`). The analysis and every query of the version read the same:
+  hover, references, completion, the trigger editor's views (the
+  project's `.trg` files each read once, not a query), text forms' hints,
+  hover and colors. A file's blocks come with its analysis
+  (`blocks::Blocks`). Read again per query only what isn't the document's
+  text: an edit's new text, a trigger's checks against the editor's data,
+  a `.wtg`'s slices (a document each, per query).
 
 ## Languages
 
