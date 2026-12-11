@@ -650,7 +650,7 @@ impl Workspace {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
             let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()), view: is_view(id) });
-            let blocks = crate::blocks::Blocks::of(&doc.text, doc.language, doc.version, &a.symbols);
+            let blocks = crate::blocks::Blocks::of(&doc.text, doc.language, analysis::jass_dialect(doc, project.as_deref()), doc.version, &a.symbols);
             ((*id).clone(), entry.doc.version, (a, blocks))
         });
         // A view of code (what a build makes, a file without it, what

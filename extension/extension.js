@@ -4003,6 +4003,47 @@ function registerMade(context) {
     )
 }
 
+/**
+ * A line broken after a block's opener closes what's left open there
+ * (the server's `close`: `jass_rs::blocks`, the formatter's blocks):
+ * `loop` gets `endloop` under it, `if x` its `then` and `endif`, a
+ * `//! textmacro` its `//! endtextmacro`. The new line goes one level in
+ * (the formatter's level), the closer at the opener's; the cursor stays on
+ * the new line. Not on undo or redo, nor when the line broken left text
+ * on the new line.
+ */
+function registerCloseBlocks(context) {
+    context.subscriptions.push(workspace.onDidChangeTextDocument(async e => {
+        if (e.reason !== undefined) return
+        const editor = window.activeTextEditor
+        const doc = e.document
+        if (!editor || editor.document !== doc || doc.languageId !== 'jass' || e.contentChanges.length !== 1) return
+        const c = e.contentChanges[0]
+        if (c.rangeLength !== 0 || !/^\r?\n[ \t]*$/.test(c.text)) return
+        const line = c.range.start.line
+        const inside = line + 1
+        if (inside >= doc.lineCount || !doc.lineAt(inside).isEmptyOrWhitespace) return
+        const version = doc.version
+        const answer = await query(QUERY.CONTENT, idOf(doc), {line, character: 0}, 'close')
+        if (!answer?.text || doc.version !== version || window.activeTextEditor !== editor) return
+        const v = JSON.parse(answer.text)
+        const unit = editor.options.insertSpaces ? ' '.repeat(Number(editor.options.tabSize) || 4) : '\t'
+        const indent = unit.repeat(v.level + 1)
+        const ok = await editor.edit(b => {
+            if (v.then != null) {
+                // Codepoints to the editor's UTF-16 columns.
+                const col = [...doc.lineAt(line).text].slice(0, v.then).join('').length
+                b.insert(new Position(line, col), ' then')
+            }
+            if (v.closer) b.replace(doc.lineAt(inside).range, `${indent}\n${unit.repeat(v.level)}${v.closer}`)
+        }, {undoStopBefore: false, undoStopAfter: true})
+        if (ok && v.closer) {
+            const at = new Position(inside, indent.length)
+            editor.selection = new Selection(at, at)
+        }
+    }))
+}
+
 /** The lens and the mark of generated scripts (see `generated`). */
 function registerGenerated(context) {
     const lenses = new EventEmitter()
@@ -4072,6 +4113,7 @@ module.exports = {
         registerTxt2Preview(context)
         registerGenerated(context)
         registerMade(context)
+        registerCloseBlocks(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)

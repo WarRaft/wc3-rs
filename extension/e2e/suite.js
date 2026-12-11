@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['merge-own-script']
+const CURRENT = ['close-blocks']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,29 +113,45 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'merge-own-script', run: async () => {
-            log('Merge on a map root\'s own war3map.j (wc3.mergeMade): moved into the project\'s code (src/war3map.j, sources=src added to wc3.bni), then the merge shown, the build\'s side made. A project of its own: a folder root with a map\'s war3map.w3i (Diablo\'s, e2e/own-script) and no triggers')
-            const dir = path.join(root, 'own-script')
-            const script = path.join(dir, 'map', 'war3map.j')
-            const bni = path.join(dir, 'wc3.bni')
-            const game = /^game=(.*)$/m.exec(fs.readFileSync(manifest.fsPath, 'utf8'))[1]
-            fs.mkdirSync(path.dirname(script), {recursive: true})
-            fs.copyFileSync(path.join(__dirname, 'own-script', 'war3map.w3i'), path.join(dir, 'map', 'war3map.w3i'))
-            fs.writeFileSync(script, 'function config takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n')
-            fs.writeFileSync(bni, `[project]\ngame=${game}\n\n[map]\nroot=map\n`)
-            try {
-                await vscode.window.showTextDocument(vscode.Uri.file(script))
-                const moved = path.join(dir, 'src', 'war3map.j')
-                const r = await until(() => vscode.commands.executeCommand('wc3.mergeMade', vscode.Uri.file(fs.existsSync(moved) ? moved : script), {yes: true}), 'the merge shown', 60000)
-                check(r.file === moved, `merged ${r.file}`)
-                check(!fs.existsSync(script) && fs.existsSync(moved), 'moved to src/war3map.j')
-                check(/\[code\]\s*sources=src/.test(fs.readFileSync(bni, 'utf8')), 'sources=src under [code]')
-                check(/function main\b/.test(r.right) && /function config\b/.test(r.right), `the build's main and config (${r.right.split('\n').length} lines)`)
-                await shot('merge-own-script')
-            } finally {
-                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-                fs.rmSync(dir, {recursive: true, force: true})
+        {name: 'close-blocks', run: async () => {
+            log('A line broken after a block\'s opener closes it (the server\'s close, jass_rs::blocks): typed as a user types, Enter by the type command')
+            const file = path.join(root, 'src', 'close.j')
+            fs.mkdirSync(path.dirname(file), {recursive: true})
+            fs.writeFileSync(file, '')
+            const editor = await vscode.window.showTextDocument(vscode.Uri.file(file))
+            // The server has the file.
+            await sleep(2500)
+            const type = async text => {
+                for (const ch of text) await vscode.commands.executeCommand('type', {text: ch})
             }
+            const enter = async () => {
+                const before = editor.document.getText()
+                await vscode.commands.executeCommand('type', {text: '\n'})
+                // Closed (or nothing to close): settled.
+                await sleep(400)
+                return before
+            }
+            const text = () => editor.document.getText().replace(/\r/g, '')
+            await type('function F takes nothing returns nothing')
+            await enter()
+            await until(() => text().includes('endfunction'), 'endfunction', 5000)
+            check(text() === 'function F takes nothing returns nothing\n    \nendfunction', `function closed: ${JSON.stringify(text())}`)
+            await type('loop')
+            await enter()
+            await until(() => text().includes('endloop'), 'endloop', 5000)
+            await type('if true')
+            await enter()
+            await until(() => text().includes('endif'), 'endif', 5000)
+            check(text() === 'function F takes nothing returns nothing\n    loop\n        if true then\n            \n        endif\n    endloop\nendfunction', `loop and if closed, then added: ${JSON.stringify(text())}`)
+            check(editor.selection.active.line === 3, `the cursor inside the if (line ${editor.selection.active.line})`)
+            // Closed already: Enter after its opener adds nothing.
+            editor.selection = new vscode.Selection(2, 20, 2, 20)
+            await enter()
+            await sleep(800)
+            check((text().match(/endif/g) || []).length === 1, `nothing added to a closed if: ${JSON.stringify(text())}`)
+            await shot('close-blocks')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            fs.rmSync(file, {force: true})
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

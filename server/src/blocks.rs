@@ -3,11 +3,8 @@
 //! scroll's ranges (`QueryKind::DocumentSymbols`), worked out from the
 //! text alone, so a file that doesn't parse has them too.
 //!
-//! - **JASS, vJASS:** the line's first word after its modifiers
-//!   (`private`, `static` ...) opens a block, its `end` word closes it
-//!   (`library_once` by `endlibrary`). A function or a method ends at the
-//!   first closer; another opener or an outer one's closer first (an
-//!   interface's methods) gives none. Libraries, scopes ... nest.
+//! - **JASS, vJASS:** `jass_rs::blocks`, by tokens (the formatter's and
+//!   a line break's closing too: one model, `parser_rs::blocks`).
 //! - **cJass, Zinc, AngelScript:** the first `{` after the name (before a
 //!   `;`: a prototype has none) to its `}`.
 //! - **Lua:** a `function` to its `end`, counting `function` `if` `do`
@@ -22,6 +19,7 @@
 use std::collections::HashMap;
 
 use crate::document::Language;
+use parser_rs::blocks::Block;
 use parser_rs::{Occurrence, SymbolKind};
 
 /// A file's blocks, as of its last analysis: each declaration's last
@@ -40,14 +38,15 @@ pub struct Blocks {
 impl Blocks {
     /// The blocks of `text` (version `version`), its declarations' among
     /// `symbols` (its analysis').
-    pub fn of(text: &str, language: Language, version: i32, symbols: &[Occurrence]) -> Blocks {
+    pub fn of(text: &str, language: Language, dialect: jass_rs::Dialect, version: i32, symbols: &[Occurrence]) -> Blocks {
         let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+        let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, dialect));
         let ends = symbols
             .iter()
             .filter(|o| o.declaration)
-            .filter_map(|o| end_in(&lines, language, o.kind, &o.name, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
+            .filter_map(|o| end_in(&lines, language, jass.as_deref(), o.kind, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
             .collect();
-        Blocks { version, ends, folds: folds_in(&lines, language) }
+        Blocks { version, ends, folds: folds_in(&lines, language, jass.as_deref()) }
     }
 
     /// The last line of the block `o` (a declaration) opens.
@@ -69,77 +68,39 @@ impl Blocks {
 
 /// The last line (1-based) of the block declared at `line` by the name
 /// ending at codepoint column `end_col` (1-based, exclusive).
-pub fn end_line(text: &str, language: Language, kind: SymbolKind, name: &str, line: usize, end_col: usize) -> Option<usize> {
+/// (JASS read as vJASS.)
+pub fn end_line(text: &str, language: Language, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
     let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
-    end_in(&lines, language, kind, name, line, end_col)
+    let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, jass_rs::Dialect::VJass));
+    end_in(&lines, language, jass.as_deref(), kind, line, end_col)
 }
 
-fn end_in(lines: &[&str], language: Language, kind: SymbolKind, name: &str, line: usize, end_col: usize) -> Option<usize> {
+fn end_in(lines: &[&str], language: Language, jass: Option<&[Block]>, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
     use SymbolKind as K;
     if !matches!(kind, K::Function | K::Method | K::Library | K::Struct | K::Interface | K::Module | K::Namespace | K::Class | K::Enum) {
         return None;
     }
     match language {
-        Language::Jass => words(&lines, name, line).or_else(|| braces(&lines, line, end_col)),
+        Language::Jass => jass.and_then(|b| jass_end(b, kind, line)).or_else(|| braces(lines, line, end_col)),
         Language::Zinc | Language::AngelScript => braces(&lines, line, end_col),
         Language::Lua => lua(&lines, line, end_col),
         _ => None,
     }
 }
 
-const MODIFIERS: [&str; 8] = ["private", "public", "static", "constant", "stub", "readonly", "optional", "debug"];
-
-/// A line's first word after its modifiers, lowercase as written (JASS's
-/// keywords have one case).
-fn head(line: &str) -> Option<&str> {
-    line.split(|c: char| c.is_whitespace() || c == '(')
-        .filter(|w| !w.is_empty())
-        .find(|w| !MODIFIERS.contains(w))
-        .filter(|w| !w.starts_with("//"))
-}
-
-/// The closer of a JASS block opened by `word`.
-fn closer(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "function" => "endfunction",
-        "method" => "endmethod",
-        "struct" => "endstruct",
-        "library" | "library_once" => "endlibrary",
-        "scope" => "endscope",
-        "module" => "endmodule",
-        "interface" => "endinterface",
+/// A JASS declaration's block, of `kind` opened at `line`: its end.
+fn jass_end(blocks: &[Block], kind: SymbolKind, line: usize) -> Option<usize> {
+    let opener = match kind {
+        SymbolKind::Function => "function",
+        SymbolKind::Method => "method",
+        SymbolKind::Library => "library",
+        SymbolKind::Namespace => "scope",
+        SymbolKind::Struct => "struct",
+        SymbolKind::Interface => "interface",
+        SymbolKind::Module => "module",
         _ => return None,
-    })
-}
-
-fn words(lines: &[&str], name: &str, line: usize) -> Option<usize> {
-    let decl = lines.get(line - 1)?;
-    let open = head(decl)?;
-    let close = closer(open)?;
-    // The name the block's: `function F takes`, `library A requires B`.
-    let mut after = decl.split_whitespace().skip_while(|w| *w != open).skip(1);
-    if after.next().is_none_or(|w| w.split('(').next() != Some(name)) {
-        return None;
-    }
-    let leaf = matches!(open, "function" | "method");
-    let mut depth = 0usize;
-    for (i, l) in lines.iter().enumerate().skip(line) {
-        let Some(w) = head(l) else { continue };
-        if w == close {
-            if depth == 0 {
-                return Some(i + 1);
-            }
-            depth -= 1;
-        } else if closer(w) == Some(close) {
-            if leaf {
-                return None;
-            }
-            depth += 1;
-        } else if leaf && w.starts_with("end") && ["endstruct", "endlibrary", "endscope", "endmodule", "endinterface"].contains(&w) {
-            return None;
-        }
-    }
-    None
+    };
+    blocks.iter().find(|b| b.line == line && b.opener == opener)?.end
 }
 
 /// Each character of `lines` from `line` (1-based) at codepoint column
@@ -242,12 +203,13 @@ fn lua(lines: &[&str], line: usize, col: usize) -> Option<usize> {
 /// `library`, `//! textmacro` ...), braces (cJass, Zinc, AngelScript),
 /// Lua's `function` `if` `do` `repeat` to `end` `until`; a `/* */`
 /// comment over lines. Nothing between: none.
-pub fn folds(text: &str, language: Language) -> Vec<(usize, usize)> {
+pub fn folds(text: &str, language: Language, dialect: jass_rs::Dialect) -> Vec<(usize, usize)> {
     let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
-    folds_in(&lines, language)
+    let jass = (language == Language::Jass).then(|| jass_rs::blocks::blocks(text, dialect));
+    folds_in(&lines, language, jass.as_deref())
 }
 
-fn folds_in(lines: &[&str], language: Language) -> Vec<(usize, usize)> {
+fn folds_in(lines: &[&str], language: Language, jass: Option<&[Block]>) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut push = |a: usize, b: usize| {
         if b > a + 1 {
@@ -256,8 +218,10 @@ fn folds_in(lines: &[&str], language: Language) -> Vec<(usize, usize)> {
     };
     match language {
         Language::Jass => {
-            jass_folds(&lines, &mut push);
-            brace_folds(&lines, &mut push);
+            for (a, b) in parser_rs::blocks::folds(jass.unwrap_or_default()) {
+                push(a, b);
+            }
+            brace_folds(lines, &mut push);
         }
         Language::Zinc | Language::AngelScript => brace_folds(&lines, &mut push),
         Language::Lua => lua_folds(&lines, &mut push),
@@ -267,68 +231,6 @@ fn folds_in(lines: &[&str], language: Language) -> Vec<(usize, usize)> {
     out.sort();
     out.dedup();
     out
-}
-
-/// JASS's words: an opener's line to its closer's; `elseif` and `else`
-/// end the part before them (on the line before) and start their own.
-fn jass_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {
-    let mut open: Vec<(&str, usize)> = Vec::new();
-    for (i, l) in lines.iter().enumerate() {
-        let n = i + 1;
-        let t = l.trim_start();
-        // `//! textmacro`, `//! zinc`, `//! novjass`, `//! inject`.
-        if let Some(d) = t.strip_prefix("//!") {
-            let w = d.split_whitespace().next().unwrap_or("");
-            match w {
-                "textmacro" | "textmacro_once" | "zinc" | "novjass" | "inject" => open.push((w, n)),
-                "endtextmacro" | "endzinc" | "endnovjass" | "endinject" => {
-                    let want = |o: &str| w == format!("end{}", o.trim_end_matches("_once"));
-                    if let Some(k) = open.iter().rposition(|(o, _)| want(o)) {
-                        push(open[k].1, n);
-                        open.truncate(k);
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let Some(w) = head(l) else { continue };
-        match w {
-            "function" | "method" | "struct" | "library" | "library_once" | "scope" | "module" | "interface" | "globals" | "loop" | "if" => {
-                // A method of an interface: a line alone.
-                if w == "method" && open.last().is_some_and(|(o, _)| *o == "interface") {
-                    continue;
-                }
-                open.push((w, n));
-            }
-            "elseif" | "else" => {
-                if let Some(top) = open.last_mut().filter(|(o, _)| *o == "if") {
-                    push(top.1, n);
-                    top.1 = n;
-                }
-            }
-            _ if w.starts_with("end") => {
-                let opener = match w {
-                    "endlibrary" => &["library", "library_once"][..],
-                    "endfunction" => &["function"],
-                    "endmethod" => &["method"],
-                    "endstruct" => &["struct"],
-                    "endscope" => &["scope"],
-                    "endmodule" => &["module"],
-                    "endinterface" => &["interface"],
-                    "endglobals" => &["globals"],
-                    "endloop" => &["loop"],
-                    "endif" => &["if"],
-                    _ => &[][..],
-                };
-                if let Some(k) = open.iter().rposition(|(o, _)| opener.contains(o)) {
-                    push(open[k].1, n);
-                    open.truncate(k);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 fn brace_folds(lines: &[&str], push: &mut impl FnMut(usize, usize)) {

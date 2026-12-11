@@ -525,6 +525,23 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         // A file of code's main and config beside the build's (`merge`),
         // and the file with the merged text put back (`merge apply`, the
         // text after the line): JSON, `{left, right}`, `{text}` or `{error}`.
+        // A line broken after the line at `pos` (`close`): what's left open
+        // there closed (`jass_rs::blocks::close_after`): JSON, the closer
+        // (`endloop` ...) and where the opener's missing `then` goes
+        // (0-based column, codepoints), the opener's level; or nothing.
+        QueryKind::Content if query == "close" => {
+            let text = ws.file(id).filter(|(doc, _)| doc.language == Language::Jass).and_then(|(doc, _)| {
+                let dialect = crate::analysis::jass_dialect(doc, ws.settings(id));
+                let line = pos.line as usize + 1;
+                let c = jass_rs::blocks::close_after(&doc.text, dialect, line)?;
+                // The opener's level (the formatter's): the closer's; the
+                // line inside, one more.
+                let levels = parser_rs::blocks::levels(&jass_rs::blocks::blocks(&doc.text, dialect), parser_rs::format::line_count(&doc.text));
+                let level = levels.get(line - 1).copied().unwrap_or(0);
+                Some(serde_json::json!({"closer": c.closer, "then": c.then_at.map(|col| col - 1), "level": level}).to_string())
+            });
+            return Answer { locations: Vec::new(), text: text.unwrap_or_default() };
+        }
         QueryKind::Content if query == "merge" => {
             let v = match ws.merge_views(id) {
                 Ok((left, right)) => serde_json::json!({"left": left, "right": right}),
@@ -567,7 +584,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 let folds = match ws.blocks(id).filter(|b| b.version == doc.version) {
                     Some(b) => &b.folds,
                     None => {
-                        fresh = crate::blocks::folds(&doc.text, doc.language);
+                        fresh = crate::blocks::folds(&doc.text, doc.language, crate::analysis::jass_dialect(doc, ws.settings(id)));
                         &fresh
                     }
                 };
