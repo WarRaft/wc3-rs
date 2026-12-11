@@ -128,6 +128,15 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         code.retain(|c| c.name != "war3map.wct");
         notes.push("the map has no triggers: its war3map.wct (what's left of them) isn't built".to_string());
     }
+    // For jvm: its declarations first (the code declares none of them);
+    // a map's own script kept as it is (no code) declares its own.
+    if b.script == wc3_build::jass::Script::Jvm && !code.is_empty() {
+        let common_j = game.read("Scripts\\common.j").map(|(b, _)| crate::document::decode(b));
+        let text = crate::jvm::script(common_j.as_deref());
+        if !text.is_empty() {
+            code.insert(0, Code { name: crate::jvm::FILE.into(), text, dialect: Dialect::JassVm });
+        }
+    }
     let read = |n: &str| game.read(n).map(|(b, _)| b);
     let read_patched = |n: &str| game.read_patched(n);
     // JassHelper's `//! import "path"`: beside the file importing it, else

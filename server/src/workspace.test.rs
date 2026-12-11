@@ -1225,6 +1225,39 @@ fn a_projects_code_sees_what_its_map_places() {
     assert_eq!(errors, ["the variable 'gg_rct_Typo' is declared nowhere"]);
 }
 
+/// A project that builds for jvm (`[build] script=jvm`) sees jvm's
+/// declarations (`.wc3/jvm.j`, one of the game's files) declaring none;
+/// one that doesn't, doesn't.
+#[test]
+fn jvms_natives_for_a_project_that_builds_for_it() {
+    let errors = |script: &str| {
+        let tmp = project(&format!("ws-jvm-{script}"), &[
+            ("game/Scripts/common.j", "type agent extends handle\ntype handle extends handle\n"),
+            ("p/map/README", ""),
+            ("p/src/a.j", "function F takes nothing returns nothing\n    call BlzFrameSetVisible(BlzGetOriginFrame(ORIGIN_FRAME_PORTRAIT, 0), false)\nendfunction\n"),
+        ]);
+        std::fs::write(tmp.0.join("p/wc3.bni"), format!("[project]\ngame={}\n[map]\nroot=map\n[code]\nsources=src\n[build]\nscript={script}\n", tmp.0.join("game").display())).unwrap();
+        let path = tmp.0.join("p/src/a.j");
+        let mut ws = init(&tmp.0);
+        let errors: Vec<String> = ws
+            .take_reports()
+            .into_iter()
+            .filter_map(|m| match m {
+                ServerMsg::File { id, diagnostics, .. } if id == path_id(&path) => Some(diagnostics),
+                _ => None,
+            })
+            .flatten()
+            .filter(|d| d.level == Level::Error)
+            .map(|d| d.message)
+            .collect();
+        (errors, tmp.0.join("p/.wc3/jvm.j").is_file())
+    };
+    assert_eq!(errors("jvm"), (vec![], true));
+    let (j, written) = errors("j");
+    assert!(!written);
+    assert!(j.iter().any(|e| e.contains("'BlzGetOriginFrame'")), "{j:?}");
+}
+
 /// A project's strict program (`[jass] strict=1`, `file=` lines): its
 /// files are one glued in their order, each seeing those before it (the
 /// game knows a function from its declaration down), wherever they are.

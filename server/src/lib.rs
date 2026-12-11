@@ -51,6 +51,7 @@ pub mod replays;
 pub mod sounds;
 pub mod ai;
 pub mod icons;
+pub mod jvm;
 pub mod imports;
 pub mod minimap;
 pub mod placement;

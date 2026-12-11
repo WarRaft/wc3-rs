@@ -943,6 +943,16 @@ its program alone (`[build] script=jvm`, no `war3map.j`: wc3-run gives the
 game the program's declarations) done 2026-12-08;
 3 debugging from the editor: next.
 
+- **jvm's natives declared by none** (`server/src/jvm.rs`): a project
+  with a build for jvm (`[build] script=jvm`) has jvm's declarations
+  (types, natives, constants: the warraft.org posts marked `jvm`, through
+  jass-rs's `platform::script`) as one of the game's files, written to
+  `.wc3/jvm.j` in its folder (hover, definition), those its game's
+  `common.j` has left out; its build puts them first among its code (not
+  when the map's own script is kept: that declares its own). Declaring
+  one in the code is a second declaration; a build for the game's JASS
+  doesn't know them.
+
 - **Our VM instead of the game's** (Rust, in wc3-run): natives called
   directly with the game's signatures, the game's callbacks (`code`:
   timers, actions, filters) sent to it. Faster (our bytecode, registers),

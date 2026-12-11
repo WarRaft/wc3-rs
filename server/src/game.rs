@@ -135,6 +135,14 @@ pub fn scripts(lookup: &Lookup) -> Vec<(PathBuf, crate::document::Document)> {
         Some((path.clone(), Document::new(language, 0, text, Some(path))))
     };
     let mut out: Vec<(PathBuf, Document)> = SCRIPTS.iter().filter_map(|name| read(name, Language::Jass)).collect();
+    // jvm's declarations, beside common.j (those it hasn't).
+    if let Some(root) = &lookup.jvm {
+        let common = out.iter().find(|(p, _)| Script::of(p) == Some(Script::Common)).map(|(_, d)| d.text.as_str());
+        let text = crate::jvm::script(common);
+        if let Some(path) = crate::jvm::write(root, &text) {
+            out.push((path.clone(), Document::new(Language::Jass, 0, text, Some(path))));
+        }
+    }
     // The list itself too (a `.toc`), the files it names after it.
     let all = game.names();
     out.extend(frame_names(
@@ -221,6 +229,9 @@ pub struct Lookup {
     /// The project's folder and its `[icons]`: the icons its sources make
     /// (`crate::icons::Store`), over the game's files and under the roots.
     pub icons: Option<(PathBuf, crate::project::Icons)>,
+    /// jvm's declarations among the game's scripts (`crate::jvm`): the
+    /// folder of a project that builds for it, where they're written.
+    pub jvm: Option<PathBuf>,
 }
 
 impl Lookup {
@@ -233,6 +244,7 @@ impl Lookup {
             de: project.de,
             locale: project.locale.clone(),
             icons: Some((project.root.clone(), project.icons.clone())),
+            jvm: crate::jvm::wanted(project).then(|| project.root.clone()),
         }
     }
 
@@ -246,7 +258,7 @@ impl Lookup {
         // By the path, so it holds for a map the project names nowhere.
         let map = path.ancestors().skip(1).find(|a| crate::map::is_map_name(a));
         match map.filter(|m| !project.roots.iter().any(|r| r == m)) {
-            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None },
+            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None, jvm: crate::jvm::wanted(project).then(|| project.root.clone()) },
             None => Lookup::of(project),
         }
     }

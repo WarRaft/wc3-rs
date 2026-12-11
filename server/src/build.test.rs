@@ -532,6 +532,18 @@ endfunction
     let p = a.read_file(wc3_build::bytecode::FILE).unwrap();
     let text = String::from_utf8_lossy(&p);
     assert!(p.starts_with(b"JVM\0") && text.contains("function main takes nothing returns nothing") && !text.contains("BJDebugMsg(I2S"), "{text}");
+    // jvm's natives declared by none: its declarations put first, used ones
+    // among the game's (its types: the game declares them before them).
+    std::fs::write(root.join("src/ui.j"), "function UI takes nothing returns nothing\n    call BlzEnableCursor(true)\n    call BlzFrameSetVisible(BlzGetOriginFrame(ORIGIN_FRAME_PORTRAIT, 0), false)\nendfunction\n").unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    let p = storm_rs::archive::MpqArchive::open(&b.out).unwrap().read_file(wc3_build::bytecode::FILE).unwrap();
+    let text = String::from_utf8_lossy(&p);
+    assert!(text.contains("type framehandle extends") && text.contains("native BlzEnableCursor"), "{text}");
+    // Not for the game's JASS: its natives are the game's alone.
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}script=j\n")).unwrap();
+    assert!(build_at(root, None).map_or(true, |b| !b.errors.is_empty()));
+    std::fs::remove_file(root.join("src/ui.j")).unwrap();
     // Not with the game's VM asked for.
     std::fs::write(root.join("wc3.bni"), format!("{manifest}script=jvm\nvm=0\n")).unwrap();
     assert!(build_at(root, None).is_err());
