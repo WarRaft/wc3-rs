@@ -45,13 +45,22 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         let mut first = doc.clone();
         let mut made: Vec<(&'static str, usize)> = Vec::new();
         if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
+            // Guards made one `return` first (`condition-chain`): such a
+            // function called once is then inlined too.
+            if jass_rs::fix::kind("condition-chain").is_some_and(&on) {
+                let chained = jass_rs::fix::fix(&first.text, dialect, |k| k.name == "condition-chain");
+                if let Some(&(_, n)) = chained.counts.first() {
+                    first.text = chained.text;
+                    made.push(("condition-chain", n));
+                }
+            }
             let (_, _, mut inline) = ws.unused_names(fid);
             if !jass_rs::fix::kind("inline-function").is_some_and(&on) {
                 inline.clear();
             }
             let drop = if jass_rs::fix::kind("empty-function").is_some_and(&on) { drop.clone() } else { Default::default() };
             if !inline.is_empty() || !drop.is_empty() {
-                let (text, i, d) = jass_rs::inline::apply(&doc.text, dialect, &inline, &drop);
+                let (text, i, d) = jass_rs::inline::apply(&first.text, dialect, &inline, &drop);
                 first.text = text;
                 made.extend([("inline-function", i), ("empty-function", d)].into_iter().filter(|(_, n)| *n > 0));
             }
