@@ -121,9 +121,14 @@ Open, in priority order (details in the sections below):
   `mdx` export: its MDL reader is older than ours; again on each change).
 - **Extended declarations** (jass-rs `doc`): hover, `@rawcode`, `@color`,
   `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
-  descriptions are warraft.org's posts, built in (jass-rs
-  `declarations.rs`, made by its `declarations.sh`): the editor needs no
-  network (a `jassdoc=` folder over them was dropped). A hover
+  descriptions are warraft.org's posts, downloaded by the editor and kept
+  on its side (`extension/declarations.js`: the site's `/api/declarations/all`
+  in the extension's storage, again a day after; `WC3: Download the
+  Game's Declarations` now), sent to the server (protocol kind 12,
+  `server/src/declarations.rs`: jass-rs's base) and read by `wc3 mcp`
+  (`WC3_DECLARATIONS`, the kept file). Not built in: without them (never
+  downloaded) the game's natives are what its scripts declare (no
+  descriptions, no `@pure`: each `write`). A hover
   on one of the game's ends with a link to its post (its comments, what
   others found): `[warraft.org: Name, comments](…/post/<id>)`.
 - **Low priority, needing research** (World Editor's own ways, found from
@@ -945,8 +950,9 @@ game the program's declarations) done 2026-12-08;
 
 - **jvm's natives declared by none** (`server/src/jvm.rs`): a project
   with a build for jvm (`[build] script=jvm`) has jvm's declarations
-  (types, natives, constants: the warraft.org posts marked `jvm`, through
-  jass-rs's `platform::script`) as one of the game's files, written to
+  (types, natives, constants: wc3-run's `jvm.j`, the one list of what jvm
+  gives, which wc3-run's test holds its natives to; the site's posts only
+  describe it) as one of the game's files, written to
   `.wc3/jvm.j` in its folder (hover, definition), those its game's
   `common.j` has left out; its build puts them first among its code (not
   when the map's own script is kept: that declares its own). Declaring

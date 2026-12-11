@@ -56,6 +56,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "wc3.declarations.download",
+        "title": "Download the Game's Declarations",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.image.convert",
         "title": "Convert Images…",
         "category": "WC3"

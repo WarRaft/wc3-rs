@@ -134,6 +134,13 @@ pub enum ClientMsg {
     /// its `.bni`'s text (as edited, maybe not saved; empty without one),
     /// `data`. Answered at once by `Icons`.
     Icons { request: u32, name: String, settings: String, data: Vec<u8> },
+    /// Kind 12. The game's declarations as warraft.org gives them (`site`,
+    /// its `/api/declarations/all`: a JSON array of `{name, declaration,
+    /// post, text}`), downloaded and kept by the editor: what the game's
+    /// natives do (`@pure`), their descriptions and posts. Sent at the
+    /// start (the kept ones) and when downloaded again; every file is
+    /// checked again.
+    Declarations { site: String, json: String },
 }
 
 /// The operations of `ClientMsg::Fs`, in wire order.
@@ -328,6 +335,7 @@ mod kind {
     pub const OBJECTS: u8 = 9;
     pub const CONVERT: u8 = 10;
     pub const ICONS: u8 = 11;
+    pub const DECLARATIONS: u8 = 12;
     pub const FILE: u8 = 128;
     pub const LEGEND: u8 = 129;
     pub const ANSWER: u8 = 130;
@@ -414,6 +422,7 @@ impl ClientMsg {
             kind::TEXTURE => ClientMsg::Texture { request: r.u32()?, name: r.string()?, data: r.bytes()? },
             kind::OBJECTS => ClientMsg::Objects { request: r.u32()?, op: r.u8()?, name: r.string()?, data: r.bytes()? },
             kind::ICONS => ClientMsg::Icons { request: r.u32()?, name: r.string()?, settings: r.string()?, data: r.bytes()? },
+            kind::DECLARATIONS => ClientMsg::Declarations { site: r.string()?, json: r.string()? },
             kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, mips: r.u8()?, data: r.bytes()? },
             _ => return Ok(None),
         };
@@ -501,6 +510,11 @@ impl ClientMsg {
                 w.string(settings);
                 w.bytes(data);
                 kind::ICONS
+            }
+            ClientMsg::Declarations { site, json } => {
+                w.string(site);
+                w.string(json);
+                kind::DECLARATIONS
             }
         };
         w.frame(kind)

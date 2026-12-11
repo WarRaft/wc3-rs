@@ -29,6 +29,7 @@ const KIND = {
     OBJECTS: 9,
     CONVERT: 10,
     ICONS: 11,
+    DECLARATIONS: 12,
     FILE: 128,
     LEGEND: 129,
     ANSWER: 130,
@@ -358,6 +359,19 @@ const encode = {
         w.string(settings)
         w.bytes(data)
         return w.frame(KIND.ICONS)
+    },
+
+    /**
+     * The game's declarations (`declarations.js`): the site's
+     * `/api/declarations/all`, as text.
+     * @param {string} site
+     * @param {string} json
+     */
+    declarations(site, json) {
+        const w = new Writer()
+        w.string(site)
+        w.string(json)
+        return w.frame(KIND.DECLARATIONS)
     },
 }
 

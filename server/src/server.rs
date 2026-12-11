@@ -308,6 +308,12 @@ impl<W: Write> Server<W> {
                 let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));
                 self.answers.push(ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) });
             }
+            ClientMsg::Declarations { site, json } => {
+                let _busy = busy("Reading the game's declarations");
+                if crate::declarations::set(&site, &json) {
+                    ws.declarations_changed();
+                }
+            }
             ClientMsg::Icons { request, name, settings, data } => {
                 self.answers.push(ServerMsg::Icons { request, json: crate::icons::preview(Path::new(&name), &data, &settings).to_string() });
             }

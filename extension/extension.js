@@ -419,7 +419,8 @@ function registerMcp(context) {
                     command,
                     ['mcp'],
                     // Background removal's networks: the extension's (`rmbg.js`).
-                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg'), WC3_BRIDGE: require('./bridge').bridgeAddress()},
+                    // The game's declarations: the editor's kept copy (`declarations.js`).
+                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg'), WC3_BRIDGE: require('./bridge').bridgeAddress(), WC3_DECLARATIONS: require('./declarations').declarationsFile(context)},
                     // A new version of the extension restarts it.
                     context.extension.packageJSON.version,
                 )
@@ -4127,6 +4128,7 @@ module.exports = {
 
         loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
         sendRoots()
+        require('./declarations').registerDeclarations(context, send)
         // A game's BNI `.txt` (`war3mapskin.txt`, any case) opened as text:
         // BNI (`bni-names.js`), as the server reads it.
         const asBni = doc => {

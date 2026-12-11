@@ -379,6 +379,12 @@ impl Workspace {
     /// settings apply to all files. A change to a game folder's archive or
     /// script (`game::affects`) reads its game files again. Open files keep
     /// the editor's text.
+    /// The game's declarations given again (`crate::declarations`): what
+    /// the game's natives do changed, every file checked again.
+    pub fn declarations_changed(&mut self) {
+        self.dirty.extend(self.files.keys().cloned());
+    }
+
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
         // The game's metadata changed: check the object-data texts again.
         // A terrain file (or its map) changed: count its points again.
