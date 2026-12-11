@@ -1293,6 +1293,22 @@ impl Workspace {
         made
     }
 
+    /// What a build makes of the map's files with the project's code read
+    /// too: a placed thing the code names (`gg_unit_h006_0035`) made into
+    /// its variable as the build does, not `set u = CreateUnit(...)`
+    /// (Edemium's merge: every such unit and destructable kept as not
+    /// the build's). Made each time it's asked (the merge); without it
+    /// (the code doesn't read), [`Self::made`].
+    fn made_with_code(&self, project: &Project) -> Arc<Made> {
+        let lookup = crate::game::Lookup::of(project);
+        let (game, names) = (self.layers.get(&lookup), self.names.peek(&lookup));
+        let opened = game.zip(names.as_ref()).map(|(g, n)| (&**g, &**n));
+        match crate::build::map_part(project, true, opened) {
+            Ok(Some(m)) => Arc::new(Made::of(&m)),
+            _ => self.made(project),
+        }
+    }
+
     /// Every native the files read declare (the game's `common.j`,
     /// `common.ai`, UjAPI's, a project's own): highlighted as the game's
     /// library wherever they're named.
@@ -1323,7 +1339,7 @@ impl Workspace {
     pub fn merge_views(&self, id: &str) -> Result<(String, String), String> {
         let e = self.files.get(id).ok_or("the file isn't open")?;
         let project = e.settings.as_deref().filter(|p| !p.roots.is_empty()).ok_or("the file's project has no map")?;
-        let made = self.made(project);
+        let made = self.made_with_code(project);
         if made.text.is_empty() {
             // The map's own script (a root's war3map.j): a build keeps it
             // as it is; merged only once it's the project's code.
