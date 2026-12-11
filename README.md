@@ -484,9 +484,12 @@ them all (the Problems panel shows the whole project).
   hover, references, completion, the trigger editor's views (the
   project's `.trg` files each read once, not a query), text forms' hints,
   hover and colors. A file's blocks come with its analysis
-  (`blocks::Blocks`). Read again per query only what isn't the document's
-  text: an edit's new text, a trigger's checks against the editor's data,
-  a `.wtg`'s slices (a document each, per query).
+  (`blocks::Blocks`). A trigger's problems checked against the editor's
+  data (`trigger_checked`) are kept by the data's reading
+  (`Names::triggers_id`, a number per load: a reloaded project's are
+  checked again). Read again per query only what isn't the document's
+  text: an edit's new text, a `.wtg`'s slices (a document each, per
+  query).
 
 ## Languages
 

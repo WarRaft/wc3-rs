@@ -259,13 +259,30 @@ pub struct Document {
 /// A text's readings, each made once a version when first asked for: the
 /// analysis and every query of the version read the same (a text form's
 /// hints, hover, colors, the trigger editor's views).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 struct Parsed {
     bni: OnceLock<Arc<bni_rs::Document>>,
     trigger: OnceLock<Arc<wtg_rs::text::ParsedTrigger>>,
     triggers: OnceLock<Arc<wtg_rs::text::Parsed>>,
     slk: OnceLock<Arc<slk_rs::Document>>,
     txt2: OnceLock<Arc<txt2_rs::Document>>,
+    /// A trigger's problems checked against the editor's data, by which
+    /// reading of it (`Names::triggers_id`).
+    checked: std::sync::Mutex<Option<(u64, Arc<Vec<parser_rs::ParseError>>)>>,
+}
+
+impl Clone for Parsed {
+    fn clone(&self) -> Parsed {
+        let checked = self.checked.lock().map(|c| c.clone()).unwrap_or_default();
+        Parsed {
+            bni: self.bni.clone(),
+            trigger: self.trigger.clone(),
+            triggers: self.triggers.clone(),
+            slk: self.slk.clone(),
+            txt2: self.txt2.clone(),
+            checked: std::sync::Mutex::new(checked),
+        }
+    }
 }
 
 impl Document {
@@ -297,6 +314,25 @@ impl Document {
     /// it), without the editor's data.
     pub fn triggers(&self) -> &wtg_rs::text::Parsed {
         self.parsed.triggers.get_or_init(|| Arc::new(wtg_rs::text::from_bni(self.bni(), &self.text, None)))
+    }
+
+    /// The problems of the text read as one trigger's, checked against
+    /// the editor's data `data` too (`trigger_from_text` with it): kept
+    /// for the reading `id` of the data (`Names::triggers_id`; 0 isn't).
+    pub fn trigger_checked(&self, data: &wtg_rs::TriggerData, id: u64) -> Arc<Vec<parser_rs::ParseError>> {
+        let read = || Arc::new(wtg_rs::text::trigger_from_text(&self.text, Some(data)).errors);
+        if id == 0 {
+            return read();
+        }
+        let Ok(mut kept) = self.parsed.checked.lock() else { return read() };
+        match kept.as_ref() {
+            Some((k, errors)) if *k == id => errors.clone(),
+            _ => {
+                let errors = read();
+                *kept = Some((id, errors.clone()));
+                errors
+            }
+        }
     }
 
     /// The text read as SYLK (`slk_rs::parse`).

@@ -99,6 +99,10 @@ pub struct Names {
     /// How many parameters the trigger editor's functions take
     /// (`UI\TriggerData.txt`), to read `war3map.wtg` with.
     pub triggers: wtg_rs::TriggerData,
+    /// Which reading of `UI\\TriggerData.txt` `triggers` is: a number of
+    /// its own per load (what's checked against it is kept by it,
+    /// `Document::trigger_checked`); 0, none to tell apart (nothing kept).
+    pub triggers_id: u64,
     /// How many parameters the AI editor's conditions' functions take:
     /// the trigger editor's and `UI\AIEditorData.txt`'s `[AIFunctions]`
     /// (`wai_rs::functions`), to read a `.wai` with.
@@ -338,7 +342,10 @@ impl Names {
                 }
             }
         }
-        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, ai_functions, ai_words, ai_ui, trigger_ui, trigger_icons, ..names }
+        // A number no other load has.
+        static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let triggers_id = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Names { weather, tilesets, eax, ground, cliffs, channels, triggers, triggers_id, ai_functions, ai_words, ai_ui, trigger_ui, trigger_icons, ..names }
     }
 
     /// `text` with a key in it replaced by the string it names, and so on

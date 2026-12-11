@@ -112,3 +112,23 @@ fn a_lone_carriage_return_is_a_line_break_as_the_editor_counts() {
     d.apply(range(3, 0, 3, 1), "Y");
     assert_eq!(d.text, "a\rbX\r\ncc\nYd");
 }
+
+#[test]
+fn a_triggers_check_against_the_editors_data_is_kept_by_its_reading() {
+    let data = wtg_rs::TriggerData::parse("[TriggerActions]\nDoNothing=0,nothing\n");
+    let mut d = Document::new(Language::Bni, 0, "[trigger]\naction=Nope()\n".into(), Some("t.trg".into()));
+    let first = d.trigger_checked(&data, 7);
+    assert!(!first.is_empty(), "an unknown action is a problem");
+    // The same reading: the same answer, kept.
+    assert!(Arc::ptr_eq(&first, &d.trigger_checked(&data, 7)));
+    // Another reading of the data: checked again.
+    assert!(!Arc::ptr_eq(&first, &d.trigger_checked(&data, 8)));
+    // 0: nothing kept.
+    assert!(!Arc::ptr_eq(&d.trigger_checked(&data, 0), &d.trigger_checked(&data, 0)));
+    // The text changed: checked again.
+    let kept = d.trigger_checked(&data, 8);
+    d.apply(Range::new(Position::new(1, 7), Position::new(1, 11)), "DoNothing");
+    let after = d.trigger_checked(&data, 8);
+    assert!(!Arc::ptr_eq(&kept, &after));
+    assert!(after.is_empty(), "{after:?}");
+}

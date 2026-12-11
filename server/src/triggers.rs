@@ -210,11 +210,11 @@ pub fn view(file: &crate::document::Document, names: &crate::names::Names, visib
     let p = file.trigger();
     let checked;
     let p_errors = match data {
-        Some(_) => {
-            checked = wtg_rs::text::trigger_from_text(text, data).errors;
-            &checked
+        Some(data) => {
+            checked = file.trigger_checked(data, names.triggers_id);
+            checked.as_slice()
         }
-        None => &p.errors,
+        None => p.errors.as_slice(),
     };
     let ui: &Ui = &names.trigger_ui;
     let has_trigger = p.trigger.is_some();
