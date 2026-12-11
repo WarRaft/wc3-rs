@@ -33,6 +33,9 @@ pub struct Blocks {
     ends: HashMap<(usize, usize), usize>,
     /// What folds ([`folds`]).
     pub folds: Vec<(usize, usize)>,
+    /// The blocks a line break closes ([`closing`]): the crates'
+    /// `close_after` read them here, not worked out again a keystroke.
+    pub closing: Vec<Block>,
 }
 
 impl Blocks {
@@ -45,7 +48,8 @@ impl Blocks {
             .filter(|o| o.declaration)
             .filter_map(|o| found.end(o.kind, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
             .collect();
-        Blocks { version, ends, folds: found.folds(text, language) }
+        let folds = found.folds(text, language);
+        Blocks { version, ends, folds, closing: found.closing() }
     }
 
     /// The last line of the block `o` (a declaration) opens.
@@ -112,6 +116,12 @@ impl Found {
         }
     }
 
+    /// The blocks a line break closes: a keyword language's words (JASS,
+    /// Lua), a `{ }` one's braces (Zinc, AngelScript).
+    fn closing(self) -> Vec<Block> {
+        if self.words.is_empty() { self.braces } else { self.words }
+    }
+
     /// What folds ([`folds`]).
     fn folds(&self, text: &str, language: Language) -> Vec<(usize, usize)> {
         let mut out = parser_rs::blocks::folds(&self.words);
@@ -133,6 +143,12 @@ impl Found {
 /// as vJASS.)
 pub fn end_line(text: &str, language: Language, kind: SymbolKind, line: usize, end_col: usize) -> Option<usize> {
     Found::of(text, language, jass_rs::Dialect::VJass).end(kind, line, end_col)
+}
+
+/// The blocks of `text` a line break closes (`Blocks::closing`, for a
+/// text changed since its analysis).
+pub fn closing(text: &str, language: Language, dialect: jass_rs::Dialect) -> Vec<Block> {
+    Found::of(text, language, dialect).closing()
 }
 
 /// The blocks of `text` that fold, each its first line and its closer's

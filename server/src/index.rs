@@ -531,13 +531,25 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         // `end` ...) and what the opener's line lacks (`then`, `do`) with
         // its 0-based column (codepoints); or nothing.
         QueryKind::Content if query == "close" => {
+            // The file's blocks as of its analysis (queries are answered
+            // after it): worked out once a version, not a keystroke.
             let text = ws.file(id).and_then(|(doc, _)| {
                 let line = pos.line as usize + 1;
+                let dialect = crate::analysis::jass_dialect(doc, ws.settings(id));
+                let fresh;
+                let blocks = match ws.blocks(id).filter(|b| b.version == doc.version) {
+                    Some(b) => &b.closing,
+                    None => {
+                        fresh = crate::blocks::closing(&doc.text, doc.language, dialect);
+                        &fresh
+                    }
+                };
+                let here = parser_rs::lines::lines(&doc.text).nth(line - 1).unwrap_or("");
                 let c = match doc.language {
-                    Language::Jass => jass_rs::blocks::close_after(&doc.text, crate::analysis::jass_dialect(doc, ws.settings(id)), line),
-                    Language::Zinc => zinc_rs::blocks::close_after(&doc.text, line),
-                    Language::AngelScript => as_rs::blocks::close_after(&doc.text, line),
-                    Language::Lua => lua_rs::blocks::close_after(&doc.text, line),
+                    Language::Jass => jass_rs::blocks::close_after(blocks, here, dialect, line),
+                    Language::Zinc => zinc_rs::blocks::close_after(blocks, line),
+                    Language::AngelScript => as_rs::blocks::close_after(blocks, line),
+                    Language::Lua => lua_rs::blocks::close_after(blocks, here, line),
                     _ => None,
                 }?;
                 let (at, insert) = c.insert.map_or((None, None), |(col, text)| (Some(col - 1), Some(text)));

@@ -592,3 +592,24 @@ fn a_declaration_over_lines() {
     let c: serde_json::Value = serde_json::from_str(&t).unwrap();
     assert_eq!((c["label"].clone(), c["active"].clone()), (serde_json::json!("void Move3(int x, float y = 1)"), serde_json::json!(1)));
 }
+
+#[test]
+fn a_line_break_closes_by_the_files_blocks() {
+    let (tmp, mut ws) = workspace("close-blocks", &[
+        ("a.j", "function F takes nothing returns nothing\n    if x\n    \nendfunction\n"),
+        ("b.lua", "function f()\n    while x\n    \nend\n"),
+        ("c.zn", "library A {\n    function f() {\n    \n}\n"),
+    ]);
+    for f in ["a.j", "b.lua", "c.zn"] {
+        let path = tmp.0.join(f);
+        let lang = match f { "a.j" => Language::Jass, "b.lua" => Language::Lua, _ => Language::Zinc };
+        ws.open(id(&tmp, f), Some(path.clone()), lang, 1, std::fs::read_to_string(&path).unwrap());
+    }
+    ws.take_reports();
+    let close = |ws: &Workspace, f: &str, line: u32| answer(ws, QueryKind::Content, &id(&tmp, f), Position { line, character: 0 }, "close").text;
+    assert_eq!(close(&ws, "a.j", 1), r#"{"at":8,"closer":"endif","insert":" then"}"#);
+    assert_eq!(close(&ws, "b.lua", 1), r#"{"at":11,"closer":"end","insert":" do"}"#);
+    assert_eq!(close(&ws, "c.zn", 1), r#"{"at":null,"closer":"}","insert":null}"#);
+    // Closed already: nothing.
+    assert_eq!(close(&ws, "a.j", 0), "");
+}
