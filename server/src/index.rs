@@ -759,8 +759,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 }
             }
             if kind == QueryKind::Hover {
-                let base = Some(base_of(ws, id));
-                return Answer { locations: Vec::new(), text: hover(ws, target, &found, base.as_deref()) };
+                return Answer { locations: Vec::new(), text: hover(ws, target, &found) };
             }
             for (id, doc, o) in found {
                 out.push(id, doc, o);
@@ -871,16 +870,13 @@ pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(
 /// The declaration lines, as code in the file's language, each with the
 /// file and line it's from. A name with no declaration in the project
 /// (a native from a `common.j` that isn't part of it, say) says so.
-fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurrence)], base: Option<&crate::jassdoc::Base>) -> String {
+fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurrence)]) -> String {
     // A data format's string that names nothing is just a string.
     if decls.is_empty() && target.scope == Scope::Data {
         return String::new();
     }
     if decls.is_empty() {
         let mut text = format!("{} `{}`\n\n*not declared in the project*", target.kind.as_str(), target.name);
-        if let Some(d) = base.and_then(|b| b.get(&target.name)).filter(|d| !d.is_empty()) {
-            text += &format!("\n\n{}", d.markdown());
-        }
         text += &site_link(&target.name);
         return text;
     }
@@ -895,11 +891,8 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
             format!("{file}:{}, in `{}`", o.line, o.namespace)
         };
         let mut part = format!("```{}\n{line}\n```\n*{place}*", doc.language.id());
-        // Its doc comment (jassdoc's format, `jass_rs::doc`): a JASS one's
-        // own; the game's (its `common.j` has none) by its name in the
-        // project's jassdoc.
-        let own = (doc.language == Language::Jass).then(|| jass_rs::doc::comment_above(&doc.text, o.line).map(|c| jass_rs::doc::parse(&c))).flatten().filter(|d| !d.is_empty());
-        let described = own.or_else(|| base.filter(|_| ws.is_game(id)).and_then(|b| b.get(&o.name)).filter(|d| !d.is_empty()));
+        // Its doc comment (jassdoc's format, `jass_rs::doc`), a JASS one's.
+        let described = (doc.language == Language::Jass).then(|| jass_rs::doc::comment_above(&doc.text, o.line).map(|c| jass_rs::doc::parse(&c))).flatten().filter(|d| !d.is_empty());
         if let Some(d) = described {
             part += &format!("\n\n{}", d.markdown());
         }
@@ -1027,8 +1020,7 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
         .then(|| jass_rs::doc::comment_above(&decl_doc.text, decl.line))
         .flatten()
         .map(|c| jass_rs::doc::parse(&c))
-        .filter(|d| !d.is_empty())
-        .or_else(|| ws.is_game(decl_id).then(|| base_of(ws, id).get(&function)).flatten());
+        .filter(|d| !d.is_empty());
     let param_doc = |name: &str| {
         described.as_ref().and_then(|d| d.params.iter().find(|p| p.name == name)).map_or(String::new(), |p| match &p.meaning {
             Some(m) if p.text.is_empty() => format!("*({})*", m.words()),
@@ -1163,22 +1155,18 @@ pub fn parameters(written: &str, name: &str) -> Option<(String, Vec<(usize, usiz
 }
 
 /// What file `id` sees of `function`: its arguments' names and its doc
-/// comment (its own, else a game's by the project's jassdoc).
+/// comment.
 type Callee = Option<(Vec<String>, jass_rs::doc::Doc)>;
 
 fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
-    let (decl_id, decl_doc, decl) = ws
+    let (_, decl_doc, decl) = ws
         .scope(id)
         .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
         .find(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native))?;
     let decl_line = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
-    let base = Some(base_of(ws, id));
-    let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line)
-        .map(|c| jass_rs::doc::parse(&c))
-        .filter(|d| !d.is_empty())
-        .or_else(|| base.filter(|_| ws.is_game(decl_id)).and_then(|b| b.get(function)))?;
+    let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line).map(|c| jass_rs::doc::parse(&c)).filter(|d| !d.is_empty())?;
     Some((params, doc))
 }
 
@@ -1194,7 +1182,7 @@ fn argument_at(ws: &Workspace, id: &str, line: &[char], start: usize, memo: &mut
 
 /// The rawcode literal at `pos` of JASS file `id`, when it's an argument
 /// a function's doc comment says is an object's id (`@param unitid
-/// @rawcode unit`, `jass_rs::doc`; the game's by the project's jassdoc).
+/// @rawcode unit`, `jass_rs::doc`).
 pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<RawcodeArgument> {
     let (doc, _) = ws.file(id)?;
     if doc.language != Language::Jass {
@@ -1469,35 +1457,6 @@ pub fn object_names(ids: &str, names: &crate::names::Names) -> String {
         }
     }
     format!("{{{}}}", out.join(","))
-}
-
-/// The descriptions of the game's declarations for `id`: its project's
-/// jassdoc= folder over the site's base built in, else that base.
-pub fn base_of(ws: &Workspace, id: &str) -> std::sync::Arc<crate::jassdoc::Base> {
-    use std::sync::{Arc, OnceLock};
-    static NONE: OnceLock<Arc<crate::jassdoc::Base>> = OnceLock::new();
-    match ws.settings(id).and_then(|p| p.jassdoc.as_deref()) {
-        Some(folder) => jassdoc(folder),
-        None => NONE.get_or_init(|| Arc::new(crate::jassdoc::Base::default())).clone(),
-    }
-}
-
-/// The jassdoc folder `folder` read, once while its `common.j` is
-/// unchanged.
-pub fn jassdoc(folder: &std::path::Path) -> std::sync::Arc<crate::jassdoc::Base> {
-    use std::sync::{Arc, Mutex, OnceLock};
-    type Cache = Mutex<HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Arc<crate::jassdoc::Base>)>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let stamp = std::fs::metadata(folder.join("common.j")).and_then(|m| m.modified()).ok();
-    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((s, b)) = cache.get(folder)
-        && *s == stamp
-    {
-        return b.clone();
-    }
-    let base = Arc::new(crate::jassdoc::Base::load(folder));
-    cache.insert(folder.to_path_buf(), (stamp, base.clone()));
-    base
 }
 
 /// Builds locations, indexing each file's lines once.

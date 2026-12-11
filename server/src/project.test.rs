@@ -106,8 +106,8 @@ fn unknown_sections_and_keys_are_warnings() {
     assert_eq!(
         messages,
         vec![
-            (1, "unknown section [jas] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
-            (4, "unknown setting 'source' in [project] (expected 'game', 'hd', 'de' or 'locale')"),
+            (1, "unknown section [jas] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
+            (4, "unknown setting 'source' in [project] (expected 'game')"),
         ]
     );
     assert!(issues.iter().all(|i| i.level == Level::Warning));
@@ -494,14 +494,14 @@ fn externals_name_their_programs() {
 
 #[test]
 fn a_reforged_games_hd_and_locale() {
-    let (p, issues) = load(Path::new("/p"), "[project]\nhd=1\nlocale=enUS\n");
+    let (p, issues) = load(Path::new("/p"), "[reforged]\nhd=1\nlocale=enUS\n");
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!((p.hd, p.locale.as_deref()), (true, Some("enUS")));
     let (p, _) = load(Path::new("/p"), "[project]\n");
     assert_eq!((p.hd, p.locale), (false, None));
-    let (p, _) = load(Path::new("/p"), "[project]\nde=1\n");
+    let (p, _) = load(Path::new("/p"), "[reforged]\nde=1\n");
     assert_eq!((p.hd, p.de), (false, true));
-    let (_, issues) = load(Path::new("/p"), "[project]\nhd=yes\nde=true\nlocale=russian\n");
+    let (_, issues) = load(Path::new("/p"), "[reforged]\nhd=yes\nde=true\nlocale=russian\n");
     assert_eq!(issues.iter().map(|i| i.message.as_str()).collect::<Vec<_>>(), ["'hd' is 1 or 0", "'de' is 1 or 0", "'locale' is a locale's four letters: ruRU, enUS ..."]);
 }
 

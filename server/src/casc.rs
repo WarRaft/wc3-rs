@@ -2,7 +2,7 @@
 //! over the rest as one layer of `game::Game`, its mods in the order the
 //! game reads them (the first that has a file wins):
 //!
-//! 1. with HD (`[project] hd=1`; `de=1`, 2.0's Definitive mode, its
+//! 1. with HD (`[reforged] hd=1`; `de=1`, 2.0's Definitive mode, its
 //!    `_DE.w3mod` in `_HD.w3mod`'s place): `War3.w3mod:_HD.w3mod:` and in
 //!    it the map's tileset's `_Tilesets/<letter>.w3mod:`, then the
 //!    locale's `_Locales/<locale>.w3mod:`, then the mod itself;
@@ -18,7 +18,7 @@
 //! read as its `.dds` (Reforged's
 //! textures are DDS; the game reads the one for the other).
 //!
-//! The locale: `[project] locale=` (`ruRU`), else the one installed (the
+//! The locale: `[reforged] locale=` (`ruRU`), else the one installed (the
 //! locale mod with the most files on disk). A storage opened once is
 //! kept (opening one reads its indices, encoding and root).
 
@@ -77,7 +77,7 @@ impl std::fmt::Debug for Mods {
 }
 
 /// Which of the game's graphics a project reads: SD's alone, Reforged's
-/// HD (`[project] hd=1`), or 2.0's Definitive (`de=1`).
+/// HD (`[reforged] hd=1`), or 2.0's Definitive (`de=1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Graphics {
     #[default]

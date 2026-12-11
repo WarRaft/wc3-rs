@@ -71,20 +71,15 @@ pub struct Project {
     /// absolute path stays as written), in the order written. A file in a
     /// later folder overrides the same file in an earlier one; see `game`.
     pub game: Vec<PathBuf>,
-    /// `[project] hd=1|0`: a Reforged game folder's HD files over its
+    /// `[reforged] hd=1|0`: a Reforged game folder's HD files over its
     /// others (`crate::casc`); 0 by default.
     pub hd: bool,
-    /// `[project] de=1|0`: 2.0's Definitive graphics (`_DE.w3mod`) in
+    /// `[reforged] de=1|0`: 2.0's Definitive graphics (`_DE.w3mod`) in
     /// HD's place, drawn as HD.
     pub de: bool,
-    /// `[project] locale=`: a Reforged game folder's locale (`ruRU`);
+    /// `[reforged] locale=`: a Reforged game folder's locale (`ruRU`);
     /// the one installed by default.
     pub locale: Option<String>,
-    /// `[project] jassdoc=`: a folder of jassdoc's files (`common.j`,
-    /// `Blizzard.j`, `common.ai` with doc comments; the user's own copy),
-    /// resolved against `root`: the game's natives and functions
-    /// described by them (`crate::jassdoc::Base`).
-    pub jassdoc: Option<PathBuf>,
     /// `[map] root=`: the map's roots, resolved against `root` (an
     /// absolute path stays as written), in the order written. Each is a
     /// folder or a map whose top is the map's top (`war3map.w3i`,
@@ -566,6 +561,19 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                 for item in items {
                     match key_of(item, &mut issues) {
                         Some("game") => read_game(root, item, &mut project, &mut issues),
+                        Some(key @ ("sources" | "exclude")) => issues.push(at_name(
+                            item.key.as_ref().expect("key_of returned a key"),
+                            Level::Error,
+                            format!("'{key}' is code's: it goes in [code] (the map's files are its [map] root= lines)"),
+                        )),
+                        Some(_) => unknown_key(item, "project", &mut issues),
+                        None => {}
+                    }
+                }
+            }
+            "reforged" => {
+                for item in items {
+                    match key_of(item, &mut issues) {
                         Some(name @ ("hd" | "de")) => {
                             let key = item.key.as_ref().expect("key_of returned a key");
                             let value = match item.fields.as_slice() {
@@ -586,25 +594,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                                 _ => issues.push(at_name(key, Level::Error, "'locale' is a locale's four letters: ruRU, enUS ...".into())),
                             }
                         }
-                        Some("jassdoc") => {
-                            let key = item.key.as_ref().expect("key_of returned a key");
-                            match item.fields.as_slice() {
-                                [field] if !field.text().trim().is_empty() => {
-                                    let path = resolve(root, field.text().trim());
-                                    if !path.join("common.j").is_file() {
-                                        issues.push(at_field(field, Level::Warning, format!("'{}' has no common.j: jassdoc's folder has common.j, Blizzard.j and common.ai", field.text().trim())));
-                                    }
-                                    project.jassdoc = Some(path);
-                                }
-                                _ => issues.push(at_name(key, Level::Error, "'jassdoc' is a folder: a copy of jassdoc (common.j, Blizzard.j, common.ai)".into())),
-                            }
-                        }
-                        Some(key @ ("sources" | "exclude")) => issues.push(at_name(
-                            item.key.as_ref().expect("key_of returned a key"),
-                            Level::Error,
-                            format!("'{key}' is code's: it goes in [code] (the map's files are its [map] root= lines)"),
-                        )),
-                        Some(_) => unknown_key(item, "project", &mut issues),
+                        Some(_) => unknown_key(item, "reforged", &mut issues),
                         None => {}
                     }
                 }
@@ -861,7 +851,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
+                format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
             )),
         }
     }
@@ -905,7 +895,8 @@ fn key_of<'a>(item: &'a Item, issues: &mut Vec<Issue>) -> Option<&'a str> {
 fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
     let key = item.key.as_ref().expect("key_of returned a key");
     let expected = match section {
-        "project" => "game', 'hd', 'de' or 'locale",
+        "project" => "game",
+        "reforged" => "hd', 'de' or 'locale",
         "code" => "sources' or 'exclude",
         "map" => "root",
         "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",

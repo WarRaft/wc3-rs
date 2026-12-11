@@ -108,12 +108,11 @@ fn hover_shows_the_declaration_line() {
 }
 
 #[test]
-fn a_games_native_described_by_the_projects_jassdoc() {
-    let tmp = TempDir::new("index-jassdoc");
+fn a_games_native_links_its_post_on_the_site() {
+    let tmp = TempDir::new("index-game-native");
     for (file, text) in [
         ("game/Scripts/common.j", COMMON),
-        ("doc/common.j", "type unit extends handle\n/**\nWhere it stands.\n@param whichUnit @rawcode unit\n*/\nnative GetUnitX takes unit whichUnit returns real\n"),
-        ("p/wc3.bni", "[project]\ngame=../game\njassdoc=../doc\n[code]\nsources=.\n"),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
         ("p/main.j", MAIN),
     ] {
         let path = tmp.0.join(file);
@@ -125,8 +124,8 @@ fn a_games_native_described_by_the_projects_jassdoc() {
     ws.take_reports();
     let main = tmp.0.join("p/main.j").to_string_lossy().into_owned();
     let a = answer(&ws, QueryKind::Hover, &main, Position::new(4, 22), "");
-    assert!(a.text.starts_with("```jass\nnative GetUnitX") && a.text.contains("Where it stands.\n\n- `whichUnit` *(unit id)*"), "{}", a.text);
-    // Then its post on the site: its comments.
+    assert!(a.text.starts_with("```jass\nnative GetUnitX"), "{}", a.text);
+    // Its post on the site: its comments.
     let url = jass_rs::declarations::post_url("GetUnitX").expect("the base has GetUnitX");
     assert!(a.text.ends_with(&format!("\n\n[warraft.org: GetUnitX, comments]({url})")), "{}", a.text);
     assert!(url.starts_with("https://warraft.org/post/"), "{url}");

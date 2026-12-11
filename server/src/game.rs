@@ -337,7 +337,7 @@ impl Game {
     }
 
     /// Opened with a Reforged folder's HD files over the rest
-    /// (`[project] hd=1`, or `de=1`): what a type's `file:hd` is read for.
+    /// (`[reforged] hd=1`, or `de=1`): what a type's `file:hd` is read for.
     pub fn hd(&self) -> bool {
         self.1
     }

@@ -97,15 +97,17 @@ pub const SECTIONS: &[Section] = &[
                 Kind::Folder,
                 "A game folder: Warcraft III 1.26, a Reforged install, UjAPI's ... A line per folder; a file in a later folder replaces the same file in an earlier one. Test Map runs the last one that has the game.",
             ),
-            key("hd", Kind::Flag, "0", "Reforged: its HD files over the others (models, textures)."),
-            key("de", Kind::Flag, "0", "Reforged 2.0: the Definitive graphics in HD's place."),
-            key("locale", Kind::Text, "the installed one", "Reforged: which locale's files (`ruRU`, `enUS` ...)."),
-            key(
-                "jassdoc",
-                Kind::Folder,
-                "",
-                "A copy of jassdoc (`common.j`, `Blizzard.j`, `common.ai` with doc comments): the game's natives and functions described by them in hovers and completion.",
-            ),
+        ],
+    },
+    Section {
+        name: "reforged",
+        many: false,
+        title: "Reforged",
+        help: "What a Reforged game folder gives: settings no other game has.",
+        keys: &[
+            key("hd", Kind::Flag, "0", "Its HD files over the others (models, textures)."),
+            key("de", Kind::Flag, "0", "2.0's Definitive graphics in HD's place."),
+            key("locale", Kind::Text, "the installed one", "Which locale's files (`ruRU`, `enUS` ...)."),
         ],
     },
     Section {

@@ -16,12 +16,12 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 - **Code:**
   - `server/src/` — the language server and project model (crate
     `wc3_server`, also a library for wc3-mcp): `workspace.rs` (files,
-    checks, reports), `index.rs` (symbols, hover, rawcodes, jassdoc),
+    checks, reports), `index.rs` (symbols, hover, rawcodes),
     `analysis.rs`, `rename.rs`, `format.rs`, `fix.rs`, `hints.rs`, `project.rs`
     (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
     `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
     `angelscript.rs` + `as_worker.rs` (AngelScript's compiler in a worker
-    process per map), `jassdoc.rs`, `test_map.rs`, `asset_upload.rs`,
+    process per map), `test_map.rs`, `asset_upload.rs`,
     `texture.rs`, `models.rs`, one module per map file (`cameras`,
     `regions`, `sounds`, `terrain`, `placement`, `imports`, `minimap`,
     `mapinfo`, `trigstr`, `customtext`, `replays` …), `server.rs`,
@@ -123,7 +123,7 @@ Open, in priority order (details in the sections below):
   `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
   descriptions are warraft.org's posts, built in (jass-rs
   `declarations.rs`, made by its `declarations.sh`): the editor needs no
-  network; `[project] jassdoc=` is a folder over them (to go). A hover
+  network (a `jassdoc=` folder over them was dropped). A hover
   on one of the game's ends with a link to its post (its comments, what
   others found): `[warraft.org: Name, comments](…/post/<id>)`.
 - **Low priority, needing research** (World Editor's own ways, found from
@@ -275,7 +275,7 @@ uglify=1
 | section | key | value | meaning |
 |---|---|---|---|
 | `[project]` | `game` | a path a line (absolute or project-relative) | a game folder; each over the ones before (a custom `Scripts/common.j` …) |
-| `[project]` | `jassdoc` | a path | a jassdoc copy (`common.j`, `Blizzard.j`, `common.ai` with doc comments) for hovers and MCP `jass_natives` |
+| `[reforged]` | `hd`, `de`, `locale` | 1/0, 1/0, four letters | a Reforged game folder's HD files, 2.0's Definitive graphics in HD's place, its locale (`ruRU`; the installed one by default): no other game has them, so they have a section of their own |
 | `[code]` | `sources` | masks, comma-separated | the project's code; a plain path is a mask (`src`, `.`, `**/*.j`); may point outside (`../shared`) |
 | `[code]` | `exclude` | masks | not code even inside `sources`; wins over it; roots untouched |
 | `[map]` | `root` | a path a line: a folder, a map, or a file (a layer of itself: a `(listfile)`) | a layer whose top is the map's; each over the ones before |
@@ -2063,7 +2063,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `Layers::push_store`): a `[project] game=` folder with `.build.info` and
   `Data`; mods in HiveWE's order (`casc::prefixes`): the graphics mod's
   tileset, locale and itself, then the game's tileset, locale and itself,
-  then `_Deprecated.w3mod`; the tileset the map's. `[project] hd=1`
+  then `_Deprecated.w3mod`; the tileset the map's. `[reforged] hd=1`
   `_HD.w3mod`, `de=1` 2.0's `_DE.w3mod` in its place; `locale=` else the
   installed. A storage opened once is kept. A `.blp` it lacks is read as
   its `.dds`.
