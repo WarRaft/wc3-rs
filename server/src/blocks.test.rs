@@ -52,3 +52,17 @@ fn brace_and_lua_folds() {
     assert_eq!(folds("library A {\n    function f() {\n        x = \"{\";\n    }\n}\n", Language::Zinc), vec![(1, 5), (2, 4)]);
     assert_eq!(folds("function f()\n    for i = 1, 2 do\n        x = 1\n    end\nend\n--[[\nnote\n]]\n", Language::Lua), vec![(1, 5), (2, 4), (6, 8)]);
 }
+
+/// Worked out once with a file's symbols: each declaration's end, the
+/// function a line is in, what folds.
+#[test]
+fn a_files_blocks_with_its_symbols() {
+    let text = "library L\nfunction A takes nothing returns nothing\n    call B()\nendfunction\nfunction B takes nothing returns nothing\n    if true then\n        call A()\n    endif\nendfunction\nendlibrary\n";
+    let symbols = jass_rs::symbols(text, jass_rs::Dialect::VJass);
+    let b = Blocks::of(text, Language::Jass, 3, &symbols);
+    let end = |name: &str| symbols.iter().find(|o| o.declaration && o.name == name).and_then(|o| b.end(o));
+    assert_eq!((end("L"), end("A"), end("B")), (Some(10), Some(4), Some(9)));
+    assert_eq!((b.function_at(&symbols, 3), b.function_at(&symbols, 7), b.function_at(&symbols, 10)), (Some((2, 4)), Some((5, 9)), None));
+    assert_eq!(b.version, 3);
+    assert_eq!(b.folds, folds(text, Language::Jass));
+}

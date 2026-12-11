@@ -334,18 +334,14 @@ fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
     }
     let here = own.iter().filter(|o| o.declaration && o.line <= line).map(|o| o.namespace.as_str()).next_back().unwrap_or("");
     // The function the cursor's in: the innermost block of one around it.
-    let function = own
-        .iter()
-        .filter(|o| o.declaration && matches!(o.kind, SymbolKind::Function | SymbolKind::Method) && o.line <= line)
-        .filter_map(|o| crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col).map(|end| (o.line, end)))
-        .filter(|(_, end)| *end >= line)
-        .max_by_key(|(start, _)| *start);
+    let blocks = ws.blocks(id);
+    let function = blocks.and_then(|b| b.function_at(own, line));
     // The file's libraries and scopes, each its lines: a `private` name is
     // its innermost one's alone.
     let libraries: Vec<(usize, usize)> = own
         .iter()
         .filter(|o| o.declaration && matches!(o.kind, SymbolKind::Library | SymbolKind::Namespace))
-        .filter_map(|o| crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col).map(|end| (o.line, end)))
+        .filter_map(|o| blocks?.end(o).map(|end| (o.line, end)))
         .collect();
     let private_here = |at: usize| {
         libraries.iter().filter(|(a, b)| *a <= at && at <= *b).max_by_key(|(a, _)| *a).is_some_and(|(a, b)| *a <= line && line <= *b)
@@ -564,8 +560,18 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::SignatureHelp => return Answer { locations: Vec::new(), text: signature_help(ws, id, pos) },
         QueryKind::Folding => {
+            // As of the last analysis; the text changed since (being typed:
+            // its lines moved), worked out of it now.
             let text = ws.file(id).map_or(String::new(), |(doc, _)| {
-                crate::blocks::folds(&doc.text, doc.language).iter().map(|(a, b)| format!("{} {}\n", a - 1, b - 2)).collect()
+                let fresh;
+                let folds = match ws.blocks(id).filter(|b| b.version == doc.version) {
+                    Some(b) => &b.folds,
+                    None => {
+                        fresh = crate::blocks::folds(&doc.text, doc.language);
+                        &fresh
+                    }
+                };
+                folds.iter().map(|(a, b)| format!("{} {}\n", a - 1, b - 2)).collect()
             });
             return Answer { locations: Vec::new(), text };
         }
@@ -771,7 +777,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
                 for o in symbols.iter().filter(|o| o.declaration && !o.kind.is_local()) {
                     out.push(id, doc, o);
                     // Its block, from its line's start to its end line's end.
-                    if let Some(end) = crate::blocks::end_line(&doc.text, doc.language, o.kind, &o.name, o.line, o.end_col) {
+                    if let Some(end) = ws.blocks(id).and_then(|b| b.end(o)) {
                         let last = lines.line(&doc.text, end - 1).chars().count();
                         let start = Position::new(o.line as u32 - 1, 0);
                         let stop = lines.range(&doc.text, end, last + 1, last + 1).end;

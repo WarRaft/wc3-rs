@@ -57,6 +57,8 @@ struct Entry {
     open: bool,
     /// From the last analysis; empty until the file is first analyzed.
     symbols: Vec<Occurrence>,
+    /// Its blocks (`blocks::Blocks`), worked out with `symbols`.
+    blocks: Arc<crate::blocks::Blocks>,
     /// How many of `symbols` are the file's own (its analysis'); the rest
     /// its strings that name a frame or a key (`link_strings`).
     own_symbols: usize,
@@ -120,6 +122,7 @@ impl Entry {
             doc,
             open,
             symbols: Vec::new(),
+            blocks: Arc::default(),
             own_symbols: 0,
             literals: Vec::new(),
             project: None,
@@ -647,7 +650,8 @@ impl Workspace {
             let _busy = crate::status::busy(id.as_str());
             let doc = read.get(*id).unwrap_or(&entry.doc);
             let a = analysis::analyze_with(doc, project.as_deref(), entry.open, objects.as_deref(), expansions.get(*id).map(|e| e.as_ref()), &around, analysis::Seen { as_types: as_types.get(*id).map(|t| t.as_ref()), natives: Some(natives.as_ref()), view: is_view(id) });
-            ((*id).clone(), entry.doc.version, a)
+            let blocks = crate::blocks::Blocks::of(&doc.text, doc.language, doc.version, &a.symbols);
+            ((*id).clone(), entry.doc.version, (a, blocks))
         });
         // A view of code (what a build makes, a file without it, what
         // textmacros make): highlighted, its problems the file's own.
@@ -662,8 +666,9 @@ impl Workspace {
         let mut analyzed = Vec::new();
         // The files whose macros' problems may have changed: said again.
         let mut macro_files: Vec<String> = Vec::new();
-        for (id, _, mut a) in results {
+        for (id, _, (mut a, blocks)) in results {
             if let Some(entry) = self.files.get_mut(&id) {
+                entry.blocks = Arc::new(blocks);
                 entry.own_symbols = a.symbols.len();
                 entry.symbols = a.symbols;
                 entry.literals = a.literals;
@@ -1878,6 +1883,12 @@ impl Workspace {
     /// One file's text and symbols.
     pub fn file(&self, id: &str) -> Option<(&Document, &[Occurrence])> {
         self.files.get(id).map(|e| (&e.doc, e.symbols.as_slice()))
+    }
+
+    /// The file's blocks as of its last analysis (`blocks::Blocks`):
+    /// what its symbols' blocks are, what folds.
+    pub fn blocks(&self, id: &str) -> Option<&crate::blocks::Blocks> {
+        self.files.get(id).map(|e| e.blocks.as_ref())
     }
 
     /// For each module, the members of the structs implementing it (and of

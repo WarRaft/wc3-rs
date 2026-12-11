@@ -14,18 +14,71 @@
 //!   `repeat` against `end` `until`.
 //!
 //! Strings and comments are skipped. No block found: `None`.
+//!
+//! Worked out once a file is analyzed, with its symbols ([`Blocks`], the
+//! workspace's per file): the outline, sticky scroll, folding, what
+//! function a line is in, a rename's hook all read them there.
+
+use std::collections::HashMap;
 
 use crate::document::Language;
-use parser_rs::SymbolKind;
+use parser_rs::{Occurrence, SymbolKind};
+
+/// A file's blocks, as of its last analysis: each declaration's last
+/// line, and what folds.
+#[derive(Debug, Default)]
+pub struct Blocks {
+    /// The document's version they're of.
+    pub version: i32,
+    /// A declaration's block's last line (1-based), by its name's line
+    /// and column.
+    ends: HashMap<(usize, usize), usize>,
+    /// What folds ([`folds`]).
+    pub folds: Vec<(usize, usize)>,
+}
+
+impl Blocks {
+    /// The blocks of `text` (version `version`), its declarations' among
+    /// `symbols` (its analysis').
+    pub fn of(text: &str, language: Language, version: i32, symbols: &[Occurrence]) -> Blocks {
+        let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+        let ends = symbols
+            .iter()
+            .filter(|o| o.declaration)
+            .filter_map(|o| end_in(&lines, language, o.kind, &o.name, o.line, o.end_col).map(|end| ((o.line, o.col), end)))
+            .collect();
+        Blocks { version, ends, folds: folds_in(&lines, language) }
+    }
+
+    /// The last line of the block `o` (a declaration) opens.
+    pub fn end(&self, o: &Occurrence) -> Option<usize> {
+        self.ends.get(&(o.line, o.col)).copied()
+    }
+
+    /// The innermost function's or method's block around line `line`, of
+    /// `symbols` (the same file's): its first and last line.
+    pub fn function_at(&self, symbols: &[Occurrence], line: usize) -> Option<(usize, usize)> {
+        symbols
+            .iter()
+            .filter(|o| o.declaration && matches!(o.kind, SymbolKind::Function | SymbolKind::Method) && o.line <= line)
+            .filter_map(|o| self.end(o).map(|end| (o.line, end)))
+            .filter(|(_, end)| *end >= line)
+            .max_by_key(|(start, _)| *start)
+    }
+}
 
 /// The last line (1-based) of the block declared at `line` by the name
 /// ending at codepoint column `end_col` (1-based, exclusive).
 pub fn end_line(text: &str, language: Language, kind: SymbolKind, name: &str, line: usize, end_col: usize) -> Option<usize> {
+    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+    end_in(&lines, language, kind, name, line, end_col)
+}
+
+fn end_in(lines: &[&str], language: Language, kind: SymbolKind, name: &str, line: usize, end_col: usize) -> Option<usize> {
     use SymbolKind as K;
     if !matches!(kind, K::Function | K::Method | K::Library | K::Struct | K::Interface | K::Module | K::Namespace | K::Class | K::Enum) {
         return None;
     }
-    let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
     match language {
         Language::Jass => words(&lines, name, line).or_else(|| braces(&lines, line, end_col)),
         Language::Zinc | Language::AngelScript => braces(&lines, line, end_col),
@@ -191,6 +244,10 @@ fn lua(lines: &[&str], line: usize, col: usize) -> Option<usize> {
 /// comment over lines. Nothing between: none.
 pub fn folds(text: &str, language: Language) -> Vec<(usize, usize)> {
     let lines: Vec<&str> = parser_rs::lines::lines(text).collect();
+    folds_in(&lines, language)
+}
+
+fn folds_in(lines: &[&str], language: Language) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut push = |a: usize, b: usize| {
         if b > a + 1 {

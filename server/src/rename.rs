@@ -205,13 +205,10 @@ fn plan<'a>(ws: &'a Workspace, id: &'a str, pos: Position) -> Result<Vec<Found<'
     Ok(found)
 }
 
-/// Is line `line` of `file` inside the body of the function `decl`
-/// declares: from its line to the file's next function's declaration.
+/// Is line `line` of `file` inside the function `decl` declares (its
+/// block, `blocks::Blocks`)?
 fn within(ws: &Workspace, file: &str, decl: &Occurrence, line: usize) -> bool {
-    let next = ws.file(file).and_then(|(_, symbols)| {
-        symbols.iter().filter(|o| o.declaration && o.scope == Scope::Project && o.line > decl.line && matches!(o.kind, SymbolKind::Function | SymbolKind::Native)).map(|o| o.line).min()
-    });
-    line >= decl.line && next.is_none_or(|n| line < n)
+    ws.blocks(file).and_then(|b| b.end(decl)).is_some_and(|end| decl.line <= line && line <= end)
 }
 
 /// Every declaration `id` sees (see `Workspace::scope`) matching `keep`.
