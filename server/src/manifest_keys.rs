@@ -140,6 +140,7 @@ pub const SECTIONS: &[Section] = &[
             key("name", Kind::Text, "the default build", "The build's name, unique in the project. Left out: the default build (one at most)."),
             key("out", Kind::File, "build/<name>.w3x", "Where the map is written."),
             choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only)."),
+            key("vm", Kind::Flag, "1", "How wc3-run runs the map's JASS: by its own VM (jass-vm; `war3map.j` compiled as it loads, or `script=jvm`'s program), or `0` by the game's. Built into the map's `war3map.bni`; the original game always runs its own."),
             key("uglify", Kind::Flag, "0", "The script's names made short."),
             key("inline", Kind::Flag, "0", "Calls of one-line functions inlined."),
             key("dead_code", Kind::Flag, "0", "What nothing reachable uses left out."),
@@ -173,16 +174,6 @@ pub const SECTIONS: &[Section] = &[
             key("speed", Kind::Number, "1", "The game's speed: 1 is 100%, 4 is 400% (with players)."),
             key("fog", Kind::Flag, "1", "The fog of war (with players)."),
             key("victory", Kind::Flag, "1", "Victory and defeat (with players)."),
-        ],
-    },
-    Section {
-        name: "features",
-        many: false,
-        title: "Features (wc3-run)",
-        help: "What the map asks of wc3-run beyond the original game, built into it as `war3map.bni`. Every player of a game reads the same map, so has the same features; a map asking none plays as the original's.",
-        keys: &[
-            key("wc3run", Kind::Flag, "0", "The native `WC3RunVersion takes nothing returns integer`: the map can tell it runs in wc3-run (its version; 0 elsewhere)."),
-            key("replacements", Kind::Flag, "0", "Every proven replacement of the game's functions on: the original's behaviour, faster."),
         ],
     },
     Section {
@@ -239,7 +230,6 @@ pub const LANGUAGES: &[Section] = &[
             enable("1", "JASS read: `.j` files (and the game's `.ai`, `.pld`)."),
             key("strict", Kind::Flag, "0", "Strict JASS: exactly the game's, for a program put together by a builder of one's own (`file=`); off, jass-vm."),
             many("file", Kind::File, "With `strict=1`, one per line: the files of the one program the game runs, glued in this order."),
-            key("vm", Kind::Flag, "", "How wc3-run runs the map's JASS: left out, by its own VM (jass-vm), `war3map.j` compiled by it; `1` the same, of a program built of the map's code (`war3map.jvm`, run in place of `war3map.j`, which the game still compiles); `0` by the game's VM. Built into the map's `war3map.bni`."),
             key("string_limit", Kind::Number, "1023", "`long-string`: a string literal's most bytes (0: no limit)."),
             key("concat_limit", Kind::Number, "4092", "`long-string`: a concatenation's most bytes (0: no limit)."),
         ],

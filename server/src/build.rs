@@ -179,8 +179,8 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     }
 
     // A program alone runs on wc3-run's VM only.
-    if b.script == wc3_build::jass::Script::Jvm && project.vm == Some(false) {
-        return Err(vec![format!("{}: script=jvm puts only war3map.jvm in the map, which runs on wc3-run's VM, and [jass] vm=0 asks for the game's", b.title())]);
+    if b.script == wc3_build::jass::Script::Jvm && b.vm == Some(false) {
+        return Err(vec![format!("{}: script=jvm puts only war3map.jvm in the map, which runs on wc3-run's VM, and vm=0 asks for the game's", b.title())]);
     }
     let (files, base) = map_files(project, &out)?;
     // The map's own script (a protected map's is often only
@@ -214,7 +214,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         } else {
             kept.push((name.clone(), bytes.clone()));
         }
-        if let Some(text) = project.run_file() {
+        if let Some(text) = project.run_file(&b) {
             kept.push(("war3map.bni".into(), text.into_bytes()));
         }
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
@@ -258,8 +258,8 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         }
     }
 
-    // What the map asks of wc3-run ([features], [graphics]): war3map.bni.
-    if let Some(text) = project.run_file() {
+    // What the map asks of wc3-run (its build's vm, [graphics]): war3map.bni.
+    if let Some(text) = project.run_file(&b) {
         made.push(("war3map.bni".into(), text.into_bytes()));
     }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);

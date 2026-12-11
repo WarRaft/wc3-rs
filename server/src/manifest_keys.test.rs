@@ -36,22 +36,22 @@ fn every_language_setting_explained_is_one_the_project_reads() {
             assert!(!issues.iter().any(|i| i.message.starts_with("unknown")), "[{}] {}: {issues:?}", s.name, k.name);
         }
     }
-    assert!(hover("[jass]\nvm=1\n", 1, 0).unwrap().contains("jass-vm"));
+    assert!(hover("[build]\nvm=1\n", 1, 0).unwrap().contains("jass-vm"));
 }
 
 #[test]
 fn every_setting_written_out_with_the_manifests_over_the_defaults() {
-    let text = "[project]\ngame=\"/g\"\n[map]\nroot=map\n[jass]\nvm=1\n[cjass]\nenable=1\nmacros=0\n[lint]\nunused-local=off\n[fix]\nempty-else=0\n[build]\nname=release\nuglify=1\n[build]\nname=debug\n[nope]\nx=1\n[test]\nodd=2\n";
+    let text = "[project]\ngame=\"/g\"\n[map]\nroot=map\n[cjass]\nenable=1\nmacros=0\n[lint]\nunused-local=off\n[fix]\nempty-else=0\n[build]\nname=release\nvm=0\nuglify=1\n[build]\nname=debug\n[nope]\nx=1\n[test]\nodd=2\n";
     let full = full(text);
     let f = &full.text;
     let has = |l: &str| f.lines().any(|x| x == l);
     // A default's hint: on its line.
     let hint = |l: &str| f.lines().position(|x| x == l).and_then(|n| full.hints.iter().find(|(h, _)| *h == n)).map(|(_, h)| h.as_str());
     // As written.
-    assert!(has("game=\"/g\"") && has("vm=1") && has("macros=0") && has("unused-local=off") && has("uglify=1"), "{f}");
+    assert!(has("game=\"/g\"") && has("vm=0") && has("macros=0") && has("unused-local=off") && has("uglify=1"), "{f}");
     // The defaults.
     assert!(has("strict=0") && has("string_limit=1023") && has("enable=1"), "{f}");
-    assert_eq!((hint("strict=0"), hint("vm=1")), (Some("default"), None));
+    assert_eq!((hint("strict=0"), hint("vm=0")), (Some("default"), None));
     // cJass's features follow its enable; a rule off by default is off.
     assert!(has("increment=1"), "{f}");
     let off = parser_rs::diagnostic::RULES.iter().find(|r| !r.enabled).unwrap();
@@ -69,7 +69,7 @@ fn every_setting_written_out_with_the_manifests_over_the_defaults() {
     // Read as a manifest: nothing set differently.
     let (a, _) = crate::project::load(std::path::Path::new("/p"), text);
     let (b, _) = crate::project::load(std::path::Path::new("/p"), f);
-    assert_eq!((a.vm, a.builds.len(), a.settings.strict, &a.fixes_off), (b.vm, b.builds.len(), b.settings.strict, &b.fixes_off));
+    assert_eq!((a.builds.iter().map(|b| b.vm.unwrap_or(true)).collect::<Vec<_>>(), a.builds.len(), a.settings.strict, &a.fixes_off), (b.builds.iter().map(|b| b.vm.unwrap_or(true)).collect::<Vec<_>>(), b.builds.len(), b.settings.strict, &b.fixes_off));
 }
 
 #[test]

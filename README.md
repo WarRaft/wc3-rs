@@ -295,7 +295,7 @@ uglify=1
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |
 | `[test]` | `speed`; `fog`, `victory` | `0` paused, `1` 100%, `4` 400%; `1`/`0` | a `.wgc` |
-| `[features]` | `wc3run`, `replacements` | `1`/`0` | what the map asks of wc3-run (`WC3RunVersion`; every proven replacement); into `war3map.bni` |
+| `[build]` | `vm` | `1`/`0` (1 by default) | how wc3-run runs the build's JASS: its own VM (jass-vm) or the game's; into the map's `war3map.bni` (all players the same, or they desync). wc3-run's features (`WC3RunVersion`, the replacements) are never a map's: ours to test, `WC3RUN_FEATURES` |
 | `[graphics]` | `shadows`, `reflections`, `ssao`, `contact_shadows` | `1`/`0` | wc3-run's effects in this map (`0`: a light that isn't a sun's; lava, slime; the game's flat sky light); `war3map.bni` |
 | `[graphics]` | `shadow_strength`; `contact_shadow_length` | `0.2`–`0.8` (`0.5`); `8`–`64` (`32`) world units | `war3map.bni` |
 
@@ -741,7 +741,7 @@ modules and tests).
   the one asked; nothing written twice. `jvm`: wc3-run's VM's program
   alone, no `war3map.j`: the program carries the declarations of the JASS
   made of the same code (`Program::script`), which wc3-run gives the game
-  as the map's `war3map.j` (the map runs on wc3-run only; `[jass] vm=0`
+  as the map's `war3map.j` (the map runs on wc3-run only; `vm=0`
   with it is an error). A Lua map gets
   `war3map.lua` and the Lua flag of `war3map.w3i` (1.31's layout; an
   older one is told so).
@@ -919,7 +919,7 @@ JASS VM" and jass-vm's README.
 
 ### Stage 1: JASS, vJASS and Zinc run by wc3-run
 
-Status: 1 plain JASS done (2026-12-05, `[jass] vm=1`); 2 vJASS and Zinc
+Status: 1 plain JASS done (2026-12-05, `[build] vm=1`); 2 vJASS and Zinc
 from the IR done (2026-12-06; `ExecuteFunc` the game's, by name); a map of
 its program alone (`[build] script=jvm`, no `war3map.j`: wc3-run gives the
 game the program's declarations) done 2026-12-08;
@@ -935,9 +935,9 @@ game the program's declarations) done 2026-12-08;
   table (as the AngelScript output).
 - **Proven by replays:** a game played back by our VM keeps every turn's
   checksum (`WC3RUN_DESYNC`); then the game's own `.ai` scripts.
-- **Which VM runs is the map's** (`war3map.bni` `[features]`), never the
-  player's: all players must run the same or they desync. A map that
-  doesn't ask runs on the game's VM.
+- **Which VM runs is the map's** (its build's `vm`, into `war3map.bni`
+  `[jass] vm`), never the player's: all players must run the same or they
+  desync. A map that doesn't say runs on ours; `vm=0` the game's.
 - **Saving:** our VM's state (every value, every waiting thread with its
   locals) goes into the save and comes back. From the first, not later.
 - **Deterministic:** reals as the game computes them (wc3-run's

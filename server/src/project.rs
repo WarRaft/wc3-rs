@@ -112,41 +112,25 @@ pub struct Project {
     /// `[graphics]`: how wc3-run draws the map, built into it as
     /// `war3map.bni` (`crate::build`).
     pub graphics: Graphics,
-    /// `[features]`: what the map asks of wc3-run beyond the original
-    /// game ([`FEATURES`]'s names on), built into `war3map.bni` too.
-    pub features: Vec<String>,
-    /// `[jass] vm`: wc3-run runs a map's JASS on its VM (jass-vm, the
-    /// `war3map.j` compiled as it loads it, or the `war3map.jvm` of
-    /// `[build] script=jvm`) unless it's `0` (the game's VM): written into
-    /// `war3map.bni` as it's set. It doesn't change what's built.
-    pub vm: Option<bool>,
     /// `[as] natives=`: JASS files of the map (its lookup's names) whose
     /// natives and globals AngelScript's compiler sees in `Jass::`;
     /// `Scripts\common.j` when none.
     pub as_natives: Vec<String>,
 }
 
-/// wc3-run's features a map can ask for (`[features] name=1`): wc3-run's
-/// `game::features::FEATURES`.
-pub const FEATURES: &[&str] = &["wc3run", "replacements"];
-
 impl Project {
-    /// `war3map.bni`'s text, what the map asks of wc3-run (`[features]`,
-    /// `[jass] vm`, `[graphics]`); none when it asks nothing. Read by
-    /// wc3-run as the game reads its tables: plain `key=value` lines.
-    pub fn run_file(&self) -> Option<String> {
-        if self.features.is_empty() && self.vm.is_none() && !self.graphics.any() {
+    /// `war3map.bni`'s text, what the map built by `build` asks of
+    /// wc3-run (its `vm`, the project's `[graphics]`); none when it asks
+    /// nothing. Read by wc3-run as the game reads its tables: plain
+    /// `key=value` lines. (wc3-run's features are never a map's: ours to
+    /// test, `WC3RUN_FEATURES`.)
+    pub fn run_file(&self, build: &Build) -> Option<String> {
+        if build.vm.is_none() && !self.graphics.any() {
             return None;
         }
-        let mut t = String::from("// What this map asks of wc3-run: the project's [features], [jass] vm and [graphics] (wc3.bni).\n");
-        if let Some(vm) = self.vm {
+        let mut t = String::from("// What this map asks of wc3-run: its build's vm and the project's [graphics] (wc3.bni).\n");
+        if let Some(vm) = build.vm {
             t += &format!("[jass]\nvm={}\n", u8::from(vm));
-        }
-        if !self.features.is_empty() {
-            t += "[features]\n";
-            for f in &self.features {
-                t += &format!("{f}=1\n");
-            }
         }
         if self.graphics.any() {
             t += "[graphics]\n";
@@ -304,6 +288,11 @@ pub struct Build {
     /// program alone (no `war3map.j`: wc3-run gives the game the
     /// program's declarations in its place).
     pub script: wc3_build::jass::Script,
+    /// `vm=1|0`: how wc3-run runs the map's JASS: its own VM (jass-vm:
+    /// `war3map.j` compiled as it loads it, or `script=jvm`'s program),
+    /// or `0` the game's; left out, its own. Written into the map's
+    /// `war3map.bni` as it's set; it doesn't change what's built.
+    pub vm: Option<bool>,
 }
 
 impl Build {
@@ -642,14 +631,6 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         }
                         continue;
                     }
-                    if (language, key) == ("jass", "vm") {
-                        match item.fields.as_slice() {
-                            [f] if f.text().trim() == "1" => project.vm = Some(true),
-                            [f] if f.text().trim() == "0" => project.vm = Some(false),
-                            _ => issues.push(at_name(name, Level::Error, "'vm' is 1 or 0".into())),
-                        }
-                        continue;
-                    }
                     let value = match item.fields.as_slice() {
                         [field] => field.text().trim().to_string(),
                         [] => {
@@ -754,25 +735,6 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
-            "features" => {
-                for item in items {
-                    let Some(name) = key_of(item, &mut issues) else { continue };
-                    let key = item.key.as_ref().expect("a key");
-                    if !FEATURES.contains(&name) {
-                        unknown_key(item, "features", &mut issues);
-                        continue;
-                    }
-                    match item.fields.as_slice() {
-                        [f] if f.text().trim() == "1" => {
-                            if !project.features.iter().any(|x| x == name) {
-                                project.features.push(name.to_string());
-                            }
-                        }
-                        [f] if f.text().trim() == "0" => project.features.retain(|x| x != name),
-                        _ => issues.push(at_name(key, Level::Error, format!("'{name}' is 1 or 0"))),
-                    }
-                }
-            }
             "graphics" => {
                 for item in items {
                     let Some(name) = key_of(item, &mut issues) else { continue };
@@ -851,7 +813,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics], [features] or [publish])"),
+                format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics] or [publish])"),
             )),
         }
     }
@@ -899,11 +861,10 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "reforged" => "hd', 'de' or 'locale",
         "code" => "sources' or 'exclude",
         "map" => "root",
-        "build" => "name', 'out', 'script', 'uglify', 'inline', 'dead_code' or 'string_hash",
+        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         "graphics" => "shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length",
-        "features" => "wc3run' or 'replacements",
         "publish" => "version' or 'post",
         _ => "?",
     };
@@ -1199,6 +1160,14 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                         None => issues.push(at_field(field, Level::Error, "'script' is j, lua, as or jvm".into())),
                     },
                     _ => issues.push(at_name(key, Level::Error, "'script' is j, lua, as or jvm".into())),
+                }
+            }
+            Some("vm") => {
+                let key = item.key.as_ref().expect("key_of returned a key");
+                match item.fields.as_slice() {
+                    [field] if field.text().trim() == "1" => build.vm = Some(true),
+                    [field] if field.text().trim() == "0" => build.vm = Some(false),
+                    _ => issues.push(at_name(key, Level::Error, "'vm' is 1 or 0".into())),
                 }
             }
             Some("uglify") => {
