@@ -440,8 +440,8 @@ fn the_icons_the_map_names_are_made_into_it_and_their_sources_left_out() {
 }
 
 #[test]
-fn vm_and_graphics_built_into_the_map_as_war3map_bni() {
-    let tmp = crate::project::tests::TempDir::new("graphics");
+fn vm_built_into_the_map_as_war3map_bni() {
+    let tmp = crate::project::tests::TempDir::new("war3map-bni");
     let root = &tmp.0;
     let info = w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap();
     crate::map::tests::make_map_bytes(&root.join("base.w3x"), &[("war3map.w3i", info)]);
@@ -452,17 +452,16 @@ fn vm_and_graphics_built_into_the_map_as_war3map_bni() {
     std::fs::write(root.join("wc3.bni"), manifest).unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(!storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file("war3map.bni"));
-    std::fs::write(root.join("wc3.bni"), format!("{manifest}vm=0\n[graphics]\nshadows=1\nshadow_strength=0.35\nreflections=0\nssao=0\ncontact_shadows=1\ncontact_shadow_length=24\n")).unwrap();
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}vm=0\n")).unwrap();
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     let text = String::from_utf8(storm_rs::archive::MpqArchive::open(&b.out).unwrap().read_file("war3map.bni").unwrap()).unwrap();
-    assert!(text.ends_with("[jass]\nvm=0\n[graphics]\nshadows=1\nshadow_strength=0.35\nreflections=0\nssao=0\ncontact_shadows=1\ncontact_shadow_length=24\n"), "{text}");
+    assert!(text.ends_with("[jass]\nvm=0\n"), "{text}");
     // As the game reads it (wc3-run reads it so).
     let t = bni_rs::game::read(text.as_bytes());
-    assert_eq!((t.get("jass", "vm", 0), t.get("graphics", "shadow_strength", 0)), (Some("0"), Some("0.35")));
-    // Out of the norms: said.
-    let (_, issues) = crate::project::load(root, "[graphics]\nshadow_strength=0.95\nshadows=yes\ncontact_shadow_length=100\nbloom=1\n");
-    let said: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
-    assert_eq!(said, ["'shadow_strength' is a number from 0.2 to 0.8", "'shadows' is 1 or 0", "'contact_shadow_length' is a number from 8 to 64", "unknown setting 'bloom' in [graphics] (expected 'shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length')"]);
+    assert_eq!(t.get("jass", "vm", 0), Some("0"));
+    // Drawing is the player's: [graphics] no setting of the project.
+    let (_, issues) = crate::project::load(root, "[graphics]\nshadows=1\n");
+    assert!(issues.iter().any(|i| i.message.starts_with("unknown section [graphics]")), "{issues:?}");
 }
 
 #[test]

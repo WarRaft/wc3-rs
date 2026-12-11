@@ -258,7 +258,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         }
     }
 
-    // What the map asks of wc3-run (its build's vm, [graphics]): war3map.bni.
+    // What every player runs the map with alike (its build's vm): war3map.bni.
     if let Some(text) = project.run_file(&b) {
         made.push(("war3map.bni".into(), text.into_bytes()));
     }

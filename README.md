@@ -296,8 +296,6 @@ uglify=1
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |
 | `[test]` | `speed`; `fog`, `victory` | `0` paused, `1` 100%, `4` 400%; `1`/`0` | a `.wgc` |
 | `[build]` | `vm` | `1`/`0` (1 by default) | how wc3-run runs the build's JASS: its own VM (jass-vm) or the game's; into the map's `war3map.bni` (all players the same, or they desync). wc3-run's features (`WC3RunVersion`, the replacements) are never a map's: ours to test, `WC3RUN_FEATURES` |
-| `[graphics]` | `shadows`, `reflections`, `ssao`, `contact_shadows` | `1`/`0` | wc3-run's effects in this map (`0`: a light that isn't a sun's; lava, slime; the game's flat sky light); `war3map.bni` |
-| `[graphics]` | `shadow_strength`; `contact_shadow_length` | `0.2`–`0.8` (`0.5`); `8`–`64` (`32`) world units | `war3map.bni` |
 
 **Masks** (`glob.rs`): `*` part of a name, `?` a character, `**` any
 folders (none too); project-relative unless absolute; any case; `/` or

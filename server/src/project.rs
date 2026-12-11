@@ -109,9 +109,6 @@ pub struct Project {
     pub test: Test,
     /// `[icons]`: icons made from their sources (`crate::icons`).
     pub icons: Icons,
-    /// `[graphics]`: how wc3-run draws the map, built into it as
-    /// `war3map.bni` (`crate::build`).
-    pub graphics: Graphics,
     /// `[as] natives=`: JASS files of the map (its lookup's names) whose
     /// natives and globals AngelScript's compiler sees in `Jass::`;
     /// `Scripts\common.j` when none.
@@ -119,77 +116,15 @@ pub struct Project {
 }
 
 impl Project {
-    /// `war3map.bni`'s text, what the map built by `build` asks of
-    /// wc3-run (its `vm`, the project's `[graphics]`); none when it asks
-    /// nothing. Read by wc3-run as the game reads its tables: plain
-    /// `key=value` lines. (wc3-run's features are never a map's: ours to
-    /// test, `WC3RUN_FEATURES`.)
+    /// `war3map.bni`'s text: what the map built by `build` must run with
+    /// for every player alike, or they desync (its `vm`); none when it
+    /// says nothing. Technical only: wc3-run's drawing is the player's
+    /// (a map's say in it: natives, later), its features ours to test
+    /// (`WC3RUN_FEATURES`). Read by wc3-run as the game reads its tables:
+    /// plain `key=value` lines.
     pub fn run_file(&self, build: &Build) -> Option<String> {
-        if build.vm.is_none() && !self.graphics.any() {
-            return None;
-        }
-        let mut t = String::from("// What this map asks of wc3-run: its build's vm and the project's [graphics] (wc3.bni).\n");
-        if let Some(vm) = build.vm {
-            t += &format!("[jass]\nvm={}\n", u8::from(vm));
-        }
-        if self.graphics.any() {
-            t += "[graphics]\n";
-            if let Some(on) = self.graphics.shadows {
-                t += &format!("shadows={}\n", u8::from(on));
-            }
-            if let Some(v) = self.graphics.shadow_strength {
-                t += &format!("shadow_strength={v}\n");
-            }
-            if let Some(on) = self.graphics.reflections {
-                t += &format!("reflections={}\n", u8::from(on));
-            }
-            if let Some(on) = self.graphics.ssao {
-                t += &format!("ssao={}\n", u8::from(on));
-            }
-            if let Some(on) = self.graphics.contact_shadows {
-                t += &format!("contact_shadows={}\n", u8::from(on));
-            }
-            if let Some(v) = self.graphics.contact_shadow_length {
-                t += &format!("contact_shadow_length={v}\n");
-            }
-        }
-        Some(t)
-    }
-}
-
-/// `[graphics]`: wc3-run's drawing of the map, as its maker allows it
-/// (`war3map.bni` in the map built; the game itself doesn't read it).
-/// Left out: wc3-run's own.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Graphics {
-    /// `shadows=1|0`: the sun's shadows of wc3-run.
-    pub shadows: Option<bool>,
-    /// `shadow_strength=`: how much of the sun a shadow takes,
-    /// [`Graphics::STRENGTH`].
-    pub shadow_strength: Option<f32>,
-    /// `reflections=1|0`: wc3-run's reflections on the water.
-    pub reflections: Option<bool>,
-    /// `ssao=1|0`: wc3-run's ambient occlusion.
-    pub ssao: Option<bool>,
-    /// `contact_shadows=1|0`: wc3-run's contact shadows (with its shadows).
-    pub contact_shadows: Option<bool>,
-    /// `contact_shadow_length=`: how far towards the sun they look, world
-    /// units, [`Graphics::CONTACT_LENGTH`].
-    pub contact_shadow_length: Option<f32>,
-}
-
-impl Graphics {
-    /// What `shadow_strength` may be: lighter, the shadows hardly show;
-    /// darker, they hide what's in them.
-    pub const STRENGTH: std::ops::RangeInclusive<f32> = 0.2..=0.8;
-    /// What `contact_shadow_length` may be: shorter, only what touches the
-    /// ground (a unit's feet); longer, the shadow map's business and a
-    /// thing's thickness unknown.
-    pub const CONTACT_LENGTH: std::ops::RangeInclusive<f32> = 8.0..=64.0;
-
-    /// Whether anything is set (else no `war3map.bni`).
-    pub fn any(&self) -> bool {
-        self.shadows.is_some() || self.shadow_strength.is_some() || self.reflections.is_some() || self.ssao.is_some() || self.contact_shadows.is_some() || self.contact_shadow_length.is_some()
+        let vm = build.vm?;
+        Some(format!("// What every player runs this map with alike (its build's vm, wc3.bni).\n[jass]\nvm={}\n", u8::from(vm)))
     }
 }
 
@@ -735,35 +670,6 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                     }
                 }
             }
-            "graphics" => {
-                for item in items {
-                    let Some(name) = key_of(item, &mut issues) else { continue };
-                    let key = item.key.as_ref().expect("a key");
-                    let one = match item.fields.as_slice() {
-                        [f] => Some(f.text().trim().to_string()),
-                        _ => None,
-                    };
-                    match (name, one.as_deref()) {
-                        ("shadows", Some(v @ ("1" | "0"))) => project.graphics.shadows = Some(v == "1"),
-                        ("shadows", _) => issues.push(at_name(key, Level::Error, "'shadows' is 1 or 0".into())),
-                        ("reflections", Some(v @ ("1" | "0"))) => project.graphics.reflections = Some(v == "1"),
-                        ("reflections", _) => issues.push(at_name(key, Level::Error, "'reflections' is 1 or 0".into())),
-                        ("ssao", Some(v @ ("1" | "0"))) => project.graphics.ssao = Some(v == "1"),
-                        ("ssao", _) => issues.push(at_name(key, Level::Error, "'ssao' is 1 or 0".into())),
-                        ("contact_shadows", Some(v @ ("1" | "0"))) => project.graphics.contact_shadows = Some(v == "1"),
-                        ("contact_shadows", _) => issues.push(at_name(key, Level::Error, "'contact_shadows' is 1 or 0".into())),
-                        ("contact_shadow_length", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
-                            Some(x) if Graphics::CONTACT_LENGTH.contains(&x) => project.graphics.contact_shadow_length = Some(x),
-                            _ => issues.push(at_name(key, Level::Error, format!("'contact_shadow_length' is a number from {} to {}", Graphics::CONTACT_LENGTH.start(), Graphics::CONTACT_LENGTH.end()))),
-                        },
-                        ("shadow_strength", v) => match v.and_then(|v| v.parse::<f32>().ok()) {
-                            Some(x) if Graphics::STRENGTH.contains(&x) => project.graphics.shadow_strength = Some(x),
-                            _ => issues.push(at_name(key, Level::Error, format!("'shadow_strength' is a number from {} to {}", Graphics::STRENGTH.start(), Graphics::STRENGTH.end()))),
-                        },
-                        _ => unknown_key(item, "graphics", &mut issues),
-                    }
-                }
-            }
             "icons" => {
                 for item in items {
                     let Some(name) = key_of(item, &mut issues) else { continue };
@@ -813,7 +719,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
             other => issues.push(at_name(
                 &section.name,
                 Level::Warning,
-                format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons], [graphics] or [publish])"),
+                format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons] or [publish])"),
             )),
         }
     }
@@ -864,7 +770,6 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code' or 'string_hash",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
-        "graphics" => "shadows', 'shadow_strength', 'reflections', 'ssao', 'contact_shadows' or 'contact_shadow_length",
         "publish" => "version' or 'post",
         _ => "?",
     };
