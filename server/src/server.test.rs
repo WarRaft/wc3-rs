@@ -34,7 +34,7 @@ fn session(events: Vec<Event>) -> Vec<Answer> {
                 answers.push(Answer { id, version, diagnostics, tokens })
             }
             Some(ServerMsg::Legend { .. }) => assert!(answers.is_empty(), "the legend comes first"),
-            Some(ServerMsg::Answer { .. } | ServerMsg::Fs { .. } | ServerMsg::Texture { .. } | ServerMsg::Objects { .. } | ServerMsg::Converted { .. } | ServerMsg::Icons { .. } | ServerMsg::Status { .. }) => {}
+            Some(ServerMsg::Answer { .. } | ServerMsg::Fs { .. } | ServerMsg::Texture { .. } | ServerMsg::Objects { .. } | ServerMsg::Converted { .. } | ServerMsg::Icons { .. } | ServerMsg::Status { .. } | ServerMsg::Wanted { .. }) => {}
             None => panic!("unknown frame {kind}"),
         }
     }
@@ -245,4 +245,40 @@ fn the_maps_file_system_goes_to_its_own_thread() {
     let mut reader = &out[..];
     let (kind, body) = crate::protocol::read_frame(&mut reader).unwrap().unwrap();
     assert!(matches!(ServerMsg::decode(kind, &body), Ok(Some(ServerMsg::Fs { request: 7, error: Some(_), .. }))));
+}
+
+#[test]
+fn the_games_names_not_known_are_wanted_before_the_answer() {
+    // A hover on a game's native the declarations given don't have: its
+    // post looked up, the name wanted, once, before the answer (the
+    // editor, getting it, asks again).
+    let tmp = TempDir::new("server-wanted");
+    for (file, text) in [
+        ("game/Scripts/common.j", "native WantedNative_s1 takes real x returns real\n"),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"),
+        ("p/main.j", "function F takes real x returns real\n    return WantedNative_s1(x)\nendfunction\n"),
+    ] {
+        let path = tmp.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let main = tmp.0.join("p/main.j").to_string_lossy().into_owned();
+    let hover = |request| Event::Client(ClientMsg::Query { request, kind: Some(crate::index::QueryKind::Hover), id: main.clone(), pos: Position::new(1, 12), text: String::new() });
+    let (tx, rx) = mpsc::channel();
+    tx.send(Event::Client(ClientMsg::Init { roots: vec![tmp.0.join("p").to_string_lossy().into_owned()] })).unwrap();
+    tx.send(hover(1)).unwrap();
+    tx.send(hover(2)).unwrap();
+    tx.send(Event::Exit).unwrap();
+    let mut out = Vec::new();
+    Server::new(&mut out, None).run(rx).unwrap();
+    let mut input = &out[..];
+    let mut seen = Vec::new();
+    while let Some((kind, body)) = read_frame(&mut input).unwrap() {
+        match ServerMsg::decode(kind, &body).unwrap() {
+            Some(ServerMsg::Wanted { names }) if names.iter().any(|n| n == "WantedNative_s1") => seen.push("wanted".to_string()),
+            Some(ServerMsg::Answer { request, .. }) => seen.push(format!("answer {request}")),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, ["wanted", "answer 1", "answer 2"]);
 }

@@ -310,7 +310,7 @@ impl<W: Write> Server<W> {
             }
             ClientMsg::Declarations { site, json } => {
                 let _busy = busy("Reading the game's declarations");
-                if crate::declarations::set(&site, &json) {
+                if crate::declarations::add(&site, &json) {
                     ws.declarations_changed();
                 }
             }
@@ -445,6 +445,7 @@ impl<W: Write> Server<W> {
         for msg in reports {
             self.out.write_all(&msg.encode())?;
         }
+        self.send_wanted()?;
         for q in std::mem::take(&mut self.queries) {
             let _busy = busy(match q.kind {
                 Some(kind) => format!("Answering {kind:?} in {}", status::name(Path::new(&q.id))),
@@ -476,10 +477,18 @@ impl<W: Write> Server<W> {
                 Some(kind) => index::answer(&self.workspace, kind, &q.id, q.pos, &q.text),
                 None => index::Answer::default(),
             };
+            // What the answer wanted first: the editor, getting it, may ask again.
+            self.send_wanted()?;
             let msg = ServerMsg::Answer { request: q.request, text: answer.text, locations: answer.locations };
             self.out.write_all(&msg.encode())?;
         }
         self.out.flush()
+    }
+
+    /// The game's names looked up and not known (`declarations::wanted`).
+    fn send_wanted(&mut self) -> io::Result<()> {
+        let names = crate::declarations::wanted();
+        if names.is_empty() { Ok(()) } else { self.out.write_all(&ServerMsg::Wanted { names }.encode()) }
     }
 }
 

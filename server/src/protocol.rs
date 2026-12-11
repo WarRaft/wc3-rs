@@ -134,12 +134,13 @@ pub enum ClientMsg {
     /// its `.bni`'s text (as edited, maybe not saved; empty without one),
     /// `data`. Answered at once by `Icons`.
     Icons { request: u32, name: String, settings: String, data: Vec<u8> },
-    /// Kind 12. The game's declarations as warraft.org gives them (`site`,
-    /// its `/api/declarations/all`: a JSON array of `{name, declaration,
-    /// post, text}`), downloaded and kept by the editor: what the game's
-    /// natives do (`@pure`), their descriptions and posts. Sent at the
-    /// start (the kept ones) and when downloaded again; every file is
-    /// checked again.
+    /// Kind 12. Some of the game's declarations as warraft.org gives them
+    /// (`site`; a JSON array of `{name, declaration, post, text}`, its
+    /// `/api/declarations/lookup`'s; `declaration` null: no post says it
+    /// any longer), kept by the editor: what the game's natives do
+    /// (`@pure`), their descriptions and posts. Sent at the start (those
+    /// kept), when those `ServerMsg::Wanted` came, and when changed on the
+    /// site; every file is checked again.
     Declarations { site: String, json: String },
 }
 
@@ -249,6 +250,11 @@ pub enum ServerMsg {
     /// Kind 136. The answer to `ClientMsg::Icons` number `request`: JSON
     /// (`icons::preview`).
     Icons { request: u32, json: String },
+    /// Kind 137. The game's names looked up and not among the declarations
+    /// given (`jass_rs::declarations::missed`), each asked once: the
+    /// editor gives what it keeps of them, or asks the site
+    /// (`ClientMsg::Declarations` back; a name no post says, nothing).
+    Wanted { names: Vec<String> },
     /// Kind 134. What the server is busy with (`status`): its steps, the
     /// outermost first (a list of strings); empty when it's done. Sent
     /// when it changes, and only for work that lasts.
@@ -345,6 +351,7 @@ mod kind {
     pub const STATUS: u8 = 134;
     pub const CONVERTED: u8 = 135;
     pub const ICONS_ANSWER: u8 = 136;
+    pub const WANTED: u8 = 137;
 }
 
 /// Reads one frame: `Ok(None)` at a clean end of input (between frames).
@@ -656,6 +663,10 @@ impl ServerMsg {
                 w.string(json);
                 kind::ICONS_ANSWER
             }
+            ServerMsg::Wanted { names } => {
+                w.list(names, |w, s| w.string(s));
+                kind::WANTED
+            }
             ServerMsg::Status { steps } => {
                 w.list(steps, |w, s| w.string(s));
                 kind::STATUS
@@ -753,6 +764,7 @@ impl ServerMsg {
             kind::ICONS_ANSWER => ServerMsg::Icons { request: r.u32()?, json: r.string()? },
             kind::CONVERTED => ServerMsg::Converted { request: r.u32()?, error: r.string()?, data: r.bytes()? },
             kind::STATUS => ServerMsg::Status { steps: r.list(|r| r.string())? },
+            kind::WANTED => ServerMsg::Wanted { names: r.list(|r| r.string())? },
             _ => return Ok(None),
         };
         Ok(Some(msg))

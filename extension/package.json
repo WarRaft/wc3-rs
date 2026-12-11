@@ -56,8 +56,8 @@
   "contributes": {
     "commands": [
       {
-        "command": "wc3.declarations.download",
-        "title": "Download the Game's Declarations",
+        "command": "wc3.declarations.check",
+        "title": "Check the Game's Declarations",
         "category": "WC3"
       },
       {

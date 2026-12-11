@@ -121,14 +121,20 @@ Open, in priority order (details in the sections below):
   `mdx` export: its MDL reader is older than ours; again on each change).
 - **Extended declarations** (jass-rs `doc`): hover, `@rawcode`, `@color`,
   `@file`, `@frame`, `@pure`/`@effect` done. The game's declarations'
-  descriptions are warraft.org's posts, downloaded by the editor and kept
-  on its side (`extension/declarations.js`: the site's `/api/declarations/all`
-  in the extension's storage, again a day after; `WC3: Download the
-  Game's Declarations` now), sent to the server (protocol kind 12,
-  `server/src/declarations.rs`: jass-rs's base) and read by `wc3 mcp`
-  (`WC3_DECLARATIONS`, the kept file). Not built in: without them (never
-  downloaded) the game's natives are what its scripts declare (no
-  descriptions, no `@pure`: each `write`). A hover
+  descriptions are warraft.org's posts, asked for as they're wanted and
+  kept on the editor's side (`extension/declarations.js`): the server
+  says which of the game's names it looked up and hasn't (kind 137,
+  each once, before the answer that wanted it); the editor gives those
+  it keeps, asks the site for the rest together (`POST
+  /api/declarations/lookup`, 500 names a request) and sends them (kind
+  12, `server/src/declarations.rs`: jass-rs's base; every file checked
+  again); a hover that wanted one waits for it (3 s at most) and asks
+  again. In the background (the start, each hour) the site's `GET
+  /api/declarations/version`; only when it changed, the `rev`s of those
+  kept, the changed asked again (`WC3: Check the Game's Declarations`
+  now). `wc3 mcp` reads the kept file (`WC3_DECLARATIONS`). Not built
+  in: one never asked for has no description, no post, no `@pure` (each
+  `write`). A hover
   on one of the game's ends with a link to its post (its comments, what
   others found): `[warraft.org: Name, comments](…/post/<id>)`.
 - **Low priority, needing research** (World Editor's own ways, found from

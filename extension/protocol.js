@@ -38,6 +38,7 @@ const KIND = {
     OBJECTS_ANSWER: 133,
     CONVERTED: 135,
     ICONS_ANSWER: 136,
+    WANTED: 137,
     STATUS: 134,
 }
 
@@ -362,8 +363,8 @@ const encode = {
     },
 
     /**
-     * The game's declarations (`declarations.js`): the site's
-     * `/api/declarations/all`, as text.
+     * Some of the game's declarations (`declarations.js`): the site's
+     * `/api/declarations/lookup` rows as text (`declaration` null: gone).
      * @param {string} site
      * @param {string} json
      */
@@ -540,6 +541,8 @@ function decode(kind, body) {
             return {kind: 'converted', request: r.u32(), error: r.string(), data: r.bytes()}
         case KIND.STATUS:
             return {kind: 'status', steps: r.strings()}
+        case KIND.WANTED:
+            return {kind: 'wanted', names: r.strings()}
         default:
             return null
     }

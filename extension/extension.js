@@ -516,6 +516,9 @@ function supported(doc) {
 /** The Explorer's badges of the projects loading (`loading-badges.js`). */
 let loadingBadges = null
 
+/** The game's declarations asked for and kept (`declarations.js`). */
+let declarations = null
+
 /** Sends the folders, then waits for the server to have loaded them. */
 function sendRoots() {
     const roots = (workspace.workspaceFolders || [])
@@ -1107,7 +1110,13 @@ function registerQueries(context) {
         }),
         languages.registerHoverProvider(selector, {
             provideHover: async (doc, pos) => {
-                const answer = await query(QUERY.HOVER, ...target(doc, pos))
+                let answer = await query(QUERY.HOVER, ...target(doc, pos))
+                // It wanted the game's declarations: asked for, then asked again.
+                const asking = declarations?.busy()
+                if (asking) {
+                    const waited = await Promise.race([asking.then(() => true), new Promise(done => setTimeout(() => done(false), 3000))])
+                    if (waited) answer = await query(QUERY.HOVER, ...target(doc, pos))
+                }
                 if (!answer || !answer.text) return null
                 const text = new MarkdownString(answer.text)
                 // A string table's colors come as <span style="color:...">.
@@ -2468,6 +2477,7 @@ function startServer(command, context) {
                 if (done) done(msg)
             } else if (msg.kind === 'legend') registerTokens(msg, context)
             else if (msg.kind === 'status') status.update(msg.steps)
+            else if (msg.kind === 'wanted') declarations?.wanted(msg.names)
         }
     })
 }
@@ -4128,7 +4138,7 @@ module.exports = {
 
         loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
         sendRoots()
-        require('./declarations').registerDeclarations(context, send)
+        declarations = require('./declarations').registerDeclarations(context, send)
         // A game's BNI `.txt` (`war3mapskin.txt`, any case) opened as text:
         // BNI (`bni-names.js`), as the server reads it.
         const asBni = doc => {

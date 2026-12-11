@@ -196,3 +196,12 @@ fn status_round_trips() {
     let (kind, body) = read_frame(&mut &frame[..]).unwrap().unwrap();
     assert_eq!(ServerMsg::decode(kind, &body).unwrap(), Some(msg));
 }
+
+#[test]
+fn wanted_round_trips() {
+    let msg = ServerMsg::Wanted { names: vec!["CreateUnit".into(), "Sin".into()] };
+    let frame = msg.encode();
+    assert_eq!(frame[4], 137);
+    let (kind, body) = read_frame(&mut &frame[..]).unwrap().unwrap();
+    assert_eq!(ServerMsg::decode(kind, &body).unwrap(), Some(msg));
+}

@@ -126,7 +126,7 @@ fn a_games_native_links_its_post_on_the_site() {
     let a = answer(&ws, QueryKind::Hover, &main, Position::new(4, 22), "");
     assert!(a.text.starts_with("```jass\nnative GetUnitX"), "{}", a.text);
     // Its post on the site (the base the editor gives): its comments.
-    assert!(crate::declarations::set("https://warraft.org", crate::declarations::tests::JSON));
+    assert!(crate::declarations::add("https://warraft.org", crate::declarations::tests::JSON));
     let a = answer(&ws, QueryKind::Hover, &main, Position::new(4, 22), "");
     let url = jass_rs::declarations::post_url("GetUnitX").expect("the base has GetUnitX");
     assert!(a.text.ends_with(&format!("\n\n[warraft.org: GetUnitX, comments]({url})")), "{}", a.text);
