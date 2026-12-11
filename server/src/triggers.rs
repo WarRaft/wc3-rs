@@ -351,10 +351,10 @@ fn undeclared(nodes: &mut [wtg_rs::ui::Node], seen: &Seen, locals: bool, errors:
                 } else if *role == Role::Variable
                     && let Some(Span::Text(name)) = spans.first()
                     && !name.starts_with("gg_")
-                    && !seen.globals.contains(name.as_str())
-                    && !(locals && seen.locals.contains(name.as_str()))
+                    && !seen.globals.contains(&**name)
+                    && !(locals && seen.locals.contains(&**name))
                 {
-                    let message = if seen.locals.contains(name.as_str()) {
+                    let message = if seen.locals.contains(&**name) {
                         format!("the local `{name}` isn't seen here: a trigger's locals are its actions'")
                     } else {
                         format!("the variable `{name}` isn't declared in the project's trigger files ([variable])")
@@ -620,8 +620,14 @@ fn write_spans(out: &mut String, spans: &[wtg_rs::ui::Span]) {
 /// Is the text of `spans` (its text parts, joined) a number?
 fn is_number(spans: &[wtg_rs::ui::Span]) -> bool {
     use wtg_rs::ui::Span;
-    let text: String = spans.iter().map(|s| if let Span::Text(t) = s { t.as_str() } else { "" }).collect();
-    text.trim().parse::<f64>().is_ok()
+    fn text<'s>(s: &'s Span) -> &'s str {
+        if let Span::Text(t) = s { t } else { "" }
+    }
+    match spans {
+        // Most: one piece, read where it is.
+        [one] => text(one).trim().parse::<f64>().is_ok(),
+        _ => spans.iter().map(text).collect::<String>().trim().parse::<f64>().is_ok(),
+    }
 }
 
 /// The operations of [`edit`].
