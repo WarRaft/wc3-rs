@@ -238,6 +238,9 @@ pub fn decode(bytes: Vec<u8>) -> String {
     }
 }
 
+/// A document: its text written only through [`Document::apply`] (made
+/// with [`Document::new`]), so its lines ([`Document::lines`]) are found
+/// once a version, not again a query.
 #[derive(Debug, Clone)]
 pub struct Document {
     pub language: Language,
@@ -246,15 +249,45 @@ pub struct Document {
     /// The file on disk, used to find the document's project. `None` for
     /// an unsaved or non-file document.
     pub path: Option<PathBuf>,
+    /// `text`'s lines, found when first asked for.
+    lines: LinesOnce,
 }
 
 impl Document {
+    pub fn new(language: Language, version: i32, text: String, path: Option<PathBuf>) -> Document {
+        Document { language, version, text, path, lines: LinesOnce::default() }
+    }
+
+    /// Where each line of the text starts: found once for the text as it
+    /// is (every query of a version reads the same).
+    pub fn lines(&self) -> &LineIndex {
+        self.lines.of(&self.text)
+    }
+
     /// Replaces `range` with `new_text`.
     pub fn apply(&mut self, range: Range, new_text: &str) {
-        let lines = LineIndex::new(&self.text);
+        let lines = self.lines();
         let start = lines.offset(&self.text, range.start);
         let end = lines.offset(&self.text, range.end).max(start);
         self.text.replace_range(start..end, new_text);
+        self.lines = LinesOnce::default();
+    }
+}
+
+/// [`LineIndex`] of a text, made when first asked for; no part of what
+/// it's in (two are equal, whether made or not).
+#[derive(Debug, Clone, Default)]
+pub struct LinesOnce(std::sync::OnceLock<LineIndex>);
+
+impl PartialEq for LinesOnce {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl LinesOnce {
+    pub fn of(&self, text: &str) -> &LineIndex {
+        self.0.get_or_init(|| LineIndex::new(text))
     }
 }
 

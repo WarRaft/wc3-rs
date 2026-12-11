@@ -7,14 +7,14 @@
 
 use std::path::Path;
 
-use crate::document::{LineIndex, Position};
+use crate::document::Position;
 use crate::workspace::{Workspace, path_id};
 
 /// The hover for a `TRIGSTR_<n>` at `pos` in file `id`, as Markdown (with
 /// the colors as HTML spans); `None` off one, or without a string table.
 pub fn hover(ws: &Workspace, id: &str, pos: Position) -> Option<String> {
     let (doc, _) = ws.file(id)?;
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let line = lines.line(&doc.text, pos.line as usize);
     let col = lines.column(&doc.text, pos) - 1;
     let (reference, number) = reference_at(line, col)?;

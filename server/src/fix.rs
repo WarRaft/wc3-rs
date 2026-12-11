@@ -179,7 +179,7 @@ pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
         Language::AngelScript => other(as_rs::fix::actions_with_types(&doc.text, Some(&ws.as_types_seen()), from, to)),
         _ => return "[]".into(),
     };
-    let lines = crate::document::LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let list: Vec<serde_json::Value> = found
         .iter()
         .map(|(name, title, edits)| {

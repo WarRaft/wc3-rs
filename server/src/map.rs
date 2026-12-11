@@ -213,7 +213,7 @@ fn read(archive: &MpqArchive, name: &str, path: &Path) -> Option<Document> {
         return crate::customtext::document(path, &bytes);
     }
     let text = crate::document::decode(bytes);
-    Some(Document { language, version: 0, text, path: Some(path.to_path_buf()) })
+    Some(Document::new(language, 0, text, Some(path.to_path_buf())))
 }
 
 #[cfg(test)]

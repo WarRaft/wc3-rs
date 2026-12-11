@@ -3,12 +3,7 @@ use crate::project::tests::TempDir;
 use crate::document::Position;
 
 fn doc(language: Language, text: &str, path: Option<&Path>) -> Document {
-    Document {
-        language,
-        version: 0,
-        text: text.into(),
-        path: path.map(Path::to_path_buf),
-    }
+    Document::new(language, 0, text.into(), path.map(Path::to_path_buf))
 }
 
 fn diags(language: Language, text: &str) -> Vec<Diagnostic> {
@@ -322,7 +317,7 @@ fn txt2_is_highlighted_and_checked() {
 
 #[test]
 fn a_manifest_has_a_build_section_per_build() {
-    let doc = |text: &str| Document { language: Language::Bni, version: 0, text: text.into(), path: Some(std::path::PathBuf::from("/nowhere/wc3.bni")) };
+    let doc = |text: &str| Document::new(Language::Bni, 0, text.into(), Some(std::path::PathBuf::from("/nowhere/wc3.bni")));
     let two_builds = diagnostics(&doc("[build]\nname=a\n\n[build]\nname=b\n"), None);
     assert!(!two_builds.iter().any(|d| d.message.contains("duplicate section")), "{two_builds:?}");
     let two_projects = diagnostics(&doc("[project]\n[project]\n"), None);

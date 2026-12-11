@@ -119,7 +119,7 @@ pub fn scripts(lookup: &Lookup) -> Vec<(PathBuf, crate::document::Document)> {
             Source::Storage(folder, inner) => folder.join(inner),
         };
         let text = crate::document::decode(bytes);
-        Some((path.clone(), Document { language, version: 0, text, path: Some(path) }))
+        Some((path.clone(), Document::new(language, 0, text, Some(path))))
     };
     let mut out: Vec<(PathBuf, Document)> = SCRIPTS.iter().filter_map(|name| read(name, Language::Jass)).collect();
     // The list itself too (a `.toc`), the files it names after it.

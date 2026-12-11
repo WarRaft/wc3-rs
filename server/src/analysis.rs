@@ -62,22 +62,7 @@ pub struct Expanded {
     pub lines: LinesOnce,
 }
 
-/// [`LineIndex`] of a text, made when first asked for; no part of what
-/// it's in (two are equal, whether made or not).
-#[derive(Debug, Clone, Default)]
-pub struct LinesOnce(std::sync::OnceLock<LineIndex>);
-
-impl PartialEq for LinesOnce {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl LinesOnce {
-    pub fn of(&self, text: &str) -> &LineIndex {
-        self.0.get_or_init(|| LineIndex::new(text))
-    }
-}
+pub use crate::document::LinesOnce;
 
 /// An expansion as a message says it: a textmacro's by its name
 /// (`textmacro Getter`), cJass's as named (`macro msg`, `include "b.j"`).
@@ -375,7 +360,7 @@ fn line_comment(language: Language) -> &'static str {
 pub fn stray_settings(doc: &Document, first: u32, last: u32) -> String {
     let comment = line_comment(doc.language);
     let header = parser_rs::settings::header(&doc.text, comment);
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let out: Vec<String> = parser_rs::settings::stray(&doc.text, comment, &header)
         .iter()
         .filter(|s| (first as usize + 1..=last as usize + 1).contains(&s.line))
@@ -692,7 +677,7 @@ fn rawcodes_from_disk(doc: &Document, mut lint: Vec<parser_rs::Diagnostic>) -> V
     let Some(path) = doc.path.as_deref() else { return lint };
     let bytes = if crate::map::split(path).is_some() { crate::map::bytes(path) } else { std::fs::read(path).ok() };
     let Some(bytes) = bytes else { return lint };
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     for d in lint.iter_mut().filter(|d| lost(d)) {
         let span = d.span.expect("filtered");
         let Some(raw) = jass_rs::lint::rawcode_bytes_at(&bytes, span.start_line, span.start_col) else { continue };

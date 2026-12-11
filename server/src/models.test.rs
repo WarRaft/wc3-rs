@@ -16,7 +16,7 @@ fn a_model_both_ways() {
 
 #[test]
 fn its_text_checked_and_highlighted() {
-    let doc = crate::document::Document { language: crate::document::Language::Mdl, version: 1, text: "Model \"Box\" {\n\tBlendTim 1,\n}\n".into(), path: Some("Box.mdl".into()) };
+    let doc = crate::document::Document::new(crate::document::Language::Mdl, 1, "Model \"Box\" {\n\tBlendTim 1,\n}\n".into(), Some("Box.mdl".into()));
     let diags = crate::analysis::diagnostics(&doc, None);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0].range.start.line, 0);

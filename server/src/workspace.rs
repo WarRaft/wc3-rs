@@ -293,7 +293,7 @@ impl Workspace {
             self.remove(&disk);
             self.shadowed.insert(id.clone(), disk);
         }
-        let doc = Document { language, version, text, path };
+        let doc = Document::new(language, version, text, path);
         let entry = if self.is_game(&id) { Entry::game(doc, true) } else { Entry::new(doc, true) };
         self.files.insert(id.clone(), entry);
         self.dirty.insert(id);
@@ -1017,7 +1017,7 @@ impl Workspace {
     /// information.
     fn macro_diagnostics(&self, id: &str) -> Vec<analysis::Diagnostic> {
         let Some(me) = self.files.get(id) else { return Vec::new() };
-        let lines = crate::document::LineIndex::new(&me.doc.text);
+        let lines = me.doc.lines();
         let mut out: Vec<analysis::Diagnostic> = Vec::new();
         let mut users: Vec<(&String, &Entry)> = self.files.iter().filter(|(_, e)| !e.macro_own.is_empty() || !e.macro_named.is_empty()).collect();
         users.sort_by_key(|(uid, _)| uid.as_str());
@@ -1026,7 +1026,7 @@ impl Workspace {
             if found.peek().is_none() {
                 continue;
             }
-            let user_lines = crate::document::LineIndex::new(&e.doc.text);
+            let user_lines = e.doc.lines();
             for m in found {
                 let range = lines.range(&me.doc.text, m.line, m.col, m.end_col);
                 let used = user_lines.range(&e.doc.text, m.used.line, m.used.col, m.used.col + m.macro_name.chars().count());
@@ -1877,7 +1877,7 @@ impl Workspace {
                 }
             }
         }
-        Some(Document { text: lines.concat(), ..doc.clone() })
+        Some(Document::new(doc.language, doc.version, lines.concat(), doc.path.clone()))
     }
 
     /// One file's text and symbols.
@@ -2417,7 +2417,7 @@ fn load(path: &Path) -> Option<Document> {
         return crate::customtext::document(path, &bytes);
     }
     let text = crate::document::decode(bytes);
-    Some(Document { language, version: 0, text, path: Some(path.to_path_buf()) })
+    Some(Document::new(language, 0, text, Some(path.to_path_buf())))
 }
 
 /// Calls `f` for `path` if it's a file, or for every file below it if it's

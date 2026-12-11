@@ -165,7 +165,7 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
     use crate::document::Language;
     let Some((doc, _)) = ws.file(id) else { return Answer::default() };
     let text = doc.text.as_str();
-    let lines = LineIndex::new(text);
+    let lines = doc.lines();
     let paths: Vec<fdf_rs::Named> = match doc.language {
         Language::Fdf => fdf_rs::paths(&fdf_rs::parse(text)),
         Language::Toc => fdf_rs::toc::parse(text).files,
@@ -242,7 +242,7 @@ fn frame_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
         return Answer::default();
     };
     let text = doc.text.as_str();
-    let lines = LineIndex::new(text);
+    let lines = doc.lines();
     let range = if doc.language == crate::document::Language::Fdf {
         match fdf_string_at(text, &lines, pos) {
             Some(range) => range,
@@ -316,7 +316,7 @@ fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
     if !matches!(doc.language, L::Jass | L::Zinc | L::Lua | L::AngelScript) {
         return Answer::default();
     }
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let line = pos.line as usize + 1;
     // In a comment: nothing.
     let before: String = lines.line(&doc.text, pos.line as usize).chars().take(lines.column(&doc.text, pos) - 1).collect();
@@ -375,12 +375,10 @@ fn name_completion(ws: &Workspace, id: &str, pos: Position) -> Answer {
     found.sort_by(|a, b| (&a.3, ws.is_game(a.0), a.0, a.2.line).cmp(&(&b.3, ws.is_game(b.0), b.0, b.2.line)));
     found.dedup_by(|a, b| a.3 == b.3);
     let mut out = Out::default();
-    let mut indexes: HashMap<&str, LineIndex> = HashMap::new();
     for (fid, d, o, name) in found {
         out.push(fid, d, o);
         let l = out.locations.last_mut().expect("just pushed");
-        let text = indexes.entry(fid).or_insert_with(|| LineIndex::new(&d.text));
-        l.container = text.line(&d.text, o.line - 1).trim().to_string();
+        l.container = d.lines().line(&d.text, o.line - 1).trim().to_string();
         l.name = name;
     }
     for k in keywords(doc.language) {
@@ -418,7 +416,7 @@ fn manifest_paths(ws: &Workspace, kind: QueryKind, id: &str, pos: Position) -> A
         return Answer::default();
     };
     let text = doc.text.as_str();
-    let lines = LineIndex::new(text);
+    let lines = doc.lines();
     let location = |id: &std::path::Path, range: Range, name: String, container: &str| Location { block: None,
         id: id.to_string_lossy().into_owned(),
         range,
@@ -805,7 +803,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         }
         QueryKind::DocumentSymbols => {
             if let Some((doc, symbols)) = ws.file(id) {
-                let lines = LineIndex::new(&doc.text);
+                let lines = doc.lines();
                 for o in symbols.iter().filter(|o| o.declaration && !o.kind.is_local()) {
                     out.push(id, doc, o);
                     // Its block, from its line's start to its end line's end.
@@ -839,7 +837,7 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
 /// The occurrence under the cursor.
 pub fn at<'a>(ws: &'a Workspace, id: &str, pos: Position) -> Option<&'a Occurrence> {
     let (doc, symbols) = ws.file(id)?;
-    let col = LineIndex::new(&doc.text).column(&doc.text, pos);
+    let col = doc.lines().column(&doc.text, pos);
     let line = pos.line as usize + 1;
     // A cursor between two names (`a+b` at `+`) is on both: prefer the one
     // it's inside.
@@ -920,7 +918,7 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
     }
     let mut parts = Vec::new();
     for (id, doc, o) in decls.iter().take(MAX_HOVER) {
-        let lines = LineIndex::new(&doc.text);
+        let lines = doc.lines();
         let line = lines.line(&doc.text, o.line - 1).trim();
         let file = std::path::Path::new(id).file_name().map_or(*id, |n| n.to_str().unwrap_or(id));
         let place = if o.namespace.is_empty() {
@@ -1028,7 +1026,7 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
         return String::new();
     };
     let lua = doc.language == Language::Lua;
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
     let at = (lines.column(&doc.text, pos) - 1).min(line.len());
     // In a comment: none.
@@ -1051,7 +1049,7 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
     else {
         return String::new();
     };
-    let written = declaration_text(&decl_doc.text, decl.line, decl_doc.language == Language::Lua);
+    let written = declaration_text(decl_doc, decl.line, decl_doc.language == Language::Lua);
     let Some((label, params)) = parameters(&written, &function) else { return String::new() };
     // Doc comments: `//` ones (JASS's format) where the language has them.
     let described = (decl_doc.language != Language::Lua)
@@ -1081,8 +1079,9 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
 /// parentheses are open (`function f(integer a,` then `real b)`): from
 /// its line up to the one closing them, each without its comment (`--`
 /// in Lua, `//` else), at most 32. JASS's (`takes`) is one line.
-pub fn declaration_text(text: &str, line: usize, lua: bool) -> String {
-    let lines = LineIndex::new(text);
+pub fn declaration_text(doc: &Document, line: usize, lua: bool) -> String {
+    let text = doc.text.as_str();
+    let lines = doc.lines();
     let first = lines.line(text, line - 1);
     if first.contains(" takes ") {
         return first.to_string();
@@ -1201,7 +1200,7 @@ fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
         .scope(id)
         .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
         .find(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native))?;
-    let decl_line = LineIndex::new(&decl_doc.text).line(&decl_doc.text, decl.line - 1).to_string();
+    let decl_line = decl_doc.lines().line(&decl_doc.text, decl.line - 1).to_string();
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
     let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line).map(|c| jass_rs::doc::parse(&c)).filter(|d| !d.is_empty())?;
@@ -1226,7 +1225,7 @@ pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<Rawco
     if doc.language != Language::Jass {
         return None;
     }
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
     let at = pos.character as usize;
     let start = rawcode_literals(&line).into_iter().find(|&s| s <= at && at <= s + 5)?;
@@ -1243,7 +1242,7 @@ pub fn rawcode_typed(ws: &Workspace, id: &str, pos: Position) -> Option<(Rawcode
     if doc.language != Language::Jass {
         return None;
     }
-    let lines = LineIndex::new(&doc.text);
+    let lines = doc.lines();
     let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
     let at = (pos.character as usize).min(line.len());
     // The quote opening it: no other quote, no string's, between.
@@ -1497,16 +1496,17 @@ pub fn object_names(ids: &str, names: &crate::names::Names) -> String {
     format!("{{{}}}", out.join(","))
 }
 
-/// Builds locations, indexing each file's lines once.
+/// Builds locations (each file's lines its document's, found once a
+/// version).
 #[derive(Default)]
 pub(crate) struct Out<'a> {
-    lines: HashMap<&'a str, LineIndex>,
     locations: Vec<Location>,
+    of: std::marker::PhantomData<&'a str>,
 }
 
 impl<'a> Out<'a> {
     pub(crate) fn push(&mut self, id: &'a str, doc: &Document, o: &Occurrence) {
-        let lines = self.lines.entry(id).or_insert_with(|| LineIndex::new(&doc.text));
+        let lines = doc.lines();
         self.locations.push(Location { block: None,
             id: id.to_string(),
             range: lines.range(&doc.text, o.line, o.col, o.end_col),

@@ -26,12 +26,7 @@ fn diagnostics_only_for_trigger_text() {
 #[test]
 fn values_are_raw_and_highlighted_as_calls() {
     let text = "[wtg]\n[trigger]\nname=\"a, \\\"b\\\"\"\naction=CustomScriptCode(\"call X(\\\"y\\\")\")\n";
-    let doc = crate::document::Document {
-        language: crate::document::Language::Bni,
-        version: 0,
-        text: text.into(),
-        path: Some(Path::new("/m/war3map.wtg").into()),
-    };
+    let doc = crate::document::Document::new(crate::document::Language::Bni, 0, text.into(), Some(Path::new("/m/war3map.wtg").into()));
     let d = crate::analysis::diagnostics(&doc, None);
     assert!(d.is_empty(), "{d:?}");
     let tokens = crate::analysis::semantic_tokens(&doc, None);
@@ -90,7 +85,7 @@ fn answer_applied(text: &str, answer: &str) -> Result<String, String> {
     if let Some(e) = answer.strip_prefix("{\"error\":") {
         return Err(e.trim_end_matches('}').to_string());
     }
-    let mut doc = crate::document::Document { language: crate::document::Language::Bni, version: 0, text: text.into(), path: None };
+    let mut doc = crate::document::Document::new(crate::document::Language::Bni, 0, text.into(), None);
     // [[l, c, el, ec, "text"]]: read by hand, the text a JSON string.
     let (edits, _) = answer.rsplit_once(",\"line\":").expect(&answer);
     let inner = edits.strip_prefix("{\"edits\":[").and_then(|a| a.strip_suffix(']')).expect(&answer);
@@ -111,12 +106,7 @@ fn answer_applied(text: &str, answer: &str) -> Result<String, String> {
 #[test]
 fn trg_diagnostics_and_tokens() {
     let text = "[trigger]\ncategory=1\naction=DoNothing()\n";
-    let doc = crate::document::Document {
-        language: crate::document::Language::Bni,
-        version: 0,
-        text: text.into(),
-        path: Some(Path::new("/m/Spawn.trg").into()),
-    };
+    let doc = crate::document::Document::new(crate::document::Language::Bni, 0, text.into(), Some(Path::new("/m/Spawn.trg").into()));
     let d = crate::analysis::diagnostics(&doc, None);
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(d[0].message.contains("its folder is its category"), "{d:?}");

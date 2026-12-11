@@ -56,7 +56,7 @@ pub fn document(path: &Path, bytes: &[u8]) -> Option<Document> {
         Script::Lua => Language::Lua,
         Script::Jass => Language::Jass,
     };
-    Some(Document { language, version: 0, text, path: Some(path.to_path_buf()) })
+    Some(Document::new(language, 0, text, Some(path.to_path_buf())))
 }
 
 /// Converts for the editor: the bytes of the custom script `name` to its

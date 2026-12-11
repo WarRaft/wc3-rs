@@ -1,12 +1,7 @@
 use super::*;
 
 fn doc(text: &str) -> Document {
-    Document {
-        language: Language::Jass,
-        version: 0,
-        text: text.into(),
-        path: None,
-    }
+    Document::new(Language::Jass, 0, text.into(), None)
 }
 
 fn range(l1: u32, c1: u32, l2: u32, c2: u32) -> Range {

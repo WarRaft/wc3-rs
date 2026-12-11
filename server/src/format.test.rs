@@ -1,7 +1,7 @@
 use super::*;
 
 fn doc(language: Language, path: &str, text: &str) -> Document {
-    Document { language, version: 1, text: text.into(), path: Some(path.into()) }
+    Document::new(language, 1, text.into(), Some(path.into()))
 }
 
 fn apply(text: &str, edits: &[Edit]) -> String {
