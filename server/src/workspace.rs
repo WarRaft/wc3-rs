@@ -1334,6 +1334,18 @@ impl Workspace {
         top_functions(program).into_iter().filter(|(n, _)| made.names.contains(n)).map(|(n, l)| (n, l.saturating_sub(1))).collect()
     }
 
+    /// The project's `wc3.bni` when the file `id` is a map root's own
+    /// script (its `war3map.j`): the merge is offered to move it into the
+    /// project's code first (the extension's Merge does, asked).
+    pub fn map_script_manifest(&self, id: &str) -> Option<PathBuf> {
+        let e = self.files.get(id)?;
+        let project = e.settings.as_deref()?;
+        // As the merge's error says (strict: a folder root's), the map's
+        // script by its name: not a strict file of `[jass] file=`.
+        let named = e.doc.path.as_deref().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("war3map.j"));
+        ((e.strict && named) || self.is_map_script(id)).then(|| project.root.join(crate::project::MANIFEST))
+    }
+
     /// The two texts of the merge of the file of code `id`'s `main` and
     /// `config` with the build's ([`crate::merge::views`]).
     pub fn merge_views(&self, id: &str) -> Result<(String, String), String> {

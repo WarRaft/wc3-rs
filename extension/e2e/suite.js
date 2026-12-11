@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['split', 'fix-saves']
+const CURRENT = ['merge-own-script']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,50 +113,29 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'split', run: async () => {
-            log('A map\'s script split into files from the button over a .j (wc3.jass.split): triggers with their variables and helpers, JassHelper\'s structs and libraries, cJass\'s, the map\'s, shared functions and globals; nothing lost, the file removed. On a deprotected map\'s script: E2E_SPLIT, else Last Guards\' src/main.j')
-            const given = process.env.E2E_SPLIT || '/Volumes/TrascendSSD/Work/Last-Guards/src/main.j'
-            const file = path.join(root, 'split', 'main.j')
-            fs.mkdirSync(path.dirname(file), {recursive: true})
-            check(fs.existsSync(given), `${given} there`)
-            fs.copyFileSync(given, file)
-            const src = fs.readFileSync(file, 'utf8')
-            const functions = (src.match(/^\s*function\s+\w+/gm) || []).length
-            await vscode.window.showTextDocument(vscode.Uri.file(file))
-            await shot('split-before')
-            const done = await vscode.commands.executeCommand('wc3.jass.split', vscode.Uri.file(file), {yes: true})
-            check(!!done, 'split')
-            const kinds = {}
-            for (const f of done.files) kinds[f.path.split('/')[0]] = (kinds[f.path.split('/')[0]] || 0) + 1
-            log(`  ${done.files.length} files: ${JSON.stringify(kinds)}`)
-            check(!fs.existsSync(file), 'the file removed')
-            check(done.files.every(f => fs.existsSync(path.join(done.to, f.path))), 'every file written')
-            const written = done.files.map(f => fs.readFileSync(path.join(done.to, f.path), 'utf8')).join('\n')
-            check((written.match(/^\s*function\s+\w+/gm) || []).length === functions, `every function there, once (${functions})`)
-            check(written.split('\n').filter(l => l.trim()).length >= src.split('\n').filter(l => l.trim() && !/^\s*(globals|endglobals)\s*$/.test(l)).length, 'no line lost')
-            check(kinds.triggers > 0 && fs.existsSync(path.join(done.to, 'map.j')), 'triggers and the map\'s')
-            await vscode.window.showTextDocument(vscode.Uri.file(path.join(done.to, done.files.find(f => f.path.startsWith('triggers/')).path)))
-            await shot('split-trigger')
-        }},
-        {name: 'fix-saves', run: async () => {
-            log('Fix after Split into Files (wc3.fix over a file of the split): every file it changes saved, no tab of them left open but the ones open before')
-            const dir = path.join(root, 'split', 'main')
-            check(fs.existsSync(dir), 'the split there (step split first)')
-            const map = path.join(dir, 'map.j')
-            const before = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri).map(t => t.input.uri.fsPath)
-            await vscode.window.showTextDocument(vscode.Uri.file(map))
-            const open = new Set([...before, map])
-            const done = await until(async () => {
-                const r = await vscode.commands.executeCommand('wc3.fix')
-                return r?.files ? r : null
-            }, 'Fix changing something', 120000)
-            log(`  ${JSON.stringify(done)}`)
-            check(done.files > 1, `files changed (${done.files})`)
-            const dirty = vscode.workspace.textDocuments.filter(d => d.isDirty && d.uri.scheme === 'file').map(d => d.uri.fsPath)
-            check(!dirty.length, `nothing unsaved (${dirty.length})`)
-            const extra = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri && !open.has(t.input.uri.fsPath))
-            check(!extra.length, `no tab opened (${extra.map(t => t.label).join(', ')})`)
-            await shot('fix-saves')
+        {name: 'merge-own-script', run: async () => {
+            log('Merge on a map root\'s own war3map.j (wc3.mergeMade): moved into the project\'s code (src/war3map.j, sources=src added to wc3.bni), then the merge shown, the build\'s side made. A project of its own: a folder root with a map\'s war3map.w3i (Diablo\'s, e2e/own-script) and no triggers')
+            const dir = path.join(root, 'own-script')
+            const script = path.join(dir, 'map', 'war3map.j')
+            const bni = path.join(dir, 'wc3.bni')
+            const game = /^game=(.*)$/m.exec(fs.readFileSync(manifest.fsPath, 'utf8'))[1]
+            fs.mkdirSync(path.dirname(script), {recursive: true})
+            fs.copyFileSync(path.join(__dirname, 'own-script', 'war3map.w3i'), path.join(dir, 'map', 'war3map.w3i'))
+            fs.writeFileSync(script, 'function config takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n')
+            fs.writeFileSync(bni, `[project]\ngame=${game}\n\n[map]\nroot=map\n`)
+            try {
+                await vscode.window.showTextDocument(vscode.Uri.file(script))
+                const moved = path.join(dir, 'src', 'war3map.j')
+                const r = await until(() => vscode.commands.executeCommand('wc3.mergeMade', vscode.Uri.file(fs.existsSync(moved) ? moved : script), {yes: true}), 'the merge shown', 60000)
+                check(r.file === moved, `merged ${r.file}`)
+                check(!fs.existsSync(script) && fs.existsSync(moved), 'moved to src/war3map.j')
+                check(/\[code\]\s*sources=src/.test(fs.readFileSync(bni, 'utf8')), 'sources=src under [code]')
+                check(/function main\b/.test(r.right) && /function config\b/.test(r.right), `the build's main and config (${r.right.split('\n').length} lines)`)
+                await shot('merge-own-script')
+            } finally {
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+                fs.rmSync(dir, {recursive: true, force: true})
+            }
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

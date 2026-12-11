@@ -532,7 +532,12 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
         QueryKind::Content if query == "merge" => {
             let v = match ws.merge_views(id) {
                 Ok((left, right)) => serde_json::json!({"left": left, "right": right}),
-                Err(e) => serde_json::json!({"error": e}),
+                // A root's war3map.j: with the manifest, to move it into
+                // the project's code (`move`).
+                Err(e) => match ws.map_script_manifest(id) {
+                    Some(m) => serde_json::json!({"error": e, "move": m.to_string_lossy()}),
+                    None => serde_json::json!({"error": e}),
+                },
             };
             return Answer { locations: Vec::new(), text: v.to_string() };
         }

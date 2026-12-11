@@ -1936,4 +1936,6 @@ fn merge_on_the_map_s_own_script_says_to_move_it() {
     ws.take_reports();
     let e = ws.merge_views(&path_id(&script)).unwrap_err();
     assert!(e.contains("the map's own script") && e.contains("sources=src"), "{e}");
+    // The manifest to move it with (the extension's Merge).
+    assert_eq!(ws.map_script_manifest(&path_id(&script)), Some(tmp.0.join("wc3.bni")));
 }

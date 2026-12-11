@@ -164,6 +164,7 @@ const {registerWorldEditor} = require('./world-editor.js')
 const {createServerStatus} = require('./server-status.js')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {isBni} = require('./bni-names.js')
+const bniEdit = require('./manifest-edit')
 
 /** The scheme of files inside maps. */
 const MAP_SCHEME = 'wc3map'
@@ -3794,6 +3795,46 @@ function registerMade(context) {
     const right = src => Uri.from({scheme: MADE_SCHEME, path: `/${path.basename(src.fsPath)}`, query: src.toString()})
     const of = uri => texts.get(uri.query)
     const notFound = uri => FileSystemError.FileNotFound(uri)
+    /**
+     * The map's own script `src` (a root's war3map.j) moved into the
+     * project's code, asked first: into `[code] sources=`'s first folder,
+     * else `src` (added to `sources=` in `manifest`, the project's
+     * wc3.bni, saved). Its new URI, or `null` (not asked to, or it can't).
+     * `yes`: not asked.
+     */
+    const moveIntoCode = async (src, manifest, yes = false) => {
+        const bni = await workspace.openTextDocument(Uri.file(manifest))
+        const root = path.dirname(manifest)
+        const raws = bniEdit.get(bni.getText(), 'code', 'sources')
+        // A folder: a plain path that is one, or isn't there and has no
+        // extension (a mask or a file isn't).
+        const isFolder = f => {
+            if (/[*?[]/.test(f)) return false
+            const st = fs.statSync(path.resolve(root, f), {throwIfNoEntry: false})
+            return st ? st.isDirectory() : !path.extname(f)
+        }
+        const folder = raws.map(bniEdit.unvalue).find(isFolder)
+        const dir = folder ?? 'src'
+        const name = path.basename(src.fsPath)
+        const to = Uri.file(path.resolve(root, dir, name))
+        const rel = path.relative(root, to.fsPath).split(path.sep).join('/')
+        if (fs.existsSync(to.fsPath)) return void window.showWarningMessage(`Merge: ${rel} is there already: move ${name} into the project's code yourself`), null
+        const what = folder ? `Move it to ${rel}?` : `Move it to ${rel} and add sources=${dir} under [code] in wc3.bni?`
+        const pick = yes ? 'Move and Merge' : await window.showInformationMessage(`${name} is the map's own script: a build keeps it as it is, so there's nothing to merge it with. As the project's code, the build makes main and config of the map's files and Merge takes out what it makes again. ${what}`, {modal: true}, 'Move and Merge')
+        if (pick !== 'Move and Merge') return null
+        const change = new WorkspaceEdit()
+        change.renameFile(src, to)
+        if (!folder) {
+            const text = bniEdit.set(bni.getText(), 'code', 'sources', [...raws, bniEdit.value(dir)])
+            change.replace(bni.uri, new Range(bni.positionAt(0), bni.positionAt(bni.getText().length)), text)
+        }
+        if (!await workspace.applyEdit(change)) return void window.showWarningMessage(`Merge: ${name} was not moved`), null
+        if (!folder) await bni.save()
+        const doc = workspace.textDocuments.find(d => d.uri.toString() === to.toString())
+        if (doc?.isDirty) await doc.save()
+        await window.showTextDocument(to, {preview: false})
+        return to
+    }
     const sourceOf = async uri => {
         const src = Uri.parse(uri.query)
         return workspace.textDocuments.find(d => d.uri.toString() === src.toString()) ?? await workspace.openTextDocument(src)
@@ -3901,13 +3942,32 @@ function registerMade(context) {
         workspace.registerTextDocumentContentProvider(MADE_SCHEME, {
             provideTextDocumentContent: uri => of(uri)?.right ?? '// Open the merge again from its file.\n',
         }),
-        commands.registerCommand('wc3.mergeMade', async src => {
+        // `opts.yes`: the move asked of no one (the tests). Gives the file
+        // merged and both texts, or null.
+        commands.registerCommand('wc3.mergeMade', async (src, opts = {}) => {
             src = src ?? window.activeTextEditor?.document.uri
             if (!src) return
-            const doc = await sourceOf({query: src.toString()})
-            const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'merge', FIX_TIMEOUT_MS)
-            const v = answer ? JSON.parse(answer.text) : {error: 'the language server did not answer'}
-            if (v.error) return void window.showWarningMessage(`Merge: ${v.error}`)
+            const ask = async () => {
+                const doc = await sourceOf({query: src.toString()})
+                const answer = await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'merge', FIX_TIMEOUT_MS)
+                return answer ? JSON.parse(answer.text) : {error: 'the language server did not answer'}
+            }
+            let v = await ask()
+            // A map root's own war3map.j: moved into the project's code
+            // when asked, then merged.
+            if (v.move) {
+                const moved = await moveIntoCode(src, v.move, opts.yes)
+                if (!moved) return
+                src = moved
+                // The server takes the manifest and the file anew: asked
+                // until it has (a few seconds at most).
+                for (let i = 0; i < 40; i++) {
+                    v = await ask()
+                    if (!v.move) break
+                    await new Promise(r => setTimeout(r, 250))
+                }
+            }
+            if (v.error) return void window.showWarningMessage(`Merge: ${v.error}`), null
             texts.set(src.toString(), {left: v.left, right: v.right, mtime: Date.now()})
             const l = left(src)
             changed.fire([{type: FileChangeType.Changed, uri: l}])
@@ -3916,6 +3976,7 @@ function registerMade(context) {
             await window.showTextDocument(l, {preview: false})
             await window.showTextDocument(right(src), {viewColumn: ViewColumn.Beside, preview: false, preserveFocus: true})
             mark()
+            return {file: src.fsPath, left: v.left, right: v.right}
         }),
         // From its lens (the left's URI) or the title's button (the
         // diff's right): the merge of the file both are of.
