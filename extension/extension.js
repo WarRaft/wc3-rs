@@ -3252,32 +3252,47 @@ function registerExpand(context) {
             },
         }),
         // Fix: every fix the project's [fix] leaves on, in the file and the
-        // code it goes with (a map's war3map.j alone). Each file it changes
-        // saved (one with unsaved changes of its own before left unsaved),
-        // the tabs it opened closed: a project's files aren't left open.
+        // code it goes with (a map's war3map.j alone). A file open in the
+        // editor is edited there and saved (one with unsaved changes of its
+        // own before left unsaved); one not open is written on disk as it
+        // is, never opened: a project's files don't come up in tabs.
         commands.registerCommand('wc3.fix', async () => {
             const doc = window.activeTextEditor?.document
             if (!doc || doc.languageId !== 'jass' || !hasPath(doc.uri)) return window.showWarningMessage('WC3: open a JASS file first.')
             const answer = await window.withProgress({location: ProgressLocation.Notification, title: 'WC3 Fix: fixing…'}, () => query(QUERY.FIX, idOf(doc), {line: 0, character: 0}, '', FIX_TIMEOUT_MS))
             if (!answer) return window.showErrorMessage('WC3: the language server did not answer.')
             if (!answer.locations.length) return window.showInformationMessage('WC3 Fix: nothing to fix.')
-            const tabs = () => window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.input?.uri)
-            const shownBefore = new Set(tabs().map(t => t.input.uri.toString()))
+            const open = new Map(workspace.textDocuments.map(d => [d.uri.toString(), d]))
             const dirtyBefore = new Set(workspace.textDocuments.filter(d => d.isDirty).map(d => d.uri.toString()))
             const edit = new WorkspaceEdit()
-            for (const l of answer.locations) edit.replace(uriOf(l.id), toLocation(l).range, l.name)
-            await workspace.applyEdit(edit)
+            const onDisk = new Map()
+            for (const l of answer.locations) {
+                const uri = uriOf(l.id)
+                if (open.has(uri.toString()) || uri.scheme !== 'file') edit.replace(uri, toLocation(l).range, l.name)
+                else (onDisk.get(uri.fsPath) ?? onDisk.set(uri.fsPath, []).get(uri.fsPath)).push(l)
+            }
+            if (edit.size) await workspace.applyEdit(edit)
+            for (const [file, ls] of onDisk) {
+                const text = fs.readFileSync(file, 'utf8')
+                // Line starts (UTF-16 offsets, as the ranges count).
+                const starts = [0]
+                for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1)
+                const at = p => (starts[p.line] ?? text.length) + p.character
+                let out = text
+                // From the last, so earlier offsets stay.
+                for (const l of [...ls].sort((a, b) => at(toLocation(b).range.start) - at(toLocation(a).range.start))) {
+                    const r = toLocation(l).range
+                    out = out.slice(0, at(r.start)) + l.name + out.slice(at(r.end))
+                }
+                fs.writeFileSync(file, out)
+            }
             const touched = new Set(answer.locations.map(l => uriOf(l.id).toString()))
             let kept = 0
             for (const d of workspace.textDocuments) {
                 const k = d.uri.toString()
-                if (!touched.has(k) || !d.isDirty) continue
+                if (!touched.has(k) || !open.has(k) || !d.isDirty) continue
                 if (dirtyBefore.has(k)) kept++
                 else await d.save()
-            }
-            for (const t of tabs()) {
-                const k = t.input.uri.toString()
-                if (touched.has(k) && !shownBefore.has(k) && !t.isDirty) await window.tabGroups.close(t, true)
             }
             const said = JSON.parse(answer.text || '{}')
             const counts = Object.entries(said.counts || {})

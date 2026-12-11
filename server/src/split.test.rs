@@ -100,7 +100,7 @@ fn a_script_split_by_what_its_parts_are() {
     // A trigger: its functions, its gg_trg_, the variables only it uses,
     // the filter only it calls; the comments above it.
     let t = &part(&parts, "triggers/Start_Wave.j").text;
-    assert!(t.starts_with("globals\n    integer udg_Wave = 0\n    trigger gg_trg_Start_Wave = null\nendglobals\n"), "{t}");
+    assert!(t.starts_with("integer udg_Wave = 0\ntrigger gg_trg_Start_Wave = null\n"), "{t}");
     assert!(t.contains("// Trigger: Start Wave\n//===========================================================================\nfunction Trig_Start_Wave_Actions"));
     assert!(t.contains("function WaveUnitFilter") && t.contains("function InitTrig_Start_Wave"));
     let d = &part(&parts, "triggers/Hero_Dies.j").text;
@@ -126,9 +126,11 @@ fn a_script_split_by_what_its_parts_are() {
 
     // Nothing lost: every declaration once.
     let names = |src: &str| {
-        let p = jass_rs::parse_file(src).unwrap();
+        // The parts are jass-vm's: globals with no block.
+        let p = jass_rs::parse_with(src, jass_rs::lexer::Dialect::JassVm).unwrap();
         let mut n: Vec<String> = p.items.iter().flat_map(|t| match t {
             TopLevel::Globals(g) => g.iter().map(|g| g.name.clone()).collect(),
+            TopLevel::Global(g) => vec![g.name.clone()],
             TopLevel::Function(f) => vec![f.sig.name.clone()],
             _ => vec![],
         }).collect();

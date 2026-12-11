@@ -878,8 +878,9 @@ each kind). A file per thing, not per function:
 A function or global goes where everything using it is (calls, `function
 F` references, `ExecuteFunc("F")` strings): a helper only one trigger
 calls is the trigger's. Every declaration ends up in exactly one file, as
-written, with the comments right above it; a build sorts functions by
-calls, so files need no order. Names alike but for case get `_2`
+written, with the comments right above it; a file's globals at its top
+with no `globals` block (a project's code is jass-vm's, which reads them
+anywhere); a build sorts functions by calls, so files need no order. Names alike but for case get `_2`
 (macOS, Windows). Last Guards' script: 1476 functions → 301 triggers, 30
 functions, `map.j`, `globals.j`.
 
@@ -2388,8 +2389,10 @@ What the game reads in a text it shows, in BNI values (`war3mapSkin.txt`,
 
 **The Fix button** (wand, over a JASS file: `wc3.fix`; MCP `code_fix`) rewrites what has
 one meaning only, in the file and every file of the project's code it
-changes, each saved (one with unsaved changes of its own before left
-unsaved, said), the tabs it opened closed: `jass_rs::fix` (rules in the
+changes: one open in the editor edited there and saved (one with unsaved
+changes of its own before left unsaved, said), one not open written on
+disk as it is, never opened in a tab (the server's watcher reads it):
+`jass_rs::fix` (rules in the
 [jass-rs README](../jass-rs/README.md#fixes)), the server's `Fix` query
 (`fix.rs`). Each fix is named, all on; `[fix] <name>=0` turns one off.
 

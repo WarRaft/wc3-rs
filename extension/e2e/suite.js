@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['close-blocks']
+const CURRENT = ['fix-no-tabs']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,74 +113,32 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'close-blocks', run: async () => {
-            log('A line broken after a block\'s opener closes it (the server\'s close, jass_rs::blocks): typed as a user types, Enter by the type command')
-            const file = path.join(root, 'src', 'close.j')
-            fs.mkdirSync(path.dirname(file), {recursive: true})
-            fs.writeFileSync(file, '')
-            const editor = await vscode.window.showTextDocument(vscode.Uri.file(file))
-            // The server has the file.
-            await sleep(2500)
-            const type = async text => {
-                for (const ch of text) await vscode.commands.executeCommand('type', {text: ch})
-            }
-            const enter = async () => {
-                const before = editor.document.getText()
-                await vscode.commands.executeCommand('type', {text: '\n'})
-                // Closed (or nothing to close): settled.
-                await sleep(400)
-                return before
-            }
-            const text = () => editor.document.getText().replace(/\r/g, '')
-            await type('function F takes nothing returns nothing')
-            await enter()
-            await until(() => text().includes('endfunction'), 'endfunction', 5000)
-            check(text() === 'function F takes nothing returns nothing\n    \nendfunction', `function closed: ${JSON.stringify(text())}`)
-            await type('loop')
-            await enter()
-            await until(() => text().includes('endloop'), 'endloop', 5000)
-            await type('if true')
-            await enter()
-            await until(() => text().includes('endif'), 'endif', 5000)
-            check(text() === 'function F takes nothing returns nothing\n    loop\n        if true then\n            \n        endif\n    endloop\nendfunction', `loop and if closed, then added: ${JSON.stringify(text())}`)
-            check(editor.selection.active.line === 3, `the cursor inside the if (line ${editor.selection.active.line})`)
-            // Closed already: Enter after its opener adds nothing.
-            editor.selection = new vscode.Selection(2, 20, 2, 20)
-            await enter()
-            await sleep(800)
-            check((text().match(/endif/g) || []).length === 1, `nothing added to a closed if: ${JSON.stringify(text())}`)
-            await shot('close-blocks')
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-            fs.rmSync(file, {force: true})
-
-            // Lua: `end`, a `while`'s `do`.
-            const lua = path.join(root, 'src', 'close.lua')
-            fs.writeFileSync(lua, '')
-            const le = await vscode.window.showTextDocument(vscode.Uri.file(lua))
-            await sleep(2500)
-            const lt = () => le.document.getText().replace(/\r/g, '')
-            await type('function f()')
-            await enter()
-            await until(() => lt().includes('end'), 'end', 5000)
-            await type('while x')
-            await enter()
-            await until(() => lt().includes('do'), 'do', 5000)
-            check(lt() === 'function f()\n    while x do\n        \n    end\nend', `Lua closed: ${JSON.stringify(lt())}`)
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-            fs.rmSync(lua, {force: true})
-
-            // Zinc: a `{` left open (one typed VS Code closes itself).
-            const zn = path.join(root, 'src', 'close.zn')
-            fs.writeFileSync(zn, 'library A {\n    function f() {\n}\n')
-            const ze = await vscode.window.showTextDocument(vscode.Uri.file(zn))
-            await sleep(2500)
-            ze.selection = new vscode.Selection(1, 18, 1, 18)
-            await vscode.commands.executeCommand('type', {text: '\n'})
-            const zt = () => ze.document.getText().replace(/\r/g, '')
-            await until(() => (zt().match(/}/g) || []).length === 2, 'the second }', 5000)
-            check(zt() === 'library A {\n    function f() {\n        \n    }\n}\n', `Zinc closed: ${JSON.stringify(zt())}`)
-            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
-            fs.rmSync(zn, {force: true})
+        {name: 'fix-no-tabs', run: async () => {
+            log('Fix changes the project\'s files it goes with on disk, not in tabs: a.j open, b.j (its code too) fixed and saved, no tab of it; a.j saved')
+            const dir = path.join(root, 'src')
+            fs.mkdirSync(dir, {recursive: true})
+            // src the project's code.
+            const bni = fs.readFileSync(manifest.fsPath, 'utf8')
+            fs.writeFileSync(manifest.fsPath, bni + '\n[code]\nsources=src\n')
+            const a = path.join(dir, 'a.j'), b = path.join(dir, 'b.j')
+            fs.writeFileSync(a, 'function A takes nothing returns nothing\n    call B()\nendfunction\n')
+            fs.writeFileSync(b, 'function B takes nothing returns nothing\n    call KillUnit(null)\nendfunction\n')
+            await vscode.window.showTextDocument(vscode.Uri.file(a))
+            // The server has both.
+            await sleep(3000)
+            const r = await vscode.commands.executeCommand('wc3.fix')
+            log(`  ${JSON.stringify(r)}`)
+            check(r?.files === 2, 'two files fixed')
+            const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs).map(t => t.input?.uri?.fsPath).filter(Boolean)
+            check(tabs.length === 1 && tabs[0] === a, `only a.j in a tab: ${JSON.stringify(tabs)}`)
+            check(!vscode.workspace.textDocuments.some(d => d.uri.fsPath === b), 'b.j not opened at all')
+            const bt = fs.readFileSync(b, 'utf8')
+            check(bt === 'function B\n    KillUnit(null)\nendfunction\n', `b.j fixed on disk: ${JSON.stringify(bt)}`)
+            check(fs.readFileSync(a, 'utf8') === 'function A\n    B()\nendfunction\n', 'a.j fixed and saved')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(a, {force: true})
+            fs.rmSync(b, {force: true})
+            fs.writeFileSync(manifest.fsPath, bni)
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

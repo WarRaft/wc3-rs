@@ -19,6 +19,9 @@
 //! - **globals** (`globals.j`): globals more than one file uses (or none),
 //!   types, natives.
 //!
+//! A file's globals are at its top without a `globals` block: a project's
+//! code is jass-vm's, which reads them anywhere at the top.
+//!
 //! A function or a global goes where everything that uses it is: a
 //! helper only a trigger calls is the trigger's, a variable only a
 //! struct reads is the struct's. Nothing is lost or changed: every
@@ -448,13 +451,11 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
         *n += 1;
         let path = if *n == 1 { path } else { format!("{}_{}.j", path.trim_end_matches(".j"), n) };
         let mut text = String::new();
-        if !globals.is_empty() {
-            text.push_str("globals\n");
-            for g in &globals {
-                text.push_str(g);
-                text.push('\n');
-            }
-            text.push_str("endglobals\n");
+        // Globals at the top, no `globals` block: jass-vm reads them
+        // anywhere (a project's code is jass-vm's; `redundant-globals`).
+        for g in &globals {
+            text.push_str(g.trim_start());
+            text.push('\n');
         }
         for r in &rest {
             if !text.is_empty() {
