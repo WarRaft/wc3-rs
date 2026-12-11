@@ -123,8 +123,17 @@ impl Project {
     /// (`WC3RUN_FEATURES`). Read by wc3-run as the game reads its tables:
     /// plain `key=value` lines.
     pub fn run_file(&self, build: &Build) -> Option<String> {
-        let vm = build.vm?;
-        Some(format!("// What every player runs this map with alike (its build's vm, wc3.bni).\n[jass]\nvm={}\n", u8::from(vm)))
+        if build.vm.is_none() && build.press_key.is_none() {
+            return None;
+        }
+        let mut text = String::from("// What wc3-run runs this map with (its build's, wc3.bni).\n");
+        if let Some(vm) = build.vm {
+            text += &format!("[jass]\nvm={}\n", u8::from(vm));
+        }
+        if let Some(press) = build.press_key {
+            text += &format!("[loading]\npress_key={}\n", u8::from(press));
+        }
+        Some(text)
     }
 }
 
@@ -228,6 +237,12 @@ pub struct Build {
     /// or `0` the game's; left out, its own. Written into the map's
     /// `war3map.bni` as it's set; it doesn't change what's built.
     pub vm: Option<bool>,
+    /// `press_key=`: `0`, wc3-run starts the game as soon as it's loaded
+    /// (the game's single-player loading screen waits for a key or a
+    /// click, `LOADING_PRESS_A_KEY`); left out or `1`, it waits. Written
+    /// into the map's `war3map.bni` (`[loading] press_key=0`); the
+    /// original game always waits.
+    pub press_key: Option<bool>,
 }
 
 impl Build {
@@ -1073,6 +1088,14 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                     [field] if field.text().trim() == "1" => build.vm = Some(true),
                     [field] if field.text().trim() == "0" => build.vm = Some(false),
                     _ => issues.push(at_name(key, Level::Error, "'vm' is 1 or 0".into())),
+                }
+            }
+            Some("press_key") => {
+                let key = item.key.as_ref().expect("key_of returned a key");
+                match item.fields.as_slice() {
+                    [field] if field.text().trim() == "1" => build.press_key = Some(true),
+                    [field] if field.text().trim() == "0" => build.press_key = Some(false),
+                    _ => issues.push(at_name(key, Level::Error, "'press_key' is 1 or 0".into())),
                 }
             }
             Some("uglify") => {

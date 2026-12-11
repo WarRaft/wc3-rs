@@ -459,6 +459,12 @@ fn vm_built_into_the_map_as_war3map_bni() {
     // As the game reads it (wc3-run reads it so).
     let t = bni_rs::game::read(text.as_bytes());
     assert_eq!(t.get("jass", "vm", 0), Some("0"));
+    // The loading screen not waiting for a key.
+    std::fs::write(root.join("wc3.bni"), format!("{manifest}press_key=0\n")).unwrap();
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let text = String::from_utf8(storm_rs::archive::MpqArchive::open(&b.out).unwrap().read_file("war3map.bni").unwrap()).unwrap();
+    let t = bni_rs::game::read(text.as_bytes());
+    assert_eq!((t.get("loading", "press_key", 0), t.get("jass", "vm", 0)), (Some("0"), None), "{text}");
     // Drawing is the player's: [graphics] no setting of the project.
     let (_, issues) = crate::project::load(root, "[graphics]\nshadows=1\n");
     assert!(issues.iter().any(|i| i.message.starts_with("unknown section [graphics]")), "{issues:?}");

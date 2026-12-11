@@ -141,6 +141,7 @@ pub const SECTIONS: &[Section] = &[
             key("out", Kind::File, "build/<name>.w3x", "Where the map is written."),
             choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only)."),
             key("vm", Kind::Flag, "1", "How wc3-run runs the map's JASS: by its own VM (jass-vm; `war3map.j` compiled as it loads, or `script=jvm`'s program), or `0` by the game's. Built into the map's `war3map.bni`; the original game always runs its own."),
+            key("press_key", Kind::Flag, "1", "After loading, the game waits for a key or a click (single player); `0`: wc3-run starts it at once. Built into the map's `war3map.bni`; the original game always waits."),
             key("uglify", Kind::Flag, "0", "The script's names made short."),
             key("inline", Kind::Flag, "0", "Calls of one-line functions inlined."),
             key("dead_code", Kind::Flag, "0", "What nothing reachable uses left out."),
