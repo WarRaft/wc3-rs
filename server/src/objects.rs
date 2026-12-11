@@ -328,16 +328,32 @@ fn hints_with(text: &str, lines: &crate::document::LineIndex, doc: &bni_rs::Docu
 
 /// A JSON string literal.
 pub(crate) fn json_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out += "\\\"",
-            '\\' => out += "\\\\",
-            c if (c as u32) < 0x20 => out += &format!("\\u{:04x}", c as u32),
-            c => out.push(c),
+    let mut out = String::with_capacity(s.len() + 2);
+    json_string_into(&mut out, s);
+    out
+}
+
+/// [`json_string`] written at the end of `out`: what needs no escape
+/// copied in runs.
+pub(crate) fn json_string_into(out: &mut String, s: &str) {
+    out.push('"');
+    let mut from = 0;
+    for (i, b) in s.bytes().enumerate() {
+        if b == b'"' || b == b'\\' || b < 0x20 {
+            out.push_str(&s[from..i]);
+            match b {
+                b'"' => out.push_str("\\\""),
+                b'\\' => out.push_str("\\\\"),
+                _ => {
+                    use std::fmt::Write;
+                    let _ = write!(out, "\\u{:04x}", b);
+                }
+            }
+            from = i + 1;
         }
     }
-    out + "\""
+    out.push_str(&s[from..]);
+    out.push('"');
 }
 
 /// What's wrong with a BNI document that is an object-data text form,

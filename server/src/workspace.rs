@@ -214,6 +214,9 @@ pub struct Workspace {
     layers: HashMap<crate::game::Lookup, Arc<crate::game::Game>>,
     /// What terrain files' points say, by path (`terrain_usage`).
     usage: HashMap<PathBuf, Option<Arc<w3e_rs::text::Usage>>>,
+    /// What the trigger files a file sees declare, by which files and
+    /// texts they are (`project_triggers`): the last few.
+    project_triggers: std::sync::Mutex<Vec<(u64, Arc<crate::triggers::ProjectTriggers>)>>,
     /// Files of the model that a text open in the editor stands for, by
     /// that text's id: a custom script (`war3map.wct`) opened as text
     /// under its own id, whose disk version leaves the model while it's
@@ -1715,6 +1718,12 @@ impl Workspace {
     /// project's files it sees only itself, and the other files don't see
     /// it.
     pub fn scope<'a>(&'a self, id: &str) -> impl Iterator<Item = (&'a str, &'a Document, &'a [Occurrence])> + 'a {
+        self.scope_of(id, |_, _| true)
+    }
+
+    /// [`Workspace::scope`]'s files that `keep` keeps (by id and
+    /// document), asked first: what it drops isn't looked at further.
+    fn scope_of<'a>(&'a self, id: &str, keep: impl Fn(&str, &Document) -> bool + 'a) -> impl Iterator<Item = (&'a str, &'a Document, &'a [Occurrence])> + 'a {
         use crate::game::Script;
         let me = self.files.get(id);
         let viewer = if me.is_some_and(|e| e.game) {
@@ -1767,6 +1776,9 @@ impl Workspace {
             .map(String::as_str)
             .collect();
         self.files.iter().filter_map(move |(fid, e)| {
+            if !keep(fid, &e.doc) {
+                return None;
+            }
             let visible = match (&game, &project) {
                 (Some(stack), _) => stack.contains(fid.as_str()) && sees(fid),
                 (None, Some(root)) => {
@@ -2146,6 +2158,43 @@ impl Workspace {
     pub fn names(&mut self, path: &Path) -> Arc<Names> {
         let lookup = self.lookup(path);
         self.names.get(&lookup)
+    }
+
+    /// What the trigger files (`.trg`) file `id` sees declare, but
+    /// itself: worked out once for the files and texts they are (by their
+    /// ids and [`Document::revision`]s), not again each query, nor when
+    /// `id` alone changes.
+    pub fn project_triggers(&self, id: &str) -> Arc<crate::triggers::ProjectTriggers> {
+        use std::hash::{Hash, Hasher};
+        let me = id.to_string();
+        let files: Vec<(&str, &Document)> = self
+            .scope_of(id, move |fid, d| fid != me && d.path.as_deref().is_some_and(crate::triggers::is_trg_file))
+            .map(|(fid, d, _)| (fid, d))
+            .collect();
+        // Which files, in any order (each one's hash, summed), seen by whom.
+        let mut seen_by = std::hash::DefaultHasher::new();
+        (id, files.len()).hash(&mut seen_by);
+        let key = files.iter().fold(seen_by.finish(), |sum, (fid, d)| {
+            let mut h = std::hash::DefaultHasher::new();
+            fid.hash(&mut h);
+            d.revision().hash(&mut h);
+            sum.wrapping_add(h.finish())
+        });
+        if let Ok(kept) = self.project_triggers.lock()
+            && let Some((_, p)) = kept.iter().find(|(k, _)| *k == key)
+        {
+            return p.clone();
+        }
+        let mut files = files;
+        files.sort_by(|a, b| a.0.cmp(b.0));
+        let made = Arc::new(crate::triggers::ProjectTriggers::of(&files));
+        if let Ok(mut kept) = self.project_triggers.lock() {
+            if kept.len() >= 8 {
+                kept.remove(0);
+            }
+            kept.push((key, made.clone()));
+        }
+        made
     }
 
     /// The text of file `id`, the names its ids show as, and for terrain

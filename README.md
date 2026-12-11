@@ -487,7 +487,10 @@ them all (the Problems panel shows the whole project).
   (`blocks::Blocks`). A trigger's problems checked against the editor's
   data (`trigger_checked`) are kept by the data's reading
   (`Names::triggers_id`, a number per load: a reloaded project's are
-  checked again). Read again per query only what isn't the document's
+  checked again). What the trigger files a file sees declare (their
+  globals, their triggers' names) is the workspace's `project_triggers`,
+  kept by the files' ids and `Document::revision`s, without the file
+  itself: its own edits keep it. Read again per query only what isn't the document's
   text: an edit's new text, a `.wtg`'s slices (a document each, per
   query).
 

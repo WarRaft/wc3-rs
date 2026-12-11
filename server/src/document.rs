@@ -254,6 +254,15 @@ pub struct Document {
     lines: LinesOnce,
     /// What `text` parses to, each reading found when first asked for.
     parsed: Parsed,
+    /// Which text it is: a number no other document's text has had,
+    /// new with every change ([`Document::revision`]).
+    revision: u64,
+}
+
+/// A revision no text has had yet.
+fn next_revision() -> u64 {
+    static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A text's readings, each made once a version when first asked for: the
@@ -287,7 +296,14 @@ impl Clone for Parsed {
 
 impl Document {
     pub fn new(language: Language, version: i32, text: String, path: Option<PathBuf>) -> Document {
-        Document { language, version, text, path, lines: LinesOnce::default(), parsed: Parsed::default() }
+        Document { language, version, text, path, lines: LinesOnce::default(), parsed: Parsed::default(), revision: next_revision() }
+    }
+
+    /// Which text it is: two documents of the same revision have the same
+    /// text (a copy of one), a changed text a new one. What's worked out
+    /// of several documents is kept by their revisions.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The text read as BNI, as the server reads its file: triggers'
@@ -359,6 +375,7 @@ impl Document {
         self.text.replace_range(start..end, new_text);
         self.lines = LinesOnce::default();
         self.parsed = Parsed::default();
+        self.revision = next_revision();
     }
 }
 

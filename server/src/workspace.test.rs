@@ -1940,3 +1940,28 @@ fn merge_on_the_map_s_own_script_says_to_move_it() {
     // The manifest to move it with (the extension's Merge).
     assert_eq!(ws.map_script_manifest(&path_id(&script)), Some(tmp.0.join("wc3.bni")));
 }
+
+#[test]
+fn what_the_trigger_files_declare_is_kept_until_one_changes() {
+    let tmp = project("trgkeep", &[
+        ("wc3.bni", "[code]\nsources=.\n"),
+        ("a.trg", "[trigger]\nname=\"A\"\n"),
+        ("b.trg", "[variable]\nname=\"x\"\ntype=\"integer\"\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    ws.take_reports();
+    let a = tmp.0.join("a.trg");
+    let b = tmp.0.join("b.trg");
+    let a_id = path_id(&a);
+    let first = ws.project_triggers(&a_id);
+    assert_eq!(first.globals.iter().map(|(_, d)| d.variable.name.as_str()).collect::<Vec<_>>(), ["x"]);
+    // Kept, also when the file looked from changes.
+    ws.open(a_id.clone(), Some(a.clone()), Language::Bni, 1, "[trigger]\nname=\"A2\"\n".into());
+    ws.take_reports();
+    assert!(Arc::ptr_eq(&first, &ws.project_triggers(&a_id)));
+    // Another trigger file changed: worked out again.
+    ws.open(path_id(&b), Some(b.clone()), Language::Bni, 1, "[variable]\nname=\"y\"\ntype=\"integer\"\n".into());
+    ws.take_reports();
+    let after = ws.project_triggers(&a_id);
+    assert_eq!(after.globals.iter().map(|(_, d)| d.variable.name.as_str()).collect::<Vec<_>>(), ["y"]);
+}

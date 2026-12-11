@@ -65,13 +65,26 @@ pub enum Script {
 impl Script {
     /// The game script `path` is, by its file name.
     pub fn of(path: &Path) -> Option<Script> {
-        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-        match name.as_str() {
-            "common.j" => Some(Script::Common),
-            "blizzard.j" => Some(Script::Blizzard),
-            "common.ai" => Some(Script::Ai),
-            _ => None,
-        }
+        // By the path's end first (no copy): most files aren't one.
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let ends = |name: &str| bytes.len() >= name.len() && bytes[bytes.len() - name.len()..].eq_ignore_ascii_case(name.as_bytes());
+        let script = if ends("common.j") {
+            Script::Common
+        } else if ends("blizzard.j") {
+            Script::Blizzard
+        } else if ends("common.ai") {
+            Script::Ai
+        } else {
+            return None;
+        };
+        // The whole name, not an end of it (`mycommon.j`).
+        let name = path.file_name()?.to_str()?;
+        let whole = match script {
+            Script::Common => "common.j",
+            Script::Blizzard => "blizzard.j",
+            Script::Ai => "common.ai",
+        };
+        name.eq_ignore_ascii_case(whole).then_some(script)
     }
 
     /// The scripts a project file is run with: an AI script (`.ai`) with

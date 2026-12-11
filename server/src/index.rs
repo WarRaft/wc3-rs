@@ -143,12 +143,12 @@ pub enum QueryKind {
 /// trigger sees them all), and its own private ones and locals, as it's
 /// being edited.
 fn project_variables(ws: &Workspace, id: &str) -> Vec<wtg_rs::text::Declared> {
-    use wtg_rs::text::Scope;
-    let mut out: Vec<wtg_rs::text::Declared> = ws
-        .scope(id)
-        .filter(|(fid, d, _)| *fid != id && d.path.as_deref().is_some_and(crate::triggers::is_trg_file))
-        .flat_map(|(_, d, _)| d.trigger().variables.iter().filter(|d| d.scope == Scope::Global).cloned())
-        .collect();
+    variables_with(ws, id, &ws.project_triggers(id))
+}
+
+/// [`project_variables`] of the others' `project` already found.
+fn variables_with(ws: &Workspace, id: &str, project: &crate::triggers::ProjectTriggers) -> Vec<wtg_rs::text::Declared> {
+    let mut out: Vec<wtg_rs::text::Declared> = project.globals.iter().map(|(_, d)| d.clone()).collect();
     if let Some((doc, _)) = ws.file(id) {
         out.extend(doc.trigger().variables.iter().cloned());
     }
@@ -720,9 +720,9 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             let text = match kind {
                 QueryKind::TriggerView => {
-                    let others: Vec<(&str, &Document)> = ws.scope(id).filter(|(fid, _, _)| *fid != id).map(|(fid, d, _)| (fid, d)).collect();
-                    let triggers = crate::triggers::Triggers::of_document(id, doc, &others);
-                    crate::triggers::view(doc, names, &project_variables(ws, id), &triggers)
+                    let project = ws.project_triggers(id);
+                    let triggers = project.triggers.with_mine(id, doc.trigger());
+                    crate::triggers::view(doc, names, &variables_with(ws, id, &project), &triggers)
                 }
                 _ if pos.character == crate::triggers::map_op::CONVERT => {
                     let path = doc.path.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();

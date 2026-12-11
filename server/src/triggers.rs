@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use wtg_rs::TriggerData;
 use wtg_rs::text::{Declared, Scope};
@@ -26,7 +27,9 @@ pub fn is_trigger_file(path: &Path) -> bool {
 
 /// Is `path` a trigger of its own (`.trg`), by its extension?
 pub fn is_trg_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("trg"))
+    // Its end first: most files aren't.
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".trg") && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("trg"))
 }
 
 /// Is `path` text whose values are calls, read raw (`.wtg`'s text form,
@@ -244,7 +247,19 @@ pub fn view(file: &crate::document::Document, names: &crate::names::Names, visib
     let labels = ["WESTRING_EVENTS", "WESTRING_CONDITIONS", "WESTRING_ACTIONS", "WESTRING_VARIABLES"].map(|k| js(&ui.label(k)));
     // Custom script read as the trigger's code it's part of.
     let code = script_code(&t, &p.lines, &p.variables, visible, ui);
-    let nodes = |n: &[wtg_rs::ui::Node]| format!("[{}]", n.iter().map(|n| node_json(n, &code)).collect::<Vec<_>>().join(","));
+    let nodes = |n: &[wtg_rs::ui::Node]| {
+        // About what its text takes as JSON: grown once or twice, not often.
+        let mut out = String::with_capacity(text.len() * 2);
+        out.push('[');
+        for (k, n) in n.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            write_node(&mut out, n, &code);
+        }
+        out.push(']');
+        out
+    };
     // Each variable with the line of its section.
     let doc = file.bni();
     let var_lines = doc.sections.iter().filter(|s| s.name.text == wtg_rs::text::VARIABLE).map(|s| s.line);
@@ -389,34 +404,65 @@ pub fn condition_view(text: &str, ui: &wtg_rs::ui::Ui, data: &wtg_rs::TriggerDat
 }
 
 fn node_json(n: &wtg_rs::ui::Node, code: &HashMap<usize, ScriptCode>) -> String {
-    let js = crate::objects::json_string;
-    let blocks: Vec<String> = n
-        .blocks
-        .iter()
-        .map(|b| {
-            let nodes: Vec<String> = b.nodes.iter().map(|n| node_json(n, code)).collect();
-            format!("{{\"label\":{},\"group\":{},\"kind\":{},\"nodes\":[{}]}}", js(&b.label), b.group, b.kind, nodes.join(","))
-        })
-        .collect();
+    let mut out = String::new();
+    write_node(&mut out, n, code);
+    out
+}
+
+/// A node of the view as JSON, written at the end of `out` (one buffer
+/// for the whole tree).
+fn write_node(out: &mut String, n: &wtg_rs::ui::Node, code: &HashMap<usize, ScriptCode>) {
+    use std::fmt::Write;
+    let js = crate::objects::json_string_into;
+    let _ = write!(out, "{{\"line\":{},\"kind\":{},\"enabled\":{},\"name\":", n.line, n.kind, n.enabled);
+    js(out, &n.name);
+    let _ = write!(out, ",\"known\":{},\"icon\":", n.known);
+    js(out, &n.icon);
+    out.push_str(",\"hint\":");
+    js(out, &n.hint);
+    out.push_str(",\"text\":");
+    write_spans(out, &n.text);
+    out.push_str(",\"blocks\":[");
+    for (k, b) in n.blocks.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        js(out, &b.label);
+        let _ = write!(out, ",\"group\":{},\"kind\":{},\"nodes\":[", b.group, b.kind);
+        for (m, n) in b.nodes.iter().enumerate() {
+            if m > 0 {
+                out.push(',');
+            }
+            write_node(out, n, code);
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
     // A custom script's: its tokens, `[line, start, end, "type mods"]`
     // (its lines from 0, columns in characters from 0), and its errors.
-    let script = code.get(&n.line).map_or(String::new(), |c| {
-        let tokens: Vec<String> = c.tokens.iter().map(|(k, a, b, ty)| format!("[{k},{a},{b},{}]", js(ty))).collect();
-        let errors: Vec<String> = c.errors.iter().map(|(k, m)| format!("[{k},{}]", js(m))).collect();
-        format!(",\"code\":{{\"tokens\":[{}],\"errors\":[{}]}}", tokens.join(","), errors.join(","))
-    });
-    format!(
-        "{{\"line\":{},\"kind\":{},\"enabled\":{},\"name\":{},\"known\":{},\"icon\":{},\"hint\":{},\"text\":{},\"blocks\":[{}]{script}}}",
-        n.line,
-        n.kind,
-        n.enabled,
-        js(&n.name),
-        n.known,
-        js(&n.icon),
-        js(&n.hint),
-        spans_json(&n.text),
-        blocks.join(",")
-    )
+    if let Some(c) = code.get(&n.line) {
+        out.push_str(",\"code\":{\"tokens\":[");
+        for (m, (k, a, b, ty)) in c.tokens.iter().enumerate() {
+            if m > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "[{k},{a},{b},");
+            js(out, ty);
+            out.push(']');
+        }
+        out.push_str("],\"errors\":[");
+        for (m, (k, msg)) in c.errors.iter().enumerate() {
+            if m > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "[{k},");
+            js(out, msg);
+            out.push(']');
+        }
+        out.push_str("]}");
+    }
+    out.push('}');
 }
 
 /// A custom script action's code (`CustomScriptCode`) as the trigger's
@@ -529,12 +575,16 @@ pub fn script_code(t: &wtg_rs::Trigger, lines: &[usize], own: &[Declared], visib
     out
 }
 
-fn spans_json(spans: &[wtg_rs::ui::Span]) -> String {
+/// A node's text as JSON, written at the end of `out`.
+fn write_spans(out: &mut String, spans: &[wtg_rs::ui::Span]) {
     use wtg_rs::ui::{Role, Span};
-    let items: Vec<String> = spans
-        .iter()
-        .map(|s| match s {
-            Span::Text(t) => crate::objects::json_string(t),
+    out.push('[');
+    for (k, s) in spans.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        match s {
+            Span::Text(t) => crate::objects::json_string_into(out, t),
             Span::Value { role, path, spans } => {
                 let r = match role {
                     Role::Preset => "p",
@@ -545,19 +595,33 @@ fn spans_json(spans: &[wtg_rs::ui::Span]) -> String {
                 };
                 // What it highlights as, in the words of code's tokens (the
                 // custom script's too: one way of coloring both).
-                let text: String = spans.iter().map(|s| if let Span::Text(t) = s { t.as_str() } else { "" }).collect();
                 let t = match role {
                     Role::Variable => "variable",
                     Role::Preset => "enumMember",
-                    Role::Value if text.trim().parse::<f64>().is_ok() => "number",
+                    Role::Value if is_number(spans) => "number",
                     Role::Value => "string",
                     Role::Call | Role::Unknown => "",
                 };
-                format!("{{\"r\":\"{r}\",\"t\":\"{t}\",\"p\":{},\"s\":{}}}", crate::objects::json_string(path), spans_json(spans))
+                out.push_str("{\"r\":\"");
+                out.push_str(r);
+                out.push_str("\",\"t\":\"");
+                out.push_str(t);
+                out.push_str("\",\"p\":");
+                crate::objects::json_string_into(out, path);
+                out.push_str(",\"s\":");
+                write_spans(out, spans);
+                out.push('}');
             }
-        })
-        .collect();
-    format!("[{}]", items.join(","))
+        }
+    }
+    out.push(']');
+}
+
+/// Is the text of `spans` (its text parts, joined) a number?
+fn is_number(spans: &[wtg_rs::ui::Span]) -> bool {
+    use wtg_rs::ui::Span;
+    let text: String = spans.iter().map(|s| if let Span::Text(t) = s { t.as_str() } else { "" }).collect();
+    text.trim().parse::<f64>().is_ok()
 }
 
 /// The operations of [`edit`].
@@ -1759,12 +1823,35 @@ pub struct Triggers {
     /// Each trigger file with a trigger, in the order they're built (by
     /// path): its id, its trigger's name, and the script's name of it
     /// (`gg_trg_...`).
-    list: Vec<(String, String, String)>,
+    list: Arc<Vec<(String, String, String)>>,
+    /// The file looked at's, when `list` is the others' (shared by every
+    /// version of it, `ProjectTriggers`).
+    extra: Option<(String, String, String)>,
     /// What the build names the file looked at by (its trigger; a file of
     /// variables alone, its private ones), without `gg_trg_`.
     pub mine: String,
     /// The file looked at.
     me: String,
+}
+
+/// What the trigger files a file sees, but itself, declare: their global
+/// variables (each with its file) and their triggers. Worked out once for
+/// the files as they are (`Workspace::project_triggers`, kept by their
+/// revisions; the file's own edits keep it), not again each query of the
+/// trigger editor.
+#[derive(Debug)]
+pub struct ProjectTriggers {
+    pub globals: Vec<(String, Declared)>,
+    pub triggers: Triggers,
+}
+
+impl ProjectTriggers {
+    /// Of the trigger files `files` (id and document).
+    pub fn of(files: &[(&str, &crate::document::Document)]) -> ProjectTriggers {
+        let globals = files.iter().flat_map(|&(id, d)| d.trigger().variables.iter().filter(|v| v.scope == Scope::Global).map(move |v| (id.to_string(), v.clone()))).collect();
+        let triggers = Triggers::listed("", files.iter().map(|&(id, d)| (id, d.trigger())).collect());
+        ProjectTriggers { globals, triggers }
+    }
 }
 
 impl Triggers {
@@ -1785,6 +1872,11 @@ impl Triggers {
     fn with(me: &str, mine: &wtg_rs::text::ParsedTrigger, others: &[(&str, &crate::document::Document)]) -> Triggers {
         let mut files: Vec<(&str, &wtg_rs::text::ParsedTrigger)> = others.iter().filter(|(id, _)| *id != me && is_trg_file(Path::new(id))).map(|&(id, d)| (id, d.trigger())).collect();
         files.push((me, mine));
+        Triggers::listed(me, files)
+    }
+
+    /// The triggers of `files` (each read), looked at from `me`.
+    fn listed(me: &str, mut files: Vec<(&str, &wtg_rs::text::ParsedTrigger)>) -> Triggers {
         files.sort_by(|a, b| a.0.cmp(b.0));
         let stem = |id: &str| Path::new(id).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
         // Each trigger: its name, and what the script names it by.
@@ -1800,7 +1892,13 @@ impl Triggers {
             })
             .collect();
         let mine = wtg_rs::jass::ident(&list.iter().find(|(id, _, _)| id == me).map_or_else(|| stem(me), |(_, name, _)| name.clone()));
-        Triggers { list, mine, me: me.to_string() }
+        Triggers { list: Arc::new(list), extra: None, mine, me: me.to_string() }
+    }
+
+    /// Each trigger's: its file, its name, the script's name of it; in
+    /// no order (sort what's shown).
+    fn entries(&self) -> impl Iterator<Item = &(String, String, String)> {
+        self.list.iter().chain(self.extra.iter())
     }
 
     /// These triggers looked at from the file `me` (one of them, or of
@@ -1808,27 +1906,40 @@ impl Triggers {
     /// reading the files again.
     pub fn looking_at(&self, me: &str) -> Triggers {
         let stem = Path::new(me).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
-        let name = self.list.iter().find(|(id, _, _)| id == me).map_or(stem, |(_, name, _)| name.clone());
-        Triggers { list: self.list.clone(), mine: wtg_rs::jass::ident(&name), me: me.to_string() }
+        let name = self.entries().find(|(id, _, _)| id == me).map_or(stem, |(_, name, _)| name.clone());
+        Triggers { list: self.list.clone(), extra: self.extra.clone(), mine: wtg_rs::jass::ident(&name), me: me.to_string() }
+    }
+
+    /// These triggers (the others', of a [`ProjectTriggers`]) with the
+    /// file `me`'s, read as `mine`: what [`Triggers::of_document`] gives,
+    /// the others' list shared.
+    pub fn with_mine(&self, me: &str, mine: &wtg_rs::text::ParsedTrigger) -> Triggers {
+        let mut alone = Triggers::listed(me, vec![(me, mine)]);
+        let extra = Arc::get_mut(&mut alone.list).and_then(|l| l.pop());
+        Triggers { list: self.list.clone(), extra, mine: alone.mine, me: me.to_string() }
     }
 
     /// The triggers (their files) the reference `r` (`gg_trg_...`) means:
     /// one, none, or several when the script would name them alike
     /// (`Шляпа` and `Кепка` are both `gg_trg_` and ten `_` and `u`).
     fn resolve(&self, r: &str) -> Vec<&str> {
-        self.list.iter().filter(|(_, _, own)| own == r).map(|(id, _, _)| id.as_str()).collect()
+        let mut found: Vec<&str> = self.entries().filter(|(_, _, own)| own == r).map(|(id, _, _)| id.as_str()).collect();
+        found.sort();
+        found
     }
 
     /// What the script names the trigger of the file `id`, `gg_trg_...`.
     fn own(&self, id: &str) -> Option<&str> {
-        self.list.iter().find(|(f, _, _)| f == id).map(|(_, _, own)| own.as_str())
+        self.entries().find(|(f, _, _)| f == id).map(|(_, _, own)| own.as_str())
     }
 
     /// The other trigger files whose trigger the script names as the file
     /// `id`'s.
     fn named_alike(&self, id: &str) -> Vec<&str> {
         let Some(own) = self.own(id) else { return Vec::new() };
-        self.list.iter().filter(|(f, _, o)| f != id && o == own).map(|(f, _, _)| f.as_str()).collect()
+        let mut found: Vec<&str> = self.entries().filter(|(f, _, o)| f != id && o == own).map(|(f, _, _)| f.as_str()).collect();
+        found.sort();
+        found
     }
 
     /// Where the reference `r` must change, from these triggers (`self`,
@@ -2425,7 +2536,7 @@ fn wtg_triggers(doc: &bni_rs::ast::Document, me: usize) -> Triggers {
             Some((id, name, own))
         })
         .collect();
-    Triggers { list, mine, me: me_id }
+    Triggers { list: Arc::new(list), extra: None, mine, me: me_id }
 }
 
 /// The operations of a map's tree, past [`op`]'s, in a `.wtg`'s text only
