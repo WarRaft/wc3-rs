@@ -216,8 +216,9 @@ is one map. Code: `server/src/project.rs` (the manifest), `game.rs`
   special cases): `Scripts\common.j`, `Blizzard.j`, `common.ai` are found
   like any file, so a root's own `Blizzard.j` replaces the game's for the
   whole project; breaking natives that way is the build's to catch. One
-  file per game path. They get no diagnostics and a rename touching them
-  is refused; the game's archives are never written. Projects with the
+  file per game path. They get no diagnostics and a rename never touches
+  them (the project's occurrences alone: a native's uses redirected, a
+  hook; `rename.rs`); the game's archives are never written. Projects with the
   same `game=` and roots share them; a game file shared by projects with
   different `game=` is read with the game files of the project the last
   navigation came from.

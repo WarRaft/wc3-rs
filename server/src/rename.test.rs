@@ -67,19 +67,46 @@ fn prepare_returns_the_name_under_the_cursor() {
 }
 
 #[test]
-fn refuses_what_isnt_declared_in_the_project_or_is_a_native() {
+fn refuses_what_isnt_declared_anywhere() {
     let (tmp, ws) = workspace("ren-foreign", &[("main.j", USER)]);
     let a = ren(&ws, &tmp, "main.j", 1, 10, "X");
-    assert!(a.text.contains("isn't declared in this project"), "{}", a.text);
+    assert!(a.text.contains("isn't declared anywhere"), "{}", a.text);
     assert!(a.locations.is_empty());
+}
 
-    let common = "native GetUnitX takes unit u returns real\n";
-    let call = "function F takes nothing returns real\n    return GetUnitX(null)\nendfunction\n";
-    let (tmp, ws) = workspace("ren-native", &[("common.j", common), ("f.j", call)]);
-    let a = ren(&ws, &tmp, "f.j", 1, 12, "X");
-    assert!(a.text.contains("native"), "{}", a.text);
-    let a = prepare(&ws, &id(&tmp, "f.j"), Position::new(1, 12));
-    assert!(a.text.contains("native"), "{}", a.text);
+const COMMON: &str = "native GetUnitX takes unit u returns real\n";
+const CALL: &str = "function F takes nothing returns real\n    return GetUnitX(null)\nendfunction\n";
+
+/// A native's uses renamed, the native as it was (a hook: its uses
+/// redirected to the hook).
+#[test]
+fn a_natives_uses_are_redirected_never_the_native() {
+    let (tmp, ws) = workspace("ren-native", &[("common.j", COMMON), ("f.j", CALL)]);
+    let a = ren(&ws, &tmp, "f.j", 1, 12, "GetUnitXHook");
+    assert_eq!(edits(&a), vec![("f.j".into(), 1, 11)]);
+    assert!(prepare(&ws, &id(&tmp, "f.j"), Position::new(1, 12)).text.is_empty());
+}
+
+/// The hook written first: its own call of the native stays (it would
+/// call itself), the rest are redirected to it.
+#[test]
+fn a_hook_written_first_keeps_its_own_call() {
+    let hook = "function GetUnitXHook takes unit u returns real\n    return GetUnitX(u)\nendfunction\n";
+    let (tmp, ws) = workspace("ren-hook", &[("common.j", COMMON), ("f.j", CALL), ("hook.j", hook)]);
+    let a = ren(&ws, &tmp, "f.j", 1, 12, "GetUnitXHook");
+    assert_eq!(edits(&a), vec![("f.j".into(), 1, 11)]);
+}
+
+/// The project's own function of a native's name (the native came
+/// after it): it and its uses renamed, the native as it was.
+#[test]
+fn the_projects_function_of_a_natives_name_renamed_alone() {
+    let own = "function GetUnitX takes unit u returns real\n    return 0.0\nendfunction\n";
+    let (tmp, ws) = workspace("ren-shadow", &[("common.j", COMMON), ("own.j", own), ("f.j", CALL)]);
+    let a = ren(&ws, &tmp, "f.j", 1, 12, "MyUnitX");
+    let mut got = edits(&a);
+    got.sort();
+    assert_eq!(got, vec![("f.j".into(), 1, 11), ("own.j".into(), 0, 9)]);
 }
 
 #[test]

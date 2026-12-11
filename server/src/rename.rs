@@ -3,9 +3,7 @@
 //! the rename can't be done safely:
 //!
 //! - **nothing to rename**: no symbol under the cursor;
-//! - **not ours**: the symbol has no declaration in the project (`print`,
-//!   or a native whose `common.j` isn't part of it), or it's a JASS
-//!   `native`, the game's own API;
+//! - **not declared**: the symbol has no declaration anywhere (`print`);
 //! - **ambiguous member**: a field or method of several structs that
 //!   aren't one another's (two structs' `x`), gathered by its name where
 //!   the use's struct isn't told (after a call); one told, or a member
@@ -17,14 +15,28 @@
 //!   names don't end with `_`;
 //! - **conflict**: the new name is already declared in the same scope
 //!   (for a project-wide name, the same namespace);
-//! - **the game's**: an occurrence is in one of the game's scripts
-//!   (`Blizzard.j`, say; see `workspace`);
 //! - **in a read-only map**: an occurrence is in a file inside a map
 //!   that can't be written (see `mapfs`). Files in other maps are renamed
 //!   like any; the editor asks before changing a map;
 //! - **World Editor's**: a trigger's `InitTrig_<name>` in the custom
 //!   script (`war3map.wct`), which World Editor's script calls by the
 //!   trigger's name: the trigger is renamed instead.
+//!
+//! What's never touched, and never stops a rename (user, 2026-12-11: no
+//! prefixes for our natives, a name's clash is settled by renaming): the
+//! natives' declarations (the game's, ours: jass-vm's, UjAPI's) and the
+//! game's scripts (`common.j`, `Blizzard.j` ...; see `workspace`). Only
+//! the project's occurrences are renamed:
+//!
+//! - **the project's own symbol**, even of a native's or a game
+//!   function's name (a function `CreateText` of the project, which our
+//!   native of the name came after): its declaration and every use in the
+//!   project; the native and the game's uses stay;
+//! - **a native or a game's function** (no declaration of the project):
+//!   its uses in the project, redirected (a hook: `CreateUnit` renamed
+//!   `CreateUnitHook`, the native as it was). The new name may be declared
+//!   already (the hook written first); its own body's uses aren't
+//!   redirected, which would make it call itself.
 //!
 //! A map's `war3map.j` is strict JASS, a whole program apart (see
 //! `Project::is_compiled`): a rename in it changes it alone (a hotfix,
@@ -72,16 +84,28 @@ pub fn rename(ws: &Workspace, id: &str, pos: Position, new_name: &str) -> Answer
         Ok(found) => found,
         Err(why) => return refused(why),
     };
-    let target = found.iter().find(|f| f.2.declaration).expect("plan checked for a declaration").2;
+    let Some(target) = at(ws, id, pos) else { return Answer::default() };
     if new_name == target.name {
         return Answer::default();
     }
+    // A native's or a game function's uses, redirected: the project's own
+    // symbol of the name stays declared; none of its own body's uses.
+    let redirect = !found.iter().any(|f| f.2.declaration);
+    let target = found.iter().find(|f| f.2.declaration).map_or(target, |f| f.2);
     let mut languages: Vec<Language> = found.iter().map(|f| f.1.language).collect();
     languages.dedup();
     if let Err(why) = valid_name(new_name, &languages) {
         return refused(why);
     }
-    if let Some((file, o)) = conflict(ws, id, target, new_name) {
+    let mut found = found;
+    if redirect {
+        if let Some((file, o)) = conflict(ws, id, target, new_name) {
+            found.retain(|f| f.0 != file || !within(ws, file, o, f.2.line));
+        }
+        if found.is_empty() {
+            return refused(format!("`{}` is used in the project only inside `{new_name}`: nothing to redirect.", target.name));
+        }
+    } else if let Some((file, o)) = conflict(ws, id, target, new_name) {
         return refused(format!(
             "`{new_name}` is already declared in {}:{}.",
             file_name(file),
@@ -112,9 +136,6 @@ fn plan<'a>(ws: &'a Workspace, id: &'a str, pos: Position) -> Result<Vec<Found<'
     {
         target = class.2;
     }
-    if target.kind == SymbolKind::Native {
-        return Err(format!("`{}` is a native, part of the game's API: it can't be renamed.", target.name));
-    }
     let mut found = matches(ws, id, target);
     if target.kind == SymbolKind::Class {
         let name = target.name.clone();
@@ -124,20 +145,20 @@ fn plan<'a>(ws: &'a Workspace, id: &'a str, pos: Position) -> Result<Vec<Found<'
     }
     let decls: Vec<&Found> = found.iter().filter(|f| f.2.declaration).collect();
     if decls.is_empty() {
-        return Err(format!(
-            "`{}` isn't declared in this project, so it can't be renamed.",
-            target.name
-        ));
+        return Err(format!("`{}` isn't declared anywhere, so it can't be renamed.", target.name));
     }
-    if decls.iter().any(|f| f.2.kind == SymbolKind::Native) {
-        return Err(format!("`{}` is a native, part of the game's API: it can't be renamed.", target.name));
+    // Never touched: the game's files, the natives' declarations. The
+    // project's own declaration of the name, if any, is what's renamed.
+    let untouched = |f: &Found| ws.is_game(f.0) || (f.2.declaration && f.2.kind == SymbolKind::Native);
+    let decls: Vec<Found> = decls.into_iter().filter(|f| !untouched(f)).copied().collect();
+    // A data format's name of the game's (an FDF frame): no hook to
+    // redirect to, its uses would name nothing.
+    if decls.is_empty() && target.scope == Scope::Data {
+        return Err(format!("`{}` is the game's: it can't be renamed.", target.name));
     }
-    if let Some(f) = found.iter().find(|f| ws.is_game(f.0)) {
-        return Err(format!(
-            "`{}` is used in the game's {}, so it can't be renamed.",
-            target.name,
-            file_name(f.0)
-        ));
+    found.retain(|f| !untouched(f));
+    if found.is_empty() {
+        return Err(format!("`{}` isn't used in this project: nothing to rename.", target.name));
     }
     let mut checked = Vec::new();
     for (archive, name) in found.iter().filter_map(|f| map::split(f.1.path.as_deref()?)) {
@@ -182,6 +203,15 @@ fn plan<'a>(ws: &'a Workspace, id: &'a str, pos: Position) -> Result<Vec<Found<'
         }
     }
     Ok(found)
+}
+
+/// Is line `line` of `file` inside the body of the function `decl`
+/// declares: from its line to the file's next function's declaration.
+fn within(ws: &Workspace, file: &str, decl: &Occurrence, line: usize) -> bool {
+    let next = ws.file(file).and_then(|(_, symbols)| {
+        symbols.iter().filter(|o| o.declaration && o.scope == Scope::Project && o.line > decl.line && matches!(o.kind, SymbolKind::Function | SymbolKind::Native)).map(|o| o.line).min()
+    });
+    line >= decl.line && next.is_none_or(|n| line < n)
 }
 
 /// Every declaration `id` sees (see `Workspace::scope`) matching `keep`.

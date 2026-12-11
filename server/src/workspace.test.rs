@@ -377,9 +377,10 @@ fn game_scripts_are_seen_by_their_projects_only() {
     let refs = answer(&ws, QueryKind::References, &path_id(&tmp.0.join("a/main.j")), Position::new(0, 10), "");
     assert!(refs.locations.iter().all(|l| l.id.contains("/a/")), "{:?}", refs.locations);
 
-    // The game's functions can't be renamed.
-    let why = answer(&ws, QueryKind::PrepareRename, &path_id(&tmp.0.join("a/main.j")), Position::new(1, 10), "").text;
-    assert!(why.contains("the game's Blizzard.j"), "{why}");
+    // A game function's uses are redirected (a hook), its file never
+    // touched.
+    let renamed = answer(&ws, QueryKind::Rename, &path_id(&tmp.0.join("a/main.j")), Position::new(1, 10), "Hooked");
+    assert!(renamed.text.is_empty() && !renamed.locations.is_empty() && renamed.locations.iter().all(|l| l.id.contains("/a/")), "{renamed:?}");
 
     // Opened and closed, a game file stays one.
     ws.open(blizzard.clone(), Some(PathBuf::from(&blizzard)), Language::Jass, 1, BLIZZARD.into());
