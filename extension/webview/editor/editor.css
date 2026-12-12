@@ -407,20 +407,153 @@ button:hover {
     height: 20px;
     flex: none;
 }
-.pathing-flags, .region-panel {
+.pathing-panel, .region-panel {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 5px;
 }
 
-.pathing-flags[hidden], .region-panel[hidden] {
+.pathing-panel[hidden], .region-panel[hidden] {
     display: none;
 }
 
-.pathing-flags label {
-    flex-direction: row;
-    gap: 4px;
+.pathing-head {
+    color: var(--vscode-descriptionForeground);
+    font-size: .92em;
+    margin-top: 2px;
+}
+
+.pathing-ops, .pathing-types, .pathing-shapes, .pathing-files {
+    display: grid;
+    gap: 3px;
+}
+
+.pathing-ops, .pathing-types, .pathing-shapes {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.pathing-files {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 2px;
+}
+
+.pathing-sizes {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 2px;
+}
+
+.pathing-panel button {
+    background: transparent;
     color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border, #555);
+    padding: 3px 4px;
+    font-size: .92em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.pathing-panel button:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.pathing-panel button.on {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border-color: var(--vscode-button-background);
+}
+
+.pathing-type {
+    flex-direction: column;
+    padding: 5px 2px !important;
+    gap: 2px !important;
+}
+
+.pathing-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    font-size: 1.15em;
+}
+
+.pathing-icon::after {
+    content: '';
+    position: absolute;
+    width: 20px;
+    height: 2px;
+    background: #e53935;
+    transform: rotate(-40deg);
+    border-radius: 1px;
+    box-shadow: 0 0 1px rgba(0, 0, 0, .8);
+}
+
+.pathing-walk.on {
+    background: rgba(235, 55, 55, .25) !important;
+    border-color: #f05555 !important;
+    color: var(--vscode-foreground) !important;
+}
+
+.pathing-fly.on {
+    background: rgba(55, 205, 85, .25) !important;
+    border-color: #46d160 !important;
+    color: var(--vscode-foreground) !important;
+}
+
+.pathing-build.on {
+    background: rgba(70, 125, 255, .28) !important;
+    border-color: #5b8cff !important;
+    color: var(--vscode-foreground) !important;
+}
+
+.pathing-size-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pathing-size-row input[type="number"] {
+    width: 3.4em;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, #555);
+    padding: 2px 4px;
+    font: inherit;
+}
+
+.pathing-size-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.pathing-shapes button {
+    height: 28px;
+}
+
+.shape-glyph {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    background: #3aa0d8;
+}
+
+.pathing-shapes button.on .shape-glyph {
+    background: currentColor;
+}
+
+.shape-circle {
+    border-radius: 50%;
+}
+
+.shape-diamond {
+    width: 11px;
+    height: 11px;
+    transform: rotate(45deg);
 }
 
 .region-panel input {

@@ -23,9 +23,12 @@
 //!   around (a cliff's piece has its cell's bottom left corner's), or
 //!   (-1) at random 0-2 as World Editor's, on a corner its layer changed.
 //! - **Water, Dry**: water shown or not on the points.
-//! - **Pathing on, Pathing off** (`war3map.wpm`, four cells a terrain
-//!   cell): the brush's `flags` (2 no walking, 4 no flying, 8 no
-//!   building) set or cleared on the cells in it.
+//! - **Pathing replace, Pathing on, Pathing off** (`war3map.wpm`, four
+//!   cells a terrain cell, as HiveWE's `PathingBrush`): the brush's
+//!   `flags` (2 no walking, 4 no flying, 8 no building) replacing the
+//!   three, added or removed on the cells in it (circle, square or
+//!   diamond, snapped to the pathing grid), `0x80` kept in step with
+//!   no walking on dry land.
 
 use parser_rs::bin::Rawcode;
 use w3e_rs::{Point, Terrain};
@@ -65,10 +68,13 @@ pub enum Tool {
     /// Rings of waves around the middle (ours: World Editor's Ripple isn't
     /// known).
     Ripple,
+    /// HiveWE's `PathingBrush::Operation::replace`: the three pathing flags
+    /// (`NO_WALK | NO_FLY | NO_BUILD`) replaced by the brush's `flags`.
+    PathingReplace,
 }
 
 /// The tools by their code on the wire.
-pub const TOOLS: [Tool; 19] = [
+pub const TOOLS: [Tool; 20] = [
     Tool::Raise,
     Tool::Lower,
     Tool::Plateau,
@@ -88,7 +94,42 @@ pub const TOOLS: [Tool; 19] = [
     Tool::BoundaryOff,
     Tool::Noise,
     Tool::Ripple,
+    Tool::PathingReplace,
 ];
+
+/// The flags a pathing brush edits (`wpm_rs`: 2 no walking, 4 no flying, 8 no building).
+pub const PATHING_MASK: u8 = wpm_rs::NO_WALK | wpm_rs::NO_FLY | wpm_rs::NO_BUILD;
+
+/// Set in [`Brush::flags`] (bit 0, unused in `war3map.wpm`) for a diamond brush.
+pub const SHAPE_DIAMOND: u8 = 0x01;
+
+/// World Editor's and HiveWE's brush shapes (`Brush::Shape`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shape {
+    #[default]
+    Circle = 0,
+    Square = 1,
+    Diamond = 2,
+}
+
+impl Shape {
+    pub fn from_byte(b: u8) -> Shape {
+        match b {
+            1 => Shape::Square,
+            2 => Shape::Diamond,
+            _ => Shape::Circle,
+        }
+    }
+
+    /// How far `(dx, dy)` is from the brush's middle, by its shape.
+    pub fn distance(self, dx: f32, dy: f32) -> f32 {
+        match self {
+            Shape::Circle => (dx * dx + dy * dy).sqrt(),
+            Shape::Square => dx.abs().max(dy.abs()),
+            Shape::Diamond => dx.abs() + dy.abs(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Brush {
@@ -112,10 +153,21 @@ pub struct Brush {
 }
 
 impl Brush {
+    /// Its shape: a diamond ([`SHAPE_DIAMOND`] in `flags`), a square, else a circle.
+    pub fn shape(&self) -> Shape {
+        if self.flags & SHAPE_DIAMOND != 0 {
+            Shape::Diamond
+        } else if self.square {
+            Shape::Square
+        } else {
+            Shape::Circle
+        }
+    }
+
     /// How far `(dx, dy)` is from the brush's middle, by its shape: a
-    /// circle's distance, a square's larger of the two.
+    /// circle's distance, a square's larger of the two, a diamond's sum.
     pub fn distance(&self, dx: f32, dy: f32) -> f32 {
-        if self.square { dx.abs().max(dy.abs()) } else { (dx * dx + dy * dy).sqrt() }
+        self.shape().distance(dx, dy)
     }
 }
 
@@ -399,7 +451,7 @@ impl Edits {
                     Tool::Water => p.set_has_water(v, true),
                     Tool::Dry => p.set_has_water(v, false),
                     // Not the terrain's: `pathing`; the ramps above.
-                    Tool::PathingOn | Tool::PathingOff | Tool::Ramp | Tool::BoundaryOn | Tool::BoundaryOff => {}
+                    Tool::PathingReplace | Tool::PathingOn | Tool::PathingOff | Tool::Ramp | Tool::BoundaryOn | Tool::BoundaryOff => {}
                 }
             }
         }
@@ -460,23 +512,48 @@ impl Edits {
         }
     }
 
-    /// Lays a pathing brush at `(x, y)` (terrain cells) on `p`: its
-    /// `flags` set (`PathingOn`) or cleared on the cells within it.
+    /// Lays a pathing brush at `(x, y)` (terrain cells) on `p`, snapped to
+    /// the pathing grid (four cells a terrain cell, as HiveWE's
+    /// `PathingBrush`): its `flags` replacing the three (`PathingReplace`),
+    /// added (`PathingOn`) or removed (`PathingOff`) on the cells in its
+    /// shape, `0x80` kept in step with `NO_WALK` on dry land.
     pub fn pathing(&mut self, p: &mut wpm_rs::Pathing, x: f32, y: f32, brush: &Brush, start: bool) {
         if start || self.stroke.is_none() {
             self.end();
             self.stroke = Some(Stroke { before: Snapshot::Pathing(p.cells.clone()), start: None });
         }
-        // Four pathing cells a terrain cell; a cell's middle at +0.5.
-        let (cx, cy, r) = (x * 4.0, y * 4.0, (brush.size * 2.0).max(0.5));
+        let n = (brush.size * 4.0).round().max(1.0) as i64;
+        let x0 = (x * 4.0 - n as f32 / 2.0 + 0.5).floor() as i64;
+        let y0 = (y * 4.0 - n as f32 / 2.0 + 0.5).floor() as i64;
+        let c = (n - 1) as f32 / 2.0;
+        let limit = (n / 2) as f32 + 1e-4;
+        let mask = brush.flags & PATHING_MASK;
         let (w, h) = (p.width as i64, p.height as i64);
-        for py in ((cy - r).floor() as i64).max(0)..=((cy + r).ceil() as i64).min(h - 1) {
-            for px in ((cx - r).floor() as i64).max(0)..=((cx + r).ceil() as i64).min(w - 1) {
-                if brush.distance(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy) > r {
+        for j in 0..n {
+            let py = y0 + j;
+            if py < 0 || py >= h {
+                continue;
+            }
+            for i in 0..n {
+                let px = x0 + i;
+                if px < 0 || px >= w {
                     continue;
                 }
-                let c = &mut p.cells[(py * w + px) as usize];
-                if brush.tool == Tool::PathingOn { *c |= brush.flags } else { *c &= !brush.flags }
+                if brush.distance(i as f32 - c, j as f32 - c) > limit {
+                    continue;
+                }
+                let cell = &mut p.cells[(py * w + px) as usize];
+                match brush.tool {
+                    Tool::PathingReplace => *cell = (*cell & !PATHING_MASK) | mask,
+                    Tool::PathingOn => *cell |= mask,
+                    Tool::PathingOff => *cell &= !mask,
+                    _ => {}
+                }
+                if *cell & wpm_rs::NO_WALK != 0 && *cell & wpm_rs::NO_WATER != 0 {
+                    *cell |= wpm_rs::BOUNDARY;
+                } else {
+                    *cell &= !wpm_rs::BOUNDARY;
+                }
             }
         }
         self.dirty.pathing = true;

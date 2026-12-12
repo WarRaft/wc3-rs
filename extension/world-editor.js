@@ -174,16 +174,47 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div>
 <div id="tools" class="tools" hidden>
   <div id="tool-buttons" class="tool-buttons"></div>
-  <label id="shape-label">Shape <select id="shape"><option value="circle">Circle</option><option value="square">Square</option></select></label>
+  <label id="shape-label">Shape <select id="shape"><option value="circle">Circle</option><option value="square">Square</option><option value="diamond">Diamond</option></select></label>
   <label id="size-label">Size <span id="size-value"></span><input id="size" type="range" min="1" max="32" step="1"></label>
   <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
   <div id="textures" class="textures" hidden></div>
   <select id="cliff-types" hidden></select>
   <label id="variation-label" hidden>Variation <select id="variation"></select></label>
-  <div id="pathing-flags" class="pathing-flags" hidden>
-    <label><input type="checkbox" value="2"> No walking</label>
-    <label><input type="checkbox" value="4"> No flying</label>
-    <label><input type="checkbox" value="8"> No building</label>
+  <div id="pathing-panel" class="pathing-panel" hidden>
+    <div class="pathing-head">Brush Operation Type</div>
+    <div id="pathing-ops" class="pathing-ops">
+      <button type="button" data-op="pathingReplace" data-tip="Replace" data-more="Replaces the existing pathing when the brush is used">Replace</button>
+      <button type="button" data-op="pathingOn" data-tip="Add" data-more="Adds to the existing pathing any brush types selected">Add</button>
+      <button type="button" data-op="pathingOff" data-tip="Remove" data-more="Removes from the existing pathing all brush types selected">Remove</button>
+    </div>
+    <div class="pathing-head">Brush Type</div>
+    <div id="pathing-flags" class="pathing-types">
+      <button type="button" class="pathing-type pathing-walk" data-flag="2" data-tip="Unwalkable" data-more="Applies no walking (red)"><span class="pathing-icon"><i class="fa-solid fa-person-walking"></i></span><span>Walk</span></button>
+      <button type="button" class="pathing-type pathing-fly" data-flag="4" data-tip="Unflyable" data-more="Applies no flying (green)"><span class="pathing-icon"><i class="fa-solid fa-feather"></i></span><span>Fly</span></button>
+      <button type="button" class="pathing-type pathing-build" data-flag="8" data-tip="Unbuildable" data-more="Applies no building (blue)"><span class="pathing-icon"><i class="fa-solid fa-house"></i></span><span>Build</span></button>
+    </div>
+    <div class="pathing-head">Brush</div>
+    <div id="pathing-sizes" class="pathing-sizes">
+      <button type="button" data-size="1">1</button>
+      <button type="button" data-size="3">3</button>
+      <button type="button" data-size="5">5</button>
+      <button type="button" data-size="7">7</button>
+      <button type="button" data-size="9">9</button>
+      <button type="button" data-size="11">11</button>
+    </div>
+    <div class="pathing-size-row">
+      <input id="pathing-size-num" type="number" min="1" max="64" step="1" aria-label="Pathing brush size">
+      <input id="pathing-size" type="range" min="1" max="64" step="1" aria-label="Pathing brush size slider">
+    </div>
+    <div id="pathing-shapes" class="pathing-shapes">
+      <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
+      <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
+      <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
+    </div>
+    <div class="pathing-files">
+      <button type="button" id="pathing-import" data-tip="Import Pathing" data-more="Read pathing from a PNG, TGA or BMP picture (red no walking, green no flying, blue no building) or war3map.wpm"><i class="fa-solid fa-file-import"></i> Import…</button>
+      <button type="button" id="pathing-export" data-tip="Export Pathing" data-more="Save war3map.wpm as a PNG picture"><i class="fa-solid fa-file-export"></i> Export…</button>
+    </div>
   </div>
   <div id="region-panel" class="region-panel" hidden>
     <input id="region-name" type="text" placeholder="Region's name" disabled>
@@ -261,6 +292,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Ctrl + right drag</dt><dd>Turn the view</dd>
     <dt>Wheel</dt><dd>Zoom</dd>
     <dt>W A S D, arrows</dt><dd>Move the view</dd>
+    <dt>− / =</dt><dd>Smaller or larger brush</dd>
     <dt>G</dt><dd>The grid</dd>
     <dt>Home</dt><dd>All of the map</dd>
     <dt>P O R C B M N H F T</dt><dd>The layers over the map (the buttons above)</dd>
@@ -609,6 +641,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 }
             } else if (msg.type === 'corner') {
                 editor.corner = msg.corner
+            } else if (msg.type === 'pathingCell') {
+                editor.pathingCell = msg.pathingCell
             } else if (msg.type === 'cliffs') {
                 editor.cliffs = msg.cliffs
             } else if (msg.type === 'constants') {
@@ -662,6 +696,12 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                     ? window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, `war3map.${ext}`)), filters, saveLabel: 'Export', title: 'Export the object data'})
                     : window.showOpenDialog({canSelectMany: false, filters, openLabel: 'Import', title: "Import object data in place of the map's"}).then(u => u?.[0])
                 asked.then(uri => uri && panel.webview.postMessage({type: 'objectFile', action: msg.action, kind: msg.kind, path: uri.fsPath}))
+            } else if (msg.type === 'pathingFile') {
+                // HiveWE's Export Pathing and Import Pathing: a PNG picture (or war3map.wpm).
+                const asked = msg.action === 'export'
+                    ? window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, 'pathing_map.png')), filters: {'PNG image': ['png'], 'Pathing map': ['wpm']}, saveLabel: 'Export', title: 'Export the pathing map'})
+                    : window.showOpenDialog({canSelectMany: false, defaultUri: Uri.file(editor.root), filters: {'Pathing image or WPM': ['png', 'tga', 'bmp', 'jpg', 'jpeg', 'gif', 'webp', 'wpm']}, openLabel: 'Import', title: 'Import pathing onto the map'}).then(u => u?.[0])
+                asked.then(uri => uri && panel.webview.postMessage({type: 'pathingFile', action: msg.action, path: uri.fsPath}))
             } else if (msg.type === 'openModel') {
                 // A model field's eye: the model (the project's game files, its roots over them) in the model viewer.
                 editor.openedModel = msg.name

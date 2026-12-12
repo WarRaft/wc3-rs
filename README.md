@@ -1894,8 +1894,8 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   where 17 is), only where a texture is new or a layer changes; or a fixed
   number (ground 0–17, cliff 0–7). Noise (WE's Apply Height Noise),
   Ripple (ours: rings, a wave each half radius, falling to the edge).
-  Circle or Square (`Brush::distance`). Tests: `brush` takes `cells`,
-  `corner` asks a corner's state.
+  Circle, Square or Diamond (`Brush::distance`; `−` / `=` changes the size). Tests: `brush` takes `cells`,
+  `corner` asks a corner's state, `pathingCell` a pathing cell's flags.
 - **Things** (6b): the object palette (every type, the game's and the
   map's, WE's names and groups, hidden ones left out; icons lazily, 64 a
   request, ≤32 px, `names::plain` without colours); Place (facing 270°, a
@@ -1922,8 +1922,14 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   until said gone.
 - **Regions** (6c): click picks the last drawn over the point; drag draws
   `Region 000`… in its own colour; inside moves, Shift moves the nearest
-  corner; WE's 32-unit grid; rename as typed; Delete. **Pathing brushes**:
-  no walk/fly/build set or cleared, four cells a terrain cell.
+  corner; WE's 32-unit grid; rename as typed; Delete. **Pathing brush**
+  (as HiveWE's Pathing Palette): Replace, Add or Remove of no walk / fly /
+  build, sized in pathing cells (1–64, four a terrain cell; presets 1, 3,
+  5, 7, 9, 11), Circle, Square or Diamond, snapped to the 32-unit grid and
+  previewed cell by cell on ground and cliffs; `0x80` kept in step with
+  `NO_WALK` on dry land (1.26a amphibious pathing); Export / Import as a
+  north-up PNG picture (`PathingExport`, `PathingImport`, water and blight
+  kept).
 - **Cameras** (6d): the list; click picks the nearest target or eye on
   screen; drag moves the target (height over ground kept). New from view
   (`Camera 001`…: target where the view looks, distance, rotation 90° −

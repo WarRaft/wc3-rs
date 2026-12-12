@@ -24,7 +24,7 @@
 //! |------|---------|------|
 //! | 1 | `Hello` | nothing: the page (re)loaded; answered by `Map` or `Error` |
 //! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers); answered by `Picked` |
-//! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` a square (else a circle); answered by what changed (`Ground`, `Cliffs`, `Terrain`) and `State` |
+//! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` shape (0 circle, 1 square, 2 diamond); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
 //! | 4 | `StrokeEnd` | the mouse let go; answered by `State` |
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
@@ -78,6 +78,8 @@
 //! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells, the tileset's letter, the ground tile it's of; answered as `Reload` |
 //! | 59 | `SaveInto` | the files a `Save` found in none of the roots (`Missing`) saved into this root (a path: a folder or a map); answered as `Save` |
 //! | 58 | `ObjectImport` | `u8` kind, a path on disk: object data read from there in place of the kind's; answered by `ObjectList` and `State` |
+//! | 61 | `PathingExport` | a path on disk: `war3map.wpm` written there as a PNG picture (red no walking, green no flying, blue no building, north up), or as `.wpm`; answered by `State` |
+//! | 62 | `PathingImport` | a path on disk: pathing read from a picture of the map's pathing size (or `.wpm`) onto `war3map.wpm`; answered by `Overlays` and `State` |
 //! | 55 | `ConstantsAsk` | `u8` which (0 the gameplay constants, 1 the game interface: `constants::BOOKS`); answered by `Constants` |
 //! | 56 | `ConstantSet` | `u8` which, a field's id (`custom`: 1 the map's own, 0 the game's), its value; answered by `Constants` and `State` |
 //! | 22 | `TilePathing` | the tile pather's: `u8` a tile's index in the terrain's list, `u8` what it forbids (`wpm` flags: 2 walking, 4 flying, 8 building); answered by `Overlays` and `State` |
@@ -208,6 +210,8 @@ pub(crate) mod kind {
     pub const OBJECT_IMPORT: u8 = 58;
     pub const SAVE_INTO: u8 = 59;
     pub const NEW_MAP: u8 = 60;
+    pub const PATHING_EXPORT: u8 = 61;
+    pub const PATHING_IMPORT: u8 = 62;
     pub const MISSING: u8 = 161;
     pub const PASTED: u8 = 159;
     pub const MAP_FOUND: u8 = 158;
@@ -356,6 +360,10 @@ pub enum ClientMsg {
     SaveInto { root: String },
     /// Kind 60.
     NewMap { root: String, width: u32, height: u32, tileset: String, fill: String },
+    /// Kind 61.
+    PathingExport { path: String },
+    /// Kind 62.
+    PathingImport { path: String },
 }
 
 /// A tile the tile setter offers: its id, name, tileset's letter (its
@@ -740,9 +748,15 @@ impl ClientMsg {
                 let (size, strength) = (r.f32()?, r.f32()?);
                 let texture = r.string()?;
                 let cliff = r.u32()? as i32;
-                let flags = r.u8()?;
+                let mut flags = r.u8()?;
                 let variation = r.u32()? as i32;
-                let square = r.u8()? != 0;
+                let shape = crate::edit::Shape::from_byte(r.u8()?);
+                let square = shape == crate::edit::Shape::Square;
+                if shape == crate::edit::Shape::Diamond {
+                    flags |= crate::edit::SHAPE_DIAMOND;
+                } else {
+                    flags &= !crate::edit::SHAPE_DIAMOND;
+                }
                 let texture = parser_rs::bin::Rawcode::parse(&texture);
                 Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, square } })
             }
@@ -833,6 +847,8 @@ impl ClientMsg {
             kind::OBJECT_DELETE => Some(ClientMsg::ObjectDelete { kind: r.u8()?, id: r.string()? }),
             kind::SAVE_INTO => Some(ClientMsg::SaveInto { root: r.string()? }),
             kind::NEW_MAP => Some(ClientMsg::NewMap { root: r.string()?, width: r.u32()?, height: r.u32()?, tileset: r.string()?, fill: r.string()? }),
+            kind::PATHING_EXPORT => Some(ClientMsg::PathingExport { path: r.string()? }),
+            kind::PATHING_IMPORT => Some(ClientMsg::PathingImport { path: r.string()? }),
             kind::SOUND_NEW => Some(ClientMsg::SoundNew { file: r.string()? }),
             kind::SOUND_SET => Some(ClientMsg::SoundSet { index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
@@ -860,9 +876,9 @@ impl ClientMsg {
                 w.f32(brush.strength);
                 w.string(&brush.texture.map(|t| t.to_string()).unwrap_or_default());
                 w.u32(brush.cliff as u32);
-                w.u8(brush.flags);
+                w.u8(brush.flags & !crate::edit::SHAPE_DIAMOND);
                 w.u32(brush.variation as u32);
-                w.u8(brush.square as u8);
+                w.u8(brush.shape() as u8);
                 kind::BRUSH
             }
             ClientMsg::StrokeEnd => kind::STROKE_END,
@@ -942,6 +958,14 @@ impl ClientMsg {
                 w.u8(*kind);
                 w.string(path);
                 kind::OBJECT_IMPORT
+            }
+            ClientMsg::PathingExport { path } => {
+                w.string(path);
+                kind::PATHING_EXPORT
+            }
+            ClientMsg::PathingImport { path } => {
+                w.string(path);
+                kind::PATHING_IMPORT
             }
             ClientMsg::ConstantsAsk { book } => {
                 w.u8(*book);

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['close-blocks']
+const CURRENT = ['pathing-brush']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,60 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'pathing-brush', editor: true, run: async () => {
+            log('The pathing brush (as HiveWE\'s Pathing Palette): Replace, Add and Remove on the quarter-tile grid, Circle / Square / Diamond, 0x80 kept in step on dry land (1.26a), Export and Import as a PNG picture, Undo and Save')
+            await until(() => we.overlays?.pathing > 0, 'the pathing read', 30000)
+            const page = m => we.panel.webview.postMessage(m)
+            const cellInfo = async (x, y) => {
+                we.pathingCell = undefined
+                page({type: 'pathingCell', x, y})
+                return await until(() => we.pathingCell, `pathingCell (${x}, ${y})`)
+            }
+            const info0 = await cellInfo(0, 0)
+            const [tx, ty] = [Math.floor(info0.width / 2), Math.floor(info0.height / 2)]
+            const cellAt = async (x, y) => (await cellInfo(x, y)).flags
+            const mid = await cellAt(tx, ty)
+            const cx = (tx + 0.25) / 4, cy = (ty + 0.25) / 4
+
+            // Size 1 pathing cell, Replace with No flying (4) alone: only (tx, ty) changes, walk/build cleared.
+            const v0 = we.overlays
+            page({type: 'brush', brush: {tool: 'pathingReplace', pathingSize: 1, flags: 4, shape: 'circle'}, cells: [[cx, cy]]})
+            await until(() => we.overlays !== v0 && we.state?.dirty, '1x1 Replace painted')
+            const afterReplace = await cellAt(tx, ty)
+            check((afterReplace & 14) === 4 && (afterReplace & 0x80) === 0, `1x1 Replace set no-fly alone and cleared 0x80 (${afterReplace})`)
+
+            // Add No walking (2): on dry land (0x40), 0x80 is set with it; on water, not.
+            const v1 = we.overlays
+            page({type: 'brush', brush: {tool: 'pathingOn', pathingSize: 1, flags: 2, shape: 'circle'}, cells: [[cx, cy]]})
+            await until(() => we.overlays !== v1, '1x1 Add painted')
+            const afterAdd = await cellAt(tx, ty)
+            check((afterAdd & 14) === 6 && (((afterAdd & 0x40) !== 0) === ((afterAdd & 0x80) !== 0)), `Add kept no-fly, added no-walk, synced 0x80 (${afterAdd})`)
+
+            // Remove No walking (2) with a Diamond of size 3: (tx, ty) loses no-walk and 0x80, keeps no-fly.
+            const v2 = we.overlays
+            page({type: 'brush', brush: {tool: 'pathingOff', pathingSize: 3, flags: 2, shape: 'diamond'}, cells: [[cx, cy]]})
+            await until(() => we.overlays !== v2, '3x3 Diamond Remove painted')
+            const afterRemove = await cellAt(tx, ty)
+            check((afterRemove & 14) === 4 && (afterRemove & 0x80) === 0, `Remove cleared no-walk and 0x80 (${afterRemove})`)
+
+            // Export as PNG and Import back, then Undo all four edits.
+            const png = path.join(out, 'pathing_map.png')
+            we.state = undefined
+            page({type: 'pathingFile', action: 'export', path: png})
+            await until(() => we.state?.message?.includes('Exported'), 'PNG exported')
+            check(fs.existsSync(png) && fs.statSync(png).size > 32, 'pathing_map.png written')
+            const v3 = we.overlays
+            page({type: 'pathingFile', action: 'import', path: png})
+            await until(() => we.overlays !== v3, 'PNG imported back')
+            check((await cellAt(tx, ty)) === afterRemove, 'imported PNG matches exported pathing')
+
+            for (let i = 0; i < 4; i++) {
+                const prev = we.overlays
+                page({type: 'undo'})
+                await until(() => we.overlays !== prev, `undo ${i + 1}`)
+            }
+            check((await cellAt(tx, ty)) === mid, `undone back to original (${mid})`)
+        }},
         {name: 'preview-glow', run: async () => {
             log('A preview with a transparent background (as made for the site): additive light (a glow, particles\' quads) its brightness of opacity, no black boxes. Power Generator (CrystalShield): drawn over black and over white, its still written')
             const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')

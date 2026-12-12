@@ -356,6 +356,56 @@ fn the_pathing_made_again_on_save_with_the_paint_over_it() {
 }
 
 #[test]
+fn pathing_replace_export_import_undo_and_save() {
+    let dir = TestDir::new("session-pathing-palette");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let initial = wpm_rs::Pathing { version: 0, width: 8, height: 4, cells: vec![wpm_rs::NO_WATER | wpm_rs::NO_WALK | wpm_rs::BOUNDARY; 32] };
+    dir.write("map/war3map.wpm", &initial.to_bytes().unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+
+    // 1x1 Replace at (1.1, 0.6) -> cell (4, 2): clears NO_WALK and 0x80, sets NO_FLY alone.
+    let replace = crate::edit::Brush { tool: crate::edit::Tool::PathingReplace, size: 0.25, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_FLY, variation: -1, square: false };
+    s.brush([1.1, 0.6, 9.0], down, &replace, true);
+    s.stroke_end();
+    assert_eq!(s.placed.pathing.as_ref().unwrap().cell(4, 2), Some(wpm_rs::NO_WATER | wpm_rs::NO_FLY));
+    assert_eq!(s.placed.pathing.as_ref().unwrap().cell(3, 2), Some(wpm_rs::NO_WATER | wpm_rs::NO_WALK | wpm_rs::BOUNDARY));
+    let after_brush = s.placed.pathing.as_ref().unwrap().cells.clone();
+
+    // Exported as a PNG (north up), painted over in the picture, imported back (water kept, 0x80 in step), undone.
+    let png_path = dir.path().join("pathing_map.png");
+    let exported = s.pathing_export(&png_path.display().to_string());
+    assert!(matches!(exported.last(), Some(ServerMsg::State(st)) if st.message.contains("Exported 8 by 4")), "{exported:?}");
+    let mut rgba = vec![0u8; 8 * 4 * 4];
+    for px in rgba.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    rgba[0..4].copy_from_slice(&[0, 0, 255, 255]); // image row 0, x 0 -> cell (0, 3): NO_BUILD
+    rgba[4..8].copy_from_slice(&[255, 0, 0, 255]); // image row 0, x 1 -> cell (1, 3): NO_WALK (+ 0x80 on dry land)
+    std::fs::write(&png_path, crate::png::encode(8, 4, &rgba)).unwrap();
+    let imported = s.pathing_import(&png_path.display().to_string());
+    assert!(matches!(&imported[..], [ServerMsg::Overlays(_), ServerMsg::State(st)] if st.message.contains("Imported 8 by 4")), "{imported:?}");
+    let now = s.placed.pathing.as_ref().unwrap();
+    assert_eq!(now.cell(0, 3), Some(wpm_rs::NO_WATER | wpm_rs::NO_BUILD));
+    assert_eq!(now.cell(1, 3), Some(wpm_rs::NO_WATER | wpm_rs::NO_WALK | wpm_rs::BOUNDARY));
+    assert_eq!(now.cell(2, 3), Some(wpm_rs::NO_WATER));
+
+    // Wrong size refused.
+    let wrong = dir.path().join("wrong.png");
+    std::fs::write(&wrong, crate::png::encode(4, 4, &vec![0u8; 4 * 4 * 4])).unwrap();
+    assert!(matches!(s.pathing_import(&wrong.display().to_string()).last(), Some(ServerMsg::State(st)) if st.message.contains("4 by 4")));
+
+    // Undo import -> back to after_brush; save -> war3map.wpm keeps the brush's paint over made_pathing.
+    s.undo(false);
+    assert_eq!(s.placed.pathing.as_ref().unwrap().cells, after_brush);
+    save(&mut s);
+    let saved = wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap();
+    assert_eq!(saved.cell(4, 2), Some(wpm_rs::NO_WATER | wpm_rs::NO_FLY));
+}
+
+#[test]
 fn a_change_on_disk_taken_in_unless_the_editor_has_its_own() {
     let dir = TestDir::new("session-disk");
     dir.write("wc3.bni", b"[map]\nroot=map\n");

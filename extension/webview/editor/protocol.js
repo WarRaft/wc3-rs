@@ -75,6 +75,8 @@ const EditorProtocol = (() => {
         CONSTANTS: 160,
         OBJECT_EXPORT: 57,
         OBJECT_IMPORT: 58,
+        PATHING_EXPORT: 61,
+        PATHING_IMPORT: 62,
         PASTED: 159,
         MAP_FOUND: 158,
         IMPORT_PREVIEW_ANSWER: 154,
@@ -97,7 +99,7 @@ const EditorProtocol = (() => {
     }
 
     /** The tools by their code (`edit::TOOLS`). */
-    const TOOLS = ['raise', 'lower', 'plateau', 'smooth', 'texture', 'cliffUp', 'cliffDown', 'water', 'dry', 'pathingOn', 'pathingOff', 'ramp', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff', 'noise', 'ripple']
+    const TOOLS = ['raise', 'lower', 'plateau', 'smooth', 'texture', 'cliffUp', 'cliffDown', 'water', 'dry', 'pathingOn', 'pathingOff', 'ramp', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff', 'noise', 'ripple', 'pathingReplace']
 
     const utf8 = new TextDecoder()
     const utf8Out = new TextEncoder()
@@ -229,7 +231,7 @@ const EditorProtocol = (() => {
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PICK)
         },
-        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), square}. */
+        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), shape ('circle' | 'square' | 'diamond')}. */
         brush(start, origin, dir, brush) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
@@ -237,9 +239,10 @@ const EditorProtocol = (() => {
             for (const v of [...origin, ...dir, brush.size, brush.strength]) w.f32(v)
             w.string(brush.texture ?? '')
             w.u32(brush.cliff ?? -1)
-            w.u8(brush.flags ?? 0)
+            w.u8((brush.flags ?? 0) & ~1)
             w.u32(brush.variation ?? -1)
-            w.u8(brush.square ? 1 : 0)
+            const shape = brush.shape === 'diamond' ? 2 : (brush.shape === 'square' || brush.square) ? 1 : 0
+            w.u8(shape)
             return w.frame(KIND.BRUSH)
         },
         strokeEnd: () => new Writer().frame(KIND.STROKE_END),
@@ -379,6 +382,18 @@ const EditorProtocol = (() => {
             w.u8(kind)
             w.string(path)
             return w.frame(KIND.OBJECT_IMPORT)
+        },
+        /** `war3map.wpm` exported as a PNG picture (or `.wpm`) to `path` (HiveWE's Export Pathing). */
+        pathingExport(path) {
+            const w = new Writer()
+            w.string(path)
+            return w.frame(KIND.PATHING_EXPORT)
+        },
+        /** Pathing imported onto `war3map.wpm` from `path` (HiveWE's Import Pathing). */
+        pathingImport(path) {
+            const w = new Writer()
+            w.string(path)
+            return w.frame(KIND.PATHING_IMPORT)
         },
         /** The gameplay constants (`book` 0) or the game interface (1). */
         constantsAsk(book) {

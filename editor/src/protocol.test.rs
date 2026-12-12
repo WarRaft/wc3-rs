@@ -66,6 +66,23 @@ fn edits_round_trip() {
         ClientMsg::SoundDelete { index: 2 },
         ClientMsg::SoundPlay { file: "a.wav".into() },
         ClientMsg::ThingSet { file: 0, index: 2, field: "scale_x".into(), value: 1.5 },
+        ClientMsg::Brush {
+            start: false,
+            origin: [2.0, 3.0, 4.0],
+            dir: [0.0, 0.0, -1.0],
+            brush: crate::edit::Brush {
+                tool: crate::edit::Tool::PathingReplace,
+                size: 0.75,
+                strength: 0.0,
+                texture: None,
+                cliff: -1,
+                flags: wpm_rs::NO_WALK | crate::edit::SHAPE_DIAMOND,
+                variation: -1,
+                square: false,
+            },
+        },
+        ClientMsg::PathingExport { path: "/a/pathing.png".into() },
+        ClientMsg::PathingImport { path: "/a/pathing.png".into() },
     ] {
         let frame = msg.encode();
         let (kind, body) = read_frame(&mut &frame[..]).unwrap().unwrap();

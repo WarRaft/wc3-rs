@@ -505,6 +505,82 @@ impl Session {
         vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("{id}'s pathing set on {} cells.", cells.len())))]
     }
 
+    /// Exports `war3map.wpm` to `path` (HiveWE's Export Pathing): a north-up
+    /// PNG picture (red no walking, green no flying, blue no building), or
+    /// the binary `.wpm` when `path` ends with `.wpm`.
+    pub fn pathing_export(&self, path: &str) -> Vec<ServerMsg> {
+        let Some(p) = self.placed.pathing.as_ref() else {
+            return vec![ServerMsg::State(self.state("The map has no war3map.wpm to export.".into()))];
+        };
+        let is_wpm = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("wpm"));
+        let bytes = if is_wpm {
+            p.to_bytes().map_err(|e| e.to_string())
+        } else {
+            Ok(crate::png::encode(p.width, p.height, &p.to_rgba()))
+        };
+        let message = match bytes.and_then(|b| std::fs::write(path, b).map_err(|e| format!("{path}: {e}"))) {
+            Ok(()) => format!("Exported {} by {} pathing cells to {path}.", p.width, p.height),
+            Err(e) => format!("Not exported: {e}"),
+        };
+        vec![ServerMsg::State(self.state(message))]
+    }
+
+    /// Imports pathing from `path` (HiveWE's Import Pathing: an image of
+    /// `width` by `height`, north up, red > 250 no walking, green > 250 no
+    /// flying, blue > 250 no building; or a `.wpm` file) onto `war3map.wpm`;
+    /// water and blight kept, `0x80` kept in step with `NO_WALK` on dry land;
+    /// an undo.
+    pub fn pathing_import(&mut self, path: &str) -> Vec<ServerMsg> {
+        let Some((pw, ph)) = self.placed.pathing.as_ref().map(|p| (p.width, p.height)) else {
+            return vec![ServerMsg::State(self.state("The map has no war3map.wpm to replace.".into()))];
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
+        };
+        if bytes.starts_with(&wpm_rs::MAGIC) {
+            let imported = match wpm_rs::parse(&bytes) {
+                Ok(p) => p,
+                Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
+            };
+            if (imported.width, imported.height) != (pw, ph) {
+                return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", imported.width, imported.height)))];
+            }
+            let p = self.placed.pathing.as_mut().expect("checked");
+            self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
+            p.cells = imported.cells;
+            return vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))];
+        }
+        let tex = wc3_server::texture::decode(&bytes);
+        let Some(mip) = tex.mips.first().filter(|m| !m.rgba.is_empty()) else {
+            let why = if tex.error.is_empty() { "couldn't decode the picture".into() } else { tex.error };
+            return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {why}")))];
+        };
+        if (mip.width, mip.height) != (pw, ph) {
+            return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", mip.width, mip.height)))];
+        }
+        let p = self.placed.pathing.as_mut().expect("checked");
+        self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
+        let (w, h) = (pw as usize, ph as usize);
+        for y in 0..h {
+            let img_row = h - 1 - y;
+            for x in 0..w {
+                let px = &mip.rgba[(img_row * w + x) * 4..][..4];
+                let mask = (if px[0] > 250 { wpm_rs::NO_WALK } else { 0 })
+                    | (if px[1] > 250 { wpm_rs::NO_FLY } else { 0 })
+                    | (if px[2] > 250 { wpm_rs::NO_BUILD } else { 0 });
+                let cell = &mut p.cells[y * w + x];
+                *cell = (*cell & !crate::edit::PATHING_MASK) | mask;
+                if *cell & wpm_rs::NO_WALK != 0 && *cell & wpm_rs::NO_WATER != 0 {
+                    *cell |= wpm_rs::BOUNDARY;
+                } else {
+                    *cell &= !wpm_rs::BOUNDARY;
+                }
+            }
+        }
+        vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))]
+    }
+
     /// Everything placed, placed again on the terrain as it is: the
     /// models and textures the page hasn't (`Objects`), then where each
     /// stands (`Instances`).
@@ -588,7 +664,7 @@ impl Session {
         let Some([x, y, _]) = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir)) else {
             return vec![ServerMsg::State(self.state(String::new()))];
         };
-        if matches!(brush.tool, crate::edit::Tool::PathingOn | crate::edit::Tool::PathingOff) {
+        if matches!(brush.tool, crate::edit::Tool::PathingReplace | crate::edit::Tool::PathingOn | crate::edit::Tool::PathingOff) {
             let Some(pathing) = self.placed.pathing.as_mut() else {
                 return vec![ServerMsg::State(self.state("The map has no war3map.wpm to paint.".into()))];
             };
