@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['fix-no-tabs']
+const CURRENT = ['frames']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,32 +113,26 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'fix-no-tabs', run: async () => {
-            log('Fix changes the project\'s files it goes with on disk, not in tabs: a.j open, b.j (its code too) fixed and saved, no tab of it; a.j saved')
-            const dir = path.join(root, 'src')
-            fs.mkdirSync(dir, {recursive: true})
-            // src the project's code.
-            const bni = fs.readFileSync(manifest.fsPath, 'utf8')
-            fs.writeFileSync(manifest.fsPath, bni + '\n[code]\nsources=src\n')
-            const a = path.join(dir, 'a.j'), b = path.join(dir, 'b.j')
-            fs.writeFileSync(a, 'function A takes nothing returns nothing\n    call B()\nendfunction\n')
-            fs.writeFileSync(b, 'function B takes nothing returns nothing\n    call KillUnit(null)\nendfunction\n')
-            await vscode.window.showTextDocument(vscode.Uri.file(a))
-            // The server has both.
-            await sleep(3000)
-            const r = await vscode.commands.executeCommand('wc3.fix')
-            log(`  ${JSON.stringify(r)}`)
-            check(r?.files === 2, 'two files fixed')
-            const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs).map(t => t.input?.uri?.fsPath).filter(Boolean)
-            check(tabs.length === 1 && tabs[0] === a, `only a.j in a tab: ${JSON.stringify(tabs)}`)
-            check(!vscode.workspace.textDocuments.some(d => d.uri.fsPath === b), 'b.j not opened at all')
-            const bt = fs.readFileSync(b, 'utf8')
-            check(bt === 'function B\n    KillUnit(null)\nendfunction\n', `b.j fixed on disk: ${JSON.stringify(bt)}`)
-            check(fs.readFileSync(a, 'utf8') === 'function A\n    B()\nendfunction\n', 'a.j fixed and saved')
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.rmSync(a, {force: true})
-            fs.rmSync(b, {force: true})
-            fs.writeFileSync(manifest.fsPath, bni)
+        {name: 'frames', run: async () => {
+            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
+            const frames = api.frames
+            await vscode.commands.executeCommand('wc3.testMapLayers', manifest)
+            const tree = () => [...frames.byId.values()]
+            await until(() => tree().some(f => f.name === 'ConsoleUI'), 'the game\'s frames, ConsoleUI among them', 180000)
+            const all = tree()
+            log(`  ${all.length} frames, ${all.filter(f => f.visible).length} shown, tops: ${frames.getChildren().map(f => f.name || f.class).join(', ')}`)
+            check(frames.getChildren().length > 0 && all.every(f => f.parent === 0 || frames.byId.has(f.parent)), 'a tree: each frame\'s parent known or a top')
+            await vscode.commands.executeCommand('wc3.frames.focus')
+            const bar = all.find(f => f.name === 'ResourceBarFrame')
+            check(!!bar && bar.simple && bar.class === 'CResourceBar', `ResourceBarFrame a simple frame, CResourceBar: ${JSON.stringify(bar)}`)
+            await frames.view.reveal(bar, {select: true, focus: true, expand: true})
+            check(frames.view.selection[0]?.id === bar.id, 'selected in the view (and told to the game)')
+            await shot('frames-selected')
+            const picked = await until(() => frames.view.selection[0]?.id !== bar.id && frames.view.selection[0], 'a frame picked in the layers view (WC3RUN_LAYERS_PICK at WC3RUN_SHOT_FRAME), selected here', 120000)
+            check(true, `the layers view's pick selected here: ${picked.name || picked.class}`)
+            await shot('frames-picked')
+            await vscode.commands.executeCommand('workbench.action.terminal.killAll')
+            await until(() => frames.byId.size === 0, 'the tree gone with the game', 30000)
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

@@ -380,7 +380,10 @@ script with errors isn't run. `wc3 test [name] [--project <path>]`
 `test_map::prepare`), the
 button in the title of every file of a project (`wc3.inProject`: a
 `wc3.bni` above the active file), the World Editor's Test map (saves
-first).
+first). The game is told the editor's port (`WC3RUN_INSPECT`):
+its UI's frames in the view "WC3 Frames" (`extension/frames.js`) while it
+runs; Test Map with Layers (`wc3.testMapLayers`) also opens wc3-run's
+layers view, a frame selected in one picked in the other.
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
   `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run
