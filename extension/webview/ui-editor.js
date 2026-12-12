@@ -112,7 +112,7 @@ function formPoints() {
 }
 
 /** The textures a frame's class has the game set. */
-const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile']}
+const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile'], CSimpleButton: ['NormalTexture'], CCommandButton: ['NormalTexture']}
 
 function drawForm(force = false) {
     const form = document.getElementById('form')

@@ -42,7 +42,7 @@ const jassString = s => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replac
 const fdfString = s => `"${s.replace(/"/g, "'")}"`
 
 /** The textures a frame's class has the game set (wc3-run's inspector). */
-const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile']}
+const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile'], CSimpleButton: ['NormalTexture'], CCommandButton: ['NormalTexture']}
 
 /**
  * The code making the changes: JASS (`BlzFrame*`, what Reforged and
@@ -101,7 +101,8 @@ function code(byId, changes) {
                 lines.push(`${o?.name ? '' : '// '}SetPoint ${p.point}, "${o?.name ?? label(o)}", ${p.toPoint}, ${num(p.x)}, ${num(p.y)},`)
             }
         }
-        for (const t of f.textures) lines.push(`${t.field} ${fdfString(t.file)},`)
+        // A button's NormalTexture names a Texture of its own in FDF.
+        for (const t of f.textures) lines.push(t.field === 'NormalTexture' ? `// NormalTexture: a Texture with File ${fdfString(t.file)}` : `${t.field} ${fdfString(t.file)},`)
         if (f.model) lines.push(`BackgroundArt ${fdfString(f.model)},`)
         if (f.text) lines.push(`Text ${fdfString(f.text)},`)
         fdf.push(`${f.name ? '' : `// ${label(f)}\n`}${kind} "${f.name ?? ''}" {\n${lines.map(l => `    ${l}`).join('\n')}\n}`)
