@@ -41,8 +41,16 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
     let moves = if jass_rs::fix::kind("shared-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { shared(ws, &ids, &same) } else { Default::default() };
     let mut drop = empties(ws, &ids);
     drop.retain(|n| !kept.contains(n));
+    // What this Fix takes away: the wrappers of other files naming it
+    // aren't put where they're called (their text is what it was).
+    let mut gone: std::collections::HashSet<String> = same.keys().cloned().chain(drop.iter().cloned()).collect();
+    for fid in &ids {
+        gone.extend(ws.unused_names(fid).2);
+    }
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     let mut locations = Vec::new();
+    // Each file's wrappers, found once for every file.
+    let mut wrapped: std::collections::HashMap<String, Vec<jass_rs::fix::Wrapper>> = std::collections::HashMap::new();
     for fid in &ids {
         let Some((doc, _)) = ws.file(fid) else { continue };
         // Functions that needn't be first (`inline-function`,
@@ -107,7 +115,9 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.push(("boolean-compare", n));
             }
         }
-        let mut fixed = fixed(&first, ws.settings(fid), &outside(ws, fid));
+        let mut wrappers = outside_cached(ws, fid, &mut wrapped);
+        wrappers.retain(|w| !w.mentions(&gone));
+        let mut fixed = fixed(&first, ws.settings(fid), &wrappers);
         fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).
         if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
@@ -311,39 +321,46 @@ fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> 
 /// `doc` with the fixes on for it made. Text that isn't JASS as it's
 /// written (cJass's, textmacros' and `//! novjass` blocks' lines) is left
 /// as it is.
-pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix::Operator]) -> jass_rs::fix::Fixed {
+pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix::Wrapper]) -> jass_rs::fix::Fixed {
     match fixing(doc, project) {
         Some((dialect, on)) => jass_rs::fix::fix_with(&doc.text, dialect, on, outside),
         None => jass_rs::fix::Fixed { text: doc.text.clone(), counts: Vec::new() },
     }
 }
 
-/// The functions that only put operators to their parameters
-/// (`operator-call`) of the files file `id` sees but itself: the
-/// project's other code and the game's scripts (Blizzard.j's
-/// `GetBooleanAnd` ...), found by their bodies.
-pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Operator> {
-    operators_seen(ws, id, false)
+/// The functions that only pass their parameters on (`wrapper-call`) of
+/// the files file `id` sees but itself: the project's other code and the
+/// game's scripts (Blizzard.j's `SetDestructableInvulnerableBJ` ...),
+/// found by their bodies.
+pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Wrapper> {
+    wrappers_seen(ws, id, false)
 }
 
-/// The operators of the files file `id` sees, itself too when `all`.
-pub fn operators_seen(ws: &Workspace, id: &str, all: bool) -> Vec<jass_rs::fix::Operator> {
-    fn of(items: &[jass_rs::ast::TopLevel], src: &str, out: &mut Vec<jass_rs::fix::Operator>) {
-        for item in items {
-            match item {
-                jass_rs::ast::TopLevel::Function(f) => out.extend(jass_rs::fix::operator_of(f, src)),
-                jass_rs::ast::TopLevel::Library(l) => of(&l.items, src, out),
-                _ => {}
-            }
+/// [`outside`], each file's wrappers found once (`cache`).
+fn outside_cached(ws: &Workspace, id: &str, cache: &mut std::collections::HashMap<String, Vec<jass_rs::fix::Wrapper>>) -> Vec<jass_rs::fix::Wrapper> {
+    let mut out = Vec::new();
+    for (fid, doc, _) in ws.scope(id) {
+        if fid == id || doc.language != Language::Jass {
+            continue;
         }
+        if !cache.contains_key(fid) {
+            let found = ws.program(fid).map(|p| jass_rs::fix::wrappers_of(&p.items, &doc.text)).unwrap_or_default();
+            cache.insert(fid.to_string(), found);
+        }
+        out.extend(cache[fid].iter().cloned());
     }
+    out
+}
+
+/// The wrappers of the files file `id` sees, itself too when `all`.
+pub fn wrappers_seen(ws: &Workspace, id: &str, all: bool) -> Vec<jass_rs::fix::Wrapper> {
     let mut out = Vec::new();
     for (fid, doc, _) in ws.scope(id) {
         if (fid == id && !all) || doc.language != Language::Jass {
             continue;
         }
         if let Some(p) = ws.program(fid) {
-            of(&p.items, &doc.text, &mut out);
+            out.extend(jass_rs::fix::wrappers_of(&p.items, &doc.text));
         }
     }
     out

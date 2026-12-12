@@ -968,7 +968,7 @@ fn names_are_checked_across_the_project() {
     let r = messages(&mut ws);
     assert_eq!(r.get(&b), Some(&Vec::new()), "{r:?}");
     // A change that declares nothing new reports a.j alone.
-    ws.open(a.clone(), Some(tmp.0.join("p/a.j")), Language::Jass, 3, "function Helper takes integer n, integer m returns nothing\n    KillUnit(null)\nendfunction\nfunction Missing\nendfunction\n".into());
+    ws.open(a.clone(), Some(tmp.0.join("p/a.j")), Language::Jass, 3, "function Helper takes integer n, integer m returns nothing\n    KillUnit(null)\n    KillUnit(null)\nendfunction\nfunction Missing\nendfunction\n".into());
     let r = messages(&mut ws);
     assert_eq!(r.keys().collect::<Vec<_>>(), [&a], "{r:?}");
 }
@@ -1343,7 +1343,7 @@ fn imported_files_are_the_project_s() {
         ("game/README", ""),
         ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=src\n"),
         ("p/src/main.j", "//! import \"../../lib/Timers.j\"\n//! import \"nowhere.j\"\nfunction Main takes nothing returns timer\n    return NewTimer()\nendfunction\n"),
-        ("lib/Timers.j", "function NewTimer takes nothing returns timer\n    return CreateTimer()\nendfunction\n"),
+        ("lib/Timers.j", "function NewTimer takes nothing returns timer\n    local timer t = CreateTimer()\n    return t\nendfunction\n"),
     ]);
     let patch = tmp.0.join("game/War3Patch.mpq");
     crate::map::tests::make_map(&patch, &[("Scripts\\common.j", COMMON)]);

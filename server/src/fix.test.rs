@@ -208,6 +208,8 @@ fn the_same_functions_of_triggers_are_one_in_functions() {
             ("A.j".to_string(), "function Trig_A_Actions\n    ForGroup(null, function Trig_A_Func001A)\nendfunction\n".to_string()),
             ("B.j".to_string(), "function Trig_B_Actions\n    ForGroup(null, function Trig_A_Func001A)\nendfunction\n".to_string()),
             ("Trig_A_Func001A.j".to_string(), "function Trig_A_Func001A\n    RemoveUnit(GetEnumUnit())\nendfunction\n".to_string()),
+            // A's Actions only pass on: written there; B's name the copy gone: kept.
+            ("map.j".to_string(), "function main\n    ForGroup(null, function Trig_A_Func001A)\n    Trig_B_Actions()\nendfunction\n".to_string()),
         ]
     );
     assert!(answer.locations.iter().any(|l| l.id == id(&tmp, "src/functions/Trig_A_Func001A.j")));
