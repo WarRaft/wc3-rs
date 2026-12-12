@@ -10,8 +10,13 @@ const net = require('net')
 const VIEW = 'wc3.frames'
 
 /**
- * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[]}} Frame
+ * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
+ * @typedef {{field: string, file: string}} Texture
+ * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], layer: number | null, points: Point[], textures: Texture[]}} Frame
  */
+
+/** A simple frame's draw layers (a region's `layer`), as FDF names them. */
+const LAYERS = ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT']
 
 /** @implements {vscode.TreeDataProvider<Frame>} */
 class Frames {
@@ -60,20 +65,37 @@ class Frames {
     /** @param {Frame} f */
     getTreeItem(f) {
         const has = (this.kids.get(f.id) || []).length > 0
+        const region = f.layer !== null && f.layer !== undefined
         const item = new vscode.TreeItem(f.name || f.class, has ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
         item.id = String(f.id)
         const [l, b, r, t] = f.rect
         const size = `${round(r - l)} × ${round(t - b)}`
-        item.description = [f.name ? f.class : '', f.visible ? '' : 'hidden', size].filter(Boolean).join('  ')
-        item.iconPath = new vscode.ThemeIcon(f.visible ? (f.simple ? 'symbol-field' : 'symbol-class') : 'eye-closed')
+        const files = (f.textures || []).map(x => x.file.split('\\').pop())
+        item.description = [f.name ? f.class : '', region ? LAYERS[f.layer] : '', f.visible ? '' : 'hidden', size, ...files].filter(Boolean).join('  ')
+        item.iconPath = new vscode.ThemeIcon(!f.visible ? 'eye-closed' : region ? (f.class === 'CSimpleFontString' ? 'symbol-string' : 'symbol-color') : f.simple ? 'symbol-field' : 'symbol-class')
         const md = new vscode.MarkdownString()
         md.appendMarkdown(`**${f.name || '(no name)'}**${f.name ? `, context ${f.context}` : ''}\n\n`)
-        md.appendMarkdown(`${f.class} (${f.simple ? 'a simple frame' : 'a frame'})${f.visible ? '' : ', hidden'}\n\n`)
+        md.appendMarkdown(`${f.class} (${region ? `a region, layer ${LAYERS[f.layer]}` : f.simple ? 'a simple frame' : 'a frame'})${f.visible ? '' : ', hidden'}\n\n`)
         md.appendMarkdown(`left ${round(l)}, bottom ${round(b)}, right ${round(r)}, top ${round(t)}; ${size}\n\n`)
+        const lines = [...(f.points || []).map(p => this.setPoint(p)), ...(f.textures || []).map(x => `${x.field} "${x.file}",`)]
+        if (lines.length) md.appendCodeblock(lines.join('\n'), 'fdf')
         md.appendMarkdown(`\`0x${f.id.toString(16)}\``)
         item.tooltip = md
         item.contextValue = 'wc3.frame'
         return item
+    }
+
+    /**
+     * A point as FDF writes it: `SetPoint TOPLEFT, "Other", BOTTOMLEFT,
+     * x, y,` (a frame with no name: its class and address).
+     *
+     * @param {Point} p
+     */
+    setPoint(p) {
+        if (p.to === undefined) return `SetAbsPoint ${p.point}, ${p.x}, ${p.y},`
+        const o = this.byId.get(p.to)
+        const other = o?.name ? `"${o.name}"` : `${o?.class || 'unknown'} 0x${p.to.toString(16)}`
+        return `SetPoint ${p.point}, ${other}, ${p.toPoint}, ${p.x}, ${p.y},`
     }
 
     /** Listening for the game: its env. */

@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'frames', run: async () => {
-            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
+            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), their points and textures, a simple frame\'s regions, a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
             const frames = api.frames
             await vscode.commands.executeCommand('wc3.testMapLayers', manifest)
             const tree = () => [...frames.byId.values()]
@@ -125,12 +125,21 @@ async function steps(only) {
             await vscode.commands.executeCommand('wc3.frames.focus')
             const bar = all.find(f => f.name === 'ResourceBarFrame')
             check(!!bar && bar.simple && bar.class === 'CResourceBar', `ResourceBarFrame a simple frame, CResourceBar: ${JSON.stringify(bar)}`)
+            const tiles = all.filter(f => f.parent === all.find(c => c.name === 'ConsoleUI').id && f.class === 'CSimpleTexture')
+            log(`  ConsoleUI's textures: ${tiles.map(t => `${t.textures[0]?.file} ${frames.setPoint(t.points[0])}`).join('; ')}`)
+            check(tiles.length > 0 && tiles.every(t => t.layer === 2 && /HumanUITile0\d\.blp$/.test(t.textures[0]?.file) && t.points.length > 0), 'ConsoleUI\'s regions: its tiles, their files and points')
+            const back = all.find(f => f.class === 'CBackdropFrame' && f.textures.length === 2)
+            check(!!back && back.textures[0].field === 'BackdropBackground' && back.textures[1].field === 'BackdropEdgeFile', `a backdrop's background and edge: ${JSON.stringify(back?.textures)}`)
+            const said = frames.view.onDidChangeSelection(e => log(`  selection: ${e.selection.map(f => f.name || f.class).join(', ')}`))
             await frames.view.reveal(bar, {select: true, focus: true, expand: true})
             check(frames.view.selection[0]?.id === bar.id, 'selected in the view (and told to the game)')
             await shot('frames-selected')
-            const picked = await until(() => frames.view.selection[0]?.id !== bar.id && frames.view.selection[0], 'a frame picked in the layers view (WC3RUN_LAYERS_PICK at WC3RUN_SHOT_FRAME), selected here', 120000)
+            const picked = await until(() => frames.view.selection[0]?.name === 'ConsoleUI' && frames.view.selection[0], 'ConsoleUI picked in the layers view (WC3RUN_LAYERS_PICK at WC3RUN_SHOT_FRAME), selected here', 120000)
+            said.dispose()
             check(true, `the layers view's pick selected here: ${picked.name || picked.class}`)
             await shot('frames-picked')
+            await frames.view.reveal(tiles[0], {select: false, focus: false, expand: true})
+            await shot('frames-console-regions')
             await vscode.commands.executeCommand('workbench.action.terminal.killAll')
             await until(() => frames.byId.size === 0, 'the tree gone with the game', 30000)
         }},
