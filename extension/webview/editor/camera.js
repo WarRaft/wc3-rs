@@ -11,7 +11,8 @@
  *
  * Right drag moves it (the map follows the mouse, both ways), Ctrl +
  * right drag (or middle drag) turns it, the wheel brings it nearer or
- * further, the arrow keys and WASD move it (W and Up: forward).
+ * further, the arrow keys and WASD move it (W and Up: forward), and
+ * Page Up / Page Down raise or lower its height offset.
  *
  * The height it looks at is a function of where it looks and how far it
  * is, never of the time (nothing goes on after a move): the game's camera
@@ -81,6 +82,8 @@ const EditorCamera = (() => {
             this.game = false
             /** Whether the height it looks at was given (a thing looked at): kept till it's moved. */
             this.pinned = false
+            /** Vertical offset (cells) added to the target height, adjusted with Page Up / Page Down. */
+            this.heightOffset = 0
         }
 
         /** Looks at the middle of a map `w` by `h` cells, all of it in view, at 70°. */
@@ -92,6 +95,8 @@ const EditorCamera = (() => {
             // As much of it in view as HiveWE's 50° high showed at 0.9 of its size.
             this.distance = Math.min(Math.max(w, h) * 0.9 * Math.tan(25 * Math.PI / 180) / Math.tan(this.verticalFov() * Math.PI / 360), 1000)
             this.roll = 0
+            this.pinned = false
+            this.heightOffset = 0
             this.position[2] = this.heightAt(this.position[0], this.position[1])
         }
 
@@ -138,12 +143,22 @@ const EditorCamera = (() => {
             this.pinned = false
         }
 
+        /** Raises or lowers the view by `dz` (scaled with the distance). */
+        elevate(dz) {
+            const delta = dz * (this.distance / 75)
+            if (this.pinned) {
+                this.position[2] += delta
+                return
+            }
+            this.heightOffset = Math.max(-200, Math.min(200, this.heightOffset + delta))
+        }
+
         /** The height it looks at, from where it looks and how far it is (see above). */
         update() {
             if (this.pinned) return
             const [x, y] = this.position
             if (this.game) {
-                this.position[2] = this.heightAt(x, y)
+                this.position[2] = this.heightAt(x, y) + this.heightOffset
                 return
             }
             const d = this.direction
@@ -151,7 +166,14 @@ const EditorCamera = (() => {
             const ex = x - d[0] * this.distance
             const ey = y - d[1] * this.distance
             const above = this.heightAt(ex, ey) + 0.5 + d[2] * this.distance
-            this.position[2] = Math.max(this.smoothHeightAt(x, y, this.distance / SMOOTH), above)
+            const ground = this.smoothHeightAt(x, y, this.distance / SMOOTH)
+            const target = ground + this.heightOffset
+            if (target < above) {
+                this.position[2] = above
+                if (this.heightOffset < 0) this.heightOffset = Math.min(0, above - ground)
+            } else {
+                this.position[2] = target
+            }
         }
 
         turn(dx, dy) {

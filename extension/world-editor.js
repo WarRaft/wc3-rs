@@ -261,6 +261,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Ctrl + right drag</dt><dd>Turn the view</dd>
     <dt>Wheel</dt><dd>Zoom</dd>
     <dt>W A S D, arrows</dt><dd>Move the view</dd>
+    <dt>Page Up / Page Down</dt><dd>Raise or lower the camera</dd>
     <dt>G</dt><dd>The grid</dd>
     <dt>Home</dt><dd>All of the map</dd>
     <dt>P O R C B M N H F T</dt><dd>The layers over the map (the buttons above)</dd>
