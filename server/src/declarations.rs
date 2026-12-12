@@ -16,8 +16,9 @@ pub fn add(site: &str, json: &str) -> bool {
 }
 
 /// The editor's kept copy (`WC3_DECLARATIONS`, VS Code's: `{site,
-/// version, names: {name: row or null}}`) added: for `wc3 mcp`, which
-/// the editor starts with it. False without it.
+/// version, names: {name: row or null}}`) added: for `wc3 mcp` (the
+/// editor's path, else the one it finds in the extension's storage).
+/// False without it.
 pub fn load(path: &std::path::Path) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else { return false };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };

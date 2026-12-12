@@ -132,7 +132,9 @@ Open, in priority order (details in the sections below):
   again. In the background (the start, each hour) the site's `GET
   /api/declarations/version`; only when it changed, the `rev`s of those
   kept, the changed asked again (`WC3: Check the Game's Declarations`
-  now). `wc3 mcp` reads the kept file (`WC3_DECLARATIONS`). Not built
+  now). `wc3 mcp` reads the kept file (`WC3_DECLARATIONS` when the editor
+  starts it, else the newest `declarations.json` of the extension's
+  storage in VS Code and its kin, for another MCP client). Not built
   in: one never asked for has no description, no post, no `@pure` (each
   `write`). A hover
   on one of the game's ends with a link to its post (its comments, what

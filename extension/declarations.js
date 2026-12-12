@@ -20,8 +20,8 @@
 //     looked at.
 //   - Kept in the extension's storage, `declarations.json`: `{site,
 //     version, names: {name: row or null}}`; another site
-//     (`wc3.warraft.url`): begun again. `wc3 mcp`, which the editor
-//     starts, reads it (`WC3_DECLARATIONS`).
+//     (`wc3.warraft.url`): begun again. `wc3 mcp` reads it
+//     (`WC3_DECLARATIONS` when the editor starts it, else it finds it).
 
 const fs = require('fs')
 const path = require('path')
