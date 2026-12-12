@@ -200,3 +200,8 @@ textarea {
     font-family: var(--vscode-editor-font-family);
     font-size: var(--vscode-editor-font-size);
 }
+
+.ui-file input.ui-texture {
+    width: calc(100% - 12em);
+    font-family: var(--vscode-editor-font-family);
+}

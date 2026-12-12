@@ -2,7 +2,7 @@
 
 // Edit UI: the game started from the editor with wc3-run's layers view
 // and a tab of its own ("Edit UI"): the game's frames as a tree, the
-// selected one's points, size, visibility and text, changed in the game
+// selected one's points, size, visibility, text and textures, changed in the game
 // as they're typed (wc3-run's `WC3RUN_INSPECT=<port>`,
 // src/game/inspector.rs: one JSON object a line each way), and the code
 // that makes the same changes (JASS, FDF). A frame picked in the layers
@@ -18,7 +18,7 @@ const {kitHead} = require('./webview-kit')
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
  * @typedef {{field: string, file: string}} Texture
  * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
- * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string}} Change
+ * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string, textures?: Texture[]}} Change
  */
 
 /** The frame points' names (`FRAMEPOINT_*`, FDF's), by number. */
@@ -40,6 +40,9 @@ const jassString = s => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replac
 
 /** An FDF string literal (no escapes in FDF: a quote can't be written). */
 const fdfString = s => `"${s.replace(/"/g, "'")}"`
+
+/** The textures a frame's class has the game set (wc3-run's inspector). */
+const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile']}
 
 /**
  * The code making the changes: JASS (`BlzFrame*`, what Reforged and
@@ -78,6 +81,11 @@ function code(byId, changes) {
         if (c.size) put(`call BlzFrameSetSize(f, ${num(c.size[0])}, ${num(c.size[1])})`)
         if (c.visible !== undefined) put(`call BlzFrameSetVisible(f, ${c.visible})`)
         if (c.text !== undefined) put(`call BlzFrameSetText(f, ${jassString(c.text)})`)
+        for (const t of c.textures ?? []) {
+            // BlzFrameSetTexture: a backdrop's background, a texture's file.
+            if (t.field === 'BackdropEdgeFile') jass.push(`    // BackdropEdgeFile ${jassString(t.file)}: no native sets an edge (its FDF does)`)
+            else put(`call BlzFrameSetTexture(f, ${jassString(t.file)}, 0, true)`)
+        }
         if (!f) continue
         // FDF: the frame as it is now.
         const region = f.layer !== null && f.layer !== undefined
@@ -276,8 +284,16 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             next()
         })
         // As it was before the first change.
-        if (!this.before.has(id)) this.before.set(id, {points: f.points, size: f.size, visible: f.visible, ...f.text !== undefined && f.text !== null ? {text: f.text} : {}})
-        this.changes.set(id, {...this.changes.get(id), ...change})
+        if (!this.before.has(id)) {
+            // A texture the game made (no file of its): not set back.
+            const textures = (TEXTURE_FIELDS[f.class] ?? []).map(field => ({field, file: f.textures.find(t => t.field === field)?.file ?? ''}))
+                .filter(t => !t.file || /[.\\/]/.test(t.file))
+            this.before.set(id, {points: f.points, size: f.size, visible: f.visible, textures, ...f.text !== undefined && f.text !== null ? {text: f.text} : {}})
+        }
+        const was = this.changes.get(id)
+        // Textures by their field: a later one over an earlier.
+        const textures = change.textures && [...new Map([...was?.textures ?? [], ...change.textures].map(t => [t.field, t])).values()]
+        this.changes.set(id, {...was, ...change, ...textures ? {textures} : {}})
         await Promise.race([tree, new Promise(r => setTimeout(r, 3000))])
         this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
         return this.byId.get(id)

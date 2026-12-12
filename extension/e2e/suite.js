@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
             const ui = api.uiEditor
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
@@ -126,6 +126,19 @@ async function steps(only) {
             check(bar.visible === false, 'UpperButtonBarFrame hidden in the game')
             const title = await ui.set(by('AllianceTitle').id, {text: 'Edited |cffffcc00here|r'})
             check(title.text === 'Edited |cffffcc00here|r', `AllianceTitle's text: ${JSON.stringify(title.text)}`)
+            // Textures: a backdrop's background, a texture region's file
+            // (`.blp` by itself), a missing file refused.
+            const backdrop = ui.frames.find(f => f.class === 'CBackdropFrame' && f.name && f.textures.some(t => t.field === 'BackdropBackground' && t.file.includes('\\')))
+            const footman = 'ReplaceableTextures\\CommandButtons\\BTNFootman'
+            const drawn = await ui.set(backdrop.id, {textures: [{field: 'BackdropBackground', file: footman}]})
+            check(drawn.textures.some(t => t.field === 'BackdropBackground' && t.file === `${footman}.blp`), `${backdrop.name}'s background: ${JSON.stringify(drawn.textures)}`)
+            const tile = ui.frames.find(f => f.class === 'CSimpleTexture' && /HumanUITile01/i.test(f.textures[0]?.file ?? ''))
+            const grunt = 'ReplaceableTextures\\CommandButtons\\BTNGrunt.blp'
+            const tiled = await ui.set(tile.id, {textures: [{field: 'File', file: grunt}]})
+            check(tiled.textures[0]?.file === grunt, `ConsoleUI's first tile: ${JSON.stringify(tiled.textures)}`)
+            const missing = await ui.set(tile.id, {textures: [{field: 'File', file: 'No\\Such\\File.blp'}]}).then(() => '', e => e.message)
+            check(missing.includes('no such texture'), `a missing texture refused: ${missing}`)
+            check(ui.byId.get(tile.id).textures[0]?.file === grunt, 'the tile kept as it was')
             // Through the bridge, as the MCP server asks.
             const ask = req => new Promise((resolve, reject) => {
                 const net = require('net')
@@ -170,6 +183,8 @@ async function steps(only) {
             check(!one.isError && JSON.parse(one.content[0].text).frame.points[0].to === 'ConsoleUI', 'wc3 mcp\'s ui_frames: ResourceBarFrame\'s point to ConsoleUI')
             check(!hidden.isError && JSON.parse(hidden.content[0].text).frame.visible === false, 'wc3 mcp\'s ui_set: UpperButtonBarQuestsButton hidden')
             check(!madeByMcp.isError && madeByMcp.content[0].text.includes('BlzGetFrameByName("UpperButtonBarQuestsButton", 0)'), 'wc3 mcp\'s ui_code: its change too')
+            check(madeByMcp.content[0].text.includes(`call BlzFrameSetTexture(f, "ReplaceableTextures\\\\CommandButtons\\\\BTNFootman", 0, true)`), 'the JASS of the background')
+            check(madeByMcp.content[0].text.includes('BTNGrunt.blp'), 'the FDF of the tile')
             await shot('edit-ui-changed')
             // A pick in the layers view selects in the tab.
             await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 120000)

@@ -384,7 +384,8 @@ first). **Edit UI** (`wc3.editUi`, the button beside Test Map;
 `extension/ui-editor.js`, `webview/ui-editor.js`): Test Map with wc3-run's
 layers view (`WC3RUN_LAYERS`) and the editor's port (`WC3RUN_INSPECT`),
 and a tab of the game's frames: a tree (a search, the shown ones only),
-the selected frame's points, size, visibility and text changed in the
+the selected frame's points, size, visibility, text and textures (a
+backdrop's background and edge, a texture region's file) changed in the
 game as they're edited (the game's own functions), its art, and the
 code of the changes (JASS `BlzFrame*`, FDF), a frame's changes undone;
 a frame clicked in the layers view selected in the tab, one selected in
