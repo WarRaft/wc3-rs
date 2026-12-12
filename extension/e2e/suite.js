@@ -114,11 +114,11 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'frames', run: async () => {
-            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), their points and textures, a simple frame\'s regions, a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
+            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), their points, textures, text and models, a simple frame\'s regions, a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
             const frames = api.frames
             await vscode.commands.executeCommand('wc3.testMapLayers', manifest)
             const tree = () => [...frames.byId.values()]
-            await until(() => tree().some(f => f.name === 'ConsoleUI'), 'the game\'s frames, ConsoleUI among them', 180000)
+            await until(() => tree().some(f => f.name === 'ResourceBarGoldText' && /^\d+$/.test(f.text)) && tree().some(f => f.name === 'AllianceTitle'), 'the game\'s frames in the game: the gold\'s text, the alliances\' dialog', 180000)
             const all = tree()
             log(`  ${all.length} frames, ${all.filter(f => f.visible).length} shown, tops: ${frames.getChildren().map(f => f.name || f.class).join(', ')}`)
             check(frames.getChildren().length > 0 && all.every(f => f.parent === 0 || frames.byId.has(f.parent)), 'a tree: each frame\'s parent known or a top')
@@ -128,6 +128,13 @@ async function steps(only) {
             const tiles = all.filter(f => f.parent === all.find(c => c.name === 'ConsoleUI').id && f.class === 'CSimpleTexture')
             log(`  ConsoleUI's textures: ${tiles.map(t => `${t.textures[0]?.file} ${frames.setPoint(t.points[0])}`).join('; ')}`)
             check(tiles.length > 0 && tiles.every(t => t.layer === 2 && /HumanUITile0\d\.blp$/.test(t.textures[0]?.file) && t.points.length > 0), 'ConsoleUI\'s regions: its tiles, their files and points')
+            const gold = all.find(f => f.name === 'ResourceBarGoldText')
+            check(gold?.class === 'CSimpleFontString' && /^\d+$/.test(gold.text), `the gold's text: ${JSON.stringify(gold?.text)}`)
+            const title = all.find(f => f.name === 'AllianceTitle')
+            check(title?.text === 'Alliances', `a CTextFrame's text: ${JSON.stringify(title?.text)}`)
+            const sprites = all.filter(f => f.model)
+            log(`  models: ${[...new Set(sprites.map(f => f.model))].join(', ')}`)
+            check(sprites.length > 0 && sprites.every(f => /\.md[lx]$/i.test(f.model)), 'the sprites\' models')
             const back = all.find(f => f.class === 'CBackdropFrame' && f.textures.length === 2)
             check(!!back && back.textures[0].field === 'BackdropBackground' && back.textures[1].field === 'BackdropEdgeFile', `a backdrop's background and edge: ${JSON.stringify(back?.textures)}`)
             const said = frames.view.onDidChangeSelection(e => log(`  selection: ${e.selection.map(f => f.name || f.class).join(', ')}`))

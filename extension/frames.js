@@ -12,7 +12,7 @@ const VIEW = 'wc3.frames'
 /**
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
  * @typedef {{field: string, file: string}} Texture
- * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], layer: number | null, points: Point[], textures: Texture[]}} Frame
+ * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
  */
 
 /** A simple frame's draw layers (a region's `layer`), as FDF names them. */
@@ -70,14 +70,20 @@ class Frames {
         item.id = String(f.id)
         const [l, b, r, t] = f.rect
         const size = `${round(r - l)} × ${round(t - b)}`
-        const files = (f.textures || []).map(x => x.file.split('\\').pop())
-        item.description = [f.name ? f.class : '', region ? LAYERS[f.layer] : '', f.visible ? '' : 'hidden', size, ...files].filter(Boolean).join('  ')
+        const files = [...(f.textures || []).map(x => x.file), ...f.model ? [f.model] : []].map(x => x.split('\\').pop())
+        const text = f.text ? `"${plain(f.text).slice(0, 40)}"` : ''
+        item.description = [f.name ? f.class : '', region ? LAYERS[f.layer] : '', f.visible ? '' : 'hidden', text, size, ...files].filter(Boolean).join('  ')
         item.iconPath = new vscode.ThemeIcon(!f.visible ? 'eye-closed' : region ? (f.class === 'CSimpleFontString' ? 'symbol-string' : 'symbol-color') : f.simple ? 'symbol-field' : 'symbol-class')
         const md = new vscode.MarkdownString()
         md.appendMarkdown(`**${f.name || '(no name)'}**${f.name ? `, context ${f.context}` : ''}\n\n`)
         md.appendMarkdown(`${f.class} (${region ? `a region, layer ${LAYERS[f.layer]}` : f.simple ? 'a simple frame' : 'a frame'})${f.visible ? '' : ', hidden'}\n\n`)
         md.appendMarkdown(`left ${round(l)}, bottom ${round(b)}, right ${round(r)}, top ${round(t)}; ${size}\n\n`)
-        const lines = [...(f.points || []).map(p => this.setPoint(p)), ...(f.textures || []).map(x => `${x.field} "${x.file}",`)]
+        const lines = [
+            ...(f.points || []).map(p => this.setPoint(p)),
+            ...(f.textures || []).map(x => `${x.field} "${x.file}",`),
+            ...f.model ? [`BackgroundArt "${f.model}",`] : [],
+            ...f.text ? [`Text "${f.text}",`] : [],
+        ]
         if (lines.length) md.appendCodeblock(lines.join('\n'), 'fdf')
         md.appendMarkdown(`\`0x${f.id.toString(16)}\``)
         item.tooltip = md
@@ -157,6 +163,15 @@ class Frames {
         this.game?.destroy()
         this.server?.close()
     }
+}
+
+/**
+ * A text without the game's colour codes (`|cAARRGGBB`, `|r`).
+ *
+ * @param {string} text
+ */
+function plain(text) {
+    return text.replace(/\|c[0-9a-f]{8}/gi, '').replace(/\|r/gi, '').replace(/\n/g, ' ')
 }
 
 /** @param {number} v */
