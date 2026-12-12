@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['frames']
+const CURRENT = ['edit-ui']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,42 +113,73 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'frames', run: async () => {
-            log('Test Map with Layers: the game\'s frames in "WC3 Frames" (wc3-run\'s WC3RUN_INSPECT), their points, textures, text and models, a simple frame\'s regions, a frame selected there told to the game, one picked in the layers view selected there. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point in the layers window)')
-            const frames = api.frames
-            await vscode.commands.executeCommand('wc3.testMapLayers', manifest)
-            const tree = () => [...frames.byId.values()]
-            await until(() => tree().some(f => f.name === 'ResourceBarGoldText' && /^\d+$/.test(f.text)) && tree().some(f => f.name === 'AllianceTitle'), 'the game\'s frames in the game: the gold\'s text, the alliances\' dialog', 180000)
-            const all = tree()
-            log(`  ${all.length} frames, ${all.filter(f => f.visible).length} shown, tops: ${frames.getChildren().map(f => f.name || f.class).join(', ')}`)
-            check(frames.getChildren().length > 0 && all.every(f => f.parent === 0 || frames.byId.has(f.parent)), 'a tree: each frame\'s parent known or a top')
-            await vscode.commands.executeCommand('wc3.frames.focus')
-            const bar = all.find(f => f.name === 'ResourceBarFrame')
-            check(!!bar && bar.simple && bar.class === 'CResourceBar', `ResourceBarFrame a simple frame, CResourceBar: ${JSON.stringify(bar)}`)
-            const tiles = all.filter(f => f.parent === all.find(c => c.name === 'ConsoleUI').id && f.class === 'CSimpleTexture')
-            log(`  ConsoleUI's textures: ${tiles.map(t => `${t.textures[0]?.file} ${frames.setPoint(t.points[0])}`).join('; ')}`)
-            check(tiles.length > 0 && tiles.every(t => t.layer === 2 && /HumanUITile0\d\.blp$/.test(t.textures[0]?.file) && t.points.length > 0), 'ConsoleUI\'s regions: its tiles, their files and points')
-            const gold = all.find(f => f.name === 'ResourceBarGoldText')
-            check(gold?.class === 'CSimpleFontString' && /^\d+$/.test(gold.text), `the gold's text: ${JSON.stringify(gold?.text)}`)
-            const title = all.find(f => f.name === 'AllianceTitle')
-            check(title?.text === 'Alliances', `a CTextFrame's text: ${JSON.stringify(title?.text)}`)
-            const sprites = all.filter(f => f.model)
-            log(`  models: ${[...new Set(sprites.map(f => f.model))].join(', ')}`)
-            check(sprites.length > 0 && sprites.every(f => /\.md[lx]$/i.test(f.model)), 'the sprites\' models')
-            const back = all.find(f => f.class === 'CBackdropFrame' && f.textures.length === 2)
-            check(!!back && back.textures[0].field === 'BackdropBackground' && back.textures[1].field === 'BackdropEdgeFile', `a backdrop's background and edge: ${JSON.stringify(back?.textures)}`)
-            const said = frames.view.onDidChangeSelection(e => log(`  selection: ${e.selection.map(f => f.name || f.class).join(', ')}`))
-            await frames.view.reveal(bar, {select: true, focus: true, expand: true})
-            check(frames.view.selection[0]?.id === bar.id, 'selected in the view (and told to the game)')
-            await shot('frames-selected')
-            const picked = await until(() => frames.view.selection[0]?.name === 'ConsoleUI' && frames.view.selection[0], 'ConsoleUI picked in the layers view (WC3RUN_LAYERS_PICK at WC3RUN_SHOT_FRAME), selected here', 120000)
-            said.dispose()
-            check(true, `the layers view's pick selected here: ${picked.name || picked.class}`)
-            await shot('frames-picked')
-            await frames.view.reveal(tiles[0], {select: false, focus: false, expand: true})
-            await shot('frames-console-regions')
+        {name: 'edit-ui', run: async () => {
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
+            const ui = api.uiEditor
+            await vscode.commands.executeCommand('wc3.editUi', manifest)
+            check(!!ui.panel, 'the tab "Edit UI" open')
+            const by = name => ui.frames.find(f => f.name === name)
+            await until(() => /^\d+$/.test(by('ResourceBarGoldText')?.text ?? '') && by('AllianceTitle'), 'the game\'s frames in the game', 180000)
+            log(`  ${ui.frames.length} frames; ${ui.status}`)
+            // From the tab's session.
+            const bar = await ui.set(by('UpperButtonBarFrame').id, {visible: false})
+            check(bar.visible === false, 'UpperButtonBarFrame hidden in the game')
+            const title = await ui.set(by('AllianceTitle').id, {text: 'Edited |cffffcc00here|r'})
+            check(title.text === 'Edited |cffffcc00here|r', `AllianceTitle's text: ${JSON.stringify(title.text)}`)
+            // Through the bridge, as the MCP server asks.
+            const ask = req => new Promise((resolve, reject) => {
+                const net = require('net')
+                const s = net.connect(require('../bridge').bridgeAddress())
+                let buf = ''
+                s.on('data', d => { buf += d; if (buf.includes('\n')) { s.end(); const r = JSON.parse(buf); r.error ? reject(new Error(r.error)) : resolve(r) } })
+                s.on('error', reject)
+                s.write(JSON.stringify(req) + '\n')
+            })
+            const before = by('ResourceBarFrame').rect
+            const moved = await ask({op: 'ui.set', frame: 'ResourceBarFrame', points: [{point: 'TOPRIGHT', to: 'ConsoleUI', toPoint: 'TOPRIGHT', x: -0.1, y: -0.05}]})
+            log(`  ResourceBarFrame: ${JSON.stringify(before)} -> ${JSON.stringify(moved.frame.rect)}, ${JSON.stringify(moved.frame.points)}`)
+            check(Math.abs(moved.frame.rect[2] - 0.7) < 0.001 && Math.abs(moved.frame.rect[3] - 0.55) < 0.001, 'ResourceBarFrame moved (its right 0.7, its top 0.55)')
+            const found = await ask({op: 'ui.frames', find: 'ResourceBarGold'})
+            check(found.frames.some(f => f.name === 'ResourceBarGoldText'), `ui.frames finds: ${found.frames.map(f => f.name).join(', ')}`)
+            const made = await ask({op: 'ui.code'})
+            log(`  JASS:\n${made.jass}`)
+            check(made.jass.includes('call BlzFrameSetVisible(f, false)') && made.jass.includes('BlzGetFrameByName("UpperButtonBarFrame", 0)') && made.jass.includes('BlzFrameSetPoint(f, FRAMEPOINT_TOPRIGHT, BlzGetFrameByName("ConsoleUI", 0), FRAMEPOINT_TOPRIGHT, -0.1, -0.05)') && made.jass.includes('BlzFrameSetText(f, "Edited |cffffcc00here|r")'), 'the JASS of the changes')
+            check(made.fdf.includes('Frame "SIMPLEFRAME" "ResourceBarFrame" {') || made.fdf.includes('"ResourceBarFrame" {'), 'the FDF of them')
+            // The MCP server itself (`wc3 mcp`): its ui_* tools.
+            const mcp = async calls => new Promise((resolve, reject) => {
+                const {spawn} = require('child_process')
+                const child = spawn(binary(), ['mcp'], {env: {...process.env, WC3_BRIDGE: require('../bridge').bridgeAddress()}})
+                let out = ''
+                const answers = []
+                child.stdout.on('data', d => {
+                    out += d
+                    let at
+                    while ((at = out.indexOf('\n')) >= 0) {
+                        const m = JSON.parse(out.slice(0, at))
+                        out = out.slice(at + 1)
+                        if (m.id >= 2) answers.push(m.result)
+                        if (answers.length === calls.length) { child.kill(); resolve(answers) }
+                    }
+                })
+                child.on('error', reject)
+                child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
+                calls.forEach(([name, args], i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name, arguments: args}}) + '\n'))
+            })
+            const [one, hidden, madeByMcp] = await mcp([['ui_frames', {frame: 'ResourceBarFrame'}], ['ui_set', {frame: 'UpperButtonBarQuestsButton', visible: false}], ['ui_code', {}]])
+            log(`  ui_frames: ${one.content[0].text.slice(0, 300)}`)
+            check(!one.isError && JSON.parse(one.content[0].text).frame.points[0].to === 'ConsoleUI', 'wc3 mcp\'s ui_frames: ResourceBarFrame\'s point to ConsoleUI')
+            check(!hidden.isError && JSON.parse(hidden.content[0].text).frame.visible === false, 'wc3 mcp\'s ui_set: UpperButtonBarQuestsButton hidden')
+            check(!madeByMcp.isError && madeByMcp.content[0].text.includes('BlzGetFrameByName("UpperButtonBarQuestsButton", 0)'), 'wc3 mcp\'s ui_code: its change too')
+            await shot('edit-ui-changed')
+            // A pick in the layers view selects in the tab.
+            await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 120000)
+            check(true, 'the layers view\'s pick selected in the tab')
+            await shot('edit-ui-picked')
+            await ui.revert(by('UpperButtonBarFrame').id)
+            check(by('UpperButtonBarFrame').visible === true && !ui.changes.has(by('UpperButtonBarFrame').id), 'UpperButtonBarFrame\'s change undone: shown again')
             await vscode.commands.executeCommand('workbench.action.terminal.killAll')
-            await until(() => frames.byId.size === 0, 'the tree gone with the game', 30000)
+            await until(() => ui.status === 'the game closed', 'the game closed, said in the tab', 30000)
+            ui.panel?.dispose()
         }},
         {name: 'publish', run: async () => {
             log('Publish to WarRaft and a map uploaded on the site: one way. The site makes the same post of both: <map></map>, the map\'s name its title, its preview and minimap; a version\'s title the map\'s and its version. Needs a WarRaft site (E2E_SITE, website-rs run with a Mongo) and a token made on it (E2E_SITE_TOKEN)')

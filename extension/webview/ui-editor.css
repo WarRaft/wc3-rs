@@ -1,0 +1,202 @@
+/* Edit UI's page (ui-editor.js). */
+
+html, body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    color: var(--vscode-foreground);
+    background: var(--vscode-editor-background);
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+}
+
+.ui-status {
+    padding: 4px 10px;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-panel-border, #333);
+}
+
+.ui-status.error {
+    color: var(--vscode-errorForeground);
+}
+
+.ui-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.ui-tree-side {
+    width: 40%;
+    min-width: 260px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--vscode-panel-border, #333);
+}
+
+.ui-search {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 6px;
+}
+
+.ui-search input[type=search] {
+    flex: 1;
+}
+
+.ui-tree {
+    flex: 1;
+    overflow: auto;
+}
+
+.ui-row {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    white-space: nowrap;
+    cursor: default;
+    line-height: 22px;
+}
+
+.ui-row:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.ui-row.sel {
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+}
+
+.ui-row.hidden .ui-name {
+    opacity: .55;
+}
+
+.ui-row.changed .ui-name {
+    color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d);
+}
+
+.ui-twist {
+    width: 12px;
+    text-align: center;
+    cursor: pointer;
+}
+
+.ui-dim, .ui-none {
+    color: var(--vscode-descriptionForeground);
+}
+
+.ui-text {
+    color: var(--vscode-textPreformat-foreground, #d7ba7d);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ui-mark {
+    color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d);
+}
+
+.ui-side {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ui-form {
+    flex: 1;
+    overflow: auto;
+    padding: 4px 14px;
+}
+
+.ui-form h2 {
+    font-size: 1.2em;
+    margin: 8px 0 2px;
+}
+
+.ui-form h3 {
+    font-size: 1em;
+    margin: 14px 0 4px;
+}
+
+.ui-point {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.ui-point select[name=to] {
+    flex: 1;
+    min-width: 0;
+}
+
+.ui-point input, .ui-size input {
+    width: 80px;
+}
+
+input, select, textarea, button {
+    font: inherit;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, #3c3c3c);
+    border-radius: 2px;
+    padding: 2px 4px;
+}
+
+button {
+    cursor: pointer;
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    background: var(--vscode-button-secondaryBackground, #3a3d41);
+}
+
+button.on {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+
+textarea {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.ui-check {
+    display: block;
+    margin-top: 10px;
+}
+
+.ui-file {
+    font-family: var(--vscode-editor-font-family);
+    word-break: break-all;
+}
+
+.ui-code {
+    height: 38%;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--vscode-panel-border, #333);
+}
+
+.ui-code-bar {
+    display: flex;
+    gap: 4px;
+    padding: 4px 6px;
+}
+
+.ui-grow {
+    flex: 1;
+}
+
+.ui-code pre {
+    flex: 1;
+    margin: 0;
+    padding: 6px 10px;
+    overflow: auto;
+    font-family: var(--vscode-editor-font-family);
+    font-size: var(--vscode-editor-font-size);
+}

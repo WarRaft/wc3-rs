@@ -1,0 +1,336 @@
+'use strict'
+
+// Edit UI: the game started from the editor with wc3-run's layers view
+// and a tab of its own ("Edit UI"): the game's frames as a tree, the
+// selected one's points, size, visibility and text, changed in the game
+// as they're typed (wc3-run's `WC3RUN_INSPECT=<port>`,
+// src/game/inspector.rs: one JSON object a line each way), and the code
+// that makes the same changes (JASS, FDF). A frame picked in the layers
+// view is selected in the tab; one selected in the tab is lit there.
+// The MCP server's ui_* tools ask the same session (bridge.js).
+
+const vscode = require('vscode')
+const net = require('net')
+const crypto = require('crypto')
+const {kitHead} = require('./webview-kit')
+
+/**
+ * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
+ * @typedef {{field: string, file: string}} Texture
+ * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
+ * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string}} Change
+ */
+
+/** The frame points' names (`FRAMEPOINT_*`, FDF's), by number. */
+const POINTS = ['TOPLEFT', 'TOP', 'TOPRIGHT', 'LEFT', 'CENTER', 'RIGHT', 'BOTTOMLEFT', 'BOTTOM', 'BOTTOMRIGHT']
+
+/** FDF's frame types by the game's classes (the others: their class). */
+const FDF_TYPES = {
+    CFrame: 'FRAME', CBackdropFrame: 'BACKDROP', CTextFrame: 'TEXT', CSpriteFrame: 'SPRITE', CModelFrame: 'MODEL',
+    CButtonFrame: 'BUTTON', CGlueButtonWar3: 'GLUEBUTTON', CGlueTextButtonWar3: 'GLUETEXTBUTTON', CGlueCheckBoxWar3: 'GLUECHECKBOX',
+    CHighlightFrame: 'HIGHLIGHT', CScrollBar: 'SCROLLBAR', CListBoxWar3: 'LISTBOX', CTextArea: 'TEXTAREA', CEditBox: 'EDITBOX',
+    CSimpleFrame: 'SIMPLEFRAME', CSimpleButton: 'SIMPLEBUTTON', CSimpleStatusBar: 'SIMPLESTATUSBAR', CSimpleCheckbox: 'SIMPLECHECKBOX',
+}
+
+/** @param {number} v */
+const num = v => String(Math.round(v * 100000) / 100000)
+
+/** A JASS string literal. */
+const jassString = s => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`
+
+/** An FDF string literal (no escapes in FDF: a quote can't be written). */
+const fdfString = s => `"${s.replace(/"/g, "'")}"`
+
+/**
+ * The code making the changes: JASS (`BlzFrame*`, what Reforged and
+ * wc3-run's jass-vm have) and FDF (each changed frame's statements as
+ * they are now).
+ *
+ * @param {Map<number, Frame>} byId
+ * @param {Map<number, Change>} changes
+ * @returns {{jass: string, fdf: string}}
+ */
+function code(byId, changes) {
+    const handle = f => f?.name ? `BlzGetFrameByName(${jassString(f.name)}, ${f.context})` : null
+    const label = f => f ? (f.name || `a ${f.class} with no name (0x${f.id.toString(16)})`) : 'a frame gone'
+    const jass = ['function ApplyUiChanges takes nothing returns nothing', '    local framehandle f']
+    const fdf = []
+    for (const [id, c] of changes) {
+        const f = byId.get(id)
+        const h = handle(f)
+        jass.push(`    // ${label(f)}`)
+        if (!h) jass.push('    // (BlzGetFrameByName finds only named frames: give it a name in its FDF)')
+        const put = line => jass.push(h ? `    ${line}` : `    // ${line}`)
+        put(`set f = ${h ?? 'null'}`)
+        if (c.points) {
+            put('call BlzFrameClearAllPoints(f)')
+            for (const p of c.points) {
+                if (p.to === undefined) put(`call BlzFrameSetAbsPoint(f, FRAMEPOINT_${p.point}, ${num(p.x)}, ${num(p.y)})`)
+                else {
+                    const o = byId.get(p.to)
+                    const oh = handle(o)
+                    const line = `call BlzFrameSetPoint(f, FRAMEPOINT_${p.point}, ${oh ?? 'null'}, FRAMEPOINT_${p.toPoint}, ${num(p.x)}, ${num(p.y)})`
+                    if (oh) put(line)
+                    else jass.push(`    // ${line} (to ${label(o)})`)
+                }
+            }
+        }
+        if (c.size) put(`call BlzFrameSetSize(f, ${num(c.size[0])}, ${num(c.size[1])})`)
+        if (c.visible !== undefined) put(`call BlzFrameSetVisible(f, ${c.visible})`)
+        if (c.text !== undefined) put(`call BlzFrameSetText(f, ${jassString(c.text)})`)
+        if (!f) continue
+        // FDF: the frame as it is now.
+        const region = f.layer !== null && f.layer !== undefined
+        const kind = region ? (f.class === 'CSimpleFontString' ? 'String' : 'Texture') : `Frame "${FDF_TYPES[f.class] ?? f.class}"`
+        const lines = []
+        if (f.size?.[0]) lines.push(`Width ${num(f.size[0])},`)
+        if (f.size?.[1]) lines.push(`Height ${num(f.size[1])},`)
+        for (const p of f.points) {
+            if (p.to === undefined) lines.push(`SetAbsPoint ${p.point}, ${num(p.x)}, ${num(p.y)},`)
+            else {
+                const o = byId.get(p.to)
+                lines.push(`${o?.name ? '' : '// '}SetPoint ${p.point}, "${o?.name ?? label(o)}", ${p.toPoint}, ${num(p.x)}, ${num(p.y)},`)
+            }
+        }
+        for (const t of f.textures) lines.push(`${t.field} ${fdfString(t.file)},`)
+        if (f.model) lines.push(`BackgroundArt ${fdfString(f.model)},`)
+        if (f.text) lines.push(`Text ${fdfString(f.text)},`)
+        fdf.push(`${f.name ? '' : `// ${label(f)}\n`}${kind} "${f.name ?? ''}" {\n${lines.map(l => `    ${l}`).join('\n')}\n}`)
+    }
+    jass.push('    set f = null', 'endfunction')
+    return {jass: changes.size ? jass.join('\n') + '\n' : '', fdf: fdf.join('\n\n') + (fdf.length ? '\n' : '')}
+}
+
+/** The session: the game, its frames, the changes made, the tab. */
+class UiEditor {
+    /**
+     * @param {vscode.ExtensionContext} context
+     * @param {(manifest: string, env: Record<string, string>) => Promise<any>} start  Test Map with this env
+     */
+    constructor(context, start) {
+        this.context = context
+        this.start = start
+        /** @type {Map<number, Frame>} */
+        this.byId = new Map()
+        /** @type {Frame[]} */
+        this.frames = []
+        /** @type {Map<number, Change>} the changes made, by frame */
+        this.changes = new Map()
+        /** @type {Map<number, Change>} each changed frame as it was */
+        this.before = new Map()
+        /** @type {net.Socket | null} */
+        this.game = null
+        /** @type {net.Server | null} */
+        this.server = null
+        this.buffer = ''
+        this.seq = 0
+        /** @type {Map<number, (error: string | null) => void>} */
+        this.waiting = new Map()
+        /** @type {((frames: Frame[]) => void)[]} */
+        this.treeWaiters = []
+        this.selected = 0
+        /** @type {vscode.WebviewPanel | undefined} */
+        this.panel = undefined
+        this.status = 'no game'
+    }
+
+    /** Listening for the game: its env. */
+    async env() {
+        if (!this.server) {
+            this.server = net.createServer(socket => {
+                this.game?.destroy()
+                this.game = socket
+                this.buffer = ''
+                socket.setEncoding('utf8')
+                socket.on('data', d => this.received(d))
+                socket.on('close', () => {
+                    if (this.game !== socket) return
+                    this.game = null
+                    for (const w of this.waiting.values()) w('the game closed')
+                    this.waiting.clear()
+                    this.say('the game closed')
+                })
+                socket.on('error', () => {})
+                this.say('the game started: its frames come')
+            })
+            await new Promise(resolve => this.server.listen(0, '127.0.0.1', resolve))
+        }
+        return {WC3RUN_INSPECT: String(/** @type {net.AddressInfo} */ (this.server.address()).port), WC3RUN_LAYERS: '1'}
+    }
+
+    /** Edit UI: the tab, then the game. */
+    async open(manifest) {
+        this.show()
+        this.changes.clear()
+        this.before.clear()
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: []})
+        this.say('the map is built, the game starts…')
+        const r = await this.start(manifest, await this.env())
+        if (r?.code !== 0) this.say(`Test Map failed: ${r?.output ?? ''}`.trim())
+        return r
+    }
+
+    show() {
+        if (this.panel) return this.panel.reveal()
+        const media = vscode.Uri.joinPath(this.context.extensionUri, 'webview')
+        const panel = vscode.window.createWebviewPanel('wc3.uiEditor', 'Edit UI', vscode.ViewColumn.Active, {enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media]})
+        const nonce = crypto.randomBytes(16).toString('base64')
+        const asset = name => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, name))
+        panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource}; font-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'">
+${kitHead(panel.webview, this.context.extensionUri, nonce)}
+<link rel="stylesheet" href="${asset('ui-editor.css')}">
+</head><body><script nonce="${nonce}">window.POINTS = ${JSON.stringify(POINTS)}</script>
+<script nonce="${nonce}" src="${asset('ui-editor.js')}"></script></body></html>`
+        panel.webview.onDidReceiveMessage(m => this.message(m))
+        panel.onDidDispose(() => { this.panel = undefined })
+        this.panel = panel
+    }
+
+    post(m) {
+        this.panel?.webview.postMessage(m)
+    }
+
+    say(status) {
+        this.status = status
+        this.post({type: 'status', text: status})
+    }
+
+    /** From the tab. */
+    async message(m) {
+        switch (m.type) {
+        case 'ready':
+            this.post({type: 'tree', frames: this.frames})
+            this.post({type: 'status', text: this.status})
+            this.post({type: 'selected', id: this.selected})
+            this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+            return
+        case 'select':
+            return this.select(m.id, false)
+        case 'set':
+            return this.set(m.id, m.change).catch(e => this.post({type: 'error', text: e.message}))
+        case 'revert':
+            return this.revert(m.id).catch(e => this.post({type: 'error', text: e.message}))
+        case 'copy':
+            await vscode.env.clipboard.writeText(m.text)
+            vscode.window.setStatusBarMessage('WC3: the code copied', 2000)
+            return
+        }
+    }
+
+    /** @param {string} data */
+    received(data) {
+        this.buffer += data
+        let at
+        while ((at = this.buffer.indexOf('\n')) >= 0) {
+            const line = this.buffer.slice(0, at)
+            this.buffer = this.buffer.slice(at + 1)
+            let m
+            try { m = JSON.parse(line) } catch { continue }
+            if (m.event === 'tree') this.setTree(m.frames || [])
+            else if (m.event === 'picked') this.select(m.id, true)
+            else if (m.event === 'applied') {
+                this.waiting.get(m.seq)?.(m.error ?? null)
+                this.waiting.delete(m.seq)
+            }
+        }
+    }
+
+    /** @param {Frame[]} frames */
+    setTree(frames) {
+        this.frames = frames
+        this.byId = new Map(frames.map(f => [f.id, f]))
+        this.say(`the game's: ${frames.length} frames`)
+        this.post({type: 'tree', frames})
+        if (this.changes.size) this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+        for (const w of this.treeWaiters.splice(0)) w(frames)
+    }
+
+    /** A frame selected: here (and the layers view told), or picked there. */
+    select(id, fromGame) {
+        this.selected = id
+        if (fromGame) this.post({type: 'selected', id})
+        else this.game?.write(JSON.stringify({cmd: 'select', id}) + '\n')
+    }
+
+    /**
+     * A change made in the game; waited for till the game's tree shows it.
+     *
+     * @param {number} id
+     * @param {Change} change
+     * @returns {Promise<Frame | undefined>} the frame as it is then
+     */
+    async set(id, change) {
+        if (!this.game) throw new Error('no game: start it with Edit UI (WC3: Edit UI)')
+        const f = this.byId.get(id)
+        if (!f) throw new Error(`no frame 0x${id.toString(16)}`)
+        const seq = ++this.seq
+        const applied = new Promise(resolve => this.waiting.set(seq, resolve))
+        this.game.write(JSON.stringify({cmd: 'set', seq, id, ...change}) + '\n')
+        const error = await applied
+        if (error) throw new Error(error)
+        // The game's tree then, and after its next frame (laid out).
+        const tree = new Promise(resolve => {
+            let n = 0
+            const next = () => this.treeWaiters.push(() => ++n >= 2 ? resolve() : next())
+            next()
+        })
+        // As it was before the first change.
+        if (!this.before.has(id)) this.before.set(id, {points: f.points, size: f.size, visible: f.visible, ...f.text !== undefined && f.text !== null ? {text: f.text} : {}})
+        this.changes.set(id, {...this.changes.get(id), ...change})
+        await Promise.race([tree, new Promise(r => setTimeout(r, 3000))])
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+        return this.byId.get(id)
+    }
+
+    /** A frame's changes undone: it set again as it was. */
+    async revert(id) {
+        const was = this.before.get(id)
+        const changed = this.changes.get(id)
+        if (!was || !changed) return
+        const back = {}
+        for (const k of Object.keys(changed)) if (k in was) back[k] = was[k]
+        await this.set(id, back)
+        this.changes.delete(id)
+        this.before.delete(id)
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+    }
+
+    /**
+     * A frame by its id (a number, `0x…`) or name (`Name`, `Name:context`).
+     *
+     * @param {string | number} which
+     */
+    find(which) {
+        if (typeof which === 'number') return this.byId.get(which)
+        const s = String(which)
+        if (/^(0x[0-9a-f]+|\d+)$/i.test(s)) return this.byId.get(Number(s))
+        const [name, ctx] = s.split(':')
+        return this.frames.find(f => f.name === name && (ctx === undefined || f.context === Number(ctx)))
+    }
+
+    dispose() {
+        this.game?.destroy()
+        this.server?.close()
+        this.panel?.dispose()
+    }
+}
+
+/**
+ * The command "WC3: Edit UI" and the session the MCP tools ask.
+ *
+ * @param {vscode.ExtensionContext} context
+ * @param {(manifest: string, env: Record<string, string>) => Promise<any>} start  Test Map with this env
+ * @param {(arg: any, title: string) => Promise<string | undefined>} pickManifest
+ */
+function registerUiEditor(context, start, pickManifest) {
+    const editor = new UiEditor(context, start)
+    context.subscriptions.push(editor, vscode.commands.registerCommand('wc3.editUi', async arg => {
+        const manifest = await pickManifest(arg, 'Edit the UI of which project\'s map?')
+        if (!manifest) return vscode.window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
+        return editor.open(manifest)
+    }))
+    return editor
+}
+
+module.exports = {registerUiEditor, UiEditor, code, POINTS}

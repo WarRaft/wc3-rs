@@ -3662,8 +3662,6 @@ function registerBuild(context, binary) {
     const settings = require('./project-settings')
     const debug = require('./debug')
     const pages = settings.registerProjectSettings(context, binary)
-    // The game's frames (the view "WC3 Frames") while it runs.
-    const frames = require('./frames').register(context)
     let running = false
 
     const run = async (arg, name) => {
@@ -3726,7 +3724,7 @@ function registerBuild(context, binary) {
     // with it (`wc3 test`, `wc3_server::test_map`); what it says to the
     // same output; the game in a terminal of its own ("Warcraft III": its
     // log there, debug.js).
-    const test = async (arg, layers = false) => {
+    const test = async (arg, env = undefined) => {
         if (running) return window.showWarningMessage('WC3: a build is running.')
         const manifest = await pickManifest(arg, 'Test the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
@@ -3751,7 +3749,7 @@ function registerBuild(context, binary) {
             {location: ProgressLocation.Notification, title: `WC3: testing the map of ${path.basename(root)}…`},
             () => debug.prepare(binary, root, text => output.append(text)),
         ).finally(() => { running = false })
-        if (result.code === 0) debug.startGame(result.launch, {...await frames.env(), ...layers ? {WC3RUN_LAYERS: '1'} : {}})
+        if (result.code === 0) debug.startGame(result.launch, env)
         else {
             output.show(true)
             const first = /^error: (.*)$/m.exec(result.err)?.[1] ?? 'see the output "WC3 Build"'
@@ -3769,15 +3767,10 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
-        // Test Map with wc3-run's layers view (a window of its own): what's
-        // drawn, layer by layer, in 3D; a frame picked there selected in
-        // "WC3 Frames", one selected there lit.
-        commands.registerCommand('wc3.testMapLayers', arg => test(arg instanceof Uri ? arg : undefined, true).catch(e => {
-            window.showErrorMessage(`WC3: ${e.message}`)
-        })),
+
         // Debug the Map (F5): the debug type `wc3`, breakpoints in the map's
         // code on wc3-run's VM.
-        ...debug.registerDebugger(binary, pickManifest, output, frames),
+        ...debug.registerDebugger(binary, pickManifest, output),
         // `wc3.inProject`: the active file is in a project (a wc3.bni above
         // it): Test Map over every file of it.
         ...inProjectContext(),
@@ -3808,7 +3801,10 @@ function registerBuild(context, binary) {
             },
         }),
     )
-    return {settingsPages: pages.pages, frames}
+    // Edit UI: Test Map with wc3-run's layers view and the tab of the
+    // game's frames (ui-editor.js).
+    const uiEditor = require('./ui-editor').registerUiEditor(context, (manifest, env) => test(Uri.file(manifest), env), pickManifest)
+    return {settingsPages: pages.pages, uiEditor}
 }
 
 /**
@@ -4148,7 +4144,7 @@ module.exports = {
         registerTriggerExtract(context)
         registerTriggerJass(context)
         registerExpand(context)
-        const {settingsPages, frames} = registerBuild(context, command)
+        const {settingsPages, uiEditor} = registerBuild(context, command)
         registerSplit(context, command)
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
         registerTxt2Preview(context)
@@ -4158,7 +4154,7 @@ module.exports = {
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME)
         const modelViews = require('./model-viewer').registerModelViewer(context, command, OBJECTS_SCHEME)
-        const bridge = require('./bridge').registerBridge(context, {modelViews, objectsScheme: OBJECTS_SCHEME})
+        const bridge = require('./bridge').registerBridge(context, {modelViews, objectsScheme: OBJECTS_SCHEME, uiEditor})
         const storageExplorers = require('./storage-explorer').registerStorageExplorer(context, modelViews.storage, pickManifest)
 
         loadingBadges = require('./loading-badges').registerLoadingBadges(context, MAP_SCHEME)
@@ -4181,7 +4177,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, frames, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

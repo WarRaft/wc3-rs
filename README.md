@@ -380,10 +380,17 @@ script with errors isn't run. `wc3 test [name] [--project <path>]`
 `test_map::prepare`), the
 button in the title of every file of a project (`wc3.inProject`: a
 `wc3.bni` above the active file), the World Editor's Test map (saves
-first). The game is told the editor's port (`WC3RUN_INSPECT`):
-its UI's frames in the view "WC3 Frames" (`extension/frames.js`) while it
-runs; Test Map with Layers (`wc3.testMapLayers`) also opens wc3-run's
-layers view, a frame selected in one picked in the other.
+first). **Edit UI** (`wc3.editUi`, the button beside Test Map;
+`extension/ui-editor.js`, `webview/ui-editor.js`): Test Map with wc3-run's
+layers view (`WC3RUN_LAYERS`) and the editor's port (`WC3RUN_INSPECT`),
+and a tab of the game's frames: a tree (a search, the shown ones only),
+the selected frame's points, size, visibility and text changed in the
+game as they're edited (the game's own functions), its art, and the
+code of the changes (JASS `BlzFrame*`, FDF), a frame's changes undone;
+a frame clicked in the layers view selected in the tab, one selected in
+the tab lit there. The MCP server's `ui_*` tools ask the same session
+through the extension's bridge (`bridge.js`: `ui.start`, `ui.frames`,
+`ui.set`, `ui.select`, `ui.code`). Checked by e2e `edit-ui`.
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
   `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run

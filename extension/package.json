@@ -237,10 +237,10 @@
         "icon": "$(debug-start)"
       },
       {
-        "command": "wc3.testMapLayers",
-        "title": "Test Map with Layers",
+        "command": "wc3.editUi",
+        "title": "Edit UI",
         "category": "WC3",
-        "icon": "$(layers)"
+        "icon": "$(layout)"
       },
       {
         "command": "wc3.publish",
@@ -590,12 +590,6 @@
           "id": "wc3.editors",
           "name": "WC3 Editors",
           "icon": "$(globe)"
-        },
-        {
-          "id": "wc3.frames",
-          "name": "WC3 Frames",
-          "icon": "$(layers)",
-          "when": "wc3.frames"
         }
       ]
     },
@@ -708,11 +702,6 @@
         {
           "command": "wc3.editors.refresh",
           "when": "view == wc3.editors",
-          "group": "navigation"
-        },
-        {
-          "command": "wc3.testMapLayers",
-          "when": "view == wc3.frames",
           "group": "navigation"
         }
       ],
@@ -892,6 +881,11 @@
         },
         {
           "command": "wc3.testMap",
+          "when": "wc3.inProject && resourceScheme == file",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.editUi",
           "when": "wc3.inProject && resourceScheme == file",
           "group": "navigation"
         },

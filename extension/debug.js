@@ -71,10 +71,8 @@ class Adapter {
      * @param {string} binary
      * @param {(arg: any, title: string) => Promise<string | undefined>} pickManifest
      * @param {vscode.OutputChannel} output
-     * @param {import('./frames').Frames} [frames] the game's frames' view
      */
-    constructor(binary, pickManifest, output, frames) {
-        this.frames = frames
+    constructor(binary, pickManifest, output) {
         this.binary = binary
         this.pickManifest = pickManifest
         this.output = output
@@ -214,7 +212,7 @@ class Adapter {
             const first = /^error: (.*)$/m.exec(prepared.err)?.[1] ?? prepared.err.trim()
             return this.respond(r, {}, `Test Map: ${first}`)
         }
-        const terminal = startGame(prepared.launch, {WC3RUN_DEBUG: String(port), ...await this.frames?.env()})
+        const terminal = startGame(prepared.launch, {WC3RUN_DEBUG: String(port)})
         this.terminal = terminal
         this.disposables.push(vscode.window.onDidCloseTerminal(t => {
             if (t === terminal) this.event('terminated')
@@ -257,12 +255,11 @@ class Adapter {
  * @param {string} binary
  * @param {(arg: any, title: string) => Promise<string | undefined>} pickManifest
  * @param {vscode.OutputChannel} output
- * @param {import('./frames').Frames} [frames]
  */
-function registerDebugger(binary, pickManifest, output, frames) {
+function registerDebugger(binary, pickManifest, output) {
     return [
         vscode.debug.registerDebugAdapterDescriptorFactory('wc3', {
-            createDebugAdapterDescriptor: () => new vscode.DebugAdapterInlineImplementation(new Adapter(binary, pickManifest, output, frames)),
+            createDebugAdapterDescriptor: () => new vscode.DebugAdapterInlineImplementation(new Adapter(binary, pickManifest, output)),
         }),
         vscode.debug.registerDebugConfigurationProvider('wc3', {
             resolveDebugConfiguration(folder, config) {
