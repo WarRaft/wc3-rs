@@ -38,6 +38,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
     let (same, redirect) = if jass_rs::fix::kind("duplicate-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { duplicates(ws, &ids) } else { Default::default() };
     // The ones kept: named more now, never inlined, dropped or removed as unused.
     let kept: std::collections::HashSet<String> = same.values().cloned().collect();
+    let moves = if jass_rs::fix::kind("shared-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { shared(ws, &ids, &same) } else { Default::default() };
     let mut drop = empties(ws, &ids);
     drop.retain(|n| !kept.contains(n));
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
@@ -124,6 +125,31 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 fixed.counts.extend([("unused-global", g), ("unused-function", f)].into_iter().filter(|(_, n)| *n > 0));
             }
         }
+        // A trigger's function others use (`shared-function`): to
+        // functions/<name>.j, as it's fixed (not one there already).
+        if let (Some(names), Some(root), Some((dialect, _))) = (moves.get(fid.as_str()), shared_root(fid), fixing(doc, ws.settings(fid))) {
+            let lines: Vec<&str> = parser_rs::lines::lines(&fixed.text).collect();
+            let mut gone = std::collections::HashSet::new();
+            if let Ok(p) = jass_rs::parse_with(&fixed.text, dialect) {
+                for item in &p.items {
+                    let jass_rs::ast::TopLevel::Function(f) = item else { continue };
+                    let to = root.join("functions").join(format!("{}.j", f.sig.name));
+                    if !names.contains(&f.sig.name) || to.exists() || !lines.get(f.sig.line.wrapping_sub(1)).is_some_and(|l| l.contains(f.sig.name.as_str())) {
+                        continue;
+                    }
+                    let Some(end) = (f.sig.line + 1..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")) else { continue };
+                    let text = format!("{}\n", lines[f.sig.line - 1..end].join("\n"));
+                    let zero = Position { line: 0, character: 0 };
+                    locations.push(Location { block: None, id: to.to_string_lossy().into_owned(), range: Range { start: zero, end: zero }, name: text, kind: SymbolKind::Local, container: String::new() });
+                    gone.insert(f.sig.name.clone());
+                }
+            }
+            if !gone.is_empty() {
+                let n = gone.len();
+                fixed.text = jass_rs::fix::remove(&fixed.text, dialect, &Default::default(), &gone).0;
+                fixed.counts.push(("shared-function", n));
+            }
+        }
         if fixed.text == doc.text {
             continue;
         }
@@ -154,7 +180,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
 /// `ExecuteFunc` string), as spans and the name they become. A group with
 /// a use outside the files Fix changes (strict code, a map's) is left.
 #[allow(clippy::type_complexity)]
-fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<String, String>, std::collections::HashMap<String, Vec<(parser_rs::Span, String)>>) {
+pub fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<String, String>, std::collections::HashMap<String, Vec<(parser_rs::Span, String)>>) {
     use std::collections::{BTreeMap, HashMap, HashSet};
     let Some(first) = ids.first() else { return Default::default() };
     let made = ws.made_words(first);
@@ -172,8 +198,12 @@ fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<Stri
             if name == "main" || name == "config" || made.contains(name) {
                 continue;
             }
-            // Its lines after the header, up to `endfunction`.
-            let Some(end) = (f.sig.line..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")) else { continue };
+            // Its lines after the header, up to `endfunction` (the
+            // program's lines the text's: not an expansion's, cJass's).
+            if !lines.get(f.sig.line.wrapping_sub(1)).is_some_and(|l| l.contains("function") && l.contains(name.as_str())) {
+                continue;
+            }
+            let Some(end) = (f.sig.line + 1..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")) else { continue };
             let body = lines[f.sig.line..end - 1].join("\n");
             let toks = parser_rs::tokenize_lossy(&body, dialect.spec()).tokens;
             let params: Vec<&str> = f.sig.params.iter().map(|p| p.name.as_str()).collect();
@@ -293,6 +323,11 @@ pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix:
 /// project's other code and the game's scripts (Blizzard.j's
 /// `GetBooleanAnd` ...), found by their bodies.
 pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Operator> {
+    operators_seen(ws, id, false)
+}
+
+/// The operators of the files file `id` sees, itself too when `all`.
+pub fn operators_seen(ws: &Workspace, id: &str, all: bool) -> Vec<jass_rs::fix::Operator> {
     fn of(items: &[jass_rs::ast::TopLevel], src: &str, out: &mut Vec<jass_rs::fix::Operator>) {
         for item in items {
             match item {
@@ -304,7 +339,7 @@ pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Operator> {
     }
     let mut out = Vec::new();
     for (fid, doc, _) in ws.scope(id) {
-        if fid == id || doc.language != Language::Jass {
+        if (fid == id && !all) || doc.language != Language::Jass {
             continue;
         }
         if let Some(p) = ws.program(fid) {
@@ -312,6 +347,52 @@ pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Operator> {
         }
     }
     out
+}
+
+/// The functions of trigger's files (`shared_root`) others use, file by
+/// file (`shared-function`): a use in another file but the layout's
+/// `map.j`, a function made the same as it (`same`: theirs too) counted.
+fn shared(ws: &Workspace, ids: &[String], same: &std::collections::HashMap<String, String>) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    use std::collections::{HashMap, HashSet};
+    let Some(first) = ids.first() else { return HashMap::new() };
+    // Each name's files of uses, a duplicate's given to the one kept.
+    let mut files: HashMap<String, HashSet<String>> = HashMap::new();
+    for (fid, _, occ) in ws.scope(first) {
+        for o in occ.iter().filter(|o| !o.declaration && o.kind == SymbolKind::Function) {
+            let name = same.get(&o.name).unwrap_or(&o.name);
+            files.entry(name.clone()).or_default().insert(fid.to_string());
+        }
+    }
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+    for fid in ids {
+        let (Some(root), Some(p)) = (shared_root(fid), ws.program(fid)) else { continue };
+        for item in &p.items {
+            let jass_rs::ast::TopLevel::Function(f) = item else { continue };
+            let name = &f.sig.name;
+            if same.contains_key(name) || name == "main" || name == "config" {
+                continue;
+            }
+            if files.get(name).is_some_and(|fs| fs.iter().any(|f| f != fid && !is_map_of(f, &root))) {
+                out.entry(fid.clone()).or_default().insert(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The folder a trigger's file (`<root>/triggers/X.j`, as Split makes
+/// them) is in the layout of: `<root>`; `None` for another file
+/// (`shared-function`'s).
+pub fn shared_root(id: &str) -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(id);
+    let dir = p.parent()?;
+    (dir.file_name()? == "triggers").then(|| dir.parent().map(|r| r.to_path_buf())).flatten()
+}
+
+/// Whether file `fid` is the layout's `map.j` (what a build makes again:
+/// `main` calling every `InitTrig_`, not a use).
+pub fn is_map_of(fid: &str, root: &std::path::Path) -> bool {
+    std::path::Path::new(fid) == root.join("map.j")
 }
 
 /// The quick fixes of file `id` (the editor's light bulb) that change its

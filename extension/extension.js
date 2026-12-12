@@ -3273,7 +3273,9 @@ function registerExpand(context) {
             }
             if (edit.size) await workspace.applyEdit(edit)
             for (const [file, ls] of onDisk) {
-                const text = fs.readFileSync(file, 'utf8')
+                // A new one (a function moved to functions/): made.
+                const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+                fs.mkdirSync(path.dirname(file), {recursive: true})
                 // Line starts (UTF-16 offsets, as the ranges count).
                 const starts = [0]
                 for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1)

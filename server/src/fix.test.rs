@@ -25,7 +25,10 @@ fn fixed_files(answer: &Answer, ws: &Workspace) -> Vec<(String, String)> {
         .locations
         .iter()
         .map(|l| {
-            let (doc, _) = ws.file(&l.id).unwrap();
+            // A new file: its text.
+            let Some((doc, _)) = ws.file(&l.id) else {
+                return (std::path::Path::new(&l.id).file_name().unwrap().to_string_lossy().into_owned(), l.name.clone());
+            };
             let lines: Vec<&str> = parser_rs::lines::split_inclusive(&doc.text).collect();
             let text = format!("{}{}{}", lines[..l.range.start.line as usize].concat(), l.name, lines[l.range.end.line as usize..].concat());
             (std::path::Path::new(&l.id).file_name().unwrap().to_string_lossy().into_owned(), text)
@@ -171,4 +174,43 @@ fn functions_that_neednt_be_go() {
         // (the if left empty, its condition only reading: empty-if's)
         vec![("a.j".into(), "function Trig_A_Actions\nendfunction\nfunction Hit\n    udg_n = 2\nendfunction\nfunction main\n    TriggerAddAction(CreateTrigger(), function Trig_A_Actions)\n    TriggerAddAction(CreateTrigger(), function Hit)\nendfunction\ninteger udg_n = 0\n".into())]
     );
+}
+
+#[test]
+fn the_same_functions_of_triggers_are_one_in_functions() {
+    // Split's layout: two triggers' callbacks the same; the one kept used by both: to functions/.
+    let a = "function Trig_A_Func001A\n    call RemoveUnit(GetEnumUnit())\nendfunction\nfunction Trig_A_Actions\n    call ForGroup(null, function Trig_A_Func001A)\nendfunction\n";
+    let b = "function Trig_B_Func004A\n    // gone\n    call RemoveUnit( GetEnumUnit() )\nendfunction\nfunction Trig_B_Actions\n    call ForGroup(null, function Trig_B_Func004A)\nendfunction\n";
+    let tmp = TempDir::new("fix-same");
+    std::fs::write(tmp.0.join("wc3.bni"), "[code]\nsources=src\n").unwrap();
+    std::fs::create_dir_all(tmp.0.join("src/triggers")).unwrap();
+    std::fs::write(tmp.0.join("src/triggers/A.j"), a).unwrap();
+    std::fs::write(tmp.0.join("src/triggers/B.j"), b).unwrap();
+    // main's calls (the layout's map.j): uses, not another file's.
+    std::fs::write(tmp.0.join("src/map.j"), "function main\n    Trig_A_Actions()\n    Trig_B_Actions()\nendfunction\n").unwrap();
+    let mut ws = Workspace::default();
+    ws.set_roots(vec![tmp.0.clone()]);
+    // Said first: the copy, and the one kept as used by another file once its uses are.
+    let mut rules: Vec<(String, &str)> = Vec::new();
+    for msg in ws.take_reports() {
+        if let crate::protocol::ServerMsg::File { id, diagnostics, .. } = msg {
+            let file = std::path::Path::new(&id).file_name().unwrap().to_string_lossy().into_owned();
+            rules.extend(diagnostics.iter().filter(|d| d.rule.ends_with("-function") && d.rule != "unused-function").map(|d| (file.clone(), d.rule)));
+        }
+    }
+    rules.sort();
+    assert_eq!(rules, [("B.j".to_string(), "duplicate-function")]);
+    let answer = fix(&ws, &id(&tmp, "src/triggers/A.j"));
+    let files = fixed_files(&answer, &ws);
+    assert_eq!(
+        files,
+        vec![
+            ("A.j".to_string(), "function Trig_A_Actions\n    ForGroup(null, function Trig_A_Func001A)\nendfunction\n".to_string()),
+            ("B.j".to_string(), "function Trig_B_Actions\n    ForGroup(null, function Trig_A_Func001A)\nendfunction\n".to_string()),
+            ("Trig_A_Func001A.j".to_string(), "function Trig_A_Func001A\n    RemoveUnit(GetEnumUnit())\nendfunction\n".to_string()),
+        ]
+    );
+    assert!(answer.locations.iter().any(|l| l.id == id(&tmp, "src/functions/Trig_A_Func001A.j")));
+    let said: serde_json::Value = serde_json::from_str(&answer.text).unwrap();
+    assert_eq!((said["counts"]["duplicate-function"].as_u64(), said["counts"]["shared-function"].as_u64()), (Some(1), Some(1)));
 }

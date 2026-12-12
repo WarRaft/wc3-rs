@@ -1154,7 +1154,10 @@ impl Workspace {
         // The names used (as code), and the words of strings (a global's
         // name in `TriggerRegisterVariableEvent`); the functions declared.
         // And each name's references: how many, the file of the last.
-        type Used = (HashSet<String>, HashSet<String>, HashSet<String>, HashMap<String, (usize, String)>);
+        // And the project's: each name's files of references, its functions
+        // the same as another's (`duplicate-function`), its operators
+        // (`operator-call`).
+        type Used = (HashSet<String>, HashSet<String>, HashSet<String>, HashMap<String, (usize, String)>, HashMap<String, HashSet<String>>, HashMap<String, String>, Vec<jass_rs::fix::Operator>);
         let mut used_of: HashMap<Vec<String>, Arc<Used>> = HashMap::new();
         for id in ids {
             let Some(e) = self.files.get(id) else { continue };
@@ -1179,6 +1182,7 @@ impl Workspace {
                 .entry(seen)
                 .or_insert_with(|| {
                     let (mut used, mut strings, mut functions, mut refs) = (HashSet::new(), HashSet::new(), HashSet::new(), HashMap::<String, (usize, String)>::new());
+                    let mut files: HashMap<String, HashSet<String>> = HashMap::new();
                     for (fid, _, symbols) in self.scope(id) {
                         for o in symbols {
                             if o.declaration {
@@ -1192,6 +1196,7 @@ impl Workspace {
                             let r = refs.entry(o.symbol_name().to_string()).or_insert((0, String::new()));
                             r.0 += 1;
                             r.1 = fid.to_string();
+                            files.entry(o.symbol_name().to_string()).or_default().insert(fid.to_string());
                         }
                         if let Some(f) = self.files.get(fid) {
                             for l in &f.literals {
@@ -1208,10 +1213,13 @@ impl Workspace {
                         strings.extend(w.iter().cloned());
                         used.extend(w);
                     }
-                    Arc::new((used, strings, functions, refs))
+                    let own: Vec<String> = self.scope(id).filter(|(fid, d, _)| d.language == Language::Jass && !self.is_game(fid) && !self.is_strict(fid)).map(|(fid, _, _)| fid.to_string()).collect();
+                    let (same, _) = crate::fix::duplicates(self, &own);
+                    let operators = crate::fix::operators_seen(self, id, true);
+                    Arc::new((used, strings, functions, refs, files, same, operators))
                 })
                 .clone();
-            let (used, strings, functions, refs) = &*used;
+            let (used, strings, functions, refs, files, same, operators) = &*used;
             let made_names: HashSet<String> = made.as_ref().map(|m| m.names.clone()).unwrap_or_default();
             let mut found = Vec::new();
             for o in declared {
@@ -1248,6 +1256,29 @@ impl Workspace {
                 for c in jass_rs::execute::calls(p) {
                     let Some(name) = c.name.filter(|n| !functions.contains(n)) else { continue };
                     found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc(\"{name}\"): no function '{name}' is declared: it calls nothing"), c.line).at(c.literal.unwrap_or(c.arg)));
+                }
+            }
+            // The project's (`duplicate-function`, `shared-function`, `operator-call`).
+            if let Some(p) = e.program.as_deref() {
+                let root = crate::fix::shared_root(id);
+                for item in &p.items {
+                    let jass_rs::ast::TopLevel::Function(f) = item else { continue };
+                    let name = &f.sig.name;
+                    let Some(range) = name_range(&e.doc.text, f.sig.line, name) else { continue };
+                    let span = parser_rs::Span::new(f.sig.line, range.start.character as usize + 1, f.sig.line, range.end.character as usize + 1);
+                    if let Some(kept) = same.get(name) {
+                        found.push(parser_rs::Diagnostic::warning(parser_rs::rule::DUPLICATE_FUNCTION, format!("function '{name}' is the same as '{kept}': its uses can be that one's"), f.sig.line).at(span));
+                    }
+                    if let Some(root) = &root {
+                        let others = files.get(name).map_or(0, |fs| fs.iter().filter(|f| f.as_str() != id && !crate::fix::is_map_of(f, root)).count());
+                        if others > 0 && name != "main" && name != "config" {
+                            found.push(parser_rs::Diagnostic::warning(parser_rs::rule::SHARED_FUNCTION, format!("function '{name}' of this trigger is used by {others} other {}: its place is functions/{name}.j", if others == 1 { "file" } else { "files" }), f.sig.line).at(span));
+                        }
+                    }
+                }
+                let dialect = analysis::jass_dialect(&e.doc, e.settings.as_deref());
+                for (span, name) in jass_rs::fix::operator_calls(&e.doc.text, dialect, operators) {
+                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::OPERATOR_CALL, format!("'{name}' only puts operators to its parameters: they can be written here"), span.start_line).at(span));
                 }
             }
             out.push((id.clone(), analysis::project_lint(&e.doc, e.settings.as_deref(), found)));
