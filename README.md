@@ -1789,7 +1789,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   there; right drag moves the minimap within the view (kept with the
   view).
 - **Camera:** right drag, WASD, arrows (the map follows the mouse both
-  ways); two cameras, Game camera (V) switching. The game's: the ground's
+  ways), Page Up / Page Down (raise or lower height offset; Home resets);
+  two cameras, Game camera (V) switching. The game's: the ground's
   height there (HiveWE's and Waric's `interpolated_height` /
   `CM_GetHeightAtPoint`, unsmoothed; a cliff a jump). The developer's
   (default): heights convolved with a Gaussian of deviation distance / 8

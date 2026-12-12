@@ -131,6 +131,8 @@
     }
 
     // Keys held move the camera a little every frame.
+    const NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'])
+    const navKey = e => NAV_KEYS.has(e.key) ? e.key : e.code
     const held = new Set()
     let last = performance.now()
     function frame(now) {
@@ -140,7 +142,9 @@
         const k = key => held.has(key)
         const dx = (k('ArrowRight') || k('KeyD') ? 1 : 0) - (k('ArrowLeft') || k('KeyA') ? 1 : 0)
         const dy = (k('ArrowDown') || k('KeyS') ? 1 : 0) - (k('ArrowUp') || k('KeyW') ? 1 : 0)
+        const dz = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0)
         if (dx || dy) camera.move(dx * speed, dy * speed)
+        if (dz) camera.elevate(dz * speed)
         camera.update()
         draw(now)
         if (flicker) flickerFrame()
@@ -185,6 +189,9 @@
         send(encode.pick(origin, dir))
     })
     canvas.addEventListener('mousedown', e => {
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+            document.activeElement.blur()
+        }
         if (e.button === 2 || e.button === 1) {
             drag = {x: e.clientX, y: e.clientY, turn: e.button === 1 || e.ctrlKey}
         }
@@ -268,14 +275,23 @@
             return
         }
         const toggle = TOGGLES.find(t => t.code === e.code)
+        const nav = navKey(e)
         if (toggle) {
             show[toggle.key] = !show[toggle.key]
             applyShow()
         } else if (e.code === 'KeyG' && terrain) terrain.grid = !terrain.grid
-        else if (e.code === 'Home' && terrain?.terrain) camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1)
-        else held.add(e.code)
+        else if (e.code === 'Home' && terrain?.terrain) {
+            e.preventDefault()
+            camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1)
+        } else if (NAV_KEYS.has(nav)) {
+            e.preventDefault()
+            held.add(nav)
+        } else held.add(e.code)
     })
-    window.addEventListener('keyup', e => held.delete(e.code))
+    window.addEventListener('keyup', e => {
+        held.delete(navKey(e))
+        held.delete(e.code)
+    })
     window.addEventListener('blur', () => held.clear())
 
     // The layers over the map: each a button and a key, what's shown kept
@@ -1545,6 +1561,7 @@
         const len = Math.hypot(...d) || 1
         camera.position = [...c.target]
         camera.pinned = true
+        camera.heightOffset = 0
         camera.distance = Math.max(0.5, len)
         camera.vertical = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, Math.asin(d[2] / len)))
         camera.horizontal = Math.atan2(d[0], d[1])
