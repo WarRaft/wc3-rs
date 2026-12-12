@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right)')
             const ui = api.uiEditor
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
@@ -198,6 +198,17 @@ async function steps(only) {
             // A pick in the layers view selects in the tab.
             await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 120000)
             check(true, 'the layers view\'s pick selected in the tab')
+            // A drag in the layers view (WC3RUN_LAYERS_DRAG, from the
+            // pick's point to the right): ConsoleUI's points moved as
+            // much, a change of the tab's.
+            const consoleId = by('ConsoleUI').id
+            await until(() => ui.changes.get(consoleId)?.points, 'ConsoleUI dragged in the layers view', 60000)
+            const was = ui.before.get(consoleId).points, now = ui.changes.get(consoleId).points
+            log(`  ConsoleUI: ${JSON.stringify(was)} -> ${JSON.stringify(now)}`)
+            const dx = now[0].x - was[0].x
+            check(dx > 0.01 && now.every((p, i) => Math.abs(p.x - was[i].x - dx) < 1e-4 && Math.abs(p.y - was[i].y - (now[0].y - was[0].y)) < 1e-4 && p.to === was[i].to), `ConsoleUI dragged: each point moved by ${dx.toFixed(4)}, set to the same`)
+            await until(() => Math.abs(by('ConsoleUI').rect[0] - dx) < 0.01, 'the game\'s tree showing it moved', 20000)
+            check(require('../ui-editor').code(ui.byId, ui.changes).jass.includes('BlzGetFrameByName("ConsoleUI", 0)'), 'the drag in the JASS')
             await shot('edit-ui-picked')
             await ui.revert(by('UpperButtonBarFrame').id)
             check(by('UpperButtonBarFrame').visible === true && !ui.changes.has(by('UpperButtonBarFrame').id), 'UpperButtonBarFrame\'s change undone: shown again')

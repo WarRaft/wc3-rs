@@ -238,6 +238,7 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             try { m = JSON.parse(line) } catch { continue }
             if (m.event === 'tree') this.setTree(m.frames || [])
             else if (m.event === 'picked') this.select(m.id, true)
+            else if (m.event === 'dragged') this.dragged(m.id, m.points, m.was)
             else if (m.event === 'applied') {
                 this.waiting.get(m.seq)?.(m.error ?? null)
                 this.waiting.delete(m.seq)
@@ -284,6 +285,37 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             const next = () => this.treeWaiters.push(() => ++n >= 2 ? resolve() : next())
             next()
         })
+        this.record(id, f, change)
+        await Promise.race([tree, new Promise(r => setTimeout(r, 3000))])
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+        return this.byId.get(id)
+    }
+
+    /**
+     * A frame dragged in the layers view (the game moved it): its points
+     * a change as the tab's are.
+     *
+     * @param {number} id
+     * @param {Point[]} points
+     * @param {Point[]} was its points before
+     */
+    dragged(id, points, was) {
+        const f = this.byId.get(id)
+        if (!f) return
+        this.record(id, {...f, points: was}, {points})
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+        this.say(`${f.name ?? f.class} dragged`)
+    }
+
+    /**
+     * A change kept: the frame as it was before its first, the change over
+     * the earlier ones.
+     *
+     * @param {number} id
+     * @param {Frame} f the frame before this change
+     * @param {Change} change
+     */
+    record(id, f, change) {
         // As it was before the first change.
         if (!this.before.has(id)) {
             // A texture the game made (no file of its): not set back.
@@ -295,9 +327,6 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
         // Textures by their field: a later one over an earlier.
         const textures = change.textures && [...new Map([...was?.textures ?? [], ...change.textures].map(t => [t.field, t])).values()]
         this.changes.set(id, {...was, ...change, ...textures ? {textures} : {}})
-        await Promise.race([tree, new Promise(r => setTimeout(r, 3000))])
-        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
-        return this.byId.get(id)
     }
 
     /** A frame's changes undone: it set again as it was. */
