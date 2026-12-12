@@ -35,7 +35,11 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             }
         }
     }
-    let drop = empties(ws, &ids);
+    let (same, redirect) = if jass_rs::fix::kind("duplicate-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { duplicates(ws, &ids) } else { Default::default() };
+    // The ones kept: named more now, never inlined, dropped or removed as unused.
+    let kept: std::collections::HashSet<String> = same.values().cloned().collect();
+    let mut drop = empties(ws, &ids);
+    drop.retain(|n| !kept.contains(n));
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     let mut locations = Vec::new();
     for fid in &ids {
@@ -44,6 +48,20 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         // `empty-function`): the fixes then tidy what's put in.
         let mut first = doc.clone();
         let mut made: Vec<(&'static str, usize)> = Vec::new();
+        // A function the same as another (`duplicate-function`): its uses
+        // the other's, it gone.
+        if let Some((dialect, _)) = fixing(doc, ws.settings(fid))
+            && let Some(uses) = redirect.get(fid.as_str())
+        {
+            let edits: Vec<parser_rs::Edit> = uses.iter().map(|(span, name)| parser_rs::Edit { span: *span, text: name.clone() }).collect();
+            let text = parser_rs::apply_edits(&first.text, &edits);
+            let gone: std::collections::HashSet<String> = same.keys().cloned().collect();
+            let (text, _, n) = jass_rs::fix::remove(&text, dialect, &Default::default(), &gone);
+            first.text = text;
+            if n > 0 {
+                made.push(("duplicate-function", n));
+            }
+        }
         if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
             // Guards made one `return` first (`condition-chain`): such a
             // function called once is then inlined too.
@@ -58,6 +76,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             if !jass_rs::fix::kind("inline-function").is_some_and(&on) {
                 inline.clear();
             }
+            inline.retain(|n| !kept.contains(n) && !same.contains_key(n));
             let drop = if jass_rs::fix::kind("empty-function").is_some_and(&on) { drop.clone() } else { Default::default() };
             if !inline.is_empty() || !drop.is_empty() {
                 let (text, i, d) = jass_rs::inline::apply(&first.text, dialect, &inline, &drop);
@@ -87,7 +106,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.push(("boolean-compare", n));
             }
         }
-        let mut fixed = fixed(&first, ws.settings(fid));
+        let mut fixed = fixed(&first, ws.settings(fid), &outside(ws, fid));
         fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).
         if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
@@ -98,6 +117,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             if !jass_rs::fix::kind("unused-function").is_some_and(&on) {
                 functions.clear();
             }
+            functions.retain(|n| !kept.contains(n));
             if !globals.is_empty() || !functions.is_empty() {
                 let (text, g, f) = jass_rs::fix::remove(&fixed.text, dialect, &globals, &functions);
                 fixed.text = text;
@@ -124,6 +144,106 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
 /// The empty functions of the files `ids` that can go (`empty-function`):
 /// every mention of each in them (and in all they see) its declaration or
 /// a call that goes with it, none in what a build makes of the map.
+/// The project's functions the same as another (`duplicate-function`):
+/// of the same parameters' types and value's, their bodies the same
+/// tokens (spaces and comments aside), parameters by their place; not
+/// empty (`empty-function`'s), not `main` or `config`, none naming
+/// itself, none a build's script names. Of each such group the first (by
+/// file, then line) is kept. Its name for each other one, and each file's
+/// uses of them (every one the index finds: a call, `function F`, an
+/// `ExecuteFunc` string), as spans and the name they become. A group with
+/// a use outside the files Fix changes (strict code, a map's) is left.
+#[allow(clippy::type_complexity)]
+fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<String, String>, std::collections::HashMap<String, Vec<(parser_rs::Span, String)>>) {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    let Some(first) = ids.first() else { return Default::default() };
+    let made = ws.made_words(first);
+    // Each function's key: its signature's types and its body's tokens.
+    let mut groups: BTreeMap<String, Vec<(String, usize, String)>> = BTreeMap::new();
+    let mut sorted: Vec<&String> = ids.iter().collect();
+    sorted.sort();
+    for fid in sorted {
+        let (Some(p), Some((doc, _))) = (ws.program(fid), ws.file(fid)) else { continue };
+        let dialect = analysis::jass_dialect(doc, ws.settings(fid));
+        let lines: Vec<&str> = parser_rs::lines::lines(&doc.text).collect();
+        for item in &p.items {
+            let jass_rs::ast::TopLevel::Function(f) = item else { continue };
+            let name = &f.sig.name;
+            if name == "main" || name == "config" || made.contains(name) {
+                continue;
+            }
+            // Its lines after the header, up to `endfunction`.
+            let Some(end) = (f.sig.line..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")) else { continue };
+            let body = lines[f.sig.line..end - 1].join("\n");
+            let toks = parser_rs::tokenize_lossy(&body, dialect.spec()).tokens;
+            let params: Vec<&str> = f.sig.params.iter().map(|p| p.name.as_str()).collect();
+            let mut key = format!("{:?} {:?}\n", f.sig.params.iter().map(|p| &p.type_name).collect::<Vec<_>>(), f.sig.returns);
+            let mut any = false;
+            let mut own = false;
+            for t in &toks {
+                let k = match &t.kind {
+                    parser_rs::TokenKind::Eof => continue,
+                    parser_rs::TokenKind::Ident(n) if n == name => {
+                        own = true;
+                        break;
+                    }
+                    parser_rs::TokenKind::Ident(n) => match params.iter().position(|p| p == n) {
+                        Some(i) => format!("${i}"),
+                        None => format!("{:?}", t.kind),
+                    },
+                    other => format!("{other:?}"),
+                };
+                any = true;
+                key.push_str(&k);
+                key.push(' ');
+            }
+            if any && !own {
+                groups.entry(key).or_default().push((fid.clone(), f.sig.line, name.clone()));
+            }
+        }
+    }
+    let mut same: HashMap<String, String> = HashMap::new();
+    for g in groups.into_values().filter(|g| g.len() > 1) {
+        let kept = &g[0].2;
+        for (_, _, n) in &g[1..] {
+            if n != kept {
+                same.insert(n.clone(), kept.clone());
+            }
+        }
+    }
+    if same.is_empty() {
+        return Default::default();
+    }
+    // Their uses, file by file.
+    let mut found: Vec<(String, parser_rs::Span, String)> = Vec::new();
+    let mut outside: HashSet<String> = HashSet::new();
+    for (fid, _, occ) in ws.scope(first) {
+        for o in occ.iter().filter(|o| !o.declaration && o.kind == SymbolKind::Function && same.contains_key(&o.name)) {
+            if ids.iter().any(|i| i == fid) {
+                found.push((fid.to_string(), parser_rs::Span::new(o.line, o.col, o.line, o.end_col), o.name.clone()));
+            } else {
+                outside.insert(o.name.clone());
+            }
+        }
+    }
+    same.retain(|n, _| !outside.contains(n));
+    let mut uses: HashMap<String, Vec<(parser_rs::Span, String)>> = HashMap::new();
+    for (fid, span, name) in found {
+        if let Some(to) = same.get(&name) {
+            uses.entry(fid).or_default().push((span, to.clone()));
+        }
+    }
+    // Every file declaring one goes through the fix too.
+    for fid in ids {
+        if let Some(p) = ws.program(fid)
+            && p.items.iter().any(|i| matches!(i, jass_rs::ast::TopLevel::Function(f) if same.contains_key(&f.sig.name)))
+        {
+            uses.entry(fid.clone()).or_default();
+        }
+    }
+    (same, uses)
+}
+
 fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> {
     use std::collections::{HashMap, HashSet};
     let mut names: HashSet<String> = HashSet::new();
@@ -161,11 +281,37 @@ fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> 
 /// `doc` with the fixes on for it made. Text that isn't JASS as it's
 /// written (cJass's, textmacros' and `//! novjass` blocks' lines) is left
 /// as it is.
-pub fn fixed(doc: &Document, project: Option<&Project>) -> jass_rs::fix::Fixed {
+pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix::Operator]) -> jass_rs::fix::Fixed {
     match fixing(doc, project) {
-        Some((dialect, on)) => jass_rs::fix::fix(&doc.text, dialect, on),
+        Some((dialect, on)) => jass_rs::fix::fix_with(&doc.text, dialect, on, outside),
         None => jass_rs::fix::Fixed { text: doc.text.clone(), counts: Vec::new() },
     }
+}
+
+/// The functions that only put operators to their parameters
+/// (`operator-call`) of the files file `id` sees but itself: the
+/// project's other code and the game's scripts (Blizzard.j's
+/// `GetBooleanAnd` ...), found by their bodies.
+pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Operator> {
+    fn of(items: &[jass_rs::ast::TopLevel], src: &str, out: &mut Vec<jass_rs::fix::Operator>) {
+        for item in items {
+            match item {
+                jass_rs::ast::TopLevel::Function(f) => out.extend(jass_rs::fix::operator_of(f, src)),
+                jass_rs::ast::TopLevel::Library(l) => of(&l.items, src, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (fid, doc, _) in ws.scope(id) {
+        if fid == id || doc.language != Language::Jass {
+            continue;
+        }
+        if let Some(p) = ws.program(fid) {
+            of(&p.items, &doc.text, &mut out);
+        }
+    }
+    out
 }
 
 /// The quick fixes of file `id` (the editor's light bulb) that change its
@@ -181,7 +327,7 @@ pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
     let found: Vec<(&str, &str, Vec<parser_rs::Edit>)> = match doc.language {
         Language::Jass => {
             let Some((dialect, on)) = fixing(doc, ws.settings(id)) else { return "[]".into() };
-            jass_rs::fix::actions(&doc.text, dialect, on, from, to).into_iter().map(|a| (a.kind.name, a.kind.title(), a.edits)).collect()
+            jass_rs::fix::actions_with(&doc.text, dialect, on, from, to, &outside(ws, id)).into_iter().map(|a| (a.kind.name, a.kind.title(), a.edits)).collect()
         }
         Language::Zinc => other(zinc_rs::fix::actions(&doc.text, from, to)),
         Language::Lua => other(lua_rs::fix::actions(&doc.text, from, to)),
