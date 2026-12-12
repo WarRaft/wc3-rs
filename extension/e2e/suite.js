@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right)')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy')
             const ui = api.uiEditor
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
@@ -209,6 +209,20 @@ async function steps(only) {
             check(dx > 0.01 && now.every((p, i) => Math.abs(p.x - was[i].x - dx) < 1e-4 && Math.abs(p.y - was[i].y - (now[0].y - was[0].y)) < 1e-4 && p.to === was[i].to), `ConsoleUI dragged: each point moved by ${dx.toFixed(4)}, set to the same`)
             await until(() => Math.abs(by('ConsoleUI').rect[0] - dx) < 0.01, 'the game\'s tree showing it moved', 20000)
             check(require('../ui-editor').code(ui.byId, ui.changes).jass.includes('BlzGetFrameByName("ConsoleUI", 0)'), 'the drag in the JASS')
+            // Resized by a corner (WC3RUN_LAYERS_RESIZE=ResourceBarFrame,…:
+            // its BOTTOMRIGHT handle dragged once it's selected): the
+            // corner across kept, its size its own.
+            const bar2 = by('ResourceBarFrame')
+            const [l0, b0, r0, t0] = bar2.rect, size0 = bar2.size
+            ui.select(bar2.id)
+            await until(() => ui.changes.get(bar2.id)?.size, 'ResourceBarFrame resized in the layers view', 60000)
+            await until(() => by('ResourceBarFrame').rect[2] !== r0, 'the game\'s tree showing it resized', 20000)
+            const [l1, b1, r1, t1] = by('ResourceBarFrame').rect
+            log(`  ResourceBarFrame: [${bar2.rect}] ${JSON.stringify(size0)} -> [${l1},${b1},${r1},${t1}] ${JSON.stringify(ui.changes.get(bar2.id).size)}, ${JSON.stringify(ui.changes.get(bar2.id).points)}`)
+            check(Math.abs(l1 - l0) < 2e-3 && Math.abs(t1 - t0) < 2e-3 && r1 > r0 + 0.01 && b1 < b0 - 0.005, 'ResourceBarFrame resized by its BOTTOMRIGHT corner: its TOPLEFT kept')
+            const size1 = ui.changes.get(bar2.id).size
+            check(Math.abs(size1[0] - (r1 - l1)) < 2e-3 && Math.abs(size1[1] - (t1 - b1)) < 2e-3, `its size the new one's: ${size1}`)
+            await shot('edit-ui-resized')
             await shot('edit-ui-picked')
             await ui.revert(by('UpperButtonBarFrame').id)
             check(by('UpperButtonBarFrame').visible === true && !ui.changes.has(by('UpperButtonBarFrame').id), 'UpperButtonBarFrame\'s change undone: shown again')

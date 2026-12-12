@@ -238,7 +238,7 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             try { m = JSON.parse(line) } catch { continue }
             if (m.event === 'tree') this.setTree(m.frames || [])
             else if (m.event === 'picked') this.select(m.id, true)
-            else if (m.event === 'dragged') this.dragged(m.id, m.points, m.was)
+            else if (m.event === 'dragged') this.dragged(m.id, m.change, m.was)
             else if (m.event === 'applied') {
                 this.waiting.get(m.seq)?.(m.error ?? null)
                 this.waiting.delete(m.seq)
@@ -292,19 +292,19 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
     }
 
     /**
-     * A frame dragged in the layers view (the game moved it): its points
-     * a change as the tab's are.
+     * A frame dragged in the layers view (the game moved it, or resized it
+     * by a corner): its points (and size) a change as the tab's are.
      *
      * @param {number} id
-     * @param {Point[]} points
-     * @param {Point[]} was its points before
+     * @param {{points: Point[], size?: number[]}} change
+     * @param {{points: Point[], size?: number[]}} was as it was before
      */
-    dragged(id, points, was) {
+    dragged(id, change, was) {
         const f = this.byId.get(id)
         if (!f) return
-        this.record(id, {...f, points: was}, {points})
+        this.record(id, {...f, points: was.points, size: was.size ?? f.size}, change)
         this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
-        this.say(`${f.name ?? f.class} dragged`)
+        this.say(`${f.name ?? f.class} ${change.size ? 'resized' : 'moved'} in the layers view`)
     }
 
     /**
