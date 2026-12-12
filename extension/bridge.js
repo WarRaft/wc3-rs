@@ -127,6 +127,7 @@ function registerBridge(context, {modelViews, objectsScheme, uiEditor}) {
             if (req.size) change.size = req.size
             if (req.visible !== undefined) change.visible = req.visible
             if (req.text !== undefined) change.text = req.text
+            if (req.model !== undefined) change.model = String(req.model)
             if (req.textures) change.textures = req.textures.map(t => ({field: String(t.field), file: String(t.file ?? '')}))
             const now = await uiEditor.set(f.id, change)
             return {frame: full(now ?? f)}

@@ -2,7 +2,7 @@
 
 // Edit UI: the game started from the editor with wc3-run's layers view
 // and a tab of its own ("Edit UI"): the game's frames as a tree, the
-// selected one's points, size, visibility, text and textures, changed in the game
+// selected one's points, size, visibility, text, textures and model, changed in the game
 // as they're typed (wc3-run's `WC3RUN_INSPECT=<port>`,
 // src/game/inspector.rs: one JSON object a line each way), and the code
 // that makes the same changes (JASS, FDF). A frame picked in the layers
@@ -18,7 +18,7 @@ const {kitHead} = require('./webview-kit')
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
  * @typedef {{field: string, file: string}} Texture
  * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
- * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string, textures?: Texture[]}} Change
+ * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string, textures?: Texture[], model?: string}} Change
  */
 
 /** The frame points' names (`FRAMEPOINT_*`, FDF's), by number. */
@@ -86,6 +86,7 @@ function code(byId, changes) {
             if (t.field === 'BackdropEdgeFile') jass.push(`    // BackdropEdgeFile ${jassString(t.file)}: no native sets an edge (its FDF does)`)
             else put(`call BlzFrameSetTexture(f, ${jassString(t.file)}, 0, true)`)
         }
+        if (c.model !== undefined) put(`call BlzFrameSetModel(f, ${jassString(c.model)}, 0)`)
         if (!f) continue
         // FDF: the frame as it is now.
         const region = f.layer !== null && f.layer !== undefined
@@ -288,7 +289,7 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             // A texture the game made (no file of its): not set back.
             const textures = (TEXTURE_FIELDS[f.class] ?? []).map(field => ({field, file: f.textures.find(t => t.field === field)?.file ?? ''}))
                 .filter(t => !t.file || /[.\\/]/.test(t.file))
-            this.before.set(id, {points: f.points, size: f.size, visible: f.visible, textures, ...f.text !== undefined && f.text !== null ? {text: f.text} : {}})
+            this.before.set(id, {points: f.points, size: f.size, visible: f.visible, textures, ...f.text !== undefined && f.text !== null ? {text: f.text} : {}, ...f.class === 'CSpriteFrame' ? {model: f.model ?? ''} : {}})
         }
         const was = this.changes.get(id)
         // Textures by their field: a later one over an earlier.

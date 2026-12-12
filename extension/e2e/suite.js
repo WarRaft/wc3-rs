@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window)')
             const ui = api.uiEditor
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
@@ -139,6 +139,14 @@ async function steps(only) {
             const missing = await ui.set(tile.id, {textures: [{field: 'File', file: 'No\\Such\\File.blp'}]}).then(() => '', e => e.message)
             check(missing.includes('no such texture'), `a missing texture refused: ${missing}`)
             check(ui.byId.get(tile.id).textures[0]?.file === grunt, 'the tile kept as it was')
+            // A sprite's model (one of the UI's), a missing one refused.
+            const sprite = ui.frames.find(f => f.class === 'CSpriteFrame' && f.model)
+            const logo = 'UI\\Glues\\MainMenu\\WarCraftIIILogo\\WarCraftIIILogo.mdl'
+            log(`  ${sprite.name ?? `0x${sprite.id.toString(16)}`}'s model: ${sprite.model}`)
+            const modelled = await ui.set(sprite.id, {model: logo})
+            check(modelled.model === logo, `its model now: ${modelled.model}`)
+            const noModel = await ui.set(sprite.id, {model: 'No\\Such\\Model.mdl'}).then(() => '', e => e.message)
+            check(noModel.includes('no such model') && ui.byId.get(sprite.id).model === logo, `a missing model refused: ${noModel}`)
             // Through the bridge, as the MCP server asks.
             const ask = req => new Promise((resolve, reject) => {
                 const net = require('net')
@@ -185,6 +193,7 @@ async function steps(only) {
             check(!madeByMcp.isError && madeByMcp.content[0].text.includes('BlzGetFrameByName("UpperButtonBarQuestsButton", 0)'), 'wc3 mcp\'s ui_code: its change too')
             check(madeByMcp.content[0].text.includes(`call BlzFrameSetTexture(f, "ReplaceableTextures\\\\CommandButtons\\\\BTNFootman", 0, true)`), 'the JASS of the background')
             check(madeByMcp.content[0].text.includes('BTNGrunt.blp'), 'the FDF of the tile')
+            check(madeByMcp.content[0].text.includes('WarCraftIIILogo.mdl'), 'the code of the model')
             await shot('edit-ui-changed')
             // A pick in the layers view selects in the tab.
             await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 120000)

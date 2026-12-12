@@ -1,7 +1,7 @@
 // Edit UI's page (ui-editor.js): the game's frames as a tree (a search,
 // the shown ones only), the selected one's points, size, visibility and
 // text (each change sent as it's made, `change` of a field), its
-// textures (a backdrop's, a texture region's) and its model, and the code of the changes (JASS, FDF).
+// textures (a backdrop's, a texture region's) and a sprite's model, and the code of the changes (JASS, FDF).
 /* global acquireVsCodeApi, POINTS */
 const vscode = acquireVsCodeApi()
 
@@ -117,7 +117,7 @@ const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBack
 function drawForm(force = false) {
     const form = document.getElementById('form')
     const f = byId.get(selected)
-    const key = f ? JSON.stringify([f.id, f.points, f.size, f.visible, f.text, f.textures, frames.length]) : ''
+    const key = f ? JSON.stringify([f.id, f.points, f.size, f.visible, f.text, f.textures, f.model, frames.length]) : ''
     // Not drawn again under the user's typing unless it changed.
     if (!force && key === formKey) return
     if (!force && form.contains(document.activeElement) && f && formKey.startsWith(`[${f.id},`)) return
@@ -145,6 +145,7 @@ function drawForm(force = false) {
     const [l, b, r, t] = f.rect
     const texts = f.class === 'CTextFrame' || f.class === 'CSimpleFontString'
     const editable = TEXTURE_FIELDS[f.class] ?? []
+    const sprite = f.class === 'CSpriteFrame'
     const points = el('div', {id: 'points', onchange: () => set({points: formPoints()})}, f.points.map(pointRow))
     form.replaceChildren(...[
         el('h2', {}, label(f), el('span', {class: 'ui-dim'}, ` ${f.class}${isRegion(f) ? ' (a region)' : f.simple ? ' (simple)' : ''} 0x${f.id.toString(16)}`)),
@@ -161,14 +162,17 @@ function drawForm(force = false) {
         isRegion(f) ? null : el('label', {class: 'ui-check'}, el('input', {type: 'checkbox', checked: f.visible, onchange: e => set({visible: e.target.checked})}), ' shown'),
         texts ? el('h3', {}, 'Text') : null,
         texts ? el('textarea', {id: 'text', rows: 3, onchange: e => set({text: e.target.value})}, f.text ?? '') : null,
-        f.textures.length || f.model || editable.length ? el('h3', {}, 'Art') : null,
+        f.textures.length || f.model || editable.length || sprite ? el('h3', {}, 'Art') : null,
         // The textures the game sets (a file of its, `.blp` by itself;
         // empty: none), the others as they are.
         ...editable.map(field => el('label', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, `${field} `),
             el('input', {class: 'ui-texture', 'data-field': field, type: 'text', placeholder: 'none', value: f.textures.find(x => x.field === field)?.file ?? '',
                 onchange: e => set({textures: [{field, file: e.target.value.trim()}]})}))),
         ...f.textures.filter(x => !editable.includes(x.field)).map(x => el('div', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, `${x.field} `), x.file)),
-        f.model ? el('div', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, 'BackgroundArt '), f.model) : null,
+        // A sprite's model (the game reads its .mdx; empty: none).
+        sprite ? el('label', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, 'BackgroundArt '),
+            el('input', {class: 'ui-texture', id: 'model', type: 'text', placeholder: 'none', value: f.model ?? '', onchange: e => set({model: e.target.value.trim()})}))
+            : f.model ? el('div', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, 'BackgroundArt '), f.model) : null,
         changed.has(f.id) ? el('p', {}, el('button', {onclick: () => vscode.postMessage({type: 'revert', id: f.id})}, 'Undo this frame\'s changes')) : null,
     ].filter(Boolean))
 }
