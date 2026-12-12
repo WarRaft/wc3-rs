@@ -114,7 +114,7 @@ async function steps(only) {
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, one by a side, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy;UpperButtonBarMenuButton,dx,0,RIGHT')
             const ui = api.uiEditor
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
@@ -222,6 +222,17 @@ async function steps(only) {
             check(Math.abs(l1 - l0) < 2e-3 && Math.abs(t1 - t0) < 2e-3 && r1 > r0 + 0.01 && b1 < b0 - 0.005, 'ResourceBarFrame resized by its BOTTOMRIGHT corner: its TOPLEFT kept')
             const size1 = ui.changes.get(bar2.id).size
             check(Math.abs(size1[0] - (r1 - l1)) < 2e-3 && Math.abs(size1[1] - (t1 - b1)) < 2e-3, `its size the new one's: ${size1}`)
+            // Resized by a side (…;UpperButtonBarMenuButton,120,0,RIGHT):
+            // that edge alone, the others kept.
+            const menu = by('UpperButtonBarMenuButton')
+            const [ml, mb, mr, mt] = menu.rect
+            ui.select(menu.id)
+            await until(() => ui.changes.get(menu.id)?.size, 'UpperButtonBarMenuButton resized by its right side', 60000)
+            await until(() => by('UpperButtonBarMenuButton').rect[2] !== mr, 'the game\'s tree showing it', 20000)
+            const [nl, nb, nr, nt] = by('UpperButtonBarMenuButton').rect
+            log(`  UpperButtonBarMenuButton: [${menu.rect}] ${JSON.stringify(menu.size)} -> [${nl},${nb},${nr},${nt}] ${JSON.stringify(ui.changes.get(menu.id).size)}`)
+            check(Math.abs(nl - ml) < 2e-3 && Math.abs(nb - mb) < 2e-3 && Math.abs(nt - mt) < 2e-3 && nr > mr + 0.01, 'UpperButtonBarMenuButton\'s right side moved, its left, top and bottom kept')
+            check(Math.abs(ui.changes.get(menu.id).size[1] - menu.size[1]) < 1e-4, 'its height kept')
             await shot('edit-ui-resized')
             await shot('edit-ui-picked')
             await ui.revert(by('UpperButtonBarFrame').id)
