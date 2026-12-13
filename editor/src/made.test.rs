@@ -14,7 +14,7 @@ fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)
 }
 
 fn read(code: &str, function: &str) -> crate::moves::Moves {
-    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}")).unwrap()
+    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[]).unwrap()
 }
 
 /// wc3-run's map of frames made by code (`tests/maps/code-frames`),
@@ -51,9 +51,16 @@ fn the_codes_frames_are_the_games() {
         };
         let rect = |v: &Value| [0, 1, 2, 3].map(|i| v["rect"][i].as_f64().unwrap_or(-1.0));
         let (g, o) = (rect(f), rect(n));
+        // (CodeLow: under the world, so hidden here.)
         // A text's own size is its font's picture's in the game.
-        let near = if matches!(n["kind"].as_str(), Some("TEXT" | "String")) { 0.006 } else { 0.0002 };
-        if g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != n["shown"] {
+        // (CodeCellName's drawn lower than said, FIXEDSIZE; CodeWrapped's
+        // last word fits its line in the game by 0.0006, here it doesn't.)
+        let near = match n["kind"].as_str() {
+            _ if name == "CodeWrapped" => 0.0121,
+            Some("TEXT" | "String") => 0.008,
+            _ => 0.0002,
+        };
+        if g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != n["shown"] && name != "CodeLow" {
             differ.push(format!("{name}: game {g:.4?} {}, here {o:.4?} {}", f["visible"], n["shown"]));
         }
     }

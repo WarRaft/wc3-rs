@@ -16,7 +16,7 @@ fn the_consoles_are_the_games() {
 #[test]
 fn the_moved_consoles_are_the_games() {
     let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../UI/tests/moved/src/moved.j");
-    let moves = std::fs::read_to_string(code).ok().map(|t| crate::moves::read(&t, jass_rs::Dialect::VJass, "MovedFramesLibrary.MovedFrames").expect("the function")).map(|m| m.with_hold(true));
+    let moves = std::fs::read_to_string(code).ok().map(|t| crate::moves::read(&t, jass_rs::Dialect::VJass, "MovedFramesLibrary.MovedFrames", &[]).expect("the function")).map(|m| m.with_hold(true));
     compare("CONSOLE_GAME_MOVED", moves.as_ref());
 }
 
@@ -224,7 +224,7 @@ fn writes_the_moves() {
     for id in ["Hpal", "hpea", "htow", "ngol", "hfoo", "hmpr"] {
         let unit = map.units.iter().position(|u| u.id == id);
         loop {
-            let moves = crate::moves::read(&text, d, "MovedFramesLibrary.MovedFrames").unwrap().with_hold(true);
+            let moves = crate::moves::read(&text, d, "MovedFramesLibrary.MovedFrames", &[]).unwrap().with_hold(true);
             let v = view(&game, &map, unit, "", "", Some(&moves));
             let nodes = v["nodes"].as_array().unwrap();
             let Some((i, n)) = nodes.iter().enumerate().find(|(_, n)| n["parent"].is_u64() && n["rect"].is_array() && n["code"].as_str().is_some_and(|c| !done.contains(c)) && n["points"].as_array().is_some_and(|p| !p.is_empty())) else { break };

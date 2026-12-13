@@ -81,11 +81,15 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
         const list = uri => {
             if (/[\\/](\.git|\.wc3|node_modules|build)[\\/]/.test(uri.fsPath)) return
             clearTimeout(listing)
-            listing = setTimeout(() => this.list().catch(() => {}), 300)
+            listing = setTimeout(() => {
+                this.list().catch(() => {})
+                // Another file's functions may be called.
+                if (this.mover) this.ask()
+            }, 300)
         }
         for (const on of [code.onDidChange, code.onDidCreate, code.onDidDelete]) on(list)
         const typed = workspace.onDidChangeTextDocument(e => {
-            if (!this.mover || e.document.uri.fsPath !== this.mover.file || !e.contentChanges.length) return
+            if (!this.mover || !e.contentChanges.length || !this.typedHere(e.document)) return
             clearTimeout(typing)
             typing = setTimeout(() => this.ask(), 60)
         })
@@ -123,6 +127,13 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
         return workspace.openTextDocument(Uri.file(this.mover.file))
     }
 
+    /** A file of the project the function's frames are of: its code, the
+     * FDF files and TOCs. */
+    typedHere(document) {
+        const file = document.uri.fsPath
+        return document.uri.scheme === 'file' && /\.(j|fdf|toc)$/i.test(file) && !path.relative(path.dirname(this.manifest), file).startsWith('..')
+    }
+
     /** What's drawn; with `change`, the code's edits that make it. */
     async request(anew, change = '') {
         let text = ''
@@ -133,7 +144,9 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
             this.remember(null)
             throw new Error(`${gone} is gone`)
         }
-        const [ok, data] = await this.storage.request(CONSOLE, this.manifest, this.unit, this.card, this.race, anew ? '1' : '', this.mover?.file ?? '', text, this.mover?.name ?? '', change)
+        // The others as they're typed, saved or not.
+        const typed = this.mover ? JSON.stringify(workspace.textDocuments.filter(d => d.isDirty && d.uri.fsPath !== this.mover?.file && this.typedHere(d)).map(d => [d.uri.fsPath, d.getText()])) : ''
+        const [ok, data] = await this.storage.request(CONSOLE, this.manifest, this.unit, this.card, this.race, anew ? '1' : '', this.mover?.file ?? '', text, this.mover?.name ?? '', change, typed)
         if (String(ok) !== '1') throw new Error(String(data))
         return JSON.parse(data.toString('utf8'))
     }

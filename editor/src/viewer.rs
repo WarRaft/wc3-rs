@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use wc3_server::game::{Game, Lookup};
 
@@ -89,7 +89,8 @@ pub const FRAMED: u8 = 18;
 /// unit's index (empty: the viewer's first), its card, the race whose
 /// skin, `1` to read the map anew, the function that moves its frames
 /// (its file, the file's text, its name: [`crate::moves`]; empty: none),
-/// and a frame's change (JSON: the answer is the text's edits then). Its
+/// and a frame's change (JSON: the answer is the text's edits then), the
+/// project's other files typed and not saved (JSON: `[[path, text]]`). Its
 /// answer ([`CONSOLED`]): `id`, `1` and the JSON, or `0` and why not.
 pub const CONSOLE: u8 = 19;
 pub const CONSOLED: u8 = 20;
@@ -260,7 +261,10 @@ pub fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 pub struct Viewer {
     games: HashMap<Lookup, Game>,
     /// Each project's map as the game reads it, for its console.
-    consoles: HashMap<Lookup, (Game, crate::console::Map, Vec<String>)>,
+    consoles: HashMap<Lookup, (Game, crate::console::Map)>,
+    /// The projects' code as the Console view's functions call it, by
+    /// file: when it was written, what's in it.
+    code: HashMap<PathBuf, (Option<std::time::SystemTime>, crate::moves::Code)>,
     /// Each project's tilesets: letter and name (`UI\\WorldEditData.txt`
     /// `[TileSets]`, the editor's strings).
     tilesets: HashMap<Lookup, Vec<(char, String)>>,
@@ -367,17 +371,10 @@ impl Viewer {
             // Its textures too: the map's own may have changed.
             self.games.remove(&lookup);
         }
-        let (game, map, tocs) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
+        let (game, map) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
             let game = lookup.open().0;
             let map = crate::console::Map::read(&game);
-            let manifest = text(1);
-            let manifest = Path::new(&manifest);
-            let files = project_at(manifest).map(|p| wc3_server::build::code_files(&p, &["j"])).unwrap_or_default();
-            let tocs = files.iter().filter_map(|f| {
-                let text = wc3_server::document::decode(std::fs::read(f).ok()?);
-                text.contains("BlzLoadTOCFile").then(|| crate::moves::tocs_of(&text, dialect_of(manifest, f, &text)))
-            });
-            (game, map, tocs.flatten().collect())
+            (game, map)
         });
         let failed = |why: String| frame(CONSOLED, &[text(0).as_bytes(), b"0", why.as_bytes()]);
         let moves = match text(6) {
@@ -385,8 +382,33 @@ impl Viewer {
             f => {
                 let file = Path::new(&f);
                 let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                match crate::moves::read(&text(7), dialect_of(Path::new(&text(1)), file, &text(7)), &text(8)) {
-                    Ok(m) => Some(m.with_tocs(tocs.clone()).with_hold(project_at(Path::new(&text(1))).is_ok_and(|p| wc3_server::jvm::wanted(&p)))),
+                let manifest = text(1);
+                let manifest = Path::new(&manifest);
+                let project = project_at(manifest).ok();
+                // Files as they're typed, not saved.
+                let typed: Vec<(PathBuf, String)> = serde_json::from_str(&text(10)).unwrap_or_default();
+                let others = project.as_ref().map(|p| wc3_server::build::code_files(p, &["j"])).unwrap_or_default();
+                let others: Vec<PathBuf> = others.into_iter().filter(|o| o != file).collect();
+                let mut unsaved = HashMap::new();
+                for o in &others {
+                    let name = o.file_name().unwrap_or_default().to_string_lossy();
+                    if let Some((_, text)) = typed.iter().find(|t| t.0 == *o) {
+                        unsaved.insert(o, crate::moves::Code::read(&name, text, dialect_of(manifest, o, text)));
+                        continue;
+                    }
+                    let when = std::fs::metadata(o).and_then(|m| m.modified()).ok();
+                    if self.code.get(o).is_none_or(|c| c.0 != when) {
+                        let text = std::fs::read(o).map(wc3_server::document::decode).unwrap_or_default();
+                        self.code.insert(o.clone(), (when, crate::moves::Code::read(&name, &text, dialect_of(manifest, o, &text))));
+                    }
+                }
+                let code: Vec<&crate::moves::Code> = others.iter().filter_map(|o| unsaved.get(o).or_else(|| self.code.get(o).map(|c| &c.1))).collect();
+                let typed = typed.iter().flat_map(|(path, text)| lookup.roots.iter().filter_map(move |r| Some((path, path.strip_prefix(r).ok()?.to_string_lossy().replace('/', "\\"), text))));
+                // Not one under another of its name.
+                let typed = typed.filter(|(path, name, _)| game.find(name).is_none_or(|s| matches!(s, wc3_server::game::Source::File(f) if f == **path)));
+                let typed = typed.map(|(_, name, text)| (name.to_lowercase(), text.clone())).collect();
+                match crate::moves::read(&text(7), dialect_of(manifest, file, &text(7)), &text(8), &code) {
+                    Ok(m) => Some(m.with_typed(typed).with_hold(project.is_some_and(|p| wc3_server::jvm::wanted(&p)))),
                     Err(e) => return failed(format!("{name}: {e}")),
                 }
             }

@@ -1,27 +1,30 @@
-//! The console's frames as the map's code moves them: a function of the
-//! project's JASS the Console view was told of, its `BlzFrameSetPoint`,
-//! `BlzFrameSetAbsPoint`, `BlzFrameSetAllPoints`, `BlzFrameClearAllPoints`,
-//! `BlzFrameSetSize` and `BlzFrameSetVisible` read (run: its locals,
-//! loops and the file's constants, what can be known without the game;
-//! the rest said), the frames laid out with them; a frame dragged in the
-//! view, the calls that say its place there changed, or put at the
-//! function's end. Some the game puts where it wants, or shows, again
-//! whenever a unit's selected (a node's `game`: `points`, `shown`): what's
-//! set of them stays only held (`FrameHold`, the jvm's own), so it's
-//! written with a move, and without it the game's place is shown.
+//! What the map's code does with frames, for the Console view: a function
+//! of the project's JASS it was told of, run as far as that's known
+//! without the game (its locals, arrays and loops, constants, the
+//! functions it calls, in its file and the project's others; the rest
+//! said). Its calls place the console's frames and make new ones
+//! ([`crate::made`]), and all are laid out with them. A frame dragged in
+//! the view, the numbers that say its place are changed, or calls put
+//! where the function last changes it; only in the function's own file:
+//! a number another file has stays. Some the game puts where it wants, or
+//! shows, again whenever a unit's selected (a node's `game`: `points`,
+//! `shown`): what's set of them stays only held (`FrameHold`, the jvm's
+//! own), so it's written with a move, and without it the game's place is
+//! shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use fdf_rs::edit::number;
 use fdf_rs::layout::{self, POINTS, Place, Point, To};
 use jass_rs::Dialect;
-use jass_rs::ast::{BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Program, Span, Stmt, TopLevel, UnaryOp};
+use jass_rs::ast::{Access, BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Program, Span, Stmt, TopLevel, UnaryOp};
 use serde_json::{Value, json};
 
 use crate::made::Made;
 
 /// The natives read, and how many arguments each has.
-const NATIVES: [(&str, usize); 33] = [
+const NATIVES: [(&str, usize); 35] = [
     ("BlzFrameClearAllPoints", 1),
     ("BlzFrameSetPoint", 6),
     ("BlzFrameSetAbsPoint", 4),
@@ -47,6 +50,8 @@ const NATIVES: [(&str, usize); 33] = [
     ("BlzFrameSetValue", 2),
     ("BlzFrameSetMinMaxValue", 3),
     ("BlzFrameSetTooltip", 2),
+    ("BlzFrameSetLevel", 2),
+    ("BlzFrameAddText", 2),
     ("FrameSetLight", 6),
     ("FrameClearLight", 1),
     // Nothing to see of these.
@@ -143,6 +148,9 @@ pub(crate) enum Set {
     Enable(bool),
     Value(f64),
     Range(f64, f64),
+    Level(i64),
+    /// A text area's line.
+    Add(String),
     /// The frame shown while the mouse is over it.
     Tip(Key),
     /// Where the light goes, its colour, the ambient one's; None: none.
@@ -185,9 +193,89 @@ pub struct Moves {
     /// The function's variables as its own statements set them: after
     /// which one, the variable, the frame it has (None: not one known).
     vars: Vec<(usize, String, Option<Key>)>,
+    /// The FDF files and TOCs as they're typed, by the game's names for
+    /// them (lower case).
+    pub(crate) typed: HashMap<String, String>,
     /// Where a call put at its end goes (before this line), and how far in.
     end: usize,
     indent: String,
+}
+
+/// A function of the project's.
+#[derive(Debug, Clone)]
+struct Func {
+    /// By its scopes' names and its own.
+    name: String,
+    f: Rc<FunctionDecl>,
+    /// Every function's name it calls.
+    calls: Rc<HashSet<String>>,
+    /// The file it's in; None: the one shown.
+    file: Option<Rc<str>>,
+}
+
+/// A global: its name with its scopes', how it's declared.
+type Global = (String, GlobalDecl);
+
+/// A file of the project's code as [`read`] wants the others: what it
+/// declares, the TOCs it loads.
+#[derive(Debug, Clone, Default)]
+pub struct Code {
+    functions: Vec<Func>,
+    globals: Vec<Global>,
+    tocs: Vec<String>,
+}
+
+impl Code {
+    /// A file not shown, by the name it's said by; nothing of one that
+    /// doesn't parse.
+    pub fn read(name: &str, text: &str, dialect: Dialect) -> Code {
+        let Ok(program) = jass_rs::parse_with(text, dialect) else { return Code::default() };
+        Code::of(&program, Some(name.into()))
+    }
+
+    fn of(program: &Program, file: Option<Rc<str>>) -> Code {
+        let mut all = Vec::new();
+        functions(&program.items, "", &mut all);
+        let mut named = Vec::new();
+        globals(&program.items, "", &mut named);
+        let tocs = tocs(&all);
+        let functions = all
+            .into_iter()
+            .map(|(name, f)| {
+                let names = std::cell::RefCell::new(HashSet::new());
+                calls(&f.body, &|n| {
+                    names.borrow_mut().insert(n.to_string());
+                    false
+                });
+                Func { name, f: Rc::new(f), calls: Rc::new(names.into_inner()), file: file.clone() }
+            })
+            .collect();
+        Code { functions, globals: named, tocs }
+    }
+}
+
+/// Which functions make frames or place them, themselves or by what they
+/// call.
+fn touching(all: &[Func]) -> Vec<bool> {
+    let mut callers: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut out = vec![false; all.len()];
+    let mut next = Vec::new();
+    for (i, f) in all.iter().enumerate() {
+        out[i] = f.calls.iter().any(|n| places(n));
+        if out[i] {
+            next.push(i);
+        }
+        f.calls.iter().for_each(|n| callers.entry(n).or_default().push(i));
+    }
+    while let Some(i) = next.pop() {
+        for &c in callers.get(all[i].f.sig.name.as_str()).into_iter().flatten() {
+            if !out[c] {
+                out[c] = true;
+                next.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// The functions of a program, by their scopes' names and theirs.
@@ -276,12 +364,19 @@ struct Scope {
     library: String,
     vars: HashMap<String, Option<Val>>,
     given: HashMap<String, Said>,
+    /// Another file's: the line of the one shown it was called from, what
+    /// file it is.
+    from: Option<(usize, Rc<str>)>,
 }
 
 /// The program being run.
 struct Run<'a> {
-    functions: &'a [(String, FunctionDecl)],
+    functions: &'a [Func],
+    /// Which of them make frames or place them.
+    touching: Vec<bool>,
+    /// By their names, a library's private ones with its name before.
     globals: HashMap<String, Option<Val>>,
+    private: HashSet<String>,
     scopes: Vec<Scope>,
     /// The function's own statement being run.
     top: usize,
@@ -292,7 +387,16 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// The line of the file shown: this one, or the call's of what's in
+    /// another.
+    fn here(&self, line: usize) -> usize {
+        self.scopes.last().and_then(|s| s.from.as_ref()).map_or(line, |f| f.0)
+    }
+
     fn note(&mut self, line: usize, message: &str) {
+        let said = self.scopes.last().and_then(|s| s.from.as_ref()).map(|f| format!("{message} ({} line {line})", f.1));
+        let message = said.as_deref().unwrap_or(message);
+        let line = self.here(line);
         if !self.out.notes.iter().any(|n| n.0 == line && n.1 == message) {
             self.out.notes.push((line, message.to_string()));
         }
@@ -302,9 +406,25 @@ impl Run<'_> {
         self.scopes.last_mut().expect("a function runs")
     }
 
+    /// A global's name as `globals` has it: its library's private one's
+    /// with the library's.
+    fn global(&self, name: &str) -> String {
+        let library = self.scopes.last().map_or("", |s| &s.library);
+        let plain = name.split('[').next().unwrap_or(name);
+        // An inner scope's, then those around it.
+        let mut scope = library;
+        while !scope.is_empty() {
+            if self.private.contains(&format!("{scope}{plain}")) {
+                return format!("{scope}{name}");
+            }
+            scope = scope[..scope.len() - 1].rfind('.').map_or("", |i| &scope[..=i]);
+        }
+        name.into()
+    }
+
     /// A variable's value; None: there's no such one.
     fn var(&self, name: &str) -> Option<Option<Val>> {
-        self.scopes.last().and_then(|s| s.vars.get(name)).or_else(|| self.globals.get(name)).cloned()
+        self.scopes.last().and_then(|s| s.vars.get(name)).or_else(|| self.globals.get(&self.global(name))).cloned()
     }
 
     fn put(&mut self, name: &str, v: Option<Val>) {
@@ -315,10 +435,12 @@ impl Run<'_> {
             s.given.remove(name);
             s.vars.insert(name.into(), v.clone());
         } else {
-            self.globals.insert(name.into(), v.clone());
+            self.globals.insert(self.global(name), v.clone());
         }
-        // The variables the function shown can say: its own, globals.
-        if if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(|s| !s.vars.contains_key(name)) } {
+        // The variables the function shown can say: its own, globals it
+        // sees.
+        let seen = |s: &Scope| !s.vars.contains_key(name) && (self.global(name) == name || self.scopes.last().is_some_and(|l| l.library == s.library));
+        if if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(seen) } {
             let frame = if let Some(Val::Frame(f)) = v { Some(f) } else { None };
             self.out.vars.push((self.top, name.into(), frame));
         }
@@ -328,28 +450,21 @@ impl Run<'_> {
     fn function(&self, name: &str) -> Option<usize> {
         let library = self.scopes.last().map_or("", |s| &s.library);
         let own = format!("{library}{name}");
-        self.functions.iter().position(|f| f.0 == own).or_else(|| self.functions.iter().position(|f| f.1.sig.name == name))
+        let is = |yes: &dyn Fn(&Func) -> bool| self.functions.iter().position(|f| f.f.sig.name == name && yes(f));
+        let file = self.scopes.last().and_then(|s| s.from.as_ref()).map(|f| &f.1);
+        is(&|f| f.name == own).or_else(|| is(&|f| f.file.as_ref() == file)).or_else(|| is(&|f| f.f.sig.modifiers.access != Access::Private))
     }
 
-    /// Does it make frames or place them, itself or by what it calls?
-    fn touches(&self, f: usize, seen: &mut Vec<usize>) -> bool {
-        if seen.contains(&f) {
-            return false;
-        }
-        seen.push(f);
-        let body = &self.functions[f].1.body;
-        calls(body, &places) || (0..self.functions.len()).any(|g| calls(body, &|n| n == self.functions[g].1.sig.name) && self.touches(g, seen))
-    }
-
-    /// A function of the file called; None: what it gives isn't known.
+    /// A function of the project's called; None: what it gives isn't known.
     fn run(&mut self, f: usize, v: Vec<Option<Val>>, given: Vec<Option<Said>>, line: usize) -> Option<Val> {
         if self.scopes.len() >= DEEP {
             self.note(line, "functions calling each other too deep: not followed");
             return None;
         }
         let functions = self.functions;
-        let (name, f) = &functions[f];
-        let mut s = Scope { library: name[..name.len() - f.sig.name.len()].to_string(), ..Scope::default() };
+        let Func { name, f, file, .. } = &functions[f];
+        let from = file.as_ref().map(|file| (self.here(line), file.clone()));
+        let mut s = Scope { library: name[..name.len() - f.sig.name.len()].to_string(), from, ..Scope::default() };
         for ((p, v), given) in f.sig.params.iter().zip(v.into_iter().chain(std::iter::repeat(None))).zip(given.into_iter().chain(std::iter::repeat(None))) {
             s.vars.insert(p.name.clone(), v);
             s.given.extend(given.map(|g| (p.name.clone(), g)));
@@ -440,7 +555,7 @@ impl Run<'_> {
     /// A block of this run or not: said when it makes or places frames.
     fn skip(&mut self, bodies: &[&[Stmt]], line: usize, why: &str) {
         let functions = self.functions;
-        let touching: Vec<&str> = (0..functions.len()).filter(|f| self.touches(*f, &mut Vec::new())).map(|f| functions[f].1.sig.name.as_str()).collect();
+        let touching: HashSet<&str> = functions.iter().zip(&self.touching).filter(|(_, t)| **t).map(|(f, _)| f.f.sig.name.as_str()).collect();
         if bodies.iter().any(|b| calls(b, &|n| places(n) || touching.contains(&n))) {
             self.note(line, why);
         }
@@ -457,7 +572,9 @@ impl Run<'_> {
             if self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
                 self.top = i;
             }
-            *self.out.runs.entry(s.line()).or_default() += 1;
+            if self.scopes.last().is_some_and(|s| s.from.is_none()) {
+                *self.out.runs.entry(s.line()).or_default() += 1;
+            }
             match s {
                 Stmt::Local { name, initializer, is_array, line, .. } => {
                     let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e, *line));
@@ -537,15 +654,16 @@ impl Run<'_> {
 
     /// The statements of the function shown (the first run).
     fn own(&self) -> &[Stmt] {
-        &self.functions[self.out.function].1.body
+        &self.functions[self.out.function].f.body
     }
 
     /// Where a literal given is written: here, or where this function was
-    /// given it.
+    /// given it; None: another file has it.
     fn said(&self, e: &Expr, line: usize) -> Option<Said> {
+        let here = self.scopes.last()?.from.is_none();
         match &e.kind {
             ExprKind::Var(name) => self.scopes.last()?.given.get(name).copied(),
-            _ => literal(e).then_some((e.span, line)),
+            _ => (here && literal(e)).then_some((e.span, line)),
         }
     }
 
@@ -553,18 +671,20 @@ impl Run<'_> {
     fn call(&mut self, name: &str, args: &[Expr], line: usize, wanted: bool) -> Option<Val> {
         if !places(name) {
             if let Some(f) = self.function(name) {
-                if wanted || self.touches(f, &mut Vec::new()) {
+                if wanted || self.touching[f] {
                     let given = args.iter().map(|a| self.said(a, line)).collect();
                     let v = args.iter().map(|a| self.value(a, line)).collect();
                     return self.run(f, v, given, line);
                 }
                 let functions = self.functions;
-                self.scopes.push(Scope { vars: locals(&functions[f].1), ..Scope::default() });
-                self.forget(&functions[f].1.body);
+                let Func { name, f, .. } = &functions[f];
+                let library = name[..name.len() - f.sig.name.len()].to_string();
+                self.scopes.push(Scope { library, vars: locals(f), ..Scope::default() });
+                self.forget(&f.body);
                 self.scopes.pop();
                 return None;
             }
-            if name.starts_with("BlzFrameSet") || matches!(name, "BlzFrameAddText" | "BlzFrameSetLevel") {
+            if name.starts_with("BlzFrameSet") {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line)).collect();
@@ -581,7 +701,8 @@ impl Run<'_> {
         let is = |i: usize| if let Some(Val::Bool(b)) = v[i] { Some(b) } else { None };
         let frame = |i: usize| if let Some(Val::Frame(f)) = &v[i] { Some(f.clone()) } else { None };
         let real = |i: usize| v[i].as_ref().and_then(Val::real);
-        let op = |run: &mut Self, frame: Key, what: What, said: Vec<Option<Said>>| run.out.ops.push(Op { frame, what, line, name: name.into(), top: run.top, said });
+        let here = self.here(line);
+        let op = |run: &mut Self, frame: Key, what: What, said: Vec<Option<Said>>| run.out.ops.push(Op { frame, what, line: here, name: name.into(), top: run.top, said });
         let made = match name {
             "BlzLoadTOCFile" => {
                 match text(0) {
@@ -635,6 +756,8 @@ impl Run<'_> {
                 "BlzFrameSetEnable" => is(1).map(Set::Enable),
                 "BlzFrameSetValue" => real(1).map(Set::Value),
                 "BlzFrameSetMinMaxValue" => real(1).zip(real(2)).map(|(a, b)| Set::Range(a, b)),
+                "BlzFrameSetLevel" => int(1).map(Set::Level),
+                "BlzFrameAddText" => text(1).map(Set::Add),
                 "BlzFrameSetTooltip" => frame(1).map(Set::Tip),
                 "FrameSetLight" => (|| Some(Set::Light(Some(([real(1)?, real(2)?, real(3)?], color(4)?, color(5)?)))))(),
                 _ => Some(Set::Light(None)),
@@ -726,23 +849,24 @@ fn binary(op: BinOp, a: Val, b: Val) -> Option<Val> {
     }
 }
 
-fn constants<'a>(items: &'a [TopLevel], out: &mut Vec<&'a GlobalDecl>) {
+fn globals(items: &[TopLevel], scope: &str, out: &mut Vec<Global>) {
     for item in items {
         match item {
-            TopLevel::Globals(g) => out.extend(g.iter().filter(|g| g.is_constant)),
-            TopLevel::Library(l) => constants(&l.items, out),
+            TopLevel::Globals(g) => out.extend(g.iter().map(|g| (format!("{scope}{}", g.name), g.clone()))),
+            TopLevel::Library(l) => globals(&l.items, &format!("{scope}{}.", l.name), out),
             _ => {}
         }
     }
 }
 
-/// What `function` of `text` does with frames.
-pub fn read(text: &str, dialect: Dialect, function: &str) -> Result<Moves, String> {
+/// What `function` of `text` does with frames, the project's other files
+/// `others`.
+pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code]) -> Result<Moves, String> {
     let program: Program = jass_rs::parse_with(text, dialect).map_err(|e| format!("line {}: {}", e.line, e.message))?;
-    let mut all = Vec::new();
-    functions(&program.items, "", &mut all);
-    let Some(at) = all.iter().position(|f| f.0 == function) else { return Err(format!("no function {function} in the file")) };
-    let f = &all[at].1;
+    let own = Code::of(&program, None);
+    let Some(at) = own.functions.iter().position(|f| f.name == function) else { return Err(format!("no function {function} in the file")) };
+    let all: Vec<Func> = own.functions.iter().chain(others.iter().flat_map(|c| &c.functions)).cloned().collect();
+    let f = &all[at].f;
     let lines: Vec<&str> = text.split('\n').collect();
     let end = lines.iter().skip(f.sig.line).position(|l| l.split_whitespace().next() == Some("endfunction")).map(|i| f.sig.line + i + 1).ok_or("the function has no end")?;
     let pad = |line: usize| lines.get(line - 1).map_or("", |l| &l[..l.len() - l.trim_start().len()]).to_string();
@@ -763,18 +887,30 @@ pub fn read(text: &str, dialect: Dialect, function: &str) -> Result<Moves, Strin
         indent: f.body.first().map_or_else(|| pad(f.sig.line) + "    ", |s| pad(s.line())),
         ..Moves::default()
     };
-    let mut run = Run { functions: &all, globals: HashMap::new(), scopes: Vec::new(), top: 0, made: 0, out, steps: 0 };
-    let mut named = Vec::new();
-    constants(&program.items, &mut named);
-    for g in named {
-        let v = g.initializer.as_ref().and_then(|e| run.value(e, g.line));
-        run.globals.insert(g.name.clone(), v);
+    let named: Vec<&Global> = own.globals.iter().chain(others.iter().flat_map(|c| &c.globals)).collect();
+    let private = named.iter().filter(|(n, g)| n.contains('.') && g.modifiers.access == Access::Private).map(|g| g.0.clone()).collect();
+    let mut run = Run { functions: &all, touching: touching(&all), globals: HashMap::new(), private, scopes: Vec::new(), top: 0, made: 0, out, steps: 0 };
+    // Twice: one may be of another file's, read after it.
+    for _ in 0..2 {
+        for (name, g) in named.iter().filter(|(_, g)| g.is_constant) {
+            run.scopes.push(Scope { library: name[..name.len() - g.name.len()].into(), ..Scope::default() });
+            let v = g.initializer.as_ref().and_then(|e| run.value(e, g.line));
+            let key = run.global(&g.name);
+            run.scopes.pop();
+            run.globals.insert(key, v);
+        }
     }
-    let library = all[at].0[..all[at].0.len() - f.sig.name.len()].to_string();
+    // The constants' calls (of functions) weren't the function's.
+    run.out.notes.clear();
+    run.out.ops.clear();
+    run.out.vars.clear();
+    run.out.runs.clear();
+    (run.steps, run.made) = (0, 0);
+    let library = all[at].name[..all[at].name.len() - f.sig.name.len()].to_string();
     // What it's given isn't known.
     run.scopes.push(Scope { library, vars: locals(f), ..Scope::default() });
     run.block(&f.body);
-    Ok(run.out.with_tocs(tocs(&all)))
+    Ok(run.out.with_tocs(own.tocs.iter().chain(others.iter().flat_map(|c| &c.tocs)).cloned().collect()))
 }
 
 /// The TOCs functions load by a path written there.
@@ -810,17 +946,6 @@ fn tocs(all: &[(String, FunctionDecl)]) -> Vec<String> {
     let mut out = Vec::new();
     all.iter().for_each(|f| of(&f.1.body, &mut out));
     out
-}
-
-/// The TOCs a file's code loads by a path written there.
-pub fn tocs_of(text: &str, dialect: Dialect) -> Vec<String> {
-    if !text.contains("BlzLoadTOCFile") {
-        return Vec::new();
-    }
-    let Ok(program) = jass_rs::parse_with(text, dialect) else { return Vec::new() };
-    let mut all = Vec::new();
-    functions(&program.items, "", &mut all);
-    tocs(&all)
 }
 
 /// A node by how code reaches it: the last made, as the game's table of
@@ -887,11 +1012,17 @@ impl Moves {
 
     /// With the TOCs other code of the map's loads, read before it runs
     /// (as if that's run already).
-    pub fn with_tocs(mut self, tocs: Vec<String>) -> Moves {
+    fn with_tocs(mut self, tocs: Vec<String>) -> Moves {
         let new: Vec<String> = tocs.into_iter().filter(|t| !self.ops.iter().any(|o| matches!(&o.what, What::Toc(p) if p.eq_ignore_ascii_case(t)))).collect();
         for path in new {
             self.ops.insert(0, Op { frame: String::new(), what: What::Toc(path), line: 0, name: "BlzLoadTOCFile".into(), top: 0, said: Vec::new() });
         }
+        self
+    }
+
+    /// With the FDF files and TOCs as they're typed.
+    pub fn with_typed(mut self, typed: HashMap<String, String>) -> Moves {
+        self.typed = typed;
         self
     }
 
@@ -1004,13 +1135,13 @@ impl Moves {
                 }
                 What::Parent(p) => {
                     if let (Some(made), Some(p)) = (made.as_deref_mut(), by.get(p)) {
-                        made.put_under(nodes, i, *p, op.line);
+                        made.put_under(nodes, i, *p, op.line, at);
                     }
                 }
                 What::Set(set) => {
                     if let Some(made) = made.as_deref_mut() {
                         let tip = if let Set::Tip(t) = set { by.get(t).copied() } else { None };
-                        made.set(nodes, i, set, tip, &op.name, op.line);
+                        made.set(nodes, i, set, tip, &op.name, op.line, at);
                     }
                 }
                 What::Toc(_) | What::Made(..) => {}

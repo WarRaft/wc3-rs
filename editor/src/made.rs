@@ -35,6 +35,8 @@ struct Look {
 pub(crate) struct Made<'a> {
     game: &'a Game,
     lib: Library,
+    /// The FDF files and TOCs as they're typed ([`crate::moves::Moves`]).
+    typed: HashMap<String, String>,
     skin: &'a Skin,
     fonts: &'a mut Fonts,
     textures: &'a mut BTreeSet<String>,
@@ -76,8 +78,8 @@ fn rgba(c: u32) -> [f64; 4] {
 }
 
 impl<'a> Made<'a> {
-    pub(crate) fn new(game: &'a Game, lib: &Library, skin: &'a Skin, fonts: &'a mut Fonts, textures: &'a mut BTreeSet<String>) -> Made<'a> {
-        Made { game, lib: lib.clone(), skin, fonts, textures, models: Models::default(), looks: HashMap::new(), lights: HashMap::new(), notes: Vec::new() }
+    pub(crate) fn new(game: &'a Game, lib: &Library, typed: HashMap<String, String>, skin: &'a Skin, fonts: &'a mut Fonts, textures: &'a mut BTreeSet<String>) -> Made<'a> {
+        Made { game, lib: lib.clone(), typed, skin, fonts, textures, models: Models::default(), looks: HashMap::new(), lights: HashMap::new(), notes: Vec::new() }
     }
 
     /// Said of a line of the code (0: none of it, other code's).
@@ -90,9 +92,15 @@ impl<'a> Made<'a> {
     /// `BlzLoadTOCFile`.
     pub(crate) fn toc(&mut self, path: &str, line: usize) {
         let game = self.game;
-        let Some((bytes, _)) = game.read(path) else { return self.note(line, format!("no file \"{path}\"")) };
+        let typed = std::mem::take(&mut self.typed);
+        let read = |p: &str| typed.get(&p.replace('/', "\\").to_lowercase()).cloned().or_else(|| game.read(p).map(|(b, _)| wc3_server::document::decode(b)));
+        let Some(toc) = read(path) else {
+            self.typed = typed;
+            return self.note(line, format!("no file \"{path}\""));
+        };
         let before = self.lib.problems.len();
-        self.lib.read_toc(&wc3_server::document::decode(bytes), &mut |p| game.read(p).map(|(b, _)| wc3_server::document::decode(b)));
+        self.lib.read_toc(&toc, &mut |p| read(p));
+        self.typed = typed;
         let said: Vec<String> = self.lib.problems[before..].iter().map(|p| format!("{} line {}: {}", self.lib.files[p.file], p.span.start_line, p.message)).collect();
         said.into_iter().for_each(|s| self.note(line, s));
     }
@@ -173,7 +181,9 @@ impl<'a> Made<'a> {
             v["set"] = v["size"].clone();
             nodes.push(v);
             let decorated = n.prop("DecorateFileNames").is_some() || matches!(&n.what, Is::Art(_)) && n.parent.is_some_and(|p| made[p].prop("DecorateFileNames").is_some());
-            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar: [0.0, 100.0, 50.0], color: None, enabled: true });
+            let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
+            let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else { [0.0, 100.0, 50.0] };
+            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, color: None, enabled: true });
         }
         Some(at)
     }
@@ -236,16 +246,19 @@ impl<'a> Made<'a> {
     }
 
     /// Put under another parent.
-    pub(crate) fn put_under(&mut self, nodes: &mut [Value], i: usize, parent: usize, line: usize) {
+    pub(crate) fn put_under(&mut self, nodes: &mut [Value], i: usize, parent: usize, line: usize, turn: usize) {
         if Self::within(nodes, i).contains(&parent) {
             return self.note(line, "its parent is in it: the game leaves it as it is".into());
         }
         nodes[i]["parent"] = json!(parent);
+        // Over those there.
+        nodes[i]["turn"] = json!(turn + 1);
     }
 
     /// How it looks changed, by the native `name`; `tip`: the frame a
-    /// tooltip is.
-    pub(crate) fn set(&mut self, nodes: &mut Vec<Value>, i: usize, set: &Set, tip: Option<usize>, name: &str, line: usize) {
+    /// tooltip is; `turn`: the call's place among the function's.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set(&mut self, nodes: &mut Vec<Value>, i: usize, set: &Set, tip: Option<usize>, name: &str, line: usize, turn: usize) {
         if let Set::Light(l) = set {
             match l {
                 Some((along, color, ambient)) => {
@@ -271,6 +284,27 @@ impl<'a> Made<'a> {
         };
         match set {
             Set::Light(_) => {}
+            Set::Text(t) if self.is(i, "TEXTAREA") => self.looks.get_mut(&i).expect("made").text = Some(t.clone()),
+            Set::Add(t) => {
+                if !self.is(i, "TEXTAREA") {
+                    return self.note(line, format!("a {kind} isn't a text area"));
+                }
+                let l = self.looks.get_mut(&i).expect("made");
+                l.text = Some(match l.text.take() {
+                    Some(before) if !before.is_empty() => format!("{before}\n{t}"),
+                    _ => t.clone(),
+                });
+            }
+            Set::Level(_) if matches!(&self.looks[&i].node.what, Is::Art(_)) => self.note(line, format!("a {kind} has no level of its own (its frame has)")),
+            Set::Level(_) if self.is(i, "SIMPLEFRAME") => self.note(line, "a simple frame's level isn't shown here".into()),
+            Set::Level(level) => {
+                nodes[i]["level"] = json!(level);
+                nodes[i]["turn"] = json!(turn + 1);
+                if *level < 0 && nodes[i]["parent"] == 0 {
+                    nodes[i]["shown"] = json!(false);
+                    self.note(line, "under the world: the game doesn't show it".into());
+                }
+            }
             Set::Text(t) => texts(self, &mut |l| {
                 l.text = Some(t.clone());
                 say(&mut l.node, "Text", text(t));
@@ -362,7 +396,7 @@ impl<'a> Made<'a> {
                     }
                 }
             }
-            Set::Value(_) | Set::Range(..) if !self.is(i, "SIMPLESTATUSBAR") && !self.is(i, "STATUSBAR") => self.note(line, format!("a {kind}'s value isn't shown here")),
+            Set::Value(_) | Set::Range(..) if !["SIMPLESTATUSBAR", "STATUSBAR", "SLIDER"].iter().any(|k| self.is(i, k)) => self.note(line, format!("a {kind}'s value isn't shown here")),
             Set::Value(v) => {
                 let b = &mut self.looks.get_mut(&i).expect("made").bar;
                 b[2] = v.max(b[0].min(b[1])).min(b[1]);
@@ -410,6 +444,23 @@ impl<'a> Made<'a> {
             nodes[i]["size"] = json!(whole);
         }
         crate::moves::lay(nodes);
+        // What a slider and a text area put by their own sizes.
+        let mut put = false;
+        for &i in &of {
+            if self.is(i, "SLIDER") {
+                put |= self.thumb(nodes, i);
+            } else if self.is(i, "TEXTAREA") {
+                put |= self.area(nodes, i);
+            }
+        }
+        if put {
+            crate::moves::lay(nodes);
+            // An area's bar is as tall as it only now.
+            for &i in of.iter().filter(|i| self.is(**i, "SLIDER")) {
+                self.thumb(nodes, i);
+            }
+            crate::moves::lay(nodes);
+        }
         for &i in &of {
             let draw = self.drawing(nodes, i);
             nodes[i]["draw"] = draw;
@@ -422,7 +473,69 @@ impl<'a> Made<'a> {
         }
     }
 
+    /// A text area's lines, the last of them.
+    fn drawn_lines(&mut self, nodes: &[Value], i: usize) -> Value {
+        let l = &self.looks[&i];
+        let Some((text, (inset, high, wide, seen))) = l.text.as_ref().filter(|t| !t.is_empty()).zip(self.lines(nodes, i)) else { return Value::Null };
+        let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
+        let scale = nodes[i]["scale"].as_f64().unwrap_or(1.0);
+        let most = l.node.prop("TextAreaMaxLines").and_then(|p| p.numbers().first().copied()).filter(|n| *n > 0.0).map_or(seen, |n| seen.min(n as usize));
+        let mut d = json!({
+            "kind": "text", "text": text, "font": file, "height": f64::from(height) * scale, "color": [1.0, 1.0, 1.0, 1.0], "h": "JUSTIFYLEFT", "v": "JUSTIFYTOP",
+            "offset": [0.0, 0.0], "lines": {"most": most, "high": high * scale, "inset": inset * scale, "wide": wide * scale},
+        });
+        if let Some(a) = nodes[i]["alpha"].as_f64().filter(|a| *a < 1.0) {
+            d["alpha"] = json!(a);
+        }
+        d
+    }
+
+    /// A slider's thumb, along it at its value: from its left, its bottom.
+    fn thumb(&self, nodes: &mut [Value], i: usize) -> bool {
+        let Some(c) = self.part(nodes, i, "SliderThumbButtonFrame") else { return false };
+        let Some([long, high]) = sides(&nodes[i]) else { return false };
+        let [least, most, v] = self.looks[&i].bar;
+        let part = if most > least { ((v - least) / (most - least)).clamp(0.0, 1.0) } else { 0.0 };
+        let upright = self.looks[&i].node.prop("SliderLayoutVertical").is_some();
+        let own = |k: usize| nodes[c]["size"][k].as_f64().unwrap_or(0.0);
+        let (at, [x, y]) = if upright { ("BOTTOM", [0.0, part * (high - own(1)).max(0.0)]) } else { ("LEFT", [part * (long - own(0)).max(0.0), 0.0]) };
+        nodes[c]["points"] = json!([{"point": at, "to": nodes[i]["name"], "node": i, "toPoint": at, "x": x, "y": y, "own": false, "said": false}]);
+        true
+    }
+
+    /// A text area's numbers: its inset, its lines' height and gap, how
+    /// wide they are (by its bar, seen or not, and 0.0165 more), how many
+    /// are seen.
+    fn lines(&self, nodes: &[Value], i: usize) -> Option<(f64, f64, f64, usize)> {
+        let said = |p: &str, or: f64| self.looks[&i].node.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
+        let (inset, high) = (said("TextAreaInset", 0.01), said("TextAreaLineHeight", 0.015) + said("TextAreaLineGap", 0.0));
+        let [wide, tall] = sides(&nodes[i])?;
+        let bar = self.part(nodes, i, "TextAreaScrollBar").map_or(0.03, |c| nodes[c]["size"][0].as_f64().unwrap_or(0.0));
+        // Whole lines of its height are one less in the game's floats
+        // (0.06 of 0.015: 3, in both areas looked at).
+        let seen = (tall - inset * 2.0) / high - 1e-4;
+        Some((inset, high, (wide - 2.0 * inset - bar - 0.0165).max(0.0), seen.max(0.0) as usize))
+    }
+
+    /// Its scroll bar: as tall as it, seen when not all its lines are, at
+    /// the last of them.
+    fn area(&mut self, nodes: &mut [Value], i: usize) -> bool {
+        let Some((inset, _, wide, seen)) = self.lines(nodes, i) else { return false };
+        let Some(c) = self.part(nodes, i, "TextAreaScrollBar") else { return false };
+        let l = &self.looks[&i];
+        let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
+        self.fonts.read(self.game, &file);
+        let all = l.text.as_deref().map_or(0.0, |t| self.fonts.size(&file, t, height, wide as f32)[1] / height).round() as usize;
+        nodes[c]["shown"] = json!(all > seen);
+        nodes[c]["size"][1] = json!((sides(&nodes[i]).map_or(0.0, |s| s[1]) - 2.0 * inset).max(0.0));
+        self.looks.get_mut(&c).expect("made").bar = [0.0, 1.0, 0.0];
+        true
+    }
+
     fn drawing(&mut self, nodes: &[Value], i: usize) -> Value {
+        if self.is(i, "TEXTAREA") {
+            return self.drawn_lines(nodes, i);
+        }
         let l = &self.looks[&i];
         let mut d = drawn(&self.lib, self.skin, &l.node, l.decorated, self.textures);
         if d.is_null() {
@@ -490,6 +603,13 @@ impl<'a> Made<'a> {
         }
         d
     }
+}
+
+/// How long and high a frame is, by its own numbers (its scale out).
+fn sides(n: &Value) -> Option<[f64; 2]> {
+    let r = |k: usize| n["rect"][k].as_f64();
+    let scale = n["scale"].as_f64().unwrap_or(1.0);
+    Some([(r(2)? - r(0)?) / scale, (r(3)? - r(1)?) / scale])
 }
 
 #[cfg(test)]

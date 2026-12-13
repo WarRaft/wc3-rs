@@ -1739,8 +1739,13 @@ the browser.
   made is said, with why (no definition in the TOCs, a simple frame by
   the other native). Checked against the game (`made.test.rs`, env
   `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: what
-  struct methods make, functions of other files, `BlzFrameSetLevel`,
-  sliders' values, `BlzFrameAddText`; an FDF file is read as it's saved.
+  struct methods make, a simple frame's level, a text area scrolled.
+  The functions of the project's other files are followed (a private one
+  only in its library), with their libraries' constants; a number written
+  there isn't changed from here: calls are put in the function shown. The
+  other files, FDF files and TOCs are read as they're typed, not saved. A
+  text's width is the game's within 4% (its advances are whole pixels by
+  the font's hints), so a line that just fits may break otherwise.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin

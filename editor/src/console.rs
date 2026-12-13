@@ -819,7 +819,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     s.bars(ui);
     s.heroes(ui);
     let moved = moves.map(|m| {
-        let mut made = Made::new(game, &map.lib, &s.skin, &mut s.fonts, &mut s.textures);
+        let mut made = Made::new(game, &map.lib, m.typed.clone(), &s.skin, &mut s.fonts, &mut s.textures);
         let calls = m.apply(&mut s.nodes, Some(&mut made));
         let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
         notes.sort_by_key(|n| n.0);

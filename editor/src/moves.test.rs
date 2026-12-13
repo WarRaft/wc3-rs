@@ -56,7 +56,7 @@ pub(crate) fn edited(text: &str, edits: &Value) -> String {
 }
 
 fn moved(text: &str, function: &str) -> (Moves, Vec<Value>) {
-    let m = Moves { hold: true, ..read(text, Dialect::VJass, function).unwrap() };
+    let m = Moves { hold: true, ..read(text, Dialect::VJass, function, &[]).unwrap() };
     let mut n = nodes();
     m.apply(&mut n, None);
     (m, n)
@@ -177,4 +177,35 @@ endlibrary
     let text = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.2, "y": 0.4}]})).unwrap());
     assert!(text.contains(", x, 0.5)"), "{text}");
     assert_eq!([left_top(&read(&text).1[4]), left_top(&read(&text).1[1])], [[0.1, 0.5], [0.2, 0.4]]);
+}
+
+/// A function of another file: its library's own constants, a private one
+/// of the name in another not; what's written there isn't changed, what's
+/// given here is.
+#[test]
+fn the_other_files_functions_are_followed() {
+    let lib = "library Help\nglobals\n    private constant real X = 0.2\n    private integer n = 0\nendglobals\nprivate function Where takes nothing returns real\n    return X\nendfunction\nfunction At takes framehandle f, real y returns nothing\n    call BlzFrameClearAllPoints(f)\n    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, Where(), y)\n    set n = n + 1\n    call BlzFrameSetSize(f, n, 0.1)\nendfunction\nendlibrary\n";
+    let other = "library Other\nglobals\n    private constant real X = 0.9\nendglobals\nprivate function Place takes framehandle f returns nothing\nendfunction\nendlibrary\n";
+    let code = "function Go takes nothing returns nothing\n    local framehandle bar = BlzGetFrameByName(\"Bar\", 0)\n    call At(bar, 0.4)\n    call Place(bar)\nendfunction\n";
+    let others = [Code::read("other.j", other, Dialect::VJass), Code::read("help.j", lib, Dialect::VJass)];
+    let run = |code: &str| {
+        let m = read(code, Dialect::VJass, "Go", &others.iter().collect::<Vec<_>>()).unwrap();
+        let mut n = nodes();
+        m.apply(&mut n, None);
+        (m, n)
+    };
+    let (m, n) = run(code);
+    let near = |v: &Value, want: f64| assert!((v.as_f64().unwrap() - want).abs() < 1e-6, "{v} {want}");
+    near(&n[1]["rect"][0], 0.2);
+    near(&n[1]["rect"][3], 0.4);
+    // Its lines are the call's; what it doesn't know, said with its place.
+    assert_eq!(n[1]["moved"], json!([3]));
+    assert_eq!(m.notes, [(3, "its values aren't known without the game (help.j line 13)".to_string())]);
+    // Up: the number given. Across: another file's, so calls here.
+    let up = m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.2, "y": 0.5}]})).unwrap();
+    assert!(edited(code, &up).contains("At(bar, 0.5)"), "{up}");
+    let across = m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.4}]})).unwrap();
+    let next = edited(code, &across);
+assert!(next.contains("call At(bar, 0.4)") && next.contains("    call BlzFrameSetAbsPoint(BlzGetFrameByName(\"Bar\", 0), FRAMEPOINT_TOPLEFT, 0.3, 0.4)\nendfunction"), "{next}");
+    near(&run(&next).1[1]["rect"][0], 0.3);
 }

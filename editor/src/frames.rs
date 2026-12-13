@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 use wc3_server::game::Game;
 
 /// A text's width for its advances in ems and its height: the game's font
-/// pictures' (Game.dll 1.26a's widths of its own texts in FRIZQT__).
-const EM: f32 = 0.888;
+/// pictures' (Game.dll 1.26a's widths of its own texts in FRIZQT__, by
+/// the heights it drew them of: 0.93 to 0.99, its advances whole pixels
+/// of a picture 32 high at most, the font's hints' own).
+const EM: f32 = 0.965;
 
 /// The skin's names (`EscMenuBackground`) to files: the race's, the
 /// default's under it, the map's over both.

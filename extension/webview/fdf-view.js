@@ -20,7 +20,7 @@
     /** The screen's size in the game's units. */
     const W = 0.8, H = 0.6
     /** A text's em for its height (`frames.rs`'s `EM`). */
-    const EM = 0.888
+    const EM = 0.965
 
     /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[], units?: any, picked?: number, card?: string, viewer?: number, race?: string}} */
     let data = {frames: [], shown: '', nodes: [], problems: [], textures: [], fonts: []}
@@ -141,14 +141,22 @@
         const high = x(d.height)
         g.font = `${high * EM}px ${fonts.get(d.font.toLowerCase()) ?? 'serif'}`
         g.textBaseline = 'middle'
-        const lines = pieces(d.text, css(d.color), x(r - l))
+        // A text area's: the last of its lines, each in its place.
+        const area = d.lines
+        let lines = pieces(d.text, css(d.color), x(area ? area.wide : r - l))
+        if (area) {
+            lines = area.most > 0 ? lines.slice(-area.most) : []
+            l += area.inset
+            t -= area.inset
+        }
+        const step = area ? x(area.high) : high
         const [ox = 0, oy = 0] = d.offset
         const all = lines.length * high
         const top = d.v === 'JUSTIFYTOP' ? y(t) : d.v === 'JUSTIFYBOTTOM' ? y(b) - all : (y(t) + y(b)) / 2 - all / 2
         lines.forEach((line, i) => {
             const long = line.reduce((n, p) => n + g.measureText(p.text).width, 0)
             let at = (d.h === 'JUSTIFYCENTER' ? (x(l) + x(r)) / 2 - long / 2 : d.h === 'JUSTIFYRIGHT' ? x(r) - long : x(l)) + x(ox)
-            const mid = top + (i + 0.5) * high - x(oy)
+            const mid = top + i * step + high / 2 - x(oy)
             for (const p of line) {
                 if (d.shadow) {
                     g.fillStyle = css(d.shadow)
@@ -183,10 +191,11 @@
     const LAYERS = ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT']
 
     /** A node's children in the order the game draws them: a simple
-     * frame's art by its layers, a control's backdrop under its text. */
+     * frame's art by its layers, a control's backdrop under its text, by
+     * the levels the code gives (of one level the last put there over). */
     function children(/** @type {number} */ i) {
-        const order = (/** @type {any} */ n) => n.under ? -1 : n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
-        return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || a.k - b.k).map(c => c.k)
+        const order = (/** @type {any} */ n) => n.under ? -1 : n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : n.level < 0 ? 4 : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
+        return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || (a.n.level ?? 0) - (b.n.level ?? 0) || (a.n.turn ?? 0) - (b.n.turn ?? 0) || a.k - b.k).map(c => c.k)
     }
 
     function node(/** @type {number} */ i) {
@@ -200,7 +209,7 @@
                 g.globalAlpha = d.alpha
             }
             if (d.kind === 'backdrop') backdrop(d, n.rect)
-            else if (d.kind === 'text') text(d, n.rect)
+            else if (d.kind === 'text' && !d.lines) text(d, n.rect)
             else if (d.kind === 'texture' || d.kind === 'highlight') {
                 const img = picture(d.file)
                 const [l, b, r, t] = n.rect
@@ -223,7 +232,21 @@
             }
             if (faded) g.restore()
         }
-        for (const c of children(i)) node(c)
+        // A text area's lines are over its backdrop, under its bar.
+        let lines = n.rect && n.draw?.lines ? n.draw : null
+        const write = () => {
+            if (!lines) return
+            g.save()
+            g.globalAlpha = lines.alpha ?? 1
+            text(lines, n.rect)
+            g.restore()
+            lines = null
+        }
+        for (const c of children(i)) {
+            if (!/Backdrop$/.test(data.nodes[c].part ?? '')) write()
+            node(c)
+        }
+        write()
     }
 
     /** Where the picked one is now (being dragged). */
