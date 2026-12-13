@@ -161,3 +161,7 @@ select, input:not([type=checkbox]) {
     max-width: 320px;
 }
 .moved { color: #ffd24a; }
+
+#info .selected button, #info .selected select {
+    margin-left: 4px;
+}

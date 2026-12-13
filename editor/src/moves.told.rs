@@ -17,6 +17,7 @@ use super::*;
 
 /// The events' numbers (common.j's).
 const VARIABLE: i64 = 2;
+const STATE: i64 = 11;
 const CHAT: i64 = 16;
 const END_CINEMATIC: i64 = 17;
 const DIALOG_BUTTON: i64 = 90;
@@ -47,6 +48,8 @@ enum By {
     Button(usize),
     /// Its name as `globals` has it, `limitop`, the limit.
     Variable(String, i64, f64),
+    /// A player's state: whose, which, `limitop`, the limit.
+    State(i64, i64, i64, f64),
     /// Any other: what it's of, the same of the same (None: one of a kind).
     Any(Option<String>, Option<i64>),
 }
@@ -83,8 +86,15 @@ pub(super) struct Told {
     frames: i64,
 }
 
+impl Told {
+    /// Does anything wait for a player's state?
+    pub(super) fn hears_states(&self) -> bool {
+        self.others.iter().any(|o| matches!(o.by, By::State(..)))
+    }
+}
+
 /// `limitop`, by its number.
-fn holds(op: i64, v: f64, limit: f64) -> bool {
+pub(super) fn holds(op: i64, v: f64, limit: f64) -> bool {
     match op {
         0 => v < limit,
         1 => v <= limit,
@@ -103,7 +113,7 @@ impl Run<'_> {
         let text = |i: usize| if let Some(Some(Val::Text(t))) = v.get(i) { Some(t.clone()) } else { None };
         Some(match name {
             _ if name == "ConvertLimitOp" || name.starts_with("Convert") && name.ends_with("Event") => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
-            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" => {
+            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" | "GetEventPlayerState" => {
                 let now = self.events.now();
                 let none = if name.contains("String") { Val::Text(String::new()) } else { Val::Null };
                 match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
@@ -276,6 +286,13 @@ impl Run<'_> {
                 called = format!("{var} set");
                 By::Variable(var, *op, limit.real()?)
             }
+            ("TriggerRegisterPlayerStateEvent", [_, Some(Val::Player(p)), Some(Val::Const(state)), Some(Val::Const(op)), Some(limit)]) if limit.real().is_some() => {
+                let limit = limit.real()?;
+                let named = self.globals.iter().filter(|(n, v)| n.starts_with("PLAYER_STATE_") && **v == Some(Val::Const(*state))).map(|(n, _)| n).min();
+                let is = ["<", "<=", "=", ">=", ">", "!="].get(*op as usize).unwrap_or(&"?");
+                called = format!("{} {is} {limit}", named.map_or("a player's state", |n| n.trim_start_matches("PLAYER_STATE_")));
+                By::State(*p, *state, *op, limit)
+            }
             _ => {
                 // A filter's nothing of what it's of.
                 let of: Option<Vec<String>> = v[1..].iter().filter(|v| !matches!(v, Some(Val::Code(_)))).map(|v| Some(format!("{:?}", v.as_ref()?))).collect();
@@ -323,6 +340,15 @@ impl Run<'_> {
         }
     }
 
+    /// A player's state set: its triggers whose limit holds run here.
+    pub(super) fn state_is(&mut self, player: i64, state: i64, is: &dyn Fn(i64, f64) -> bool, line: usize) {
+        for o in self.who(|o| matches!(&o.by, By::State(p, s, op, limit) if (*p, *s) == (player, state) && is(*op, *limit))) {
+            let e = self.event(Some(STATE), Some(player), vec![("GetEventPlayerState", Val::Const(state))]);
+            self.run_within(&o.name, o.trigger, line, e);
+            self.line = line;
+        }
+    }
+
     /// Has a global triggers of its own?
     pub(super) fn varies(&self, name: &str) -> bool {
         let name = self.global(name);
@@ -358,8 +384,32 @@ impl Run<'_> {
                 if !self.there_is(u) {
                     return Some("it isn't there");
                 }
-                self.select(Some(u));
+                self.click_unit(u);
             }
+            // With those there are, or no more of them (Shift and a click).
+            "add" => {
+                let u = a.value as usize;
+                if !self.there_is(u) {
+                    return Some("it isn't there");
+                }
+                self.first_too();
+                let on = !self.units.has(u);
+                if !self.ask(u, on) {
+                    return Some(if on { "twelve are selected, or it's not the player's" } else { "it isn't selected" });
+                }
+            }
+            // Its button in the panel: its kind's turn, then it alone.
+            "turn" => {
+                let u = a.value as usize;
+                if !self.units.has(u) {
+                    return Some("it isn't selected");
+                }
+                if !self.turn_to(u) {
+                    self.click_unit(u);
+                }
+            }
+            // Tab.
+            "next" => self.next_turn(),
             "button" => {
                 let b = a.value as usize;
                 let Some((d, _)) = self.told.buttons.get(b).cloned() else { return Some("it isn't there") };
@@ -386,7 +436,7 @@ impl Run<'_> {
                     // The unit's it's of, else the one selected (a player's
                     // units': if it's one of them).
                     let mine = |u: &usize| matches!(event, Some(24 | 25)) || o.player.is_none() || self.owner(*u) == o.player;
-                    let unit = o.unit.or(self.units.selected.filter(mine));
+                    let unit = o.unit.or(self.focused().filter(mine));
                     let mut e = self.event(event, o.player, unit.map(|u| super::units::of_unit(event, &o.name, u)).unwrap_or_default());
                     e.made = true;
                     told.push((o, e));
@@ -399,7 +449,7 @@ impl Run<'_> {
         None
     }
 
-    /// A unit selected or let go.
+    /// A unit selected or let go: its triggers run.
     pub(super) fn tell_picked(&mut self, picked: (usize, bool), e: &Event) {
         let of = |o: &Other| if let By::Any(_, event) = o.by { Self::selects(picked, event, o.unit) } else { None };
         let me = self.defs.viewer();
@@ -459,6 +509,9 @@ impl Run<'_> {
             "chat" => format!("said \"{}\"", a.text),
             "button" => format!("the button \"{}\"", self.told.buttons.get(a.value as usize)?.1),
             "select" => format!("{} selected", self.unit_name(a.value as usize)),
+            "add" => format!("{} with Shift", self.unit_name(a.value as usize)),
+            "turn" => format!("{}'s button", self.unit_name(a.value as usize)),
+            "next" => "Tab".into(),
             "event" => a.text.split('#').next()?.into(),
             _ => return None,
         })

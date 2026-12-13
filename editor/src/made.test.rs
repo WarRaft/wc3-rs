@@ -442,7 +442,7 @@ fn the_codes_units_are_the_games() {
     }
     let read = |acts: &[Value]| crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeUnits.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
     // (The code's own: the grunt.)
-    assert_eq!((read(&[]).selected, read(&acts[..1]).selected), (None, Some(Some(5))));
+    assert_eq!((read(&[]).selected, read(&acts[..1]).selected), (None, Some((vec![5], Some(5)))));
     let moves = read(&acts);
     let v = crate::console::view(&game, &map, Some(3), "", "", Some(&moves));
     assert_eq!(v["picked"], 0);
@@ -455,9 +455,7 @@ fn the_codes_units_are_the_games() {
     for f in &tree {
         let n = v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == f["name"]).unwrap();
         let (here, there) = (n["draw"]["text"].as_str().unwrap_or(""), f["text"].as_str().unwrap_or(""));
-        // (The view has one selected from the start.)
-        let there = if f["name"] == "CodeToldNow" { format!(" 0Paladin{there}") } else { there.to_string() };
-        if no_name(here) != no_name(&there) {
+        if no_name(here) != no_name(there) {
             differ.push(format!("{}\n  {there}\n  {here}", f["name"]));
         }
     }

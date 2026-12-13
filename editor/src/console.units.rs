@@ -35,6 +35,12 @@ pub(crate) struct Thing {
     pub gone: bool,
 }
 
+impl Stands {
+    pub(crate) fn placed(&self) -> &Placed {
+        &self.placed
+    }
+}
+
 impl Thing {
     pub(crate) fn number(&self) -> i64 {
         number_of(&self.id)
@@ -307,6 +313,31 @@ impl Map {
     /// The one shown: `want`, else the viewer's first, else any.
     pub(crate) fn shown(&self, want: Option<usize>) -> Option<usize> {
         want.and_then(|i| self.units.iter().position(|u| u.index == i)).or_else(|| self.units.iter().position(|u| u.unit.player == self.viewer)).or((!self.units.is_empty()).then_some(0))
+    }
+
+    /// The selected in the panel's order: the greater priority (`prio`)
+    /// first, then by type, the same as they're selected.
+    pub(crate) fn panel_sort<'a, T>(&self, all: &mut [T], of: impl Fn(&T) -> &'a Placed) {
+        all.sort_by(|a, b| {
+            let [a, b] = [a, b].map(|u| (self.number(Kind::Unit, &of(u).id, "prio"), &of(u).id));
+            b.0.total_cmp(&a.0).then(a.1.cmp(b.1))
+        });
+    }
+
+    /// Have two that aren't one their turn in the panel together? (A hero
+    /// has its own.)
+    pub(crate) fn one_turn(&self, a: &Placed, b: &Placed) -> bool {
+        a.id == b.id && !is_hero(&a.id)
+    }
+
+    /// Is a player in the game?
+    pub(crate) fn plays(&self, player: i64) -> bool {
+        self.players.contains(&player)
+    }
+
+    /// The most food the units can give.
+    pub(crate) fn food_ceiling(&self) -> i64 {
+        self.constant("FoodCeiling", 100.0) as i64
     }
 
     /// The one World Editor named so (`gg_unit_hfoo_0012`).

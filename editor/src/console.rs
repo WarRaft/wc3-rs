@@ -80,9 +80,13 @@ pub struct Tables {
     /// The game's constants (`Units\MiscGame.txt`, the map's
     /// `war3mapMisc.txt` over it), by key in lower case.
     misc: HashMap<String, f32>,
+    /// The food used over which upkeep's low, high (`UpkeepUsage`).
+    upkeep: Vec<f32>,
     pub(crate) lib: Library,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
+    /// Who play, by the map: a person's or a computer's.
+    players: HashSet<i64>,
     /// Its `common.j` and `Blizzard.j`, for what its code does.
     pub(crate) scripts: Vec<crate::moves::Code>,
     /// Its race's skin.
@@ -164,9 +168,14 @@ impl Map {
         }
         let types = Types::whole(game, &KINDS, &profile);
         let mut misc = HashMap::new();
+        let mut upkeep = vec![50.0, 80.0];
         for name in ["UI\\MiscData.txt", "Units\\MiscData.txt", "Units\\MiscGame.txt", "war3mapMisc.txt"] {
             let Some((bytes, _)) = game.read(name) else { continue };
             for item in bni_rs::parse(&String::from_utf8_lossy(&bytes)).sections.iter().flat_map(|s| &s.items) {
+                if item.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case("UpkeepUsage")) {
+                    // (To its first 0, as the game.)
+                    upkeep = item.value_text().split(',').map_while(|v| v.trim().parse().ok()).take_while(|v| *v != 0.0).collect();
+                }
                 if let (Some(k), Ok(v)) = (&item.key, item.value_text().trim().parse()) {
                     misc.insert(k.text.trim().to_ascii_lowercase(), v);
                 }
@@ -186,6 +195,7 @@ impl Map {
             4 => "NightElf",
             _ => "Human",
         };
+        let players = info.iter().flat_map(|i| &i.players).filter(|p| matches!(p.kind, 1 | 2)).map(|p| p.number as i64).collect();
         let mine = |players: u32| players & 1 << viewer != 0;
         let unavailable = info.iter().flat_map(|i| &i.techs).filter(|t| mine(t.players)).map(|t| t.id.to_string()).collect();
         let forces = info.iter().flat_map(|i| &i.forces).filter(|f| f.flags & 1 != 0).map(|f| f.players).collect();
@@ -194,7 +204,7 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut tables = Tables { types, profile, misc, lib, viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces };
+        let mut tables = Tables { types, profile, misc, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
@@ -366,10 +376,10 @@ impl Map {
     }
 
     /// The command card of `u` (its `card`: the building menu `build`, the
-    /// hero's skills `skills`, else its own).
-    fn card(&self, skin: &Skin, u: &Placed, card: &str) -> Vec<Command> {
+    /// hero's skills `skills`, else its own); `mine`: the viewer's to
+    /// command.
+    fn card(&self, skin: &Skin, u: &Placed, card: &str, mine: bool) -> Vec<Command> {
         let id = u.id.as_str();
-        let mine = u.unit.player == self.viewer;
         let k = Kind::Unit;
         let mut out = Vec::new();
         let abilities = self.abilities(u);
@@ -501,6 +511,10 @@ impl Map {
         }
         let rooted = building && abilities.iter().any(|a| self.code(a) == "Aroo");
         let auto = self.get(k, id, "auto");
+        // (A friend's has its commands alone.)
+        if u.unit.player != self.viewer {
+            return out;
+        }
         let learned = self.list(k, id, "heroabillist").into_iter().filter(|a| self.learned(u, a) > 0);
         for a in abilities.iter().cloned().chain(learned) {
             // An inventory's art is no button's.
@@ -923,10 +937,12 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     let from = map.shown(want).map(|i| map.units[i].index);
     let map = after.as_ref().unwrap_or(map);
     // (Selected by what's done with the code, or by it; none, by it.)
-    let picked = match moves.and_then(|m| m.selected) {
-        Some(by) => by.and_then(|i| map.units.iter().position(|u| u.index == i)),
-        None => map.shown(want),
+    let place = |i: &usize| map.units.iter().position(|u| u.index == *i);
+    let (mut group, picked): (Vec<usize>, _) = match moves.and_then(|m| m.selected.as_ref()) {
+        Some((all, turn)) => (all.iter().filter_map(place).collect(), turn.as_ref().and_then(place)),
+        None => (map.shown(want).into_iter().collect(), map.shown(want)),
     };
+    map.panel_sort(&mut group, |u| &map.units[*u]);
     let race = if race.is_empty() { map.race } else { race };
     let mut fonts = Fonts::default();
     let skin = Skin::read(game, race);
@@ -947,12 +963,14 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     let mut problems = Vec::new();
     if let Some(u) = picked.map(|i| &map.units[i]) {
         s.portrait(ui, console, u);
-        s.info(console, u);
-        problems = s.commands(console, u, card);
+        s.info(console, u, &group);
+        // (A friend's beside one's own has its commands.)
+        let mine = group.iter().any(|g| map.units[*g].unit.player == map.viewer);
+        problems = s.commands(console, u, card, mine);
     } else if !map.units.is_empty() {
         s.nobody(ui, console);
     }
-    s.bars(ui);
+    s.bars(ui, moves.and_then(|m| m.resources));
     s.heroes(ui);
     levels(&mut s.nodes);
     let moved = moves.map(|m| {
@@ -970,7 +988,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         .collect();
     json!({
         "frames": [], "shown": "", "problems": problems, "nodes": s.nodes, "textures": s.textures, "fonts": s.fonts.files(),
-        "units": units, "picked": picked.map(|i| map.units[i].index), "from": from, "card": card, "race": race, "viewer": map.viewer, "moves": moved,
+        "units": units, "picked": picked.map(|i| map.units[i].index), "group": group.iter().map(|i| map.units[*i].index).collect::<Vec<_>>(), "from": from, "card": card, "race": race, "viewer": map.viewer, "moves": moved,
     })
 }
 
@@ -1010,11 +1028,10 @@ impl Screen<'_> {
         self.origin(at, "PORTRAIT", 0);
         let [life, mana] = self.map.life_and_mana(u);
         let part = life[0] as f32 / life[1].max(1) as f32;
-        let green = if part > 0.5 { [2.0 * (1.0 - part), 1.0, 0.0] } else { [1.0, 2.0 * part, 0.0] };
         let size = Some([0.078125, 0.011875]);
         if life[1] > 0 && !self.invulnerable(u) {
             let text = format!("{} / {}", life[0], life[1]);
-            self.text(console, &[(TOPLEFT, console, BOTTOMLEFT, 0.21438, 0.0283)], &text, "MasterFont", 0.0108, green, size, "JUSTIFYCENTER");
+            self.text(console, &[(TOPLEFT, console, BOTTOMLEFT, 0.21438, 0.0283)], &text, "MasterFont", 0.0108, health(part), size, "JUSTIFYCENTER");
         }
         if mana[1] > 0 {
             let text = format!("{} / {}", mana[0], mana[1]);
@@ -1028,7 +1045,7 @@ impl Screen<'_> {
 
     /// The info panel: the unit's name, its damage, armor, what else it
     /// has; the items.
-    fn info(&mut self, console: usize, u: &Placed) {
+    fn info(&mut self, console: usize, u: &Placed, group: &[usize]) {
         let map = self.map;
         let k = Kind::Unit;
         let bar = self.add(Some(console), "CInfoBar", "", &[(BOTTOMLEFT, console, BOTTOMLEFT, 0.30937, 0.0)], [0.188125, 0.114063], Value::Null);
@@ -1135,7 +1152,45 @@ impl Screen<'_> {
             let text = map.lib.text("COLON_STATUS").to_string();
             self.text(buffs, &[(RIGHT, buffs, LEFT, -0.01, 0.0)], &text, "InfoPanelTextFont", 0.0085, [0.99, 0.827, 0.0705], None, "JUSTIFYLEFT");
         }
+        if group.len() > 1 {
+            self.nodes[panel]["shown"] = json!(false);
+            self.group(bar, u, group);
+        }
         self.items(bar, u);
+    }
+
+    /// Several selected: a button each, six in a row, its life and mana
+    /// under it; those whose turn it is (`u`'s) are bigger, lit.
+    fn group(&mut self, bar: usize, u: &Placed, group: &[usize]) {
+        let map = self.map;
+        let all = self.add(Some(bar), "CInfoPanelGroup", "", &[(TOPLEFT, bar, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, bar, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], Value::Null);
+        let grid = self.add(Some(all), "CSimpleGrid", "", &[(BOTTOM, all, BOTTOM, -0.00156, 0.0)], [0.185938, 0.101563], Value::Null);
+        for (i, w) in group.iter().map(|g| &map.units[*g]).enumerate() {
+            let (column, row) = (i % 6, i / 6);
+            let [life, mana] = map.life_and_mana(w);
+            let turn = u.index == w.index || map.one_turn(u, w);
+            let at = self.add(Some(grid), "CInfoPanelGroupButton", "", &[(TOPLEFT, grid, TOPLEFT, 0.03099 * column as f32, -0.05078 * row as f32)], [0.03125, 0.046], Value::Null);
+            self.nodes[at]["unit"] = json!(w.index);
+            if turn {
+                let lit = self.add(Some(at), "SIMPLEFRAME", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], Value::Null);
+                let mut draw = self.texture("SelectedSubgroupHighlight");
+                draw["blend"] = json!("ADD");
+                draw["color"] = json!([1.0, 0.894, 0.0, 1.0]);
+                // (Under all the buttons' faces, its neighbours' too.)
+                self.nodes[lit]["level"] = json!(5);
+                self.nodes[lit]["simple"] = json!(true);
+                let (y, tall) = if mana[1] > 0 { (0.0, 0.05225) } else { (0.0025, 0.046625) };
+                self.add(Some(lit), "Texture", "", &[(CENTER, lit, CENTER, 0.0, y)], [0.0375, tall], draw);
+            }
+            let (side, tall) = if turn { (0.028, 0.00375) } else { (0.021875, 0.0025) };
+            let icon = map.get(Kind::Unit, &w.id, "art").map(str::to_string);
+            let face = self.button(at, "CTrainableButton", &[(CENTER, at, TOP, 0.0, -0.016875)], side, icon.as_deref(), None);
+            let part = |v: [i64; 2]| v[0] as f32 / v[1].max(1) as f32;
+            let hp = self.bar(at, &[(TOP, face, BOTTOM, 0.0, -0.0025)], [side, tall], "SimpleHpBarConsole", health(part(life)), part(life));
+            if mana[1] > 0 {
+                self.bar(at, &[(TOP, hp, BOTTOM, 0.0, -0.0025)], [side, tall], "SimpleManaBarConsole", MANA, part(mana));
+            }
+        }
     }
 
     /// An icon of the info panel this unit has none of: hidden, so that
@@ -1194,7 +1249,7 @@ impl Screen<'_> {
     }
 
     /// The command card; what's wrong with it.
-    fn commands(&mut self, console: usize, u: &Placed, card: &str) -> Vec<Value> {
+    fn commands(&mut self, console: usize, u: &Placed, card: &str, mine: bool) -> Vec<Value> {
         let bar = self.command_bar(console);
         let moves = self.map.number(Kind::Unit, &u.id, "isbldg") != 1.0;
         let mut problems = Vec::new();
@@ -1202,7 +1257,7 @@ impl Screen<'_> {
         // The game keeps its buttons in the order they were first shown in
         // all the game: of two that want one place, the one seen first has
         // it. With nothing seen yet, the card's own order.
-        let mut cards = self.map.card(&self.own, u, card);
+        let mut cards = self.map.card(&self.own, u, card, mine);
         cards.sort_by_key(|c| self.map.seen.iter().position(|s| *s == c.id).unwrap_or(usize::MAX));
         for c in cards {
             let (x, y) = c.place;
@@ -1240,7 +1295,7 @@ impl Screen<'_> {
     }
 
     /// The time of day, the upper buttons, the resources.
-    fn bars(&mut self, ui: usize) {
+    fn bars(&mut self, ui: usize, has: Option<crate::moves::players::Resources>) {
         let map = self.map;
         let clock = self.add(Some(ui), "CTimeOfDayIndicator", "", &[(BOTTOMLEFT, ui, BOTTOMLEFT, 0.0, 0.0)], [0.128, 0.0793], Value::Null);
         self.origin(clock, "TIME_OF_DAY_INDICATOR", 0);
@@ -1253,7 +1308,12 @@ impl Screen<'_> {
             used += map.number(Kind::Unit, &u.id, "fused") as i64;
             made += map.number(Kind::Unit, &u.id, "fmade") as i64;
         }
-        let made = made.min(map.constant("FoodCeiling", 100.0) as i64);
+        let has = has.unwrap_or(crate::moves::players::Resources { gold: 0, lumber: 0, used, made: made.min(map.food_ceiling()) });
+        let upkeep = match map.upkeep.iter().take_while(|most| has.used as f32 > **most).count() {
+            0 => "UPKEEP_NONE",
+            1 => "UPKEEP_LOW",
+            _ => "UPKEEP_HIGH",
+        };
         let nodes = self.template(ui, "UpperButtonBarFrame", 0, &[(TOPLEFT, ui, TOPLEFT, 0.0, 0.0)], [None; 2], &[], &[]);
         if let Some(&n) = nodes.get("UpperButtonBarFrame") {
             self.origin(n, "UPPERBUTTON_BAR", 0);
@@ -1287,10 +1347,13 @@ impl Screen<'_> {
             }
         }
         // Gold and lumber are the script's to give.
-        let set = [("ResourceBarGoldText", "Text", "0".to_string()), ("ResourceBarLumberText", "Text", "0".into()), ("ResourceBarSupplyText", "Text", format!("{used}/{made}")), ("ResourceBarUpkeepText", "Text", map.lib.text("UPKEEP_NONE").to_string())];
+        let set = [("ResourceBarGoldText", "Text", has.gold.to_string()), ("ResourceBarLumberText", "Text", has.lumber.to_string()), ("ResourceBarSupplyText", "Text", format!("{}/{}", has.used, has.made)), ("ResourceBarUpkeepText", "Text", map.lib.text(upkeep).to_string())];
         let nodes = self.template(ui, "ResourceBarFrame", 0, &[(TOPRIGHT, ui, TOPRIGHT, 0.0, 0.0)], [None; 2], &set, &[]);
         if let Some(&n) = nodes.get("ResourceBarFrame") {
             self.origin(n, "RESOURCE_BAR", 0);
+        }
+        if let Some(&n) = nodes.get("ResourceBarSupplyText").filter(|_| has.used > has.made) {
+            self.nodes[n]["draw"]["color"] = json!([1.0, 0.0, 0.0, 1.0]);
         }
     }
 
@@ -1309,10 +1372,10 @@ impl Screen<'_> {
             self.own_again(at, &["points", "shown"]);
             let [life, mana] = map.life_and_mana(u);
             let part = |v: [i64; 2]| v[0] as f32 / v[1].max(1) as f32;
-            let hp = self.bar(at, &[(TOP, at, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleHpBarConsoleSmall", [0.0, 0.8, 0.0], part(life));
+            let hp = self.bar(at, &[(TOP, at, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleHpBarConsoleSmall", health(part(life)), part(life));
             self.origin(hp, "HERO_HP_BAR", i);
             self.own_again(hp, &["shown"]);
-            let mp = self.bar(at, &[(TOP, hp, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleManaBarConsoleSmall", [0.1, 0.3, 1.0], part(mana));
+            let mp = self.bar(at, &[(TOP, hp, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleManaBarConsoleSmall", MANA, part(mana));
             self.origin(mp, "HERO_MANA_BAR", i);
             self.own_again(mp, &["shown"]);
             if u.dead() {
@@ -1350,6 +1413,18 @@ fn plus(n: i64) -> String {
         0 => String::new(),
         n if n > 0 => format!(" |CFF00FF00+{n}|R"),
         n => format!(" |CFFFF0000{n}|R"),
+    }
+}
+
+/// The colour of mana's bars.
+const MANA: [f32; 3] = [0.0, 0.0, 1.0];
+
+/// The colour of as much life: green, yellow, red (1.26a's, measured).
+fn health(part: f32) -> [f32; 3] {
+    match part {
+        p if p >= 0.6 => [2.0 * (1.0 - p), 1.0, 0.0],
+        p if p >= 0.25 => [1.0, p / 0.6, 0.0],
+        p => [1.0, 1.25 * p, 0.0],
     }
 }
 

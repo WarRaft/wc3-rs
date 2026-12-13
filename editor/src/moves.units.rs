@@ -1,8 +1,11 @@
 //! The map's units, for the Console view: what the code asks of them (the
-//! map's own, `gg_unit_...`, and those it makes), its groups, and the one
+//! map's own, `gg_unit_...`, and those it makes), its groups, and those
 //! selected: in the view or by the code. As 1.26a has it (wc3-run's
-//! `tests/maps/code-units`): the one selected before is told deselected
-//! first; what the code selects is told in a turn; a group's heroes are
+//! `tests/maps/code-units`, `tests/maps/code-group`): those selected before
+//! are told deselected first; what the code selects is done and told in a
+//! turn (`IsUnitSelected` knows at once, what's let go is till then);
+//! twelve at most, of several only the player's and friends'; a dead one's
+//! let go, not told; a group's heroes are
 //! before the others, each before those put in earlier; a player's units
 //! are put in the newest first, those in a range by their places, from
 //! the bottom left. A unit's level, stats, skills, abilities, items,
@@ -58,15 +61,48 @@ pub(super) fn of_unit(event: Option<i64>, name: &str, u: usize) -> Vec<(&'static
 /// What changes a unit, not followed here.
 const CHANGES: [&str; 8] = ["UnitAddType", "UnitRemoveType", "UnitDamageTarget", "ShowUnit", "IssueImmediateOrder", "IssuePointOrder", "IssueTargetOrder", "UnitApplyTimedLife"];
 
+/// How many can be selected.
+const MOST: usize = 12;
+
+/// Asked by the code or the player, done in a turn.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Ask {
+    Select(usize),
+    Let(usize),
+    Clear,
+    /// Dead, or removed: nothing's told of it.
+    Lost(usize),
+}
+
+impl Units {
+    pub(super) fn has(&self, u: usize) -> bool {
+        self.selected.contains(&u)
+    }
+
+    /// The selected once all that's asked is done.
+    fn to_be(&self) -> &Vec<usize> {
+        self.ahead.as_ref().unwrap_or(&self.selected)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Units {
-    all: Vec<Stands>,
+    pub(super) all: Vec<Stands>,
     items: Vec<Thing>,
     /// How many of them are the map's.
     own: usize,
     /// Each a group's units; None: not known.
     groups: Vec<Option<Vec<usize>>>,
-    pub(super) selected: Option<usize>,
+    /// The selected, as the game keeps them: each hero before the others
+    /// put in earlier, the rest after.
+    selected: Vec<usize>,
+    /// The view's one, shown while no one's been selected.
+    first: Option<usize>,
+    /// Whose turn it is in the panel (one of those).
+    turn: Option<usize>,
+    /// They, once what's asked is done; that.
+    ahead: Option<Vec<usize>>,
+    asked: Vec<Ask>,
     /// Selected by the player, or the code.
     changed: bool,
     /// `GetFilterUnit`, `GetEnumUnit`.
@@ -79,11 +115,12 @@ impl<'a> Run<'a> {
         self.defs.map()
     }
 
-    /// The map's units put; `shown`: the view's one.
+    /// The map's units put; `shown`: the view's one (no one's selected, as
+    /// the code has it, till it or the player does).
     pub(super) fn units_stand(&mut self, shown: Option<usize>) {
         let Some(map) = self.map() else { return };
         let all = map.standing();
-        self.units = Units { own: all.len(), items: map.things(&all), all, selected: map.shown(shown), ..Units::default() };
+        self.units = Units { own: all.len(), items: map.things(&all), all, first: map.shown(shown), ..Units::default() };
     }
 
     /// A unit's variable World Editor makes.
@@ -91,9 +128,9 @@ impl<'a> Run<'a> {
         self.map()?.named(name).map(Val::Unit)
     }
 
-    /// Who's selected, if it's another than the view has.
-    pub(super) fn shown(&self) -> Option<Option<usize>> {
-        self.units.changed.then_some(self.units.selected)
+    /// Who are selected, if it's others than the view has.
+    pub(super) fn shown(&self) -> Option<(Vec<usize>, Option<usize>)> {
+        self.units.changed.then(|| (self.units.selected.clone(), self.focused()))
     }
 
     /// The units, for the console.
@@ -103,9 +140,11 @@ impl<'a> Run<'a> {
 
     /// Selected no more, dead or removed: nothing's told of it.
     fn lost(&mut self, u: usize) {
-        if self.units.selected == Some(u) {
-            self.units.selected = None;
-            self.units.changed = true;
+        if self.units.to_be().contains(&u) || self.units.has(u) {
+            let mut ahead = self.units.to_be().clone();
+            ahead.retain(|w| *w != u);
+            self.units.ahead = Some(ahead);
+            self.queue(Ask::Lost(u));
         }
     }
 
@@ -119,6 +158,17 @@ impl<'a> Run<'a> {
 
     /// A unit's native, a group's; None: it's none.
     pub(super) fn unit(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
+        // (What may change the food there is.)
+        if !matches!(name, "CreateUnit" | "RemoveUnit" | "KillUnit" | "SetUnitOwner" | "SetWidgetLife" | "SetUnitState" | "ReviveHero") {
+            return self.unit_does(name, v, line);
+        }
+        let was = self.eaten();
+        let out = self.unit_does(name, v, line);
+        self.eaten_since(was, line);
+        out
+    }
+
+    fn unit_does(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
         let first = v.first().cloned().flatten();
         let int = |i: usize| if let Some(Some(Val::Int(n))) = v.get(i) { Some(*n) } else { None };
         let konst = |i: usize| if let Some(Some(Val::Const(n))) = v.get(i) { Some(*n) } else { None };
@@ -137,7 +187,11 @@ impl<'a> Run<'a> {
         let map = self.map()?;
         match name {
             "CreateUnit" => {
-                let (Some(p), Some(id), Some(x), Some(y), Some(a)) = (player(0), int(1), real(2), real(3), real(4)) else { return Some(None) };
+                let (Some(p), Some(id)) = (player(0), int(1)) else { return Some(None) };
+                if real(2).is_none() || real(3).is_none() {
+                    self.note(line, "where it's made isn't known without the game: in the map's middle here");
+                }
+                let (x, y, a) = (real(2).unwrap_or(0.0), real(3).unwrap_or(0.0), real(4).unwrap_or(270.0));
                 return Some(Some(match map.made(p, id, [x, y], a) {
                     Some(u) => {
                         self.units.all.push(u);
@@ -179,7 +233,7 @@ impl<'a> Run<'a> {
                 return Some(None);
             }
             "ClearSelection" => {
-                self.select(None);
+                self.clear();
                 return Some(None);
             }
             _ => {}
@@ -325,27 +379,21 @@ impl<'a> Run<'a> {
             "GetUnitRace" => map.number_asked(has, name).map(Val::Const),
             "IsUnitType" => konst(1).map(|t| Val::Bool(map.is_type(has, t))),
             "IsUnitOwnedByPlayer" => player(1).map(|p| Val::Bool(has.owner == p)),
-            "IsUnitAlly" | "IsUnitEnemy" => player(1).map(|p| Val::Bool(map.friends(has.owner, p) == (name == "IsUnitAlly"))),
+            "IsUnitAlly" | "IsUnitEnemy" => {
+                let owner = has.owner;
+                player(1).map(|p| Val::Bool(self.friends(owner, p) == (name == "IsUnitAlly")))
+            },
             "IsUnitHidden" | "IsUnitPaused" | "IsUnitIllusion" => Some(Val::Bool(false)),
             "IsUnit" => unit(1).map(|w| Val::Bool(u == w)),
             "IsUnitSelected" => {
-                // (One told deselected is still.)
+                // (One let go is till its turn comes, and as it's told.)
                 let told = self.events.now().is_some_and(|e| e.picked == Some((u, false)) && !e.waited);
-                Some(Val::Bool(player(1) == self.defs.viewer() && (told || self.units.selected == Some(u))))
+                Some(Val::Bool(player(1) == self.defs.viewer() && (told || self.units.has(u) || self.units.to_be().contains(&u))))
             }
             "UnitItemInSlot" => int(1).map(|i| self.in_slot(u, i).map_or(Val::Null, Val::Item)),
             "SelectUnit" => {
-                match v.get(1) {
-                    Some(Some(Val::Bool(true))) => {
-                        // (More may be in the game: here the last.)
-                        if self.units.selected != Some(u) {
-                            self.units.selected = Some(u);
-                            self.units.changed = true;
-                            self.picked(u, true);
-                        }
-                    }
-                    Some(Some(Val::Bool(false))) if self.units.selected == Some(u) => self.select(None),
-                    _ => {}
+                if let Some(Some(Val::Bool(on))) = v.get(1) {
+                    self.ask(u, *on);
                 }
                 None
             }
@@ -409,7 +457,7 @@ impl<'a> Run<'a> {
         Some(if made && name == "UnitAddItemById" { if does { Val::Item(item) } else { Val::Null } } else { Val::Bool(does) })
     }
 
-    /// What's told of one selected or let go, in a turn.
+    /// What's told of one selected or let go: its triggers run.
     fn picked(&mut self, u: usize, on: bool) {
         let me = self.defs.viewer().unwrap_or(0);
         let id = if on { SELECTED } else { DESELECTED };
@@ -418,18 +466,166 @@ impl<'a> Run<'a> {
         e.data.push(("GetTriggerPlayer", Val::Player(me)));
         e.data.push(("GetTriggerEventId", Val::Const(id)));
         e.picked = Some((u, on));
-        self.events.tell_other(e);
+        self.tell_picked((u, on), &e);
     }
 
-    /// The player's: the one before let go first.
-    pub(super) fn select(&mut self, u: Option<usize>) {
-        if let Some(was) = self.units.selected.filter(|w| Some(*w) != u) {
-            self.picked(was, false);
+    /// Is it the viewer's to command (or a friend's, who's with theirs)?
+    fn ours(&self, u: usize) -> bool {
+        self.defs.viewer().is_some_and(|me| self.owner(u).is_some_and(|o| o == me || self.friends(o, me) && o < 12))
+    }
+
+    /// One more: a hero before all, another after; of several only those
+    /// of the player's and friends stay.
+    fn with(&self, all: &mut Vec<usize>, u: usize) {
+        if self.map().is_some_and(|m| m.is_type(&self.units.all[u], 0)) { all.insert(0, u) } else { all.push(u) }
+        if all.len() > 1 {
+            all.retain(|u| self.ours(*u));
         }
-        self.units.selected = u;
+    }
+
+    fn queue(&mut self, ask: Ask) {
+        self.units.asked.push(ask);
+        if self.units.asked.len() == 1 {
+            let mut e = Event::default();
+            e.asks = true;
+            self.events.tell_other(e);
+        }
+    }
+
+    /// One to be selected, or let go, in its turn. Is it?
+    pub(super) fn ask(&mut self, u: usize, on: bool) -> bool {
+        let mut ahead = self.units.to_be().clone();
+        if on && !ahead.contains(&u) {
+            if ahead.len() >= MOST || !self.there_is(u) {
+                return false;
+            }
+            self.with(&mut ahead, u);
+        } else if !on {
+            ahead.retain(|w| *w != u);
+        }
+        let does = on == ahead.contains(&u);
+        self.units.ahead = Some(ahead);
+        if does {
+            self.queue(if on { Ask::Select(u) } else { Ask::Let(u) });
+        }
+        does
+    }
+
+    /// The player's click on a unit: it alone (again: it's told again).
+    pub(super) fn click_unit(&mut self, u: usize) {
+        if self.units.selected != [u] {
+            self.clear();
+        }
+        self.ask(u, true);
+    }
+
+    /// All to be let go.
+    pub(super) fn clear(&mut self) {
+        self.units.ahead = Some(Vec::new());
+        self.queue(Ask::Clear);
+    }
+
+    /// It's come to them: all done, then each told (one let go is selected
+    /// still as that's told, `IsUnitSelected`).
+    pub(super) fn asked_of(&mut self) {
+        let mut tells = Vec::new();
+        for ask in std::mem::take(&mut self.units.asked) {
+            match ask {
+                Ask::Select(u) => {
+                    // (With another's after it neither's there: not told.)
+                    let kept = self.ours(u) || self.units.to_be().contains(&u);
+                    if self.there_is(u) && kept {
+                        if !self.units.has(u) {
+                            let mut all = self.units.selected.clone();
+                            self.with(&mut all, u);
+                            self.units.selected = all;
+                            self.units.changed = true;
+                            self.turn_stays();
+                            if self.units.turn.is_none() {
+                                self.units.turn = Some(u);
+                            }
+                        }
+                        tells.push((u, true));
+                    }
+                }
+                Ask::Let(u) if self.units.has(u) => {
+                    self.without(u);
+                    tells.push((u, false));
+                }
+                Ask::Let(_) => {}
+                Ask::Clear => {
+                    tells.extend(std::mem::take(&mut self.units.selected).into_iter().map(|u| (u, false)));
+                    (self.units.turn, self.units.changed) = (None, true);
+                }
+                Ask::Lost(u) => self.without(u),
+            }
+        }
+        self.units.ahead = None;
+        for (u, on) in tells {
+            self.picked(u, on);
+        }
+    }
+
+    fn without(&mut self, u: usize) {
+        self.units.selected.retain(|w| *w != u);
         self.units.changed = true;
-        if let Some(u) = u {
-            self.picked(u, true);
+        self.turn_stays();
+    }
+
+    /// Whose turn it was may be gone: the first's of the panel then.
+    fn turn_stays(&mut self) {
+        let Some(u) = self.units.turn.filter(|u| !self.units.selected.contains(u)) else { return };
+        let panel = self.panel();
+        self.units.turn = panel.iter().find(|w| self.alike(**w, u)).or(panel.first()).copied();
+    }
+
+    /// Are the two of one button's turn: the same type, not heroes?
+    fn alike(&self, a: usize, b: usize) -> bool {
+        a == b || self.map().is_some_and(|m| m.one_turn(self.units.all[a].placed(), self.units.all[b].placed()))
+    }
+
+    /// The selected, as the panel has them.
+    fn panel(&self) -> Vec<usize> {
+        let mut all = self.units.selected.clone();
+        if let Some(map) = self.map() {
+            map.panel_sort(&mut all, |u| self.units.all[*u].placed());
+        }
+        all
+    }
+
+    /// Whose panel is shown: the first of those whose turn it is.
+    pub(super) fn focused(&self) -> Option<usize> {
+        if !self.units.changed {
+            return self.units.first;
+        }
+        let turn = self.units.turn?;
+        self.panel().into_iter().find(|u| self.alike(*u, turn))
+    }
+
+    /// The turn given to a unit's kind; false: it has it.
+    pub(super) fn turn_to(&mut self, u: usize) -> bool {
+        let had = self.units.turn.is_some_and(|t| self.alike(t, u));
+        if !had {
+            self.units.turn = Some(u);
+            self.units.changed = true;
+        }
+        !had
+    }
+
+    /// The view's one selected, when another is with it.
+    pub(super) fn first_too(&mut self) {
+        if let Some(u) = self.units.first.filter(|_| !self.units.changed && self.units.ahead.is_none()) {
+            (self.units.selected, self.units.turn) = (vec![u], Some(u));
+        }
+    }
+
+    /// The next kind's turn.
+    pub(super) fn next_turn(&mut self) {
+        let panel = self.panel();
+        let Some(turn) = self.units.turn else { return };
+        let last = panel.iter().rposition(|u| self.alike(*u, turn)).unwrap_or(0);
+        if let Some(u) = panel.get((last + 1) % panel.len().max(1)) {
+            self.turn_to(*u);
         }
     }
 
@@ -523,7 +719,7 @@ impl<'a> Run<'a> {
                     if Some(*p) != self.defs.viewer() {
                         return None;
                     }
-                    all.retain(|u| units.selected == Some(*u));
+                    all = units.selected.clone();
                 } else {
                     all.retain(|u| units.all[*u].owner == *p);
                     all.sort_by_key(|u| *u >= units.own || !map.built(&units.all[*u]));

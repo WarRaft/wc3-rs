@@ -520,16 +520,22 @@
         return best ?? simple ?? null
     }
 
+    /** A unit's button, of several selected. */
+    const unitAt = (/** @type {number[]} */ p) => data.nodes.find(n => n.unit !== undefined && n.rect && inside(n.rect, p) && shownNow(n))
+
     const playing = () => !!data.moves && !!$('play')?.checked
     /** The frames (`id`) the button went down on, the mouse is over. */
     let pressed = null
+    /** The unit whose button of the panel it went down on. */
+    /** @type {number | null} */
+    let face = null
     /** @type {string | null} */
     let over = null
     const waitsFor = (/** @type {any} */ n, /** @type {number[]} */ ...events) => n?.waits?.some((/** @type {any} */ w) => events.includes(w.event))
 
     function hover(/** @type {number[]} */ p) {
         const n = hit(p)
-        screen.style.cursor = barAt(p) >= 0 || waitsFor(n, 1, 4, 7, 8) || n?.button !== undefined ? 'pointer' : ''
+        screen.style.cursor = barAt(p) >= 0 || unitAt(p) || waitsFor(n, 1, 4, 7, 8) || n?.button !== undefined ? 'pointer' : ''
         if ((n?.id ?? null) === over) return
         const was = data.nodes.find(o => o.id === over)
         over = n?.id ?? null
@@ -603,9 +609,29 @@
         }
     }
 
+    /** The units selected, each let go by its ×; one more with them. */
+    function selected(/** @type {HTMLElement} */ root) {
+        const e = Object.assign(document.createElement('div'), {className: 'line selected'})
+        const name = (/** @type {number} */ i) => data.units.find((/** @type {any} */ u) => u.index === i)?.name ?? '?'
+        e.append(Object.assign(document.createElement('span'), {className: 'dim', textContent: data.group.length ? 'Selected' : 'No one selected'}))
+        for (const i of data.group) e.append(...data.group.length > 1 ? [link(name(i), 'Its button in the panel clicked: its kind\'s turn (Tab: the next\'s), then it alone', () => tell({act: 'turn', value: i})), link('×', 'Let go (Shift and a click on it)', () => tell({act: 'add', value: i}))] : [name(i)])
+        if (data.group.length && data.group.length < 12) {
+            const more = Object.assign(document.createElement('select'), {title: 'One more selected with them (Shift and a click on it)'})
+            more.append(new Option('and with them…', ''), ...data.units.filter((/** @type {any} */ u) => u.player === data.viewer && !data.group.includes(u.index)).map((/** @type {any} */ u) => new Option(`${u.name} (${u.id}) at ${Math.round(u.x)}, ${Math.round(u.y)}`, String(u.index))))
+            more.addEventListener('change', () => tell({act: 'add', value: Number(more.value)}))
+            e.append(more)
+        }
+        root.append(e)
+    }
+
     /** The keys the game tells of, with "Play": their events, down and up. */
     const KEYS = /** @type {Record<string, number[]>} */ ({Escape: [17], ArrowLeft: [261, 262], ArrowRight: [263, 264], ArrowDown: [265, 266], ArrowUp: [267, 268]})
     function pushed(/** @type {KeyboardEvent} */ e) {
+        if (playing() && e.key === 'Tab' && data.group?.length > 1) {
+            e.preventDefault()
+            if (e.type === 'keydown') tell({act: 'next'})
+            return true
+        }
         if (!playing() || !KEYS[e.key]) return false
         e.preventDefault()
         const event = KEYS[e.key][e.type === 'keyup' ? 1 : 0]
@@ -625,6 +651,7 @@
             e.append(link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l})), Object.assign(document.createElement('span'), {className: name, textContent: text}))
             root.append(e)
         }
+        selected(root)
         told(root)
         const start = data.moves.played.some((/** @type {any} */ p) => p.act === 'start') ? 0 : 1
         data.moves.played.forEach((/** @type {any} */ p, /** @type {number} */ i) => {
@@ -842,6 +869,7 @@
         }
         if (playing()) {
             pressed = hit(p)?.id ?? null
+            face = pressed === null ? unitAt(p)?.unit ?? null : null
             return
         }
         if (!hold) {
@@ -873,6 +901,8 @@
         if (drag.moved) draw()
     })
     window.addEventListener('mouseup', e => {
+        if (face !== null && unitAt(at(e))?.unit === face) tell({act: 'turn', value: face})
+        face = null
         if (pressed !== null && pulled < 0) released(at(e))
         pulled = -1
         pulling = null
@@ -1066,7 +1096,7 @@
                 break
             // For the tests: a frame picked by its name, dragged by as much.
             case 'test': {
-                const i = data.nodes.findIndex(n => m.code ? n.code === m.code : n.name === m.name)
+                const i = data.nodes.findIndex(n => m.face !== undefined ? n.unit === m.face : m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
                 const box = screen.getBoundingClientRect()
                 const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})

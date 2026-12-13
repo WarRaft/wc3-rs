@@ -42,6 +42,8 @@ mod tables;
 mod waits;
 #[path = "moves.told.rs"]
 mod told;
+#[path = "moves.players.rs"]
+pub(crate) mod players;
 #[path = "moves.units.rs"]
 mod units;
 
@@ -276,9 +278,11 @@ pub struct Moves {
     /// Those of no frame (for the page), the dialogs shown.
     pub(crate) events: Vec<Value>,
     pub(crate) dialogs: Vec<Value>,
-    /// The unit selected by what the player did here, or by the code.
-    /// (`Some(None)`: no one.)
-    pub(crate) selected: Option<Option<usize>>,
+    /// The units selected by what the player did here, or by the code (as
+    /// the game keeps them), the one whose panel and commands are shown.
+    pub(crate) selected: Option<(Vec<usize>, Option<usize>)>,
+    /// The viewer's gold, lumber, food, as the code has them.
+    pub(crate) resources: Option<players::Resources>,
     /// The map's units as the code leaves them.
     pub(crate) units: Option<Vec<crate::console::Placed>>,
     /// The timers running (for the page), the time there is.
@@ -544,6 +548,7 @@ struct Run<'a> {
     timers: timers::Timers,
     told: told::Told,
     units: units::Units,
+    players: players::Players,
     tables: tables::Tables,
     waiting: waits::Waiting<'a>,
     /// The last `key` given its number.
@@ -1032,7 +1037,7 @@ impl<'a> Run<'a> {
                 return None;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1291,6 +1296,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         timers: timers::Timers::default(),
         told: told::Told::default(),
         units: units::Units::default(),
+        players: players::Players::default(),
         tables: tables::Tables::default(),
         waiting: waits::Waiting::default(),
         keys: Cell::new(0),
@@ -1337,6 +1343,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
     run.play(acts, f.sig.line);
     run.out.selected = run.shown();
     run.out.units = run.units_after();
+    run.out.resources = run.resources();
     for (line, name) in std::mem::take(&mut run.assumed) {
         run.note(line, &format!("{name} as it's declared: other code sets it too"));
     }

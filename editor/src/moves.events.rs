@@ -123,6 +123,8 @@ pub(super) struct Event {
     pub(super) made: bool,
     /// A unit selected, or let go.
     pub(super) picked: Option<(usize, bool)>,
+    /// Units to be selected, or let go: it comes to it in its turn.
+    pub(super) asks: bool,
 }
 
 #[derive(Debug, Default)]
@@ -642,13 +644,13 @@ impl Run<'_> {
         let mut turns = 0;
         while let Some(e) = self.events.told.pop_front() {
             turns += 1;
-            if turns > 100 {
+            if turns > 1000 {
                 self.events.told.clear();
                 self.note(line, "its triggers tell each other without end: stopped here");
                 break;
             }
-            if let Some(picked) = e.picked {
-                self.tell_picked(picked, &e);
+            if e.asks {
+                self.asked_of();
                 continue;
             }
             let all: Vec<Heard> = self.events.heard.iter().filter(|h| h.event == e.event && h.frame == e.frame).cloned().collect();

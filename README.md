@@ -1858,8 +1858,24 @@ the browser.
   said; what only other code saves is said too. A handle's number is
   ours, not the game's (said when it's made text). Checked: wc3-run's
   `tests/maps/code-hashtables` (`CODE_HASHTABLES_TREE`).
-  Not there: several units selected, gold and lumber (the
-  script's: 0), what's trained or researched later. Not known: the order
+  **Several selected** (`moves.units.rs`): twelve at most, by the code
+  (`SelectUnit`, the BJs) or here: "and with them…" (Shift and a click), a
+  button of the panel (its kind's turn, then it alone), Tab with Play. No
+  one is selected, as the code has it, till it or the player does: the
+  bar's unit is only shown till then. The panel: by `prio`, then by type,
+  those whose turn it is bigger and lit, each hero apart; the face, the
+  commands, the items are the first's of them. An order's done and told
+  in a turn; of several only the player's and passive allies' stay; the
+  dead are let go untold. Checked: `code-group` (`CODE_GROUP_TREES`, 26
+  consoles). Not known: why, of units selected as they're made, the
+  first few are in the group the other way round.
+  **Gold, lumber, food** (`moves.players.rs`): 0 at first (the map's
+  melee start isn't run), as the code sets them (0 to 1000000); food goes
+  on from what it's set to as units come and go, red over the cap; upkeep
+  by `UpkeepUsage` (50, 80); `TriggerRegisterPlayerStateEvent` runs where
+  the state's set. Checked: `code-resources` (`CODE_RESOURCES_TREES`).
+  Not there: what's trained or researched later, orders, fights, healing.
+  Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.
 - **In `.fdf`:** go to definition (into the game's archive), references,

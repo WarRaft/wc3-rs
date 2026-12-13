@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-panel']
+const CURRENT = ['code-group']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -161,6 +161,67 @@ async function steps(only) {
             await shot('code-dialog-long')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
+        {name: 'code-group', run: async () => {
+            log('Console: several units selected, by the code and by the player (wc3-run\'s code-group); gold, lumber, food (code-resources)')
+            const open = async (name, start) => {
+                const dir = path.join(__dirname, '../../../wc3-run/tests/maps', name)
+                const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+                await vscode.commands.executeCommand('wc3.console.view', own)
+                const view = api.consoleViews.get(own.fsPath)
+                await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+                await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: start})
+                await until(() => view.data.moves, 'the function run')
+                await vscode.commands.executeCommand('workbench.action.closeSidebar')
+                view.panel.reveal()
+                await sleep(1000)
+                return view
+            }
+            const said = (view, name) => view.data.nodes.find(n => n.name === name && n.shown && !n.gone)?.draw.text
+            const go = async (view, step) => {
+                for (let i = 0; i < 40 && said(view, 'CodeStep') !== step; i++) {
+                    const was = view.data.moves.time
+                    await view.post({type: 'test', name: '', press: 'next'})
+                    await until(() => view.data.moves.time > was, 'gone on to the next')
+                }
+                check(said(view, 'CodeStep') === step, `at ${step}`)
+                await sleep(700)
+            }
+            let view = await open('code-group', 'CodeGroup.Start')
+            const named = () => view.data.group.map(i => view.data.units.find(u => u.index === i).id).join()
+            await go(view, 'group-3')
+            await shot('code-group-3')
+            await go(view, 'group-5')
+            check(view.data.group.length === 12, 'twelve at most')
+            await shot('code-group-5')
+            await go(view, 'group-21')
+            check(named() === 'Hpal,hsor,hfoo,hfoo' && view.data.picked === view.data.group[2], `the footmen's turn: ${named()}`)
+            const face = async k => {
+                const n = view.data.moves.played.length
+                await view.post({type: 'test', face: view.data.group[k], play: true})
+                await until(() => view.data.moves.played.length > n, 'done')
+            }
+            await face(1)
+            check(view.data.picked === view.data.group[1] && view.data.group.length === 4, 'its button clicked: the sorceress\'s turn')
+            await view.post({type: 'test', name: '', key: 'Tab'})
+            await until(() => view.data.picked === view.data.group[2], 'Tab: the footmen\'s')
+            await face(1)
+            await face(1)
+            check(named() === 'hsor', 'clicked again: it alone')
+            await view.said({type: 'play', act: {frame: '', act: 'add', value: view.data.units.find(u => u.id === 'Hpal').index}})
+            check(named() === 'Hpal,hsor', 'one more with it')
+            await view.post({type: 'test', name: 'none'})
+            await sleep(700)
+            await shot('code-group-player')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            view = await open('code-resources', 'CodeResources.Start')
+            await go(view, 'resources-2')
+            check(said(view, 'ResourceBarGoldText') === '1234' && said(view, 'ResourceBarLumberText') === '567', 'gold and lumber as the code sets them')
+            await go(view, 'resources-8')
+            check(said(view, 'ResourceBarSupplyText') === '75/50' && said(view, 'ResourceBarUpkeepText').includes('Low'), 'food over its cap, the upkeep low')
+            await shot('code-resources')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'code-units', run: async () => {
             log('Console: what a map\'s code asks of its units, is told as one is selected (wc3-run\'s code-units)')
             const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-units')
@@ -175,7 +236,7 @@ async function steps(only) {
             view.panel.reveal()
             await sleep(1000)
             await view.post({type: 'test', name: '', unit: '1'})
-            await until(() => said('CodeToldPicked') === ' d0p01 s1p01' && view.data.picked === 1, 'another selected: its triggers told, the panel its')
+            await until(() => said('CodeToldPicked') === ' s1p01' && view.data.picked === 1, 'another selected: its triggers told, the panel its')
             await view.post({type: 'test', name: '', unit: '2'})
             await until(() => said('CodeToldPicked').endsWith(' d1p01 s2p01') && view.data.picked === 2, 'another again')
             await sleep(500)
