@@ -353,3 +353,43 @@ fn a_structs_frames_are_moved_in_its_text() {
     let next = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
     assert!(next.contains("    call BlzFrameSetAbsPoint(BlzGetFrameByName(\"Bar\", 0), FRAMEPOINT_TOPLEFT, 0.3, 0.5)\nendfunction"), "{next}");
 }
+
+/// What a frame's asked: as the code has set it, as one made is at first;
+/// the game's own and a definition's not known.
+#[test]
+fn frames_say_what_the_code_set() {
+    let say = |body: &str, asked: &str| {
+        let code = format!("function Place takes nothing returns nothing
+    local framehandle ui = BlzGetOriginFrame(ORIGIN_FRAME_GAME_UI, 0)
+    local framehandle f = BlzCreateFrameByType(\"SLIDER\", \"A\", ui, \"\", 0)
+    local framehandle g = BlzCreateFrameByType(\"TEXT\", \"B\", f, \"\", 0)
+    local framehandle h = BlzCreateFrame(\"C\", ui, 0, 0)
+    {body}
+    call BlzFrameSetText(g, {asked})
+endfunction
+");
+        let m = read(&code, Dialect::VJass, "Place", &[]).unwrap();
+        let said = m.ops.iter().rev().find_map(|o| if let What::Set(Set::Text(t)) = &o.what { Some(t.clone()) } else { None });
+        said.filter(|_| m.notes.is_empty())
+    };
+    for (body, asked, is) in [
+        ("", "BlzFrameGetName(BlzFrameGetParent(g))", Some("A")),
+        ("call BlzFrameSetParent(g, h)", "BlzFrameGetName(BlzFrameGetParent(g))", Some("C")),
+        ("", "BlzFrameGetName(BlzGetFrameByName(\"Bar\", 0))", Some("Bar")),
+        ("call BlzFrameSetSize(BlzGetFrameByName(\"A\", 0), 2, 3)", "R2S(BlzFrameGetHeight(f))", Some("3.000")),
+        ("", "R2S(BlzFrameGetWidth(f))", Some("0.000")),
+        ("", "R2S(BlzFrameGetWidth(h))", None),
+        ("", "R2S(BlzFrameGetWidth(ui))", None),
+        ("call BlzFrameSetMinMaxValue(f, 0, 5)\n    call BlzFrameSetValue(f, 9)", "R2S(BlzFrameGetValue(f))", Some("5.000")),
+        ("call BlzFrameSetValue(f, 9)", "R2S(BlzFrameGetValue(f))", None),
+        ("call BlzFrameSetAlpha(f, 100)", "I2S(BlzFrameGetAlpha(g))", Some("100")),
+        ("call BlzFrameSetText(g, \"x\")\n    call BlzFrameAddText(g, \"y\")", "BlzFrameGetText(g)", Some("x\ny")),
+        ("", "BlzFrameGetText(h)", None),
+        ("call BlzDestroyFrame(f)", "I2S(BlzFrameGetAlpha(f))", None),
+    ] {
+        assert_eq!(say(body, asked).as_deref(), is, "{body} {asked}");
+    }
+    let shown = |body: &str| say(&format!("{body}\n    if BlzFrameIsVisible(h) then\n    call BlzFrameSetText(g, \"shown\")\n    endif"), "BlzFrameGetText(g)");
+    assert_eq!(shown("").as_deref(), Some("shown"));
+    assert_eq!(shown("call BlzFrameSetTooltip(f, h)").as_deref(), Some(""));
+}

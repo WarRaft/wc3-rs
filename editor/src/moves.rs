@@ -855,6 +855,12 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
+            if let Some(Some(Val::Frame(f))) = v.first() {
+                let got = self.got(name, f);
+                if got.is_some() {
+                    return got;
+                }
+            }
             return known(name, &v);
         }
         let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
@@ -939,6 +945,80 @@ impl<'a> Run<'a> {
         let said = said(self, at);
         op(self, on, what, said);
         None
+    }
+
+    /// A frame by one name: one the code made is by when it was.
+    fn same(&self, f: &Key) -> Key {
+        let made = |o: &&Op| matches!(&o.what, What::Made(_, name, _, context) if by_name(name, *context) == *f);
+        self.out.ops.iter().rfind(made).map_or_else(|| f.clone(), |o| o.frame.clone())
+    }
+
+    /// What `BlzFrameGet...` gives of a frame: what the code has set of it,
+    /// what one it made has at first; None: the game's own, or its
+    /// definition's, as it isn't looked at here.
+    fn got(&self, name: &str, f: &Key) -> Option<Val> {
+        let f = self.same(f);
+        let ops = &self.out.ops;
+        let made = ops.iter().position(|o| o.frame == f && matches!(o.what, What::Made(..)));
+        let of = made.and_then(|i| if let What::Made(of, called, parent, _) = &ops[i].what { Some((of, called, parent)) } else { None });
+        // Of a type alone: nothing a definition says.
+        let plain = matches!(of, Some((Of::Type(_, from), ..)) if from.is_empty());
+        let on = |f: &Key, o: &Op| o.frame == *f || self.same(&o.frame) == *f;
+        if ops.iter().any(|o| o.what == What::Destroyed && on(&f, o)) {
+            return None;
+        }
+        let last = |f: &Key, of: &dyn Fn(&What) -> Option<Val>| ops.iter().rev().filter(|o| on(f, o)).find_map(|o| of(&o.what));
+        let parent = |f: &Key| {
+            let put = last(f, &|w| if let What::Parent(p) = w { Some(Val::Frame(p.clone())) } else { None });
+            put.or_else(|| ops.iter().find(|o| o.frame == *f).and_then(|o| if let What::Made(_, _, p, _) = &o.what { p.clone().map(Val::Frame) } else { None }))
+        };
+        match name {
+            "BlzFrameGetParent" => parent(&f),
+            "BlzFrameGetName" => match of {
+                Some((_, called, _)) => Some(Val::Text(called.clone())),
+                None => f.strip_prefix("BlzGetFrameByName(\"").and_then(|f| f.split_once('"')).map(|f| Val::Text(f.0.into())),
+            },
+            "BlzFrameGetWidth" | "BlzFrameGetHeight" => {
+                let k = usize::from(name.ends_with("Height"));
+                last(&f, &|w| if let What::Size(s) = w { Some(Val::Real(s[k])) } else { None }).or(plain.then_some(Val::Real(0.0)))
+            }
+            "BlzFrameGetText" => {
+                // (Lines added to a text area: its text with them.)
+                let from = ops.iter().rposition(|o| on(&f, o) && matches!(o.what, What::Set(Set::Text(_))));
+                let text = from.map(|i| if let What::Set(Set::Text(t)) = &ops[i].what { t.clone() } else { String::new() });
+                let added = ops[from.unwrap_or(0)..].iter().filter(|o| on(&f, o)).filter_map(|o| if let What::Set(Set::Add(t)) = &o.what { Some(t.clone()) } else { None });
+                let all: Vec<String> = text.iter().filter(|t| !t.is_empty()).cloned().chain(added).collect();
+                (text.is_some() || !all.is_empty() || plain).then(|| Val::Text(all.join("\n")))
+            }
+            "BlzFrameIsVisible" => {
+                let tip = ops.iter().rposition(|o| matches!(&o.what, What::Set(Set::Tip(t)) if self.same(t) == f));
+                let said = ops.iter().rposition(|o| on(&f, o) && matches!(o.what, What::Visible(_)));
+                match said {
+                    Some(i) if tip < Some(i) => if let What::Visible(b) = ops[i].what { Some(Val::Bool(b)) } else { None },
+                    _ if tip.is_some() => Some(Val::Bool(false)),
+                    _ => made.map(|_| Val::Bool(true)),
+                }
+            }
+            "BlzFrameGetEnable" => last(&f, &|w| if let What::Set(Set::Enable(b)) = w { Some(Val::Bool(*b)) } else { None }).or(made.map(|_| Val::Bool(true))),
+            "BlzFrameGetAlpha" => {
+                // Its own, or one it's in has been given since it's there.
+                let mut up = vec![f.clone()];
+                while let Some(Val::Frame(p)) = parent(&up[up.len() - 1]).filter(|_| up.len() < DEEP) {
+                    up.push(self.same(&p));
+                }
+                let given = ops.iter().enumerate().skip(made.unwrap_or(0)).rev().find_map(|(_, o)| match &o.what {
+                    What::Set(Set::Alpha(a)) if up.contains(&self.same(&o.frame)) => Some(Val::Int((*a).clamp(0, 255))),
+                    _ => None,
+                });
+                given.or(made.map(|_| Val::Int(255)))
+            }
+            "BlzFrameGetValue" => {
+                // Between its least and most, if they're the code's.
+                let range = ops.iter().rev().filter(|o| on(&f, o)).find_map(|o| if let What::Set(Set::Range(a, b)) = o.what { Some((a, b)) } else { None })?;
+                last(&f, &|w| if let What::Set(Set::Value(v)) = w { Some(Val::Real(v.min(range.1).max(range.0))) } else { None })
+            }
+            _ => None,
+        }
     }
 }
 

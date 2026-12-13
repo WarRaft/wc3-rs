@@ -1763,6 +1763,12 @@ the browser.
   other files, FDF files and TOCs are read as they're typed, not saved. A
   text's width is the game's within 4% (its advances are whole pixels by
   the font's hints), so a line that just fits may break otherwise.
+  What it asks of a frame (`BlzFrameGetParent`, `GetName`, `GetWidth`,
+  `GetHeight`, `GetText`, `GetValue`, `GetAlpha`, `GetEnable`,
+  `IsVisible`) is what the code has set, or what a frame it made has at
+  first; not known of the game's own frames, nor what a definition says
+  (a size, a text; a value with no `BlzFrameSetMinMaxValue`), nor which
+  child is `BlzFrameGetChild`'s.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
