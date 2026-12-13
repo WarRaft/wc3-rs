@@ -46,6 +46,8 @@ mod told;
 pub(crate) mod orders;
 #[path = "moves.places.rs"]
 pub(crate) mod places;
+#[path = "moves.regions.rs"]
+mod regions;
 #[path = "moves.spells.rs"]
 mod spells;
 #[path = "moves.players.rs"]
@@ -561,6 +563,7 @@ struct Run<'a> {
     units: units::Units,
     players: players::Players,
     places: places::Places,
+    regions: regions::Regions,
     orders: orders::Orders,
     tables: tables::Tables,
     waiting: waits::Waiting<'a>,
@@ -643,7 +646,9 @@ impl<'a> Run<'a> {
             None
         } else if let Some(e) = &decl.initializer {
             self.scopes.push(Scope { library: scope.into(), class, from: self.scopes.last().and_then(|s| s.from.clone()), ..Scope::default() });
+            let was = self.places.regions_made();
             let v = if self.scopes.len() < DEEP { self.value(e, decl.line) } else { None };
+            self.places.too_early(was);
             self.scopes.pop();
             if v.is_some() && self.elsewhere.contains(decl.name.as_str()) && !plain.starts_with("bj_") {
                 self.assumed.push((self.line, decl.name.clone()));
@@ -1391,6 +1396,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),
+        regions: regions::Regions::default(),
         tables: tables::Tables::default(),
         waiting: waits::Waiting::default(),
         keys: Cell::new(0),

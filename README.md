@@ -1923,9 +1923,23 @@ the browser.
   Blizzard.j's filters are there (`GetUnitsInRectOfPlayer`,
   `GetUnitsOfTypeIdAll`). Trigonometry, roots and powers too: a last digit
   can differ (the game has its own tables). Checked: `code-places`
-  (`CODE_PLACES_TREES`). Not there: a region's enter and leave events,
+  (`CODE_PLACES_TREES`). Not there:
   visibility and fog by place, cameras' places. Not known: the order in a
   group of the map's units and the code's once they've moved.
+  **Regions' events** (`moves.regions.rs`): `TriggerRegisterEnterRegion`,
+  `LeaveRegion` (the BJs and GUI's too), `TriggerRegisterUnitInRange`, as
+  units walk, are put, made, revived. As 1.26a: a unit come to another
+  cell leaves the regions that have the old and not the new, then enters
+  those the other way, the region last given cells first; the filter's
+  asked in the native itself (no `GetTriggerUnit` yet), the triggers run
+  once what runs is done, so the unit may be elsewhere by then.
+  `GetTriggerPlayer` is null. Nothing's told of cells changed under a
+  unit, a death, a removal. A unit's range is looked at every 0.125 s from
+  when it's registered, to the other's edge; those in it already are told
+  the first time. A region made in `globals` crashes the game at
+  `RegionAddRect`: said. Checked: `code-regions` (`CODE_REGIONS_TREES`).
+  Not so: a unit removed still answers (its place, its regions) till the
+  turn's over there, here it's gone at once.
   Not there: what's trained or researched later, fights, healing.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin

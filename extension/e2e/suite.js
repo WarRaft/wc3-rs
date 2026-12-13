@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-places']
+const CURRENT = ['code-regions']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,32 @@ async function steps(only) {
             }
             await sleep(500)
             await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'code-regions', run: async () => {
+            log('Console: units entering and leaving regions, coming in range (wc3-run\'s code-regions)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-regions')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeRegions.Start'})
+            await until(() => view.data.moves, 'the function run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const line = start => view.data.nodes.filter(f => f.name?.startsWith('CodeTold')).map(f => f.draw?.text ?? '').find(t => t.startsWith(start)) ?? ''
+            for (let i = 0; i < 80 && !line('range, two').includes('e61'); i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(line('setx').includes('(0 e5 foot infoot out- A'), 'put in a region: told')
+            check(line('walks').includes('B p- 0111 1410.'), 'walked in another: told where it did')
+            check(line('range, two').includes('(7 e61 foot'), 'in a unit\'s range: told')
+            const enters = view.data.moves.events.find(e => e.name === 'EnterRegion' && e.act)
+            check(enters, 'one that can be made to come')
+            await shot('code-regions')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-places', run: async () => {

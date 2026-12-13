@@ -24,6 +24,11 @@ pub(super) struct Places {
     rects: Vec<Option<Option<[f64; 4]>>>,
     /// Their cells; None: not known.
     regions: Vec<Option<HashSet<[i64; 2]>>>,
+    /// When each was last given cells, by the count of it.
+    given: HashMap<usize, usize>,
+    gives: usize,
+    /// Those made as the globals are.
+    early: HashSet<usize>,
     /// The map's own rects, made as they're asked for.
     own: HashMap<String, usize>,
 }
@@ -72,7 +77,7 @@ fn ordered([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     [a.min(c), b.min(d), a.max(c), b.max(d)].map(|v| f64::from(v as f32))
 }
 
-fn cell(x: f64, y: f64) -> [i64; 2] {
+pub(super) fn cell(x: f64, y: f64) -> [i64; 2] {
     [x, y].map(|v| (v / CELL).floor() as i64)
 }
 
@@ -82,6 +87,26 @@ pub(super) fn within(r: [f64; 4], at: [f64; 2]) -> bool {
         let c = (at[k] / CELL).floor() * CELL;
         r[k] < c && r[k + 2] >= c + CELL
     })
+}
+
+impl Places {
+    pub(super) fn regions_made(&self) -> usize {
+        self.regions.len()
+    }
+
+    /// Those made since are made as the globals are.
+    pub(super) fn too_early(&mut self, since: usize) {
+        self.early.extend(since..self.regions.len());
+    }
+
+    /// The regions that have one cell and not another, the last given
+    /// cells first.
+    pub(super) fn regions_at(&self, at: [i64; 2], not: Option<[i64; 2]>) -> Vec<usize> {
+        let has = |r: &HashSet<[i64; 2]>| r.contains(&at) && not.is_none_or(|n| !r.contains(&n));
+        let mut out: Vec<usize> = (0..self.regions.len()).filter(|i| self.regions[*i].as_ref().is_some_and(has)).collect();
+        out.sort_by_key(|i| std::cmp::Reverse(self.given.get(i)));
+        out
+    }
 }
 
 impl Run<'_> {
@@ -187,7 +212,8 @@ impl Run<'_> {
         let real = |i: usize| v.get(i).and_then(|v| v.as_ref()?.real());
         let int = |i: usize| if let Some(Some(Val::Int(n))) = v.get(i) { Some(*n) } else { None };
         let four = |at: usize| Some([real(at)?, real(at + 1)?, real(at + 2)?, real(at + 3)?]);
-        let grounds = || self.defs.map().map(|m| &m.grounds);
+        let map = self.defs.map();
+        let grounds = || map.map(|m| &m.grounds);
         Some(match name {
             "Location" => Some(self.location([real(0), real(1)])),
             "RemoveLocation" | "MoveLocation" => {
@@ -296,6 +322,13 @@ impl Run<'_> {
             }
             "RegionAddRect" | "RegionClearRect" | "RegionAddCell" | "RegionClearCell" | "RemoveRegion" => {
                 let Some(Val::Region(g)) = first else { return Some(None) };
+                if name == "RegionAddRect" && self.places.early.contains(&g) {
+                    self.note(line, "its region is made in globals: 1.26a crashes here (make it in a function)");
+                }
+                if name.contains("Add") {
+                    self.places.gives += 1;
+                    self.places.given.insert(g, self.places.gives);
+                }
                 let cells: Option<Vec<[i64; 2]>> = match name {
                     _ if name.ends_with("Cell") => real(1).zip(real(2)).map(|(x, y)| vec![cell(x, y)]),
                     "RemoveRegion" => None,

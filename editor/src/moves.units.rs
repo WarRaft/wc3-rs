@@ -53,6 +53,7 @@ pub(super) fn of_unit(event: Option<i64>, name: &str, u: usize) -> Vec<(&'static
     let region = match name {
         "EnterRegion" => Some("GetEnteringUnit"),
         "LeaveRegion" => Some("GetLeavingUnit"),
+        "UnitInRange" => Some("GetEnteringUnit"),
         _ => None,
     };
     ["GetTriggerUnit", "GetTriggerWidget"].into_iter().chain(more).chain(region).map(|n| (n, Val::Unit(u))).collect()
@@ -210,7 +211,9 @@ impl<'a> Run<'a> {
                 return Some(Some(match map.made(p, id, [x, y], a) {
                     Some(u) => {
                         self.units.all.push(u);
-                        Val::Unit(self.units.all.len() - 1)
+                        let made = self.units.all.len() - 1;
+                        self.crossed();
+                        Val::Unit(made)
                     }
                     None => Val::Null,
                 }));
@@ -289,11 +292,13 @@ impl<'a> Run<'a> {
             "GetUnitFacing" => Some(Val::Real(has.facing)),
             "SetUnitX" | "SetUnitY" => {
                 has.at[usize::from(name == "SetUnitY")] = real(1)?;
+                self.crossed();
                 None
             }
             "SetUnitPosition" => {
                 has.at = [real(1)?, real(2)?];
                 self.put_at(u, line);
+                self.crossed();
                 None
             }
             "GetUnitMoveSpeed" => Some(Val::Real(map.speed(has))),
@@ -342,6 +347,7 @@ impl<'a> Run<'a> {
                 let dead = has.life <= 0.0 && map.is_type(has, 0);
                 if dead {
                     (has.at, has.life) = ([real(1)?, real(2)?], has.max[0]);
+                    self.crossed();
                 }
                 Some(Val::Bool(dead))
             }
@@ -767,6 +773,14 @@ impl<'a> Run<'a> {
         if hero { all.insert(0, u) } else { all.push(u) }
     }
 
+    /// What a filter says of a unit.
+    pub(super) fn filtered(&mut self, f: usize, u: usize, line: usize) -> Option<Val> {
+        self.units.filtered.push(u);
+        let is = self.condition(f, line);
+        self.units.filtered.pop();
+        is
+    }
+
     /// The units a `GroupEnumUnits...` puts in its group; None: not known.
     fn enumerated(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Vec<usize>> {
         let map = self.map()?;
@@ -813,10 +827,7 @@ impl<'a> Run<'a> {
         let mut known = true;
         for u in all {
             if let Some(f) = filter {
-                self.units.filtered.push(u);
-                let is = self.condition(f, line);
-                self.units.filtered.pop();
-                match is {
+                match self.filtered(f, u, line) {
                     Some(Val::Bool(true)) => {}
                     Some(Val::Bool(false)) => continue,
                     _ => known = false,

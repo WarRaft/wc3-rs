@@ -102,12 +102,14 @@ pub(super) struct Doing {
     /// A spell's begun, its end not told; what it was for is let go.
     pub(super) open: bool,
     pub(super) let_go: bool,
+    /// When it starts off.
+    pub(super) from: f64,
 }
 
 impl Doing {
     /// One only told of: done as it is.
     pub(super) fn told(id: i64) -> Doing {
-        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There, n: 0, open: false, let_go: false }
+        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There, n: 0, open: false, let_go: false, from: 0.0 }
     }
 }
 
@@ -617,7 +619,7 @@ impl Run<'_> {
                 Stage::Going => {
                     let speed = map.speed(&self.units.all[*u]);
                     let left = self.way_left(*u, d);
-                    if left <= 0.0 { now } else if speed > 0.0 { now + left / speed } else { return None }
+                    if left <= 0.0 { now } else if speed > 0.0 { now.max(d.from) + left / speed } else { return None }
                 }
             }))
         });
@@ -635,6 +637,11 @@ impl Run<'_> {
         }
     }
 
+    /// Does anyone go anywhere?
+    pub(super) fn walks(&self) -> bool {
+        self.orders.doing.values().any(|d| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_)))
+    }
+
     /// How far it has to go.
     fn way_left(&self, u: usize, d: &Doing) -> f64 {
         let (a, b) = (self.units.all[u].at, self.goal(u, d));
@@ -643,14 +650,15 @@ impl Run<'_> {
 
     /// The time's `to` now: those on their way are further.
     pub(super) fn go_to(&mut self, to: f64) {
-        let by = to - self.timers.clock;
+        let was = self.timers.clock;
+        let by = to - was;
         self.timers.clock = to;
         let Some(map) = self.defs.map().filter(|_| by > 0.0 && !self.orders.doing.is_empty()) else { return };
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
         for (u, d) in going {
             let left = self.way_left(u, &d);
             let goal = self.goal(u, &d);
-            let step = (map.speed(&self.units.all[u]) * by).min(left);
+            let step = (map.speed(&self.units.all[u]) * (to - was.max(d.from)).max(0.0)).min(left);
             let at = self.units.all[u].at;
             let all = (goal[0] - at[0]).hypot(goal[1] - at[1]);
             if step <= 0.0 || all <= 0.0 {

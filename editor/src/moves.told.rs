@@ -64,6 +64,8 @@ struct Other {
     /// The event's name.
     name: String,
     line: usize,
+    /// Which of them it is.
+    nth: usize,
 }
 
 #[derive(Debug, Default)]
@@ -87,6 +89,24 @@ pub(super) struct Told {
 }
 
 impl Told {
+    pub(super) fn count(&self) -> usize {
+        self.others.len()
+    }
+
+    pub(super) fn trigger_of(&self, of: usize) -> usize {
+        self.others[of].trigger
+    }
+
+    pub(super) fn line_of(&self, of: usize) -> usize {
+        self.others[of].line
+    }
+
+    /// One's name, its trigger, where it's registered.
+    pub(super) fn one(&self, of: usize) -> (String, usize, usize) {
+        let o = &self.others[of];
+        (o.name.clone(), o.trigger, o.line)
+    }
+
     /// Does anything wait for a player's state?
     pub(super) fn hears_states(&self) -> bool {
         self.others.iter().any(|o| matches!(o.by, By::State(..)))
@@ -113,7 +133,7 @@ impl Run<'_> {
         let text = |i: usize| if let Some(Some(Val::Text(t))) = v.get(i) { Some(t.clone()) } else { None };
         Some(match name {
             _ if name == "ConvertLimitOp" || name.starts_with("Convert") && name.ends_with("Event") => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
-            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" | "GetEventPlayerState" => {
+            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" | "GetEventPlayerState" | "GetTriggeringRegion" => {
                 let now = self.events.now();
                 let none = if name.contains("String") { Val::Text(String::new()) } else { Val::Null };
                 match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
@@ -303,11 +323,16 @@ impl Run<'_> {
                 }
                 // Units aren't known: one's event isn't another's.
                 let same = if plain { player.map_or(Some(String::new()), |p| Some(p.to_string())) } else { of.map(|of| of.join(" ")) };
-                By::Any(same, event)
+                let placed = self.region_heard(name, v);
+                if placed.is_some() && v.get(1) == Some(&Some(Val::Null)) {
+                    return Some(Val::Null);
+                }
+                By::Any(same, event.or(placed))
             }
         };
         let line = self.here(line);
-        self.told.others.push(Other { trigger, by, player, unit, name: called, line });
+        let nth = self.told.others.len();
+        self.told.others.push(Other { trigger, by, player, unit, name: called, line, nth });
         Some(Val::Event(0))
     }
 
@@ -438,9 +463,12 @@ impl Run<'_> {
                     // The unit's it's of, else the one selected (a player's
                     // units': if it's one of them).
                     let mine = |u: &usize| matches!(event, Some(24 | 25)) || o.player.is_none() || self.owner(*u) == o.player;
-                    let unit = o.unit.or(self.focused().filter(mine));
+                    // (One come in a unit's range isn't it.)
+                    let near = o.name == "UnitInRange";
+                    let unit = o.unit.filter(|_| !near).or(self.focused().filter(mine).filter(|u| !near || o.unit != Some(*u)));
                     let mut e = self.event(event, o.player, unit.map(|u| super::units::of_unit(event, &o.name, u)).unwrap_or_default());
                     e.made = true;
+                    e.data.extend(self.region_of(o.nth).map(|r| ("GetTriggeringRegion", r)));
                     told.push((o, e));
                 }
             }

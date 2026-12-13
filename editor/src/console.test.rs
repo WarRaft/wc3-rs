@@ -557,6 +557,43 @@ fn the_places_are_the_games() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
+/// What's told of regions and of units' ranges, as wc3-run's
+/// `tests/maps/code-regions` has it, against the game's tree
+/// (`tests/maps/steps.sh <game> <out> code-regions`, its folder
+/// `CODE_REGIONS_TREES`).
+#[test]
+fn the_regions_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_REGIONS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_REGIONS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-regions").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts = serde_json::json!((0..20).map(|_| serde_json::json!({"act": "time", "value": 4.0, "text": ""})).collect::<Vec<_>>());
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeRegions.Start", &[], Some(files), &crate::moves::Act::read(&acts.to_string())).unwrap()));
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("regions-1.json")).unwrap()).unwrap();
+    let said = |all: &[Value]| -> Vec<String> {
+        (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(|n| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string())).collect()
+    };
+    let (theirs, ours) = (said(&tree), said(ours["nodes"].as_array().unwrap()));
+    let words = |t: &str| -> Vec<String> { t.split([' ', ',', ')']).filter(|w| !w.is_empty()).map(|w| w.trim_start_matches('t').to_string()).collect() };
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        let (a, b) = (words(g), words(o));
+        // (A walk's by turns there, all along here: less than a turn's.)
+        let far = if g.contains("walk") { 1.5 } else { 0.011 };
+        // (One removed still says where it is till the turn's over there.)
+        let numbers = |w: &&String| !(g.starts_with("removed") && w.starts_with(|c: char| c.is_ascii_digit()));
+        let (a, b): (Vec<_>, Vec<_>) = (a.iter().filter(numbers).collect(), b.iter().filter(numbers).collect());
+        let same = |a: &String, b: &String| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < far);
+        if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
+            differ.push(format!("game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
 /// The orders of wc3-run's `tests/maps/code-orders`, by the code and then
 /// by the player: taken or not, what's told, what a unit's at (a second
 /// later too) and the button lit, against the game's trees

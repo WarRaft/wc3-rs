@@ -569,3 +569,17 @@ endfunction
     assert!(m.ops.last().unwrap().what == What::Visible(true));
     assert!(m.notes.iter().any(|n| n.1.contains("taken as true")), "{:?}", m.notes);
 }
+
+/// A region made in globals crashes 1.26a as it's given a rect; made in a
+/// function it doesn't.
+#[test]
+fn a_region_made_in_globals_is_said() {
+    let code = |globals: &str, place: &str| format!("globals\n    region r = {globals}\nendglobals\n\nfunction Place takes nothing returns nothing\n{place}    call RegionAddRect(r, Rect(0, 0, 64, 64))\n    call BlzFrameSetVisible(BlzGetFrameByName(\"Bar\", 0), IsPointInRegion(r, 1, 1))\nendfunction\n");
+    let said = |code: String| {
+        let m = read(&code, Dialect::VJass, "Place", &[], None, &[]).unwrap();
+        assert!(m.ops.last().unwrap().what == What::Visible(true));
+        m.notes.iter().any(|n| n.1.contains("crashes"))
+    };
+    assert!(said(code("CreateRegion()", "")));
+    assert!(!said(code("null", "    set r = CreateRegion()\n")));
+}

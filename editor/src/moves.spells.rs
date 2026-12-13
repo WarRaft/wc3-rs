@@ -65,7 +65,7 @@ impl Run<'_> {
         self.cut(u, line);
         self.orders.given += 1;
         let n = self.orders.given;
-        self.orders.doing.insert(u, Doing { n, ..d });
+        self.orders.doing.insert(u, Doing { n, from: self.timers.clock + super::regions::TURN, ..d });
         n
     }
 

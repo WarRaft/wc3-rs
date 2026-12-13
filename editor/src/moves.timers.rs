@@ -172,12 +172,21 @@ impl Run<'_> {
             let wait = self.next_wait();
             let timer = self.next().filter(|t| wait.is_none_or(|w| t.1 <= w.1));
             let first = timer.or(wait);
+            let done = self.next_done();
+            // (Those walking, the ranges: a timer due then comes before.)
+            if let Some(due) = self.next_look().filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d < f.1 - 1e-7)) {
+                self.go_to(due.max(self.timers.clock));
+                self.look(line);
+                continue;
+            }
             // (What a unit's at comes before them.)
-            if let Some((u, due)) = self.next_done().filter(|d| d.1 <= to + 1e-7 && first.is_none_or(|f| d.1 <= f.1)) {
+            if let Some((u, due)) = done.filter(|d| d.1 <= to + 1e-7 && first.is_none_or(|f| d.1 <= f.1)) {
                 self.timers.fires += 1;
                 if self.timers.fires <= FIRES {
                     self.go_to(due.max(self.timers.clock));
                     self.done(u, line);
+                    self.crossed();
+                    self.turns(line);
                     continue;
                 }
             }

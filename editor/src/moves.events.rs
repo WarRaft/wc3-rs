@@ -125,6 +125,8 @@ pub(super) struct Event {
     pub(super) picked: Option<(usize, bool)>,
     /// Units to be selected, or let go: it comes to it in its turn.
     pub(super) asks: bool,
+    /// Which of the told's hears it, alone.
+    pub(super) to: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +155,14 @@ impl Events {
 
     pub(super) fn tell_other(&mut self, e: Event) {
         self.told.push_back(e);
+    }
+
+    /// Told now, while a filter's asked; None: no more.
+    pub(super) fn tell_now(&mut self, e: Option<Event>) {
+        match e {
+            Some(e) => self.now.push(e),
+            None => _ = self.now.pop(),
+        }
     }
 
     /// What's told now.
@@ -651,6 +661,11 @@ impl Run<'_> {
             }
             if e.asks {
                 self.asked_of();
+                continue;
+            }
+            if let Some(of) = e.to {
+                let (name, trigger, line) = self.told.one(of);
+                self.run_trigger(&name, trigger, line, Some(&e));
                 continue;
             }
             let all: Vec<Heard> = self.events.heard.iter().filter(|h| h.event == e.event && h.frame == e.frame).cloned().collect();
