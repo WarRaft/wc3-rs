@@ -64,7 +64,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <label title="Whose interface: the skin's textures (UI\\war3skins.txt)">Skin <select id="race"><option>Human</option><option>Orc</option><option>NightElf</option><option>Undead</option></select></label>
 <label title="The function of the map's code whose frames are shown: those it makes, the game's it moves; moved here, its calls are changed">Frames by <select id="mover"></select></label>
 <button id="code" title="The function in its file">Code</button>
-<label title="The mouse is the player's: a frame under it is clicked, not picked, and the triggers the function registers for it (BlzTriggerRegisterFrameEvent) run"><input type="checkbox" id="play">Play</label>
+<label title="The mouse is the player's: a frame under it is clicked, not picked, and the triggers the function registers for it (BlzTriggerRegisterFrameEvent) run; the keyboard too: Esc, the arrows"><input type="checkbox" id="play">Play</label>
 <label title="The time goes on: the timers the function starts fire (those of 0 are fired already), what waits (TriggerSleepAction, PolledWait) goes on"><input type="checkbox" id="run">Run timers</label>
 <button id="next" hidden></button>
 <button id="over" hidden title="What was clicked, turned and typed here forgotten: the frames as the function leaves them"></button>

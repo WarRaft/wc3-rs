@@ -50,7 +50,7 @@ const EVENTS: [(i64, &str); 16] = [
 const CALLS: [&str; 13] = ["CreateTimer", "TimerStart", "TriggerRegisterTimerEvent", "TriggerRegisterTimerExpireEvent", "CreateTrigger", "DestroyTrigger", "EnableTrigger", "DisableTrigger", "TriggerAddAction", "TriggerAddCondition", "TriggerExecute", "TriggerEvaluate", "BlzTriggerRegisterFrameEvent"];
 
 pub(super) fn hears(name: &str) -> bool {
-    CALLS.contains(&name)
+    CALLS.contains(&name) || name.starts_with("TriggerRegister") || name.starts_with("Dialog")
 }
 
 /// An event's number by its constant's name.
@@ -67,13 +67,14 @@ pub(super) fn name_of(event: i64) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Act {
     /// Which: a node's `id`.
-    frame: String,
+    pub(super) frame: String,
     /// `click`, `over`, `away`, `wheel`, `value`, `text`, `enter`, `item`,
-    /// `cancel`, `accept`.
-    act: String,
+    /// `cancel`, `accept`; with no frame: `time`, `key`, `chat`, `button`
+    /// (a dialog's), `event` ([`super::told`]).
+    pub(super) act: String,
     /// The value put, the wheel's turn, the item's place.
-    value: f64,
-    text: String,
+    pub(super) value: f64,
+    pub(super) text: String,
     /// The value there was: another's there now (the code says another),
     /// it isn't put.
     was: Option<f64>,
@@ -106,8 +107,8 @@ struct Heard {
     line: usize,
 }
 
-/// An event told.
-#[derive(Debug, Clone)]
+/// An event told: a frame's, or another's ([`super::told`]).
+#[derive(Debug, Clone, Default)]
 pub(super) struct Event {
     frame: Key,
     event: i64,
@@ -115,6 +116,10 @@ pub(super) struct Event {
     text: String,
     /// What's run by it waited: nothing of it is told any more.
     pub(super) waited: bool,
+    /// Another's: what it tells, by the natives that ask.
+    pub(super) data: Vec<(&'static str, Val)>,
+    /// Made to come: a condition not known is taken as true.
+    pub(super) made: bool,
 }
 
 #[derive(Debug, Default)]
@@ -139,6 +144,11 @@ pub(super) struct Events {
 impl Events {
     pub(super) fn gone(&self, t: usize) -> bool {
         self.triggers[t].gone
+    }
+
+    /// What's told now.
+    pub(super) fn now(&self) -> Option<&Event> {
+        self.now.last()
     }
 }
 
@@ -266,7 +276,7 @@ impl Run<'_> {
             "ConvertFrameEventType" => if let Some(Val::Int(i)) = first { Some(Val::Event(i)) } else { None },
             "BlzGetTriggerFrame" | "BlzGetTriggerFrameEvent" | "BlzGetTriggerFrameValue" | "BlzGetTriggerFrameText" => {
                 let playing = e.playing;
-                let now = e.now.last().cloned();
+                let now = e.now.last().filter(|n| !n.frame.is_empty()).cloned();
                 if now.as_ref().is_some_and(|n| n.waited) {
                     self.note(line, &format!("{name} tells nothing after a wait: ask it before, into a variable"));
                 }
@@ -283,7 +293,10 @@ impl Run<'_> {
             }
             // The map's as the player seen has it.
             "GetLocalPlayer" => self.defs.viewer().map(Val::Player),
-            "GetTriggerPlayer" if !e.now.is_empty() => self.defs.viewer().map(Val::Player),
+            "GetTriggerPlayer" => match e.now.last()? {
+                n if n.frame.is_empty() => n.data.iter().find(|d| d.0 == name).map(|d| d.1.clone()),
+                _ => self.defs.viewer().map(Val::Player),
+            },
             "Player" => if let Some(Val::Int(i)) = first { Some(Val::Player(i)) } else { None },
             "GetPlayerId" => if let Some(Val::Player(i)) = first { Some(Val::Int(i)) } else { None },
             "BlzTriggerRegisterFrameEvent" => {
@@ -338,7 +351,7 @@ impl Run<'_> {
     /// A frame tells an event: to who's registered, once what runs is done.
     fn tell(&mut self, f: &Key, event: i64, value: f64, text: &str) {
         if self.events.heard.iter().any(|h| h.event == event && h.frame == *f) {
-            self.events.told.push_back(Event { frame: f.clone(), event, value, text: text.into(), waited: false });
+            self.events.told.push_back(Event { frame: f.clone(), event, value, text: text.into(), ..Event::default() });
         }
     }
 
@@ -435,6 +448,11 @@ impl Run<'_> {
             let mut why = None;
             if a.act == "time" {
                 self.until(self.timers.clock + a.value, line);
+            } else if let Some(did) = self.did(a) {
+                self.events.by = Some((did.clone(), did));
+                why = self.asked(a);
+                self.turns(line);
+                self.events.by = None;
             } else {
                 why = match self.frame_of(&a.frame) {
                     None => Some("it isn't there"),
@@ -445,7 +463,7 @@ impl Run<'_> {
                 self.events.by = None;
             }
             let runs = self.out.played.split_off(ran);
-            self.out.played.push(json!({"frame": label, "act": a.act, "value": a.value, "text": a.text, "why": why, "ran": runs}));
+            self.out.played.push(json!({"frame": label, "did": self.did(a), "act": a.act, "value": a.value, "text": a.text, "why": why, "ran": runs}));
         }
         self.out.runs = own;
         for (l, n) in std::mem::take(&mut self.events.runs).into_values().flatten() {
@@ -458,6 +476,8 @@ impl Run<'_> {
         timers.sort_by(|a, b| a["in"].as_f64().partial_cmp(&b["in"].as_f64()).expect("a time"));
         self.out.timers = timers;
         self.out.time = self.timers.clock;
+        self.out.events = self.heard();
+        self.out.dialogs = self.dialogs();
     }
 
     /// What's run now is run by this.
@@ -564,12 +584,35 @@ impl Run<'_> {
                 self.ran(event, names, None);
             }
             Some(false) => self.ran(event, names, Some("its condition is false")),
+            None if told.is_some_and(|e| e.made) => {
+                self.note(line, "its trigger's condition isn't known without the game: taken as true");
+                self.act(t, line);
+                self.ran(event, names, None);
+            }
             None => self.note(line, "its trigger's condition isn't known without the game: not run here"),
         }
         if told.is_some() {
             self.events.now.pop();
         }
         self.ended(&key);
+    }
+
+    /// A trigger run within what runs, where that is (a variable set).
+    pub(super) fn run_within(&mut self, event: &str, t: usize, line: usize, told: Event) {
+        if self.events.triggers[t].gone || self.events.triggers[t].off {
+            return;
+        }
+        let names = self.names(t);
+        self.events.now.push(told);
+        match self.holds(t, line) {
+            Some(true) => {
+                self.act(t, line);
+                self.ran(event, names, None);
+            }
+            Some(false) => self.ran(event, names, Some("its condition is false")),
+            None => self.note(line, "its trigger's condition isn't known without the game: not run here"),
+        }
+        self.events.now.pop();
     }
 
     /// What the code run now asks of what it's run by: the event told,

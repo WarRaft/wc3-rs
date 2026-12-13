@@ -564,9 +564,54 @@
 
     /** What one thing done came to. */
     function came(/** @type {any} */ p) {
-        const did = p.act === 'time' ? `${num(p.value)} s` : p.act === 'start' ? 'the function itself' : `${p.frame}: ${p.act}${p.act === 'value' || p.act === 'item' || p.act === 'wheel' ? ` ${num(p.value)}` : ''}${p.act === 'text' ? ` "${p.text}"` : ''}`
+        const did = p.did ? p.did : p.act === 'time' ? `${num(p.value)} s` : p.act === 'start' ? 'the function itself' : `${p.frame}: ${p.act}${p.act === 'value' || p.act === 'item' || p.act === 'wheel' ? ` ${num(p.value)}` : ''}${p.act === 'text' ? ` "${p.text}"` : ''}`
         const ran = p.ran.map((/** @type {any} */ r) => `${r.event}: ${r.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'}${r.times ? ` ×${r.times}` : ''}${r.why ? ` (not run: ${r.why})` : ''}`)
         return `${did}${p.why ? ` (${p.why})` : ''}${ran.length ? ` → ${ran.join('; ')}` : p.why ? '' : p.act === 'time' ? ' → no timer fired' : ' → no trigger run'}`
+    }
+
+    /** Done with no frame: a key, chat, a dialog's button, an event made to come. */
+    const tell = (/** @type {any} */ act) => vscode.postMessage({type: 'play', act: {frame: '', ...act}})
+
+    /** The dialogs shown, the events of no frame: what makes each come. */
+    function told(/** @type {HTMLElement} */ root) {
+        const line = (/** @type {(string | Node)[]} */ ...parts) => {
+            const e = Object.assign(document.createElement('div'), {className: 'line'})
+            e.append(...parts)
+            root.append(e)
+            return e
+        }
+        const dim = (/** @type {string} */ text) => Object.assign(document.createElement('span'), {className: 'dim', textContent: text})
+        for (const d of data.moves.dialogs) line(dim('Dialog'), d.message, ...d.buttons.map((/** @type {any} */ b) => link(b.text, 'Its button clicked', () => tell(b.act))))
+        const events = data.moves.events
+        if (events.some((/** @type {any} */ e) => e.act?.act === 'chat')) {
+            const t = Object.assign(document.createElement('input'), {className: 'typed', placeholder: 'chat: typed, Enter'})
+            t.style.width = '100%'
+            t.addEventListener('keydown', e => {
+                if (e.key !== 'Enter' || !t.value) return
+                tell({act: 'chat', text: t.value})
+                t.value = ''
+            })
+            line(t)
+        }
+        for (const e of events) {
+            const names = e.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'
+            const what = e.act?.act === 'event' ? 'It comes: what it\'s about (which unit ...) isn\'t known without the game' : 'As the player would'
+            const whose = e.players > 1 ? `, ${e.players} players` : e.player !== null && e.player !== data.viewer ? `, player ${e.player + 1}` : ''
+            line(link(`line ${e.line}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: e.line})), e.act && !(e.act.act === 'chat' && !e.act.text) ? link(e.name, what, () => tell(e.act)) : e.name, dim(`${whose} → ${names}`.replace(/^, /, '')))
+        }
+    }
+
+    /** The keys the game tells of, with "Play": their events, down and up. */
+    const KEYS = /** @type {Record<string, number[]>} */ ({Escape: [17], ArrowLeft: [261, 262], ArrowRight: [263, 264], ArrowDown: [265, 266], ArrowUp: [267, 268]})
+    function pushed(/** @type {KeyboardEvent} */ e) {
+        if (!playing() || !KEYS[e.key]) return false
+        e.preventDefault()
+        const event = KEYS[e.key][e.type === 'keyup' ? 1 : 0]
+        if (event && !e.repeat) {
+            if (data.moves.events.some((/** @type {any} */ o) => o.act?.act === 'key' && o.act.value === event)) tell({act: 'key', value: event})
+            else if (e.type === 'keydown') say(`${e.key}: no trigger waits for it`)
+        }
+        return true
     }
 
     /** What the function does here, none picked: its calls, what isn't known. */
@@ -578,6 +623,7 @@
             e.append(link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l})), Object.assign(document.createElement('span'), {className: name, textContent: text}))
             root.append(e)
         }
+        told(root)
         const start = data.moves.played.some((/** @type {any} */ p) => p.act === 'start') ? 0 : 1
         data.moves.played.forEach((/** @type {any} */ p, /** @type {number} */ i) => {
             const f = p.ran.flatMap((/** @type {any} */ r) => r.functions).find((/** @type {any} */ f) => f.line)
@@ -857,7 +903,9 @@
         draw()
     }
 
+    screen.addEventListener('keyup', pushed)
     screen.addEventListener('keydown', e => {
+        if (pushed(e)) return
         const step = e.shiftKey ? 0.01 : 0.001
         const by = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step]}[e.key]
         const r = place()
@@ -1020,6 +1068,20 @@
                 const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
                 // The player's: clicked, with "Play".
                 if (m.press) return void $(m.press).click()
+                if (m.key) {
+                    $('play').checked = true
+                    for (const type of ['keydown', 'keyup']) screen.dispatchEvent(new KeyboardEvent(type, {key: m.key}))
+                    $('play').checked = false
+                    break
+                }
+                // One of the panel's, by its text; what's typed there.
+                if (m.link) return void [...$('info').querySelectorAll('button')].find(b => b.textContent === m.link)?.click()
+                if (m.chat) {
+                    const t = /** @type {HTMLInputElement} */ ($('info').querySelector('.typed'))
+                    t.value = m.chat
+                    t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}))
+                    break
+                }
                 if (m.play) {
                     const was = $('play').checked
                     $('play').checked = true

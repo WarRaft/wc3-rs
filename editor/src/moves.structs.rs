@@ -224,7 +224,7 @@ pub(super) fn elsewhere(all: &[Func], at: usize) -> HashSet<&str> {
             }
         }
     }
-    all.iter().zip(come).filter(|(_, come)| !come).flat_map(|(f, _)| f.sets.iter().map(String::as_str)).collect()
+    all.iter().zip(come).filter(|(_, come)| !come).flat_map(|(f, _)| f.sets.iter().map(String::as_str).filter(|s| s.starts_with("bj_") || f.file.as_deref() != Some(super::BLIZZARD))).collect()
 }
 
 impl Types {

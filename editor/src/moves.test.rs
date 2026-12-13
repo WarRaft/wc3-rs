@@ -536,3 +536,36 @@ endfunction
     assert_eq!((text(&m).as_deref(), m.timers.len()), (Some("end"), 0));
     assert_eq!(m.ops.iter().filter(|o| matches!(&o.what, What::Set(Set::Text(_)))).count(), 3);
 }
+
+/// An event of what isn't known without the game: made to come, its
+/// condition taken as true.
+#[test]
+fn any_event_is_made_to_come() {
+    let code = "globals
+    constant playerunitevent EVENT_PLAYER_UNIT_SELECTED = ConvertPlayerUnitEvent(24)
+endglobals
+
+function Is takes nothing returns boolean
+    return GetUnitTypeId(GetTriggerUnit()) == 'hfoo'
+endfunction
+
+function Show takes nothing returns nothing
+    call BlzFrameSetVisible(BlzGetFrameByName(\"Bar\", 0), GetTriggerPlayer() == Player(0) and GetTriggerEventId() == EVENT_PLAYER_UNIT_SELECTED)
+endfunction
+
+function Place takes nothing returns nothing
+    local trigger t = CreateTrigger()
+    call BlzFrameSetVisible(BlzGetFrameByName(\"Bar\", 0), false)
+    call TriggerRegisterPlayerUnitEvent(t, Player(0), EVENT_PLAYER_UNIT_SELECTED, null)
+    call TriggerAddCondition(t, Condition(function Is))
+    call TriggerAddAction(t, function Show)
+endfunction
+";
+    let read = |acts: &[Value]| read(code, Dialect::VJass, "Place", &[], None, &Act::read(&json!(acts).to_string())).unwrap();
+    let m = read(&[]);
+    assert_eq!((m.events.len(), &m.events[0]["name"]), (1, &json!("EVENT_PLAYER_UNIT_SELECTED")));
+    assert!(m.ops.last().unwrap().what == What::Visible(false));
+    let m = read(&[m.events[0]["act"].clone()]);
+    assert!(m.ops.last().unwrap().what == What::Visible(true));
+    assert!(m.notes.iter().any(|n| n.1.contains("taken as true")), "{:?}", m.notes);
+}

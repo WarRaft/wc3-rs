@@ -65,6 +65,8 @@ pub struct Map {
     units: Vec<Placed>,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
+    /// Its `common.j` and `Blizzard.j`, for what its code does.
+    pub(crate) scripts: Vec<crate::moves::Code>,
     /// Its race's skin.
     race: &'static str,
     /// The viewer's techs the map makes unavailable, and its upgrades'
@@ -143,7 +145,7 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut out = Map { types, profile, misc, lib, units: Vec::new(), viewer, race, unavailable, researched, seen: Vec::new() };
+        let mut out = Map { types, profile, misc, lib, units: Vec::new(), viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, seen: Vec::new() };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             out.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
@@ -870,7 +872,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         let calls = m.apply(&mut s.nodes, Some(&mut made));
         let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
         notes.sort_by_key(|n| n.0);
-        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "timers": m.timers, "time": m.time, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
+        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "timers": m.timers, "time": m.time, "events": m.events, "dialogs": m.dialogs, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
     });
 
     let units: Vec<Value> = map

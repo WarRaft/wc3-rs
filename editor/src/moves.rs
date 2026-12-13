@@ -40,6 +40,8 @@ mod timers;
 mod tables;
 #[path = "moves.waits.rs"]
 mod waits;
+#[path = "moves.told.rs"]
+mod told;
 
 pub use events::Act;
 pub(crate) use events::control;
@@ -87,6 +89,9 @@ const NATIVES: [(&str, usize); 35] = [
     ("BlzLoadTOCFile", 1),
 ];
 
+/// The game's script of functions.
+const BLIZZARD: &str = "Blizzard.j";
+
 /// `FrameHold`'s names for what's held.
 const HOLDS: [(&str, i64); 5] = [("FRAME_HOLD_TEXT", 1), ("FRAME_HOLD_TEXTURE", 2), ("FRAME_HOLD_MODEL", 4), ("FRAME_HOLD_POINTS", 8), ("FRAME_HOLD_VISIBLE", 16)];
 const POINTS_HELD: i64 = 8;
@@ -129,6 +134,10 @@ enum Val {
     /// `FRAMEEVENT_...`.
     Event(i64),
     Player(i64),
+    /// common.j's: an event's number, a `limitop`'s.
+    Const(i64),
+    Dialog(usize),
+    Button(usize),
 }
 
 impl Val {
@@ -254,6 +263,9 @@ pub struct Moves {
     pub(crate) played: Vec<Value>,
     /// The events the code waits for.
     waits: events::Waits,
+    /// Those of no frame (for the page), the dialogs shown.
+    pub(crate) events: Vec<Value>,
+    pub(crate) dialogs: Vec<Value>,
     /// The timers running (for the page), the time there is.
     pub(crate) timers: Vec<Value>,
     pub(crate) time: f64,
@@ -313,6 +325,20 @@ impl Code {
     pub fn read(name: &str, text: &str, dialect: Dialect) -> Code {
         let Ok(program) = jass_rs::parse_with(text, dialect) else { return Code::default() };
         Code::of(&program, Some(name.into()))
+    }
+
+    /// The game's own scripts: what the constants are, what the `...BJ`s
+    /// do. (A `PolledWait` is [`waits`]'.)
+    pub(crate) fn games(game: &wc3_server::game::Game) -> Vec<Code> {
+        ["common.j", BLIZZARD]
+            .into_iter()
+            .filter_map(|name| {
+                let text = wc3_server::document::decode(game.read(&format!("Scripts\\{name}"))?.0);
+                let mut code = Code::read(name, &text, Dialect::VJass);
+                code.functions.retain(|f| f.name != "PolledWait");
+                Some(code)
+            })
+            .collect()
     }
 
     fn of(program: &Program, file: Option<Rc<str>>) -> Code {
@@ -501,6 +527,7 @@ struct Run<'a> {
     defs: frames::Defs<'a>,
     events: events::Events,
     timers: timers::Timers,
+    told: told::Told,
     tables: tables::Tables,
     waiting: waits::Waiting<'a>,
     /// The last `key` given its number.
@@ -584,7 +611,7 @@ impl<'a> Run<'a> {
             self.scopes.push(Scope { library: scope.into(), class, from: self.scopes.last().and_then(|s| s.from.clone()), ..Scope::default() });
             let v = if self.scopes.len() < DEEP { self.value(e, decl.line) } else { None };
             self.scopes.pop();
-            if v.is_some() && self.elsewhere.contains(decl.name.as_str()) {
+            if v.is_some() && self.elsewhere.contains(decl.name.as_str()) && !plain.starts_with("bj_") {
                 self.assumed.push((self.line, decl.name.clone()));
             }
             self.typed(&decl.type_name, class, scope, v)
@@ -789,7 +816,8 @@ impl<'a> Run<'a> {
     fn skip(&mut self, bodies: &[&[Stmt]], line: usize, why: &str) {
         let functions = self.functions;
         let touching: HashSet<&str> = functions.iter().zip(&self.touching).filter(|(_, t)| **t).map(|(f, _)| f.f.sig.name.as_str()).collect();
-        if bodies.iter().any(|b| calls(b, &|n| places(n) || events::hears(n) || touching.contains(&n))) {
+        let games = self.scopes.last().and_then(|s| s.from.as_ref()).is_some_and(|f| *f.1 == *BLIZZARD);
+        if !games && bodies.iter().any(|b| calls(b, &|n| places(n) || events::hears(n) || touching.contains(&n))) {
             self.note(line, why);
         }
         bodies.iter().for_each(|b| self.forget(b));
@@ -848,7 +876,11 @@ impl<'a> Run<'a> {
                 if let Some(op) = op {
                     v = self.var(&name).flatten().zip(v).and_then(|(a, b)| binary(*op, a, b));
                 }
+                let was = self.varies(&name).then(|| self.var(&name).flatten());
                 self.put(&name, v);
+                if let Some(was) = was {
+                    self.varied(&name, was, *line);
+                }
             }
             Stmt::Call { name, args, line, .. } => {
                 self.call(name, args, *line, false);
@@ -983,7 +1015,7 @@ impl<'a> Run<'a> {
                 return None;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1189,6 +1221,8 @@ fn globals(items: &[TopLevel], scope: &str, out: &mut Vec<Global>) {
 pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], files: Option<Files>, acts: &[Act]) -> Result<Moves, String> {
     let program: Program = jass_rs::parse_with(text, dialect).map_err(|e| format!("line {}: {}", e.line, e.message))?;
     let own = Code::of(&program, None);
+    // The game's own after the project's.
+    let others: Vec<&Code> = others.iter().copied().chain(files.iter().flat_map(|f| &f.map.scripts)).collect();
     let mut all: Vec<Func> = own.functions.iter().chain(others.iter().flat_map(|c| &c.functions)).cloned().collect();
     let types = Types::of(std::iter::once(&own).chain(others.iter().copied()).flat_map(|c| &c.types), &mut all);
     let Some(at) = all.iter().position(|f| f.name == function && f.file.is_none()) else { return Err(format!("no function {function} in the file")) };
@@ -1238,6 +1272,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         defs: frames::Defs::new(files, tocs.clone()),
         events: events::Events::default(),
         timers: timers::Timers::default(),
+        told: told::Told::default(),
         tables: tables::Tables::default(),
         waiting: waits::Waiting::default(),
         keys: Cell::new(0),

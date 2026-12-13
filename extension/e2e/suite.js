@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-waits']
+const CURRENT = ['code-player']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,42 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-player', run: async () => {
+            log('Console: what a map\'s triggers are told by the player (wc3-run\'s code-player): keys, chat, a dialog')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-player')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodePlayer.Start'})
+            const node = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)
+            const said = name => node(name)?.draw.text ?? ''
+            await until(() => said('CodeToldVariable').endsWith(' end'), 'its frames made, its variables\' triggers run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            check(node('CodeWindow').shown, 'its window shown')
+            await view.post({type: 'test', name: '', key: 'Escape'})
+            await until(() => said('CodeToldKeys') === ' esc1' && !node('CodeWindow').shown, 'Esc pressed: the window hidden')
+            await view.post({type: 'test', name: '', key: 'ArrowLeft'})
+            await until(() => said('CodeToldKeys').endsWith('left1 left^1'), 'an arrow, down and up')
+            await view.post({type: 'test', name: '', chat: 'say -MENU'})
+            await until(() => said('CodeToldPart').startsWith(' [say -MENU|-m]') && !said('CodeToldExact'), 'said in the chat')
+            await view.post({type: 'test', name: '', link: 'chat "-menu" exactly'})
+            await until(() => said('CodeToldExact') === ' x1[-menu|-menu]', 'said by its button')
+            for (let i = 0; i < 20 && !view.data.moves.dialogs.length; i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            await sleep(500)
+            await shot('code-player-dialog')
+            await view.post({type: 'test', name: '', link: 'Yes'})
+            await until(() => said('CodeToldDialog') === ' d1011 y00' && !view.data.moves.dialogs.length, 'the dialog\'s button clicked')
+            await sleep(500)
+            await shot('code-player')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-waits', run: async () => {
             log('Console: what a map\'s code does after its waits (wc3-run\'s code-waits): the next one by its button, the time run')

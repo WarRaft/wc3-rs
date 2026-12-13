@@ -375,3 +375,50 @@ fn the_codes_waits_are_the_games() {
         assert_eq!(v["moves"]["timers"], json!([]));
     }
 }
+
+/// What the triggers of wc3-run's `tests/maps/code-player` are told by the
+/// player, against the game's tree after (`fdf-models.sh <game> <out>
+/// code-player`, its `tree.json` where `CODE_PLAYER_TREE` says).
+#[test]
+fn what_the_player_does_is_told_as_the_game_tells_it() {
+    let Some(tree_file) = std::env::var_os("CODE_PLAYER_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_PLAYER_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-player").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let time = |v: f64| json!({"act": "time", "value": v});
+    let mut acts = vec![time(1.0)];
+    // (As `fdf-models.sh` presses them: each key goes up at once.)
+    for (keys, after) in [(&[261, 262][..], 0.3), (&[267, 268], 0.3), (&[17], 0.4), (&[17], 0.3), (&[17], 0.3)] {
+        acts.extend(keys.iter().map(|k| json!({"act": "key", "value": k})));
+        acts.push(time(after));
+    }
+    for said in ["-menu", "-MENU", "say -menu x", "hello", "say -m", "-m -menu"] {
+        acts.extend([json!({"act": "chat", "text": said}), time(0.7)]);
+    }
+    acts.extend([json!({"act": "button", "value": 1}), time(3.0)]);
+    let read = |acts: &[Value]| crate::moves::read(&code, jass_rs::Dialect::VJass, "CodePlayer.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+    let before = read(&acts);
+    assert_eq!(before.played.iter().find(|p| p["act"] == "button").unwrap()["why"], "its dialog isn't shown");
+    let shown: Vec<&Value> = before.dialogs.iter().flat_map(|d| d["buttons"].as_array().unwrap()).map(|b| &b["text"]).collect();
+    assert_eq!(shown, ["Yes", "No"]);
+    acts.extend([before.dialogs[0]["buttons"][0]["act"].clone(), time(1.0)]);
+    let moves = read(&acts);
+    assert!(moves.dialogs.is_empty());
+    let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+    assert_eq!(v["moves"]["notes"], json!([]));
+    // (Esc is registered for twelve players.)
+    let events: Vec<(&str, u64)> = v["moves"]["events"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["players"].as_u64().unwrap())).collect();
+    assert!(events.contains(&("Esc", 12)) && events.contains(&("chat \"-menu\" exactly", 1)) && events.contains(&("udg_Told set", 1)), "{events:?}");
+    let mut differ = Vec::new();
+    for f in &tree {
+        let n = v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == f["name"]).unwrap();
+        let here = n["draw"]["text"].as_str();
+        if here != f["text"].as_str() || n["shown"] != f["visible"] {
+            differ.push(format!("{}: {} {} in the game, here {here:?} {}", f["name"], f["text"], f["visible"], n["shown"]));
+        }
+    }
+    assert!(tree.len() == 7 && differ.is_empty(), "{}", differ.join("\n"));
+}

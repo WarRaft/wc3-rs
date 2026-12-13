@@ -1812,8 +1812,17 @@ the browser.
   next action once it's done; in a timer's function, a condition,
   `evaluate` a wait ends it, said (`ExecuteFunc` and `execute` can);
   `BlzGetTriggerFrame` and the like tell nothing after it, said.
-  Checked: wc3-run's `tests/maps/code-waits` (`CODE_WAITS_TREE`). Not
-  run: other events' triggers. **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
+  Checked: wc3-run's `tests/maps/code-waits` (`CODE_WAITS_TREE`). **Other
+  events** (`moves.told.rs`): keys (Esc, the arrows: pressed with Play, or
+  by the panel's buttons), chat, a dialog's buttons (in the panel: the
+  dialog isn't drawn), a variable set (its triggers run there, each time
+  it's another and the limit holds), all as 1.26a tells them; any other
+  (units, regions ...) is made to come by its button: who it's of isn't
+  known, its filter isn't asked, a condition not known is taken as true,
+  said. The game's `common.j` and `Blizzard.j` are read after the
+  project's code (`Map::scripts`), so constants and the `...BJ`s are the
+  game's. Checked: wc3-run's `tests/maps/code-player`
+  (`CODE_PLAYER_TREE`). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
   `StringHash` and vJASS's `key`s: as 1.26a has them, one of each type at
   a place; a null handle isn't kept, what was there stays; a handle asked
   as another type's, or destroyed, is null; one flushed whole keeps

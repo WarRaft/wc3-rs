@@ -1,0 +1,357 @@
+//! What the code's triggers are told by others than its frames, for the
+//! Console view: the player's keys and chat, a dialog's buttons, a
+//! variable set; the rest (units, regions, the game's end) comes when
+//! it's made to, what it's about not known without the game. As 1.26a has
+//! them (wc3-run's `tests/maps/code-player`): a variable's triggers run
+//! where it's set, each time it's another and the limit holds; a
+//! message's letters may be of any case, what's waited for anywhere in it
+//! (exact: all of it); a dialog's triggers run before its button's, and
+//! those aren't told of either (null). What's told is kept after a wait.
+
+use super::events::{Act, Event};
+use super::*;
+
+/// The events' numbers (common.j's).
+const VARIABLE: i64 = 2;
+const CHAT: i64 = 16;
+const END_CINEMATIC: i64 = 17;
+const DIALOG_BUTTON: i64 = 90;
+const DIALOG: i64 = 91;
+
+/// The player's keys, by their events.
+const KEYS: [(i64, &str); 9] = [
+    (END_CINEMATIC, "Esc"),
+    (261, "Left arrow"),
+    (262, "Left arrow let go"),
+    (263, "Right arrow"),
+    (264, "Right arrow let go"),
+    (265, "Down arrow"),
+    (266, "Down arrow let go"),
+    (267, "Up arrow"),
+    (268, "Up arrow let go"),
+];
+
+fn key(event: i64) -> Option<&'static str> {
+    KEYS.iter().find(|k| k.0 == event).map(|k| k.1)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum By {
+    Key(i64),
+    Chat(String, bool),
+    Dialog(usize),
+    Button(usize),
+    /// Its name as `globals` has it, `limitop`, the limit.
+    Variable(String, i64, f64),
+    /// Any other: what it's of, the same of the same (None: one of a kind).
+    Any(Option<String>, Option<i64>),
+}
+
+#[derive(Debug, Clone)]
+struct Other {
+    trigger: usize,
+    by: By,
+    /// Whose it is; None: no player's, or not known whose.
+    player: Option<i64>,
+    /// The event's name.
+    name: String,
+    line: usize,
+}
+
+#[derive(Debug, Default)]
+struct Dialog {
+    message: String,
+    buttons: Vec<usize>,
+    shown: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    others: Vec<Other>,
+    dialogs: Vec<Dialog>,
+    /// The buttons: whose, what they say.
+    buttons: Vec<(usize, String)>,
+}
+
+/// `limitop`, by its number.
+fn holds(op: i64, v: f64, limit: f64) -> bool {
+    match op {
+        0 => v < limit,
+        1 => v <= limit,
+        2 => v == limit,
+        3 => v >= limit,
+        4 => v > limit,
+        _ => v != limit,
+    }
+}
+
+impl Run<'_> {
+    /// A native of these; None: it's none.
+    pub(super) fn told(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
+        let first = v.first().cloned().flatten();
+        let dialog = if let Some(Val::Dialog(d)) = first { Some(d) } else { None };
+        let text = |i: usize| if let Some(Some(Val::Text(t))) = v.get(i) { Some(t.clone()) } else { None };
+        Some(match name {
+            _ if name == "ConvertLimitOp" || name.starts_with("Convert") && name.ends_with("Event") => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
+            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" => {
+                let now = self.events.now();
+                let none = if name.contains("String") { Val::Text(String::new()) } else { Val::Null };
+                match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
+                    Some((_, v)) => Some(v.clone()),
+                    // (A frame's event is the jvm's own.)
+                    None if name == "GetTriggerEventId" || !self.events.playing => None,
+                    None => Some(none),
+                }
+            }
+            "DialogCreate" => {
+                self.told.dialogs.push(Dialog::default());
+                Some(Val::Dialog(self.told.dialogs.len() - 1))
+            }
+            "DialogAddButton" | "DialogAddQuitButton" => {
+                let Some(d) = dialog else {
+                    self.note(line, "which dialog isn't known without the game");
+                    return Some(None);
+                };
+                let says = text(if name == "DialogAddButton" { 1 } else { 2 }).unwrap_or_else(|| "?".into());
+                self.told.buttons.push((d, says));
+                let b = self.told.buttons.len() - 1;
+                self.told.dialogs[d].buttons.push(b);
+                Some(Val::Button(b))
+            }
+            "DialogSetMessage" | "DialogClear" | "DialogDestroy" | "DialogDisplay" => {
+                let of = if name == "DialogDisplay" { v.get(1).cloned().flatten() } else { first };
+                let Some(Val::Dialog(d)) = of else {
+                    if of.is_none() {
+                        self.note(line, "which dialog isn't known without the game");
+                    }
+                    return Some(None);
+                };
+                let viewer = self.defs.viewer().unwrap_or(0);
+                let d = &mut self.told.dialogs[d];
+                match name {
+                    "DialogSetMessage" => d.message = text(1).unwrap_or_else(|| "?".into()),
+                    "DialogDisplay" => match (v.first(), v.get(2)) {
+                        (Some(Some(Val::Player(p))), _) if *p != viewer => {}
+                        (Some(Some(Val::Player(_))), Some(Some(Val::Bool(on)))) => d.shown = *on,
+                        _ => self.note(line, "whose dialog isn't known without the game: not shown here"),
+                    },
+                    "DialogClear" => (d.message, d.buttons) = Default::default(),
+                    _ => *d = Dialog::default(),
+                }
+                None
+            }
+            _ if name.starts_with("TriggerRegister") => return Some(self.register(name, v, line)),
+            _ => return None,
+        })
+    }
+
+    fn register(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Val> {
+        let trigger = match v.first() {
+            Some(Some(Val::Trigger(t))) => *t,
+            Some(Some(Val::Null)) => return Some(Val::Null),
+            _ => {
+                self.note(line, "which trigger isn't known without the game");
+                return None;
+            }
+        };
+        let event = v.iter().flatten().find_map(|v| if let Val::Const(i) = v { Some(*i) } else { None });
+        let player = v.iter().flatten().find_map(|v| if let Val::Player(p) = v { Some(*p) } else { None });
+        let mut called = name.trim_start_matches("TriggerRegister").to_string();
+        let by = match (name, v) {
+            ("TriggerRegisterPlayerEvent", _) if event.and_then(key).is_some() => {
+                let event = event?;
+                called = key(event)?.into();
+                By::Key(event)
+            }
+            ("TriggerRegisterPlayerChatEvent", [_, _, Some(Val::Text(t)), Some(Val::Bool(exact))]) => {
+                called = format!("chat {}{}", if t.is_empty() { "anything".into() } else { format!("\"{t}\"") }, if *exact { " exactly" } else { "" });
+                By::Chat(t.clone(), *exact)
+            }
+            ("TriggerRegisterDialogEvent", [_, Some(Val::Dialog(d))]) => {
+                called = "a dialog's button".into();
+                By::Dialog(*d)
+            }
+            ("TriggerRegisterDialogButtonEvent", [_, Some(Val::Button(b))]) => {
+                called = format!("the button \"{}\"", self.told.buttons[*b].1);
+                By::Button(*b)
+            }
+            ("TriggerRegisterVariableEvent", [_, Some(Val::Text(var)), Some(Val::Const(op)), Some(limit)]) if limit.real().is_some() => {
+                // (A library's private one as the build has it.)
+                let var = var.replace("__", ".");
+                if self.declared.get(&var).is_none_or(|d| d.1.type_name != "real" || d.1.is_array) {
+                    self.note(line, &format!("{var} isn't a real variable: its trigger never runs"));
+                    return Some(Val::Null);
+                }
+                called = format!("{var} set");
+                By::Variable(var, *op, limit.real()?)
+            }
+            _ => {
+                // A filter's nothing of what it's of.
+                let of: Option<Vec<String>> = v[1..].iter().filter(|v| !matches!(v, Some(Val::Code(_)))).map(|v| Some(format!("{:?}", v.as_ref()?))).collect();
+                let unit = matches!(name, "TriggerRegisterPlayerUnitEvent" | "TriggerRegisterGameEvent" | "TriggerRegisterPlayerEvent");
+                if let Some(e) = event.filter(|_| name != "TriggerRegisterPlayerStateEvent" && name != "TriggerRegisterGameStateEvent" && name != "TriggerRegisterUnitStateEvent") {
+                    let named = self.globals.iter().filter(|(n, v)| n.starts_with("EVENT_") && **v == Some(Val::Const(e))).map(|(n, _)| n).min();
+                    called = named.cloned().unwrap_or_else(|| format!("{called} {e}"));
+                }
+                // Units aren't known: one's event isn't another's.
+                let same = if unit { player.map_or(Some(String::new()), |p| Some(p.to_string())) } else { of.map(|of| of.join(" ")) };
+                By::Any(same, event)
+            }
+        };
+        let line = self.here(line);
+        self.told.others.push(Other { trigger, by, player, name: called, line });
+        Some(Val::Event(0))
+    }
+
+    /// Those told, in the order they're registered.
+    fn who(&self, is: impl Fn(&Other) -> bool) -> Vec<Other> {
+        let there = |o: &&Other| !self.events.gone(o.trigger);
+        self.told.others.iter().filter(there).filter(|o| is(o)).cloned().collect()
+    }
+
+    fn event(&self, id: Option<i64>, player: Option<i64>, data: Vec<(&'static str, Val)>) -> Event {
+        let mut data = data;
+        data.extend(id.map(|i| ("GetTriggerEventId", Val::Const(i))));
+        data.extend(player.map(|p| ("GetTriggerPlayer", Val::Player(p))));
+        let mut e = Event::default();
+        e.data = data;
+        e
+    }
+
+    /// A global set: its triggers run here, if it's another now.
+    pub(super) fn varied(&mut self, name: &str, was: Option<Val>, line: usize) {
+        let name = self.global(name);
+        let (Some(Some(now)), was) = (self.globals.get(&name).map(|v| v.as_ref().and_then(Val::real)), was.and_then(|v| v.real())) else { return };
+        if Some(now) == was {
+            return;
+        }
+        for o in self.who(|o| matches!(&o.by, By::Variable(n, op, limit) if *n == name && holds(*op, now, *limit))) {
+            let e = self.event(Some(VARIABLE), None, vec![("GetTriggerPlayer", Val::Null)]);
+            self.run_within(&o.name, o.trigger, line, e);
+            self.line = line;
+        }
+    }
+
+    /// Has a global triggers of its own?
+    pub(super) fn varies(&self, name: &str) -> bool {
+        let name = self.global(name);
+        !self.scopes.last().is_some_and(|s| s.vars.contains_key(&name)) && self.told.others.iter().any(|o| matches!(&o.by, By::Variable(n, ..) if *n == name))
+    }
+
+    /// What the player did with no frame, its triggers run; why nothing is.
+    pub(super) fn asked(&mut self, a: &Act) -> Option<&'static str> {
+        let me = self.defs.viewer().unwrap_or(0);
+        let mut told = Vec::new();
+        match a.act.as_str() {
+            "key" => {
+                let event = a.value as i64;
+                for o in self.who(|o| o.by == By::Key(event) && o.player == Some(me)) {
+                    told.push((o, self.event(Some(event), Some(me), Vec::new())));
+                }
+            }
+            "chat" => {
+                let said = a.text.to_ascii_lowercase();
+                let hears = |o: &Other| match &o.by {
+                    By::Chat(t, true) => said == t.to_ascii_lowercase(),
+                    By::Chat(t, false) => said.contains(&t.to_ascii_lowercase()),
+                    _ => false,
+                };
+                for o in self.who(|o| o.player == Some(me) && hears(o)) {
+                    let By::Chat(matched, _) = &o.by else { continue };
+                    let data = vec![("GetEventPlayerChatString", Val::Text(a.text.clone())), ("GetEventPlayerChatStringMatched", Val::Text(matched.clone()))];
+                    told.push((o.clone(), self.event(Some(CHAT), Some(me), data)));
+                }
+            }
+            "button" => {
+                let b = a.value as usize;
+                let Some((d, _)) = self.told.buttons.get(b).cloned() else { return Some("it isn't there") };
+                if !self.told.dialogs[d].shown || !self.told.dialogs[d].buttons.contains(&b) {
+                    return Some("its dialog isn't shown");
+                }
+                self.told.dialogs[d].shown = false;
+                for o in self.who(|o| o.by == By::Dialog(d)) {
+                    let data = vec![("GetClickedButton", Val::Button(b)), ("GetClickedDialog", Val::Dialog(d))];
+                    told.push((o, self.event(Some(DIALOG), Some(me), data)));
+                }
+                for o in self.who(|o| o.by == By::Button(b)) {
+                    told.push((o, self.event(Some(DIALOG_BUTTON), Some(me), Vec::new())));
+                }
+            }
+            _ => {
+                let Some(of) = self.rows().into_iter().find(|r| id(r) == a.text).map(|r| r.1) else { return Some("the code registers it no more") };
+                let all = match &of.by {
+                    By::Any(Some(_), _) => self.who(|o| o.name == of.name && o.by == of.by),
+                    _ => vec![of],
+                };
+                for o in all {
+                    let By::Any(_, event) = o.by else { continue };
+                    let mut e = self.event(event, o.player, Vec::new());
+                    e.made = true;
+                    told.push((o, e));
+                }
+            }
+        }
+        for (o, e) in told {
+            self.run_trigger(&o.name, o.trigger, o.line, Some(&e));
+        }
+        None
+    }
+
+    /// The events registered, the same of other players (or none's) as
+    /// one: which of its name, the viewer's if it's there, how many.
+    fn rows(&self) -> Vec<(usize, Other, usize)> {
+        let me = self.defs.viewer().unwrap_or(0);
+        let mut out: Vec<(usize, Other, usize)> = Vec::new();
+        for o in self.who(|_| true) {
+            let same = |r: &(usize, Other, usize)| r.1.trigger == o.trigger && r.1.line == o.line && r.1.name == o.name && r.1.player.is_some() && o.player.is_some() && r.1.player != o.player;
+            if let Some(r) = out.iter_mut().find(|r| same(r)) {
+                r.2 += 1;
+                if o.player == Some(me) {
+                    r.1 = o;
+                }
+                continue;
+            }
+            let nth = out.iter().filter(|r| r.1.name == o.name).count();
+            out.push((nth, o, 1));
+        }
+        out
+    }
+
+    /// They, for the page: what makes each come.
+    pub(super) fn heard(&self) -> Vec<Value> {
+        let me = self.defs.viewer().unwrap_or(0);
+        let of = |r: (usize, Other, usize)| {
+            let act = match &r.1.by {
+                By::Key(_) | By::Chat(..) if r.1.player != Some(me) => Value::Null,
+                By::Key(e) => json!({"act": "key", "value": e}),
+                By::Chat(t, _) => json!({"act": "chat", "text": t}),
+                By::Any(..) => json!({"act": "event", "text": id(&r)}),
+                _ => Value::Null,
+            };
+            json!({"name": r.1.name, "line": r.1.line, "functions": self.names(r.1.trigger), "player": r.1.player, "players": r.2, "act": act})
+        };
+        self.rows().into_iter().map(of).collect()
+    }
+
+    /// The dialogs shown, for the page.
+    pub(super) fn dialogs(&self) -> Vec<Value> {
+        let button = |b: &usize| json!({"text": self.told.buttons[*b].1, "act": {"act": "button", "value": b}});
+        self.told.dialogs.iter().filter(|d| d.shown).map(|d| json!({"message": d.message, "buttons": d.buttons.iter().map(button).collect::<Vec<_>>()})).collect()
+    }
+
+    /// What was done, for the page.
+    pub(super) fn did(&self, a: &Act) -> Option<String> {
+        Some(match a.act.as_str() {
+            "key" => key(a.value as i64)?.into(),
+            "chat" => format!("said \"{}\"", a.text),
+            "button" => format!("the button \"{}\"", self.told.buttons.get(a.value as usize)?.1),
+            "event" => a.text.split('#').next()?.into(),
+            _ => return None,
+        })
+    }
+}
+
+/// What an event made to come is named by between one run and another.
+fn id(r: &(usize, Other, usize)) -> String {
+    format!("{}#{}", r.1.name, r.0 + 1)
+}
