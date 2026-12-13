@@ -1,0 +1,680 @@
+//! The orders the code gives units, or the player, for the Console view:
+//! taken or not, told, done as the view's time goes on. As 1.26a has them
+//! (wc3-run's `tests/maps/code-orders`): one taken is told where it's
+//! given, the unit's own by then; one with nothing to go for is done as
+//! it's told (`GetUnitCurrentOrder` is 0 after), another lasts till it
+//! comes to what it's for; what an ability is ordered with (nothing, a
+//! point, a unit) no table says: measured (`ability-orders.txt`, of
+//! `tests/maps/code-abilities`). Units go straight, at their speed at once;
+//! fights, work and what an ability does aren't followed, said.
+
+use super::events::Event;
+use super::*;
+use crate::console::Map;
+
+/// The game's own.
+const STOP: i64 = 851972;
+const CANCEL: i64 = 851976;
+const RALLY: i64 = 851980;
+const SMART: i64 = 851971;
+const ATTACK: i64 = 851983;
+const MOVE: i64 = 851986;
+const PATROL: i64 = 851990;
+/// What a paused one's at.
+const PAUSED: i64 = 851973;
+/// What a patrol between two points goes on as.
+const PATROLLING: i64 = 851991;
+const HOLD: i64 = 851993;
+const UNDEFEND: i64 = 852056;
+
+/// The events: ordered with nothing, a point, a target; a player's units',
+/// a unit's own.
+const TOLD: [(i64, i64); 3] = [(38, 75), (39, 76), (40, 77)];
+
+/// How near a unit comes to one it follows, and to an item to take it.
+const NEAR: f64 = 100.0;
+
+/// The natives that give orders: to a unit (a group, `Group...`), by
+/// name or number (`...ById`).
+const GIVE: [&str; 6] = ["ImmediateOrder", "PointOrder", "PointOrderLoc", "TargetOrder", "BuildOrder", "TrainOrder"];
+
+/// What an event says of its order, what it is of another event.
+const SAID: [(&str, Val); 8] = [
+    ("GetIssuedOrderId", Val::Int(0)),
+    ("GetOrderPointX", Val::Real(0.0)),
+    ("GetOrderPointY", Val::Real(0.0)),
+    ("GetOrderPointLoc", Val::Null),
+    ("GetOrderTarget", Val::Null),
+    ("GetOrderTargetUnit", Val::Null),
+    ("GetOrderTargetItem", Val::Null),
+    ("GetOrderTargetDestructable", Val::Null),
+];
+
+/// What an order's given with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum At {
+    Nothing,
+    Point([f64; 2]),
+    Unit(usize),
+    Item(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    Going,
+    /// There, at what takes no end here (a fight, work, following).
+    There,
+    /// Casting till then; after it, its arms let down till then.
+    Casting(f64),
+    Ending(f64),
+}
+
+/// What a unit's at.
+#[derive(Debug, Clone)]
+pub(super) struct Doing {
+    id: i64,
+    at: At,
+    /// The card's button lit: a command's, an ability's.
+    lit: String,
+    /// The ability cast, the building to be built.
+    of: Option<String>,
+    /// How near it goes.
+    near: f64,
+    /// Where a patrol turns back to.
+    back: Option<[f64; 2]>,
+    stage: Stage,
+}
+
+impl Doing {
+    /// One only told of: done as it is.
+    fn told(id: i64) -> Doing {
+        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Orders {
+    doing: HashMap<usize, Doing>,
+    /// Those told to hold their position.
+    held: HashSet<usize>,
+    pub(super) paused: HashSet<usize>,
+    /// When an ability's ready again.
+    cooling: HashMap<(usize, String), f64>,
+    /// What a building makes, till when; what it's paid with.
+    making: HashMap<usize, Vec<(String, f64, [i64; 2])>>,
+    /// The player's, not the code's.
+    by_hand: bool,
+}
+
+/// The orders by number and name.
+fn names() -> &'static [(i64, &'static str)] {
+    static ALL: std::sync::LazyLock<Vec<(i64, &str)>> = std::sync::LazyLock::new(|| include_str!("orders.txt").lines().filter_map(|l| l.split_once(' ')).filter_map(|(n, name)| Some((n.parse().ok()?, name))).collect());
+    &ALL
+}
+
+fn number(name: &str) -> i64 {
+    names().iter().find(|o| o.1.eq_ignore_ascii_case(name)).map_or(0, |o| o.0)
+}
+
+fn name_of(id: i64) -> &'static str {
+    names().iter().find(|o| o.0 == id).map_or("", |o| o.1)
+}
+
+/// What an ability is ordered with, by the code it works by: `I` nothing,
+/// `P` a point, `T` a unit; done at once (`!`). None: not measured.
+pub(crate) fn takes(code: &str) -> Option<&'static str> {
+    static ALL: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| include_str!("ability-orders.txt").lines().filter(|l| !l.starts_with("//")).filter_map(|l| l.split_once(' ')).collect());
+    ALL.get(code).copied()
+}
+
+/// What an order is to a unit's ability.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Way {
+    Cast,
+    /// Turned on, or off; cast by itself, or not.
+    On,
+    Off,
+}
+
+impl Run<'_> {
+    /// The map with its units and techs as they are now.
+    fn now(&self) -> Option<Map> {
+        Some(self.defs.map()?.with(self.units_after()?, &self.players.techs))
+    }
+
+    /// A native of these; None: it's none.
+    pub(super) fn order(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
+        let first = v.first().cloned().flatten();
+        let real = |i: usize| v.get(i).and_then(|v| v.as_ref()?.real());
+        if let Some((_, none)) = SAID.iter().find(|s| s.0 == name) {
+            return Some(match self.events.now() {
+                Some(e) => e.data.iter().find(|d| d.0 == name).map(|d| d.1.clone()).or_else(|| (!e.made).then(|| none.clone())),
+                None => self.events.playing.then(|| none.clone()),
+            });
+        }
+        match (name, &first) {
+            ("OrderId", Some(Val::Text(t))) => return Some(Some(Val::Int(number(t)))),
+            ("OrderId2String", Some(Val::Int(i))) => return Some(Some(Val::Text(name_of(*i).into()))),
+            ("OrderId" | "OrderId2String", _) => return Some(None),
+            ("GetUnitCurrentOrder", Some(Val::Unit(u))) => return Some(Some(Val::Int(self.current(*u)))),
+            ("GetUnitCurrentOrder", Some(Val::Null)) => return Some(Some(Val::Int(0))),
+            ("IsUnitPaused", Some(Val::Unit(u))) => return Some(Some(Val::Bool(self.orders.paused.contains(u)))),
+            ("PauseUnit", Some(Val::Unit(u))) => {
+                let u = *u;
+                match v.get(1) {
+                    // (Told as an order to a point, 0,0.)
+                    Some(Some(Val::Bool(true))) if self.there_is(u) && self.orders.paused.insert(u) => {
+                        self.orders.doing.insert(u, Doing::told(PAUSED));
+                        self.tell_order(u, PAUSED, At::Point([0.0; 2]), line);
+                    }
+                    Some(Some(Val::Bool(false))) if self.orders.paused.remove(&u) => self.idle(u),
+                    _ => {}
+                }
+                return Some(None);
+            }
+            ("UnitResetCooldown", Some(Val::Unit(u))) => {
+                self.orders.cooling.retain(|k, _| k.0 != *u);
+                return Some(None);
+            }
+            _ => {}
+        }
+        let (of, group) = name.strip_prefix("Issue").map(|n| (n, false)).or(name.strip_prefix("Group").map(|n| (n, true)))?;
+        let (of, by_number) = match of.strip_suffix("ByIdLoc") {
+            Some(of) => (format!("{of}Loc"), true),
+            None => of.strip_suffix("ById").map_or((of.to_string(), false), |of| (of.to_string(), true)),
+        };
+        if !GIVE.contains(&of.as_str()) {
+            if !name.ends_with("Order") && !name.ends_with("ById") {
+                return None;
+            }
+            self.note(line, &format!("{name} isn't followed here: the units stay as they were"));
+            return Some(None);
+        }
+        let all = match first {
+            Some(Val::Unit(u)) => vec![u],
+            Some(Val::Null) => return Some(Some(Val::Bool(false))),
+            Some(Val::Group(g)) if group && self.group_of(g).is_some() => self.group_of(g)?,
+            _ => {
+                self.note(line, "who's ordered isn't known without the game: no one here");
+                return Some(None);
+            }
+        };
+        let id = match v.get(1) {
+            Some(Some(Val::Int(i))) if by_number => *i,
+            // (A unit's name too: what's trained, built.)
+            Some(Some(Val::Text(t))) => Some(number(t)).filter(|n| *n != 0).or_else(|| self.defs.map()?.unit_called(t)).unwrap_or(0),
+            _ => {
+                self.note(line, "which order isn't known without the game: not given here");
+                return Some(None);
+            }
+        };
+        let at = match (of.as_str(), v.get(2)) {
+            ("ImmediateOrder" | "TrainOrder", _) => At::Nothing,
+            ("PointOrder" | "BuildOrder", _) => match (real(2), real(3)) {
+                (Some(x), Some(y)) => At::Point([x, y]),
+                _ => {
+                    self.note(line, "where to isn't known without the game: not ordered here");
+                    return Some(None);
+                }
+            },
+            ("TargetOrder", Some(Some(Val::Unit(u)))) => At::Unit(*u),
+            ("TargetOrder", Some(Some(Val::Item(i)))) => At::Item(*i),
+            ("TargetOrder", Some(Some(Val::Null))) => return Some(Some(Val::Bool(false))),
+            _ => {
+                self.note(line, "what it's ordered to isn't known without the game: not ordered here");
+                return Some(None);
+            }
+        };
+        let mut any = false;
+        for u in all {
+            any |= self.give(u, id, at, line);
+        }
+        // (The game's own answer, though it's done.)
+        Some(Some(Val::Bool(any && !(id == SMART && matches!(at, At::Point(_))))))
+    }
+
+    /// The order a unit's at; 0: none.
+    fn current(&self, u: usize) -> i64 {
+        self.orders.doing.get(&u).map_or(0, |d| d.id)
+    }
+
+    /// An order given; is it taken?
+    pub(super) fn give(&mut self, u: usize, id: i64, at: At, line: usize) -> bool {
+        let Some(map) = self.now() else { return false };
+        if !self.there_is(u) {
+            return false;
+        }
+        // (Taken for later, not told.)
+        if self.orders.paused.contains(&u) {
+            self.note(line, "a paused unit's orders wait till it's let go: not followed here");
+            return true;
+        }
+        let name = name_of(id);
+        let me = self.units.all[u].clone();
+        let goes = map.goes(&me);
+        let seen = match at {
+            At::Unit(w) if self.units.all.get(w).is_none_or(|t| t.gone) => return false,
+            At::Unit(w) => self.there_is(w),
+            At::Item(i) => !self.units.item(i).gone && self.units.item(i).by.is_none(),
+            At::Point(_) | At::Nothing => true,
+        };
+        let go = |lit: &str, near: f64| Some(Doing { id, at, lit: lit.into(), of: None, near, back: None, stage: Stage::Going });
+        // What it's at then (None: what it was at, over).
+        let then = match (id, at) {
+            (STOP, At::Nothing) => None,
+            (HOLD, At::Nothing) if goes => None,
+            (MOVE | ATTACK | PATROL, At::Nothing) if goes && (id != ATTACK || map.fights(&me)) => None,
+            (MOVE | ATTACK | PATROL | SMART, _) if at != At::Nothing && goes && seen => {
+                if id == ATTACK && !map.fights(&me) {
+                    return false;
+                }
+                let lit = match id {
+                    MOVE => "CmdMove".into(),
+                    ATTACK => "CmdAttack".into(),
+                    PATROL => "CmdPatrol".into(),
+                    _ => match at {
+                        At::Unit(w) => self.right_clicked(&map, u, w),
+                        _ => "CmdMove".into(),
+                    },
+                };
+                let range = if id == ATTACK || lit == "CmdAttack" { map.range(&me) } else { 0.0 };
+                match at {
+                    // (To itself: to where it is.)
+                    At::Unit(w) if w == u => return self.give(u, id, At::Point(me.at), line),
+                    At::Unit(_) => go(&lit, NEAR + range),
+                    At::Item(_) => go(&lit, NEAR),
+                    _ => go(&lit, 0.0).map(|d| Doing { back: (id == PATROL).then_some(me.at), ..d }),
+                }
+            }
+            (RALLY | SMART, At::Point(_) | At::Unit(_)) if map.rallies(&me) && seen => None,
+            (CANCEL, At::Nothing) => {
+                let Some((what, _, paid)) = self.orders.making.get_mut(&u).and_then(Vec::pop) else { return false };
+                self.pay(me.owner, paid.map(|n| -n), line);
+                self.orders.doing.insert(u, Doing::told(id));
+                self.tell_order(u, id, at, line);
+                self.orders.doing.remove(&u);
+                self.note(line, &format!("{what}: let go, its price given back"));
+                return true;
+            }
+            _ if name.is_empty() => return self.make(&map, u, id, at, line),
+            _ => return self.cast(&map, u, id, name, at, seen, line),
+        };
+        self.orders.held.remove(&u);
+        if id == HOLD {
+            self.orders.held.insert(u);
+        }
+        let place = matches!(at, At::Point(_)) && id == PATROL;
+        // (While it's told of it's at it, whatever it is.)
+        let lasts = then.is_some();
+        let d = then.unwrap_or_else(|| Doing::told(id));
+        self.orders.doing.insert(u, d);
+        self.tell_order(u, id, at, line);
+        // (Another given as it was told: that one's, but no hold.)
+        if self.current(u) != id && lasts {
+            self.orders.held.remove(&u);
+        }
+        match self.orders.doing.get_mut(&u).filter(|d| d.id == id) {
+            Some(_) if !lasts => _ = self.orders.doing.remove(&u),
+            Some(d) if place => d.id = PATROLLING,
+            _ => {}
+        }
+        true
+    }
+
+    /// The button lit by a right click on a unit.
+    fn right_clicked(&self, map: &Map, u: usize, w: usize) -> String {
+        let [a, b] = [u, w].map(|u| &self.units.all[u]);
+        if let Some(harvests) = map.harvests(a, b) {
+            return harvests;
+        }
+        if !self.friends(a.owner, b.owner) && b.owner < 13 && map.fights(a) {
+            return "CmdAttack".into();
+        }
+        if map.built(b) { "CmdMove" } else { "CmdPatrol" }.into()
+    }
+
+    /// An ability's order.
+    #[allow(clippy::too_many_arguments)]
+    fn cast(&mut self, map: &Map, u: usize, id: i64, name: &str, at: At, seen: bool, line: usize) -> bool {
+        let me = self.units.all[u].clone();
+        if at == At::Nothing && map.builds_by(&me, name) {
+            // (It stays so, for others selected too, till Cancel.)
+            self.note(line, "the game opens the building menu by it, whoever's selected then: not here");
+            self.orders.held.remove(&u);
+            self.orders.doing.insert(u, Doing::told(id));
+            self.tell_order(u, id, at, line);
+            if self.current(u) == id {
+                self.orders.doing.remove(&u);
+            }
+            return true;
+        }
+        let Some((ability, way)) = map.ordered(&me, name) else { return false };
+        let on = map.is_on(&me, &ability);
+        let toggles = map.toggles(&ability);
+        if at != At::Nothing && (way != Way::Cast || toggles) {
+            return false;
+        }
+        if way != Way::Cast || toggles {
+            // Turned on or off: what it was at is over, but it holds its
+            // position still.
+            if (way != Way::Off) == on || way == Way::Cast && !self.can(map, u, &ability) {
+                return false;
+            }
+            if way == Way::Cast {
+                self.spend(map, u, &ability);
+            }
+            self.orders.doing.remove(&u);
+            map.turn(&mut self.units.all[u], &ability, way != Way::Off);
+            if !self.orders.by_hand {
+                self.orders.doing.insert(u, Doing::told(id));
+            }
+            self.tell_order(u, id, at, line);
+            if self.current(u) == id {
+                self.orders.doing.remove(&u);
+            }
+            return true;
+        }
+        let Some(with) = takes(map.code_of(&ability)) else {
+            self.note(line, &format!("what {name} is ordered with isn't known here: not ordered"));
+            return false;
+        };
+        let aimed = !with.contains('I');
+        let fits = match at {
+            At::Nothing => true,
+            At::Point(_) => with.contains('P'),
+            At::Unit(w) => (seen || map.takes_dead(&ability)) && (with.contains('T') && self.may(map, &ability, u, w) || with.contains('P')),
+            At::Item(_) => false,
+        };
+        if !fits || !self.can(map, u, &ability) {
+            return false;
+        }
+        self.orders.held.remove(&u);
+        let d = Doing { id, at, lit: ability.clone(), of: Some(ability.clone()), near: map.cast_range(&ability), back: None, stage: Stage::Going };
+        self.orders.doing.insert(u, d);
+        self.tell_order(u, id, at, line);
+        if self.current(u) != id {
+            return true;
+        }
+        if aimed && at == At::Nothing {
+            // (Taken with nothing, it does nothing.)
+            self.orders.doing.remove(&u);
+            return true;
+        }
+        self.note(line, &format!("{}: what it does isn't followed here, but its mana and its cooldown", map.ability_name(&ability)));
+        if with.contains('!') {
+            self.spend(map, u, &ability);
+            self.orders.doing.remove(&u);
+        } else if at == At::Nothing && let Some(d) = self.orders.doing.get_mut(&u) {
+            d.stage = Stage::Casting(self.timers.clock + map.casting(&me)[0]);
+        }
+        true
+    }
+
+    /// May an ability be cast on a unit?
+    fn may(&self, map: &Map, ability: &str, u: usize, w: usize) -> bool {
+        let [a, b] = [u, w].map(|u| &self.units.all[u]);
+        // (Gold's dug at a mine whatever it may be used on; what's whole
+        // isn't mended.)
+        if map.harvests(a, b).as_deref() == Some(ability) {
+            return true;
+        }
+        if matches!(map.code_of(ability), "Arep" | "Aren" | "Arst") && b.life >= b.max[0] {
+            return false;
+        }
+        map.may_target(ability, b, u == w, a.owner == b.owner, self.friends(a.owner, b.owner))
+    }
+
+    /// Has it the mana, what the ability needs, is it ready?
+    fn can(&self, map: &Map, u: usize, ability: &str) -> bool {
+        let me = &self.units.all[u];
+        let ready = self.orders.cooling.get(&(u, ability.to_string())).is_none_or(|t| *t <= self.timers.clock);
+        ready && me.mana >= map.at_level(me, ability, "cost") && (me.owner != i64::from(map.viewer) || map.allows(ability))
+    }
+
+    fn spend(&mut self, map: &Map, u: usize, ability: &str) {
+        let me = &mut self.units.all[u];
+        me.mana = (me.mana - map.at_level(me, ability, "cost")).max(0.0);
+        let cools = map.at_level(me, ability, "cool");
+        if cools > 0.0 {
+            self.orders.cooling.insert((u, ability.into()), self.timers.clock + cools);
+        }
+    }
+
+    /// A unit's type or an upgrade as an order: trained, researched, built.
+    fn make(&mut self, map: &Map, u: usize, id: i64, at: At, line: usize) -> bool {
+        let me = self.units.all[u].clone();
+        let Some((what, price, time)) = map.makes(&me, id) else { return false };
+        let has = self.resources_of(me.owner);
+        if price[0] > has[0] || price[1] > has[1] || matches!(at, At::Point(_)) == map.built(&me) {
+            return false;
+        }
+        match at {
+            At::Nothing => {
+                self.pay(me.owner, price, line);
+                let due = self.orders.making.get(&u).and_then(|m| m.last()).map_or(self.timers.clock, |m| m.1) + time;
+                self.orders.making.entry(u).or_default().push((what.clone(), due, price));
+                if !self.orders.by_hand {
+                    self.orders.doing.insert(u, Doing::told(id));
+                }
+                self.tell_order(u, id, at, line);
+                self.orders.doing.remove(&u);
+                self.note(line, &format!("{what}: paid for, not made here as its time comes"));
+            }
+            At::Point(_) => {
+                self.orders.held.remove(&u);
+                self.orders.doing.insert(u, Doing { id, at, lit: String::new(), of: Some(what), near: NEAR, back: None, stage: Stage::Going });
+                self.tell_order(u, id, at, line);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// An order's triggers run, where it's given.
+    fn tell_order(&mut self, u: usize, id: i64, at: At, line: usize) {
+        let which = match at {
+            At::Nothing => 0,
+            At::Point(_) => 1,
+            _ => 2,
+        };
+        let mut data = vec![("GetIssuedOrderId", Val::Int(id))];
+        match at {
+            At::Nothing => {}
+            At::Point([x, y]) => data.extend([("GetOrderPointX", Val::Real(x)), ("GetOrderPointY", Val::Real(y))]),
+            At::Unit(w) => data.extend([("GetOrderTarget", Val::Unit(w)), ("GetOrderTargetUnit", Val::Unit(w))]),
+            At::Item(i) => data.extend([("GetOrderTarget", Val::Item(i)), ("GetOrderTargetItem", Val::Item(i))]),
+        }
+        let owner = self.owner(u).unwrap_or(0);
+        data.push(("GetTriggerPlayer", Val::Player(owner)));
+        data.push(("GetOrderedUnit", Val::Unit(u)));
+        data.extend(super::units::of_unit(None, "", u));
+        let mut e = Event::default();
+        e.data = data;
+        let (any, own) = TOLD[which];
+        self.tell_of_unit(any, own, u, e, line);
+    }
+
+    /// A unit's dead: what it was at is over; a footman's shield is put
+    /// down, told.
+    pub(super) fn fell(&mut self, u: usize, line: usize) {
+        self.orders.doing.remove(&u);
+        self.orders.held.remove(&u);
+        self.orders.making.remove(&u);
+        if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
+            self.tell_order(u, UNDEFEND, At::Nothing, line);
+        }
+    }
+
+    /// What it was at is over, nothing's told of it.
+    pub(super) fn idle(&mut self, u: usize) {
+        self.orders.doing.remove(&u);
+        self.orders.held.remove(&u);
+    }
+
+    /// Put elsewhere by the code: it stops, told.
+    pub(super) fn put_at(&mut self, u: usize, line: usize) {
+        self.idle(u);
+        if self.there_is(u) {
+            self.orders.doing.insert(u, Doing::told(STOP));
+            self.tell_order(u, STOP, At::Nothing, line);
+            if self.current(u) == STOP {
+                self.orders.doing.remove(&u);
+            }
+        }
+    }
+
+    /// When something a unit's at comes next: whose, when.
+    pub(super) fn next_done(&self) -> Option<(usize, f64)> {
+        let now = self.timers.clock;
+        let map = self.defs.map()?;
+        let going = self.orders.doing.iter().filter_map(|(u, d)| {
+            Some((*u, match d.stage {
+                Stage::There => return None,
+                Stage::Casting(t) | Stage::Ending(t) => t,
+                Stage::Going => {
+                    let speed = map.speed(&self.units.all[*u]);
+                    let left = self.way_left(*u, d);
+                    if left <= 0.0 { now } else if speed > 0.0 { now + left / speed } else { return None }
+                }
+            }))
+        });
+        let making = self.orders.making.iter().filter_map(|(u, m)| Some((*u, m.first()?.1)));
+        going.chain(making).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+    }
+
+    fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
+        match d.at {
+            At::Point(p) => p,
+            At::Unit(w) => self.units.all[w].at,
+            At::Item(i) => self.units.item(i).at,
+            At::Nothing => self.units.all[u].at,
+        }
+    }
+
+    /// How far it has to go.
+    fn way_left(&self, u: usize, d: &Doing) -> f64 {
+        let (a, b) = (self.units.all[u].at, self.goal(u, d));
+        ((a[0] - b[0]).hypot(a[1] - b[1]) - d.near).max(0.0)
+    }
+
+    /// The time's `to` now: those on their way are further.
+    pub(super) fn go_to(&mut self, to: f64) {
+        let by = to - self.timers.clock;
+        self.timers.clock = to;
+        let Some(map) = self.defs.map().filter(|_| by > 0.0 && !self.orders.doing.is_empty()) else { return };
+        let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
+        for (u, d) in going {
+            let left = self.way_left(u, &d);
+            let goal = self.goal(u, &d);
+            let step = (map.speed(&self.units.all[u]) * by).min(left);
+            let at = self.units.all[u].at;
+            let all = (goal[0] - at[0]).hypot(goal[1] - at[1]);
+            if step <= 0.0 || all <= 0.0 {
+                continue;
+            }
+            // (There: just there.)
+            let part = if step >= left - 1e-6 && d.near == 0.0 { 1.0 } else { step / all };
+            let me = &mut self.units.all[u];
+            me.at = [at[0] + (goal[0] - at[0]) * part, at[1] + (goal[1] - at[1]) * part];
+            me.facing = (goal[1] - at[1]).atan2(goal[0] - at[0]).to_degrees();
+        }
+    }
+
+    /// What a unit's at has come to its next.
+    pub(super) fn done(&mut self, u: usize, line: usize) {
+        let now = self.timers.clock;
+        if let Some(m) = self.orders.making.get_mut(&u)
+            && m.first().is_some_and(|f| f.1 <= now + 1e-7)
+        {
+            m.remove(0);
+            return;
+        }
+        let Some(d) = self.orders.doing.get(&u).cloned() else { return };
+        let Some(map) = self.now() else { return };
+        let stage = match (d.stage, &d.of) {
+            (Stage::Going, Some(of)) if map.is_ability(of) => Some(Stage::Casting(now + map.casting(&self.units.all[u])[0])),
+            (Stage::Going, Some(of)) => {
+                if let Some((_, price, _)) = map.makes(&self.units.all[u], d.id) {
+                    self.pay(self.units.all[u].owner, price, line);
+                }
+                self.note(line, &format!("{of}: paid for, not built here"));
+                None
+            }
+            (Stage::Casting(_), Some(of)) => {
+                self.spend(&map, u, of);
+                Some(Stage::Ending(now + map.casting(&self.units.all[u])[1]))
+            }
+            (Stage::Going, None) => match (d.at, d.back) {
+                (At::Point(p), Some(back)) => {
+                    if let Some(d) = self.orders.doing.get_mut(&u) {
+                        (d.at, d.back) = (At::Point(back), Some(p));
+                    }
+                    return;
+                }
+                (At::Unit(_), _) => Some(Stage::There),
+                (At::Item(i), _) => {
+                    self.orders.doing.remove(&u);
+                    if let Some(map) = self.defs.map() {
+                        self.take_item(map, u, "UnitAddItem", &[Some(Val::Unit(u)), Some(Val::Item(i))], line);
+                    }
+                    return;
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match (stage, self.orders.doing.get_mut(&u)) {
+            (Some(s), Some(d)) => d.stage = s,
+            _ => _ = self.orders.doing.remove(&u),
+        }
+    }
+
+    /// The card's button lit, what's being made, for the console.
+    pub(super) fn at_it(&self, u: usize) -> (String, Option<String>) {
+        let lit = match self.orders.doing.get(&u) {
+            Some(d) => d.lit.clone(),
+            None => if self.orders.held.contains(&u) { "CmdHoldPos" } else { "CmdStop" }.into(),
+        };
+        (lit, self.orders.making.get(&u).and_then(|m| m.first()).map(|m| m.0.clone()))
+    }
+
+    /// The player's: a button of the card by its id, and what it's
+    /// pointed at (`u5`: a unit, `100 200`: a place), given to those
+    /// selected; why not.
+    pub(super) fn commanded(&mut self, text: &str) -> Option<&'static str> {
+        let mut words = text.split(' ');
+        let button = words.next().unwrap_or("");
+        let at = match (words.next(), words.next()) {
+            (Some(u), None) => u.strip_prefix('u').and_then(|u| u.parse().ok()).map_or(At::Nothing, At::Unit),
+            (Some(x), Some(y)) => match (x.parse(), y.parse()) {
+                (Ok(x), Ok(y)) => At::Point([x, y]),
+                _ => At::Nothing,
+            },
+            _ => At::Nothing,
+        };
+        self.first_too();
+        let me = self.defs.viewer();
+        let Some(turn) = self.focused() else { return Some("no one is selected") };
+        if self.owner(turn) != me {
+            return Some("it isn't the player's");
+        }
+        let map = self.now()?;
+        let id = map.order_of(&self.units.all[turn], button).map_or_else(|| number(button), |o| o.parse().unwrap_or_else(|_| number(&o)));
+        if id == 0 {
+            return Some("its order isn't known here");
+        }
+        // The game's own are to all selected, an ability's to one kind.
+        let all: Vec<usize> = self.units.selected().iter().copied().filter(|u| self.owner(*u) == me && (button.starts_with("Cmd") || self.alike(*u, turn))).collect();
+        self.orders.by_hand = true;
+        let mut any = false;
+        for u in all {
+            any |= self.give(u, id, at, 0);
+            // (One caster, but what's turned on and off is all theirs.)
+            if any && !button.starts_with("Cmd") && !map.toggled(button) {
+                break;
+            }
+        }
+        self.orders.by_hand = false;
+        (!any).then_some("it can't: its mana, its cooldown, its target or its price")
+    }
+}

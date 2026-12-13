@@ -106,11 +106,21 @@ impl Types {
                 }
             }
             for (id, fields) in objects.iter_mut() {
+                // (The name orders are given by: the table's.)
+                if let Some(name) = fields.get("name").filter(|_| kind == Kind::Unit).cloned() {
+                    fields.insert("uiname".into(), name);
+                }
                 fields.extend(profile.get(id).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
             }
             out.meta.insert(kind, Metadata::load(kind, text));
         }
         out.with_map(game)
+    }
+
+    /// The game's object whose field `key` is `value`.
+    pub(crate) fn standard(&self, kind: Kind, key: &str, value: &str) -> Option<&str> {
+        let of = self.game.get(&kind)?;
+        of.iter().filter(|(_, f)| f.get(key).is_some_and(|v| v.eq_ignore_ascii_case(value))).map(|(id, _)| id.as_str()).min()
     }
 
     /// The map's object data over the game's types read.

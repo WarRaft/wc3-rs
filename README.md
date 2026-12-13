@@ -1845,7 +1845,7 @@ the browser.
   too; with no one selected the console is empty, as the game's. As 1.26a
   counts: a level or a lasting stat adds to the life there is as much as
   to the most it can be, an item or a passing one keeps its part.
-  Orders, types added, damage done, what a tome does aren't followed,
+  Types added, damage done, what a tome does aren't followed,
   said. Checked: wc3-run's `tests/maps/code-units` (`CODE_UNITS_TREE`)
   and `code-panel` (`CODE_PANEL_TREES`, eight consoles whole). Not known:
   why a peasant killed as the map starts keeps the idle workers' button,
@@ -1874,7 +1874,26 @@ the browser.
   on from what it's set to as units come and go, red over the cap; upkeep
   by `UpkeepUsage` (50, 80); `TriggerRegisterPlayerStateEvent` runs where
   the state's set. Checked: `code-resources` (`CODE_RESOURCES_TREES`).
-  Not there: what's trained or researched later, orders, fights, healing.
+  **Orders** (`moves.orders.rs`, `console.orders.rs`): `Issue...Order`,
+  `Group...Order`, `GetUnitCurrentOrder`, `PauseUnit`, the three
+  `..._ISSUED_..._ORDER` events; the card lights what the unit's at. By
+  hand with Play: the card's buttons (the right one: cast by itself or
+  not), what one's pointed at asked in the panel (a unit, "x, y"), "right
+  click…". As 1.26a: told where it's given, before the native comes back;
+  one with nothing to go for is done at once (`GetUnitCurrentOrder` 0),
+  hold stays lit; `IssuePointOrder` of "smart" gives false though it's
+  done; a spell for a target given with none is taken and does nothing;
+  what's turned on or off, `SetUnitPosition` (told as "stop") end what it
+  was at. Needs are asked: mana, cooldown, research
+  (`SetPlayerTechResearched` too), targets (`targs`), gold. What an
+  ability is ordered with no table says: `ability-orders.txt`, measured
+  (wc3-run's `tests/maps/abilities.py`); the orders' numbers,
+  `orders.txt`, are Game.dll's. Units go straight, at once at their
+  speed; what a spell does, fights, work, what's built or trained (paid
+  for, Cancel shown) aren't followed, said. Checked: `code-orders`
+  (`CODE_ORDERS_TREES`, 122 steps, what's not compared is named there).
+  Not there: what's trained or researched later, fights, healing, the
+  spells' events.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

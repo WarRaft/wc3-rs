@@ -408,6 +408,8 @@ impl Run<'_> {
                     self.click_unit(u);
                 }
             }
+            // A button of the card, pointed at something or not.
+            "command" => return self.commanded(&a.text),
             // Tab.
             "next" => self.next_turn(),
             "button" => {
@@ -447,6 +449,22 @@ impl Run<'_> {
             self.run_trigger(&o.name, o.trigger, o.line, Some(&e));
         }
         None
+    }
+
+    /// What's told of a unit: its player's triggers, its own run here.
+    pub(super) fn tell_of_unit(&mut self, any: i64, own: i64, u: usize, e: Event, line: usize) {
+        let owner = self.owner(u);
+        let is = |o: &Other| match o.by {
+            By::Any(_, Some(event)) => event == any && o.player == owner || event == own && o.unit == Some(u),
+            _ => false,
+        };
+        for o in self.who(is) {
+            let By::Any(_, Some(id)) = o.by else { continue };
+            let mut e = e.clone();
+            e.data.push(("GetTriggerEventId", Val::Const(id)));
+            self.run_within(&o.name, o.trigger, line, e);
+            self.line = line;
+        }
     }
 
     /// A unit selected or let go: its triggers run.
@@ -512,6 +530,7 @@ impl Run<'_> {
             "add" => format!("{} with Shift", self.unit_name(a.value as usize)),
             "turn" => format!("{}'s button", self.unit_name(a.value as usize)),
             "next" => "Tab".into(),
+            "command" => self.defs.map()?.said_of(&a.text),
             "event" => a.text.split('#').next()?.into(),
             _ => return None,
         })

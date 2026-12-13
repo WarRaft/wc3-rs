@@ -25,6 +25,8 @@ use crate::made::Made;
 use crate::moves::Moves;
 use crate::types::Types;
 
+#[path = "console.orders.rs"]
+mod orders;
 #[path = "console.units.rs"]
 mod units;
 pub(crate) use units::{Stands, Thing};
@@ -64,6 +66,8 @@ pub struct Map {
     units: Vec<Placed>,
     /// The buttons shown before, the first first.
     seen: Vec<String>,
+    /// The viewer's upgrades' levels, as the code set them.
+    techs: HashMap<String, i32>,
 }
 
 impl std::ops::Deref for Map {
@@ -127,9 +131,18 @@ struct Now {
     taken: Vec<String>,
     /// Its items' charges, by their slots.
     charges: Vec<(u32, i64)>,
+    /// The button of what it's doing; None: nothing's known, it stands.
+    lit: Option<String>,
+    /// What's made in it: its name.
+    making: Option<String>,
 }
 
 impl Placed {
+    /// Its place among the map's, then those the code made.
+    pub(crate) fn place(&self) -> usize {
+        self.index
+    }
+
     /// (Of the dead only heroes are here.)
     fn dead(&self) -> bool {
         self.now.has.is_some_and(|h| h[0] <= 0.0)
@@ -209,7 +222,7 @@ impl Map {
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
         }
-        let mut out = Map { tables: Rc::new(tables), units: Vec::new(), seen: Vec::new() };
+        let mut out = Map { tables: Rc::new(tables), units: Vec::new(), seen: Vec::new(), techs: HashMap::new() };
         let placed = game.read("war3mapUnits.doo").and_then(|(b, _)| doo_rs::parse_units_any(&b).ok());
         out.units = placed
             .into_iter()
@@ -274,6 +287,11 @@ impl Map {
         }
     }
 
+    /// An upgrade's level the viewer has.
+    fn level(&self, id: &str) -> i32 {
+        self.techs.get(id).or(self.researched.get(id)).copied().unwrap_or(0)
+    }
+
     /// What of `needs` (a `Requires` list, each at `amounts`' level) the
     /// viewer hasn't got, by name.
     fn missing(&self, needs: &[String], amounts: &[String]) -> Vec<String> {
@@ -284,7 +302,7 @@ impl Map {
             .filter(|(i, id)| {
                 if self.types.has(Kind::Upgrade, id) {
                     let level = amounts.get(*i).and_then(|a| a.parse().ok()).unwrap_or(1);
-                    return self.researched.get(*id).copied().unwrap_or(0) < level;
+                    return self.level(id) < level;
                 }
                 // `[htow]` `DependencyOr=hkee,hcas`: either will do.
                 !has(id) && !self.said(id, "dependencyor").split(',').any(|o| has(o.trim()))
@@ -314,7 +332,7 @@ impl Map {
     fn making(&self, id: &str) -> Option<Command> {
         let kind = self.kind_of(id)?;
         let nth = match kind {
-            Kind::Upgrade => self.researched.get(id).copied().unwrap_or(0) as usize,
+            Kind::Upgrade => self.level(id) as usize,
             Kind::Unit if is_hero(id) => self.units.iter().filter(|u| u.unit.player == self.viewer && is_hero(&u.id)).count(),
             _ => 0,
         };
@@ -506,11 +524,16 @@ impl Map {
         if points > 0 {
             out.push(Command { count: Some(points), opens: Some("skills"), ..self.command(skin, "CmdSelectSkill") });
         }
-        for made in trains.iter().chain(&self.list(k, id, "upgrade")).chain(&self.list(k, id, "researches")) {
+        // (While it's made another building, nothing else.)
+        let upgrades = self.list(k, id, "upgrade");
+        let another = u.now.making.as_ref().is_some_and(|m| upgrades.iter().any(|u| self.name_of(u) == *m));
+        for made in trains.iter().chain(&upgrades).chain(&self.list(k, id, "researches")).filter(|_| !another) {
             out.extend(self.making(made));
         }
+        if u.now.making.is_some() {
+            out.push(self.command(skin, "CmdCancel"));
+        }
         let rooted = building && abilities.iter().any(|a| self.code(a) == "Aroo");
-        let auto = self.get(k, id, "auto");
         // (A friend's has its commands alone.)
         if u.unit.player != self.viewer {
             return out;
@@ -526,11 +549,10 @@ impl Map {
             if matches!(self.code(&a), "Aneu" | "Aall") || self.code(&a) == "Aeat" && rooted {
                 continue;
             }
-            let set = u.unit.abilities.iter().find(|s| s.0.to_string() == a);
-            let on = set.map_or(auto == Some(&a), |s| s.1 == 1);
+            let on = self.active(u, &a);
             // Cast by itself: its button turns that off. A building that
             // stands on its roots: the button pulls them up.
-            let un = on && !self.text(Kind::Ability, &a, "orderoff").is_empty() && self.ability_allowed(&a) || self.code(&a) == "Aroo" && building;
+            let un = on && !self.text(Kind::Ability, &a, "orderoff").is_empty() && self.ability_allowed(&a) || on && self.toggles(&a) || self.code(&a) == "Aroo" && building;
             out.extend(self.ability(&a, un));
             // The town hall's bell: both at once.
             if self.code(&a) == "Amic" {
@@ -658,7 +680,7 @@ impl Map {
     /// The level of the first of the unit's upgrades of these classes;
     /// None: it has none.
     fn upgraded(&self, id: &str, classes: &[&str]) -> Option<i32> {
-        self.list(Kind::Unit, id, "upgrades").iter().find(|u| self.get(Kind::Upgrade, u, "class").is_some_and(|c| classes.contains(&c))).map(|u| self.researched.get(u).copied().unwrap_or(0))
+        self.list(Kind::Unit, id, "upgrades").iter().find(|u| self.get(Kind::Upgrade, u, "class").is_some_and(|c| classes.contains(&c))).map(|u| self.level(u))
     }
 }
 
@@ -933,7 +955,7 @@ pub(crate) fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value
 /// them (`moves`). JSON, `frames::view`'s with the map's units.
 pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str, moves: Option<&Moves>) -> Value {
     // With the units as the code leaves them.
-    let after = moves.and_then(|m| m.units.clone()).map(|units| Map { tables: map.tables.clone(), units, seen: map.seen.clone() });
+    let after = moves.and_then(|m| m.units.clone()).zip(moves).map(|(units, m)| map.with(units, &m.techs));
     let from = map.shown(want).map(|i| map.units[i].index);
     let map = after.as_ref().unwrap_or(map);
     // (Selected by what's done with the code, or by it; none, by it.)
@@ -1276,13 +1298,13 @@ impl Screen<'_> {
             let at = self.button(bar, "CCommandButton", &[(TOPLEFT, bar, TOPLEFT, COLUMN * column as f32, -ROW * row as f32)], BUTTON, Some(&art), c.count);
             self.origin(at, "COMMAND_BUTTON", place);
             self.own_again(at, &["points", "shown"]);
-            if c.id == "CmdStop" && moves {
-                // What it's doing: nothing.
+            // What it's doing.
+            if c.id == u.now.lit.as_deref().unwrap_or("CmdStop") && moves {
                 let mut lit = self.texture("CommandButtonActiveHighlight");
                 lit["blend"] = json!("ADD");
                 self.add(Some(at), "Texture", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], lit);
             }
-            self.nodes[at]["about"] = json!({"id": c.id, "kind": c.kind, "name": c.name, "tip": c.tip, "uber": c.uber, "place": [x, y], "wants": c.wants, "opens": c.opens, "passive": c.passive});
+            self.nodes[at]["about"] = json!({"id": c.id, "kind": c.kind, "name": c.name, "tip": c.tip, "uber": c.uber, "place": [x, y], "wants": c.wants, "opens": c.opens, "passive": c.passive, "asks": self.map.asks(u, &c), "auto": self.map.auto(&c.id)});
         }
         // The places with nothing on them: there, hidden.
         for place in (0..12).filter(|i| taken[*i].is_none()) {

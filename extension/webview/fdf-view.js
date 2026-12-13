@@ -523,19 +523,49 @@
     /** A unit's button, of several selected. */
     const unitAt = (/** @type {number[]} */ p) => data.nodes.find(n => n.unit !== undefined && n.rect && inside(n.rect, p) && shownNow(n))
 
+    /** A button of the command card there. */
+    const commandAt = (/** @type {number[]} */ p) => data.nodes.find(n => n.about?.id && n.rect && inside(n.rect, p) && shownNow(n))
+    /** What an order's to be pointed at: asked in the panel. */
+    /** @type {{id: string, name: string, asks: string} | null} */
+    let aim = null
+    const order = (/** @type {string} */ text) => {
+        aim = null
+        tell({act: 'command', text})
+    }
+    function aimed(/** @type {typeof aim} */ a) {
+        aim = a
+        pick(-1)
+    }
+
+    /** A button of the card clicked by the player: its menu, its order
+     * (`other`: the right button, cast by itself or not). */
+    function commanded(/** @type {any} */ n, /** @type {boolean} */ other) {
+        const a = n.about
+        if (a.opens !== null && a.opens !== undefined) return other ? undefined : vscode.postMessage({type: 'card', card: a.opens})
+        if (a.wants?.length) return say(`${a.name}: needs ${a.wants.join(', ')}`)
+        if (a.passive) return say(`${a.name}: passive`)
+        if (data.card === 'skills') return say(`${a.name}: learnt by the code here (SelectHeroSkill)`)
+        if (other) return a.auto ? order(`${a.id}!`) : undefined
+        if (a.asks) return aimed({id: a.id, name: a.name.replace(/^Cmd/, ''), asks: a.asks})
+        order(a.id)
+    }
+
     const playing = () => !!data.moves && !!$('play')?.checked
     /** The frames (`id`) the button went down on, the mouse is over. */
     let pressed = null
     /** The unit whose button of the panel it went down on. */
     /** @type {number | null} */
     let face = null
+    /** The card's button it went down on, by which of its own. */
+    /** @type {{id: string, other: boolean} | null} */
+    let down = null
     /** @type {string | null} */
     let over = null
     const waitsFor = (/** @type {any} */ n, /** @type {number[]} */ ...events) => n?.waits?.some((/** @type {any} */ w) => events.includes(w.event))
 
     function hover(/** @type {number[]} */ p) {
         const n = hit(p)
-        screen.style.cursor = barAt(p) >= 0 || unitAt(p) || waitsFor(n, 1, 4, 7, 8) || n?.button !== undefined ? 'pointer' : ''
+        screen.style.cursor = barAt(p) >= 0 || unitAt(p) || commandAt(p) || waitsFor(n, 1, 4, 7, 8) || n?.button !== undefined ? 'pointer' : ''
         if ((n?.id ?? null) === over) return
         const was = data.nodes.find(o => o.id === over)
         over = n?.id ?? null
@@ -621,6 +651,33 @@
             more.addEventListener('change', () => tell({act: 'add', value: Number(more.value)}))
             e.append(more)
         }
+        if (data.group.some((/** @type {number} */ i) => data.units.find((/** @type {any} */ u) => u.index === i)?.player === data.viewer)) e.append(link('right click…', 'Those selected ordered by a right click: to a place, on a unit', () => aimed({id: 'CmdSmart', name: 'Right click', asks: 'PT'})))
+        root.append(e)
+        if (aim) aiming(root, aim)
+    }
+
+    /** An order's target asked: a unit, a place. */
+    function aiming(/** @type {HTMLElement} */ root, /** @type {{id: string, name: string, asks: string}} */ a) {
+        const e = Object.assign(document.createElement('div'), {className: 'line selected aim'})
+        e.append(Object.assign(document.createElement('span'), {textContent: `${a.name}:`}))
+        if (a.asks.includes('T')) {
+            const on = Object.assign(document.createElement('select'), {title: 'The unit it\'s pointed at'})
+            on.append(new Option('on a unit…', ''), ...data.units.map((/** @type {any} */ u) => new Option(`${u.name} (${u.id}) of ${u.player + 1} at ${Math.round(u.x)}, ${Math.round(u.y)}`, String(u.index))))
+            on.addEventListener('change', () => order(`${a.id} u${on.value}`))
+            e.append(on)
+        }
+        if (a.asks.includes('P')) {
+            const to = Object.assign(document.createElement('input'), {className: 'place', placeholder: 'x, y', title: 'The place it\'s pointed at; Enter'})
+            to.addEventListener('keydown', k => {
+                k.stopPropagation()
+                const p = to.value.split(/[\s,]+/).filter(Boolean).map(Number)
+                if (k.key !== 'Enter') return
+                if (p.length !== 2 || p.some(isNaN)) return say('a place: x, y')
+                order(`${a.id} ${p[0]} ${p[1]}`)
+            })
+            e.append(to)
+        }
+        e.append(link('×', 'Not ordered', () => aimed(null)))
         root.append(e)
     }
 
@@ -856,8 +913,13 @@
     }
 
     screen.addEventListener('mousedown', e => {
-        if (e.button) return
         const p = at(e)
+        // (The right one is the card's.)
+        if (e.button === 2 && playing()) {
+            const c = commandAt(p)
+            down = c ? {id: c.about.id, other: true} : null
+        }
+        if (e.button) return
         const hold = playing() ? null : held(p)
         pulled = hold ? -1 : barAt(p)
         if (pulled >= 0) {
@@ -870,6 +932,8 @@
         if (playing()) {
             pressed = hit(p)?.id ?? null
             face = pressed === null ? unitAt(p)?.unit ?? null : null
+            const c = pressed === null && commandAt(p)
+            down = c ? {id: c.about.id, other: false} : null
             return
         }
         if (!hold) {
@@ -885,6 +949,9 @@
     screen.addEventListener('dblclick', e => {
         const opens = data.nodes[under(at(e))]?.about?.opens
         if (opens !== undefined && opens !== null) vscode.postMessage({type: 'card', card: opens})
+    })
+    screen.addEventListener('contextmenu', e => {
+        if (playing()) e.preventDefault()
     })
     window.addEventListener('mousemove', e => {
         const p = at(e)
@@ -903,6 +970,9 @@
     window.addEventListener('mouseup', e => {
         if (face !== null && unitAt(at(e))?.unit === face) tell({act: 'turn', value: face})
         face = null
+        const c = down && commandAt(at(e))
+        if (c && c.about.id === down?.id) commanded(c, !!down?.other)
+        down = null
         if (pressed !== null && pulled < 0) released(at(e))
         pulled = -1
         pulling = null
@@ -1096,7 +1166,7 @@
                 break
             // For the tests: a frame picked by its name, dragged by as much.
             case 'test': {
-                const i = data.nodes.findIndex(n => m.face !== undefined ? n.unit === m.face : m.code ? n.code === m.code : n.name === m.name)
+                const i = data.nodes.findIndex(n => m.command ? n.about?.id === m.command : m.face !== undefined ? n.unit === m.face : m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
                 const box = screen.getBoundingClientRect()
                 const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
@@ -1114,6 +1184,12 @@
                 }
                 // One of the panel's, by its text; what's typed there.
                 if (m.link) return void [...$('info').querySelectorAll('button')].find(b => b.textContent === m.link)?.click()
+                if (m.place) {
+                    const t = /** @type {HTMLInputElement} */ ($('info').querySelector('.place'))
+                    t.value = m.place
+                    t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}))
+                    break
+                }
                 if (m.chat) {
                     const t = /** @type {HTMLInputElement} */ ($('info').querySelector('.typed'))
                     t.value = m.chat
@@ -1125,7 +1201,7 @@
                     $('play').checked = true
                     const [l, b, r, t] = data.nodes[i].rect
                     const on = there((l + r) / 2, (t + b) / 2)
-                    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, on))
+                    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, {...on, button: m.right ? 2 : 0}))
                     $('play').checked = was
                     break
                 }

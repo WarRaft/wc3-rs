@@ -35,6 +35,8 @@ pub(super) struct Players {
     states: HashMap<(i64, i64), i64>,
     /// `SetPlayerAlliance`'s, by who, to whom, in what.
     allied: HashMap<(i64, i64, i64), bool>,
+    /// The upgrades' levels set, by player.
+    pub(super) techs: HashMap<(i64, String), i32>,
 }
 
 impl Run<'_> {
@@ -78,7 +80,7 @@ impl Run<'_> {
 
     /// A native of these; None: it's none.
     pub(super) fn player(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
-        if !matches!(name, "ConvertPlayerState" | "ConvertAllianceType" | "GetPlayerState" | "SetPlayerState" | "GetPlayerAlliance" | "SetPlayerAlliance" | "IsPlayerAlly" | "IsPlayerEnemy") {
+        if !matches!(name, "ConvertPlayerState" | "ConvertAllianceType" | "GetPlayerState" | "SetPlayerState" | "GetPlayerAlliance" | "SetPlayerAlliance" | "IsPlayerAlly" | "IsPlayerEnemy" | "SetPlayerTechResearched" | "AddPlayerTechResearched" | "GetPlayerTechCount" | "GetPlayerTechResearched") {
             return None;
         }
         let map = self.defs.map()?;
@@ -114,9 +116,37 @@ impl Run<'_> {
             }
             ("GetPlayerAlliance", [Some(Val::Player(a)), Some(Val::Player(b)), Some(Val::Const(0))]) => Some(Val::Bool(self.friends(*a, *b))),
             ("GetPlayerAlliance", [Some(Val::Player(a)), Some(Val::Player(b)), Some(Val::Const(what))]) => self.players.allied.get(&(*a, *b, *what)).map(|on| Val::Bool(*on)),
+            (_, [Some(Val::Player(p)), Some(Val::Int(id)), more]) if name.contains("Tech") => {
+                let (id, has) = map.tech(*p, *id, &self.players.techs);
+                match (name, more) {
+                    ("GetPlayerTechCount", _) => Some(Val::Int(has)),
+                    ("GetPlayerTechResearched", _) => Some(Val::Bool(has > 0)),
+                    (_, Some(Val::Int(n))) => {
+                        // (Set only up.)
+                        let to = if name.starts_with("Add") { has + n } else { has.max(*n) };
+                        self.players.techs.insert((*p, id.clone()), map.tech_most(&id, to));
+                        None
+                    }
+                    _ => None,
+                }
+            }
             ("IsPlayerAlly" | "IsPlayerEnemy", [Some(Val::Player(a)), Some(Val::Player(b))]) => Some(Val::Bool(self.friends(*a, *b) == (name == "IsPlayerAlly"))),
             _ => None,
         })
+    }
+
+    /// A player's gold and lumber.
+    pub(super) fn resources_of(&self, player: i64) -> [i64; 2] {
+        self.defs.map().map_or([0; 2], |m| [GOLD, LUMBER].map(|s| self.state(m, player, s).unwrap_or(0)))
+    }
+
+    /// Gold and lumber paid, told of as they're less.
+    pub(super) fn pay(&mut self, player: i64, price: [i64; 2], line: usize) {
+        let had = self.resources_of(player);
+        for (i, state) in [GOLD, LUMBER].into_iter().enumerate().filter(|(i, _)| price[*i] != 0) {
+            self.players.states.insert((player, state), (had[i] - price[i]).clamp(0, MOST));
+            self.tell_state(player, state, Some(had[i]), line);
+        }
     }
 
     /// Is `b` a friend to `a`: as the code set it, else as the map has it?

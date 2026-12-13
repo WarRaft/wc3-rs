@@ -47,7 +47,7 @@ impl Thing {
     }
 }
 
-fn id_of(id: i64) -> String {
+pub(super) fn id_of(id: i64) -> String {
     (id as u32).to_be_bytes().iter().map(|b| *b as char).collect()
 }
 
@@ -55,7 +55,7 @@ fn rawcode(id: i64) -> Rawcode {
     Rawcode((id as u32).to_be_bytes())
 }
 
-fn number_of(id: &str) -> i64 {
+pub(super) fn number_of(id: &str) -> i64 {
     id.bytes().fold(0, |n, b| n << 8 | i64::from(b))
 }
 
@@ -237,6 +237,19 @@ impl Map {
             self.put_level(s, &id, learned + 1);
             s.placed.now.points = Some(points - 1);
         }
+    }
+
+    /// An ability turned on, or off.
+    pub(crate) fn turn(&self, s: &mut Stands, id: &str, on: bool) {
+        let level = self.level_of(s, id).max(1);
+        self.put_level(s, id, level);
+        s.placed.unit.abilities.iter_mut().filter(|a| a.0.to_string() == id).for_each(|a| a.1 = u32::from(on) as _);
+    }
+
+    /// What it's at, as the console shows it: the button lit, what it
+    /// makes.
+    pub(crate) fn at_it(p: &mut Placed, (lit, making): (String, Option<String>)) {
+        (p.now.lit, p.now.making) = (Some(lit), making);
     }
 
     fn put_level(&self, s: &mut Stands, id: &str, level: i64) {
@@ -428,7 +441,7 @@ impl Map {
     }
 
     /// An ability's level, by its id or what it works by; 0: it has none.
-    fn level_of(&self, u: &Stands, id: &str) -> i64 {
+    pub(super) fn level_of(&self, u: &Stands, id: &str) -> i64 {
         if let Some(a) = u.placed.unit.abilities.iter().find(|a| a.0.to_string() == id) {
             return i64::from(a.2);
         }

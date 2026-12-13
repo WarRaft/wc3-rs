@@ -171,16 +171,26 @@ impl Run<'_> {
         loop {
             let wait = self.next_wait();
             let timer = self.next().filter(|t| wait.is_none_or(|w| t.1 <= w.1));
-            let Some((i, due)) = timer.or(wait).filter(|n| n.1 <= to + 1e-7) else { break };
+            let first = timer.or(wait);
+            // (What a unit's at comes before them.)
+            if let Some((u, due)) = self.next_done().filter(|d| d.1 <= to + 1e-7 && first.is_none_or(|f| d.1 <= f.1)) {
+                self.timers.fires += 1;
+                if self.timers.fires <= FIRES {
+                    self.go_to(due.max(self.timers.clock));
+                    self.done(u, line);
+                    continue;
+                }
+            }
+            let Some((i, due)) = first.filter(|n| n.1 <= to + 1e-7) else { break };
             self.timers.fires += 1;
             if self.timers.fires > FIRES {
                 self.note(line, &format!("{FIRES} timers fired: the time stopped at {:.2}", self.timers.clock));
                 return false;
             }
-            self.timers.clock = due.max(self.timers.clock);
+            self.go_to(due.max(self.timers.clock));
             if timer.is_some() { self.fire(i, due) } else { self.go_on(i) }
         }
-        self.timers.clock = to.max(self.timers.clock);
+        self.go_to(to.max(self.timers.clock));
         true
     }
 

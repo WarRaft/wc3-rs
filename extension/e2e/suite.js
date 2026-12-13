@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-group']
+const CURRENT = ['code-orders']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,45 @@ async function steps(only) {
             }
             await sleep(500)
             await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'code-orders', run: async () => {
+            log('Console: orders, by the code and by the player (wc3-run\'s code-orders)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-orders')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeOrders.Start'})
+            await until(() => view.data.moves, 'the function run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const told = n => view.data.nodes.find(f => f.name === `CodeTold${n}`)?.draw.text ?? ''
+            const lit = () => view.data.nodes.filter(n => n.draw?.blend === 'ADD' && n.level !== 5).map(n => view.data.nodes[n.parent]?.about?.id).filter(Boolean).join()
+            await view.post({type: 'test', name: '', press: 'next'})
+            await until(() => told(2).includes('851972'), 'the first order told')
+            const act = async (m, what, is) => {
+                await view.post({type: 'test', name: '', ...m})
+                await until(is, what)
+            }
+            await act({command: 'CmdHoldPos', play: true}, 'Hold clicked: told, lit', () => told(2).includes('851993holdposition now 851993') && lit() === 'CmdHoldPos')
+            await act({command: 'CmdMove', play: true}, 'Move clicked', () => true)
+            await sleep(400)
+            await shot('code-orders-aim')
+            await act({place: '300, -400'}, 'its place given: told', () => told(2).includes('851986move 300,-400') && lit() === 'CmdMove')
+            await act({link: 'right click…'}, 'a right click', () => true)
+            await sleep(300)
+            await act({place: '-200 -300'}, 'at a place', () => told(2).includes('851971smart -200,-300'))
+            for (let i = 0; i < 80 && !told(30); i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(told(5).includes('851986move -200,-500'), 'the code\'s orders')
+            await act({command: 'Aslo', play: true, right: true}, 'Slow cast by itself: a right click on its button', () => told(30).includes('852076slowon now 0'))
+            await sleep(500)
+            await shot('code-orders')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-group', run: async () => {

@@ -10,7 +10,7 @@
 //! are put in the newest first, those in a range by their places, from
 //! the bottom left. A unit's level, stats, skills, abilities, items,
 //! owner, life are as the code sets them (`tests/maps/code-panel`), the
-//! console shows it so; its orders aren't followed, said.
+//! console shows it so; its orders: [`super::orders`].
 
 use super::events::Event;
 use super::*;
@@ -59,7 +59,7 @@ pub(super) fn of_unit(event: Option<i64>, name: &str, u: usize) -> Vec<(&'static
 }
 
 /// What changes a unit, not followed here.
-const CHANGES: [&str; 8] = ["UnitAddType", "UnitRemoveType", "UnitDamageTarget", "ShowUnit", "IssueImmediateOrder", "IssuePointOrder", "IssueTargetOrder", "UnitApplyTimedLife"];
+const CHANGES: [&str; 5] = ["UnitAddType", "UnitRemoveType", "UnitDamageTarget", "ShowUnit", "UnitApplyTimedLife"];
 
 /// How many can be selected.
 const MOST: usize = 12;
@@ -77,6 +77,14 @@ pub(super) enum Ask {
 impl Units {
     pub(super) fn has(&self, u: usize) -> bool {
         self.selected.contains(&u)
+    }
+
+    pub(super) fn item(&self, i: usize) -> &Thing {
+        &self.items[i]
+    }
+
+    pub(super) fn selected(&self) -> &[usize] {
+        &self.selected
     }
 
     /// The selected once all that's asked is done.
@@ -135,7 +143,14 @@ impl<'a> Run<'a> {
 
     /// The units, for the console.
     pub(super) fn units_after(&self) -> Option<Vec<Placed>> {
-        self.map().map(|m| m.after(&self.units.all, &self.units.items))
+        let mut all = self.map()?.after(&self.units.all, &self.units.items);
+        all.iter_mut().for_each(|p| Map::at_it(p, self.at_it(p.place())));
+        Some(all)
+    }
+
+    /// A group's, if they're known.
+    pub(super) fn group_of(&self, g: usize) -> Option<Vec<usize>> {
+        self.units.groups[g].clone()
     }
 
     /// Selected no more, dead or removed: nothing's told of it.
@@ -270,6 +285,7 @@ impl<'a> Run<'a> {
             }
             "SetUnitPosition" => {
                 has.at = [real(1)?, real(2)?];
+                self.put_at(u, line);
                 None
             }
             "GetUnitMoveSpeed" => Some(Val::Real(map.speed(has))),
@@ -350,9 +366,13 @@ impl<'a> Run<'a> {
                 };
                 match (which, to) {
                     (Some(0), Some(v)) => {
+                        let was = has.life;
                         has.life = v.clamp(0.0, has.max[0]);
                         if has.life <= 0.0 {
                             self.lost(u);
+                            if was > 0.0 {
+                                self.fell(u, line);
+                            }
                         }
                     }
                     (Some(2), Some(v)) => has.mana = v.clamp(0.0, has.max[1]),
@@ -363,6 +383,7 @@ impl<'a> Run<'a> {
             "RemoveUnit" => {
                 has.gone = true;
                 self.lost(u);
+                self.idle(u);
                 None
             }
             "GetUnitUserData" => Some(Val::Int(has.data)),
@@ -383,7 +404,7 @@ impl<'a> Run<'a> {
                 let owner = has.owner;
                 player(1).map(|p| Val::Bool(self.friends(owner, p) == (name == "IsUnitAlly")))
             },
-            "IsUnitHidden" | "IsUnitPaused" | "IsUnitIllusion" => Some(Val::Bool(false)),
+            "IsUnitHidden" | "IsUnitIllusion" => Some(Val::Bool(false)),
             "IsUnit" => unit(1).map(|w| Val::Bool(u == w)),
             "IsUnitSelected" => {
                 // (One let go is till its turn comes, and as it's told.)
@@ -419,7 +440,7 @@ impl<'a> Run<'a> {
 
     /// An item given: what the native gives back. With no place left one
     /// made is on the ground.
-    fn take_item(&mut self, map: &Map, u: usize, name: &str, v: &[Option<Val>], line: usize) -> Option<Val> {
+    pub(super) fn take_item(&mut self, map: &Map, u: usize, name: &str, v: &[Option<Val>], line: usize) -> Option<Val> {
         let size = map.number_asked(&self.units.all[u], "UnitInventorySize")?;
         let place = match v.get(2) {
             Some(slot) => {
@@ -580,7 +601,7 @@ impl<'a> Run<'a> {
     }
 
     /// Are the two of one button's turn: the same type, not heroes?
-    fn alike(&self, a: usize, b: usize) -> bool {
+    pub(super) fn alike(&self, a: usize, b: usize) -> bool {
         a == b || self.map().is_some_and(|m| m.one_turn(self.units.all[a].placed(), self.units.all[b].placed()))
     }
 

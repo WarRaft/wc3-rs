@@ -436,3 +436,103 @@ fn several_units_consoles_are_the_games() {
     }
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
+
+/// The orders of wc3-run's `tests/maps/code-orders`, by the code and then
+/// by the player: taken or not, what's told, what a unit's at (a second
+/// later too) and the button lit, against the game's trees
+/// (`tests/maps/steps.sh <game> <out> code-orders`, its folder
+/// `CODE_ORDERS_TREES`).
+#[test]
+fn the_orders_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_ORDERS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_ORDERS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-orders").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let act = |act: &str, value: f64, text: &str| serde_json::json!({"act": act, "value": value, "text": text});
+    let mut acts = vec![act("time", 1.9, "")];
+    let mut differ = Vec::new();
+    // Where it stands, its mana: not the game's, where it turns, goes
+    // round what's in its way, its mana comes back: said apart.
+    let plain = |t: &str| -> (String, Vec<f64>) {
+        let mut places = Vec::new();
+        // (A peasant trained goes to its rally point; a footman raised.)
+        let t = t.replace(" (40 ?? 851970 >3 now 851970)", "").replace(" (38 88 852056undefend now 0) later", " later");
+        let mut words: Vec<&str> = t.split(' ').collect();
+        while let Some(i) = words.iter().position(|w| *w == "at").filter(|i| words.get(i + 2) == Some(&"mana")) {
+            places.extend(words[i + 1].split(',').filter_map(|v| v.parse::<f64>().ok()));
+            words.drain(i..i + 4);
+        }
+        let of = |w: &&str| w.split_once(',').is_some_and(|(x, y)| x.parse::<i64>().is_ok() && y.parse::<i64>().is_ok());
+        for w in words.iter_mut().filter(|w| of(w)) {
+            places.extend(w.split(',').filter_map(|v| v.parse::<f64>().ok()));
+            *w = "x,y";
+        }
+        (words.join(" "), places)
+    };
+    let lit = |all: &[Value], game: bool| -> Vec<(i64, String, bool)> {
+        let of = |f: &Value| f["origin"]["kind"].as_str().is_some_and(|k| k.ends_with("COMMAND_BUTTON")) || f["code"].as_str().is_some_and(|k| k.contains("COMMAND_BUTTON"));
+        let mut out: Vec<_> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| of(f) && f["visible"] != false && f["shown"] != false)
+            .map(|(i, f)| {
+                let key = if game { f["id"].clone() } else { serde_json::json!(i) };
+                let parts: Vec<&Value> = all.iter().filter(|c| c["parent"] == key && c["visible"] != false && c["shown"] != false).collect();
+                let icon = f["textures"][0]["file"].as_str().map(file).or_else(|| parts.iter().find_map(|p| p["draw"]["file"].as_str().map(file))).unwrap_or_default().replace("disbtn", "btn");
+                let lit = if game { parts.iter().filter(|p| p["class"] == "CSimpleTexture").count() > 1 } else { parts.iter().filter(|p| p["kind"] == "Texture").count() > 1 };
+                let rect = |k: usize| f["rect"][k].as_f64().unwrap_or(0.0);
+                let place = ((rect(0) - 0.6181) / 0.043625).round() as i64 + 4 * ((0.131 - rect(3)) / 0.043).round() as i64;
+                (place, icon, lit)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    // Not followed: a building built and mended (35), what research adds
+    // (70), an enemy fought after a spell (69), an item put down (84), a
+    // peasant at arms (94 to 96).
+    const OTHERS: [i32; 6] = [35, 70, 84, 94, 95, 96];
+    for step in 1..=122 {
+        let by_hand = match step {
+            108 => &["CmdHoldPos"][..],
+            109 => &["CmdStop"],
+            110 => &["CmdMove -350 -142"],
+            111 => &["CmdAttack -470 -142"],
+            112 => &["CmdPatrol -350 -142"],
+            113 => &["CmdSmart -472 -86"],
+            114 | 115 => &["Adef"],
+            116 => &["CmdSmart -350 -142", "CmdSmart -470 -142"],
+            117 => &["Aslo!"],
+            119 => &["hpea"],
+            _ => &[],
+        };
+        if step > 107 {
+            acts.push(act("time", 0.8, ""));
+        }
+        acts.extend(by_hand.iter().map(|b| act("command", 0.0, b)));
+        if step > 107 {
+            acts.push(act("time", 1.2, ""));
+        }
+        let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeOrders.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+        acts.push(act("time", 2.0, ""));
+        let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join(format!("orders-{step}.json"))).unwrap()).unwrap();
+        let nodes = ours["nodes"].as_array().unwrap();
+        let name = format!("CodeTold{}", step + 1);
+        let said = |all: &[Value]| all.iter().find(|n| n["name"] == *name).and_then(|n| n["text"].as_str().or(n["draw"]["text"].as_str())).unwrap_or("").to_string();
+        let (g, o) = (plain(&said(&tree)), plain(&said(nodes)));
+        let far = step < 6 && g.1.iter().zip(&o.1).any(|(a, b)| (a - b).abs() > 60.0);
+        if !OTHERS.contains(&step) && (g.0 != o.0 || far) {
+            differ.push(format!("{step}:\n    game {}\n    ours {}", said(&tree), said(nodes)));
+        }
+        let (g, o) = (lit(&tree, true), lit(nodes, false));
+        // (Whether it's come there yet, going straight: 23, 116. A place
+        // asked for, 120: Cancel alone. The building menu, 122.)
+        if !OTHERS.contains(&step) && !matches!(step, 23 | 69 | 116 | 120 | 122) && g != o {
+            let only = |a: &[(i64, String, bool)], b: &[(i64, String, bool)]| a.iter().filter(|x| !b.contains(x)).map(|x| format!("{x:?}")).collect::<Vec<_>>().join(" ");
+            differ.push(format!("{step}: the card:\n    game {}\n    ours {}", only(&g, &o), only(&o, &g)));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
