@@ -209,8 +209,11 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
     async reveal(line) {
         const document = await this.code()
         if (!document) return
-        const own = this.mover.name.split('.').pop()
-        const at = line ?? Math.max(1, document.getText().split('\n').findIndex(l => new RegExp(`\\bfunction\\s+${own}\\b`).test(l)) + 1)
+        // A struct's method: after its struct's line.
+        const [own, of] = this.mover.name.split('.').reverse()
+        const lines = document.getText().split('\n')
+        const struct = of ? lines.findIndex(l => new RegExp(`\\bstruct\\s+${of}\\b`).test(l)) : -1
+        const at = line ?? Math.max(1, lines.findIndex((l, i) => i > struct && new RegExp(`\\b${struct < 0 ? 'function' : 'method'}\\s+${own}\\b`).test(l)) + 1)
         const open = window.visibleTextEditors.find(e => e.document === document)
         const editor = await window.showTextDocument(document, {viewColumn: open?.viewColumn ?? ViewColumn.Beside, preserveFocus: true})
         const place = new Position(at - 1, 0)

@@ -99,6 +99,29 @@ fn the_codes_frames_are_moved_in_its_text() {
         assert!((is[0] - was[0] - 0.01).abs() < 1e-4 && (was[1] - is[1] - 0.01).abs() < 1e-4, "{name}: {was:?} then {is:?}");
         code = next;
     }
+    // By structs: a number of a method's own, one given to a child's
+    // parent's `create`, one that's a field's default.
+    for (function, name, change, says) in [
+        ("Icons.make", "CodeIcon", [0.01, -0.01], "FRAMEPOINT_TOPLEFT, 0.09, -0.01)"),
+        ("Icons.make", "CodeTitledText", [0.01, -0.01], "FRAMEPOINT_RIGHT, 0.015, -0.01)"),
+        ("Icons.make", "CodeTitled", [0.0, -0.01], "thistype.allocate(name, file, 0.35)"),
+        ("Icons.make", "CodeTitled", [0.01, 0.0], "            call BlzFrameSetAbsPoint(BlzGetFrameByName(\"CodeTitled\", 0), FRAMEPOINT_TOPLEFT, 0.63, 0.35)"),
+    ] {
+        let (moves, nodes) = view(&code, function);
+        let i = find(&nodes, name, 0);
+        let points: Vec<Value> = nodes[i]["points"].as_array().unwrap().iter().map(|p| json!({"point": p["point"], "x": p["x"].as_f64().unwrap() + change[0], "y": p["y"].as_f64().unwrap() + change[1]})).collect();
+        let edits = moves.place(&nodes, &json!({"node": i, "points": points})).unwrap();
+        code = crate::moves::tests::edited(&code, &edits);
+        assert!(code.contains(says), "{name}: {edits}");
+    }
+    // Said by the instance a variable has, by `this`; a private field only
+    // in its struct.
+    for (function, kind, k, says) in [("Icons.make", "BACKDROP", 0, "(icon.frame, false)"), ("Titled.create", "TEXT", 0, "(this.text, false)"), ("Icons.make", "TEXT", 0, "(BlzGetFrameByName(\"CodeTitledText\", 0), false)")] {
+        let (moves, nodes) = view(&code, function);
+        let Some((i, _)) = nodes.iter().enumerate().filter(|(_, n)| n["made"] == true && n["kind"] == kind).nth(k) else { panic!("{function}: {:?}", nodes.iter().filter(|n| n["made"] == true).map(|n| n["kind"].to_string()).collect::<Vec<_>>()) };
+        let edits = moves.place(&nodes, &json!({"node": i, "visible": false})).unwrap();
+        assert!(edits.to_string().replace("\\\"", "\"").contains(says), "{function}: {edits}");
+    }
     // The text's still a program, its calls before the variables are none.
     let (moves, _) = view(&code, "Init");
     assert!(moves.notes.is_empty(), "{:?}", moves.notes);

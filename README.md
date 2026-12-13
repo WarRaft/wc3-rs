@@ -1738,8 +1738,20 @@ the browser.
   the function last changes it, by its variable or its name. Nothing
   made is said, with why (no definition in the TOCs, a simple frame by
   the other native). Checked against the game (`made.test.rs`, env
-  `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: what
-  struct methods make, a simple frame's level, a text area scrolled.
+  `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: a
+  simple frame's level, a text area scrolled.
+  **Structs** (`editor/src/moves.structs.rs`) are followed as JassHelper
+  makes them: instances, `create` (a child's by its parent's) and
+  `allocate` with the fields' defaults, static fields and arrays, `super`,
+  `stub` methods and interfaces' by the instance's struct, operators,
+  delegates, modules taken in, array structs, `S.m.exists`. "Frames by"
+  lists their methods too, and whatever calls a function that makes or
+  moves frames (`create` is matched by its name, so one too many may be
+  listed). A method of an instance is shown with a `this` nothing is known
+  of; a module's is shown by the structs' that call it. A frame a field
+  has is said by it (`icon.frame`, `this.text`), a private one's only in
+  its struct. A global or a static field other code sets too is taken as
+  it's declared, said so; one declared with no value isn't known then.
   The functions of the project's other files are followed (a private one
   only in its library), with their libraries' constants; a number written
   there isn't changed from here: calls are put in the function shown. The

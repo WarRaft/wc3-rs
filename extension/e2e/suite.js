@@ -140,6 +140,15 @@ async function steps(only) {
             await shot('code-frames')
             const document = await view.code()
             const was = document.getText()
+            // A struct's method: its struct's instances' frames.
+            check(view.movers.some(m => m.name === 'CodeFramesTests.Titled.title'), 'the structs\' methods listed')
+            await show('Icons.make')
+            check(made().map(n => n.name).join() === 'CodeIcon,CodeTitled,CodeTitledText', `by the structs: ${made().map(n => n.name)}`)
+            const [x] = find('CodeIcon').rect
+            await view.post({type: 'test', name: 'CodeIcon', by: [0.02, 0], hold: [1, 1, 1, 1]})
+            await until(() => Math.abs(find('CodeIcon').rect[0] - x - 0.02) < 1e-4, 'a field\'s frame dragged')
+            check(document.getText().includes('all[1].frame, FRAMEPOINT_TOPLEFT, 0.1, 0.0)'), 'its number changed in the method')
+            await show('Init')
             // Typed, not saved.
             const type = async (from, to) => {
                 const at = document.getText().indexOf(from)

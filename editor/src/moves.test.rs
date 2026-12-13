@@ -184,7 +184,7 @@ endlibrary
 /// given here is.
 #[test]
 fn the_other_files_functions_are_followed() {
-    let lib = "library Help\nglobals\n    private constant real X = 0.2\n    private integer n = 0\nendglobals\nprivate function Where takes nothing returns real\n    return X\nendfunction\nfunction At takes framehandle f, real y returns nothing\n    call BlzFrameClearAllPoints(f)\n    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, Where(), y)\n    set n = n + 1\n    call BlzFrameSetSize(f, n, 0.1)\nendfunction\nendlibrary\n";
+    let lib = "library Help\nglobals\n    private constant real X = 0.2\n    private integer n = 0\nendglobals\nprivate function Where takes nothing returns real\n    return X\nendfunction\nfunction At takes framehandle f, real y returns nothing\n    call BlzFrameClearAllPoints(f)\n    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, Where(), y)\n    set n = n + GetRandomInt(1, 2)\n    call BlzFrameSetSize(f, n, 0.1)\nendfunction\nendlibrary\n";
     let other = "library Other\nglobals\n    private constant real X = 0.9\nendglobals\nprivate function Place takes framehandle f returns nothing\nendfunction\nendlibrary\n";
     let code = "function Go takes nothing returns nothing\n    local framehandle bar = BlzGetFrameByName(\"Bar\", 0)\n    call At(bar, 0.4)\n    call Place(bar)\nendfunction\n";
     let others = [Code::read("other.j", other, Dialect::VJass), Code::read("help.j", lib, Dialect::VJass)];
@@ -208,4 +208,148 @@ fn the_other_files_functions_are_followed() {
     let next = edited(code, &across);
 assert!(next.contains("call At(bar, 0.4)") && next.contains("    call BlzFrameSetAbsPoint(BlzGetFrameByName(\"Bar\", 0), FRAMEPOINT_TOPLEFT, 0.3, 0.4)\nendfunction"), "{next}");
     near(&run(&next).1[1]["rect"][0], 0.3);
+}
+
+const STRUCTS: &str = "library L initializer Start
+    private interface Shown
+        method show takes nothing returns nothing
+        method x takes nothing returns real defaults 0.3
+    endinterface
+
+    private module Counted
+        static integer count = 0
+        private static method onInit takes nothing returns nothing
+            set count = 10
+        endmethod
+        method counted takes nothing returns integer
+            set count = count + 1
+            return count
+        endmethod
+    endmodule
+
+    struct Pane
+        framehandle frame
+        real across = 0.1
+        private thistype next
+        static thistype array all[4]
+        static Pane first
+        private real array at[3]
+
+        static method create takes framehandle f, real y returns thistype
+            local thistype this = thistype.allocate()
+            set .frame = f
+            set at[1] = y
+            call BlzFrameClearAllPoints(frame)
+            return this
+        endmethod
+        stub method put takes nothing returns nothing
+            call BlzFrameSetAbsPoint(.frame, FRAMEPOINT_TOPLEFT, across, this.at[1])
+        endmethod
+        method place takes nothing returns thistype
+            call this.put()
+            return this
+        endmethod
+        method operator wide= takes real w returns nothing
+            call BlzFrameSetSize(frame, w, 0.1)
+        endmethod
+        method operator left takes nothing returns real
+            return .across
+        endmethod
+        method onDestroy takes nothing returns nothing
+            call BlzFrameSetVisible(.frame, false)
+        endmethod
+    endstruct
+
+    struct Low extends Pane
+        implement Counted
+        static method create takes framehandle f returns thistype
+            local thistype this = thistype.allocate(f, 0.2)
+            set across = across + 0.05
+            return this
+        endmethod
+        method put takes nothing returns nothing
+            call super.put()
+            call BlzFrameSetAlpha(.frame, .counted())
+        endmethod
+    endstruct
+
+    struct Maker extends array
+        static framehandle bar
+        static Pane pane
+        private static method onInit takes nothing returns nothing
+            set bar = BlzGetFrameByName(\"Bar\", 0)
+            set pane = Pane.create(bar, 0.5)
+            call pane.place()
+            set pane.wide = pane.left * 3
+            set Pane.all[2] = Low.create(BlzGetOriginFrame(ORIGIN_FRAME_MINIMAP, 0))
+            call Pane.all[2].place()
+            if thistype.onInit.exists and not Pane.missing.exists then
+                call BlzFrameSetScale(bar, 2)
+            endif
+        endmethod
+        static method gone takes nothing returns nothing
+            local Pane p = Pane.create(BlzGetFrameByName(\"Bar\", 0), 0.5)
+            call p.destroy()
+        endmethod
+        method of takes Pane given returns nothing
+            call given.place()
+            call BlzFrameSetVisible(bar, false)
+        endmethod
+    endstruct
+
+    function Start takes nothing returns nothing
+    endfunction
+endlibrary
+";
+
+#[test]
+fn structs_are_followed() {
+    let listed: Vec<String> = list(STRUCTS, Dialect::VJass).into_iter().map(|f| f.0).collect();
+    // Those that call them too: where what they're given is said.
+    assert_eq!(listed, ["L.Pane.create", "L.Pane.put", "L.Pane.place", "L.Pane.onDestroy", "L.Low.create", "L.Low.put", "L.Maker.onInit", "L.Maker.gone", "L.Maker.of"]);
+    let (m, n) = moved(STRUCTS, "L.Maker.onInit");
+    // Another `onInit` sets it, not run by this.
+    assert_eq!(m.notes, [(13, "count as it's declared: other code sets it too".to_string())]);
+    let near = |a: [f64; 2], b: [f64; 2]| assert!((a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6, "{a:?} {b:?}");
+    near(left_top(&n[1]), [0.1, 0.5]);
+    // A child's constructor, its method in its parent's place, `super`'s.
+    near(left_top(&n[4]), [0.15, 0.2]);
+    let op = |m: &Moves, name: &str| m.ops.iter().filter(|o| o.name == name).map(|o| format!("{:?}", o.what)).collect::<Vec<_>>();
+    assert_eq!(op(&m, "BlzFrameSetSize").len(), 1);
+    // A module's method and static field, `exists`.
+    assert!(op(&m, "BlzFrameSetAlpha").len() == 1 && op(&m, "BlzFrameSetScale").len() == 1, "{:?}", m.ops);
+    let (_, n) = moved(STRUCTS, "L.Maker.gone");
+    assert_eq!(n[1]["shown"], false);
+    // What it's given isn't known, said; what it knows is run.
+    let (m, _) = moved(STRUCTS, "L.Maker.of");
+    assert!(m.notes.iter().any(|n| n.1.contains("known")), "{:?}", m.notes);
+}
+
+#[test]
+fn a_structs_frames_are_moved_in_its_text() {
+    let place = |text: &str, f: &str, node: usize, x: f64, y: f64| {
+        let (m, n) = moved(text, f);
+        let text = edited(text, &m.place(&n, &json!({"node": node, "points": [{"point": "TOPLEFT", "x": x, "y": y}]})).unwrap());
+        let at = left_top(&moved(&text, f).1[node]);
+        assert!((at[0] - x).abs() < 1e-6, "{at:?} {text}");
+        text
+    };
+    // What's not a number of one call's: calls at its end.
+    let text = place(STRUCTS, "L.Maker.onInit", 1, 0.25, 0.5);
+    assert!(text.contains("            endif\n            call BlzFrameClearAllPoints(BlzGetFrameByName(\"Bar\", 0))\n            call BlzFrameSetAbsPoint(BlzGetFrameByName(\"Bar\", 0), FRAMEPOINT_TOPLEFT, 0.25, 0.5)\n        endmethod"), "{text}");
+    // A method of an instance.
+    let code = "struct S\n    framehandle f\n    method make takes nothing returns nothing\n        set .f = BlzGetFrameByName(\"Bar\", 0)\n        call BlzFrameClearAllPoints(.f)\n        call BlzFrameSetAbsPoint(.f, FRAMEPOINT_TOPLEFT, 0.2, 0.5)\n        call BlzFrameClearAllPoints(.f)\n        call BlzFrameSetAbsPoint(.f, FRAMEPOINT_TOPLEFT, 0.05 * 2, 0.5)\n    endmethod\nendstruct\n";
+    let text = place(code, "S.make", 1, 0.3, 0.5);
+    assert!(text.contains("FRAMEPOINT_TOPLEFT, 0.3, 0.5)\n    endmethod"), "{text}");
+    // A number a struct's method is given.
+    let code = "struct S\n    static method at takes framehandle f, real x returns nothing\n        call BlzFrameClearAllPoints(f)\n        call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)\n    endmethod\nendstruct\nfunction Go takes nothing returns nothing\n    call S.at(BlzGetFrameByName(\"Bar\", 0), 0.2)\nendfunction\n";
+    assert!(place(code, "Go", 1, 0.3, 0.5).contains("\"Bar\", 0), 0.3)"));
+    // Another file's struct.
+    let lib = [Code::read("s.j", "library T\nstruct S\n    framehandle f\n    static method create takes real x returns thistype\n        local thistype this = allocate()\n        set f = BlzGetFrameByName(\"Bar\", 0)\n        call BlzFrameClearAllPoints(f)\n        call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)\n        return this\n    endmethod\nendstruct\nendlibrary\n", Dialect::VJass)];
+    let code = "function Go takes nothing returns nothing\n    local S s = S.create(0.05 * 4)\nendfunction\n";
+    let m = read(code, Dialect::VJass, "Go", &lib.iter().collect::<Vec<_>>()).unwrap();
+    let mut n = nodes();
+    m.apply(&mut n, None);
+    let next = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
+    assert!(next.contains("    call BlzFrameSetAbsPoint(BlzGetFrameByName(\"Bar\", 0), FRAMEPOINT_TOPLEFT, 0.3, 0.5)\nendfunction"), "{next}");
 }

@@ -1,7 +1,8 @@
 //! What the map's code does with frames, for the Console view: a function
 //! of the project's JASS it was told of, run as far as that's known
 //! without the game (its locals, arrays and loops, constants, the
-//! functions it calls, in its file and the project's others; the rest
+//! functions and structs' methods it calls ([`structs`]), in its file and
+//! the project's others; the rest
 //! said). Its calls place the console's frames and make new ones
 //! ([`crate::made`]), and all are laid out with them. A frame dragged in
 //! the view, the numbers that say its place are changed, or calls put
@@ -22,6 +23,11 @@ use jass_rs::ast::{Access, BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Prog
 use serde_json::{Value, json};
 
 use crate::made::Made;
+
+#[path = "moves.structs.rs"]
+mod structs;
+
+use structs::{Held, TypeCode, Types};
 
 /// The natives read, and how many arguments each has.
 const NATIVES: [(&str, usize); 35] = [
@@ -71,7 +77,7 @@ const VISIBLE_HELD: i64 = 16;
 pub(crate) const ALIGNS: [&str; 6] = ["TOP", "MIDDLE", "BOTTOM", "LEFT", "CENTER", "RIGHT"];
 
 /// As many statements as a function is run.
-const STEPS: usize = 20_000;
+const STEPS: usize = 100_000;
 /// As deep as its functions call each other.
 const DEEP: usize = 32;
 
@@ -92,9 +98,16 @@ enum Val {
     Point(u8),
     Align(u8),
     Origin(String),
+    /// A struct's instance: which struct, its number (0: none).
+    Object(usize, i64),
 }
 
 impl Val {
+    /// As the script's integers have it: an instance is its number.
+    fn plain(self) -> Val {
+        if let Val::Object(_, n) = self { Val::Int(n) } else { self }
+    }
+
     fn real(&self) -> Option<f64> {
         match self {
             Val::Int(i) => Some(*i as f64),
@@ -191,8 +204,11 @@ pub struct Moves {
     /// a call put after each goes (before this line).
     top: Vec<(usize, usize)>,
     /// The function's variables as its own statements set them: after
-    /// which one, the variable, the frame it has (None: not one known).
-    vars: Vec<(usize, String, Option<Key>)>,
+    /// which one, the variable, the frame or the struct's instance it has
+    /// (None: not one known).
+    vars: Vec<(usize, String, Option<Val>)>,
+    /// The structs' fields that have frames.
+    held: Vec<Held>,
     /// The FDF files and TOCs as they're typed, by the game's names for
     /// them (lower case).
     pub(crate) typed: HashMap<String, String>,
@@ -204,11 +220,17 @@ pub struct Moves {
 /// A function of the project's.
 #[derive(Debug, Clone)]
 struct Func {
-    /// By its scopes' names and its own.
+    /// By its scopes' names and its own (a method's: its struct's too).
     name: String,
+    /// Its scopes' names, each with a dot: where its names are looked for.
+    scope: Rc<str>,
+    /// A method's struct (its place among the types).
+    class: Option<usize>,
     f: Rc<FunctionDecl>,
     /// Every function's name it calls.
     calls: Rc<HashSet<String>>,
+    /// The globals and fields it sets.
+    sets: Rc<HashSet<String>>,
     /// The file it's in; None: the one shown.
     file: Option<Rc<str>>,
 }
@@ -222,7 +244,25 @@ type Global = (String, GlobalDecl);
 pub struct Code {
     functions: Vec<Func>,
     globals: Vec<Global>,
+    types: Vec<TypeCode>,
+    libraries: Vec<String>,
     tocs: Vec<String>,
+}
+
+impl Func {
+    fn new(name: String, scope: &str, f: FunctionDecl, file: Option<&Rc<str>>) -> Func {
+        let names = std::cell::RefCell::new(HashSet::new());
+        calls(&f.body, &|n| {
+            names.borrow_mut().insert(n.to_string());
+            false
+        });
+        let mut sets = HashSet::new();
+        structs::sets(&f.body, &mut sets);
+        locals(&f).keys().for_each(|l| {
+            sets.remove(l);
+        });
+        Func { name, scope: scope.into(), class: None, f: Rc::new(f), calls: Rc::new(names.into_inner()), sets: Rc::new(sets), file: file.cloned() }
+    }
 }
 
 impl Code {
@@ -238,19 +278,15 @@ impl Code {
         functions(&program.items, "", &mut all);
         let mut named = Vec::new();
         globals(&program.items, "", &mut named);
-        let tocs = tocs(&all);
-        let functions = all
-            .into_iter()
-            .map(|(name, f)| {
-                let names = std::cell::RefCell::new(HashSet::new());
-                calls(&f.body, &|n| {
-                    names.borrow_mut().insert(n.to_string());
-                    false
-                });
-                Func { name, f: Rc::new(f), calls: Rc::new(names.into_inner()), file: file.clone() }
-            })
-            .collect();
-        Code { functions, globals: named, tocs }
+        let mut types = Vec::new();
+        structs::types(&program.items, "", file.as_ref(), &mut types);
+        let mut libraries = Vec::new();
+        structs::libraries(&program.items, &mut libraries);
+        let mut methods = Vec::new();
+        structs::methods(&program.items, "", &mut methods);
+        let tocs = tocs(all.iter().chain(&methods));
+        let functions = all.into_iter().map(|(name, f)| Func::new(name.clone(), &name[..name.len() - f.sig.name.len()], f, file.as_ref())).collect();
+        Code { functions, globals: named, types, libraries, tocs }
     }
 }
 
@@ -284,7 +320,7 @@ fn functions(items: &[TopLevel], scope: &str, out: &mut Vec<(String, FunctionDec
         match item {
             TopLevel::Function(f) => out.push((format!("{scope}{}", f.sig.name), f.clone())),
             TopLevel::Library(l) => functions(&l.items, &format!("{scope}{}.", l.name), out),
-            _ => {}
+            i => i.static_if_items().for_each(|i| functions(std::slice::from_ref(i), scope, out)),
         }
     }
 }
@@ -296,6 +332,8 @@ fn calls(body: &[Stmt], yes: &dyn Fn(&str) -> bool) -> bool {
         Stmt::If { branches, else_branch, .. } | Stmt::StaticIf { branches, else_branch, .. } => branches.iter().any(|b| calls(&b.1, yes)) || else_branch.as_ref().is_some_and(|b| calls(b, yes)),
         Stmt::Loop { body, .. } => calls(body, yes),
         Stmt::Debug { stmt, .. } => calls(std::slice::from_ref(stmt), yes),
+        Stmt::CallMethod { call, .. } => called(call, yes),
+        Stmt::SetMember { target, index, value, .. } => matches!(&target.kind, ExprKind::Member(_, n) if yes(&format!("operator {n}="))) || [Some(target), index.as_ref(), Some(value)].into_iter().flatten().any(|e| called(e, yes)),
         _ => false,
     })
 }
@@ -306,10 +344,16 @@ fn places(name: &str) -> bool {
 
 /// Every function's call in an expression.
 fn called(e: &Expr, yes: &dyn Fn(&str) -> bool) -> bool {
-    matches!(&e.kind, ExprKind::Call(name, _) if yes(name)) || e.children().iter().any(|c| called(c, yes))
+    let is = match &e.kind {
+        ExprKind::Call(name, _) | ExprKind::MethodCall(_, name, _) => yes(name),
+        ExprKind::Member(_, name) => yes(&format!("operator {name}")),
+        _ => false,
+    };
+    is || e.children().iter().any(|c| called(c, yes))
 }
 
-/// The functions of a file that make frames or place them: their names and
+/// The functions and structs' methods of a file that make frames or place
+/// them, themselves or by the file's others they call: their names and
 /// lines.
 pub fn list(text: &str, dialect: Dialect) -> Vec<(String, usize)> {
     // Most files have none: not parsed.
@@ -319,7 +363,10 @@ pub fn list(text: &str, dialect: Dialect) -> Vec<(String, usize)> {
     let Ok(program) = jass_rs::parse_with(text, dialect) else { return Vec::new() };
     let mut all = Vec::new();
     functions(&program.items, "", &mut all);
-    all.into_iter().filter(|f| calls(&f.1.body, &places)).map(|f| (f.0, f.1.sig.line)).collect()
+    let mut all: Vec<Func> = all.into_iter().map(|(name, f)| Func::new(name, "", f, None)).collect();
+    all.extend(structs::own_methods(&program.items));
+    let touching = touching(&all);
+    all.into_iter().zip(touching).filter(|(f, t)| *t && !f.f.sig.name.starts_with("operator")).map(|(f, _)| (f.name, f.f.sig.line)).collect()
 }
 
 /// A file's text with a new function `name` at its end, and the function's
@@ -363,6 +410,10 @@ struct Scope {
     /// Its library's name with a dot, as [`functions`] has it.
     library: String,
     vars: HashMap<String, Option<Val>>,
+    /// Their types.
+    types: HashMap<String, String>,
+    /// A method's struct.
+    class: Option<usize>,
     given: HashMap<String, Said>,
     /// Another file's: the line of the one shown it was called from, what
     /// file it is.
@@ -375,8 +426,18 @@ struct Run<'a> {
     /// Which of them make frames or place them.
     touching: Vec<bool>,
     /// By their names, a library's private ones with its name before.
+    /// (a struct's fields: [`structs`]).
     globals: HashMap<String, Option<Val>>,
     private: HashSet<String>,
+    /// How they're declared, by the same names.
+    declared: HashMap<String, (Rc<str>, &'a GlobalDecl)>,
+    /// What functions this one can't come to set: not known to be as it's
+    /// declared.
+    elsewhere: HashSet<&'a str>,
+    /// Arrays and fields a block not run sets.
+    forgotten: HashSet<String>,
+    types: Types,
+    libraries: HashSet<&'a str>,
     scopes: Vec<Scope>,
     /// The function's own statement being run.
     top: usize,
@@ -384,9 +445,13 @@ struct Run<'a> {
     made: usize,
     out: Moves,
     steps: usize,
+    /// The line run now; the globals taken as they're declared though
+    /// other code sets them.
+    line: usize,
+    assumed: Vec<(usize, String)>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
     /// The line of the file shown: this one, or the call's of what's in
     /// another.
     fn here(&self, line: usize) -> usize {
@@ -423,26 +488,80 @@ impl Run<'_> {
     }
 
     /// A variable's value; None: there's no such one.
-    fn var(&self, name: &str) -> Option<Option<Val>> {
-        self.scopes.last().and_then(|s| s.vars.get(name)).or_else(|| self.globals.get(&self.global(name))).cloned()
+    fn var(&mut self, name: &str) -> Option<Option<Val>> {
+        if let Some(v) = self.scopes.last().and_then(|s| s.vars.get(name)) {
+            return Some(v.clone());
+        }
+        let array = name.split('[').next().unwrap_or(name);
+        // A local array's element not set yet.
+        if array != name && self.scopes.last().is_some_and(|s| s.vars.contains_key(array)) {
+            return Some(None);
+        }
+        // A method's struct's, said with no `this.`.
+        if let Some(v) = self.own_field(name) {
+            return Some(v);
+        }
+        let key = self.global(name);
+        if let Some(v) = self.globals.get(&key) {
+            return Some(v.clone());
+        }
+        let plain = key.split('[').next().unwrap_or(&key).to_string();
+        let (scope, decl) = self.declared.get(&plain).cloned()?;
+        if decl.is_constant || decl.is_array && array == name {
+            return Some(None);
+        }
+        Some(self.initial(&key, &plain, decl, &scope, None))
+    }
+
+    /// What's declared as it is when nothing has set it yet: what it's
+    /// declared with, none of its type's. Where other code may have set it
+    /// not known, but for a value written there (said so).
+    fn initial(&mut self, key: &str, plain: &str, decl: &GlobalDecl, scope: &str, class: Option<usize>) -> Option<Val> {
+        let unset = decl.initializer.as_ref().is_none_or(|e| e.kind == ExprKind::Null);
+        let v = if self.forgotten.contains(plain) || unset && self.elsewhere.contains(decl.name.as_str()) {
+            None
+        } else if let Some(e) = &decl.initializer {
+            self.scopes.push(Scope { library: scope.into(), class, from: self.scopes.last().and_then(|s| s.from.clone()), ..Scope::default() });
+            let v = if self.scopes.len() < DEEP { self.value(e, decl.line) } else { None };
+            self.scopes.pop();
+            if v.is_some() && self.elsewhere.contains(decl.name.as_str()) {
+                self.assumed.push((self.line, decl.name.clone()));
+            }
+            self.typed(&decl.type_name, class, scope, v)
+        } else {
+            self.none_of(&decl.type_name, class, scope)
+        };
+        self.globals.insert(key.into(), v.clone());
+        v
     }
 
     fn put(&mut self, name: &str, v: Option<Val>) {
-        let local = |s: &Scope| s.vars.contains_key(name) || name.split_once('[').is_some_and(|(array, _)| s.vars.contains_key(array));
-        let own = self.scopes.last().is_some_and(local);
-        if own {
+        let array = name.split('[').next().unwrap_or(name);
+        let own = self.scopes.last().is_some_and(|s| s.vars.contains_key(array));
+        if !own && self.put_own_field(name, v.clone()) {
+            return;
+        }
+        let v = if own {
+            let s = self.scope();
+            let (ty, class, library) = (s.types.get(array).cloned().unwrap_or_default(), s.class, s.library.clone());
+            let v = self.typed(&ty, class, &library, v);
             let s = self.scope();
             s.given.remove(name);
             s.vars.insert(name.into(), v.clone());
+            v
         } else {
-            self.globals.insert(self.global(name), v.clone());
-        }
+            let key = self.global(name);
+            let of = self.declared.get(key.split('[').next().unwrap_or(&key)).cloned();
+            let v = if let Some((scope, d)) = of { self.typed(&d.type_name, None, &scope, v) } else { v };
+            self.globals.insert(key, v.clone());
+            v
+        };
         // The variables the function shown can say: its own, globals it
         // sees.
-        let seen = |s: &Scope| !s.vars.contains_key(name) && (self.global(name) == name || self.scopes.last().is_some_and(|l| l.library == s.library));
+        let seen = |s: &Scope| !s.vars.contains_key(array) && (self.global(name) == name || self.scopes.last().is_some_and(|l| l.library == s.library));
         if if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(seen) } {
-            let frame = if let Some(Val::Frame(f)) = v { Some(f) } else { None };
-            self.out.vars.push((self.top, name.into(), frame));
+            let held = v.filter(|v| matches!(v, Val::Frame(_) | Val::Object(..)));
+            self.out.vars.push((self.top, name.into(), held));
         }
     }
 
@@ -452,27 +571,36 @@ impl Run<'_> {
         let own = format!("{library}{name}");
         let is = |yes: &dyn Fn(&Func) -> bool| self.functions.iter().position(|f| f.f.sig.name == name && yes(f));
         let file = self.scopes.last().and_then(|s| s.from.as_ref()).map(|f| &f.1);
-        is(&|f| f.name == own).or_else(|| is(&|f| f.file.as_ref() == file)).or_else(|| is(&|f| f.f.sig.modifiers.access != Access::Private))
+        is(&|f| f.name == own)
+            .or_else(|| is(&|f| f.class.is_none() && f.file.as_ref() == file))
+            .or_else(|| is(&|f| f.class.is_none() && f.f.sig.modifiers.access != Access::Private))
+            // A public one by its library's name.
+            .or_else(|| self.functions.iter().position(|f| f.class.is_none() && f.f.sig.modifiers.access == Access::Public && f.name.replace('.', "_") == name))
     }
 
-    /// A function of the project's called; None: what it gives isn't known.
-    fn run(&mut self, f: usize, v: Vec<Option<Val>>, given: Vec<Option<Said>>, line: usize) -> Option<Val> {
+    /// A function of the project's called (a method with its `this`); None: what it gives isn't known.
+    fn run(&mut self, f: usize, v: Vec<Option<Val>>, given: Vec<Option<Said>>, line: usize, this: Option<Val>) -> Option<Val> {
         if self.scopes.len() >= DEEP {
             self.note(line, "functions calling each other too deep: not followed");
             return None;
         }
         let functions = self.functions;
-        let Func { name, f, file, .. } = &functions[f];
+        let Func { scope, class, f, file, .. } = &functions[f];
         let from = file.as_ref().map(|file| (self.here(line), file.clone()));
-        let mut s = Scope { library: name[..name.len() - f.sig.name.len()].to_string(), from, ..Scope::default() };
+        let mut s = Scope { library: scope.to_string(), class: *class, from, ..Scope::default() };
+        s.vars.extend(this.map(|t| ("this".to_string(), Some(t))));
         for ((p, v), given) in f.sig.params.iter().zip(v.into_iter().chain(std::iter::repeat(None))).zip(given.into_iter().chain(std::iter::repeat(None))) {
+            let v = self.typed(&p.type_name, *class, scope, v);
             s.vars.insert(p.name.clone(), v);
+            s.types.insert(p.name.clone(), p.type_name.clone());
             s.given.extend(given.map(|g| (p.name.clone(), g)));
         }
         self.scopes.push(s);
         let flow = self.block(&f.body);
         self.scopes.pop();
-        if let Flow::Return(v) = flow { v } else { None }
+        self.line = line;
+        let v = if let Flow::Return(v) = flow { v } else { None };
+        self.typed(f.sig.returns.as_deref().unwrap_or(""), *class, scope, v)
     }
 
     fn value(&mut self, e: &Expr, line: usize) -> Option<Val> {
@@ -488,13 +616,22 @@ impl Run<'_> {
                     Some(p) => Val::Point(p as u8),
                     None if HOLDS.iter().any(|h| h.0 == name) => Val::Int(HOLDS.iter().find(|h| h.0 == name)?.1),
                     None if name.starts_with("ORIGIN_FRAME_") => Val::Origin(name.clone()),
+                    None if name == "DEBUG_MODE" => Val::Bool(false),
+                    None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
                 },
             },
             ExprKind::ArrayAccess(name, i) => {
-                let Val::Int(i) = self.value(i, line)? else { return None };
-                self.var(&format!("{name}[{i}]"))??
+                let Val::Int(i) = self.value(i, line)?.plain() else { return None };
+                return self.element(name, i, line);
             }
+            ExprKind::This => self.var("this")??,
+            ExprKind::Member(of, name) => return self.member(of, name, None, line),
+            ExprKind::Index(of, i) => {
+                let Val::Int(i) = self.value(i, line)?.plain() else { return None };
+                return self.index(of, i, line);
+            }
+            ExprKind::MethodCall(of, name, args) => return self.method_call(of, name, args, line),
             ExprKind::Call(name, args) => return self.call(name, args, line, true),
             ExprKind::Unary(op, e) => match (op, self.value(e, line)?) {
                 (UnaryOp::Neg, Val::Int(i)) => Val::Int(i.checked_neg()?),
@@ -540,6 +677,7 @@ impl Run<'_> {
                 }
                 Stmt::Loop { body, .. } => self.forget(body),
                 Stmt::Debug { stmt, .. } => self.forget(std::slice::from_ref(stmt)),
+                Stmt::SetMember { target: Expr { kind: ExprKind::Member(_, name), .. }, .. } => self.forget_member(name),
                 _ => {}
             }
         }
@@ -548,8 +686,17 @@ impl Run<'_> {
     /// Which of an array's is set isn't known: none of them is.
     fn forget_array(&mut self, name: &str) {
         let of = format!("{name}[");
-        let all: Vec<String> = self.globals.keys().chain(self.scopes.last().iter().flat_map(|s| s.vars.keys())).filter(|k| k.starts_with(&of)).cloned().collect();
-        all.iter().for_each(|k| self.put(k, None));
+        if let Some(s) = self.scopes.last_mut().filter(|s| s.vars.contains_key(name)) {
+            s.vars.iter_mut().filter(|(k, _)| k.starts_with(&of)).for_each(|(_, v)| *v = None);
+            return;
+        }
+        if self.scopes.last().and_then(|s| s.class).is_some_and(|c| self.types.field(c, name).is_some()) {
+            return self.forget_member(name);
+        }
+        let key = self.global(name);
+        let of = format!("{key}[");
+        self.globals.iter_mut().filter(|(k, _)| k.starts_with(&of)).for_each(|(_, v)| *v = None);
+        self.forgotten.insert(key);
     }
 
     /// A block of this run or not: said when it makes or places frames.
@@ -575,10 +722,12 @@ impl Run<'_> {
             if self.scopes.last().is_some_and(|s| s.from.is_none()) {
                 *self.out.runs.entry(s.line()).or_default() += 1;
             }
+            self.line = s.line();
             match s {
-                Stmt::Local { name, initializer, is_array, line, .. } => {
+                Stmt::Local { type_name, name, initializer, is_array, line, .. } => {
                     let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e, *line));
                     self.scope().vars.insert(name.clone(), None);
+                    self.scope().types.insert(name.clone(), type_name.clone());
                     self.put(name, v);
                 }
                 Stmt::Set { name, index, op, value, line, .. } => {
@@ -586,7 +735,12 @@ impl Run<'_> {
                     let mut v = self.value(value, *line);
                     let name = match index {
                         None => name.clone(),
-                        Some(Some(Val::Int(i))) => format!("{name}[{i}]"),
+                        Some(Some(Val::Int(i) | Val::Object(_, i))) => {
+                            if self.set_element(name, i, v.clone(), *line) {
+                                continue;
+                            }
+                            format!("{name}[{i}]")
+                        }
                         Some(_) => {
                             self.forget_array(name);
                             continue;
@@ -646,7 +800,11 @@ impl Run<'_> {
                 },
                 Stmt::Return { value, line } => return Flow::Return(value.as_ref().and_then(|e| self.value(e, *line))),
                 // Left out of a map as it's played.
-                Stmt::Debug { .. } | Stmt::SetMember { .. } | Stmt::CallMethod { .. } => {}
+                Stmt::Debug { .. } => {}
+                Stmt::SetMember { target, index, op, value, line, .. } => self.set_member(target, index.as_ref(), *op, value, *line),
+                Stmt::CallMethod { call, line, .. } => {
+                    self.value(call, *line);
+                }
             }
         }
         Flow::Next
@@ -674,23 +832,31 @@ impl Run<'_> {
                 if wanted || self.touching[f] {
                     let given = args.iter().map(|a| self.said(a, line)).collect();
                     let v = args.iter().map(|a| self.value(a, line)).collect();
-                    return self.run(f, v, given, line);
+                    return self.run(f, v, given, line, None);
                 }
                 let functions = self.functions;
-                let Func { name, f, .. } = &functions[f];
-                let library = name[..name.len() - f.sig.name.len()].to_string();
-                self.scopes.push(Scope { library, vars: locals(f), ..Scope::default() });
+                let Func { scope, f, .. } = &functions[f];
+                self.scopes.push(Scope { library: scope.to_string(), vars: locals(f), ..Scope::default() });
                 self.forget(&f.body);
                 self.scopes.pop();
                 return None;
             }
+            // `S(x)`, `thistype(x)`, `integer(x)`: the number as another's.
+            if let [x] = args
+                && (name == "integer" || self.types.named(name, self.scopes.last().and_then(|s| s.class), self.scopes.last().map_or("", |s| &s.library)).is_some())
+            {
+                let v = self.value(x, line).map(Val::plain);
+                let s = self.scopes.last()?;
+                let (class, library) = (s.class, s.library.clone());
+                return self.typed(name, class, &library, v);
+            }
             if name.starts_with("BlzFrameSet") {
                 self.note(line, &format!("{name} isn't shown here"));
             }
-            let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line)).collect();
+            let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
             return known(name, &v);
         }
-        let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line)).collect();
+        let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
             self.note(line, &format!("{name} has other arguments"));
             return None;
@@ -813,6 +979,7 @@ fn literal(e: &Expr) -> bool {
 }
 
 fn binary(op: BinOp, a: Val, b: Val) -> Option<Val> {
+    let (a, b) = (a.plain(), b.plain());
     if let (Val::Int(a), Val::Int(b)) = (&a, &b) {
         let of = |v: Option<i64>| v.map(Val::Int);
         match op {
@@ -854,7 +1021,7 @@ fn globals(items: &[TopLevel], scope: &str, out: &mut Vec<Global>) {
         match item {
             TopLevel::Globals(g) => out.extend(g.iter().map(|g| (format!("{scope}{}", g.name), g.clone()))),
             TopLevel::Library(l) => globals(&l.items, &format!("{scope}{}.", l.name), out),
-            _ => {}
+            i => i.static_if_items().for_each(|i| globals(std::slice::from_ref(i), scope, out)),
         }
     }
 }
@@ -864,11 +1031,12 @@ fn globals(items: &[TopLevel], scope: &str, out: &mut Vec<Global>) {
 pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code]) -> Result<Moves, String> {
     let program: Program = jass_rs::parse_with(text, dialect).map_err(|e| format!("line {}: {}", e.line, e.message))?;
     let own = Code::of(&program, None);
-    let Some(at) = own.functions.iter().position(|f| f.name == function) else { return Err(format!("no function {function} in the file")) };
-    let all: Vec<Func> = own.functions.iter().chain(others.iter().flat_map(|c| &c.functions)).cloned().collect();
+    let mut all: Vec<Func> = own.functions.iter().chain(others.iter().flat_map(|c| &c.functions)).cloned().collect();
+    let types = Types::of(std::iter::once(&own).chain(others.iter().copied()).flat_map(|c| &c.types), &mut all);
+    let Some(at) = all.iter().position(|f| f.name == function && f.file.is_none()) else { return Err(format!("no function {function} in the file")) };
     let f = &all[at].f;
     let lines: Vec<&str> = text.split('\n').collect();
-    let end = lines.iter().skip(f.sig.line).position(|l| l.split_whitespace().next() == Some("endfunction")).map(|i| f.sig.line + i + 1).ok_or("the function has no end")?;
+    let end = lines.iter().skip(f.sig.line).position(|l| matches!(l.split_whitespace().next(), Some("endfunction" | "endmethod"))).map(|i| f.sig.line + i + 1).ok_or("the function has no end")?;
     let pad = |line: usize| lines.get(line - 1).map_or("", |l| &l[..l.len() - l.trim_start().len()]).to_string();
     // What's after a `return` isn't run.
     let end = f.body.last().filter(|s| matches!(s, Stmt::Return { .. })).map_or(end, Stmt::line);
@@ -889,12 +1057,36 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code]) -> R
     };
     let named: Vec<&Global> = own.globals.iter().chain(others.iter().flat_map(|c| &c.globals)).collect();
     let private = named.iter().filter(|(n, g)| n.contains('.') && g.modifiers.access == Access::Private).map(|g| g.0.clone()).collect();
-    let mut run = Run { functions: &all, touching: touching(&all), globals: HashMap::new(), private, scopes: Vec::new(), top: 0, made: 0, out, steps: 0 };
+    let libraries = std::iter::once(&own).chain(others.iter().copied()).flat_map(|c| &c.libraries).map(String::as_str).collect();
+    let mut run = Run {
+        functions: &all,
+        touching: touching(&all),
+        globals: HashMap::new(),
+        private,
+        declared: HashMap::new(),
+        elsewhere: structs::elsewhere(&all, at),
+        forgotten: HashSet::new(),
+        types,
+        libraries,
+        scopes: Vec::new(),
+        top: 0,
+        made: 0,
+        out,
+        steps: 0,
+        line: 0,
+        assumed: Vec::new(),
+    };
+    for (name, g) in &named {
+        let scope = &name[..name.len() - g.name.len()];
+        let key = if run.private.contains(name) { name.clone() } else { g.name.clone() };
+        run.declared.entry(key).or_insert((scope.into(), g));
+    }
     // Twice: one may be of another file's, read after it.
     for _ in 0..2 {
         for (name, g) in named.iter().filter(|(_, g)| g.is_constant) {
             run.scopes.push(Scope { library: name[..name.len() - g.name.len()].into(), ..Scope::default() });
             let v = g.initializer.as_ref().and_then(|e| run.value(e, g.line));
+            let v = run.typed(&g.type_name, None, &name[..name.len() - g.name.len()], v);
             let key = run.global(&g.name);
             run.scopes.pop();
             run.globals.insert(key, v);
@@ -905,16 +1097,29 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code]) -> R
     run.out.ops.clear();
     run.out.vars.clear();
     run.out.runs.clear();
+    run.out.held.clear();
     (run.steps, run.made) = (0, 0);
-    let library = all[at].name[..all[at].name.len() - f.sig.name.len()].to_string();
-    // What it's given isn't known.
-    run.scopes.push(Scope { library, vars: locals(f), ..Scope::default() });
+    run.assumed.clear();
+    // What it's given isn't known; a method's `this`: one of its struct's,
+    // what's in it not known.
+    let mut scope = Scope { library: all[at].scope.to_string(), class: all[at].class, vars: locals(f), ..Scope::default() };
+    scope.types.extend(f.sig.params.iter().map(|p| (p.name.clone(), p.type_name.clone())));
+    if let Some(class) = all[at].class.filter(|_| !f.sig.modifiers.is_static) {
+        let this = run.types.given(class);
+        scope.vars.insert("this".into(), Some(this.clone()));
+        run.out.vars.push((0, "this".into(), Some(this)));
+    }
+    run.scopes.push(scope);
     run.block(&f.body);
+    for (line, name) in std::mem::take(&mut run.assumed) {
+        run.note(line, &format!("{name} as it's declared: other code sets it too"));
+    }
+    run.out.held.iter_mut().for_each(|h| h.seen_by(&run.types, all[at].class));
     Ok(run.out.with_tocs(own.tocs.iter().chain(others.iter().flat_map(|c| &c.tocs)).cloned().collect()))
 }
 
 /// The TOCs functions load by a path written there.
-fn tocs(all: &[(String, FunctionDecl)]) -> Vec<String> {
+fn tocs<'a>(all: impl Iterator<Item = &'a (String, FunctionDecl)>) -> Vec<String> {
     fn of(body: &[Stmt], out: &mut Vec<String>) {
         fn load(e: &Expr, out: &mut Vec<String>) {
             if let ExprKind::Call(name, args) = &e.kind {
@@ -930,7 +1135,7 @@ fn tocs(all: &[(String, FunctionDecl)]) -> Vec<String> {
         for s in body {
             match s {
                 Stmt::Call { name, args, .. } => path(name, args, out),
-                Stmt::Set { value: e, .. } | Stmt::Local { initializer: Some(e), .. } => load(e, out),
+                Stmt::Set { value: e, .. } | Stmt::SetMember { value: e, .. } | Stmt::CallMethod { call: e, .. } | Stmt::Local { initializer: Some(e), .. } => load(e, out),
                 Stmt::If { branches, else_branch, .. } => {
                     for (cond, body) in branches {
                         load(cond, out);
@@ -944,7 +1149,7 @@ fn tocs(all: &[(String, FunctionDecl)]) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    all.iter().for_each(|f| of(&f.1.body, &mut out));
+    all.for_each(|f| of(&f.1.body, &mut out));
     out
 }
 
@@ -1180,13 +1385,25 @@ impl Moves {
         if n["made"] != true {
             return name.map(str::to_string);
         }
-        let mut has: HashMap<&str, &Option<Key>> = HashMap::new();
-        for (_, var, key) in self.vars.iter().filter(|v| v.0 <= after) {
-            has.insert(var, key);
+        let is = |k: &Key| n["key"] == *k || Some(k.as_str()) == name;
+        let mut has: HashMap<&str, &Option<Val>> = HashMap::new();
+        for (_, var, v) in self.vars.iter().filter(|v| v.0 <= after) {
+            has.insert(var, v);
         }
-        let mut vars: Vec<&str> = has.iter().filter(|(_, k)| k.as_deref().is_some_and(|k| n["key"] == k || Some(k) == name)).map(|(v, _)| *v).collect();
+        let mut vars: Vec<String> = has.iter().filter(|(_, v)| matches!(v, Some(Val::Frame(k)) if is(k))).map(|(v, _)| v.to_string()).collect();
+        if vars.is_empty() {
+            // A field of an instance a variable has, of a struct.
+            let mut fields: HashMap<(&str, usize, i64), &Held> = HashMap::new();
+            for h in self.held.iter().filter(|h| h.top <= after) {
+                fields.insert((&h.name, h.root, h.id), h);
+            }
+            for h in fields.values().filter(|h| h.frame.as_ref().is_some_and(&is)) {
+                vars.extend(h.of.iter().map(|of| format!("{of}.{}", h.name)));
+                vars.extend(has.iter().filter(|(_, v)| h.sees && matches!(v, Some(Val::Object(c, id)) if h.id == *id && h.family.contains(c))).map(|(v, _)| format!("{v}.{}", h.name)));
+            }
+        }
         vars.sort_unstable();
-        vars.first().copied().or(name).map(str::to_string)
+        vars.into_iter().next().or(name.map(str::to_string))
     }
 
     /// A node's calls.
