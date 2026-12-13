@@ -1652,6 +1652,24 @@ the browser.
 
 ### Reference
 
+- **Frames** (`wc3.fdf.view`, the button in an `.fdf`'s title;
+  `extension/fdf-view.js`, `webview/fdf-view.js`, `editor/src/frames.rs`):
+  a view beside the text of one of the file's frames as the game lays it
+  out in its 0.8 × 0.6 screen, without the game: fdf-rs's definitions and
+  layout (checked against Game.dll's), textures by the skin chosen
+  (`UI\war3skins.txt`, the map's `war3mapSkin.txt` over it), texts in the
+  game's fonts. The files read: the game's `FrameDef.toc`'s, then the
+  `.toc` beside the file that lists it, up to it. It follows the unsaved
+  text; what the game would stop at is said. The tree has every frame,
+  those hidden at first and those nowhere greyed, why in their tooltip.
+  One picked shows its inheritance, size, points and the code that
+  reaches it, and is found in the text (the text's cursor picks too);
+  dragged, resized by a handle, moved by the arrows (Shift: ten times)
+  or given numbers, its own `SetPoint`, `Width`, `Height` change in the
+  text (fdf-rs's `edit.rs`), undone as typing is. A frame whose place
+  code says is drawn in the middle. Not drawn: sprites and models (a
+  grey box), and not compared with the game's picture: how a backdrop's
+  background and edge are tiled, a text's exact place.
 - **In `.fdf`:** go to definition (into the game's archive), references,
   hover (line, place, enclosing frame), rename (the project's frames and
   keys, not the game's); outline as a tree; workspace symbols; completion

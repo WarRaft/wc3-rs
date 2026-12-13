@@ -1,0 +1,496 @@
+// @ts-check
+'use strict'
+
+// The Frames view's page: an FDF's frames drawn in the game's 0.8 by 0.6
+// screen, as `editor/src/frames.rs` lays them out. One picked (here, in
+// the tree, by the text's cursor) shows what it is and its place; dragged,
+// or by its sides' and corners' handles, its place is changed in the text.
+
+;(() => {
+    // @ts-ignore
+    const vscode = acquireVsCodeApi()
+    const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id))
+    const screen = /** @type {HTMLCanvasElement} */ ($('screen'))
+    const g = /** @type {CanvasRenderingContext2D} */ (screen.getContext('2d'))
+    /** The screen's size in the game's units. */
+    const W = 0.8, H = 0.6
+    /** A text's em for its height (`frames.rs`'s `EM`). */
+    const EM = 0.888
+
+    /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[]}} */
+    let data = {frames: [], shown: '', nodes: [], problems: [], textures: [], fonts: []}
+    /** @type {Map<string, ImageBitmap | null>} a texture asked: its picture once it's here */
+    const textures = new Map()
+    /** @type {Map<string, string | null>} a font's family, once it's here */
+    const fonts = new Map()
+    let picked = -1
+    /** Pixels for a unit. */
+    let scale = 1
+    /** @type {null | {from: number[], hold: number[], rect: number[], now: number[], moved: boolean}} */
+    let drag = null
+
+    const num = (/** @type {number} */ v) => String(Math.round(v * 100000) / 100000)
+    const label = (/** @type {any} */ n) => n.name || (n.part ? `${n.part}'s` : 'no name')
+
+    function say(/** @type {string} */ text, error = false) {
+        $('said').textContent = text
+        $('said').className = error ? 'error' : ''
+    }
+
+    // ---- what's drawn
+
+    const x = (/** @type {number} */ v) => v * scale
+    const y = (/** @type {number} */ v) => (H - v) * scale
+
+    const picture = (/** @type {string | null | undefined} */ file) => (file ? textures.get(file) ?? null : null)
+
+    /** An image's part tiled over a rectangle (`size`: a tile's side). */
+    function tiled(/** @type {ImageBitmap} */ img, /** @type {number[]} */ [l, t, w, h], /** @type {number} */ size) {
+        g.save()
+        g.beginPath()
+        g.rect(l, t, w, h)
+        g.clip()
+        for (let py = t; py < t + h; py += size) for (let px = l; px < l + w; px += size) g.drawImage(img, px, py, size, size)
+        g.restore()
+    }
+
+    function backdrop(/** @type {any} */ d, /** @type {number[]} */ [l, b, r, t]) {
+        const bg = picture(d.background)
+        if (bg) {
+            const [a = 0, e = a, f = a, c = a] = d.insets
+            const box = [x(l + a), y(t - e), x(r - l - a - c), x(t - b - e - f)]
+            if (box[2] > 0 && box[3] > 0) {
+                if (d.tile && d.size > 0) tiled(bg, box, x(d.size))
+                else if (d.mirrored) {
+                    g.save()
+                    g.translate(box[0] + box[2], box[1])
+                    g.scale(-1, 1)
+                    g.drawImage(bg, 0, 0, box[2], box[3])
+                    g.restore()
+                } else g.drawImage(bg, box[0], box[1], box[2], box[3])
+            }
+        }
+        const edge = picture(d.edge)
+        const s = x(d.cornerSize ?? 0)
+        if (!edge || s <= 0) return
+        // Eight squares side by side: the left, right, top, bottom sides
+        // (the last two turned), the corners UL, UR, BL, BR.
+        const flags = new Set(d.corners.split('|'))
+        const cell = edge.width / 8
+        const [px, py, w, h] = [x(l), y(t), x(r - l), x(t - b)]
+        const part = (/** @type {number} */ i, /** @type {number} */ dx, /** @type {number} */ dy, /** @type {number} */ dw, /** @type {number} */ dh) => g.drawImage(edge, i * cell, 0, cell, edge.height, dx, dy, dw, dh)
+        /** A side: squares along it, the last cut. */
+        const side = (/** @type {number} */ i, /** @type {number} */ dx, /** @type {number} */ dy, /** @type {number} */ long, /** @type {boolean} */ across) => {
+            if (long <= 0) return
+            g.save()
+            g.beginPath()
+            if (across) g.rect(dx, dy, long, s)
+            else g.rect(dx, dy, s, long)
+            g.clip()
+            if (across) {
+                // A quarter turn clockwise: the square's left is the top.
+                g.translate(dx, dy)
+                g.rotate(Math.PI / 2)
+                for (let at = 0; at < long; at += s) part(i, 0, -at - s, s, s)
+            } else for (let at = 0; at < long; at += s) part(i, dx, dy + at, s, s)
+            g.restore()
+        }
+        if (flags.has('L')) side(0, px, py + s, h - 2 * s, false)
+        if (flags.has('R')) side(1, px + w - s, py + s, h - 2 * s, false)
+        if (flags.has('T')) side(2, px + s, py, w - 2 * s, true)
+        if (flags.has('B')) side(3, px + s, py + h - s, w - 2 * s, true)
+        if (flags.has('UL')) part(4, px, py, s, s)
+        if (flags.has('UR')) part(5, px + w - s, py, s, s)
+        if (flags.has('BL')) part(6, px, py + h - s, s, s)
+        if (flags.has('BR')) part(7, px + w - s, py + h - s, s, s)
+    }
+
+    const css = (/** @type {number[]} */ c) => `rgba(${c.slice(0, 3).map(v => Math.round(v * 255)).join(',')},${c[3] ?? 1})`
+
+    /** A text's lines of coloured pieces, broken at `width`. */
+    function pieces(/** @type {string} */ text, /** @type {string} */ color, /** @type {number} */ width) {
+        /** @type {{text: string, color: string}[][]} */
+        const lines = [[]]
+        let now = color
+        for (const part of text.split(/(\|[cC][0-9a-fA-F]{8}|\|[rR]|\|[nN]|\n)/)) {
+            if (/^\|c/i.test(part)) now = `#${part.slice(4)}`
+            else if (/^\|r$/i.test(part)) now = color
+            else if (/^(\|n|\n)$/i.test(part)) lines.push([])
+            else for (const word of part.split(/(?<= )/)) if (word) {
+                const line = lines[lines.length - 1]
+                const long = line.reduce((n, p) => n + g.measureText(p.text).width, 0)
+                if (line.length && width > 0 && long + g.measureText(word.trimEnd()).width > width + 1) lines.push([{text: word, color: now}])
+                else line.push({text: word, color: now})
+            }
+        }
+        return lines
+    }
+
+    function text(/** @type {any} */ d, /** @type {number[]} */ [l, b, r, t]) {
+        if (!d.text) return
+        const high = x(d.height)
+        g.font = `${high * EM}px ${fonts.get(d.font.toLowerCase()) ?? 'serif'}`
+        g.textBaseline = 'middle'
+        const lines = pieces(d.text, css(d.color), x(r - l))
+        const [ox = 0, oy = 0] = d.offset
+        const all = lines.length * high
+        const top = d.v === 'JUSTIFYTOP' ? y(t) : d.v === 'JUSTIFYBOTTOM' ? y(b) - all : (y(t) + y(b)) / 2 - all / 2
+        lines.forEach((line, i) => {
+            const long = line.reduce((n, p) => n + g.measureText(p.text).width, 0)
+            let at = (d.h === 'JUSTIFYCENTER' ? (x(l) + x(r)) / 2 - long / 2 : d.h === 'JUSTIFYRIGHT' ? x(r) - long : x(l)) + x(ox)
+            const mid = top + (i + 0.5) * high - x(oy)
+            for (const p of line) {
+                if (d.shadow) {
+                    g.fillStyle = css(d.shadow)
+                    g.fillText(p.text, at + x(d.shadowOffset[0] ?? 0), mid - x(d.shadowOffset[1] ?? 0))
+                }
+                g.fillStyle = p.color
+                g.fillText(p.text, at, mid)
+                at += g.measureText(p.text).width
+            }
+        })
+    }
+
+    const LAYERS = ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT']
+
+    /** A node's children in the order the game draws them: a simple
+     * frame's art by its layers, a control's backdrop under its text. */
+    function children(/** @type {number} */ i) {
+        const order = (/** @type {any} */ n) => n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : 6
+        return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || a.k - b.k).map(c => c.k)
+    }
+
+    function node(/** @type {number} */ i) {
+        const n = data.nodes[i]
+        if (!n.shown) return
+        if (n.rect && n.draw) {
+            const d = n.draw
+            if (d.kind === 'backdrop') backdrop(d, n.rect)
+            else if (d.kind === 'text') text(d, n.rect)
+            else if (d.kind === 'texture' || d.kind === 'highlight') {
+                const img = picture(d.file)
+                const [l, b, r, t] = n.rect
+                if (img) {
+                    g.save()
+                    if (d.add || d.blend === 'ADD') g.globalCompositeOperation = 'lighter'
+                    const [u0 = 0, u1 = 1, v0 = 0, v1 = 1] = d.coords ?? []
+                    g.drawImage(img, u0 * img.width, v0 * img.height, (u1 - u0) * img.width, (v1 - v0) * img.height, x(l), y(t), x(r - l), x(t - b))
+                    g.restore()
+                }
+            } else if (d.kind === 'model') {
+                const [l, b, r, t] = n.rect
+                g.fillStyle = 'rgba(120,120,160,.25)'
+                g.fillRect(x(l), y(t), x(r - l), x(t - b))
+            }
+        }
+        for (const c of children(i)) node(c)
+    }
+
+    /** Where the picked one is now (being dragged). */
+    const place = () => (drag ? drag.now : data.nodes[picked]?.rect)
+
+    function draw() {
+        const box = /** @type {HTMLElement} */ (screen.parentElement).getBoundingClientRect()
+        const dpr = window.devicePixelRatio || 1
+        const wide = Math.max(80, Math.min(box.width - 16, (box.height - 16) * W / H))
+        screen.style.width = `${wide}px`
+        screen.style.height = `${wide * H / W}px`
+        screen.style.left = `${(box.width - wide) / 2}px`
+        screen.style.top = `${(box.height - wide * H / W) / 2}px`
+        const px = Math.round(wide * dpr)
+        if (screen.width !== px) {
+            screen.width = px
+            screen.height = Math.round(px * H / W)
+        }
+        scale = screen.width / W
+        g.fillStyle = '#20242c'
+        g.fillRect(0, 0, screen.width, screen.height)
+        if (data.nodes.length) node(0)
+        g.lineWidth = dpr
+        if ($('borders').checked) {
+            g.strokeStyle = 'rgba(90,170,255,.45)'
+            for (const n of data.nodes) if (n.rect && shownNow(n)) outline(n.rect)
+        }
+        const at = place()
+        if (at) {
+            g.strokeStyle = '#ffd24a'
+            g.lineWidth = 2 * dpr
+            outline(at)
+            if (movable(picked)) {
+                g.fillStyle = '#ffd24a'
+                for (const [hx, hy] of handles(at)) g.fillRect(x(hx) - 3 * dpr, y(hy) - 3 * dpr, 6 * dpr, 6 * dpr)
+            }
+        }
+    }
+
+    const outline = (/** @type {number[]} */ [l, b, r, t]) => g.strokeRect(x(l), y(t), x(r - l), x(t - b))
+
+    /** Shown, and all it's in. */
+    function shownNow(/** @type {any} */ n) {
+        for (let at = n; at; at = at.parent === null ? null : data.nodes[at.parent]) if (!at.shown) return false
+        return true
+    }
+
+    // ---- the tree and what's picked
+
+    function tree() {
+        const root = $('tree')
+        root.replaceChildren()
+        const add = (/** @type {number} */ i, /** @type {number} */ deep) => {
+            const n = data.nodes[i]
+            const row = document.createElement('div')
+            row.className = `row${i === picked ? ' picked' : ''}${shownNow(n) ? '' : ' hidden-frame'}${n.rect ? '' : ' nowhere'}`
+            row.style.paddingLeft = `${8 + deep * 14}px`
+            row.dataset.node = String(i)
+            row.append(`${label(n)} `, Object.assign(document.createElement('span'), {className: 'kind', textContent: n.kind + (n.part && n.name ? ` · ${n.part}` : '')}))
+            if (!n.rect) row.title = 'Nowhere\nIts points and size don\'t say where it is: the game doesn\'t draw it'
+            else if (!n.shown) row.title = 'Hidden at first\nThe control shows it when it\'s pushed, disabled, under the mouse ...'
+            root.append(row)
+            data.nodes.forEach((c, k) => c.parent === i && add(k, deep + 1))
+        }
+        if (data.nodes.length) add(0, 0)
+    }
+
+    function pick(/** @type {number} */ i, reveal = false) {
+        picked = i
+        for (const r of $('tree').children) r.classList.toggle('picked', r.dataset.node === String(i))
+        $('tree').querySelector('.picked')?.scrollIntoView({block: 'nearest'})
+        info()
+        draw()
+        if (reveal && i >= 0 && data.nodes[i].own) vscode.postMessage({type: 'reveal', span: data.nodes[i].span})
+    }
+
+    /** Can the view change its place: it's this file's, it has points to
+     * other frames, no control lays it out. */
+    function movable(/** @type {number} */ i) {
+        const n = data.nodes[i]
+        return !!n && n.own && !n.part && !!n.rect && n.points.length > 0 && n.points.every((/** @type {any} */ p) => p.to && p.said)
+    }
+
+    /** The code that reaches it. */
+    function reach(/** @type {any} */ n) {
+        if (n.parent === null) {
+            const simple = /^SIMPLE/i.test(n.kind)
+            return simple ? `BlzCreateSimpleFrame("${n.name}", parent, 0)` : `BlzCreateFrame("${n.name}", parent, 0, 0)`
+        }
+        if (n.kind === 'Texture' || n.kind === 'String' || n.name) return `BlzGetFrameByName("${n.name ?? ''}", 0)`
+        return null
+    }
+
+    function info() {
+        const n = data.nodes[picked]
+        const root = $('info')
+        root.replaceChildren()
+        if (!n) return
+        const line = (/** @type {(string | Node)[]} */ ...parts) => {
+            const l = document.createElement('div')
+            l.className = 'line'
+            l.append(...parts)
+            root.append(l)
+        }
+        const dim = (/** @type {string} */ t) => Object.assign(document.createElement('span'), {className: 'dim', textContent: t})
+        root.append(Object.assign(document.createElement('h3'), {textContent: `${label(n)} (${n.kind})`}))
+        if (n.chain.length) line(dim('inherits'), n.chain.join(' › '))
+        const field = (/** @type {number} */ v, /** @type {string} */ title, /** @type {((v: number) => void) | null} */ set) => {
+            const f = Object.assign(document.createElement('input'), {value: num(v), title, disabled: !set})
+            f.addEventListener('change', () => Number.isFinite(Number(f.value)) && f.value.trim() && set?.(Number(f.value)))
+            return f
+        }
+        const own = n.own && !n.part
+        line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
+        for (const p of n.points) {
+            const set = own && p.to && p.said
+            const moved = (/** @type {string} */ k) => set ? (/** @type {number} */ v) => change([{...p, [k]: v}], [null, null]) : null
+            line(dim(`${p.point} to`), p.to === null ? 'the screen' : p.to || 'its control', dim(p.to === null ? '' : p.toPoint), field(p.x, 'Right, in the screen\'s 0.8', moved('x')), field(p.y, 'Up, in the screen\'s 0.6', moved('y')))
+            if (p.to && p.node === null) line(dim(`"${p.to}" isn't in this frame: the game looks for it when the frame is made`))
+        }
+        if (!n.points.length) line(dim('no points: ' + (n.parent === null ? 'code says where it goes (here: the middle)' : 'nowhere')))
+        const code = reach(n)
+        if (code) line(Object.assign(document.createElement('code'), {textContent: code}))
+        else line(dim('copied by INHERITS WITHCHILDREN: code can\'t reach it by name'))
+        if (!n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
+    }
+
+    /** The picked one's place changed in the text. */
+    function change(/** @type {any[]} */ points, /** @type {(number | null)[]} */ size) {
+        const n = data.nodes[picked]
+        vscode.postMessage({type: 'place', change: {at: n.span.slice(0, 2), points: points.map(p => ({point: p.point, to: p.to, toPoint: p.toPoint, x: p.x, y: p.y})), size}})
+    }
+
+    // ---- the mouse
+
+    /** The handles of a rectangle: where, and the sides each holds (left, bottom, right, top). */
+    function handles(/** @type {number[]} */ [l, b, r, t]) {
+        const [cx, cy] = [(l + r) / 2, (b + t) / 2]
+        return /** @type {[number, number, number[]][]} */ ([[l, t, [1, 0, 0, 1]], [cx, t, [0, 0, 0, 1]], [r, t, [0, 0, 1, 1]], [l, cy, [1, 0, 0, 0]], [r, cy, [0, 0, 1, 0]], [l, b, [1, 1, 0, 0]], [cx, b, [0, 1, 0, 0]], [r, b, [0, 1, 1, 0]]])
+    }
+
+    /** The mouse in the game's units. */
+    function at(/** @type {MouseEvent} */ e) {
+        const r = screen.getBoundingClientRect()
+        return [(e.clientX - r.left) / r.width * W, H - (e.clientY - r.top) / r.height * H]
+    }
+
+    const inside = (/** @type {number[]} */ [l, b, r, t], /** @type {number[]} */ [px, py]) => px >= l && px <= r && py >= b && py <= t
+
+    /** The frame under the mouse: the smallest shown there, a control for its parts. */
+    function under(/** @type {number[]} */ p) {
+        let best = -1
+        let area = Infinity
+        data.nodes.forEach((n, i) => {
+            if (!n.rect || !shownNow(n) || !inside(n.rect, p)) return
+            const a = (n.rect[2] - n.rect[0]) * (n.rect[3] - n.rect[1])
+            if (a <= area && !(n.part && n.parent !== null)) [best, area] = [i, a]
+        })
+        return best
+    }
+
+    function held(/** @type {number[]} */ p) {
+        const r = place()
+        if (!r || !movable(picked)) return null
+        const near = 6 * (window.devicePixelRatio || 1) / scale
+        return handles(r).find(([hx, hy]) => Math.abs(hx - p[0]) <= near && Math.abs(hy - p[1]) <= near)?.[2] ?? null
+    }
+
+    screen.addEventListener('mousedown', e => {
+        if (e.button) return
+        const p = at(e)
+        const hold = held(p)
+        if (!hold) {
+            const r = place()
+            // The picked one again, when it's what's dragged (what's in it picked by a click).
+            const i = under(p)
+            if (!(r && inside(r, p) && e.altKey)) pick(i, true)
+        }
+        const r = place()
+        if (movable(picked) && r) drag = {from: p, hold: hold ?? [1, 1, 1, 1], rect: r, now: r, moved: false}
+        screen.focus()
+    })
+    window.addEventListener('mousemove', e => {
+        const p = at(e)
+        if (!drag) {
+            const hold = held(p)
+            screen.style.cursor = hold ? (hold[0] + hold[2] && hold[1] + hold[3] ? (hold[0] === hold[3] ? 'nwse-resize' : 'nesw-resize') : hold[0] + hold[2] ? 'ew-resize' : 'ns-resize') : ''
+            return
+        }
+        const by = [p[0] - drag.from[0], p[1] - drag.from[1]]
+        drag.now = drag.rect.map((v, k) => v + drag.hold[k] * by[k % 2])
+        drag.moved = drag.moved || Math.hypot(...by) * scale > 3
+        if (drag.moved) draw()
+    })
+    window.addEventListener('mouseup', () => {
+        const d = drag
+        drag = null
+        if (d?.moved) to(d.rect, d.now)
+    })
+
+    const POINTS = ['TOPLEFT', 'TOP', 'TOPRIGHT', 'LEFT', 'CENTER', 'RIGHT', 'BOTTOMLEFT', 'BOTTOM', 'BOTTOMRIGHT']
+
+    /** The picked one from a rectangle to another: each of its points by
+     * as much as it goes, its size where its points don't say it. */
+    function to(/** @type {number[]} */ was, /** @type {number[]} */ now) {
+        const n = data.nodes[picked]
+        const where = (/** @type {number[]} */ [l, b, r, t], /** @type {string} */ point) => {
+            const i = POINTS.indexOf(point)
+            return [[l, (l + r) / 2, r][i % 3], [t, (t + b) / 2, b][Math.floor(i / 3)]]
+        }
+        const round = (/** @type {number} */ v) => Math.round(v * 10000) / 10000
+        const points = n.points.map((/** @type {any} */ p) => {
+            const [a, b] = [where(was, p.point), where(now, p.point)]
+            return {...p, x: Math.abs(b[0] - a[0]) < 1e-7 ? p.x : round(p.x + b[0] - a[0]), y: Math.abs(b[1] - a[1]) < 1e-7 ? p.y : round(p.y + b[1] - a[1])}
+        }).filter((/** @type {any} */ p, /** @type {number} */ i) => p.x !== n.points[i].x || p.y !== n.points[i].y)
+        const size = [0, 1].map(k => {
+            const long = now[k + 2] - now[k]
+            const sides = new Set(n.points.map((/** @type {any} */ p) => k ? Math.floor(POINTS.indexOf(p.point) / 3) : POINTS.indexOf(p.point) % 3))
+            return sides.size < 2 && Math.abs(long - (was[k + 2] - was[k])) > 1e-6 ? Math.max(0.001, round(Math.abs(long))) : null
+        })
+        if (points.length || size.some(s => s !== null)) change(points, size)
+        draw()
+    }
+
+    screen.addEventListener('keydown', e => {
+        const step = e.shiftKey ? 0.01 : 0.001
+        const by = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step]}[e.key]
+        const r = place()
+        if (by && r && movable(picked)) {
+            e.preventDefault()
+            to(r, r.map((v, k) => v + by[k % 2]))
+        } else if (e.key === 'Escape') pick(-1)
+        else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+            e.preventDefault()
+            vscode.postMessage({type: e.shiftKey ? 'redo' : 'undo'})
+        }
+    })
+
+    $('tree').addEventListener('click', (/** @type {MouseEvent} */ e) => {
+        const row = /** @type {HTMLElement} */ (e.target).closest('.row')
+        if (row) pick(Number(/** @type {HTMLElement} */ (row).dataset.node), true)
+    })
+    $('frame').addEventListener('change', () => vscode.postMessage({type: 'show', frame: $('frame').value}))
+    $('race').addEventListener('change', () => vscode.postMessage({type: 'race', race: $('race').value}))
+    $('borders').addEventListener('change', draw)
+    new ResizeObserver(draw).observe(/** @type {Element} */ (screen.parentElement))
+
+    /** The deepest node of this file the text's cursor is in. */
+    function inText(/** @type {number[]} */ [line, col]) {
+        let best = -1
+        data.nodes.forEach((n, i) => {
+            const [l, c, el, ec] = n.span
+            if (n.own && (line > l || line === l && col >= c) && (line < el || line === el && col <= ec)) best = i
+        })
+        return best
+    }
+
+    window.addEventListener('message', async ({data: m}) => {
+        switch (m.type) {
+            case 'frames': {
+                // The same one picked still: by its place in the tree of the same frame.
+                const same = m.data.shown === data.shown && data.nodes[picked]?.name === m.data.nodes[picked]?.name
+                data = {textures: [], fonts: [], ...m.data}
+                $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
+                for (const t of data.textures) if (!textures.has(t)) {
+                    textures.set(t, null)
+                    vscode.postMessage({type: 'texture', file: t})
+                }
+                for (const f of data.fonts) if (!fonts.has(f)) {
+                    fonts.set(f, null)
+                    vscode.postMessage({type: 'font', file: f})
+                }
+                if (data.problems.length) say(`line ${data.problems[0].span[0]}: ${data.problems[0].message}${data.problems.length > 1 ? ` (and ${data.problems.length - 1} more)` : ''}`, true)
+                else say(data.nodes.length ? '' : 'no frames in this file')
+                tree()
+                pick(m.cursor ? inText(m.cursor) : same ? picked : data.nodes.length ? 0 : -1)
+                break
+            }
+            case 'cursor': {
+                const i = inText(m.at)
+                if (i >= 0 && i !== picked && !drag) pick(i)
+                break
+            }
+            case 'texture':
+                if (m.data) textures.set(m.file, await createImageBitmap(new Blob([m.data], {type: 'image/png'})))
+                draw()
+                break
+            case 'font':
+                if (m.data) {
+                    const family = `game${fonts.size}${m.file.replace(/\W/g, '')}`
+                    document.fonts.add(await new FontFace(family, new Uint8Array(m.data).buffer).load())
+                    fonts.set(m.file, family)
+                }
+                draw()
+                break
+            case 'error':
+                say(m.message, true)
+                break
+            // For the tests: a frame picked by its name, dragged by as much.
+            case 'test': {
+                const i = data.nodes.findIndex(n => n.name === m.name)
+                pick(i)
+                const r = place()
+                if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))
+                break
+            }
+        }
+    })
+    vscode.postMessage({type: 'ready'})
+})()

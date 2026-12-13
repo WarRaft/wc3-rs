@@ -78,6 +78,12 @@ pub const READ_ANSWER: u8 = 14;
 /// PNG, or `0` and why not.
 pub const THUMB: u8 = 15;
 pub const THUMBED: u8 = 16;
+/// An FDF file's frames (the Frames view, [`crate::frames`]): `id`, the
+/// file, its text, the frame to show (empty: the first), the race whose
+/// skin; then, when it's an edit, the change (JSON, `frames::place`). Its
+/// answer ([`FRAMED`]): `id`, `1` and the JSON, or `0` and why not.
+pub const FRAMES: u8 = 17;
+pub const FRAMED: u8 = 18;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -91,10 +97,11 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES), body))) => {
                 let frames = match kind {
                     LIST | READ | THUMB => vec![viewer.storage_answer(kind, &body)],
                     VIEW => viewer.answer(&body),
+                    FRAMES => vec![viewer.frames_answer(&body)],
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
                     PACK => vec![pack_answer(&body)],
@@ -275,6 +282,21 @@ impl Viewer {
         };
         self.hd = None;
         out
+    }
+
+    /// The answer to a [`FRAMES`] body.
+    pub fn frames_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, file) = (text(0), text(1));
+        let said = match text(5) {
+            change if !change.is_empty() => serde_json::from_str(&change).map_err(|e| e.to_string()).and_then(|c| crate::frames::place(&text(2), &c)),
+            _ => Ok(crate::frames::view(self.game(Path::new(&file)).0, Path::new(&file), &text(2), &text(3), &text(4))),
+        };
+        match said {
+            Ok(v) => frame(FRAMED, &[id.as_bytes(), b"1", v.to_string().as_bytes()]),
+            Err(e) => frame(FRAMED, &[id.as_bytes(), b"0", e.as_bytes()]),
+        }
     }
 
     /// The answer to a [`SOUND`] body.

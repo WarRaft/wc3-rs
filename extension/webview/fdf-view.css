@@ -1,0 +1,141 @@
+/* The Frames view's page (fdf-view.js). */
+
+html, body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    color: var(--vscode-foreground);
+    background: var(--vscode-editor-background);
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+}
+
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--vscode-panel-border, #333);
+}
+
+.bar label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+select, input:not([type=checkbox]) {
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    padding: 2px 4px;
+    font: inherit;
+}
+
+#said {
+    color: var(--vscode-descriptionForeground);
+}
+
+#said.error {
+    color: var(--vscode-errorForeground);
+}
+
+.main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.side {
+    width: 290px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--vscode-panel-border, #333);
+}
+
+#tree {
+    flex: 1;
+    overflow: auto;
+    padding: 4px 0;
+}
+
+.row {
+    padding: 1px 8px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.row:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.row.picked {
+    color: var(--vscode-list-activeSelectionForeground);
+    background: var(--vscode-list-activeSelectionBackground);
+}
+
+.row.hidden-frame, .row.nowhere {
+    opacity: 0.55;
+}
+
+.row .kind, .dim {
+    color: var(--vscode-descriptionForeground);
+}
+
+.row.picked .kind {
+    color: inherit;
+}
+
+#info {
+    max-height: 50%;
+    overflow: auto;
+    padding: 8px;
+    border-top: 1px solid var(--vscode-panel-border, #333);
+}
+
+#info:empty {
+    display: none;
+}
+
+#info h3 {
+    margin: 0 0 4px;
+    font-size: 1em;
+    user-select: text;
+}
+
+#info .line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    margin: 4px 0;
+}
+
+#info input {
+    width: 66px;
+}
+
+#info code {
+    user-select: text;
+    font-family: var(--vscode-editor-font-family);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.stage {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+}
+
+#screen {
+    position: absolute;
+    outline: none;
+}

@@ -29,11 +29,11 @@ const SOUND = 7
 const SOUNDED = 8
 const PACK = 9
 const PACKED = 10
-/** The storage explorer's: `viewer::LIST`, `READ`, `THUMB` and their answers. */
+/** The storage explorer's: `viewer::LIST`, `READ`, `THUMB` and their answers; the Frames view's (`viewer::FRAMED`). */
 const LIST = 11
 const READ = 13
 const THUMB = 15
-const STORAGE_ANSWERS = new Set([12, 14, 16])
+const STORAGE_ANSWERS = new Set([12, 14, 16, 18])
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024

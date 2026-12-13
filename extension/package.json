@@ -195,6 +195,12 @@
         "icon": "$(library)"
       },
       {
+        "command": "wc3.fdf.view",
+        "title": "Frames",
+        "category": "WC3",
+        "icon": "$(layout)"
+      },
+      {
         "command": "wc3.model.open",
         "title": "Open in Model Viewer",
         "category": "WC3",
@@ -937,6 +943,11 @@
         {
           "command": "wc3.model.convert",
           "when": "editorLangId == mdl || editorLangId == mdx",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.fdf.view",
+          "when": "editorLangId == fdf",
           "group": "navigation"
         },
         {
