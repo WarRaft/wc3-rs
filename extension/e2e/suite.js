@@ -137,6 +137,11 @@ async function steps(only) {
             await sleep(500)
             await vscode.commands.executeCommand('workbench.action.maximizeEditorHideSidebar')
             await sleep(4000)
+            const full = find('CodeAreaFull').draw.lines
+            check(full.under === 0 && full.more === 6 && find('CodeAreaEarly').draw.lines.under === 1 && find('CodeAreaFirst').draw.lines.under === 5, 'text areas scrolled by the code')
+            // The wheel's turn over one.
+            await view.post({type: 'test', name: 'CodeAreaFull', wheel: 4})
+            await sleep(500)
             await shot('code-frames')
             const document = await view.code()
             const was = document.getText()

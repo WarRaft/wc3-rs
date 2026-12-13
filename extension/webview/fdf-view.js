@@ -141,11 +141,12 @@
         const high = x(d.height)
         g.font = `${high * EM}px ${fonts.get(d.font.toLowerCase()) ?? 'serif'}`
         g.textBaseline = 'middle'
-        // A text area's: the last of its lines, each in its place.
+        // A text area's: those seen of its lines, each in its place.
         const area = d.lines
         let lines = pieces(d.text, css(d.color), x(area ? area.wide : r - l))
         if (area) {
-            lines = area.most > 0 ? lines.slice(-area.most) : []
+            const last = Math.max(Math.min(area.most, lines.length), lines.length - area.under)
+            lines = lines.slice(Math.max(0, last - area.most), last)
             l += area.inset
             t -= area.inset
         }
@@ -559,6 +560,59 @@
         return best
     }
 
+    /** Text areas the wheel scrolled: what the code said then, how many
+     * lines are under those seen now. */
+    /** @type {Map<string, {said: number, under: number}>} */
+    const scrolled = new Map()
+    const areaKey = (/** @type {any} */ n) => `${n.code ?? n.name}`
+
+    /** A text area's lines seen with as many under them, its thumb there. */
+    function scrollTo(/** @type {any} */ n, /** @type {number} */ under) {
+        const l = n.draw.lines
+        const by = (under - l.under) / l.more * l.run
+        l.under = under
+        if (l.thumb === null) return
+        const move = (/** @type {number} */ i) => {
+            const r = data.nodes[i].rect
+            if (r) data.nodes[i].rect = [r[0], r[1] + by, r[2], r[3] + by]
+            data.nodes.forEach((c, k) => c.parent === i && move(k))
+        }
+        move(l.thumb)
+    }
+
+    /** The areas as they were scrolled, unless the code's said another. */
+    function scrollAgain() {
+        for (const n of data.nodes) {
+            const l = n.draw?.lines
+            const was = l && scrolled.get(areaKey(n))
+            if (!was) continue
+            if (was.said !== l.under || !l.more) scrolled.delete(areaKey(n))
+            else scrollTo(n, Math.min(was.under, l.more))
+        }
+    }
+
+    /** A line a notch, as the game's; a trackpad's small turns together. */
+    let turned = 0
+    function wheel(/** @type {any} */ n, /** @type {number} */ lines) {
+        const l = n.draw.lines
+        const under = Math.max(0, Math.min(l.more, l.under + lines))
+        if (under === l.under) return
+        scrolled.set(areaKey(n), {said: scrolled.get(areaKey(n))?.said ?? l.under, under})
+        scrollTo(n, under)
+        draw()
+    }
+    screen.addEventListener('wheel', e => {
+        const p = at(e)
+        const n = data.nodes.findLast(n => n.rect && n.draw?.lines?.more > 0 && shownNow(n) && inside(n.rect, p))
+        if (!n) return
+        e.preventDefault()
+        turned -= e.deltaMode ? Math.sign(e.deltaY) * 40 : e.deltaY
+        const lines = Math.trunc(turned / 40)
+        turned -= lines * 40
+        // (A mouse's notch is 100 or so in one turn.)
+        if (lines) wheel(n, Math.abs(e.deltaY) >= 100 ? Math.sign(lines) : lines)
+    }, {passive: false})
+
     function held(/** @type {number[]} */ p) {
         const r = place()
         if (!r || !movable(picked)) return null
@@ -673,6 +727,7 @@
                 // The same one picked still: by its place in the tree of the same frame.
                 const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
                 data = {textures: [], fonts: [], ...m.data}
+                scrollAgain()
                 models?.set(data.nodes, m.anew)
                 if (data.units) units()
                 else $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
@@ -739,6 +794,11 @@
             case 'test': {
                 const i = data.nodes.findIndex(n => m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
+                if (m.wheel) {
+                    const [[l, b, r, t], box] = [data.nodes[i].rect, screen.getBoundingClientRect()]
+                    const over = {clientX: box.left + (l + r) / 2 / W * box.width, clientY: box.top + (1 - (t + b) / 2 / H) * box.height}
+                    for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...over, deltaY: -100, cancelable: true}))
+                }
                 const r = place()
                 if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))
                 break

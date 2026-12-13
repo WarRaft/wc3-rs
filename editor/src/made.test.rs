@@ -70,6 +70,24 @@ fn the_codes_frames_are_the_games() {
     // The game's own simple frames' levels, by their names.
     if let Ok(all) = std::fs::read(tree_file.with_file_name("all.json")) {
         let all: Vec<Value> = serde_json::from_slice(&all).unwrap();
+        // The text areas' lines seen (theirs is "Line 1", "Line 2" ...).
+        let mut areas = 0;
+        for f in all.iter().filter(|f| f["class"] == "CTextArea" && f["name"].as_str().is_some_and(|n| n.starts_with("Code"))) {
+            let seen: Vec<&str> = all.iter().filter(|g| g["parent"] == f["id"] && g["class"] == "CTextFrame").filter_map(|g| g["text"].as_str()).collect();
+            let n = nodes.iter().find(|n| n["name"] == f["name"]).unwrap();
+            if !seen[0].starts_with("Line") || f["name"] == "CodeAreaLate" || f["name"] == "CodeAreaAdded" {
+                // (Scrolled, added to by a timer's function.)
+                continue;
+            }
+            areas += 1;
+            let l = &n["draw"]["lines"];
+            let first = 1 + (l["more"].as_f64().unwrap() - l["under"].as_f64().unwrap()) as usize;
+            let ours: Vec<String> = (first..first + l["most"].as_u64().unwrap() as usize).map(|k| format!("Line {k}")).collect();
+            if ours != seen {
+                differ.push(format!("{}: {seen:?} in the game, here {ours:?}", f["name"]));
+            }
+        }
+        assert_eq!(areas, 3);
         let mut compared = 0;
         for n in v["nodes"].as_array().unwrap().iter().filter(|n| n["simple"] == true && n["made"] != true) {
             let same = |f: &&Value| f["simple"] == true && (n["name"].is_string() && f["name"] == n["name"] || f["origin"]["kind"].as_str().is_some_and(|k| n["code"] == format!("BlzGetOriginFrame({k}, {})", f["origin"]["index"])));

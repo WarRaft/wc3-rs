@@ -26,7 +26,8 @@ struct Look {
     decorated: bool,
     /// Its text as the code gave it (no `StringList`'s name).
     text: Option<String>,
-    /// A bar's least, most and value.
+    /// A bar's least, most and value; a text area's: how many lines are
+    /// under those seen.
     bar: [f64; 3],
     color: Option<u32>,
     enabled: bool,
@@ -182,7 +183,7 @@ impl<'a> Made<'a> {
             nodes.push(v);
             let decorated = n.prop("DecorateFileNames").is_some() || matches!(&n.what, Is::Art(_)) && n.parent.is_some_and(|p| made[p].prop("DecorateFileNames").is_some());
             let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
-            let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else { [0.0, 100.0, 50.0] };
+            let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "TEXTAREA")) { [0.0; 3] } else { [0.0, 100.0, 50.0] };
             self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, color: None, enabled: true });
         }
         crate::console::levels(nodes);
@@ -458,6 +459,8 @@ impl<'a> Made<'a> {
                     }
                 }
             }
+            // As the game keeps it when its lines are counted (`area`).
+            Set::Value(v) if self.is(i, "TEXTAREA") => self.looks.get_mut(&i).expect("made").bar[2] = v.max(0.0),
             Set::Value(_) | Set::Range(..) if !["SIMPLESTATUSBAR", "STATUSBAR", "SLIDER"].iter().any(|k| self.is(i, k)) => self.note(line, format!("a {kind}'s value isn't shown here")),
             Set::Value(v) => {
                 let b = &mut self.looks.get_mut(&i).expect("made").bar;
@@ -536,16 +539,21 @@ impl<'a> Made<'a> {
         }
     }
 
-    /// A text area's lines, the last of them.
+    /// A text area's lines, those seen of them.
     fn drawn_lines(&mut self, nodes: &[Value], i: usize) -> Value {
         let l = &self.looks[&i];
         let Some((text, (inset, high, wide, seen))) = l.text.as_ref().filter(|t| !t.is_empty()).zip(self.lines(nodes, i)) else { return Value::Null };
         let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
         let scale = nodes[i]["scale"].as_f64().unwrap_or(1.0);
-        let most = l.node.prop("TextAreaMaxLines").and_then(|p| p.numbers().first().copied()).filter(|n| *n > 0.0).map_or(seen, |n| seen.min(n as usize));
+        // How many there are, how many under those seen; its bar's thumb
+        // and how far it goes (the view scrolls it).
+        let [_, under, v] = l.bar;
+        let most = seen.min(self.most_lines(i));
+        let thumb = self.part(nodes, i, "TextAreaScrollBar").and_then(|c| Some((self.part(nodes, c, "SliderThumbButtonFrame")?, c)));
+        let run = thumb.and_then(|(t, c)| Some(sides(&nodes[c])?[1] - sides(&nodes[t])?[1])).unwrap_or(0.0).max(0.0);
         let mut d = json!({
             "kind": "text", "text": text, "font": file, "height": f64::from(height) * scale, "color": [1.0, 1.0, 1.0, 1.0], "h": "JUSTIFYLEFT", "v": "JUSTIFYTOP",
-            "offset": [0.0, 0.0], "lines": {"most": most, "high": high * scale, "inset": inset * scale, "wide": wide * scale},
+            "offset": [0.0, 0.0], "lines": {"most": most, "under": v.trunc(), "more": under, "thumb": thumb.map(|t| t.0), "run": run * scale, "high": high * scale, "inset": inset * scale, "wide": wide * scale},
         });
         if let Some(a) = nodes[i]["alpha"].as_f64().filter(|a| *a < 1.0) {
             d["alpha"] = json!(a);
@@ -580,8 +588,13 @@ impl<'a> Made<'a> {
         Some((inset, high, (wide - 2.0 * inset - bar - 0.0165).max(0.0), seen.max(0.0) as usize))
     }
 
+    /// The most lines a text area keeps: the last ones.
+    fn most_lines(&self, i: usize) -> usize {
+        self.looks[&i].node.prop("TextAreaMaxLines").and_then(|p| p.numbers().first().copied()).filter(|n| *n > 0.0).map_or(usize::MAX, |n| n as usize)
+    }
+
     /// Its scroll bar: as tall as it, seen when not all its lines are, at
-    /// the last of them.
+    /// the last of them or as many lines up as the code says.
     fn area(&mut self, nodes: &mut [Value], i: usize) -> bool {
         let Some((inset, _, wide, seen)) = self.lines(nodes, i) else { return false };
         let Some(c) = self.part(nodes, i, "TextAreaScrollBar") else { return false };
@@ -589,9 +602,13 @@ impl<'a> Made<'a> {
         let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
         self.fonts.read(self.game, &file);
         let all = l.text.as_deref().map_or(0.0, |t| self.fonts.size(&file, t, height, wide as f32)[1] / height).round() as usize;
-        nodes[c]["shown"] = json!(all > seen);
+        let under = all.min(self.most_lines(i)).saturating_sub(seen) as f64;
+        let bar = &mut self.looks.get_mut(&i).expect("made").bar;
+        *bar = [0.0, under, bar[2].min(under)];
+        let at = bar[2];
+        nodes[c]["shown"] = json!(under > 0.0);
         nodes[c]["size"][1] = json!((sides(&nodes[i]).map_or(0.0, |s| s[1]) - 2.0 * inset).max(0.0));
-        self.looks.get_mut(&c).expect("made").bar = [0.0, 1.0, 0.0];
+        self.looks.get_mut(&c).expect("made").bar = [0.0, under.max(1.0), at];
         true
     }
 

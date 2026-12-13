@@ -1738,8 +1738,9 @@ the browser.
   the function last changes it, by its variable or its name. Nothing
   made is said, with why (no definition in the TOCs, a simple frame by
   the other native). Checked against the game (`made.test.rs`, env
-  `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: a
-  text area scrolled. Simple frames are drawn as the game does, all
+  `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). A text
+  area is scrolled by the code (`BlzFrameSetValue` of it) and by the
+  wheel over it: the view's alone, till the code says another. Simple frames are drawn as the game does, all
   together by their levels and layers (`console::levels`; UI's README);
   two textures over each other of one level and layer are said: the game
   draws either on top.
