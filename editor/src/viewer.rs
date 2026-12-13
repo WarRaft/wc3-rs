@@ -91,6 +91,15 @@ pub const FRAMED: u8 = 18;
 /// and the JSON, or `0` and why not.
 pub const CONSOLE: u8 = 19;
 pub const CONSOLED: u8 = 20;
+/// A model the game's interface draws (the Console view's,
+/// [`crate::sprites`]): `id`, the project's `wc3.bni`, `portrait` or
+/// `clock`, the model's file, the owner (a player's number), a portrait's
+/// animation tokens (by commas), which of its animations (a number), the
+/// clock's hour, the largest texture side. Its answer ([`SPRITED`]): `id`,
+/// `1`, the JSON and the model (an `Objects` frame's body), or `0` and why
+/// not.
+pub const SPRITE: u8 = 21;
+pub const SPRITED: u8 = 22;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -104,12 +113,13 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES | CONSOLE), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES | CONSOLE | SPRITE), body))) => {
                 let frames = match kind {
                     LIST | READ | THUMB => vec![viewer.storage_answer(kind, &body)],
                     VIEW => viewer.answer(&body),
                     FRAMES => vec![viewer.frames_answer(&body)],
                     CONSOLE => vec![viewer.console_answer(&body)],
+                    SPRITE => vec![viewer.sprite_answer(&body)],
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
                     PACK => vec![pack_answer(&body)],
@@ -314,6 +324,36 @@ impl Viewer {
             Some(n) if !n.is_empty() && map.has_frames() => frame(CONSOLED, &[text(0).as_bytes(), b"1", said.to_string().as_bytes()]),
             _ => frame(CONSOLED, &[text(0).as_bytes(), b"0", b"the game's files aren't found: [project] game= in wc3.bni says where it is"]),
         }
+    }
+
+    /// The answer to a [`SPRITE`] body.
+    pub fn sprite_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let (id, project, name) = (text(0), text(1), text(3));
+        let sprite = match text(2).as_str() {
+            "clock" => crate::sprites::Sprite::Clock { hour: text(7).parse::<f32>().unwrap_or(12.0).rem_euclid(24.0) },
+            _ => crate::sprites::Sprite::Portrait { props: text(5).split(',').map(str::to_string).collect(), variant: text(6).parse().unwrap_or(0) },
+        };
+        let failed = |why: String| frame(SPRITED, &[id.as_bytes(), b"0", why.as_bytes()]);
+        let file = Path::new(&project);
+        let (game, _) = self.game(file);
+        let found = match sprite {
+            crate::sprites::Sprite::Portrait { .. } => crate::sprites::portrait_of(game, &name),
+            crate::sprites::Sprite::Clock { .. } => crate::placed::read_model(game, &name),
+        };
+        let Some((path, bytes)) = found else { return failed(format!("{name}: not in the game's files or the roots")) };
+        let m = match mdx_rs::parse_file(&bytes) {
+            Ok(m) => m,
+            Err(e) => return failed(format!("{path}: {e}")),
+        };
+        let ids: Vec<u32> = m.textures().iter().map(|t| t.replaceable_id).filter(|id| *id > 2).collect();
+        let replaceable = self.replaceables(file, 'L', &ids);
+        let (game, _) = self.game(file);
+        let team = crate::textures::average(game, &format!("ReplaceableTextures\\TeamColor\\TeamColor{:02}.blp", text(4).parse::<u32>().unwrap_or(0))).map_or([0.5; 3], |c| c.map(|v| v as f32 / 255.0));
+        let (said, objects) = crate::sprites::sprite(game, &path, &m, &sprite, &replaceable, team, text(8).parse().unwrap_or(1024));
+        // The frame's body alone: its length and kind are this frame's.
+        frame(SPRITED, &[id.as_bytes(), b"1", said.to_string().as_bytes(), &ServerMsg::Objects(objects).encode()[5..]])
     }
 
     /// The answer to a [`FRAMES`] body.

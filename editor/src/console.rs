@@ -839,7 +839,9 @@ impl Screen<'_> {
     /// The unit's face, its life and mana under it.
     fn portrait(&mut self, ui: usize, console: usize, u: &Placed) {
         let file = self.map.text(Kind::Unit, &u.id, "file").to_string();
-        let at = self.add(Some(ui), "CPortraitButton", "", &[(BOTTOMLEFT, ui, BOTTOMLEFT, 0.2075, 0.03063)], [0.09, 0.085625], json!({"kind": "model", "file": file, "portrait": true, "player": u.unit.player}));
+        let at = self.add(Some(ui), "CPortraitButton", "", &[(BOTTOMLEFT, ui, BOTTOMLEFT, 0.2075, 0.03063)], [0.09, 0.085625], json!({"kind": "model", "sprite": "portrait", "file": file, "props": self.map.list(Kind::Unit, &u.id, "animprops"), "player": u.unit.player}));
+        // Drawn before all of the console, whose art covers its corners.
+        self.nodes[at]["under"] = json!(true);
         self.origin(at, "PORTRAIT", 0);
         let [life, mana] = self.map.life_and_mana(u);
         let part = life[0] as f32 / life[1].max(1) as f32;
@@ -1035,7 +1037,7 @@ impl Screen<'_> {
         self.origin(clock, "TIME_OF_DAY_INDICATOR", 0);
         // What's drawn of it (its model's) is under the middle of the top.
         let model = self.skin.named("TimeOfDayIndicator");
-        self.add(Some(clock), "CTimeCover", "", &[(TOP, ui, TOP, 0.0, 0.0)], [0.04125, 0.04125], json!({"kind": "model", "file": model}));
+        self.add(Some(clock), "CTimeCover", "", &[(TOP, ui, TOP, 0.0, 0.0)], [0.04125, 0.04125], json!({"kind": "model", "sprite": "clock", "file": model}));
         let mine = map.units.iter().filter(|u| u.unit.player == map.viewer);
         let (mut used, mut made) = (0, 0);
         for u in mine {

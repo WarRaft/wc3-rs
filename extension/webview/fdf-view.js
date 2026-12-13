@@ -29,6 +29,9 @@
     let picked = -1
     /** Pixels for a unit. */
     let scale = 1
+    /** The models drawn in it (`console-models.js`, the Console view's). */
+    // @ts-ignore
+    const models = typeof ConsoleModels === 'undefined' ? null : new ConsoleModels(m => vscode.postMessage(m), rects => again(rects))
     /** @type {null | {from: number[], hold: number[], rect: number[], now: number[], moved: boolean}} */
     let drag = null
 
@@ -180,7 +183,7 @@
     /** A node's children in the order the game draws them: a simple
      * frame's art by its layers, a control's backdrop under its text. */
     function children(/** @type {number} */ i) {
-        const order = (/** @type {any} */ n) => n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
+        const order = (/** @type {any} */ n) => n.under ? -1 : n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
         return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || a.k - b.k).map(c => c.k)
     }
 
@@ -206,7 +209,7 @@
                 const [l, b, r, t] = n.rect
                 g.fillStyle = css(d.color)
                 g.fillRect(x(l), y(t), x(r - l), x(t - b))
-            } else if (d.kind === 'model') {
+            } else if (d.kind === 'model' && !models?.draw(g, d, n.rect, scale)) {
                 const [l, b, r, t] = n.rect
                 g.fillStyle = 'rgba(120,120,160,.25)'
                 g.fillRect(x(l), y(t), x(r - l), x(t - b))
@@ -217,6 +220,16 @@
 
     /** Where the picked one is now (being dragged). */
     const place = () => (drag ? drag.now : data.nodes[picked]?.rect)
+
+    /** A part of the screen (its models' rectangles, played) drawn again. */
+    function again(/** @type {number[][]} */ rects) {
+        g.save()
+        g.beginPath()
+        for (const [l, b, r, t] of rects) g.rect(Math.floor(x(l)), Math.floor(y(t)), Math.ceil(x(r - l)) + 1, Math.ceil(x(t - b)) + 1)
+        g.clip()
+        paint()
+        g.restore()
+    }
 
     function draw() {
         const box = /** @type {HTMLElement} */ (screen.parentElement).getBoundingClientRect()
@@ -232,6 +245,11 @@
             screen.height = Math.round(px * H / W)
         }
         scale = screen.width / W
+        paint()
+    }
+
+    function paint() {
+        const dpr = window.devicePixelRatio || 1
         g.fillStyle = '#20242c'
         g.fillRect(0, 0, screen.width, screen.height)
         if (data.nodes.length) node(0)
@@ -500,6 +518,7 @@
     $('frame').addEventListener('change', () => vscode.postMessage({type: 'show', frame: $('frame').value}))
     $('race').addEventListener('change', () => vscode.postMessage({type: 'race', race: $('race').value}))
     $('borders').addEventListener('change', draw)
+    $('hour')?.addEventListener('input', () => models?.setHour(Number($('hour').value)))
     new ResizeObserver(draw).observe(/** @type {Element} */ (screen.parentElement))
 
     /** The deepest node of this file the text's cursor is in. */
@@ -518,6 +537,7 @@
                 // The same one picked still: by its place in the tree of the same frame.
                 const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
                 data = {textures: [], fonts: [], ...m.data}
+                models?.set(data.nodes, m.anew)
                 if (data.units) units()
                 else $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
                 // The map's own pictures may be others now.
@@ -557,8 +577,16 @@
                 }
                 draw()
                 break
+            case 'sprite':
+                models?.got(m)
+                break
             case 'error':
                 say(m.message, true)
+                break
+            // For the tests: the clock's hour set.
+            case 'hour':
+                $('hour').value = m.hour
+                models?.setHour(m.hour)
                 break
             // For the tests: a frame picked by its name, dragged by as much.
             case 'test': {

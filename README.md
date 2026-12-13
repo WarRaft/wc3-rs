@@ -1697,8 +1697,11 @@ the browser.
   files saved, it's made anew (unsaved changes of object data aren't
   seen). Checked against the game's own frames (`console.test.rs`, env
   `CONSOLE_GAME_TREES`, the folder the [UI](../UI/README.md) repo's
-  `tests/consoles.sh` writes): 55 consoles and menus. Not there: portraits
-  and the clock (a grey box), several units selected, gold and lumber (the
+  `tests/consoles.sh` writes): 55 consoles and menus. The portrait
+  plays through its model's camera, in its owner's colour, and the clock
+  shows the bar's Time of day, as the game draws both
+  (`editor/src/sprites.rs`, `webview/console-models.js`; the rules: UI's
+  README, "The portrait and the clock"). Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

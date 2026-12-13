@@ -140,6 +140,22 @@ async function steps(only) {
             await pick('Hpal')
             await sleep(800)
             await shot('console-paladin')
+            // Its portrait and the clock, as the page was given them.
+            const {portrait, clock} = view.sprites
+            check(/HeroPaladin_portrait\.mdx$/i.test(portrait?.path) && portrait.camera && portrait.variants.every(v => /^portrait( - \d+)?$/i.test(v.name)), `the Paladin's portrait: ${JSON.stringify({path: portrait?.path, variants: portrait?.variants, errors: portrait?.errors, error: portrait?.error})}`)
+            check(/HumanUI-TimeIndicator/i.test(clock?.path) && clock.hour === 12 && !clock.errors.length, `the humans' clock at noon: ${JSON.stringify({path: clock?.path, hour: clock?.hour, errors: clock?.errors})}`)
+            for (const id of ['hfoo', 'Hamg', 'hbar', 'ntav', 'ngol']) {
+                if (!view.data.units.some(u => u.id === id)) continue
+                await pick(id)
+                await until(() => view.data.units[0] && view.sprites.portrait?.path !== portrait.path, `the portrait of ${id}`, 5000)
+                await sleep(800)
+                await shot(`console-portrait-${id}`)
+            }
+            await pick('Hpal')
+            await view.post({type: 'hour', hour: 0})
+            await until(() => view.sprites.clock?.hour === 0, 'the clock at midnight', 5000)
+            await sleep(500)
+            await shot('console-midnight')
             await view.said({type: 'race', race: 'Orc'})
             check(view.data.textures.some(t => /Orc/i.test(t)), 'the orcs\' skin')
             await sleep(1500)
