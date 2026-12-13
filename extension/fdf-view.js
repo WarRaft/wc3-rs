@@ -11,8 +11,9 @@ const crypto = require('crypto')
 const {commands, window, workspace, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
 const {kitHead} = require('./webview-kit')
 
-/** `viewer::FRAMES`. */
+/** `viewer::FRAMES`, `viewer::SPRITE`. */
 const FRAMES = 17
+const SPRITE = 21
 
 /** fdf-rs's span (1-based, the end outside) in VS Code's. */
 const range = ([l, c, el, ec]) => new Range(l - 1, c - 1, el - 1, ec - 1)
@@ -32,6 +33,8 @@ class FdfView {
         this.race = 'Human'
         this.data = null
         this.asked = 0
+        /** What's known of the models given the page, by file. */
+        this.sprites = {}
         const panel = this.panel = window.createWebviewPanel('wc3.fdfView', `Frames: ${document.uri.path.split('/').pop()}`, {viewColumn: ViewColumn.Beside, preserveFocus: true}, {
             enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [Uri.joinPath(context.extensionUri, 'webview')],
         })
@@ -48,7 +51,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <span id="said"></span></div>
 <div class="main"><div class="side"><div id="tree"></div><div id="info"></div></div>
 <div class="stage"><canvas id="screen" tabindex="0"></canvas></div></div>
-<script nonce="${nonce}" src="${at('fdf-view.js')}"></script></body></html>`
+${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'console-models.js', 'fdf-view.js'].map(f => `<script nonce="${nonce}" src="${at(f)}"></script>`).join('\n')}</body></html>`
         let timer = null
         const later = () => {
             clearTimeout(timer)
@@ -114,6 +117,13 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
             case 'texture': {
                 const [ok, data] = await this.storage.request(this.storage.THUMB, this.document.uri.fsPath, '', m.file, '1024')
                 return this.post({type: 'texture', file: m.file, data: String(ok) === '1' ? new Uint8Array(data) : null})
+            }
+            case 'sprite': {
+                const [ok, said, model] = await this.storage.request(SPRITE, this.document.uri.fsPath, m.sprite, m.file, '0', m.props.join(), String(m.variant), String(m.hour), '1024')
+                const found = String(ok) === '1'
+                const info = found ? JSON.parse(said.toString('utf8')) : {error: String(said)}
+                this.sprites[m.file] = {...info, camera: !!info.camera}
+                return this.post({type: 'sprite', key: m.key, info, model: found ? new Uint8Array(model) : null})
             }
             case 'font': {
                 const [ok, data] = await this.storage.request(this.storage.READ, this.document.uri.fsPath, '', m.file, '')

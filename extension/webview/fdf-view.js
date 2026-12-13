@@ -30,7 +30,7 @@
     let picked = -1
     /** Pixels for a unit. */
     let scale = 1
-    /** The models drawn in it (`console-models.js`, the Console view's). */
+    /** The models drawn in it (`console-models.js`). */
     // @ts-ignore
     const models = typeof ConsoleModels === 'undefined' ? null : new ConsoleModels(m => vscode.postMessage(m), rects => again(rects))
     /** @type {null | {from: number[], hold: number[], rect: number[], now: number[], moved: boolean}} */
@@ -357,6 +357,8 @@
             line(dim(`${p.point} to`), p.to === null ? 'the screen' : p.to || 'its control', dim(p.to === null ? '' : p.toPoint), field(p.x, 'Right, in the screen\'s 0.8', moved('x')), field(p.y, 'Up, in the screen\'s 0.6', moved('y')))
             if (p.to && p.node === null) line(dim(`"${p.to}" isn't in this frame: the game looks for it when the frame is made`))
         }
+        if (n.draw?.sprite === 'model') model(n.draw, line, dim)
+        else if (n.draw?.kind === 'model' && !data.units) line(dim('no model named: code says it (BlzFrameSetModel)'))
         if (!n.points.length) line(dim('no points: ' + (n.parent === null ? 'code says where it goes (here: the middle)' : 'nowhere')))
         const code = reach(n)
         if (code) line(Object.assign(document.createElement('code'), {textContent: code}))
@@ -364,6 +366,27 @@
         else line(dim('copied by INHERITS WITHCHILDREN: code can\'t reach it by name'))
         if (data.units && code && !data.moves && n.parent !== null) line(dim('to move it here, say what moves it: "Moved by" in the bar'))
         if (!data.units && !n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
+    }
+
+    /** The model a frame of an FDF's has, and how the game draws it. */
+    function model(/** @type {any} */ d, /** @type {(...parts: (string | Node)[]) => void} */ line, /** @type {(t: string) => Node} */ dim) {
+        line(dim(d.statement), Object.assign(document.createElement('code'), {textContent: d.file}))
+        const a = models?.about(d)
+        if (!a) return
+        const warn = (/** @type {string} */ t) => line(Object.assign(document.createElement('span'), {className: 'wants', textContent: t}))
+        if (a.error) return warn(a.error)
+        const played = a.variants[0]?.name
+        if (d.still) line(dim('a MODEL frame plays no animation: its tracks are at their last keys'))
+        else if (d.part !== null) line(dim(`"${played}" at ${num(d.part * 100)}%: the bar's value when it's made, 50, between its Values`))
+        else if (a.once) line(dim(`plays "${played}" once, then stays at its end`), link('Again', 'Play it from its start', () => models.replay(d)))
+        else if (played) line(dim(`plays "${played}" round and round`))
+        if (a.camera) {
+            if (!d.view) warn('seen through its camera over the whole screen: LayerStyle "SETSVIEWPORT" keeps it in the frame')
+        } else {
+            line(dim('its origin is at the frame\'s bottom left corner; the frame\'s size doesn\'t change it (SpriteScale does)'))
+            if (d.camera !== null) warn(`it has no camera ${d.camera}: drawn as without one`)
+        }
+        if (a.lit) warn('some of its materials are lit, and nothing lights a map\'s frame: the game (1.26a) draws them black')
     }
 
     const link = (/** @type {string} */ text, /** @type {string} */ title, /** @type {() => void} */ run) => {
@@ -640,6 +663,7 @@
                 break
             case 'sprite':
                 models?.got(m)
+                if (data.nodes[picked]?.draw?.sprite === 'model') info()
                 break
             case 'error':
                 say(m.message, true)

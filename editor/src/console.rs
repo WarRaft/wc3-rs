@@ -692,7 +692,7 @@ impl Screen<'_> {
         }
         // `SetAllPoints` is over its parent: it has been.
         def.props.retain(|p| p.name != "SetAllPoints");
-        let nodes = layout::layout(&self.map.lib, &Rc::new(def), Some([r[0], r[3]]), &measure(&self.skin, &self.fonts));
+        let nodes = layout::layout(&self.map.lib, &Rc::new(def), Some([r[0], r[3]]), &measure(&self.skin, &self.fonts, &crate::frames::Models::default()));
         let of = |i: usize| at + i;
         for (i, n) in nodes.iter().enumerate() {
             let decorated = matches!(&n.what, What::Art(_)) && n.parent.is_some_and(|p| nodes[p].prop("DecorateFileNames").is_some());

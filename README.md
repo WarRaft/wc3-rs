@@ -1682,9 +1682,15 @@ the browser.
   dragged, resized by a handle, moved by the arrows (Shift: ten times)
   or given numbers, its own `SetPoint`, `Width`, `Height` change in the
   text (fdf-rs's `edit.rs`), undone as typing is. A frame whose place
-  code says is drawn in the middle. Not drawn: sprites and models (a
-  grey box), and not compared with the game's picture: how a backdrop's
-  background and edge are tiled, a text's exact place.
+  code says is drawn in the middle. The models it
+  names are drawn and played as the game does (`editor/src/sprites.rs`,
+  `webview/console-models.js`; the rules: UI's README, "Models in an
+  FDF"): checked against the game's picture and frames of wc3-run's
+  `tests/maps/fdf-models.sh` (`frames.test.rs`, env `FDF_MODELS`,
+  `FDF_MODELS_TREE`); one picked says what's played, and why it's black or
+  over the whole screen. Grey: a model code says, or one not found. Not
+  compared with the game's picture: how a backdrop's background and edge
+  are tiled, a text's exact place.
 - **Console** (`wc3.console.view`, "Console of the Map's Units", the
   button over a `wc3.bni`; `extension/console-view.js`, the Frames view's
   page, `editor/src/console.rs`): the game's whole console as a unit of
@@ -1940,7 +1946,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   (speed, variation, latitude, gravity, life, size, segments, head cells,
   texture) and per frame its place, visibility (`KP2V`), rate (`KP2E`);
   the page keeps no particle: each is its number, the shader derives birth,
-  path and place (random from number and round, as HiveWE), a camera-facing
+  path and place (random from number and round; length along x, width
+  along y, as Game.dll's +0x4f1a30, not HiveWE), a camera-facing
   square, the game's filter modes; one draw per emitter for all things.
   Tails (`head_or_tail` 1, 2): a quad back along velocity (`tail_length`).
   Model-space emitters (0x80000): a particle follows the emitter;

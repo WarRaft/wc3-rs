@@ -93,11 +93,13 @@ pub const FRAMED: u8 = 18;
 /// answer ([`CONSOLED`]): `id`, `1` and the JSON, or `0` and why not.
 pub const CONSOLE: u8 = 19;
 pub const CONSOLED: u8 = 20;
-/// A model the game's interface draws (the Console view's,
-/// [`crate::sprites`]): `id`, the project's `wc3.bni`, `portrait` or
-/// `clock`, the model's file, the owner (a player's number), a portrait's
-/// animation tokens (by commas), which of its animations (a number), the
-/// clock's hour, the largest texture side. Its answer ([`SPRITED`]): `id`,
+/// A model the game's interface draws (the Console view's and the Frames
+/// view's, [`crate::sprites`]): `id`, the project's `wc3.bni` (or a file of
+/// it), `portrait`, `clock` or `model` (an FDF's), the model's file, the
+/// owner (a player's number), a portrait's animation tokens (by commas;
+/// `still`: a MODEL frame's), which of its animations (a number; an FDF's
+/// camera's, or nothing), the clock's hour (a status bar's part, or
+/// nothing), the largest texture side. Its answer ([`SPRITED`]): `id`,
 /// `1`, the JSON and the model (an `Objects` frame's body), or `0` and why
 /// not.
 pub const SPRITE: u8 = 21;
@@ -403,6 +405,7 @@ impl Viewer {
         let (id, project, name) = (text(0), text(1), text(3));
         let sprite = match text(2).as_str() {
             "clock" => crate::sprites::Sprite::Clock { hour: text(7).parse::<f32>().unwrap_or(12.0).rem_euclid(24.0) },
+            "model" => crate::sprites::Sprite::Model(crate::sprites::Named { still: text(5) == "still", camera: text(6).parse().ok(), part: text(7).parse().ok() }),
             _ => crate::sprites::Sprite::Portrait { props: text(5).split(',').map(str::to_string).collect(), variant: text(6).parse().unwrap_or(0) },
         };
         let failed = |why: String| frame(SPRITED, &[id.as_bytes(), b"0", why.as_bytes()]);
@@ -410,7 +413,7 @@ impl Viewer {
         let (game, _) = self.game(file);
         let found = match sprite {
             crate::sprites::Sprite::Portrait { .. } => crate::sprites::portrait_of(game, &name),
-            crate::sprites::Sprite::Clock { .. } => crate::placed::read_model(game, &name),
+            crate::sprites::Sprite::Clock { .. } | crate::sprites::Sprite::Model(_) => crate::placed::read_model(game, &name),
         };
         let Some((path, bytes)) = found else { return failed(format!("{name}: not in the game's files or the roots")) };
         let m = match mdx_rs::parse_file(&bytes) {
@@ -421,6 +424,8 @@ impl Viewer {
         let replaceable = self.replaceables(file, 'L', &ids);
         let (game, _) = self.game(file);
         let team = crate::textures::average(game, &format!("ReplaceableTextures\\TeamColor\\TeamColor{:02}.blp", text(4).parse::<u32>().unwrap_or(0))).map_or([0.5; 3], |c| c.map(|v| v as f32 / 255.0));
+        // An FDF's frame has no owner: no texture there, white.
+        let team = if matches!(sprite, crate::sprites::Sprite::Model(_)) { [1.0; 3] } else { team };
         let (said, objects) = crate::sprites::sprite(game, &path, &m, &sprite, &replaceable, team, text(8).parse().unwrap_or(1024));
         // The frame's body alone: its length and kind are this frame's.
         frame(SPRITED, &[id.as_bytes(), b"1", said.to_string().as_bytes(), &ServerMsg::Objects(objects).encode()[5..]])
@@ -587,7 +592,7 @@ impl Viewer {
     }
 
     /// The game's files `file` is read with.
-    fn game(&mut self, file: &Path) -> (&Game, String) {
+    pub(crate) fn game(&mut self, file: &Path) -> (&Game, String) {
         let (lookup, project) = self.lookup_and_project(file);
         let game = self.games.entry(lookup.clone()).or_insert_with(|| lookup.open().0);
         (game, project)

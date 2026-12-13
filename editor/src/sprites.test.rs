@@ -31,3 +31,22 @@ fn a_clock_at_its_hour_and_a_portraits_camera() {
     let (said, _) = sprite(&game, "m.mdx", &m, &Sprite::Clock { hour: 12.0 }, &[], [1.0; 3], 64);
     assert!(said["seconds"].as_f64().unwrap() < 0.1 && said["camera"].is_null());
 }
+
+#[test]
+fn an_fdfs_models() {
+    let (game, _) = Game::open(&[]);
+    let m = model(&["Stand", "Portrait"]);
+    let said = |n: Named| sprite(&game, "m.mdx", &m, &Sprite::Model(n), &[], [1.0; 3], 64).0;
+    // Its first animation, no camera unless the frame says which.
+    let s = said(Named::default());
+    assert_eq!((s["variants"][0]["name"].as_str(), s["camera"].is_null(), s["once"].as_bool(), s["plays"].as_bool()), (Some("Stand"), true, Some(false), Some(true)));
+    assert!(said(Named { camera: Some(5), ..Default::default() })["camera"].is_null());
+    assert!(said(Named { camera: Some(0), ..Default::default() })["camera"].is_object());
+    // A bar's: one frame.
+    assert_eq!(said(Named { part: Some(0.5), ..Default::default() })["plays"], false);
+    // Still, every animation's keys in it.
+    let mut all = m.clone();
+    all.chunks.retain(|c| !matches!(c, mdx_rs::Chunk::GlobalSequences(_)));
+    assert!(matches!(last_keys(&mut all), Rate::At(1500)));
+    assert_eq!((all.sequences().len(), all.sequences()[0].start, all.sequences()[0].end), (1, 0, 1500));
+}

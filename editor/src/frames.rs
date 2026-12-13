@@ -83,6 +83,21 @@ impl Fonts {
     }
 }
 
+/// The models' own sizes: by file (lower case), what a frame with no size
+/// of its own takes ([`layout::shown_model`]), as `Game.dll` does: the
+/// model's extent's (`MODL`), across and up.
+#[derive(Default)]
+pub struct Models(HashMap<String, [f32; 2]>);
+
+impl Models {
+    fn read(&mut self, game: &Game, file: &str) {
+        self.0.entry(file.to_ascii_lowercase()).or_insert_with(|| {
+            let model = crate::placed::read_model(game, file).and_then(|(_, b)| mdx_rs::parse_file(&b).ok());
+            model.as_ref().and_then(|m| m.info()).map_or([0.0; 2], |i| [0, 1].map(|k| (i.extent.max[k] - i.extent.min[k]).max(0.0)))
+        });
+    }
+}
+
 /// A text as it's shown: the game's colours and line breaks out of it.
 fn plain(text: &str) -> String {
     let mut out = String::new();
@@ -166,6 +181,19 @@ pub(crate) fn drawn(lib: &Library, skin: &Skin, n: &Node, frame_decorated: bool,
             "offset": numbers(n, "FontJustificationOffset"),
         });
     }
+    if let Some((name, statement)) = layout::shown_model(n) {
+        let model = matches!(&n.what, What::Frame(f) if f.kind.eq_ignore_ascii_case("MODEL"));
+        // What the game does with each is measured: `../UI/README.md`,
+        // "Models in an FDF".
+        return json!({
+            "kind": "model", "sprite": "model", "file": skin.file(n, name, frame_decorated), "statement": statement,
+            "scale": if model { 1.0 } else { layout::sprite_scale(n) },
+            "camera": if statement == "BackgroundArt" && !model { numbers(n, "SpriteCamera").first().filter(|c| **c >= 0.0).map(|c| *c as u32) } else { None },
+            "alpha": numbers(n, "Alpha").first().map_or(1.0, |a| (a / 255.0).clamp(0.0, 1.0)),
+            "still": model,
+            "part": (statement == "StatusBarSprite").then(|| bar_part(&numbers(n, "Values"))),
+        });
+    }
     match &n.what {
         What::Art(a) => match a.prop("File").and_then(|p| p.text()) {
             Some(t) => json!({"kind": "texture", "file": file(t), "coords": numbers(n, "TexCoord"), "blend": text_of(n, "AlphaMode"), "color": numbers(n, "Color")}),
@@ -189,9 +217,32 @@ pub(crate) fn drawn(lib: &Library, skin: &Skin, n: &Node, frame_decorated: bool,
             Some(t) => json!({"kind": "texture", "file": file(t)}),
             None => Value::Null,
         },
-        What::Frame(f) if is_a(&f.kind, "SPRITE") && !is_a(&f.kind, "CONTROL") || is_a(&f.kind, "MODEL") => json!({"kind": "model", "file": text_of(n, "BackgroundArt").map(|t| skin.file(n, t, frame_decorated))}),
+        // Its model is said by code.
+        What::Frame(f) if is_a(&f.kind, "SPRITE") && !is_a(&f.kind, "CONTROL") || f.kind.eq_ignore_ascii_case("MODEL") => json!({"kind": "model", "file": null}),
         What::Frame(_) => Value::Null,
     }
+}
+
+/// How much of its animation a status bar shows: its value (50 when it's
+/// made) between its `Values`' two (0 and 100); past the end, round again.
+fn bar_part(values: &[f32]) -> f32 {
+    let (least, most) = (values.first().copied().unwrap_or(0.0), values.get(1).copied().unwrap_or(100.0));
+    let part = if most == least { 0.0 } else { (50.0 - least) / (most - least) };
+    if part > 1.0 { part.fract() } else { part.max(0.0) }
+}
+
+/// The part of the screen a frame's model is drawn in: the nearest frame's,
+/// itself or above, whose `LayerStyle` has `SETSVIEWPORT` (None: all of it).
+fn viewport(nodes: &[Node], i: usize) -> Option<[f32; 4]> {
+    let sets = |n: &Node| n.props().iter().any(|p| p.name == "LayerStyle" && p.text().is_some_and(|t| t.split('|').any(|s| s.trim() == "SETSVIEWPORT")));
+    let mut at = Some(i);
+    while let Some(k) = at {
+        if sets(&nodes[k]) {
+            return nodes[k].rect;
+        }
+        at = nodes[k].parent;
+    }
+    None
 }
 
 /// Is `path` (as the game names it) `file` on the disk: its end?
@@ -247,18 +298,23 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
 
     let skin = Skin::read(game, race);
     let mut fonts = Fonts::default();
-    // The fonts its texts name read first: the layout measures by them.
+    let mut models = Models::default();
+    // The fonts its texts name and the models read first: the layout
+    // measures by them.
     for n in layout::layout(&lib, frame, None, &|_, _, _| [0.0; 2]) {
         if layout::shown_text(&lib, &n).is_some() {
             let file = skin.file(&n, &font(&n).0, true);
             fonts.read(game, &file);
+        } else if let Some((name, _)) = layout::shown_model(&n) {
+            models.read(game, &skin.file(&n, name, false));
         }
     }
-    let nodes = laid_out(&lib, frame, &skin, &fonts);
+    let nodes = laid_out(&lib, frame, &skin, &fonts, &models);
     let mut textures = BTreeSet::new();
     let out: Vec<Value> = nodes
         .iter()
-        .map(|n| {
+        .enumerate()
+        .map(|(i, n)| {
             let decorated = matches!(&n.what, What::Art(_)) && n.parent.is_some_and(|p| nodes[p].prop("DecorateFileNames").is_some());
             let (kind, own, span, chain, layer) = match &n.what {
                 What::Frame(f) => (f.kind.as_str(), f.file == me && !f.copied, f.span, f.chain.clone(), None),
@@ -276,26 +332,38 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
                     json!({"point": POINTS[p.point as usize], "to": to, "node": node, "toPoint": POINTS[tp as usize], "x": p.x, "y": p.y, "own": p.said.is_some_and(|s| s.0 == me && s.1.start_line >= span.start_line && s.1.end_line <= span.end_line), "said": p.said.is_some()})
                 })
                 .collect();
+            let mut draw = drawn(&lib, &skin, n, decorated, &mut textures);
+            if draw["sprite"].is_string() {
+                // The page's name for it: the same as frames come and go around it.
+                let name = n.name().unwrap_or_default();
+                let before = nodes[..i].iter().filter(|o| o.name().unwrap_or_default() == name).count();
+                draw["key"] = json!(format!("{name}#{before}"));
+                draw["view"] = json!(viewport(&nodes, i));
+            }
             json!({
                 "parent": n.parent, "name": n.name(), "kind": kind, "part": n.part, "shown": n.shown, "rect": n.rect, "size": n.size, "points": points,
-                "own": own, "span": at(span), "chain": chain, "layer": layer, "draw": drawn(&lib, &skin, n, decorated, &mut textures),
+                "own": own, "span": at(span), "chain": chain, "layer": layer, "draw": draw,
             })
         })
         .collect();
     json!({"frames": list, "shown": frame.name, "problems": problems, "nodes": out, "textures": textures, "fonts": fonts.files()})
 }
 
-/// Texts measured by the fonts of their nodes.
-pub(crate) fn measure<'a>(skin: &'a Skin, fonts: &'a Fonts) -> impl Fn(&str, &Node, f32) -> [f32; 2] + 'a {
+/// Texts measured by the fonts of their nodes, models by their files.
+pub(crate) fn measure<'a>(skin: &'a Skin, fonts: &'a Fonts, models: &'a Models) -> impl Fn(&str, &Node, f32) -> [f32; 2] + 'a {
     |text, n, width| {
+        if layout::shown_model(n).is_some() {
+            let own = models.0.get(&skin.file(n, text, false).to_ascii_lowercase()).copied().unwrap_or_default();
+            return own.map(|s| s * layout::sprite_scale(n));
+        }
         let (f, height) = font(n);
         fonts.size(&skin.file(n, &f, true), text, height, width)
     }
 }
 
 /// The frame laid out, its texts measured.
-fn laid_out(lib: &Library, frame: &std::rc::Rc<Frame>, skin: &Skin, fonts: &Fonts) -> Vec<Node> {
-    let measure = measure(skin, fonts);
+fn laid_out(lib: &Library, frame: &std::rc::Rc<Frame>, skin: &Skin, fonts: &Fonts, models: &Models) -> Vec<Node> {
+    let measure = measure(skin, fonts, models);
     let nodes = layout::layout(lib, frame, None, &measure);
     if nodes[0].rect.is_some() {
         return nodes;

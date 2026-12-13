@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['console-move', 'console-view']
+const CURRENT = ['fdf-models', 'console-view']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -177,81 +177,41 @@ async function steps(only) {
             view.panel.dispose()
             await until(() => !api.consoleViews.has(manifest.fsPath), 'closed', 5000)
         }},
-        {name: 'console-move', run: async () => {
-            log('Console: its frames moved by the map\'s code: a function made for them, frames dragged, resized and hidden in the view written to it and shown by it, its text typed, an undo, a frame put back. Run with the UI repo\'s map')
-            const was = fs.readFileSync(manifest.fsPath, 'utf8')
-            fs.mkdirSync(path.join(root, 'src'), {recursive: true})
-            fs.writeFileSync(manifest.fsPath, was.replace('\n[build]\n', '\n[code]\nsources=src\n\n[build]\nscript=jvm\n'))
-            await vscode.commands.executeCommand('wc3.console.view', manifest)
-            const view = api.consoleViews.get(manifest.fsPath)
-            await until(() => view.data, 'the console made', 60000)
-            await view.said({type: 'show', frame: String(view.data.units.find(u => u.id === 'Hpal').index)})
-            const node = code => view.data.nodes.find(n => n.code === code)
-            const origin = (kind, i = 0) => `BlzGetOriginFrame(ORIGIN_FRAME_${kind}, ${i})`
-            const [bar, button, minimap, gold] = [origin('COMMAND_BAR'), origin('COMMAND_BUTTON', 1), origin('MINIMAP'), 'BlzGetFrameByName("ResourceBarFrame", 0)']
-            const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 2e-4)
-            await view.said({type: 'place', change: {node: 1, points: []}}).then(() => check(false, 'no function: refused'), e => check(/Moved by/.test(e.message), `no function: ${e.message}`))
-            const file = path.join(root, 'src', 'console.j')
-            await view.make(file, 'ConsoleFrames')
-            check(view.mover?.name === 'ConsoleFramesLibrary.ConsoleFrames' && fs.existsSync(file), `the function made: ${JSON.stringify(view.mover)}`)
-            check(view.data.moves?.hold === true, 'its moves read, the jvm\'s FrameHold there')
-            const document = await vscode.workspace.openTextDocument(file)
-            /** Dragged in the page, as its mouse does. */
-            const drag = async (code, by, hold = [1, 1, 1, 1]) => {
-                const {version} = document
-                view.post({type: 'test', code, by, hold})
-                await until(() => document.version > version && node(code).moved, `${code} moved`, 8000)
-                await sleep(200)
-            }
-            const at = {}
-            for (const c of [bar, button, minimap]) at[c] = node(c).rect
-            await drag(bar, [-0.1, 0.15])
-            check(near(node(bar).rect, at[bar].map((v, i) => v + [-0.1, 0.15][i % 2])), `the command bar there: ${node(bar).rect}`)
-            check(near(node(button).rect, at[button].map((v, i) => v + [-0.1, 0.15][i % 2])), 'its buttons with it')
-            await drag(button, [0, 0.05])
-            check(document.getText().includes(`call FrameHold(${button}, FRAME_HOLD_POINTS, true)`), 'a command button, which the game places again: held')
-            await drag(minimap, [0.05, 0.05], [0, 0, 1, 1])
-            check(near(node(minimap).rect, at[minimap].map((v, i) => v + (i > 1 ? 0.05 : 0))), `the minimap bigger: ${node(minimap).rect}`)
-            log(document.getText())
-            await view.reveal()
-            await sleep(1500)
-            await shot('console-moved')
-            // The same frame again: its own calls.
-            const lines = document.lineCount
-            await drag(bar, [0.02, 0])
-            check(document.lineCount === lines, 'moved again: no new lines')
-            // Typed.
+        {name: 'fdf-models', run: async () => {
+            log('Frames: the models an FDF names, as the game draws them: wc3-run\'s test map\'s (its pictures from the game: tests/maps/fdf-models.sh), compared by eye; a model changed in the text')
+            const file = vscode.Uri.file(path.join(__dirname, '../../../wc3-run/tests/maps/fdf-models/map/UI/Models.fdf'))
+            await vscode.commands.executeCommand('wc3.fdf.view', file)
+            const view = api.fdfViews.get(file.toString())
+            check(!!view, 'the view "Frames" open')
+            await until(() => view.data, 'the frames laid out', 60000)
+            check(!view.data.problems.length, `no problems: ${JSON.stringify(view.data.problems)}`)
+            const files = () => view.data.nodes.filter(n => n.draw?.sprite).map(n => n.draw.file)
+            await until(() => files().every(f => view.sprites[f]), 'every model given the page', 30000)
+            const bad = Object.entries(view.sprites).filter(([, s]) => s.error || s.errors?.length).map(([f, s]) => [f, s.error, s.errors])
+            check(!bad.length, `${files().length} models with no errors: ${JSON.stringify(bad)}`)
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(500)
+            await vscode.commands.executeCommand('workbench.action.maximizeEditorHideSidebar')
+            await sleep(3000)
+            await shot('fdf-models')
+            await view.post({type: 'test', name: 'ModelsCameraScaled'})
+            await sleep(500)
+            await shot('fdf-model-picked')
+            // The text changed, not saved: another model drawn at once.
             const edit = new vscode.WorkspaceEdit()
-            const line = document.getText().split('\n').findIndex(l => l.includes('SetPoint(' + bar))
-            const text = document.lineAt(line).text
-            edit.replace(document.uri, document.lineAt(line).range, text.replace(/, [-\d.]+, [-\d.]+\)$/, ', -0.2, 0.2)'))
+            const at = view.document.getText().indexOf('Footman_portrait')
+            edit.replace(file, new vscode.Range(view.document.positionAt(at - 14), view.document.positionAt(at + 16)), 'Human\\Peasant\\Peasant_portrait')
+            const was = view.document.getText(new vscode.Range(view.document.positionAt(at - 14), view.document.positionAt(at + 16)))
+            log(`  replaces ${was}`)
             await vscode.workspace.applyEdit(edit)
-            await until(() => near([node(bar).rect[2], node(bar).rect[1]], [0.6, 0.2]), 'the text typed: the frame follows', 5000)
-            // Half a line: the last picture stays, the error said.
-            const before = view.data
-            const half = new vscode.WorkspaceEdit()
-            half.insert(document.uri, new vscode.Position(line, text.length), '(')
-            await vscode.workspace.applyEdit(half)
-            await sleep(400)
-            check(view.data === before, 'text that doesn\'t parse: the last picture')
-            await view.said({type: 'undo'})
-            await until(() => view.data !== before, 'undone: read again', 5000)
-            const index = code => view.data.nodes.findIndex(n => n.code === code)
-            await view.said({type: 'place', change: {node: index(gold) < 0 ? index(origin('RESOURCE_BAR')) : index(gold), visible: false}})
-            await until(() => document.getText().includes('BlzFrameSetVisible') && view.data.nodes.some(n => n.moved && !n.shown), 'the resource bar hidden', 5000)
-            await view.said({type: 'place', change: {node: index(minimap), back: true}})
-            await until(() => !node(minimap).moved && near(node(minimap).rect, at[minimap]), 'the minimap put back', 5000)
-            check(!document.getText().includes('ORIGIN_FRAME_MINIMAP'), 'its calls gone')
-            await sleep(800)
-            await shot('console-moved-2')
-            await document.save()
-            await until(() => view.movers.some(f => f.name === 'ConsoleFramesLibrary.ConsoleFrames'), 'the project\'s functions listed', 5000)
-            fs.copyFileSync(file, path.join(out, 'console.j'))
-            await view.said({type: 'mover'})
-            check(!view.data.moves && near(node(bar).rect, at[bar]), 'nothing picked: the game\'s places')
+            await until(() => Object.keys(view.sprites).some(f => /Peasant_portrait/.test(f)), 'the text\'s new model drawn')
+            check(!Object.entries(view.sprites).find(([f]) => /Peasant_portrait/.test(f))[1].error, 'found')
+            await sleep(1000)
+            await shot('fdf-model-changed')
+            await vscode.window.showTextDocument(view.document)
+            await vscode.commands.executeCommand('workbench.action.files.revert')
             view.panel.dispose()
-            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-            fs.writeFileSync(manifest.fsPath, was)
         }},
         {name: 'edit-ui', run: async () => {
             log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, one by a side, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy;UpperButtonBarMenuButton,dx,0,RIGHT')
