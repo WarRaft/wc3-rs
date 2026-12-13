@@ -28,6 +28,7 @@ struct Timer {
     started: usize,
     /// Triggers told of its end.
     triggers: Vec<(usize, usize)>,
+    gone: bool,
     /// Where it's started, in the file shown.
     line: usize,
 }
@@ -39,6 +40,12 @@ pub(super) struct Timers {
     starts: usize,
     fires: usize,
     expired: Vec<usize>,
+}
+
+impl Timers {
+    pub(super) fn gone(&self, t: usize) -> bool {
+        self.all[t].gone
+    }
 }
 
 impl Run<'_> {
@@ -110,6 +117,7 @@ impl Run<'_> {
                 (t.left, t.on) = (left, None);
                 if name == "DestroyTimer" {
                     t.triggers.clear();
+                    t.gone = true;
                 }
                 None
             }

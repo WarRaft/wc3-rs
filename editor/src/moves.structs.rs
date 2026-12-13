@@ -195,6 +195,12 @@ pub(super) fn sets(body: &[Stmt], out: &mut HashSet<String>) {
             }
             Stmt::Loop { body, .. } => sets(body, out),
             Stmt::Debug { stmt, .. } => sets(std::slice::from_ref(stmt), out),
+            // What a hashtable keeps, by its variable.
+            Stmt::Call { name, args, .. } if name.starts_with("Save") && super::tables::saves(name) => {
+                if let Some(ExprKind::Var(of) | ExprKind::Member(_, of)) = args.first().map(|a| &a.kind) {
+                    out.insert(format!("{of}[]"));
+                }
+            }
             _ => {}
         }
     }
@@ -335,6 +341,11 @@ impl Run<'_> {
             "real" => Val::Real(0.0),
             "boolean" => Val::Bool(false),
             "string" => Val::Text(String::new()),
+            // Each another number.
+            "key" => {
+                self.keys.set(self.keys.get() + 1);
+                Val::Int(self.keys.get())
+            }
             _ => self.types.named(ty, class, scope).map_or(Val::Null, |t| Val::Object(t, 0)),
         })
     }

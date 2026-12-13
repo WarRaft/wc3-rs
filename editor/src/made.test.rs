@@ -296,3 +296,35 @@ fn the_codes_timers_are_the_games() {
     assert_eq!(of(&v, "CodeToldOrder")["draw"]["text"], " z w x");
     assert!(v["moves"]["timers"].as_array().unwrap().iter().any(|t| t["every"].as_f64().is_some_and(|e| (e - 0.03).abs() < 1e-6)));
 }
+
+/// What the hashtables of wc3-run's `tests/maps/code-hashtables` keep,
+/// against the game's tree after (`fdf-models.sh <game> <out>
+/// code-hashtables`, its `tree.json` where `CODE_HASHTABLES_TREE` says).
+#[test]
+fn the_codes_hashtables_are_the_games() {
+    let Some(tree_file) = std::env::var_os("CODE_HASHTABLES_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_HASHTABLES_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-hashtables").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let acts = crate::moves::Act::read(r#"[{"frame": "", "act": "time", "value": 2}]"#);
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeHashtables.Start", &[], Some(files), &acts).unwrap();
+    let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+    // (What's said: a table flushed saved in, no more tables.)
+    let notes: Vec<&str> = v["moves"]["notes"].as_array().unwrap().iter().filter_map(|n| n["message"].as_str().or(n[1].as_str())).collect();
+    assert!(notes.len() == 2 && notes[0].contains("flushed whole") && notes[1].contains("no more"), "{}", v["moves"]["notes"]);
+    let mut differ = Vec::new();
+    for f in &tree {
+        let n = v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == f["name"]).unwrap();
+        let same = match f["text"].as_str() {
+            Some(t) => n["draw"]["text"] == t,
+            None => (0..4).all(|k| (f["rect"][k].as_f64().unwrap() - n["rect"][k].as_f64().unwrap()).abs() < 2e-4),
+        };
+        if !same {
+            differ.push(format!("{}: {} {} in the game, here {} {}", f["name"], f["text"], f["rect"], n["draw"]["text"], n["rect"]));
+        }
+    }
+    assert!(tree.len() == 12 && differ.is_empty(), "{}", differ.join("\n"));
+}

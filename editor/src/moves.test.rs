@@ -444,3 +444,47 @@ endlibrary
     m.apply(&mut n, None);
     assert_eq!(m.place(&n, &change(0.3)).unwrap_err(), "line 9 says it, run by Go's click: change it there, or say its function in \"Frames by\"");
 }
+
+/// What a hashtable keeps where the code run doesn't say it all: not
+/// known, or said.
+#[test]
+fn hashtables_keep_what_the_code_run_saves() {
+    let say = |body: &str, asked: &str| {
+        let code = format!(
+            "globals
+    hashtable t = InitHashtable()
+endglobals
+function Other takes nothing returns nothing
+    call SaveInteger(t, 9, 9, 1)
+endfunction
+function Init takes nothing returns nothing
+    local framehandle f = BlzCreateFrameByType(\"TEXT\", \"A\", BlzGetOriginFrame(ORIGIN_FRAME_GAME_UI, 0), \"\", 0)
+    call SaveInteger(t, 1, 1, 5)
+    call SaveInteger(t, 2, 1, 6)
+    {body}
+    call BlzFrameSetText(f, {asked})
+endfunction
+"
+        );
+        let m = read(&code, Dialect::VJass, "Init", &[], None, &[]).unwrap();
+        let text = m.ops.iter().rev().find_map(|o| if let What::Set(Set::Text(t)) = &o.what { Some(t.clone()) } else { None });
+        (text, m.notes.into_iter().map(|n| n.1).collect::<Vec<_>>())
+    };
+    let one = "I2S(LoadInteger(t, 1, 1))";
+    let two = "I2S(LoadInteger(t, 2, 1))";
+    let is = |body: &str, asked: &str, text: Option<&str>| assert_eq!(say(body, asked).0.as_deref(), text, "{body} {asked}");
+    is("", one, Some("5"));
+    // Saved somewhere: anywhere, or under a key.
+    is("call SaveInteger(t, GetRandomInt(0, 9), 1, 7)", one, None);
+    is("call SaveInteger(t, 1, GetRandomInt(0, 9), 7)", one, None);
+    is("call SaveInteger(t, 1, GetRandomInt(0, 9), 7)", two, Some("6"));
+    is("call SaveInteger(t, GetRandomInt(0, 9), 1, 7)\n    call SaveInteger(t, 1, 1, 8)", one, Some("8"));
+    // Not run, for what isn't known.
+    is("if GetRandomInt(0, 9) == 1 then\n    call RemoveSavedInteger(t, 1, 1)\n    endif", one, None);
+    is("if GetRandomInt(0, 9) == 1 then\n    call FlushChildHashtable(t, 1)\n    endif", two, Some("6"));
+    // A handle the game has: its number isn't known, nor what it is.
+    is("call SaveInteger(t, GetHandleId(GetTriggerUnit()), 1, 7)", one, None);
+    // What other code may save is said; a number that isn't the game's.
+    assert_eq!(say("", "I2S(LoadInteger(t, 9, 9))"), (Some("0".into()), vec!["nothing is in t there by what's run here: other code saves in it too".to_string()]));
+    assert_eq!(say("", "I2S(GetHandleId(f))").1, ["a handle's number: the game's is another"]);
+}

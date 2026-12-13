@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-timers', 'code-events']
+const CURRENT = ['code-hashtables']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,29 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-hashtables', run: async () => {
+            log('Console: what a map\'s code keeps in hashtables by its buttons\' handles (wc3-run\'s code-hashtables)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-hashtables')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeHashtables.Start'})
+            const find = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)
+            await until(() => find('CodeButtonTwo'), 'the buttons made')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const width = name => { const r = find(name).rect; return Math.abs(r[2] - r[0]) }
+            check(Math.abs(width('CodeBarTwo') - 0.02) < 1e-4, 'its bar as it\'s made')
+            for (const n of [1, 2]) {
+                await view.post({type: 'test', name: 'CodeButtonTwo', play: true})
+                await until(() => find('CodeToldClicked').draw.text.endsWith(`Two${n}`), `clicked ${n}: its own name and count`)
+            }
+            check(Math.abs(width('CodeBarTwo') - 0.08) < 1e-4 && Math.abs(width('CodeBarOne') - 0.02) < 1e-4, 'its own bar grown')
+            await shot('code-hashtables')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-timers', run: async () => {
             log('Console: the timers a map\'s code starts (wc3-run\'s code-timers): those of 0 fired, the next one by its button, the time run')

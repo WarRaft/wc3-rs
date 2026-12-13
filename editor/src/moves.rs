@@ -13,6 +13,7 @@
 //! own), so it's written with a move, and without it the game's place is
 //! shown.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -35,6 +36,8 @@ mod own;
 mod events;
 #[path = "moves.timers.rs"]
 mod timers;
+#[path = "moves.tables.rs"]
+mod tables;
 
 pub use events::Act;
 pub(crate) use events::control;
@@ -118,6 +121,7 @@ enum Val {
     /// One the code made, by when.
     Trigger(usize),
     Timer(usize),
+    Table(usize),
     /// A function, by its place (a condition's: the function's).
     Code(usize),
     /// `FRAMEEVENT_...`.
@@ -493,6 +497,9 @@ struct Run<'a> {
     defs: frames::Defs<'a>,
     events: events::Events,
     timers: timers::Timers,
+    tables: tables::Tables,
+    /// The last `key` given its number.
+    keys: Cell<i64>,
     /// What the player did that's run now.
     cause: Option<Rc<str>>,
     /// As many steps as may be run now.
@@ -728,6 +735,7 @@ impl<'a> Run<'a> {
                 Stmt::Loop { body, .. } => self.forget(body),
                 Stmt::Debug { stmt, .. } => self.forget(std::slice::from_ref(stmt)),
                 Stmt::SetMember { target: Expr { kind: ExprKind::Member(_, name), .. }, .. } => self.forget_member(name),
+                Stmt::Call { name, args, line, .. } => self.forget_saved(name, args, *line),
                 _ => {}
             }
         }
@@ -920,7 +928,8 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)) {
+            let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.table(name, &v, table, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1172,6 +1181,8 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         defs: frames::Defs::new(files, tocs.clone()),
         events: events::Events::default(),
         timers: timers::Timers::default(),
+        tables: tables::Tables::default(),
+        keys: Cell::new(0),
         cause: None,
         limit: STEPS,
     };

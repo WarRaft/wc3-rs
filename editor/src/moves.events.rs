@@ -134,6 +134,12 @@ pub(super) struct Events {
     pub(super) playing: bool,
 }
 
+impl Events {
+    pub(super) fn gone(&self, t: usize) -> bool {
+        self.triggers[t].gone
+    }
+}
+
 /// A frame waited on: by its key, which events, where registered, the
 /// trigger's functions.
 pub(super) type Waits = Vec<(Key, i64, usize, Vec<Value>)>;
@@ -255,7 +261,6 @@ impl Run<'_> {
             }
             "GetTriggeringTrigger" => e.running.last().map(|t| Val::Trigger(*t)),
             "ConvertFrameEventType" => if let Some(Val::Int(i)) = first { Some(Val::Event(i)) } else { None },
-            "GetHandleId" => if let Some(Val::Event(i)) = first { Some(Val::Int(i)) } else { return None },
             "BlzGetTriggerFrame" => e.now.last().map(|n| Val::Frame(n.frame.clone())),
             "BlzGetTriggerFrameEvent" => e.now.last().map(|n| Val::Event(n.event)),
             "BlzGetTriggerFrameValue" => e.now.last().map(|n| Val::Real(n.value)),

@@ -687,7 +687,8 @@ come as an event, the server not kept waiting.
 
 ### cJass's features
 
-cJass (the sections below: AdicHelper's `cJass Manual.html`) puts itself into every
+cJass (the sections below: its manual's, AdicHelper's `cJass Manual.html`,
+in Russian <https://warraft.org/post/6b1ec3d18c6b52abea0696f0>) puts itself into every
 dialect, so `[cjass] enable=0` by default; on, every feature is on unless
 its key turns it off. What jass-vm already reads has no key: `call`,
 `set`, `local` left out, locals anywhere, `!`, `&&`, `||`, `+=`, `-=`
@@ -1803,7 +1804,14 @@ the browser.
   once more after its whole time, and stops, periodic or not. Checked:
   wc3-run's `tests/maps/code-timers` (`CODE_TIMERS_TREE`). Not run:
   other events' triggers, what follows a wait at its time (at once,
-  said); hashtables aren't known.
+  said). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
+  `StringHash` and vJASS's `key`s: as 1.26a has them, one of each type at
+  a place; a null handle isn't kept, what was there stays; a handle asked
+  as another type's, or destroyed, is null; one flushed whole keeps
+  nothing more. Saved where isn't known: what's there isn't known after,
+  said; what only other code saves is said too. A handle's number is
+  ours, not the game's (said when it's made text). Checked: wc3-run's
+  `tests/maps/code-hashtables` (`CODE_HASHTABLES_TREE`).
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
