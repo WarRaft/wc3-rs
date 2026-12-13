@@ -114,11 +114,9 @@ pub fn sprite(game: &Game, path: &str, m: &Model, sprite: &Sprite, replaceable: 
     }
     let (mut textures, mut texture_of) = (Vec::new(), Default::default());
     let mut model = crate::placed::load_parsed(path, &shown, replaceable, game, &mut textures, &mut texture_of, cap, rate, None, &[]);
-    // With no owner the team's glow has no texture either: white, all of it.
+    // With no owner there's no team's glow (wc3-run's frames: black).
     if matches!(sprite, Sprite::Model(_)) {
-        for l in model.geosets.iter_mut().flat_map(|g| &mut g.layers).filter(|l| l.glow) {
-            (l.glow, l.texture) = (false, mdx_rs::view::texture::TEAM_COLOR);
-        }
+        model.geosets.iter_mut().for_each(|g| g.layers.retain(|l| !l.glow));
     }
     let mut one = vec![0.0f32; crate::placed::INSTANCE];
     one[4..10].fill(1.0);

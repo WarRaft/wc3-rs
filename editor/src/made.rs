@@ -185,6 +185,7 @@ impl<'a> Made<'a> {
             let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else { [0.0, 100.0, 50.0] };
             self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, color: None, enabled: true });
         }
+        crate::console::levels(nodes);
         Some(at)
     }
 
@@ -253,6 +254,62 @@ impl<'a> Made<'a> {
         nodes[i]["parent"] = json!(parent);
         // Over those there.
         nodes[i]["turn"] = json!(turn + 1);
+        // A simple frame's level from its parent's, its children's left.
+        if nodes[i]["simple"] == true {
+            let up = if nodes[parent]["simple"] == true { nodes[parent]["level"].as_i64().unwrap_or(1) } else { 1 };
+            Self::level(nodes, i, up + 1);
+        }
+    }
+
+    /// A simple frame's level, its Strings' and Textures'.
+    fn level(nodes: &mut [Value], i: usize, level: i64) {
+        nodes[i]["level"] = json!(level);
+        for n in nodes.iter_mut().filter(|n| n["parent"].as_u64() == Some(i as u64) && matches!(n["kind"].as_str(), Some("String" | "Texture"))) {
+            n["level"] = json!(level);
+        }
+    }
+
+    /// Simple frames' textures over each other with nothing to say which
+    /// is on top: said of the last made.
+    fn ties(&mut self, nodes: &[Value]) {
+        let shown = |i: usize| {
+            let mut at = Some(i);
+            while let Some(k) = at.filter(|k| nodes[*k]["shown"] == true) {
+                at = nodes[k]["parent"].as_u64().map(|p| p as usize);
+            }
+            at.is_none()
+        };
+        // A String's or a Texture's frame.
+        let frame = |i: usize| if nodes[i]["kind"] == "Texture" { nodes[i]["parent"].as_u64().map_or(i, |p| p as usize) } else { i };
+        let layer = |i: usize| nodes[i]["layer"].as_str().unwrap_or("ARTWORK").to_string();
+        let all: Vec<(usize, [f64; 4])> = (0..nodes.len())
+            .filter(|i| nodes[*i]["simple"] == true && nodes[*i]["draw"]["kind"] == "texture" && shown(*i))
+            .filter_map(|i| Some((i, [nodes[i]["rect"][0].as_f64()?, nodes[i]["rect"][1].as_f64()?, nodes[i]["rect"][2].as_f64()?, nodes[i]["rect"][3].as_f64()?])))
+            .collect();
+        for (at, &(i, a)) in all.iter().enumerate().filter(|(_, (i, _))| nodes[*i]["made"] == true) {
+            let over = |b: &[f64; 4]| a[0].max(b[0]) + 1e-4 < a[2].min(b[2]) && a[1].max(b[1]) + 1e-4 < a[3].min(b[3]);
+            let tie = all[..at].iter().find(|(k, b)| frame(*k) != frame(i) && nodes[*k]["level"] == nodes[i]["level"] && layer(*k) == layer(i) && nodes[*k]["draw"]["file"] != nodes[i]["draw"]["file"] && over(b));
+            if let Some(&(k, _)) = tie {
+                let n = &nodes[frame(i)];
+                let called = |n: &Value| n["name"].as_str().filter(|n| !n.is_empty()).or(n["kind"].as_str()).unwrap_or_default().to_string();
+                let line = n["moved"].as_array().and_then(|m| m.last()).and_then(Value::as_u64).unwrap_or(0) as usize;
+                let (me, name) = (called(n), called(&nodes[frame(k)]));
+                self.note(line, format!("{me} and {name} over each other, of one level: the game draws either on top (BlzFrameSetLevel says which)"));
+            }
+        }
+    }
+
+    /// `BlzFrameSetLevel` of a simple frame: one of ten, 0 to 9, its
+    /// children moved as far.
+    fn set_level(nodes: &mut [Value], i: usize, level: i64) {
+        let of = |n: &Value| n["level"].as_i64().unwrap_or(1);
+        let by = level.clamp(0, 9) - of(&nodes[i]);
+        for k in Self::within(nodes, i) {
+            if nodes[k]["simple"] == true && !matches!(nodes[k]["kind"].as_str(), Some("String" | "Texture")) {
+                let to = (of(&nodes[k]) + by).clamp(0, 9);
+                Self::level(nodes, k, to);
+            }
+        }
     }
 
     /// How it looks changed, by the native `name`; `tip`: the frame a
@@ -270,6 +327,13 @@ impl<'a> Made<'a> {
                 }
             }
             return;
+        }
+        if let (Set::Level(level), true) = (set, nodes[i]["simple"] == true) {
+            let kind = nodes[i]["kind"].as_str().unwrap_or_default();
+            if matches!(kind, "String" | "Texture") {
+                return self.note(line, format!("a {kind} has no level of its own (its frame has)"));
+            }
+            return Self::set_level(nodes, i, *level);
         }
         if nodes[i]["made"] != true {
             return self.note(line, format!("{name} of the game's own frame isn't shown here"));
@@ -295,8 +359,6 @@ impl<'a> Made<'a> {
                     _ => t.clone(),
                 });
             }
-            Set::Level(_) if matches!(&self.looks[&i].node.what, Is::Art(_)) => self.note(line, format!("a {kind} has no level of its own (its frame has)")),
-            Set::Level(_) if self.is(i, "SIMPLEFRAME") => self.note(line, "a simple frame's level isn't shown here".into()),
             Set::Level(level) => {
                 nodes[i]["level"] = json!(level);
                 nodes[i]["turn"] = json!(turn + 1);
@@ -465,6 +527,7 @@ impl<'a> Made<'a> {
             let draw = self.drawing(nodes, i);
             nodes[i]["draw"] = draw;
         }
+        self.ties(nodes);
         // The game's own lit ones.
         for (&i, l) in &self.lights {
             if nodes[i]["draw"]["kind"] == "model" && nodes[i]["made"] != true {

@@ -762,6 +762,29 @@ fn change(frame: &mut Frame, set: &[(&str, &str, String)]) {
     }
 }
 
+/// Whether a node is a simple frame or its art: not one of the game's
+/// own `CFrame`s, nor an FDF's (`cut`).
+fn is_simple(n: &Value) -> bool {
+    n["cut"] != true && !["CGameUI", "CWorldFrameWar3", "CMinimap", "CPortraitButton", "CTimeOfDayIndicator", "CTimeCover"].iter().any(|k| n["kind"] == *k)
+}
+
+/// The simple frames' levels, of those that have none yet, as the game
+/// gives them: one more than the parent's, the console's 1, a String's and
+/// a Texture's their frame's. All of a screen's are drawn by them, under
+/// what isn't simple.
+pub(crate) fn levels(nodes: &mut [Value]) {
+    for i in 0..nodes.len() {
+        if !nodes[i]["level"].is_null() || !is_simple(&nodes[i]) {
+            continue;
+        }
+        let of = nodes[i]["parent"].as_u64().map(|p| &nodes[p as usize]).filter(|p| p["simple"] == true);
+        let up = of.map_or(1, |p| p["level"].as_i64().unwrap_or(1));
+        let art = matches!(nodes[i]["kind"].as_str(), Some("String" | "Texture"));
+        nodes[i]["level"] = json!(if art || nodes[i]["name"] == "ConsoleUI" { up } else { up + 1 });
+        nodes[i]["simple"] = json!(true);
+    }
+}
+
 /// One of an FDF frame's nodes for the page, `at` where the frame's first
 /// is.
 pub(crate) fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value, code: Option<String>) -> Value {
@@ -818,6 +841,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     }
     s.bars(ui);
     s.heroes(ui);
+    levels(&mut s.nodes);
     let moved = moves.map(|m| {
         let mut made = Made::new(game, &map.lib, m.typed.clone(), &s.skin, &mut s.fonts, &mut s.textures);
         let calls = m.apply(&mut s.nodes, Some(&mut made));
@@ -847,6 +871,9 @@ impl Screen<'_> {
         for (i, (file, x, y)) in buttons.into_iter().enumerate() {
             let at = self.add(Some(console), "SIMPLEBUTTON", "", &[(TOPLEFT, console, BOTTOMLEFT, x, y)], [0.023125, 0.020625], Value::Null);
             self.origin(at, "MINIMAP_BUTTON", i);
+            // (In a frame of the game's with nothing in it else.)
+            self.nodes[at]["level"] = json!(3);
+            self.nodes[at]["simple"] = json!(true);
             let draw = self.texture(file);
             self.add(Some(at), "Texture", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
         }
@@ -912,10 +939,6 @@ impl Screen<'_> {
                 self.nodes[filled][key] = self.nodes[level][key].take();
             }
             self.nodes[level]["shown"] = json!(false);
-            // The class is written over it.
-            if let Some(stats) = nodes.get("SimpleUnitStatsPanel") {
-                self.nodes[*stats]["over"] = json!(true);
-            }
         }
 
         // The icons: two at the left, one or a hero's at the right.
@@ -1026,6 +1049,9 @@ impl Screen<'_> {
             };
             let at = self.button(bar, "CCommandButton", &points, 0.03125, icon.as_deref(), uses);
             self.origin(at, "ITEM_BUTTON", i);
+            // (In the items' own frame.)
+            self.nodes[at]["level"] = json!(4);
+            self.nodes[at]["simple"] = json!(true);
             self.own_again(at, &["shown"]);
             if let Some(id) = item {
                 self.nodes[at]["about"] = json!({"id": id, "kind": "item", "name": map.name_of(&id), "tip": map.text(Kind::Item, &id, "tip"), "uber": map.text(Kind::Item, &id, "ubertip"), "wants": []});

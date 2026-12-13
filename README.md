@@ -1739,7 +1739,10 @@ the browser.
   made is said, with why (no definition in the TOCs, a simple frame by
   the other native). Checked against the game (`made.test.rs`, env
   `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: a
-  simple frame's level, a text area scrolled.
+  text area scrolled. Simple frames are drawn as the game does, all
+  together by their levels and layers (`console::levels`; UI's README);
+  two textures over each other of one level and layer are said: the game
+  draws either on top.
   **Structs** (`editor/src/moves.structs.rs`) are followed as JassHelper
   makes them: instances, `create` (a child's by its parent's) and
   `allocate` with the fields' defaults, static fields and arrays, `super`,

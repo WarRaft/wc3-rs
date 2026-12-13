@@ -23,11 +23,11 @@ fn read(code: &str, function: &str) -> crate::moves::Moves {
 /// Without it skipped.
 #[test]
 fn the_codes_frames_are_the_games() {
-    let Some(tree) = std::env::var_os("CODE_FRAMES_TREE").map(PathBuf::from) else {
+    let Some(tree_file) = std::env::var_os("CODE_FRAMES_TREE").map(PathBuf::from) else {
         eprintln!("CODE_FRAMES_TREE not set: skipped");
         return;
     };
-    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(tree).unwrap()).unwrap();
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_frames().expect("the test's project and the game");
     let moves = read(&code, "Init");
     let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
@@ -49,6 +49,9 @@ fn the_codes_frames_are_the_games() {
             differ.push(format!("{name}: none here"));
             continue;
         };
+        if n["simple"] == true && f["level"] != n["level"] {
+            differ.push(format!("{name}: level {} in the game, here {}", f["level"], n["level"]));
+        }
         let rect = |v: &Value| [0, 1, 2, 3].map(|i| v["rect"][i].as_f64().unwrap_or(-1.0));
         let (g, o) = (rect(f), rect(n));
         // (CodeLow: under the world, so hidden here.)
@@ -63,6 +66,20 @@ fn the_codes_frames_are_the_games() {
         if g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != n["shown"] && name != "CodeLow" {
             differ.push(format!("{name}: game {g:.4?} {}, here {o:.4?} {}", f["visible"], n["shown"]));
         }
+    }
+    // The game's own simple frames' levels, by their names.
+    if let Ok(all) = std::fs::read(tree_file.with_file_name("all.json")) {
+        let all: Vec<Value> = serde_json::from_slice(&all).unwrap();
+        let mut compared = 0;
+        for n in v["nodes"].as_array().unwrap().iter().filter(|n| n["simple"] == true && n["made"] != true) {
+            let same = |f: &&Value| f["simple"] == true && (n["name"].is_string() && f["name"] == n["name"] || f["origin"]["kind"].as_str().is_some_and(|k| n["code"] == format!("BlzGetOriginFrame({k}, {})", f["origin"]["index"])));
+            let Some(f) = all.iter().find(same) else { continue };
+            compared += 1;
+            if f["level"] != n["level"] {
+                differ.push(format!("{} {}: level {} in the game, here {}", n["name"], n["code"], f["level"], n["level"]));
+            }
+        }
+        assert!(compared > 10, "{compared}");
     }
     assert!(differ.is_empty(), "{} of {} differ:\n{}", differ.len(), tree.len(), differ.join("\n"));
 }
@@ -122,6 +139,11 @@ fn the_codes_frames_are_moved_in_its_text() {
         let edits = moves.place(&nodes, &json!({"node": i, "visible": false})).unwrap();
         assert!(edits.to_string().replace("\\\"", "\"").contains(says), "{function}: {edits}");
     }
+    // Levels as they're changed: the children's, one put under another's.
+    let text = code.replacen("call BlzFrameSetLevel(f, 4)", "call BlzFrameSetParent(f, g)", 1);
+    let (_, nodes) = view(&text, "MakeLevels");
+    let level = |name: &str| nodes[find(&nodes, name, 0)]["level"].as_i64().unwrap();
+    assert_eq!(["CodeSimpleMoved", "CodeSimpleWith", "CodeSimpleUnder", "CodeSimpleLeast", "CodeSimpleHighest"].map(level), [2, 3, 1, 0, 9]);
     // The text's still a program, its calls before the variables are none.
     let (moves, _) = view(&code, "Init");
     assert!(moves.notes.is_empty(), "{:?}", moves.notes);

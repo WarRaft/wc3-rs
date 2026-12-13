@@ -190,17 +190,35 @@
 
     const LAYERS = ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT']
 
-    /** A node's children in the order the game draws them: a simple
-     * frame's art by its layers, a control's backdrop under its text, by
-     * the levels the code gives (of one level the last put there over). */
+    /** A node's children that aren't simple frames, in the order the game
+     * draws them: a control's backdrop under its text, by the levels the
+     * code gives (of one level the last put there over). */
     function children(/** @type {number} */ i) {
-        const order = (/** @type {any} */ n) => n.under ? -1 : n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : n.level < 0 ? 4 : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
-        return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || (a.n.level ?? 0) - (b.n.level ?? 0) || (a.n.turn ?? 0) - (b.n.turn ?? 0) || a.k - b.k).map(c => c.k)
+        const order = (/** @type {any} */ n) => n.level < 0 ? 0 : /Backdrop$/.test(n.part ?? '') ? 1 : 2
+        return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i && !c.n.simple && !c.n.under).sort((a, b) => order(a.n) - order(b.n) || (a.n.level ?? 0) - (b.n.level ?? 0) || (a.n.turn ?? 0) - (b.n.turn ?? 0) || a.k - b.k).map(c => c.k)
     }
 
-    function node(/** @type {number} */ i) {
-        const n = data.nodes[i]
-        if (!n.shown) return
+    /** Every simple frame, as the game draws them: not as they're in each
+     * other but all together, by their levels, in one by their art's
+     * layers, texts over textures (of two textures of one layer the game
+     * draws either first). */
+    function simple() {
+        const layer = (/** @type {any} */ n) => n.layer ? LAYERS.indexOf(n.layer) : 2
+        const text = (/** @type {any} */ n) => Number(n.draw.kind === 'text')
+        for (const n of data.nodes.filter(n => n.simple && n.rect && n.draw && shownNow(n)).sort((a, b) => a.level - b.level || layer(a) - layer(b) || text(a) - text(b))) art(n)
+    }
+
+    /** All that's drawn: the portrait, the simple frames, the others. */
+    function nodes() {
+        data.nodes.forEach((n, i) => {
+            if (n.under && shownNow(n)) node(i)
+        })
+        simple()
+        if (data.nodes.length && !data.nodes[0].simple) node(0)
+    }
+
+    /** What a node itself draws. */
+    function art(/** @type {any} */ n) {
         if (n.rect && n.draw) {
             const d = n.draw
             const faded = d.alpha !== undefined && d.kind !== 'model'
@@ -232,6 +250,12 @@
             }
             if (faded) g.restore()
         }
+    }
+
+    function node(/** @type {number} */ i) {
+        const n = data.nodes[i]
+        if (!n.shown) return
+        art(n)
         // A text area's lines are over its backdrop, under its bar.
         let lines = n.rect && n.draw?.lines ? n.draw : null
         const write = () => {
@@ -283,7 +307,7 @@
         const dpr = window.devicePixelRatio || 1
         g.fillStyle = '#20242c'
         g.fillRect(0, 0, screen.width, screen.height)
-        if (data.nodes.length) node(0)
+        nodes()
         g.lineWidth = dpr
         if ($('borders').checked) {
             g.strokeStyle = 'rgba(90,170,255,.45)'

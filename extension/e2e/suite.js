@@ -130,7 +130,7 @@ async function steps(only) {
             await show('MakePanel')
             check(made().filter(n => n.name === 'CodeRow').length === 3 && !view.data.moves.notes.length, `its frames alone: ${made().length}, ${JSON.stringify(view.data.moves.notes)}`)
             await show('Init')
-            check(made().length > 40 && view.data.moves.notes.length === 1 && /under the world/.test(view.data.moves.notes[0].message), `all the map makes: ${made().length}, ${JSON.stringify(view.data.moves.notes)}`)
+            check(made().length > 40 && view.data.moves.notes.length === 4 && /under the world/.test(view.data.moves.notes[0].message) && view.data.moves.notes.slice(1).every(n => /of one level/.test(n.message)), `all the map makes: ${made().length}, ${JSON.stringify(view.data.moves.notes)}`)
             check(find('CodeIn').draw.light && !find('CodeCleared').draw.light && !find('CodeDark').draw.light, 'the lights: a parent\'s, one cleared, none')
             await vscode.commands.executeCommand('workbench.action.closeSidebar')
             view.panel.reveal()

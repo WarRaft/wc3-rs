@@ -57,6 +57,17 @@ fn compare(folder: &str, moves: Option<&Moves>) {
             _ => "",
         };
         let ours = view(&game, &map, Some(unit), card, "", moves);
+        // Levels: one more than how deep the frame is in the game's tree.
+        let by: HashMap<u64, &Value> = tree.iter().map(|f| (f["id"].as_u64().unwrap(), f)).collect();
+        let deep = |f: &Value| std::iter::successors(Some(f), |f| by.get(&f["parent"].as_u64()?).copied().filter(|p| p["simple"] == true)).count();
+        for n in ours["nodes"].as_array().unwrap().iter().filter(|n| n["simple"] == true && n["shown"] == true && !matches!(n["kind"].as_str(), Some("String" | "Texture"))) {
+            let is = |f: &&Value| f["simple"] == true && f["visible"] == true && f["rect"].as_array().unwrap().iter().zip(n["rect"].as_array().into_iter().flatten()).all(|(a, b)| (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-4) && (n["name"].is_string() && n["name"] != "" && f["name"] == n["name"] || f["origin"]["kind"].as_str().is_some_and(|k| n["code"] == format!("BlzGetOriginFrame({k}, {})", f["origin"]["index"])));
+            if let Some(f) = tree.iter().find(is)
+                && n["level"] != deep(f)
+            {
+                differ.push(format!("{name}: {} {}: level {} in the game, here {}", n["name"], n["code"], deep(f), n["level"]));
+            }
+        }
         if made {
             map.units.pop();
         }

@@ -327,7 +327,7 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
     }
     let nodes = laid_out(&lib, frame, &skin, &fonts, &models);
     let mut textures = BTreeSet::new();
-    let out: Vec<Value> = nodes
+    let mut out: Vec<Value> = nodes
         .iter()
         .enumerate()
         .map(|(i, n)| {
@@ -359,9 +359,11 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
             json!({
                 "parent": n.parent, "name": n.name(), "kind": kind, "part": n.part, "shown": n.shown, "rect": n.rect, "size": n.size, "points": points,
                 "own": own, "span": at(span), "chain": chain, "layer": layer, "draw": draw,
+                "cut": matches!(&n.what, What::Frame(f) if !is_a(&f.kind, "SIMPLEFRAME")),
             })
         })
         .collect();
+    crate::console::levels(&mut out);
     json!({"frames": list, "shown": frame.name, "problems": problems, "nodes": out, "textures": textures, "fonts": fonts.files()})
 }
 
