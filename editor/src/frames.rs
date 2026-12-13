@@ -46,9 +46,18 @@ impl Skin {
         self.0.get(&name.to_ascii_lowercase()).map_or(name, String::as_str).to_string()
     }
 
-    fn file(&self, n: &Node, name: &str, decorated: bool) -> String {
+    pub(crate) fn file(&self, n: &Node, name: &str, decorated: bool) -> String {
         let file = if decorated || n.prop("DecorateFileNames").is_some() { self.0.get(&name.to_ascii_lowercase()).map_or(name, String::as_str) } else { name };
         file.to_string()
+    }
+
+    /// A text's font's file and height as the game has them: a name that's
+    /// no file (a skin's, with no `DecorateFileNames`), or none said, its
+    /// own.
+    pub(crate) fn font(&self, game: &Game, n: &Node, decorated: bool) -> (String, f32) {
+        let (name, height) = font(n);
+        let file = self.file(n, &name, decorated);
+        if game.find(&file).is_some() { (file, height) } else { (self.named("MasterFont"), 0.012) }
     }
 }
 
@@ -90,7 +99,7 @@ impl Fonts {
 pub struct Models(HashMap<String, [f32; 2]>);
 
 impl Models {
-    fn read(&mut self, game: &Game, file: &str) {
+    pub(crate) fn read(&mut self, game: &Game, file: &str) {
         self.0.entry(file.to_ascii_lowercase()).or_insert_with(|| {
             let model = crate::placed::read_model(game, file).and_then(|(_, b)| mdx_rs::parse_file(&b).ok());
             model.as_ref().and_then(|m| m.info()).map_or([0.0; 2], |i| [0, 1].map(|k| (i.extent.max[k] - i.extent.min[k]).max(0.0)))
@@ -214,7 +223,8 @@ pub(crate) fn drawn(lib: &Library, skin: &Skin, n: &Node, frame_decorated: bool,
             None => Value::Null,
         },
         What::Frame(f) if is_a(&f.kind, "SIMPLESTATUSBAR") => match text_of(n, "BarTexture") {
-            Some(t) => json!({"kind": "texture", "file": file(t)}),
+            // At its value when it's made, 50 of 0 to 100.
+            Some(t) => json!({"kind": "texture", "file": file(t), "part": 0.5}),
             None => Value::Null,
         },
         // Its model is said by code.
@@ -231,13 +241,17 @@ fn bar_part(values: &[f32]) -> f32 {
     if part > 1.0 { part.fract() } else { part.max(0.0) }
 }
 
+/// Has its `LayerStyle` this?
+pub(crate) fn styled(n: &Node, what: &str) -> bool {
+    n.props().iter().any(|p| p.name == "LayerStyle" && p.text().is_some_and(|t| t.split('|').any(|s| s.trim() == what)))
+}
+
 /// The part of the screen a frame's model is drawn in: the nearest frame's,
 /// itself or above, whose `LayerStyle` has `SETSVIEWPORT` (None: all of it).
 fn viewport(nodes: &[Node], i: usize) -> Option<[f32; 4]> {
-    let sets = |n: &Node| n.props().iter().any(|p| p.name == "LayerStyle" && p.text().is_some_and(|t| t.split('|').any(|s| s.trim() == "SETSVIEWPORT")));
     let mut at = Some(i);
     while let Some(k) = at {
-        if sets(&nodes[k]) {
+        if styled(&nodes[k], "SETSVIEWPORT") {
             return nodes[k].rect;
         }
         at = nodes[k].parent;

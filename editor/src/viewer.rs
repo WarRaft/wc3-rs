@@ -260,7 +260,7 @@ pub fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 pub struct Viewer {
     games: HashMap<Lookup, Game>,
     /// Each project's map as the game reads it, for its console.
-    consoles: HashMap<Lookup, (Game, crate::console::Map)>,
+    consoles: HashMap<Lookup, (Game, crate::console::Map, Vec<String>)>,
     /// Each project's tilesets: letter and name (`UI\\WorldEditData.txt`
     /// `[TileSets]`, the editor's strings).
     tilesets: HashMap<Lookup, Vec<(char, String)>>,
@@ -367,10 +367,17 @@ impl Viewer {
             // Its textures too: the map's own may have changed.
             self.games.remove(&lookup);
         }
-        let (game, map) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
+        let (game, map, tocs) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
             let game = lookup.open().0;
             let map = crate::console::Map::read(&game);
-            (game, map)
+            let manifest = text(1);
+            let manifest = Path::new(&manifest);
+            let files = project_at(manifest).map(|p| wc3_server::build::code_files(&p, &["j"])).unwrap_or_default();
+            let tocs = files.iter().filter_map(|f| {
+                let text = wc3_server::document::decode(std::fs::read(f).ok()?);
+                text.contains("BlzLoadTOCFile").then(|| crate::moves::tocs_of(&text, dialect_of(manifest, f, &text)))
+            });
+            (game, map, tocs.flatten().collect())
         });
         let failed = |why: String| frame(CONSOLED, &[text(0).as_bytes(), b"0", why.as_bytes()]);
         let moves = match text(6) {
@@ -379,7 +386,7 @@ impl Viewer {
                 let file = Path::new(&f);
                 let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 match crate::moves::read(&text(7), dialect_of(Path::new(&text(1)), file, &text(7)), &text(8)) {
-                    Ok(m) => Some(m.with_hold(project_at(Path::new(&text(1))).is_ok_and(|p| wc3_server::jvm::wanted(&p)))),
+                    Ok(m) => Some(m.with_tocs(tocs.clone()).with_hold(project_at(Path::new(&text(1))).is_ok_and(|p| wc3_server::jvm::wanted(&p)))),
                     Err(e) => return failed(format!("{name}: {e}")),
                 }
             }

@@ -18,21 +18,62 @@ use jass_rs::Dialect;
 use jass_rs::ast::{BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Program, Span, Stmt, TopLevel, UnaryOp};
 use serde_json::{Value, json};
 
+use crate::made::Made;
+
 /// The natives read, and how many arguments each has.
-const NATIVES: [(&str, usize); 7] =
-    [("BlzFrameClearAllPoints", 1), ("BlzFrameSetPoint", 6), ("BlzFrameSetAbsPoint", 4), ("BlzFrameSetAllPoints", 2), ("BlzFrameSetSize", 3), ("BlzFrameSetVisible", 2), ("FrameHold", 3)];
+const NATIVES: [(&str, usize); 33] = [
+    ("BlzFrameClearAllPoints", 1),
+    ("BlzFrameSetPoint", 6),
+    ("BlzFrameSetAbsPoint", 4),
+    ("BlzFrameSetAllPoints", 2),
+    ("BlzFrameSetSize", 3),
+    ("BlzFrameSetVisible", 2),
+    ("FrameHold", 3),
+    ("BlzCreateFrame", 4),
+    ("BlzCreateSimpleFrame", 3),
+    ("BlzCreateFrameByType", 5),
+    ("BlzDestroyFrame", 1),
+    ("BlzFrameSetParent", 2),
+    ("BlzFrameSetScale", 2),
+    ("BlzFrameSetText", 2),
+    ("BlzFrameSetTexture", 4),
+    ("BlzFrameSetModel", 3),
+    ("BlzFrameSetFont", 4),
+    ("BlzFrameSetTextColor", 2),
+    ("BlzFrameSetVertexColor", 2),
+    ("BlzFrameSetTextAlignment", 3),
+    ("BlzFrameSetAlpha", 2),
+    ("BlzFrameSetEnable", 2),
+    ("BlzFrameSetValue", 2),
+    ("BlzFrameSetMinMaxValue", 3),
+    ("BlzFrameSetTooltip", 2),
+    ("FrameSetLight", 6),
+    ("FrameClearLight", 1),
+    // Nothing to see of these.
+    ("BlzFrameSetFocus", 2),
+    ("BlzFrameCageMouse", 2),
+    ("BlzFrameSetStepSize", 2),
+    ("BlzFrameSetTextSizeLimit", 2),
+    ("BlzFrameClick", 1),
+    ("BlzLoadTOCFile", 1),
+];
 
 /// `FrameHold`'s names for what's held.
 const HOLDS: [(&str, i64); 5] = [("FRAME_HOLD_TEXT", 1), ("FRAME_HOLD_TEXTURE", 2), ("FRAME_HOLD_MODEL", 4), ("FRAME_HOLD_POINTS", 8), ("FRAME_HOLD_VISIBLE", 16)];
 const POINTS_HELD: i64 = 8;
 const VISIBLE_HELD: i64 = 16;
+/// The alignments, by the game's numbers.
+pub(crate) const ALIGNS: [&str; 6] = ["TOP", "MIDDLE", "BOTTOM", "LEFT", "CENTER", "RIGHT"];
 
 /// As many statements as a function is run.
 const STEPS: usize = 20_000;
+/// As deep as its functions call each other.
+const DEEP: usize = 32;
 
 /// A frame as code reaches it, as [`crate::console`]'s nodes have it
-/// (`BlzGetFrameByName("ResourceBarFrame", 0)`).
-type Key = String;
+/// (`BlzGetFrameByName("ResourceBarFrame", 0)`); one the code made, by
+/// when it was (`#3`).
+pub(crate) type Key = String;
 
 /// A value of the script's; None: not known without the game.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,8 +82,10 @@ enum Val {
     Real(f64),
     Bool(bool),
     Text(String),
+    Null,
     Frame(Key),
     Point(u8),
+    Align(u8),
     Origin(String),
 }
 
@@ -57,7 +100,7 @@ impl Val {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum What {
+pub(crate) enum What {
     Clear,
     /// Its point, to a frame's point (None: the screen's place), by.
     Point(u8, Option<(Key, u8)>, [f64; 2]),
@@ -66,16 +109,62 @@ enum What {
     Visible(bool),
     /// `FrameHold`: what of it, held or let go.
     Hold(i64, bool),
+    /// A TOC's files read (its path).
+    Toc(String),
+    /// Made: of what, its name, its parent, its context.
+    Made(Of, String, Option<Key>, i64),
+    Destroyed,
+    Parent(Key),
+    Set(Set),
 }
+
+/// What a frame's made of: a definition of a TOC's file (a simple frame's:
+/// `true`), or a type inheriting one (or nothing).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Of {
+    Named(String, bool),
+    Type(String, String),
+}
+
+/// How a frame looks.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Set {
+    Scale(f64),
+    Text(String),
+    Texture(String),
+    /// A file, the camera it's seen through (under 0: none).
+    Model(String, i64),
+    Font(String, f64),
+    TextColor(u32),
+    Color(u32),
+    /// Down, across ([`ALIGNS`]).
+    Align(u8, u8),
+    Alpha(i64),
+    Enable(bool),
+    Value(f64),
+    Range(f64, f64),
+    /// The frame shown while the mouse is over it.
+    Tip(Key),
+    /// Where the light goes, its colour, the ambient one's; None: none.
+    Light(Option<([f64; 3], u32, u32)>),
+}
+
+/// Where a literal is written: its span, its statement's line.
+type Said = (Span, usize);
 
 /// A call made, in the order they are.
 #[derive(Debug, Clone)]
-struct Op {
-    frame: Key,
-    what: What,
-    line: usize,
-    /// Where its numbers (its boolean) are written, when they're literals.
-    said: Option<Vec<Span>>,
+pub(crate) struct Op {
+    pub(crate) frame: Key,
+    pub(crate) what: What,
+    pub(crate) line: usize,
+    /// The native's name.
+    pub(crate) name: String,
+    /// The function's own statement it was made in (its place among them).
+    top: usize,
+    /// Where its numbers (its boolean) are written, when they're literals
+    /// (there, or given to the function that makes the call).
+    said: Vec<Option<Said>>,
 }
 
 /// What a function does with frames.
@@ -86,10 +175,16 @@ pub struct Moves {
     pub notes: Vec<(usize, String)>,
     /// Has the map's script `FrameHold` (it's the jvm's)?
     hold: bool,
+    /// The function's place among the file's.
+    function: usize,
     /// How many times each line was run.
     runs: HashMap<usize, usize>,
-    /// The lines of the function's own statements, in no block.
-    top: Vec<usize>,
+    /// The function's own statements, in no block: their lines, and where
+    /// a call put after each goes (before this line).
+    top: Vec<(usize, usize)>,
+    /// The function's variables as its own statements set them: after
+    /// which one, the variable, the frame it has (None: not one known).
+    vars: Vec<(usize, String, Option<Key>)>,
     /// Where a call put at its end goes (before this line), and how far in.
     end: usize,
     indent: String,
@@ -108,7 +203,8 @@ fn functions(items: &[TopLevel], scope: &str, out: &mut Vec<(String, FunctionDec
 
 fn calls(body: &[Stmt], yes: &dyn Fn(&str) -> bool) -> bool {
     body.iter().any(|s| match s {
-        Stmt::Call { name, .. } => yes(name),
+        Stmt::Call { name, args, .. } => yes(name) || args.iter().any(|a| called(a, yes)),
+        Stmt::Set { value, .. } | Stmt::Local { initializer: Some(value), .. } | Stmt::Return { value: Some(value), .. } => called(value, yes),
         Stmt::If { branches, else_branch, .. } | Stmt::StaticIf { branches, else_branch, .. } => branches.iter().any(|b| calls(&b.1, yes)) || else_branch.as_ref().is_some_and(|b| calls(b, yes)),
         Stmt::Loop { body, .. } => calls(body, yes),
         Stmt::Debug { stmt, .. } => calls(std::slice::from_ref(stmt), yes),
@@ -120,7 +216,13 @@ fn places(name: &str) -> bool {
     NATIVES.iter().any(|n| n.0 == name)
 }
 
-/// The functions of a file that place frames: their names and lines.
+/// Every function's call in an expression.
+fn called(e: &Expr, yes: &dyn Fn(&str) -> bool) -> bool {
+    matches!(&e.kind, ExprKind::Call(name, _) if yes(name)) || e.children().iter().any(|c| called(c, yes))
+}
+
+/// The functions of a file that make frames or place them: their names and
+/// lines.
 pub fn list(text: &str, dialect: Dialect) -> Vec<(String, usize)> {
     // Most files have none: not parsed.
     if !NATIVES.iter().any(|n| text.contains(n.0)) {
@@ -162,14 +264,29 @@ pub fn new_function(text: &str, dialect: Dialect, name: &str) -> Result<(String,
 enum Flow {
     Next,
     Exit,
-    Return,
+    /// With what it gives.
+    Return(Option<Val>),
 }
 
-/// A function being run.
-struct Run<'a> {
+/// A function being run: its variables by their names (an array's
+/// elements `name[i]`), where the literals it was given are written.
+#[derive(Default)]
+struct Scope {
+    /// Its library's name with a dot, as [`functions`] has it.
+    library: String,
     vars: HashMap<String, Option<Val>>,
-    /// The program's functions that place frames, by their own names.
-    placing: &'a [String],
+    given: HashMap<String, Said>,
+}
+
+/// The program being run.
+struct Run<'a> {
+    functions: &'a [(String, FunctionDecl)],
+    globals: HashMap<String, Option<Val>>,
+    scopes: Vec<Scope>,
+    /// The function's own statement being run.
+    top: usize,
+    /// How many frames were made.
+    made: usize,
     out: Moves,
     steps: usize,
 }
@@ -181,33 +298,90 @@ impl Run<'_> {
         }
     }
 
-    fn value(&self, e: &Expr) -> Option<Val> {
+    fn scope(&mut self) -> &mut Scope {
+        self.scopes.last_mut().expect("a function runs")
+    }
+
+    /// A variable's value; None: there's no such one.
+    fn var(&self, name: &str) -> Option<Option<Val>> {
+        self.scopes.last().and_then(|s| s.vars.get(name)).or_else(|| self.globals.get(name)).cloned()
+    }
+
+    fn put(&mut self, name: &str, v: Option<Val>) {
+        let local = |s: &Scope| s.vars.contains_key(name) || name.split_once('[').is_some_and(|(array, _)| s.vars.contains_key(array));
+        let own = self.scopes.last().is_some_and(local);
+        if own {
+            let s = self.scope();
+            s.given.remove(name);
+            s.vars.insert(name.into(), v.clone());
+        } else {
+            self.globals.insert(name.into(), v.clone());
+        }
+        // The variables the function shown can say: its own, globals.
+        if if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(|s| !s.vars.contains_key(name)) } {
+            let frame = if let Some(Val::Frame(f)) = v { Some(f) } else { None };
+            self.out.vars.push((self.top, name.into(), frame));
+        }
+    }
+
+    /// The function a name means here: its library's own first.
+    fn function(&self, name: &str) -> Option<usize> {
+        let library = self.scopes.last().map_or("", |s| &s.library);
+        let own = format!("{library}{name}");
+        self.functions.iter().position(|f| f.0 == own).or_else(|| self.functions.iter().position(|f| f.1.sig.name == name))
+    }
+
+    /// Does it make frames or place them, itself or by what it calls?
+    fn touches(&self, f: usize, seen: &mut Vec<usize>) -> bool {
+        if seen.contains(&f) {
+            return false;
+        }
+        seen.push(f);
+        let body = &self.functions[f].1.body;
+        calls(body, &places) || (0..self.functions.len()).any(|g| calls(body, &|n| n == self.functions[g].1.sig.name) && self.touches(g, seen))
+    }
+
+    /// A function of the file called; None: what it gives isn't known.
+    fn run(&mut self, f: usize, v: Vec<Option<Val>>, given: Vec<Option<Said>>, line: usize) -> Option<Val> {
+        if self.scopes.len() >= DEEP {
+            self.note(line, "functions calling each other too deep: not followed");
+            return None;
+        }
+        let functions = self.functions;
+        let (name, f) = &functions[f];
+        let mut s = Scope { library: name[..name.len() - f.sig.name.len()].to_string(), ..Scope::default() };
+        for ((p, v), given) in f.sig.params.iter().zip(v.into_iter().chain(std::iter::repeat(None))).zip(given.into_iter().chain(std::iter::repeat(None))) {
+            s.vars.insert(p.name.clone(), v);
+            s.given.extend(given.map(|g| (p.name.clone(), g)));
+        }
+        self.scopes.push(s);
+        let flow = self.block(&f.body);
+        self.scopes.pop();
+        if let Flow::Return(v) = flow { v } else { None }
+    }
+
+    fn value(&mut self, e: &Expr, line: usize) -> Option<Val> {
         Some(match &e.kind {
             ExprKind::IntLiteral(i) => Val::Int(*i),
             ExprKind::RealLiteral(r) => Val::Real(*r),
             ExprKind::StringLiteral(s) => Val::Text(s.clone()),
             ExprKind::BoolLiteral(b) => Val::Bool(*b),
-            ExprKind::Var(name) => match self.vars.get(name) {
-                Some(v) => v.clone()?,
+            ExprKind::Null => Val::Null,
+            ExprKind::Var(name) => match self.var(name) {
+                Some(v) => v?,
                 None => match name.strip_prefix("FRAMEPOINT_").and_then(|p| POINTS.iter().position(|q| *q == p)) {
                     Some(p) => Val::Point(p as u8),
                     None if HOLDS.iter().any(|h| h.0 == name) => Val::Int(HOLDS.iter().find(|h| h.0 == name)?.1),
                     None if name.starts_with("ORIGIN_FRAME_") => Val::Origin(name.clone()),
-                    None => return None,
+                    None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
                 },
             },
-            ExprKind::Call(name, args) => {
-                let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a)).collect();
-                match (name.as_str(), &v[..]) {
-                    ("BlzGetOriginFrame", [Some(Val::Origin(kind)), Some(Val::Int(i))]) => Val::Frame(format!("BlzGetOriginFrame({kind}, {i})")),
-                    ("BlzGetFrameByName", [Some(Val::Text(name)), Some(Val::Int(i))]) => Val::Frame(format!("BlzGetFrameByName(\"{name}\", {i})")),
-                    ("I2R", [Some(Val::Int(i))]) => Val::Real(*i as f64),
-                    ("R2I", [Some(r)]) => Val::Int(r.real()? as i64),
-                    ("ModuloInteger", [Some(Val::Int(a)), Some(Val::Int(b))]) if *b != 0 => Val::Int(a.rem_euclid(*b)),
-                    _ => return None,
-                }
+            ExprKind::ArrayAccess(name, i) => {
+                let Val::Int(i) = self.value(i, line)? else { return None };
+                self.var(&format!("{name}[{i}]"))??
             }
-            ExprKind::Unary(op, e) => match (op, self.value(e)?) {
+            ExprKind::Call(name, args) => return self.call(name, args, line, true),
+            ExprKind::Unary(op, e) => match (op, self.value(e, line)?) {
                 (UnaryOp::Neg, Val::Int(i)) => Val::Int(i.checked_neg()?),
                 (UnaryOp::Neg, Val::Real(r)) => Val::Real(-r),
                 (UnaryOp::Plus, v @ (Val::Int(_) | Val::Real(_))) => v,
@@ -215,11 +389,17 @@ impl Run<'_> {
                 _ => return None,
             },
             ExprKind::Binary(a, op, b) => {
-                let (a, b) = (self.value(a), self.value(b));
-                // One side enough.
-                match (op, &a, &b) {
-                    (BinOp::And, Some(Val::Bool(false)), _) | (BinOp::And, _, Some(Val::Bool(false))) => return Some(Val::Bool(false)),
-                    (BinOp::Or, Some(Val::Bool(true)), _) | (BinOp::Or, _, Some(Val::Bool(true))) => return Some(Val::Bool(true)),
+                let a = self.value(a, line);
+                // One side enough: the other isn't run.
+                match (op, &a) {
+                    (BinOp::And, Some(Val::Bool(false))) => return Some(Val::Bool(false)),
+                    (BinOp::Or, Some(Val::Bool(true))) => return Some(Val::Bool(true)),
+                    _ => {}
+                }
+                let b = self.value(b, line);
+                match (op, &b) {
+                    (BinOp::And, Some(Val::Bool(false))) => return Some(Val::Bool(false)),
+                    (BinOp::Or, Some(Val::Bool(true))) => return Some(Val::Bool(true)),
                     _ => {}
                 }
                 binary(*op, a?, b?)?
@@ -232,8 +412,12 @@ impl Run<'_> {
     fn forget(&mut self, body: &[Stmt]) {
         for s in body {
             match s {
-                Stmt::Set { name, .. } => {
-                    self.vars.insert(name.clone(), None);
+                Stmt::Set { name, index, .. } => {
+                    if index.is_some() {
+                        self.forget_array(name);
+                    } else {
+                        self.put(name, None);
+                    }
                 }
                 Stmt::If { branches, else_branch, .. } | Stmt::StaticIf { branches, else_branch, .. } => {
                     branches.iter().for_each(|b| self.forget(&b.1));
@@ -246,42 +430,64 @@ impl Run<'_> {
         }
     }
 
-    /// A block of this run or not: said when it places frames.
+    /// Which of an array's is set isn't known: none of them is.
+    fn forget_array(&mut self, name: &str) {
+        let of = format!("{name}[");
+        let all: Vec<String> = self.globals.keys().chain(self.scopes.last().iter().flat_map(|s| s.vars.keys())).filter(|k| k.starts_with(&of)).cloned().collect();
+        all.iter().for_each(|k| self.put(k, None));
+    }
+
+    /// A block of this run or not: said when it makes or places frames.
     fn skip(&mut self, bodies: &[&[Stmt]], line: usize, why: &str) {
-        let placing = self.placing;
-        if bodies.iter().any(|b| calls(b, &|n| places(n) || placing.iter().any(|p| p == n))) {
+        let functions = self.functions;
+        let touching: Vec<&str> = (0..functions.len()).filter(|f| self.touches(*f, &mut Vec::new())).map(|f| functions[f].1.sig.name.as_str()).collect();
+        if bodies.iter().any(|b| calls(b, &|n| places(n) || touching.contains(&n))) {
             self.note(line, why);
         }
         bodies.iter().for_each(|b| self.forget(b));
     }
 
     fn block(&mut self, body: &[Stmt]) -> Flow {
-        for s in body {
+        for (i, s) in body.iter().enumerate() {
             self.steps += 1;
             if self.steps > STEPS {
                 self.note(s.line(), "too long a loop: not run to its end");
-                return Flow::Return;
+                return Flow::Return(None);
+            }
+            if self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
+                self.top = i;
             }
             *self.out.runs.entry(s.line()).or_default() += 1;
             match s {
-                Stmt::Local { name, initializer, is_array, .. } => {
-                    let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e));
-                    self.vars.insert(name.clone(), v);
+                Stmt::Local { name, initializer, is_array, line, .. } => {
+                    let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e, *line));
+                    self.scope().vars.insert(name.clone(), None);
+                    self.put(name, v);
                 }
-                Stmt::Set { name, index, op, value, .. } => {
-                    let mut v = self.value(value);
+                Stmt::Set { name, index, op, value, line, .. } => {
+                    let index = index.as_ref().map(|i| self.value(i, *line));
+                    let mut v = self.value(value, *line);
+                    let name = match index {
+                        None => name.clone(),
+                        Some(Some(Val::Int(i))) => format!("{name}[{i}]"),
+                        Some(_) => {
+                            self.forget_array(name);
+                            continue;
+                        }
+                    };
                     if let Some(op) = op {
-                        v = self.vars.get(name).cloned().flatten().zip(v).and_then(|(a, b)| binary(*op, a, b));
+                        v = self.var(&name).flatten().zip(v).and_then(|(a, b)| binary(*op, a, b));
                     }
-                    // An array's are not kept.
-                    self.vars.insert(name.clone(), v.filter(|_| index.is_none()));
+                    self.put(&name, v);
                 }
-                Stmt::Call { name, args, line, .. } => self.call(name, args, *line),
+                Stmt::Call { name, args, line, .. } => {
+                    self.call(name, args, *line, false);
+                }
                 Stmt::If { branches, else_branch, line, .. } | Stmt::StaticIf { branches, else_branch, line, .. } => {
                     let mut run = else_branch.as_deref();
                     let mut unknown = false;
                     for (cond, body) in branches {
-                        match self.value(cond) {
+                        match self.value(cond, *line) {
                             Some(Val::Bool(true)) => {
                                 run = Some(body);
                                 break;
@@ -310,10 +516,10 @@ impl Run<'_> {
                     match self.block(body) {
                         Flow::Next => {}
                         Flow::Exit => break,
-                        Flow::Return => return Flow::Return,
+                        f => return f,
                     }
                 },
-                Stmt::ExitWhen { cond, line } => match self.value(cond) {
+                Stmt::ExitWhen { cond, line } => match self.value(cond, *line) {
                     Some(Val::Bool(true)) => return Flow::Exit,
                     Some(Val::Bool(false)) => {}
                     _ => {
@@ -321,7 +527,7 @@ impl Run<'_> {
                         return Flow::Exit;
                     }
                 },
-                Stmt::Return { .. } => return Flow::Return,
+                Stmt::Return { value, line } => return Flow::Return(value.as_ref().and_then(|e| self.value(e, *line))),
                 // Left out of a map as it's played.
                 Stmt::Debug { .. } | Stmt::SetMember { .. } | Stmt::CallMethod { .. } => {}
             }
@@ -329,36 +535,150 @@ impl Run<'_> {
         Flow::Next
     }
 
-    fn call(&mut self, name: &str, args: &[Expr], line: usize) {
+    /// The statements of the function shown (the first run).
+    fn own(&self) -> &[Stmt] {
+        &self.functions[self.out.function].1.body
+    }
+
+    /// Where a literal given is written: here, or where this function was
+    /// given it.
+    fn said(&self, e: &Expr, line: usize) -> Option<Said> {
+        match &e.kind {
+            ExprKind::Var(name) => self.scopes.last()?.given.get(name).copied(),
+            _ => literal(e).then_some((e.span, line)),
+        }
+    }
+
+    /// A call, its value wanted or not.
+    fn call(&mut self, name: &str, args: &[Expr], line: usize, wanted: bool) -> Option<Val> {
         if !places(name) {
-            if self.placing.iter().any(|p| p == name) {
-                self.note(line, &format!("{name} places frames too: not followed here"));
-            } else if name.starts_with("BlzFrameSet") && !matches!(name, "BlzFrameSetEnable" | "BlzFrameSetFocus") || name == "BlzDestroyFrame" {
+            if let Some(f) = self.function(name) {
+                if wanted || self.touches(f, &mut Vec::new()) {
+                    let given = args.iter().map(|a| self.said(a, line)).collect();
+                    let v = args.iter().map(|a| self.value(a, line)).collect();
+                    return self.run(f, v, given, line);
+                }
+                let functions = self.functions;
+                self.scopes.push(Scope { vars: locals(&functions[f].1), ..Scope::default() });
+                self.forget(&functions[f].1.body);
+                self.scopes.pop();
+                return None;
+            }
+            if name.starts_with("BlzFrameSet") || matches!(name, "BlzFrameAddText" | "BlzFrameSetLevel") {
                 self.note(line, &format!("{name} isn't shown here"));
             }
-            return;
+            let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line)).collect();
+            return known(name, &v);
         }
+        let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line)).collect();
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
-            return self.note(line, &format!("{name} has other arguments"));
+            self.note(line, &format!("{name} has other arguments"));
+            return None;
         }
-        let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a)).collect();
-        let Some(Val::Frame(frame)) = &v[0] else { return self.note(line, "which frame isn't known without the game") };
+        let said = |run: &Self, at: std::ops::Range<usize>| args[at].iter().map(|a| run.said(a, line)).collect::<Vec<Option<Said>>>();
+        let text = |i: usize| if let Some(Val::Text(t)) = &v[i] { Some(t.clone()) } else { None };
+        let int = |i: usize| if let Some(Val::Int(n)) = v[i] { Some(n) } else { None };
+        let is = |i: usize| if let Some(Val::Bool(b)) = v[i] { Some(b) } else { None };
+        let frame = |i: usize| if let Some(Val::Frame(f)) = &v[i] { Some(f.clone()) } else { None };
         let real = |i: usize| v[i].as_ref().and_then(Val::real);
+        let op = |run: &mut Self, frame: Key, what: What, said: Vec<Option<Said>>| run.out.ops.push(Op { frame, what, line, name: name.into(), top: run.top, said });
+        let made = match name {
+            "BlzLoadTOCFile" => {
+                match text(0) {
+                    Some(t) => op(self, String::new(), What::Toc(t), Vec::new()),
+                    None => self.note(line, "which TOC isn't known without the game"),
+                }
+                return Some(Val::Bool(true));
+            }
+            "BlzCreateFrame" => Some((text(0).map(|t| Of::Named(t, false)), text(0), 1, 3)),
+            "BlzCreateSimpleFrame" => Some((text(0).map(|t| Of::Named(t, true)), text(0), 1, 2)),
+            "BlzCreateFrameByType" => Some((text(0).zip(text(3)).map(|(t, i)| Of::Type(t, i)), text(1), 2, 4)),
+            _ => None,
+        };
+        if let Some((of, called, parent, context)) = made {
+            let Some(of) = of else {
+                self.note(line, "what it's made of isn't known without the game");
+                return None;
+            };
+            self.made += 1;
+            let key = format!("#{}", self.made);
+            op(self, key.clone(), What::Made(of, called.unwrap_or_default(), frame(parent), int(context).unwrap_or(0)), Vec::new());
+            return Some(Val::Frame(key));
+        }
+        let Some(on) = frame(0) else {
+            self.note(line, if v[0] == Some(Val::Null) { "no frame: null" } else { "which frame isn't known without the game" });
+            return None;
+        };
         let point = |i: usize| if let Some(Val::Point(p)) = v[i] { Some(p) } else { None };
-        let to = |i: usize| if let Some(Val::Frame(f)) = &v[i] { Some(f.clone()) } else { None };
+        let color = |i: usize| int(i).map(|c| c as u32);
         let what = match name {
             "BlzFrameClearAllPoints" => Some((What::Clear, 1..1)),
-            "BlzFrameSetPoint" => (|| Some((What::Point(point(1)?, Some((to(2)?, point(3)?)), [real(4)?, real(5)?]), 4..6)))(),
+            "BlzFrameSetPoint" => (|| Some((What::Point(point(1)?, Some((frame(2)?, point(3)?)), [real(4)?, real(5)?]), 4..6)))(),
             "BlzFrameSetAbsPoint" => (|| Some((What::Point(point(1)?, None, [real(2)?, real(3)?]), 2..4)))(),
-            "BlzFrameSetAllPoints" => to(1).map(|t| (What::All(t), 1..1)),
+            "BlzFrameSetAllPoints" => frame(1).map(|t| (What::All(t), 1..1)),
             "BlzFrameSetSize" => real(1).zip(real(2)).map(|(w, h)| (What::Size([w, h]), 1..3)),
-            "FrameHold" => if let (Some(Val::Int(what)), Some(Val::Bool(on))) = (&v[1], &v[2]) { Some((What::Hold(*what, *on), 1..1)) } else { None },
-            _ => if let Some(Val::Bool(b)) = v[1] { Some((What::Visible(b), 1..2)) } else { None },
+            "BlzFrameSetVisible" => is(1).map(|b| (What::Visible(b), 1..2)),
+            "FrameHold" => int(1).zip(is(2)).map(|(what, on)| (What::Hold(what, on), 1..1)),
+            "BlzDestroyFrame" => Some((What::Destroyed, 1..1)),
+            "BlzFrameSetParent" => frame(1).map(|p| (What::Parent(p), 1..1)),
+            "BlzFrameSetFocus" | "BlzFrameCageMouse" | "BlzFrameSetStepSize" | "BlzFrameSetTextSizeLimit" | "BlzFrameClick" => return None,
+            _ => match name {
+                "BlzFrameSetScale" => real(1).map(Set::Scale),
+                "BlzFrameSetText" => text(1).map(Set::Text),
+                "BlzFrameSetTexture" => text(1).map(Set::Texture),
+                "BlzFrameSetModel" => text(1).zip(int(2)).map(|(m, c)| Set::Model(m, c)),
+                "BlzFrameSetFont" => text(1).zip(real(2)).map(|(f, h)| Set::Font(f, h)),
+                "BlzFrameSetTextColor" => color(1).map(Set::TextColor),
+                "BlzFrameSetVertexColor" => color(1).map(Set::Color),
+                "BlzFrameSetTextAlignment" => if let (Some(Val::Align(v)), Some(Val::Align(h))) = (&v[1], &v[2]) { Some(Set::Align(*v, *h)) } else { None },
+                "BlzFrameSetAlpha" => int(1).map(Set::Alpha),
+                "BlzFrameSetEnable" => is(1).map(Set::Enable),
+                "BlzFrameSetValue" => real(1).map(Set::Value),
+                "BlzFrameSetMinMaxValue" => real(1).zip(real(2)).map(|(a, b)| Set::Range(a, b)),
+                "BlzFrameSetTooltip" => frame(1).map(Set::Tip),
+                "FrameSetLight" => (|| Some(Set::Light(Some(([real(1)?, real(2)?, real(3)?], color(4)?, color(5)?)))))(),
+                _ => Some(Set::Light(None)),
+            }
+            .map(|s| (What::Set(s), 1..1)),
         };
-        let Some((what, at)) = what else { return self.note(line, "its values aren't known without the game") };
-        let said: Option<Vec<Span>> = args[at].iter().map(|a| literal(a).then_some(a.span)).collect();
-        self.out.ops.push(Op { frame: frame.clone(), what, line, said });
+        let Some((what, at)) = what else {
+            self.note(line, "its values aren't known without the game");
+            return None;
+        };
+        let said = said(self, at);
+        op(self, on, what, said);
+        None
     }
+}
+
+/// A function's own names: none known.
+fn locals(f: &FunctionDecl) -> HashMap<String, Option<Val>> {
+    f.sig.params.iter().map(|p| p.name.clone()).chain(f.body.iter().filter_map(|s| if let Stmt::Local { name, .. } = s { Some(name.clone()) } else { None })).map(|n| (n, None)).collect()
+}
+
+/// What a game's function gives, where its arguments say.
+fn known(name: &str, v: &[Option<Val>]) -> Option<Val> {
+    Some(match (name, v) {
+        ("BlzGetOriginFrame", [Some(Val::Origin(kind)), Some(Val::Int(i))]) => Val::Frame(format!("BlzGetOriginFrame({kind}, {i})")),
+        ("BlzGetFrameByName", [Some(Val::Text(name)), Some(Val::Int(i))]) => Val::Frame(by_name(name, *i)),
+        ("ConvertFramePointType", [Some(Val::Int(i))]) if (0..9).contains(i) => Val::Point(*i as u8),
+        ("I2R", [Some(Val::Int(i))]) => Val::Real(*i as f64),
+        ("R2I", [Some(r)]) => Val::Int(r.real()? as i64),
+        ("I2S", [Some(Val::Int(i))]) => Val::Text(i.to_string()),
+        ("R2S", [Some(r)]) => Val::Text(format!("{:.3}", r.real()?)),
+        ("StringLength", [Some(Val::Text(t))]) => Val::Int(t.len() as i64),
+        ("ModuloInteger", [Some(Val::Int(a)), Some(Val::Int(b))]) if *b != 0 => Val::Int(a.rem_euclid(*b)),
+        ("RMinBJ" | "RMaxBJ" | "IMinBJ" | "IMaxBJ", [Some(a), Some(b)]) => {
+            let least = a.real()? <= b.real()?;
+            if least == name.contains("Min") { a.clone() } else { b.clone() }
+        }
+        _ => return None,
+    })
+}
+
+/// How code asks for a frame by its name and context.
+pub(crate) fn by_name(name: &str, context: i64) -> Key {
+    format!("BlzGetFrameByName(\"{name}\", {context})")
 }
 
 fn literal(e: &Expr) -> bool {
@@ -398,6 +718,7 @@ fn binary(op: BinOp, a: Val, b: Val) -> Option<Val> {
         });
     }
     match (op, &a, &b) {
+        (BinOp::Add, Val::Text(a), Val::Text(b)) => Some(Val::Text(format!("{a}{b}"))),
         (BinOp::And, Val::Bool(a), Val::Bool(b)) => Some(Val::Bool(*a && *b)),
         (BinOp::Or, Val::Bool(a), Val::Bool(b)) => Some(Val::Bool(*a || *b)),
         _ if eq => Some(Val::Bool((a == b) == (op == BinOp::Eq))),
@@ -420,35 +741,92 @@ pub fn read(text: &str, dialect: Dialect, function: &str) -> Result<Moves, Strin
     let program: Program = jass_rs::parse_with(text, dialect).map_err(|e| format!("line {}: {}", e.line, e.message))?;
     let mut all = Vec::new();
     functions(&program.items, "", &mut all);
-    let Some((_, f)) = all.iter().find(|f| f.0 == function) else { return Err(format!("no function {function} in the file")) };
-    let placing: Vec<String> = all.iter().filter(|g| g.0 != function && calls(&g.1.body, &places)).map(|g| g.1.sig.name.clone()).collect();
+    let Some(at) = all.iter().position(|f| f.0 == function) else { return Err(format!("no function {function} in the file")) };
+    let f = &all[at].1;
     let lines: Vec<&str> = text.split('\n').collect();
     let end = lines.iter().skip(f.sig.line).position(|l| l.split_whitespace().next() == Some("endfunction")).map(|i| f.sig.line + i + 1).ok_or("the function has no end")?;
     let pad = |line: usize| lines.get(line - 1).map_or("", |l| &l[..l.len() - l.trim_start().len()]).to_string();
+    // What's after a `return` isn't run.
+    let end = f.body.last().filter(|s| matches!(s, Stmt::Return { .. })).map_or(end, Stmt::line);
+    // A call after a statement: before the next one's comment, past the
+    // locals, which are first.
+    let after = |i: usize| {
+        let next = f.body.iter().skip(i + 1).find(|s| !matches!(s, Stmt::Local { .. })).map_or(end, Stmt::line).min(end);
+        let said = |l: &&usize| lines.get(**l - 2).is_some_and(|t| t.trim().is_empty() || t.trim_start().starts_with("//"));
+        let least = f.body[i].line() + 1;
+        (least..=next).rev().find(|l| *l == least || !said(&l)).unwrap_or(next)
+    };
     let out = Moves {
-        top: f.body.iter().map(Stmt::line).collect(),
-        // What's after a `return` isn't run.
-        end: f.body.last().filter(|s| matches!(s, Stmt::Return { .. })).map_or(end, Stmt::line),
+        function: at,
+        top: (0..f.body.len()).map(|i| (f.body[i].line(), after(i))).collect(),
+        end,
         indent: f.body.first().map_or_else(|| pad(f.sig.line) + "    ", |s| pad(s.line())),
         ..Moves::default()
     };
-    let mut run = Run { vars: HashMap::new(), placing: &placing, out, steps: 0 };
+    let mut run = Run { functions: &all, globals: HashMap::new(), scopes: Vec::new(), top: 0, made: 0, out, steps: 0 };
     let mut named = Vec::new();
     constants(&program.items, &mut named);
     for g in named {
-        let v = g.initializer.as_ref().and_then(|e| run.value(e));
-        run.vars.insert(g.name.clone(), v);
+        let v = g.initializer.as_ref().and_then(|e| run.value(e, g.line));
+        run.globals.insert(g.name.clone(), v);
     }
+    let library = all[at].0[..all[at].0.len() - f.sig.name.len()].to_string();
     // What it's given isn't known.
-    run.vars.extend(f.sig.params.iter().map(|p| (p.name.clone(), None)));
+    run.scopes.push(Scope { library, vars: locals(f), ..Scope::default() });
     run.block(&f.body);
-    Ok(run.out)
+    Ok(run.out.with_tocs(tocs(&all)))
+}
+
+/// The TOCs functions load by a path written there.
+fn tocs(all: &[(String, FunctionDecl)]) -> Vec<String> {
+    fn of(body: &[Stmt], out: &mut Vec<String>) {
+        fn load(e: &Expr, out: &mut Vec<String>) {
+            if let ExprKind::Call(name, args) = &e.kind {
+                path(name, args, out);
+            }
+            e.children().iter().for_each(|c| load(c, out));
+        }
+        fn path(name: &str, args: &[Expr], out: &mut Vec<String>) {
+            if let ("BlzLoadTOCFile", [Expr { kind: ExprKind::StringLiteral(p), .. }]) = (name, args) {
+                out.push(p.clone());
+            }
+        }
+        for s in body {
+            match s {
+                Stmt::Call { name, args, .. } => path(name, args, out),
+                Stmt::Set { value: e, .. } | Stmt::Local { initializer: Some(e), .. } => load(e, out),
+                Stmt::If { branches, else_branch, .. } => {
+                    for (cond, body) in branches {
+                        load(cond, out);
+                        of(body, out);
+                    }
+                    else_branch.iter().for_each(|b| of(b, out));
+                }
+                Stmt::Loop { body, .. } => of(body, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    all.iter().for_each(|f| of(&f.1.body, &mut out));
+    out
+}
+
+/// The TOCs a file's code loads by a path written there.
+pub fn tocs_of(text: &str, dialect: Dialect) -> Vec<String> {
+    if !text.contains("BlzLoadTOCFile") {
+        return Vec::new();
+    }
+    let Ok(program) = jass_rs::parse_with(text, dialect) else { return Vec::new() };
+    let mut all = Vec::new();
+    functions(&program.items, "", &mut all);
+    tocs(&all)
 }
 
 /// A node by how code reaches it: the last made, as the game's table of
-/// names keeps the newest.
-fn by_code(nodes: &[Value]) -> HashMap<String, usize> {
-    nodes.iter().enumerate().filter_map(|(i, n)| Some((n["code"].as_str()?.to_string(), i))).collect()
+/// names keeps the newest; one the code made by its [`Key`] too.
+pub(crate) fn by_code(nodes: &[Value]) -> HashMap<String, usize> {
+    nodes.iter().enumerate().filter(|(_, n)| n["gone"] != true).flat_map(|(i, n)| [&n["key"], &n["code"]].into_iter().filter_map(move |k| Some((k.as_str()?.to_string(), i)))).collect()
 }
 
 fn index(name: &Value) -> u8 {
@@ -469,6 +847,9 @@ fn placed(nodes: &[Value]) -> Vec<Place> {
                 let corner = |point: u8, x: f32, y: f32| Point { point, to: To::Screen, x, y, said: None };
                 return Place { points: vec![corner(0, 0.0, 0.6), corner(8, 0.8, 0.0)], size: [0.0; 2], sized: false, cut: false };
             }
+            // What's said of a scaled frame is as many times as much; not a
+            // place on the screen.
+            let scale = n["scale"].as_f64().unwrap_or(1.0) as f32;
             let points: Vec<Point> = n["points"]
                 .as_array()
                 .map_or(&[][..], Vec::as_slice)
@@ -480,10 +861,11 @@ fn placed(nodes: &[Value]) -> Vec<Place> {
                         (None, Some(name)) => To::Missing(name.into(), tp),
                         _ => To::Screen,
                     };
-                    Point { point: index(&p["point"]), to, x: f(&p["x"]), y: f(&p["y"]), said: None }
+                    let by = if to == To::Screen { 1.0 } else { scale };
+                    Point { point: index(&p["point"]), to, x: f(&p["x"]) * by, y: f(&p["y"]) * by, said: None }
                 })
                 .collect();
-            Place { points, size: [f(&n["size"][0]), f(&n["size"][1])], sized: matches!(n["kind"].as_str(), Some("String" | "TEXT")), cut: CFRAMES.iter().any(|k| n["kind"] == *k) }
+            Place { points, size: [0, 1].map(|k| f(&n["size"][k]) * scale), sized: matches!(n["kind"].as_str(), Some("String" | "TEXT")), cut: n["cut"] == true || CFRAMES.iter().any(|k| n["kind"] == *k) }
         })
         .collect()
 }
@@ -500,6 +882,16 @@ impl Moves {
     /// Read for a map whose script has `FrameHold`, or hasn't.
     pub fn with_hold(mut self, hold: bool) -> Moves {
         self.hold = hold;
+        self
+    }
+
+    /// With the TOCs other code of the map's loads, read before it runs
+    /// (as if that's run already).
+    pub fn with_tocs(mut self, tocs: Vec<String>) -> Moves {
+        let new: Vec<String> = tocs.into_iter().filter(|t| !self.ops.iter().any(|o| matches!(&o.what, What::Toc(p) if p.eq_ignore_ascii_case(t)))).collect();
+        for path in new {
+            self.ops.insert(0, Op { frame: String::new(), what: What::Toc(path), line: 0, name: "BlzLoadTOCFile".into(), top: 0, said: Vec::new() });
+        }
         self
     }
 
@@ -523,28 +915,64 @@ impl Moves {
         self.hold && n["game"].as_array().is_some_and(|g| g.iter().any(|w| w == what)) && !self.held(n["code"].as_str().unwrap_or_default(), mask)
     }
 
-    /// The nodes as the function has them, laid out again; what it does,
-    /// for the page: `[{"line", "code", "node", "undone"}]`, `node` null
-    /// for what this console hasn't, `undone` for what the game sets
-    /// again itself.
-    pub fn apply(&self, nodes: &mut [Value]) -> Vec<Value> {
-        let by = by_code(nodes);
+    /// The nodes as the function has them, laid out again, those it makes
+    /// (`made`) with them; what it does, for the page: `[{"line", "code",
+    /// "node", "undone"}]`, `node` null for what this console hasn't,
+    /// `undone` for what the game sets again itself. A node its calls are
+    /// of has them (`ops`: their places among these) and the statement
+    /// after which it's last changed (`after`).
+    pub(crate) fn apply(&self, nodes: &mut Vec<Value>, mut made: Option<&mut Made>) -> Vec<Value> {
+        let mut by = by_code(nodes);
         let mut out: Vec<Value> = Vec::new();
-        for op in &self.ops {
+        // Made of what the game has none of: no frame, as in the game.
+        let mut none: Vec<&Key> = Vec::new();
+        for (at, op) in self.ops.iter().enumerate() {
+            match (&op.what, made.as_deref_mut()) {
+                (What::Toc(path), Some(made)) => {
+                    made.toc(path, op.line);
+                    continue;
+                }
+                (What::Made(of, name, parent, context), Some(made)) => {
+                    let parent = parent.as_ref().and_then(|p| by.get(p)).copied();
+                    if parent.is_none() {
+                        made.notes.push((op.line, "its parent isn't known here: put under the game's UI".into()));
+                    }
+                    let first = nodes.len();
+                    match made.make(nodes, &op.frame, of, name, parent.unwrap_or(0), *context, op.line) {
+                        Some(i) => {
+                            for n in &mut nodes[first..] {
+                                n["after"] = json!(op.top);
+                            }
+                            nodes[i]["ops"] = json!([at]);
+                            nodes[i]["moved"] = json!([op.line]);
+                            by = by_code(nodes);
+                        }
+                        None => none.push(&op.frame),
+                    }
+                    continue;
+                }
+                _ if none.contains(&&op.frame) => continue,
+                _ => {}
+            }
             let node = by.get(&op.frame).copied();
             let undone = node.is_some_and(|i| match op.what {
                 What::Clear | What::Point(..) | What::All(_) => self.undone(&nodes[i], "points"),
                 What::Visible(_) => self.undone(&nodes[i], "shown"),
                 // The game sets its place, not its size.
-                What::Size(_) | What::Hold(..) => false,
+                _ => false,
             });
-            if !out.iter().any(|o| o["line"] == op.line && o["code"] == op.frame) {
+            if node.is_none_or(|i| nodes[i]["made"] != true) && !out.iter().any(|o| o["line"] == op.line && o["code"] == op.frame) {
                 out.push(json!({"line": op.line, "code": op.frame, "node": node, "undone": undone}));
             }
             let Some(i) = node else { continue };
             if undone {
                 nodes[i]["undone"] = json!(true);
             }
+            match nodes[i]["ops"].as_array_mut() {
+                Some(o) => o.push(json!(at)),
+                None => nodes[i]["ops"] = json!([at]),
+            }
+            nodes[i]["after"] = json!(op.top);
             let label = |nodes: &[Value], to: &Key| by.get(to).map_or(to.clone(), |t| nodes[*t]["name"].as_str().or(nodes[*t]["kind"].as_str()).unwrap_or("").to_string());
             let put = |nodes: &mut [Value], point: u8, to: Option<(&Key, u8)>, [x, y]: [f64; 2]| {
                 let said = to.map(|(t, _)| label(nodes, t));
@@ -563,8 +991,29 @@ impl Moves {
                     put(nodes, 0, Some((to, 0)), [0.0; 2]);
                     put(nodes, 8, Some((to, 8)), [0.0; 2]);
                 }
-                What::Size(s) => nodes[i]["size"] = json!(s),
+                What::Size(s) => {
+                    nodes[i]["size"] = json!(s);
+                    nodes[i]["set"] = json!(s);
+                }
                 What::Visible(v) => nodes[i]["shown"] = json!(v),
+                What::Destroyed => {
+                    if let Some(made) = made.as_deref_mut() {
+                        made.destroy(nodes, i, op.line);
+                        by = by_code(nodes);
+                    }
+                }
+                What::Parent(p) => {
+                    if let (Some(made), Some(p)) = (made.as_deref_mut(), by.get(p)) {
+                        made.put_under(nodes, i, *p, op.line);
+                    }
+                }
+                What::Set(set) => {
+                    if let Some(made) = made.as_deref_mut() {
+                        let tip = if let Set::Tip(t) = set { by.get(t).copied() } else { None };
+                        made.set(nodes, i, set, tip, &op.name, op.line);
+                    }
+                }
+                What::Toc(_) | What::Made(..) => {}
             }
             let n = &mut nodes[i];
             if !n["moved"].as_array().is_some_and(|m| m.iter().any(|l| *l == op.line)) {
@@ -574,16 +1023,63 @@ impl Moves {
                 }
             }
         }
-        lay(nodes);
+        if let Some(made) = made {
+            made.finish(nodes);
+        } else {
+            lay(nodes);
+        }
+        // How code says those it made, where a call would be put.
+        let by = by_code(nodes);
+        let said: Vec<Option<String>> = (0..nodes.len()).map(|i| self.expr(nodes, i, &by)).collect();
+        for (n, code) in nodes.iter_mut().zip(said).filter(|(n, _)| n["made"] == true) {
+            n["code"] = json!(code);
+        }
         out
     }
 
-    /// The call that says this of a frame as things are, if one's alone
-    /// to do it, written in numbers.
-    fn saying(&self, frame: &str, is: impl Fn(&What) -> bool) -> Option<&Op> {
+    /// How code says a node after the statement it's last changed at: by
+    /// its name, if it's the last of that name; by a variable that has it.
+    fn expr(&self, nodes: &[Value], i: usize, by: &HashMap<String, usize>) -> Option<String> {
+        self.expr_after(nodes, i, by, nodes[i]["after"].as_u64().map_or(usize::MAX, |a| a as usize))
+    }
+
+    fn expr_after(&self, nodes: &[Value], i: usize, by: &HashMap<String, usize>, after: usize) -> Option<String> {
+        let n = &nodes[i];
+        let name = n["code"].as_str().filter(|c| n["made"] != true || by.get(*c) == Some(&i));
+        if n["made"] != true {
+            return name.map(str::to_string);
+        }
+        let mut has: HashMap<&str, &Option<Key>> = HashMap::new();
+        for (_, var, key) in self.vars.iter().filter(|v| v.0 <= after) {
+            has.insert(var, key);
+        }
+        let mut vars: Vec<&str> = has.iter().filter(|(_, k)| k.as_deref().is_some_and(|k| n["key"] == k || Some(k) == name)).map(|(v, _)| *v).collect();
+        vars.sort_unstable();
+        vars.first().copied().or(name).map(str::to_string)
+    }
+
+    /// A node's calls.
+    fn ops_of<'a>(&'a self, n: &'a Value) -> impl DoubleEndedIterator<Item = &'a Op> {
+        n["ops"].as_array().map_or(&[][..], Vec::as_slice).iter().filter_map(|i| self.ops.get(i.as_u64()? as usize))
+    }
+
+    /// Where one of its numbers is written, if it's there alone that it
+    /// is: in a line run once.
+    fn alone<'a>(&self, op: &'a Op, k: usize) -> Option<&'a Span> {
+        op.said.get(k)?.as_ref().filter(|s| self.runs.get(&s.1) == Some(&1)).map(|s| &s.0)
+    }
+
+    /// The call that says this of a node as things are.
+    fn saying<'a>(&'a self, n: &'a Value, is: impl Fn(&What) -> bool) -> Option<&'a Op> {
         // What's before its points were cleared says nothing of them.
-        let op = self.ops.iter().rev().filter(|o| o.frame == frame).take_while(|o| !matches!(o.what, What::Clear | What::All(_))).find(|o| is(&o.what))?;
-        (op.said.is_some() && self.runs.get(&op.line) == Some(&1)).then_some(op)
+        self.ops_of(n).rev().take_while(|o| !matches!(o.what, What::Clear | What::All(_))).find(|o| is(&o.what))
+    }
+
+    /// Its numbers made these where they're written; None: one that
+    /// changes isn't written alone.
+    fn written(&self, op: &Op, was: &[f64], now: &[f64]) -> Option<Vec<([usize; 4], String)>> {
+        let changed = (0..was.len()).filter(|k| number(was[*k]) != number(now[*k]));
+        changed.map(|k| Some((at(self.alone(op, k)?), number(now[k])))).collect()
     }
 
     /// The text's changes that give a node its new place: `{"node": its
@@ -595,34 +1091,40 @@ impl Moves {
         let i = change["node"].as_u64().map_or(0, |i| i as usize);
         let n = nodes.get(i).ok_or("no such frame")?;
         let code = n["code"].as_str().ok_or("code can't reach it: no name, no origin frame")?;
+        let made = n["made"] == true;
+        let after = n["after"].as_u64().filter(|_| made).map(|a| a as usize);
+        let by = by_code(nodes);
         let mut edits: Vec<([usize; 4], String)> = Vec::new();
         if change["back"] == true {
-            let mut lines: Vec<usize> = self.ops.iter().filter(|o| o.frame == code).map(|o| o.line).collect();
+            if made {
+                return Err("the code makes it: it has no place of the game's".into());
+            }
+            let mut lines: Vec<usize> = self.ops_of(n).map(|o| o.line).collect();
             lines.sort();
             lines.dedup();
-            if let Some(l) = lines.iter().find(|l| !self.top.contains(l) || self.ops.iter().any(|o| o.line == **l && o.frame != code)) {
-                return Err(format!("line {l} is in a loop or a condition: change it there"));
+            if let Some(l) = lines.iter().find(|l| !self.top.iter().any(|t| t.0 == **l) || self.ops.iter().any(|o| o.line == **l && o.frame != code)) {
+                return Err(format!("line {l} is in a loop, a condition or another function: change it there"));
             }
             edits.extend(lines.into_iter().map(|l| ([l, 1, l + 1, 1], String::new())));
             return Ok(said(edits));
         }
-        let at = |s: &Span| [s.start_line, s.start_col, s.end_line, s.end_col];
         let mut added: Vec<String> = Vec::new();
         let changed = change["points"].as_array().map_or(&[][..], Vec::as_slice);
         if !changed.is_empty() {
             // Not where its calls say: they are said anew.
-            let mut whole = self.undone(n, "points") && self.ops.iter().any(|o| o.frame == code && !matches!(o.what, What::Size(_) | What::Visible(_) | What::Hold(..)));
+            let mut whole = self.undone(n, "points") && self.ops_of(n).any(|o| matches!(o.what, What::Clear | What::Point(..) | What::All(_)));
             for c in changed.iter().filter(|_| !whole).collect::<Vec<_>>() {
                 let p = index(&c["point"]);
-                let Some(op) = self.saying(code, |w| matches!(w, What::Point(q, ..) if *q == p)) else {
-                    whole = true;
-                    break;
-                };
-                let What::Point(_, _, was) = &op.what else { continue };
-                for ((span, was), k) in op.said.iter().flatten().zip(was).zip(["x", "y"]) {
-                    let v = c[k].as_f64().unwrap_or(*was);
-                    if number(v) != number(*was) {
-                        edits.push((at(span), number(v)));
+                let op = self.saying(n, |w| matches!(w, What::Point(q, ..) if *q == p));
+                let written = op.and_then(|op| {
+                    let What::Point(_, _, was) = &op.what else { return None };
+                    self.written(op, was, &[0, 1].map(|k| c[["x", "y"][k]].as_f64().unwrap_or(was[k])))
+                });
+                match written {
+                    Some(w) => edits.extend(w),
+                    None => {
+                        whole = true;
+                        break;
                     }
                 }
             }
@@ -636,8 +1138,8 @@ impl Moves {
                     let [mut x, mut y] = ["x", "y"].map(|k| new.and_then(|c| c[k].as_f64()).or(p[k].as_f64()).unwrap_or(0.0));
                     let point = p["point"].as_str().unwrap_or_default();
                     let to = p["node"].as_u64().map(|t| &nodes[t as usize]);
-                    if let Some(to) = to.filter(|t| t["code"].is_string()) {
-                        added.push(format!("call BlzFrameSetPoint({code}, FRAMEPOINT_{point}, {}, FRAMEPOINT_{}, {}, {})", to["code"].as_str().unwrap_or_default(), p["toPoint"].as_str().unwrap_or_default(), number(x), number(y)));
+                    if let Some(to) = p["node"].as_u64().and_then(|t| self.expr_after(nodes, t as usize, &by, after.unwrap_or(usize::MAX))) {
+                        added.push(format!("call BlzFrameSetPoint({code}, FRAMEPOINT_{point}, {to}, FRAMEPOINT_{}, {}, {})", p["toPoint"].as_str().unwrap_or_default(), number(x), number(y)));
                         continue;
                     }
                     // To what code can't reach: where that is on the screen.
@@ -653,17 +1155,18 @@ impl Moves {
         }
         let size = [0, 1].map(|k| change["size"][k].as_f64());
         if size.iter().any(Option::is_some) {
-            let now = [0, 1].map(|k| size[k].or(n["size"][k].as_f64()).unwrap_or(0.0));
-            let op = self.ops.iter().rev().find(|o| o.frame == code && matches!(o.what, What::Size(_))).filter(|o| o.said.is_some() && self.runs.get(&o.line) == Some(&1));
-            match op {
-                Some(op) => edits.extend(op.said.iter().flatten().zip(now).map(|(s, v)| (at(s), number(v)))),
+            let now = [0, 1].map(|k| size[k].or(n["set"][k].as_f64()).or(n["size"][k].as_f64()).unwrap_or(0.0));
+            let op = self.ops_of(n).rev().find(|o| matches!(o.what, What::Size(_)));
+            let written = op.and_then(|op| if let What::Size(was) = &op.what { self.written(op, was, &now) } else { None });
+            match written {
+                Some(w) => edits.extend(w),
                 None => added.push(format!("call BlzFrameSetSize({code}, {}, {})", number(now[0]), number(now[1]))),
             }
         }
         if let Some(v) = change["visible"].as_bool() {
-            let op = self.ops.iter().rev().find(|o| o.frame == code && matches!(o.what, What::Visible(_))).filter(|o| o.said.is_some() && self.runs.get(&o.line) == Some(&1));
+            let op = self.ops_of(n).rev().find(|o| matches!(o.what, What::Visible(_))).and_then(|o| self.alone(o, 0));
             match op {
-                Some(op) => edits.extend(op.said.iter().flatten().map(|s| (at(s), v.to_string()))),
+                Some(s) => edits.push((at(s), v.to_string())),
                 None => added.push(format!("call BlzFrameSetVisible({code}, {v})")),
             }
         }
@@ -675,10 +1178,17 @@ impl Moves {
         }
         if !added.is_empty() {
             let text = added.iter().map(|a| format!("{}{a}\n", self.indent)).collect();
-            edits.push(([self.end, 1, self.end, 1], text));
+            // Those the code makes where it last changes them: its variables
+            // may have others after.
+            let line = after.and_then(|a| self.top.get(a)).map_or(self.end, |t| t.1);
+            edits.push(([line, 1, line, 1], text));
         }
         Ok(said(edits))
     }
+}
+
+fn at(s: &Span) -> [usize; 4] {
+    [s.start_line, s.start_col, s.end_line, s.end_col]
 }
 
 fn said(mut edits: Vec<([usize; 4], String)>) -> Value {
@@ -688,4 +1198,4 @@ fn said(mut edits: Vec<([usize; 4], String)>) -> Value {
 
 #[cfg(test)]
 #[path = "moves.test.rs"]
-mod tests;
+pub(crate) mod tests;

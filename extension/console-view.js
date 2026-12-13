@@ -4,8 +4,9 @@
 // without the game (`webview/fdf-view.js`, the Frames view's page): the
 // portrait, the info panel, the inventory, the command card with its
 // menus, from the map's object data, its frames where a function of the
-// map's code puts them (the bar's "Moved by"): that function's text is
-// followed as it's typed, a frame moved here is its calls changed. What's drawn is the viewer's
+// map's code puts them, those it makes with them (the bar's "Frames by"):
+// that function's text is followed as it's typed, a frame moved here is
+// its calls changed. What's drawn is the viewer's
 // process's (`wc3 model`, `editor/src/console.rs`); the map's files
 // saved, it's read anew.
 
@@ -57,7 +58,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <div class="bar">
 <label title="The map's units: the one selected">Unit <select id="frame"></select></label>
 <label title="Whose interface: the skin's textures (UI\\war3skins.txt)">Skin <select id="race"><option>Human</option><option>Orc</option><option>NightElf</option><option>Undead</option></select></label>
-<label title="The function of the map's code whose frames' places are shown, and changed as they're moved here">Moved by <select id="mover"></select></label>
+<label title="The function of the map's code whose frames are shown: those it makes, the game's it moves; moved here, its calls are changed">Frames by <select id="mover"></select></label>
 <button id="code" title="The function in its file">Code</button>
 <label title="Every frame's border"><input type="checkbox" id="borders">Borders</label>
 <label title="The hour the clock shows (0 to 24)">Time of day <input type="number" id="hour" min="0" max="24" step="0.5" value="12"></label>
@@ -207,7 +208,7 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
     /** A frame's place changed: the function's calls. */
     async place(change) {
         const document = await this.code()
-        if (!document) throw new Error('say what the frames are moved by first ("Moved by" in the bar)')
+        if (!document) throw new Error('say what the frames are moved by first ("Frames by" in the bar)')
         const version = document.version
         const edits = await this.request(false, JSON.stringify(change))
         if (document.version !== version) throw new Error('the code changed meanwhile')

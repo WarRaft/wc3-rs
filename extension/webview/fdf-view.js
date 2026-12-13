@@ -8,7 +8,8 @@
 // The Console view's page too (`data.units`): the game's console as a unit
 // of the map has it (`editor/src/console.rs`), its units picked in the bar,
 // its menus opened by their buttons; where a function of the map's code
-// (the bar's "Moved by") puts its frames, one moved changes its calls.
+// (the bar's "Frames by") puts its frames or makes its own, one moved
+// changes its calls.
 
 ;(() => {
     // @ts-ignore
@@ -193,6 +194,11 @@
         if (!n.shown) return
         if (n.rect && n.draw) {
             const d = n.draw
+            const faded = d.alpha !== undefined && d.kind !== 'model'
+            if (faded) {
+                g.save()
+                g.globalAlpha = d.alpha
+            }
             if (d.kind === 'backdrop') backdrop(d, n.rect)
             else if (d.kind === 'text') text(d, n.rect)
             else if (d.kind === 'texture' || d.kind === 'highlight') {
@@ -215,6 +221,7 @@
                 g.fillStyle = 'rgba(120,120,160,.25)'
                 g.fillRect(x(l), y(t), x(r - l), x(t - b))
             }
+            if (faded) g.restore()
         }
         for (const c of children(i)) node(c)
     }
@@ -286,12 +293,16 @@
         root.replaceChildren()
         const add = (/** @type {number} */ i, /** @type {number} */ deep) => {
             const n = data.nodes[i]
+            // Destroyed by the code.
+            if (n.gone) return
             const row = document.createElement('div')
             row.className = `row${i === picked ? ' picked' : ''}${shownNow(n) ? '' : ' hidden-frame'}${n.rect ? '' : ' nowhere'}`
             row.style.paddingLeft = `${8 + deep * 14}px`
             row.dataset.node = String(i)
-            row.append(`${label(n)} `, Object.assign(document.createElement('span'), {className: 'kind', textContent: n.kind + (n.part && n.name ? ` · ${n.part}` : '')}), ...(n.moved ? [Object.assign(document.createElement('span'), {className: 'moved', textContent: ' ●', title: 'Moved by the code'})] : []))
+            row.append(`${label(n)} `, Object.assign(document.createElement('span'), {className: 'kind', textContent: n.kind + (n.part && n.name ? ` · ${n.part}` : '')}), ...(n.moved ? [Object.assign(document.createElement('span'), {className: 'moved', textContent: ' ●', title: n.made ? 'Made by the code' : 'Moved by the code'})] : []))
             if (!n.rect) row.title = 'Nowhere\nIts points and size don\'t say where it is: the game doesn\'t draw it'
+            else if (n.tip) row.title = 'A tooltip\nShown while the mouse is over its frame'
+            else if (!n.shown && n.made && !n.part) row.title = 'Hidden by the code'
             else if (!n.shown) row.title = 'Hidden at first\nThe control shows it when it\'s pushed, disabled, under the mouse ...'
             root.append(row)
             data.nodes.forEach((c, k) => c.parent === i && add(k, deep + 1))
@@ -350,6 +361,7 @@
         if (n.about) about(n.about, line, dim)
         const own = data.units ? movable(picked) : n.own && !n.part
         if (data.units && own) moved(n, line, dim)
+        if ((n.scale ?? 1) !== 1) line(dim(`scaled ${num(n.scale)} times: its size, its points' numbers, its text too`))
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
         for (const p of n.points) {
             const set = own && (data.units || p.to && p.said)
@@ -364,7 +376,7 @@
         if (code) line(Object.assign(document.createElement('code'), {textContent: code}))
         else if (data.units) line(dim('code can\'t reach it: no name, no origin frame'))
         else line(dim('copied by INHERITS WITHCHILDREN: code can\'t reach it by name'))
-        if (data.units && code && !data.moves && n.parent !== null) line(dim('to move it here, say what moves it: "Moved by" in the bar'))
+        if (data.units && code && !data.moves && n.parent !== null) line(dim('to move it here, say what moves it: "Frames by" in the bar'))
         if (!data.units && !n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
     }
 
@@ -386,7 +398,8 @@
             line(dim('its origin is at the frame\'s bottom left corner; the frame\'s size doesn\'t change it (SpriteScale does)'))
             if (d.camera !== null) warn(`it has no camera ${d.camera}: drawn as without one`)
         }
-        if (a.lit) warn('some of its materials are lit, and nothing lights a map\'s frame: the game (1.26a) draws them black')
+        if (d.light) line(dim('lit by FrameSetLight: its own, or the nearest frame\'s it\'s in'))
+        else if (a.lit) warn(`some of its materials are lit, and nothing lights a map's frame: the game (1.26a) draws them black${data.units ? ' (FrameSetLight, wc3-run\'s, gives it a light)' : ''}`)
     }
 
     const link = (/** @type {string} */ text, /** @type {string} */ title, /** @type {() => void} */ run) => {
@@ -400,7 +413,7 @@
     function moved(/** @type {any} */ n, /** @type {(...parts: (string | Node)[]) => void} */ line, /** @type {(t: string) => Node} */ dim) {
         const what = (/** @type {string} */ w) => n.game?.includes(w)
         if (n.moved) {
-            line(dim('moved by'), ...n.moved.map((/** @type {number} */ l) => link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l}))), link('Put back', 'The function\'s calls for this frame taken away: the game\'s own place', () => send({back: true})))
+            line(dim(n.made ? 'made and set by' : 'moved by'), ...n.moved.map((/** @type {number} */ l) => link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l}))), ...n.made ? [] : [link('Put back', 'The function\'s calls for this frame taken away: the game\'s own place', () => send({back: true}))])
         }
         if (n.undone) line(Object.assign(document.createElement('span'), {className: 'wants', textContent: 'the game sets this again whenever a unit is selected: it stays only held (FrameHold), so the game\'s is shown; moved here, it\'s held'}))
         else if (what('points') && !(n.moved && data.moves.hold)) line(dim(`the game (1.26a) places it again whenever a unit is selected${n.moved ? ': without wc3-run\'s FrameHold it may not stay' : ''}`))
@@ -426,7 +439,7 @@
             if (c.undone) row(c.line, 'not held: the game sets it again whenever a unit is selected', 'wants')
             else if (c.node === null) row(c.line, `${c.code}: not in this unit's console`, 'dim')
         }
-        if (!root.childElementCount) root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: data.moves.calls.length ? 'All its calls are shown here. Pick a frame and drag it (Alt: from over what\'s in it).' : 'It moves nothing yet. Pick a frame and drag it (Alt: from over what\'s in it).'}))
+        if (!root.childElementCount) root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: data.moves.calls.length || data.nodes.some(n => n.made) ? 'All its calls are shown here. Pick a frame and drag it (Alt: from over what\'s in it).' : 'It moves nothing yet. Pick a frame and drag it (Alt: from over what\'s in it).'}))
     }
 
     /** What a console's button is for: the object, its tips, what it
@@ -553,14 +566,16 @@
             return [[l, (l + r) / 2, r][i % 3], [t, (t + b) / 2, b][Math.floor(i / 3)]]
         }
         const round = (/** @type {number} */ v) => Math.round(v * 10000) / 10000
+        // A scaled frame's numbers are as many times less; not a place on the screen.
+        const by = (/** @type {any} */ p) => p.to === null ? 1 : n.scale ?? 1
         const points = n.points.map((/** @type {any} */ p) => {
             const [a, b] = [where(was, p.point), where(now, p.point)]
-            return {...p, x: Math.abs(b[0] - a[0]) < 1e-7 ? p.x : round(p.x + b[0] - a[0]), y: Math.abs(b[1] - a[1]) < 1e-7 ? p.y : round(p.y + b[1] - a[1])}
+            return {...p, x: Math.abs(b[0] - a[0]) < 1e-7 ? p.x : round(p.x + (b[0] - a[0]) / by(p)), y: Math.abs(b[1] - a[1]) < 1e-7 ? p.y : round(p.y + (b[1] - a[1]) / by(p))}
         }).filter((/** @type {any} */ p, /** @type {number} */ i) => p.x !== n.points[i].x || p.y !== n.points[i].y)
         const size = [0, 1].map(k => {
             const long = now[k + 2] - now[k]
             const sides = new Set(n.points.map((/** @type {any} */ p) => k ? Math.floor(POINTS.indexOf(p.point) / 3) : POINTS.indexOf(p.point) % 3))
-            return sides.size < 2 && Math.abs(long - (was[k + 2] - was[k])) > 1e-6 ? Math.max(0.001, round(Math.abs(long))) : null
+            return sides.size < 2 && Math.abs(long - (was[k + 2] - was[k])) > 1e-6 ? Math.max(0.001, round(Math.abs(long) / (n.scale ?? 1))) : null
         })
         if (points.length || size.some(s => s !== null)) change(points, size)
         draw()

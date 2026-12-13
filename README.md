@@ -1708,13 +1708,14 @@ the browser.
   shows the bar's Time of day, as the game draws both
   (`editor/src/sprites.rs`, `webview/console-models.js`; the rules: UI's
   README, "The portrait and the clock"). **Frames moved**
-  (`editor/src/moves.rs`): the bar's "Moved by" picks a function of the
+  (`editor/src/moves.rs`): the bar's "Frames by" picks a function of the
   project's `.j` files that places frames (or makes one, in a library run
   as the map starts); its calls (`BlzFrameSetPoint`, `BlzFrameSetAbsPoint`,
   `BlzFrameSetAllPoints`, `BlzFrameClearAllPoints`, `BlzFrameSetSize`,
   `BlzFrameSetVisible`, `FrameHold`) are run as far as they're known
-  without the game (locals, loops, the file's constants; a condition or a
-  call that isn't is said, with its line) and the console laid out with
+  without the game (locals, arrays, loops, the file's constants and the
+  functions it calls in it; a condition or a value that isn't is said,
+  with its line) and the console laid out with
   them, as the text is typed. A frame dragged, resized, moved by the
   arrows, given numbers, hidden, put back changes that text: the numbers
   of the call that alone says it, else calls at the function's end. What
@@ -1725,7 +1726,22 @@ the browser.
   (not jvm) it's said that it may not stay. Checked with 89 frames moved
   by code in the game (`CONSOLE_GAME_MOVED`, UI's `tests/moved.sh`): the
   same 55 consoles, every frame where the game has it. Not compared: which
-  of two frames moved over each other is drawn on top. Not there: several units selected, gold and lumber (the
+  of two frames moved over each other is drawn on top. **Frames made**
+  (`editor/src/made.rs`): what the function makes (`BlzCreateFrame`,
+  `BlzCreateSimpleFrame`, `BlzCreateFrameByType`, of the game's FDF files
+  and the TOCs the project's code loads by a path written in it) is in
+  the tree and on the screen, as it sets them: texts, fonts, textures,
+  models, scale, opacity, colours, bars' values, enabled, tooltips
+  (hidden), parents, destroyed, and the lights of wc3-run's
+  `FrameSetLight`. Moved, the number changed is the one that says it,
+  given to a helper too (`Button("x", 0.1, 0.2)`); else calls put where
+  the function last changes it, by its variable or its name. Nothing
+  made is said, with why (no definition in the TOCs, a simple frame by
+  the other native). Checked against the game (`made.test.rs`, env
+  `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). Not there: what
+  struct methods make, functions of other files, `BlzFrameSetLevel`,
+  sliders' values, `BlzFrameAddText`; an FDF file is read as it's saved.
+  Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

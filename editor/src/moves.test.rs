@@ -24,7 +24,6 @@ const CODE: &str = "library L initializer Place
         if GetLocalPlayer() == Player(0) then
             call BlzFrameSetSize(bar, 1, 1)
         endif
-        call Other()
         set bar = null
     endfunction
 
@@ -45,7 +44,7 @@ fn nodes() -> Vec<Value> {
     out
 }
 
-fn edited(text: &str, edits: &Value) -> String {
+pub(crate) fn edited(text: &str, edits: &Value) -> String {
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     for e in edits.as_array().unwrap().iter().rev() {
         let s = |i: usize| e["span"][i].as_u64().unwrap() as usize;
@@ -59,7 +58,7 @@ fn edited(text: &str, edits: &Value) -> String {
 fn moved(text: &str, function: &str) -> (Moves, Vec<Value>) {
     let m = Moves { hold: true, ..read(text, Dialect::VJass, function).unwrap() };
     let mut n = nodes();
-    m.apply(&mut n);
+    m.apply(&mut n, None);
     (m, n)
 }
 
@@ -74,9 +73,9 @@ fn a_function_is_run() {
     assert_eq!(left_top(&n[1]), [0.2, 0.5]);
     assert_eq!(left_top(&n[2]), [0.2, 0.48]);
     assert_eq!(left_top(&n[3]), [0.3, 0.48]);
-    // The condition, the other function: said, not guessed.
-    assert_eq!(m.notes.len(), 2, "{:?}", m.notes);
-    assert!(m.notes[0].1.contains("condition") && m.notes[1].1.contains("Other"));
+    // The condition: said, not guessed.
+    assert_eq!(m.notes.len(), 1, "{:?}", m.notes);
+    assert!(m.notes[0].1.contains("condition"));
     assert_eq!(moved(CODE, "L.Other").1[4]["shown"], false);
 }
 
@@ -146,4 +145,36 @@ fn what_the_game_sets_again_is_held() {
     // Hidden: that held too.
     let (m, n) = moved(&again, f);
     assert!(edited(&again, &m.place(&n, &json!({"node": 2, "visible": false})).unwrap()).contains("FRAME_HOLD_VISIBLE, true"));
+}
+
+#[test]
+fn the_functions_it_calls_are_followed() {
+    let code = "library L
+    globals
+        framehandle array all
+    endglobals
+    private function At takes framehandle f, real x returns framehandle
+        call BlzFrameClearAllPoints(f)
+        call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)
+        return f
+    endfunction
+    function Place takes nothing returns nothing
+        set all[0] = At(BlzGetOriginFrame(ORIGIN_FRAME_MINIMAP, 0), 0.1)
+        set all[1] = At(BlzGetFrameByName(\"Bar\", 0), 0.2)
+        call BlzFrameSetSize(all[1], 0.05, 0.05)
+    endfunction
+endlibrary
+";
+    let read = |code: &str| moved(code, "L.Place");
+    let (m, n) = read(code);
+    assert!(m.notes.is_empty(), "{:?}", m.notes);
+    assert_eq!([left_top(&n[4]), left_top(&n[1])], [[0.1, 0.5], [0.2, 0.5]]);
+    assert_eq!(n[1]["size"], json!([0.05, 0.05]));
+    // The number it's given is the one changed, where it's given.
+    let text = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
+    assert!(text.contains(", 0), 0.3)") && text.contains(", 0), 0.1)"), "{text}");
+    // One both are put by isn't: a call of its own, at the end.
+    let text = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.2, "y": 0.4}]})).unwrap());
+    assert!(text.contains(", x, 0.5)"), "{text}");
+    assert_eq!([left_top(&read(&text).1[4]), left_top(&read(&text).1[1])], [[0.1, 0.5], [0.2, 0.4]]);
 }

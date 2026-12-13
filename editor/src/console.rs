@@ -21,6 +21,7 @@ use w3abdhqtu_rs::Kind;
 use wc3_server::game::Game;
 
 use crate::frames::{Fonts, Skin, drawn, measure};
+use crate::made::Made;
 use crate::moves::Moves;
 use crate::types::Types;
 
@@ -763,7 +764,7 @@ fn change(frame: &mut Frame, set: &[(&str, &str, String)]) {
 
 /// One of an FDF frame's nodes for the page, `at` where the frame's first
 /// is.
-fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value, code: Option<String>) -> Value {
+pub(crate) fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value, code: Option<String>) -> Value {
     let points: Vec<Value> = n
         .points
         .iter()
@@ -817,7 +818,13 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     }
     s.bars(ui);
     s.heroes(ui);
-    let moved = moves.map(|m| json!({"hold": m.has_hold(), "calls": m.apply(&mut s.nodes), "notes": m.notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()}));
+    let moved = moves.map(|m| {
+        let mut made = Made::new(game, &map.lib, &s.skin, &mut s.fonts, &mut s.textures);
+        let calls = m.apply(&mut s.nodes, Some(&mut made));
+        let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
+        notes.sort_by_key(|n| n.0);
+        json!({"hold": m.has_hold(), "calls": calls, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
+    });
 
     let units: Vec<Value> = map
         .units

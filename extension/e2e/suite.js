@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['fdf-models', 'console-view']
+const CURRENT = ['code-frames']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,104 +113,54 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'console-view', run: async () => {
-            log('Console: the game\'s console as the map\'s units have it, without the game: a unit picked, the building menu, a hero\'s skills, another skin; the map\'s files changed, read anew, two buttons on one place said. Run with the UI repo\'s map (run.js ../../UI/build/scene.w3x)')
-            await vscode.commands.executeCommand('wc3.console.view', manifest)
-            const view = api.consoleViews.get(manifest.fsPath)
+        {name: 'code-frames', run: async () => {
+            log('Console: the frames a function of the map\'s code makes, with no game: wc3-run\'s test map\'s (its pictures from the game: tests/maps/fdf-models.sh <game> <out> code-frames), compared by eye; the text changed followed, a frame dragged written in it')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-frames')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
             check(!!view, 'the view "Console" open')
-            await until(() => view.data, 'the console made', 60000)
-            const buttons = () => view.data.nodes.filter(n => /ORIGIN_FRAME_COMMAND_BUTTON/.test(n.code ?? '') && n.shown).map(n => n.about.id)
-            const text = name => view.data.nodes.find(n => n.name === name)?.draw?.text
-            /** A unit of the map picked, by its id. */
-            const pick = async (id, card = '') => {
-                await view.said({type: 'show', frame: String(view.data.units.find(u => u.id === id).index)})
-                if (card) await view.said({type: 'card', card})
-            }
-            await pick('hpea')
-            check(text('SimpleNameValue') === 'Peasant', `the peasant's name: ${text('SimpleNameValue')}`)
-            check(buttons().join() === 'CmdMove,CmdStop,CmdHoldPos,CmdAttack,CmdPatrol,CmdBuildHuman,Ahar,Amil,Ahrp', `its commands: ${buttons()}`)
-            await sleep(2500)
-            await shot('console-peasant')
-            await view.said({type: 'card', card: 'build'})
-            check(buttons().includes('htow') && buttons().includes('CmdCancel'), `its building menu: ${buttons()}`)
-            await sleep(800)
-            await shot('console-build')
-            await pick('Hpal', 'skills')
-            check(buttons().sort().join() === 'AHad,AHds,AHhb,AHre,CmdCancel', `the Paladin's skills: ${buttons()}`)
-            await pick('Hpal')
-            await sleep(800)
-            await shot('console-paladin')
-            // Its portrait and the clock, as the page was given them.
-            const {portrait, clock} = view.sprites
-            check(/HeroPaladin_portrait\.mdx$/i.test(portrait?.path) && portrait.camera && portrait.variants.every(v => /^portrait( - \d+)?$/i.test(v.name)), `the Paladin's portrait: ${JSON.stringify({path: portrait?.path, variants: portrait?.variants, errors: portrait?.errors, error: portrait?.error})}`)
-            check(/HumanUI-TimeIndicator/i.test(clock?.path) && clock.hour === 12 && !clock.errors.length, `the humans' clock at noon: ${JSON.stringify({path: clock?.path, hour: clock?.hour, errors: clock?.errors})}`)
-            for (const id of ['hfoo', 'Hamg', 'hbar', 'ntav', 'ngol']) {
-                if (!view.data.units.some(u => u.id === id)) continue
-                await pick(id)
-                await until(() => view.data.units[0] && view.sprites.portrait?.path !== portrait.path, `the portrait of ${id}`, 5000)
-                await sleep(800)
-                await shot(`console-portrait-${id}`)
-            }
-            await pick('Hpal')
-            await view.post({type: 'hour', hour: 0})
-            await until(() => view.sprites.clock?.hour === 0, 'the clock at midnight', 5000)
-            await sleep(500)
-            await shot('console-midnight')
-            await view.said({type: 'race', race: 'Orc'})
-            check(view.data.textures.some(t => /Orc/i.test(t)), 'the orcs\' skin')
-            await sleep(1500)
-            await shot('console-orc')
-            await view.said({type: 'race', race: 'Human'})
-            await pick('hbar')
-            check(view.data.problems.length === 0, `the barracks with no problems: ${JSON.stringify(view.data.problems)}`)
-            // A root over the map: its Barracks train a Peasant too.
-            const over = path.join(root, 'over')
-            fs.mkdirSync(over, {recursive: true})
-            const int = v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b }
-            fs.writeFileSync(path.join(over, 'war3map.w3u'), Buffer.concat([int(2), int(1), Buffer.from('hbar'), int(0), int(1), Buffer.from('utra'), int(3), Buffer.from('hpea,hfoo,hrif\0'), int(0), int(0)]))
-            fs.writeFileSync(manifest.fsPath, fs.readFileSync(manifest.fsPath, 'utf8').replace('root=map.w3x\n', 'root=map.w3x\nroot=over\n'))
-            await until(() => view.data.problems.length, 'the files saved: the console read anew', 15000)
-            check(/Footman \(hfoo\).*0,0.*Peasant \(hpea\)'s/.test(view.data.problems[0].message), `two units on one place said: ${view.data.problems[0].message}`)
-            check(buttons().slice(0, 9).includes('hpea'), `the Peasant trained: ${buttons()}`)
-            await sleep(800)
-            await shot('console-collision')
-            view.panel.dispose()
-            await until(() => !api.consoleViews.has(manifest.fsPath), 'closed', 5000)
-        }},
-        {name: 'fdf-models', run: async () => {
-            log('Frames: the models an FDF names, as the game draws them: wc3-run\'s test map\'s (its pictures from the game: tests/maps/fdf-models.sh), compared by eye; a model changed in the text')
-            const file = vscode.Uri.file(path.join(__dirname, '../../../wc3-run/tests/maps/fdf-models/map/UI/Models.fdf'))
-            await vscode.commands.executeCommand('wc3.fdf.view', file)
-            const view = api.fdfViews.get(file.toString())
-            check(!!view, 'the view "Frames" open')
-            await until(() => view.data, 'the frames laid out', 60000)
-            check(!view.data.problems.length, `no problems: ${JSON.stringify(view.data.problems)}`)
-            const files = () => view.data.nodes.filter(n => n.draw?.sprite).map(n => n.draw.file)
-            await until(() => files().every(f => view.sprites[f]), 'every model given the page', 30000)
-            const bad = Object.entries(view.sprites).filter(([, s]) => s.error || s.errors?.length).map(([f, s]) => [f, s.error, s.errors])
-            check(!bad.length, `${files().length} models with no errors: ${JSON.stringify(bad)}`)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            check(view.movers.some(m => m.name === 'CodeFramesTests.MakePanel'), `the functions: ${view.movers.map(m => m.name)}`)
+            const file = path.join(dir, 'src/tests.j')
+            const show = name => view.said({type: 'mover', file, name: `CodeFramesTests.${name}`})
+            const made = () => view.data.nodes.filter(n => n.made && !n.gone)
+            const find = name => made().find(n => n.name === name)
+            // The TOC another function loads is read.
+            await show('MakePanel')
+            check(made().filter(n => n.name === 'CodeRow').length === 3 && !view.data.moves.notes.length, `its frames alone: ${made().length}, ${JSON.stringify(view.data.moves.notes)}`)
+            await show('Init')
+            check(made().length > 40 && !view.data.moves.notes.length, `all the map makes: ${made().length}, ${JSON.stringify(view.data.moves.notes)}`)
+            check(find('CodeIn').draw.light && !find('CodeCleared').draw.light && !find('CodeDark').draw.light, 'the lights: a parent\'s, one cleared, none')
             await vscode.commands.executeCommand('workbench.action.closeSidebar')
             view.panel.reveal()
             await sleep(500)
             await vscode.commands.executeCommand('workbench.action.maximizeEditorHideSidebar')
-            await sleep(3000)
-            await shot('fdf-models')
-            await view.post({type: 'test', name: 'ModelsCameraScaled'})
-            await sleep(500)
-            await shot('fdf-model-picked')
-            // The text changed, not saved: another model drawn at once.
-            const edit = new vscode.WorkspaceEdit()
-            const at = view.document.getText().indexOf('Footman_portrait')
-            edit.replace(file, new vscode.Range(view.document.positionAt(at - 14), view.document.positionAt(at + 16)), 'Human\\Peasant\\Peasant_portrait')
-            const was = view.document.getText(new vscode.Range(view.document.positionAt(at - 14), view.document.positionAt(at + 16)))
-            log(`  replaces ${was}`)
-            await vscode.workspace.applyEdit(edit)
-            await until(() => Object.keys(view.sprites).some(f => /Peasant_portrait/.test(f)), 'the text\'s new model drawn')
-            check(!Object.entries(view.sprites).find(([f]) => /Peasant_portrait/.test(f))[1].error, 'found')
+            await sleep(4000)
+            await shot('code-frames')
+            const document = await view.code()
+            const was = document.getText()
+            // Typed, not saved.
+            const type = async (from, to) => {
+                const at = document.getText().indexOf(from)
+                const edit = new vscode.WorkspaceEdit()
+                edit.replace(document.uri, new vscode.Range(document.positionAt(at), document.positionAt(at + from.length)), to)
+                await vscode.workspace.applyEdit(edit)
+            }
+            await type('0xFFFF0000, 0)', '0xFF4040FF, 0xFF404040)')
+            await until(() => find('CodeRed').draw.light.color[2] === 1, 'the light\'s colour as typed')
+            // Dragged: the numbers the function's helper is given.
+            const [l] = find('CodeFace').rect
+            await view.post({type: 'test', name: 'CodeFace', by: [0.02, -0.01], hold: [1, 1, 1, 1]})
+            await until(() => Math.abs(find('CodeFace').rect[0] - l - 0.02) < 1e-4, 'the model dragged')
+            check(document.getText().includes('FACE, 0.35, 0.46)'), 'the call\'s own numbers changed')
+            await view.post({type: 'test', name: 'CodeScaledText', by: [0.015, 0], hold: [1, 1, 1, 1]})
+            await until(() => document.getText().includes('FRAMEPOINT_TOPLEFT, 0.02, -0.01)'), 'a scaled frame\'s: as many times less')
             await sleep(1000)
-            await shot('fdf-model-changed')
-            await vscode.window.showTextDocument(view.document)
+            await shot('code-frames-dragged')
+            await vscode.window.showTextDocument(document)
             await vscode.commands.executeCommand('workbench.action.files.revert')
+            check(document.getText() === was, 'put back')
             view.panel.dispose()
         }},
         {name: 'edit-ui', run: async () => {

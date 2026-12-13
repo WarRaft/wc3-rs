@@ -1,0 +1,98 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+/// wc3-run's `tests/maps/code-frames`: its code, the game's files its
+/// project has, its map; None: they aren't here.
+fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wc3-run/tests/maps/code-frames");
+    let project = wc3_server::project::load(&dir, &std::fs::read_to_string(dir.join("wc3.bni")).ok()?).0;
+    let game = wc3_server::game::Lookup::of(&project).open().0;
+    let map = crate::console::Map::read(&game);
+    map.has_frames().then_some(())?;
+    Some((std::fs::read_to_string(dir.join("src/tests.j")).ok()?, game, map))
+}
+
+fn read(code: &str, function: &str) -> crate::moves::Moves {
+    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}")).unwrap()
+}
+
+/// wc3-run's map of frames made by code (`tests/maps/code-frames`),
+/// against the game's tree of them (`tests/maps/fdf-models.sh <game>
+/// <out> code-frames`, its `tree.json` where `CODE_FRAMES_TREE` says).
+/// Without it skipped.
+#[test]
+fn the_codes_frames_are_the_games() {
+    let Some(tree) = std::env::var_os("CODE_FRAMES_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_FRAMES_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(tree).unwrap()).unwrap();
+    let (code, game, map) = code_frames().expect("the test's project and the game");
+    let moves = read(&code, "Init");
+    let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+    for n in v["moves"]["notes"].as_array().unwrap() {
+        eprintln!("line {}: {}", n["line"], n["message"]);
+    }
+    let nodes: Vec<&Value> = v["nodes"].as_array().unwrap().iter().filter(|n| n["made"] == true && n["gone"] != true).collect();
+    let mut differ = Vec::new();
+    for f in &tree {
+        let name = f["name"].as_str().unwrap();
+        // Its extent isn't what the game takes of the Footman's.
+        if name == "CodeSmall" {
+            continue;
+        }
+        let of: Vec<&Value> = tree.iter().filter(|g| g["name"] == f["name"]).collect();
+        // The same of the name, in the order they're made.
+        let k = of.iter().position(|g| g["id"] == f["id"]).unwrap();
+        let Some(n) = nodes.iter().filter(|n| n["name"] == f["name"]).nth(k) else {
+            differ.push(format!("{name}: none here"));
+            continue;
+        };
+        let rect = |v: &Value| [0, 1, 2, 3].map(|i| v["rect"][i].as_f64().unwrap_or(-1.0));
+        let (g, o) = (rect(f), rect(n));
+        // A text's own size is its font's picture's in the game.
+        let near = if matches!(n["kind"].as_str(), Some("TEXT" | "String")) { 0.006 } else { 0.0002 };
+        if g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != n["shown"] {
+            differ.push(format!("{name}: game {g:.4?} {}, here {o:.4?} {}", f["visible"], n["shown"]));
+        }
+    }
+    assert!(differ.is_empty(), "{} of {} differ:\n{}", differ.len(), tree.len(), differ.join("\n"));
+}
+
+/// Those it makes moved in the text: where their numbers are, or by calls
+/// put where they're last changed.
+#[test]
+fn the_codes_frames_are_moved_in_its_text() {
+    let Some((mut code, game, map)) = code_frames() else { return };
+    let view = |code: &str, function: &str| {
+        let moves = read(code, function);
+        let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+        (moves, v["nodes"].as_array().unwrap().clone())
+    };
+    let find = |nodes: &[Value], name: &str, k: usize| nodes.iter().enumerate().filter(|(_, n)| n["name"] == name).nth(k).map(|(i, _)| i).unwrap();
+    // A number given to a function; a number of its own; in a loop; of an
+    // FDF's; by a variable set again after.
+    for (function, name, k, says) in [
+        ("MakePanel", "CodeFace", 0, "FACE, 0.34, 0.46)"),
+        ("MakePanel", "CodeTitle", 0, "FRAMEPOINT_TOP, panel, FRAMEPOINT_TOP, 0.01, -0.02)"),
+        ("MakePanel", "CodeRow", 1, "call BlzFrameSetPoint(BlzGetFrameByName(\"CodeRow\", 1), FRAMEPOINT_TOPLEFT, panel, FRAMEPOINT_TOPLEFT, 0.03, -0.075)"),
+        ("MakeControls", "CodeCellName", 1, "call BlzFrameSetPoint(BlzGetFrameByName(\"CodeCellName\", 1), FRAMEPOINT_LEFT, f, FRAMEPOINT_LEFT, 0.01, -0.01)"),
+        ("Init", "CodeBarText", 0, "call BlzFrameSetPoint(BlzGetFrameByName(\"CodeBarText\", 0), FRAMEPOINT_CENTER, BlzGetFrameByName(\"CodeBarOver\", 0), FRAMEPOINT_CENTER, 0.01, -0.01)"),
+    ] {
+        let (moves, nodes) = view(&code, function);
+        let i = find(&nodes, name, k);
+        let points: Vec<Value> = nodes[i]["points"].as_array().unwrap().iter().map(|p| json!({"point": p["point"], "x": p["x"].as_f64().unwrap() + 0.01, "y": p["y"].as_f64().unwrap() - 0.01})).collect();
+        let edits = moves.place(&nodes, &json!({"node": i, "points": points})).unwrap();
+        let next = crate::moves::tests::edited(&code, &edits);
+        assert!(next.contains(says), "{name}: {edits}");
+        let (_, now) = view(&next, function);
+        let at = |n: &Value| [0, 1].map(|s| n["rect"][s].as_f64().unwrap());
+        let (was, is) = (at(&nodes[i]), at(&now[i]));
+        assert!((is[0] - was[0] - 0.01).abs() < 1e-4 && (was[1] - is[1] - 0.01).abs() < 1e-4, "{name}: {was:?} then {is:?}");
+        code = next;
+    }
+    // The text's still a program, its calls before the variables are none.
+    let (moves, _) = view(&code, "Init");
+    assert!(moves.notes.is_empty(), "{:?}", moves.notes);
+}

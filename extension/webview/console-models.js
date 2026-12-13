@@ -6,7 +6,7 @@
 /**
  * The models of the game's interface the Console and Frames views draw: the
  * unit's portrait, played through its model's camera, the clock, its frame
- * the time of day's, and those an FDF names. Baked by the viewer's process (`editor/src/sprites.rs`),
+ * the time of day's, and those an FDF or the map's code names. Baked by the viewer's process (`editor/src/sprites.rs`),
  * drawn with the World Editor's renderer on a canvas of its own and put
  * on the page's (`fdf-view.js`) where the console has them. Each as
  * Game.dll 1.26a draws it: `../UI/README.md`, "The portrait and the clock",
@@ -19,13 +19,14 @@ const ConsoleModels = (() => {
     /** The clock's part of the screen: what its models cover. */
     const CLOCK = [0.3, 0.46, 0.5, 0.6]
 
+    const rgb = (/** @type {number | number[]} */ v) => typeof v === 'number' ? [v, v, v] : v
     /** A light's uniforms, as `EditorLight`'s `apply` gives them. */
-    const lit = (/** @type {number[]} */ sun, /** @type {number} */ diffuse, /** @type {number} */ ambient) => ({
+    const lit = (/** @type {number[]} */ sun, /** @type {number | number[]} */ diffuse, /** @type {number | number[]} */ ambient) => ({
         apply(/** @type {WebGL2RenderingContext} */ gl, /** @type {any} */ u) {
             gl.uniform1i(u.u_daylight, 1)
             gl.uniform3fv(u.u_sun, sun)
-            gl.uniform3fv(u.u_diffuse, [diffuse, diffuse, diffuse])
-            gl.uniform3fv(u.u_ambient, [ambient, ambient, ambient])
+            gl.uniform3fv(u.u_diffuse, rgb(diffuse))
+            gl.uniform3fv(u.u_ambient, rgb(ambient))
             gl.uniform1i(u.u_fog, 0)
         },
     })
@@ -34,6 +35,8 @@ const ConsoleModels = (() => {
     const UNLIT = lit([0, 0, -1], 0, 1)
     /** A map's own frames': nothing lights them, what light falls on is black. */
     const DARK = lit([0, 0, -1], 0, 0)
+    /** The one code sets (`FrameSetLight`), or the game's. */
+    const lightOf = (/** @type {any} */ d, /** @type {any} */ games) => d.light ? lit(norm(d.light.along), d.light.color, d.light.ambient) : games
     const SCREEN = [0, 0, 0.8, 0.6]
     /** How far particles may go from a model's extents, in the screen's units. */
     const FLY = 0.05
@@ -75,7 +78,7 @@ const ConsoleModels = (() => {
             for (const d of draws) {
                 const s = this.sprites.get(key(d))
                 // An FDF's: only what the model is baked by is another's.
-                const same = (/** @type {any} */ a) => JSON.stringify(d.sprite === 'model' ? [a.file, a.camera, a.part, a.still] : a)
+                const same = (/** @type {any} */ a) => JSON.stringify(d.sprite === 'model' ? [a.file, a.camera, a.part, a.still] : {...a, light: null})
                 if (s && !anew && same(s.draw) === same(d)) {
                     s.draw = d
                     continue
@@ -208,11 +211,11 @@ const ConsoleModels = (() => {
                 let at = Math.random() * weights.reduce((/** @type {number} */ a, /** @type {number} */ b) => a + b, 0)
                 this.ask(s.draw, Math.max(0, weights.findIndex((/** @type {number} */ v) => (at -= v) < 0)))
             }
-            if (c) this.through(s.shown, c, ASPECT, 1, time, PORTRAIT_LIGHT)
+            if (c) this.through(s.shown, c, ASPECT, 1, time, lightOf(s.draw, PORTRAIT_LIGHT))
         }
 
         /** A model looked at by its camera, in a viewport `aspect` wide for its height. */
-        through(/** @type {any} */ {objects, info}, /** @type {any} */ c, /** @type {number} */ aspect, /** @type {number} */ size, /** @type {number} */ time, /** @type {any} */ light, alpha = 1) {
+        through(/** @type {any} */ {objects, info}, /** @type {any} */ c, /** @type {number} */ aspect, /** @type {number} */ size, /** @type {number} */ time, /** @type {any} */ light, alpha = 1, /** @type {number[] | undefined} */ colour = undefined) {
             const [eye, target, roll] = c.at[Math.floor(time * info.fps) % c.at.length]
             const forward = norm(sub(target, eye))
             const side = norm(cross(forward, [0, 0, 1]))
@@ -221,18 +224,18 @@ const ConsoleModels = (() => {
             const right = cross(forward, up)
             // The camera's angle is the diagonal's, shared out as an angle.
             const mvp = mat4.multiply(mat4.multiply(mat4.perspective(c.fov / Math.hypot(1, aspect), aspect, Math.max(c.near, 0.1), Math.max(c.far, c.near + 1)), mat4.lookAt(eye, target, up)), scaled(size))
-            objects.draw(mvp, time, {right, up, forward, view: forward, eye, alpha, particles: 1 / size}, light)
+            objects.draw(mvp, time, {right, up, forward, view: forward, eye, alpha, colour, particles: 1 / size}, light)
         }
 
         /** An FDF's: through its camera over its viewport, else its origin
          * at its frame's bottom left corner, a unit the screen's. */
         named(/** @type {any} */ shown, /** @type {any} */ d, /** @type {number[]} */ rect, /** @type {number[]} */ region, /** @type {number} */ time) {
             const [l, b, r, t] = region
-            if (shown.info.camera) return this.through(shown, shown.info.camera, (r - l) / (t - b), d.scale, time, DARK, d.alpha)
+            if (shown.info.camera) return this.through(shown, shown.info.camera, (r - l) / (t - b), d.scale, time, lightOf(d, DARK), d.alpha, d.tint)
             // SpriteScale moves its particles apart, doesn't make them bigger.
             const s = d.scale
             const mvp = new Float32Array([2 * s / (r - l), 0, 0, 0, 0, 2 * s / (t - b), 0, 0, 0, 0, -0.002 * s, 0, (2 * rect[0] - r - l) / (r - l), (2 * rect[1] - t - b) / (t - b), 0, 1])
-            shown.objects.draw(mvp, time, {right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1], view: [0, 0, -1], eye: [0, 0, 500], alpha: d.alpha, particles: 1 / s}, DARK)
+            shown.objects.draw(mvp, time, {right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1], view: [0, 0, -1], eye: [0, 0, 500], alpha: d.alpha, colour: d.tint, particles: 1 / s}, lightOf(d, DARK))
         }
 
         clock(/** @type {any} */ {objects}, /** @type {number} */ time) {
