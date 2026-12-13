@@ -44,6 +44,8 @@ mod waits;
 mod told;
 #[path = "moves.orders.rs"]
 pub(crate) mod orders;
+#[path = "moves.places.rs"]
+pub(crate) mod places;
 #[path = "moves.spells.rs"]
 mod spells;
 #[path = "moves.players.rs"]
@@ -151,6 +153,9 @@ enum Val {
     /// Whose, in which slot.
     Item(usize),
     Group(usize),
+    Location(usize),
+    Rect(usize),
+    Region(usize),
 }
 
 impl Val {
@@ -555,6 +560,7 @@ struct Run<'a> {
     told: told::Told,
     units: units::Units,
     players: players::Players,
+    places: places::Places,
     orders: orders::Orders,
     tables: tables::Tables,
     waiting: waits::Waiting<'a>,
@@ -744,6 +750,11 @@ impl<'a> Run<'a> {
             ExprKind::BoolLiteral(b) => Val::Bool(*b),
             ExprKind::Null => Val::Null,
             ExprKind::Var(name) => match self.var(name) {
+                // (Blizzard.j's filters, made as the map starts: `filterX` of
+                // `XFilter`.)
+                Some(Some(Val::Null) | None) if name.strip_prefix("filter").is_some_and(|n| self.code(&format!("{n}Filter")).is_some()) => Val::Code(self.code(&format!("{}Filter", &name["filter".len()..]))?),
+                // (What Blizzard.j keeps of the map as it starts.)
+                Some(None) if name.starts_with("bj_mapInitial") => self.own_rect(name)?,
                 Some(v) => v?,
                 None => match name.strip_prefix("FRAMEPOINT_").and_then(|p| POINTS.iter().position(|q| *q == p)) {
                     Some(p) => Val::Point(p as u8),
@@ -756,6 +767,7 @@ impl<'a> Run<'a> {
                         Val::Text(if scope.is_empty() { scope } else { scope + if name == "SCOPE_PREFIX" { "_" } else { "__" } })
                     }
                     None if name.starts_with("gg_unit_") => self.editors(name)?,
+                    None if name.starts_with("gg_rct_") => self.own_rect(name)?,
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -1043,6 +1055,17 @@ impl<'a> Run<'a> {
             if self.stopped() {
                 return None;
             }
+            // (A location's: as its numbers'.)
+            let given = match self.by_numbers(name, &v) {
+                Some(Ok(plain)) => Some(plain),
+                Some(Err(none)) => return none,
+                None => None,
+            };
+            let (plain, v) = given.unwrap_or_else(|| (name.to_string(), v));
+            let name = &plain;
+            if let Some(v) = self.ground(name, &v, line) {
+                return v;
+            }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
             if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
@@ -1163,6 +1186,30 @@ fn locals(f: &FunctionDecl) -> HashMap<String, Option<Val>> {
     f.sig.params.iter().map(|p| p.name.clone()).chain(f.body.iter().filter_map(|s| if let Stmt::Local { name, .. } = s { Some(name.clone()) } else { None })).map(|n| (n, None)).collect()
 }
 
+/// `R2SW`'s: the minus before the width, which is of the whole part and
+/// the fraction, no point; a fraction of one digit at least, of nine at
+/// most; less than none: of six, its last zeros off (wc3-run's
+/// `src/game/strings.rs`).
+fn written(r: f64, width: i64, after: i64) -> String {
+    let digits = if after < 0 { 6 } else { after.min(9) } as usize;
+    let mut t = format!("{:.*}", digits, (r as f32).abs());
+    if digits == 0 {
+        t.push_str(".0");
+    }
+    let (whole, part) = t.split_once('.').unwrap_or((&t, "0"));
+    let part = if after < 0 { Some(part.trim_end_matches('0')).filter(|p| !p.is_empty()).unwrap_or("0") } else { part };
+    let wide = (width - if after < 0 { part.len() as i64 } else { digits as i64 }).clamp(1, 99) as usize;
+    format!("{}{whole:>wide$}.{part}", if (r as f32) < 0.0 { "-" } else { "" })
+}
+
+/// The number a text begins with, as the game reads it; 0: none.
+fn leading(t: &str, real: bool) -> f64 {
+    let t = t.trim_start();
+    let mut dot = !real;
+    let end = t.char_indices().find(|(i, c)| !(c.is_ascii_digit() || *i == 0 && matches!(c, '-' | '+') || *c == '.' && !std::mem::replace(&mut dot, true))).map_or(t.len(), |c| c.0);
+    t[..end].parse().unwrap_or(0.0)
+}
+
 /// What a game's function gives, where its arguments say.
 fn known(name: &str, v: &[Option<Val>]) -> Option<Val> {
     Some(match (name, v) {
@@ -1173,8 +1220,45 @@ fn known(name: &str, v: &[Option<Val>]) -> Option<Val> {
         ("I2R", [Some(Val::Int(i))]) => Val::Real(*i as f64),
         ("R2I", [Some(r)]) => Val::Int(r.real()? as i64),
         ("I2S", [Some(Val::Int(i))]) => Val::Text(i.to_string()),
-        ("R2SW", [Some(r), Some(Val::Int(width)), Some(Val::Int(after))]) => Val::Text(format!("{:1$.2$}", r.real()?, (*width).clamp(0, 99) as usize, (*after).clamp(0, 20) as usize)),
-        ("R2S", [Some(r)]) => Val::Text(format!("{:.3}", r.real()?)),
+        ("R2SW", [Some(r), Some(Val::Int(width)), Some(Val::Int(after))]) => Val::Text(written(r.real()?, *width, *after)),
+        // (The game's reals.)
+        ("R2S", [Some(r)]) => Val::Text(format!("{:.3}", r.real()? as f32)),
+        ("S2I", [Some(Val::Text(t))]) => Val::Int(leading(t, false) as i64),
+        ("S2R", [Some(Val::Text(t))]) => Val::Real(if t.starts_with(' ') { 0.0 } else { leading(t, true) }),
+        ("S2I", [Some(Val::Null)]) => Val::Int(0),
+        ("S2R", [Some(Val::Null)]) => Val::Real(0.0),
+        // (Its end before its start: to the text's own.)
+        ("SubString", [Some(Val::Text(t)), Some(Val::Int(from)), Some(Val::Int(to))]) if *from >= 0 => {
+            let from = (*from as usize).min(t.len());
+            let to = if *to < from as i64 { t.len() } else { (*to as usize).min(t.len()) };
+            Val::Text(String::from_utf8_lossy(&t.as_bytes()[from..to.max(from)]).into_owned())
+        }
+        ("StringCase", [Some(Val::Text(t)), Some(Val::Bool(up))]) => Val::Text(if *up { t.to_ascii_uppercase() } else { t.to_ascii_lowercase() }),
+        ("GetRandomInt", [Some(Val::Int(a)), Some(Val::Int(b))]) if a == b => Val::Int(*a),
+        ("GetRandomReal", [Some(a), Some(b)]) if a.real()? == b.real()? => Val::Real(a.real()?),
+        ("Deg2Rad", [Some(a)]) => Val::Real(a.real()?.to_radians()),
+        ("Rad2Deg", [Some(a)]) => Val::Real(a.real()?.to_degrees()),
+        ("Sin" | "Cos" | "Tan" | "Asin" | "Acos" | "Atan" | "SquareRoot", [Some(a)]) => {
+            let a = a.real()?;
+            let r = match name {
+                "Sin" => a.sin(),
+                "Cos" => a.cos(),
+                "Tan" => a.tan(),
+                "Asin" => a.asin(),
+                "Acos" => a.acos(),
+                "Atan" => a.atan(),
+                _ => a.sqrt(),
+            };
+            // (Of what has none, 0.)
+            Val::Real(if r.is_nan() { 0.0 } else { r })
+        }
+        ("Atan2", [Some(y), Some(x)]) => Val::Real(y.real()?.atan2(x.real()?)),
+        // (By the positive's logarithm, but a whole one's.)
+        ("Pow", [Some(a), Some(b)]) => {
+            let (a, b) = (a.real()?, b.real()?);
+            let r = if b.fract() == 0.0 && b >= 0.0 { a.powf(b) } else { a.abs().powf(b) };
+            Val::Real(if r.is_finite() { r } else { 0.0 })
+        }
         ("StringLength", [Some(Val::Text(t))]) => Val::Int(t.len() as i64),
         ("ModuloInteger", [Some(Val::Int(a)), Some(Val::Int(b))]) if *b != 0 => Val::Int(a.rem_euclid(*b)),
         ("RMinBJ" | "RMaxBJ" | "IMinBJ" | "IMaxBJ", [Some(a), Some(b)]) => {
@@ -1306,6 +1390,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         units: units::Units::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
+        places: places::Places::default(),
         tables: tables::Tables::default(),
         waiting: waits::Waiting::default(),
         keys: Cell::new(0),

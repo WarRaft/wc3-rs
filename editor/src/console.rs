@@ -87,6 +87,8 @@ pub struct Tables {
     /// The food used over which upkeep's low, high (`UpkeepUsage`).
     upkeep: Vec<f32>,
     pub(crate) lib: Library,
+    /// Its terrain, regions, bounds.
+    pub(crate) grounds: crate::moves::places::Grounds,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
     /// Who play, by the map: a person's or a computer's.
@@ -217,7 +219,7 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut tables = Tables { types, profile, misc, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces };
+        let mut tables = Tables { types, profile, misc, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });

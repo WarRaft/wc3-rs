@@ -198,7 +198,9 @@ impl Run<'_> {
             }
             At::Point([x, y]) => data.extend([("GetSpellTargetX", Val::Real(x)), ("GetSpellTargetY", Val::Real(y))]),
             // (What was for a unit, a place is for none then.)
-            _ if how.own && map.takes(ability).is_some_and(|t| t.contains('I')) => data.push(("GetSpellTargetUnit", Val::Unit(u))),
+            _ if how.own && map.takes(ability).is_some_and(|t| t.contains('I')) => data.extend([("GetSpellTargetUnit", Val::Unit(u)), ("GetSpellTargetX", Val::Real(0.0)), ("GetSpellTargetY", Val::Real(0.0))]),
+            // (Let go: at 0,0, not none.)
+            _ if map.takes(ability).is_some_and(|t| !t.contains('I')) => data.extend([("GetSpellTargetX", Val::Real(0.0)), ("GetSpellTargetY", Val::Real(0.0))]),
             _ => {}
         }
         let mut e = Event::default();

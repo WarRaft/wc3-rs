@@ -40,6 +40,10 @@ impl Map {
         self.attacks(id).first().map_or(0.0, |n| f64::from(self.number(Kind::Unit, id, &format!("rangen{n}"))))
     }
 
+    pub(crate) fn collision(&self, u: &Stands) -> f64 {
+        f64::from(self.number(Kind::Unit, &u.placed().id, "collision"))
+    }
+
     /// Has it a rally point?
     pub(crate) fn rallies(&self, u: &Stands) -> bool {
         let id = &u.placed().id;

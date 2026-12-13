@@ -1910,7 +1910,22 @@ the browser.
   `self`, `quiet`, `+time`) is in `ability-orders.txt`, measured. Checked:
   `code-spells` (`CODE_SPELLS_TREES`). Not there: items used, Cluster
   Rockets' and such ends by their data (seconds measured), chemical rage's
-  second EFFECT, `GetSpellTargetLoc`, `GetSpellAbility`.
+  second EFFECT, `GetSpellAbility`.
+  **Places** (`moves.places.rs`): locations, rects, regions, the map's own
+  `gg_rct_...`, bounds, start locations, `GetLocationZ` by its terrain,
+  and every `...Loc` native that's followed as its x, y one; a building's
+  rally point. As 1.26a: one removed isn't null, all it's asked is 0; what's
+  made, put or ordered at none isn't; a spell's target let go is a place
+  at 0,0, a spell with none has null; `GroupEnumUnits...Counted` puts in
+  all, whatever it's told; a rect has a unit if it has its whole 32 by 32
+  cell, a region is of such cells, all a rect touches; `IsUnitInRange`
+  counts to the unit's edge, `GroupEnumUnitsInRange` to its middle.
+  Blizzard.j's filters are there (`GetUnitsInRectOfPlayer`,
+  `GetUnitsOfTypeIdAll`). Trigonometry, roots and powers too: a last digit
+  can differ (the game has its own tables). Checked: `code-places`
+  (`CODE_PLACES_TREES`). Not there: a region's enter and leave events,
+  visibility and fog by place, cameras' places. Not known: the order in a
+  group of the map's units and the code's once they've moved.
   Not there: what's trained or researched later, fights, healing.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin

@@ -236,6 +236,14 @@ impl<'a> Run<'a> {
                     Val::Item(self.units.items.len() - 1)
                 })));
             }
+            "GetItemX" | "GetItemY" => {
+                let at = match first? {
+                    Val::Item(i) if !self.units.items[i].gone => self.units.items[i].at,
+                    Val::Item(_) | Val::Null => [0.0; 2],
+                    _ => return Some(None),
+                };
+                return Some(Some(Val::Real(at[usize::from(name == "GetItemY")])));
+            }
             "RemoveItem" | "SetItemCharges" => {
                 let Some(Val::Item(i)) = first else { return Some(None) };
                 if name == "SetItemCharges" {
@@ -722,6 +730,33 @@ impl<'a> Run<'a> {
         Some(None)
     }
 
+    /// In the order the game finds them: the map's own by where they are,
+    /// the code's always as they were made, each among the map's by where
+    /// it is. (Moved since, where among them isn't always so: how isn't
+    /// known.)
+    fn in_place(&self, all: &mut Vec<usize>) {
+        let before = |a: usize, b: usize| {
+            let [p, q] = [a, b].map(|u| self.units.all[u].at);
+            p[1].total_cmp(&q[1]).then(p[0].total_cmp(&q[0]))
+        };
+        let (mut out, mut made): (Vec<usize>, Vec<usize>) = all.iter().partition(|u| **u < self.units.own);
+        out.sort_by(|a, b| before(*a, *b));
+        made.sort_unstable();
+        let mut from = 0;
+        for u in made {
+            from += out[from..].iter().take_while(|o| before(**o, u).is_lt()).count();
+            out.insert(from, u);
+            from += 1;
+        }
+        *all = out;
+    }
+
+    pub(super) fn group_cleared(&mut self, g: Option<&Option<Val>>) {
+        if let Some(Some(Val::Group(g))) = g {
+            self.units.groups[*g] = Some(Vec::new());
+        }
+    }
+
     /// Put in a group: a hero before all, another after.
     fn join(&mut self, g: usize, u: usize) {
         let hero = self.map().is_some_and(|m| m.is_type(&self.units.all[u], 0));
@@ -753,13 +788,18 @@ impl<'a> Run<'a> {
                     all.reverse();
                 }
             }
+            "GroupEnumUnitsInRect" => {
+                if matches!(v.get(1), Some(Some(Val::Null))) {
+                    return Some(Vec::new());
+                }
+                let r = self.sides(v.get(1))?;
+                all.retain(|u| super::places::within(r, units.all[*u].at));
+                self.in_place(&mut all);
+            }
             "GroupEnumUnitsInRange" => {
                 let (x, y, r) = (real(1)?, real(2)?, real(3)?);
                 all.retain(|u| (units.all[*u].at[0] - x).hypot(units.all[*u].at[1] - y) <= r);
-                all.sort_by(|a, b| {
-                    let [a, b] = [a, b].map(|u| units.all[*u].at);
-                    a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0]))
-                });
+                self.in_place(&mut all);
             }
             _ => return None,
         }

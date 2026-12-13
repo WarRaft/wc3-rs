@@ -44,14 +44,13 @@ const NEAR: f64 = 100.0;
 
 /// The natives that give orders: to a unit (a group, `Group...`), by
 /// name or number (`...ById`).
-const GIVE: [&str; 6] = ["ImmediateOrder", "PointOrder", "PointOrderLoc", "TargetOrder", "BuildOrder", "TrainOrder"];
+const GIVE: [&str; 5] = ["ImmediateOrder", "PointOrder", "TargetOrder", "BuildOrder", "TrainOrder"];
 
 /// What an event says of its order, what it is of another event.
-const SAID: [(&str, Val); 14] = [
+const SAID: [(&str, Val); 12] = [
     ("GetIssuedOrderId", Val::Int(0)),
     ("GetOrderPointX", Val::Real(0.0)),
     ("GetOrderPointY", Val::Real(0.0)),
-    ("GetOrderPointLoc", Val::Null),
     ("GetOrderTarget", Val::Null),
     ("GetOrderTargetUnit", Val::Null),
     ("GetOrderTargetItem", Val::Null),
@@ -59,7 +58,6 @@ const SAID: [(&str, Val); 14] = [
     ("GetSpellAbilityId", Val::Int(0)),
     ("GetSpellTargetX", Val::Real(0.0)),
     ("GetSpellTargetY", Val::Real(0.0)),
-    ("GetSpellTargetLoc", Val::Null),
     ("GetSpellTargetItem", Val::Null),
     ("GetSpellTargetDestructable", Val::Null),
 ];
@@ -125,12 +123,20 @@ pub(super) struct Orders {
     /// Spells stopped as they began: told finished then.
     pub(super) late: Vec<(usize, f64, String)>,
     pub(super) given: usize,
+    /// Where buildings' units go: a place, a unit.
+    rallies: HashMap<usize, Result<[f64; 2], usize>>,
     /// When an ability's ready again.
     cooling: HashMap<(usize, String), f64>,
     /// What a building makes, till when; what it's paid with.
     making: HashMap<usize, Vec<(String, f64, [i64; 2])>>,
     /// The player's, not the code's.
     by_hand: bool,
+}
+
+impl Orders {
+    pub(super) fn rallied(&self, u: usize) -> Option<Result<[f64; 2], usize>> {
+        self.rallies.get(&u).copied()
+    }
 }
 
 /// The orders by number and name.
@@ -175,6 +181,16 @@ impl Run<'_> {
     pub(super) fn order(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Option<Val>> {
         let first = v.first().cloned().flatten();
         let real = |i: usize| v.get(i).and_then(|v| v.as_ref()?.real());
+        // (A new one each time.)
+        if let "GetOrderPointLoc" | "GetSpellTargetLoc" = name {
+            let Some(e) = self.events.now() else { return Some(self.events.playing.then_some(Val::Null)) };
+            let of = if name == "GetOrderPointLoc" { ["GetOrderPointX", "GetOrderPointY"] } else { ["GetSpellTargetX", "GetSpellTargetY"] };
+            let at = of.map(|n| e.data.iter().find(|d| d.0 == n).and_then(|d| d.1.real()));
+            return Some(match at {
+                [None, None] => (!e.made).then_some(Val::Null),
+                at => Some(self.location(at)),
+            });
+        }
         if let Some((_, none)) = SAID.iter().find(|s| s.0 == name) {
             return Some(match self.events.now() {
                 Some(e) => e.data.iter().find(|d| d.0 == name).map(|d| d.1.clone()).or_else(|| (!e.made).then(|| none.clone())),
@@ -216,10 +232,7 @@ impl Run<'_> {
             _ => {}
         }
         let (of, group) = name.strip_prefix("Issue").map(|n| (n, false)).or(name.strip_prefix("Group").map(|n| (n, true)))?;
-        let (of, by_number) = match of.strip_suffix("ByIdLoc") {
-            Some(of) => (format!("{of}Loc"), true),
-            None => of.strip_suffix("ById").map_or((of.to_string(), false), |of| (of.to_string(), true)),
-        };
+        let (of, by_number) = of.strip_suffix("ById").map_or((of.to_string(), false), |of| (of.to_string(), true));
         if !GIVE.contains(&of.as_str()) {
             if !name.ends_with("Order") && !name.ends_with("ById") {
                 return None;
@@ -328,7 +341,15 @@ impl Run<'_> {
                     _ => go(&lit, 0.0).map(|d| Doing { back: (id == PATROL).then_some(me.at), ..d }),
                 }
             }
-            (RALLY | SMART, At::Point(_) | At::Unit(_)) if map.rallies(&me) && seen => None,
+            (RALLY | SMART, At::Point(_) | At::Unit(_)) if map.rallies(&me) && seen => {
+                match at {
+                    At::Unit(w) if w == u => _ = self.orders.rallies.remove(&u),
+                    At::Unit(w) => _ = self.orders.rallies.insert(u, Err(w)),
+                    At::Point(p) => _ = self.orders.rallies.insert(u, Ok(p)),
+                    _ => {}
+                }
+                None
+            }
             (CANCEL, At::Nothing) => {
                 let Some((what, _, paid)) = self.orders.making.get_mut(&u).and_then(Vec::pop) else { return false };
                 self.pay(me.owner, paid.map(|n| -n), line);

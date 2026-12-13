@@ -499,6 +499,64 @@ fn the_spells_are_the_games() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
+/// Locations, rects, regions and what's made, ordered, found by them, as
+/// wc3-run's `tests/maps/code-places` tells of them, against the game's
+/// tree (`tests/maps/steps.sh <game> <out> code-places`, its folder
+/// `CODE_PLACES_TREES`).
+#[test]
+fn the_places_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_PLACES_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_PLACES_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-places").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts = serde_json::json!((0..8).map(|_| serde_json::json!({"act": "time", "value": 4.0, "text": ""})).collect::<Vec<_>>());
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodePlaces.Start", &[], Some(files), &crate::moves::Act::read(&acts.to_string())).unwrap()));
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("places-1.json")).unwrap()).unwrap();
+    let said = |all: &[Value]| -> Vec<String> {
+        (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(|n| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string())).collect()
+    };
+    // Its words and numbers. The map's own among the code's in a group:
+    // how they're mixed isn't known, put in order; a spell's told as it's
+    // ordered, or once it has turned.
+    let words = |t: &str| -> Vec<String> {
+        let mut all: Vec<String> = t.replace('(', " ( ").replace(')', " ) ").split([' ', ',', '}', ']']).filter(|w| !w.is_empty()).map(str::to_string).collect();
+        match all[0].as_str() {
+            "mixed" | "moved" | "later" => {
+                all.iter_mut().filter(|w| w.len() == 8).for_each(|w| {
+                    let mut c: Vec<char> = w.chars().collect();
+                    c.sort();
+                    *w = c.into_iter().collect();
+                });
+                all.sort();
+            }
+            "holybolt" => all.retain(|w| w != "1"),
+            _ => {}
+        }
+        all
+    };
+    let (theirs, ours) = (said(&tree), said(ours["nodes"].as_array().unwrap()));
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        let (a, b) = (words(g), words(o));
+        let far = match a[0].as_str() {
+            // (The game's own sines and roots: their last digits.)
+            "maths" => 0.0015,
+            // (Walked there, pushed by those in the way.)
+            "blizzard" | "holybolt" => 60.0,
+            _ => 0.0005,
+        };
+        let same = |a: &String, b: &String| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < far);
+        if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
+            let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| !same(a, b)).collect();
+            differ.push(format!("{odd:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
 /// The orders of wc3-run's `tests/maps/code-orders`, by the code and then
 /// by the player: taken or not, what's told, what a unit's at (a second
 /// later too) and the button lit, against the game's trees
