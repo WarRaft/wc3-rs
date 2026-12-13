@@ -1740,7 +1740,8 @@ the browser.
   the other native). Checked against the game (`made.test.rs`, env
   `CODE_FRAMES_TREE`; UI's README, "Frames made by code"). A text
   area is scrolled by the code (`BlzFrameSetValue` of it) and by the
-  wheel over it or its bar pulled or pressed: the view's alone, till the code says another. Simple frames are drawn as the game does, all
+  wheel over it or its bar pulled or pressed, a slider by its thumb
+  (elsewhere it's picked and moved): the view's alone, till the code says another. Simple frames are drawn as the game does, all
   together by their levels and layers (`console::levels`; UI's README);
   two textures over each other of one level and layer are said: the game
   draws either on top.

@@ -143,7 +143,12 @@ async function steps(only) {
             // it, so 3 of 5 lines under, "Line 3" the first.
             const before = (await view.code()).getText()
             await view.post({type: 'test', name: 'CodeAreaFull', wheel: 4})
-            await view.post({type: 'test', name: 'CodeAreaLate', pull: 0.518})
+            await view.post({type: 'test', name: 'CodeAreaLate', pull: [0.78, 0.518]})
+            // Sliders', to where the game was pulled (tests/maps/fdf-models.sh,
+            // ALSO): 0.4065, by steps 8, upright 0.5.
+            await view.post({type: 'test', name: 'CodeSlider', pull: [0.33, 0.334]})
+            await view.post({type: 'test', name: 'CodeScroll', pull: [0.446, 0.3]})
+            await view.post({type: 'test', name: 'CodeSliderSteps', pull: [0.36, 0.298]})
             await sleep(300)
             check((await view.code()).getText() === before, 'the code is as it was')
             await sleep(500)

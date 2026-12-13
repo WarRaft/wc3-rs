@@ -411,6 +411,10 @@
         if (data.units && own) moved(n, line, dim)
         if ((n.scale ?? 1) !== 1) line(dim(`scaled ${num(n.scale)} times: its size, its points' numbers, its text too`))
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
+        if (n.bar && n.kind !== 'TEXTAREA') {
+            const said = changed.get(barKey(n))?.said
+            line(dim('value'), num(n.bar.value), dim(`from ${num(n.bar.least)} to ${num(n.bar.most)}${n.bar.step > 0 ? ` by ${num(n.bar.step)}` : ''}${said !== undefined && said !== n.bar.value ? `; the code says ${num(said)}` : ''}`))
+        }
         for (const p of n.points) {
             const set = own && (data.units || p.to && p.said)
             const moved = (/** @type {string} */ k) => set ? (/** @type {number} */ v) => change([{...p, [k]: v}], [null, null]) : null
@@ -560,74 +564,89 @@
         return best
     }
 
-    /** Text areas the wheel scrolled: what the code said then, how many
-     * lines are under those seen now. */
-    /** @type {Map<string, {said: number, under: number}>} */
-    const scrolled = new Map()
-    const areaKey = (/** @type {any} */ n) => `${n.code ?? n.name}`
+    // ---- values by the mouse: sliders, text areas (the code's as it is)
 
-    /** A text area's lines seen with as many under them, its thumb there. */
-    function scrollTo(/** @type {any} */ n, /** @type {number} */ under) {
-        const l = n.draw.lines
-        const by = (under - l.under) / l.more * l.run
-        l.under = under
-        if (l.thumb === null) return
-        const move = (/** @type {number} */ i) => {
-            const r = data.nodes[i].rect
-            if (r) data.nodes[i].rect = [r[0], r[1] + by, r[2], r[3] + by]
-            data.nodes.forEach((c, k) => c.parent === i && move(k))
-        }
-        move(l.thumb)
+    /** What the mouse changed: what the code said then, what it is now. */
+    /** @type {Map<string, {said: number, now: number}>} */
+    const changed = new Map()
+    const barKey = (/** @type {any} */ n) => {
+        const name = (/** @type {any} */ n) => n.code ?? n.name
+        return `${name(n)} ${data.nodes.filter(o => o.bar && name(o) === name(n)).indexOf(n)}`
     }
 
-    /** The areas as they were scrolled, unless the code's said another. */
-    function scrollAgain() {
+    /** A value put, its thumb there (a text area's: its lines too). */
+    function put(/** @type {any} */ n, /** @type {number} */ value) {
+        const {least, most, thumb, upright} = n.bar
+        const k = upright ? 1 : 0
+        const [of, bar] = [data.nodes[thumb], data.nodes[data.nodes[thumb].parent]].map(n => n.rect)
+        if (of && bar) {
+            const by = (value - n.bar.value) / (most - least) * ((bar[k + 2] - bar[k]) - (of[k + 2] - of[k]))
+            const move = (/** @type {number} */ i) => {
+                const r = data.nodes[i].rect
+                if (r) data.nodes[i].rect = r.map((/** @type {number} */ v, /** @type {number} */ j) => j % 2 === k ? v + by : v)
+                data.nodes.forEach((c, j) => c.parent === i && move(j))
+            }
+            move(thumb)
+        }
+        n.bar.value = value
+        if (n.draw?.lines) n.draw.lines.under = Math.trunc(value)
+    }
+
+    /** What the mouse changed put again, unless the code's said another. */
+    function putAgain() {
         for (const n of data.nodes) {
-            const l = n.draw?.lines
-            const was = l && scrolled.get(areaKey(n))
+            const was = n.bar && changed.get(barKey(n))
             if (!was) continue
-            if (was.said !== l.under || !l.more) scrolled.delete(areaKey(n))
-            else scrollTo(n, Math.min(was.under, l.more))
+            if (was.said !== n.bar.value || !(n.bar.most > n.bar.least)) changed.delete(barKey(n))
+            else put(n, Math.max(n.bar.least, Math.min(n.bar.most, was.now)))
         }
     }
 
-    /** A text area scrolled by the mouse: as many lines under those seen. */
-    function scrollBy(/** @type {any} */ n, /** @type {number} */ lines) {
-        const l = n.draw.lines
-        const under = Math.max(0, Math.min(l.more, lines))
-        if (under === l.under) return
-        scrolled.set(areaKey(n), {said: scrolled.get(areaKey(n))?.said ?? l.under, under})
-        scrollTo(n, under)
+    /** A value by the mouse, in its least and most. */
+    function turnTo(/** @type {any} */ n, /** @type {number} */ to) {
+        const value = Math.max(n.bar.least, Math.min(n.bar.most, to))
+        if (value === n.bar.value) return
+        const key = barKey(n)
+        changed.set(key, {said: changed.get(key)?.said ?? n.bar.value, now: value})
+        put(n, value)
+        if (data.nodes[picked] === n) info()
         draw()
     }
 
-    /** The text area whose bar's being pulled (its node). */
+    /** What's being pulled: its node, -1 nothing. */
     let pulled = -1
-    /** The text area whose bar, or its thumb, is at a place, -1 none. */
+    /** What's there to be pulled: a thumb, a text area's bar (a slider
+     * itself is picked and moved), -1 nothing. */
     const barAt = (/** @type {number[]} */ p) => data.nodes.findLastIndex(n => {
-        const thumb = data.nodes[n.draw?.lines?.thumb ?? -1]
-        return thumb && n.draw.lines.more > 0 && shownNow(thumb) && [thumb, data.nodes[thumb.parent]].some(b => b.rect && inside(b.rect, p))
+        if (!n.bar || !(n.bar.most > n.bar.least)) return false
+        const thumb = data.nodes[n.bar.thumb]
+        return shownNow(thumb) && (n.kind === 'TEXTAREA' ? [thumb, data.nodes[thumb.parent]] : [thumb]).some(b => b.rect && inside(b.rect, p))
     })
-    /** As the game's: the line as far up as the mouse is along the bar,
-     * wherever the thumb's held; the bar pressed, the same. */
+    /** As the game's: the value where the mouse is along the bar, wherever
+     * the thumb's held, at its step's multiples. */
     function pull(/** @type {number[]} */ p) {
         const n = data.nodes[pulled]
-        const [, b, , t] = data.nodes[data.nodes[n.draw.lines.thumb].parent].rect
-        scrollBy(n, Math.round((p[1] - b) / (t - b) * n.draw.lines.more))
+        const {least, most, step, thumb, upright, whole} = n.bar
+        const k = upright ? 1 : 0
+        const [of, bar] = [data.nodes[thumb], data.nodes[data.nodes[thumb].parent]].map(n => n.rect)
+        const run = (bar[k + 2] - bar[k]) - (whole ? 0 : of[k + 2] - of[k])
+        if (!(run > 0)) return
+        const value = least + (p[k] - bar[k]) / run * (most - least)
+        turnTo(n, step > 0 ? Math.round(value / step) * step : value)
     }
 
     /** A line a notch, as the game's; a trackpad's small turns together. */
     let turned = 0
     screen.addEventListener('wheel', e => {
         const p = at(e)
-        const n = data.nodes.findLast(n => n.rect && n.draw?.lines?.more > 0 && shownNow(n) && inside(n.rect, p))
+        const n = data.nodes.findLast(n => n.rect && n.draw?.lines && n.bar?.most > 0 && shownNow(n) && inside(n.rect, p))
         if (!n) return
         e.preventDefault()
         turned -= e.deltaMode ? Math.sign(e.deltaY) * 40 : e.deltaY
         const lines = Math.trunc(turned / 40)
         turned -= lines * 40
         // (A mouse's notch is 100 or so in one turn.)
-        if (lines) scrollBy(n, n.draw.lines.under + (Math.abs(e.deltaY) >= 100 ? Math.sign(lines) : lines))
+        if (lines) turnTo(n, n.draw.lines.under + (Math.abs(e.deltaY) >= 100 ? Math.sign(lines) : lines))
     }, {passive: false})
 
     function held(/** @type {number[]} */ p) {
@@ -643,6 +662,8 @@
         const hold = held(p)
         pulled = hold ? -1 : barAt(p)
         if (pulled >= 0) {
+            // (A slider's value is told beside.)
+            if (data.nodes[pulled].kind !== 'TEXTAREA' && pulled !== picked) pick(pulled)
             pull(p)
             screen.focus()
             return
@@ -666,7 +687,7 @@
         if (pulled >= 0) return pull(p)
         if (!drag) {
             const hold = held(p)
-            screen.style.cursor = hold ? (hold[0] + hold[2] && hold[1] + hold[3] ? (hold[0] === hold[3] ? 'nwse-resize' : 'nesw-resize') : hold[0] + hold[2] ? 'ew-resize' : 'ns-resize') : ''
+            screen.style.cursor = !hold && barAt(p) >= 0 ? 'pointer' : hold ? (hold[0] + hold[2] && hold[1] + hold[3] ? (hold[0] === hold[3] ? 'nwse-resize' : 'nesw-resize') : hold[0] + hold[2] ? 'ew-resize' : 'ns-resize') : ''
             return
         }
         const by = [p[0] - drag.from[0], p[1] - drag.from[1]]
@@ -753,7 +774,7 @@
                 const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
                 data = {textures: [], fonts: [], ...m.data}
                 pulled = -1
-                scrollAgain()
+                putAgain()
                 models?.set(data.nodes, m.anew)
                 if (data.units) units()
                 else $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
@@ -826,12 +847,12 @@
                     const [l, b, r, t] = data.nodes[i].rect
                     for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...over((l + r) / 2, (t + b) / 2), deltaY: -100}))
                 }
-                // Its bar's thumb held, pulled to a height.
+                // Its bar's thumb held, pulled to a place.
                 if (m.pull) {
-                    const [l, b, r, t] = data.nodes[data.nodes[i].draw.lines.thumb].rect
+                    const [l, b, r, t] = data.nodes[data.nodes[i].bar.thumb].rect
                     screen.dispatchEvent(new MouseEvent('mousedown', over((l + r) / 2, (t + b) / 2)))
-                    screen.dispatchEvent(new MouseEvent('mousemove', over(l, m.pull)))
-                    screen.dispatchEvent(new MouseEvent('mouseup', over(l, m.pull)))
+                    screen.dispatchEvent(new MouseEvent('mousemove', over(...m.pull)))
+                    screen.dispatchEvent(new MouseEvent('mouseup', over(...m.pull)))
                 }
                 const r = place()
                 if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))

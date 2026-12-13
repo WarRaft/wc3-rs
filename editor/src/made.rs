@@ -29,6 +29,8 @@ struct Look {
     /// A bar's least, most and value; a text area's: how many lines are
     /// under those seen.
     bar: [f64; 3],
+    /// A slider's value is put by the mouse at its multiples, 0 at any.
+    step: f64,
     color: Option<u32>,
     enabled: bool,
 }
@@ -184,7 +186,9 @@ impl<'a> Made<'a> {
             let decorated = n.prop("DecorateFileNames").is_some() || matches!(&n.what, Is::Art(_)) && n.parent.is_some_and(|p| made[p].prop("DecorateFileNames").is_some());
             let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
             let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "TEXTAREA")) { [0.0; 3] } else { [0.0, 100.0, 50.0] };
-            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, color: None, enabled: true });
+            // (A scroll bar's is there with none said.)
+            let step = said("SliderStepSize", if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SCROLLBAR")) { SCROLL_STEP } else { 0.0 }).abs();
+            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, step, color: None, enabled: true });
         }
         crate::console::levels(nodes);
         Some(at)
@@ -470,6 +474,8 @@ impl<'a> Made<'a> {
                 let b = &mut self.looks.get_mut(&i).expect("made").bar;
                 *b = [*least, *most, b[2].max(least.min(*most)).min(*most)];
             }
+            Set::Step(v) if self.is(i, "SLIDER") => self.looks.get_mut(&i).expect("made").step = v.max(0.0),
+            Set::Step(_) => self.note(line, format!("a {kind} has no step")),
             Set::Tip(_) => {
                 if let Some(t) = tip {
                     nodes[t]["shown"] = json!(false);
@@ -529,6 +535,9 @@ impl<'a> Made<'a> {
         for &i in &of {
             let draw = self.drawing(nodes, i);
             nodes[i]["draw"] = draw;
+            if let Some(b) = self.mouse_bar(nodes, i) {
+                nodes[i]["bar"] = b;
+            }
         }
         self.ties(nodes);
         // The game's own lit ones.
@@ -545,20 +554,35 @@ impl<'a> Made<'a> {
         let Some((text, (inset, high, wide, seen))) = l.text.as_ref().filter(|t| !t.is_empty()).zip(self.lines(nodes, i)) else { return Value::Null };
         let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
         let scale = nodes[i]["scale"].as_f64().unwrap_or(1.0);
-        // How many there are, how many under those seen; its bar's thumb
-        // and how far it goes (the view scrolls it).
+        // How many aren't seen, how many of them are under.
         let [_, under, v] = l.bar;
         let most = seen.min(self.most_lines(i));
-        let thumb = self.part(nodes, i, "TextAreaScrollBar").and_then(|c| Some((self.part(nodes, c, "SliderThumbButtonFrame")?, c)));
-        let run = thumb.and_then(|(t, c)| Some(sides(&nodes[c])?[1] - sides(&nodes[t])?[1])).unwrap_or(0.0).max(0.0);
         let mut d = json!({
             "kind": "text", "text": text, "font": file, "height": f64::from(height) * scale, "color": [1.0, 1.0, 1.0, 1.0], "h": "JUSTIFYLEFT", "v": "JUSTIFYTOP",
-            "offset": [0.0, 0.0], "lines": {"most": most, "under": v.trunc(), "more": under, "thumb": thumb.map(|t| t.0), "run": run * scale, "high": high * scale, "inset": inset * scale, "wide": wide * scale},
+            "offset": [0.0, 0.0], "lines": {"most": most, "under": v.trunc(), "more": under, "high": high * scale, "inset": inset * scale, "wide": wide * scale},
         });
         if let Some(a) = nodes[i]["alpha"].as_f64().filter(|a| *a < 1.0) {
             d["alpha"] = json!(a);
         }
         d
+    }
+
+    /// What the mouse changes in the view: a slider's value (its thumb's
+    /// node), a text area's by its bar. `whole`: the value's the mouse's
+    /// part of all the bar's length, a scroll bar's; a slider's of as much
+    /// as its thumb goes.
+    fn mouse_bar(&self, nodes: &[Value], i: usize) -> Option<Value> {
+        let area = self.is(i, "TEXTAREA");
+        if !area && (!self.is(i, "SLIDER") || nodes[i]["part"] == "TextAreaScrollBar" || !self.looks[&i].enabled) {
+            return None;
+        }
+        let bar = if area { self.part(nodes, i, "TextAreaScrollBar")? } else { i };
+        let l = &self.looks[&i];
+        let [least, most, value] = l.bar;
+        Some(json!({
+            "least": least, "most": most, "value": value, "step": if area { 1.0 } else { l.step }, "thumb": self.part(nodes, bar, "SliderThumbButtonFrame")?,
+            "upright": self.looks[&bar].node.prop("SliderLayoutVertical").is_some(), "whole": self.is(bar, "SCROLLBAR"),
+        }))
     }
 
     /// A slider's thumb, along it at its value: from its left, its bottom.
@@ -684,6 +708,9 @@ impl<'a> Made<'a> {
         d
     }
 }
+
+/// CScrollBar's step (its constructor's).
+const SCROLL_STEP: f64 = 0.01;
 
 /// How long and high a frame is, by its own numbers (its scale out).
 fn sides(n: &Value) -> Option<[f64; 2]> {

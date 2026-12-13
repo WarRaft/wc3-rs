@@ -161,6 +161,7 @@ pub(crate) enum Set {
     Enable(bool),
     Value(f64),
     Range(f64, f64),
+    Step(f64),
     Level(i64),
     /// A text area's line.
     Add(String),
@@ -908,7 +909,7 @@ impl<'a> Run<'a> {
             "FrameHold" => int(1).zip(is(2)).map(|(what, on)| (What::Hold(what, on), 1..1)),
             "BlzDestroyFrame" => Some((What::Destroyed, 1..1)),
             "BlzFrameSetParent" => frame(1).map(|p| (What::Parent(p), 1..1)),
-            "BlzFrameSetFocus" | "BlzFrameCageMouse" | "BlzFrameSetStepSize" | "BlzFrameSetTextSizeLimit" | "BlzFrameClick" => return None,
+            "BlzFrameSetFocus" | "BlzFrameCageMouse" | "BlzFrameSetTextSizeLimit" | "BlzFrameClick" => return None,
             _ => match name {
                 "BlzFrameSetScale" => real(1).map(Set::Scale),
                 "BlzFrameSetText" => text(1).map(Set::Text),
@@ -922,6 +923,7 @@ impl<'a> Run<'a> {
                 "BlzFrameSetEnable" => is(1).map(Set::Enable),
                 "BlzFrameSetValue" => real(1).map(Set::Value),
                 "BlzFrameSetMinMaxValue" => real(1).zip(real(2)).map(|(a, b)| Set::Range(a, b)),
+                "BlzFrameSetStepSize" => real(1).map(Set::Step),
                 "BlzFrameSetLevel" => int(1).map(Set::Level),
                 "BlzFrameAddText" => text(1).map(Set::Add),
                 "BlzFrameSetTooltip" => frame(1).map(Set::Tip),
