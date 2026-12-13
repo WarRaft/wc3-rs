@@ -5,7 +5,7 @@
 //! (`made.test.rs`, the map's `AskDefinitions`).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use fdf_rs::defs::{Frame, Library, is_a};
@@ -147,7 +147,8 @@ struct Place {
 #[derive(Default)]
 struct Index {
     upto: usize,
-    named: HashMap<Key, Key>,
+    /// In the order they were made.
+    named: HashMap<Key, Vec<Key>>,
     made: HashMap<Key, usize>,
 }
 
@@ -171,22 +172,45 @@ impl Run<'_> {
             index.made.insert(o.frame.clone(), at);
             for (i, n) in self.defs.nodes(of).iter().enumerate().skip(1) {
                 if let Some(name) = n.name().filter(|n| !n.is_empty()) {
-                    index.named.insert(by_name(name, *context), part_key(&o.frame, i));
+                    index.named.entry(by_name(name, *context)).or_default().push(part_key(&o.frame, i));
                 }
             }
-            index.named.insert(by_name(name, *context), o.frame.clone());
+            index.named.entry(by_name(name, *context)).or_default().push(o.frame.clone());
         }
         index.upto = self.out.ops.len();
         index
     }
 
     /// A frame by one name: one the code made is by when it was, one made
-    /// with it by its place in it.
-    fn same(&self, f: &Key) -> Key {
+    /// with it by its place in it; of those of a name the last there is.
+    pub(super) fn same(&self, f: &Key) -> Key {
         if !f.starts_with("BlzGetFrameByName(") {
             return f.clone();
         }
-        self.frames().named.get(f).unwrap_or(f).clone()
+        let Some(all) = self.frames().named.get(f).cloned() else { return f.clone() };
+        all.iter().rev().find(|k| self.there(k)).unwrap_or(f).clone()
+    }
+
+    /// Is a frame not destroyed, nor one it's in?
+    fn there(&self, f: &Key) -> bool {
+        let gone: HashSet<&Key> = self.out.ops.iter().filter(|o| o.what == What::Destroyed).map(|o| &o.frame).collect();
+        if gone.is_empty() {
+            return true;
+        }
+        let mut up = Some(f.clone());
+        for _ in 0..DEEP {
+            let Some(f) = up else { break };
+            if gone.contains(&f) {
+                return false;
+            }
+            // (A String's or Texture's frame: the game gives none.)
+            let art = self.place(&f).filter(|p| matches!(p.node().what, Is::Art(_)));
+            up = match art {
+                Some(p) => p.node().parent.map(|i| part_key(&self.out.ops[p.op].frame, i)),
+                None => if let Some(Val::Frame(p)) = self.parent(&f) { Some(p) } else { None },
+            };
+        }
+        true
     }
 
     /// Where a frame ([`Run::same`]) is in what the code made; None: the

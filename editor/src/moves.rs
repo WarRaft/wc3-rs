@@ -862,7 +862,7 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
-            return self.got(name, &v).or_else(|| known(name, &v));
+            return self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
         }
         let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
@@ -962,6 +962,7 @@ fn locals(f: &FunctionDecl) -> HashMap<String, Option<Val>> {
 fn known(name: &str, v: &[Option<Val>]) -> Option<Val> {
     Some(match (name, v) {
         ("BlzGetOriginFrame", [Some(Val::Origin(kind)), Some(Val::Int(i))]) => Val::Frame(format!("BlzGetOriginFrame({kind}, {i})")),
+        ("BlzGetFrameByName", [Some(Val::Text(name)), _]) if name.is_empty() => Val::Null,
         ("BlzGetFrameByName", [Some(Val::Text(name)), Some(Val::Int(i))]) => Val::Frame(by_name(name, *i)),
         ("ConvertFramePointType", [Some(Val::Int(i))]) if (0..9).contains(i) => Val::Point(*i as u8),
         ("I2R", [Some(Val::Int(i))]) => Val::Real(*i as f64),

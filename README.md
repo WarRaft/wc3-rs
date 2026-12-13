@@ -1769,7 +1769,8 @@ the browser.
   what its definition says (a frame's made with it too, by its name or
   as a child: `BlzFrameGetChild`, `GetChildrenCount`, the nameless ones
   the game makes in a control among them); not known of the game's own
-  frames.
+  frames. Two of one name and context are two frames;
+  `BlzGetFrameByName` gives the last there is.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
