@@ -28,7 +28,7 @@ use crate::types::Types;
 #[path = "console.orders.rs"]
 mod orders;
 #[path = "console.units.rs"]
-mod units;
+pub(crate) mod units;
 pub(crate) use units::{Stands, Thing};
 
 const TOPLEFT: u8 = 0;

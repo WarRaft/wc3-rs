@@ -44,6 +44,8 @@ mod waits;
 mod told;
 #[path = "moves.orders.rs"]
 pub(crate) mod orders;
+#[path = "moves.spells.rs"]
+mod spells;
 #[path = "moves.players.rs"]
 pub(crate) mod players;
 #[path = "moves.units.rs"]
@@ -1171,6 +1173,7 @@ fn known(name: &str, v: &[Option<Val>]) -> Option<Val> {
         ("I2R", [Some(Val::Int(i))]) => Val::Real(*i as f64),
         ("R2I", [Some(r)]) => Val::Int(r.real()? as i64),
         ("I2S", [Some(Val::Int(i))]) => Val::Text(i.to_string()),
+        ("R2SW", [Some(r), Some(Val::Int(width)), Some(Val::Int(after))]) => Val::Text(format!("{:1$.2$}", r.real()?, (*width).clamp(0, 99) as usize, (*after).clamp(0, 20) as usize)),
         ("R2S", [Some(r)]) => Val::Text(format!("{:.3}", r.real()?)),
         ("StringLength", [Some(Val::Text(t))]) => Val::Int(t.len() as i64),
         ("ModuloInteger", [Some(Val::Int(a)), Some(Val::Int(b))]) if *b != 0 => Val::Int(a.rem_euclid(*b)),

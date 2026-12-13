@@ -315,7 +315,13 @@ impl<'a> Run<'a> {
                 None
             }
             "UnitAddAbility" => Some(Val::Bool(map.give(has, int(1)?))),
-            "UnitRemoveAbility" => Some(Val::Bool(map.take(has, int(1)?))),
+            "UnitRemoveAbility" => {
+                let took = map.take(has, int(1)?);
+                if took {
+                    self.taken(u, int(1)?, line);
+                }
+                Some(Val::Bool(took))
+            }
             "SetUnitAbilityLevel" | "IncUnitAbilityLevel" | "DecUnitAbilityLevel" => {
                 let to = int(2);
                 Some(Val::Int(match name {
@@ -381,9 +387,9 @@ impl<'a> Run<'a> {
                 None
             }
             "RemoveUnit" => {
-                has.gone = true;
+                self.idle(u, line);
+                self.units.all[u].gone = true;
                 self.lost(u);
-                self.idle(u);
                 None
             }
             "GetUnitUserData" => Some(Val::Int(has.data)),

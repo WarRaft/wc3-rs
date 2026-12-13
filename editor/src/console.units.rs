@@ -55,7 +55,7 @@ fn rawcode(id: i64) -> Rawcode {
     Rawcode((id as u32).to_be_bytes())
 }
 
-pub(super) fn number_of(id: &str) -> i64 {
+pub(crate) fn number_of(id: &str) -> i64 {
     id.bytes().fold(0, |n, b| n << 8 | i64::from(b))
 }
 

@@ -1892,8 +1892,26 @@ the browser.
   speed; what a spell does, fights, work, what's built or trained (paid
   for, Cancel shown) aren't followed, said. Checked: `code-orders`
   (`CODE_ORDERS_TREES`, 122 steps, what's not compared is named there).
-  Not there: what's trained or researched later, fights, healing, the
-  spells' events.
+  **Spells** (`moves.spells.rs`): `..._SPELL_CHANNEL`, `CAST`, `EFFECT`,
+  `FINISH`, `ENDCAST`, `GetSpellAbilityId`, `GetSpellTarget...`; a unit's
+  death is told too. As 1.26a: there and faced (0.03 s and its
+  `turnrate`), CHANNEL and CAST together (in the order's native, if it's
+  faced already), EFFECT a casting point later, the mana and cooldown
+  after it (a stop in EFFECT doesn't save them); FINISH, ENDCAST at the
+  end, the target let go by then (null, 0,0). Broken off: ENDCAST alone,
+  the target still there, before the new order is told; stopped in CHANNEL
+  or CAST itself FINISH comes after it; the target dead before the effect:
+  FINISH, ENDCAST, no mana spent. What's done at once has all five in the
+  order. `UnitResetCooldown` isn't so yet for an order right after it. A
+  paused unit takes only "stop"; let go, its order is given again, told.
+  One for a place ordered on a unit is told as an order to a place.
+  Channel (`ANcl`): its data says its target, its order, how long it's
+  held; "Disable Other Abilities" locks it. Each ability's own way (`now`,
+  `self`, `quiet`, `+time`) is in `ability-orders.txt`, measured. Checked:
+  `code-spells` (`CODE_SPELLS_TREES`). Not there: items used, Cluster
+  Rockets' and such ends by their data (seconds measured), chemical rage's
+  second EFFECT, `GetSpellTargetLoc`, `GetSpellAbility`.
+  Not there: what's trained or researched later, fights, healing.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

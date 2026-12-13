@@ -9,6 +9,7 @@
 //! fights, work and what an ability does aren't followed, said.
 
 use super::events::Event;
+use super::spells::{FACED, FINISH, How};
 use super::*;
 use crate::console::Map;
 
@@ -31,6 +32,13 @@ const UNDEFEND: i64 = 852056;
 /// a unit's own.
 const TOLD: [(i64, i64); 3] = [(38, 75), (39, 76), (40, 77)];
 
+/// How soon a pause let go, a cooldown reset are so.
+const WAKES: f64 = 0.01;
+
+/// A unit's death.
+const DEATH: i64 = 20;
+const OWN_DEATH: i64 = 53;
+
 /// How near a unit comes to one it follows, and to an item to take it.
 const NEAR: f64 = 100.0;
 
@@ -39,7 +47,7 @@ const NEAR: f64 = 100.0;
 const GIVE: [&str; 6] = ["ImmediateOrder", "PointOrder", "PointOrderLoc", "TargetOrder", "BuildOrder", "TrainOrder"];
 
 /// What an event says of its order, what it is of another event.
-const SAID: [(&str, Val); 8] = [
+const SAID: [(&str, Val); 14] = [
     ("GetIssuedOrderId", Val::Int(0)),
     ("GetOrderPointX", Val::Real(0.0)),
     ("GetOrderPointY", Val::Real(0.0)),
@@ -48,6 +56,12 @@ const SAID: [(&str, Val); 8] = [
     ("GetOrderTargetUnit", Val::Null),
     ("GetOrderTargetItem", Val::Null),
     ("GetOrderTargetDestructable", Val::Null),
+    ("GetSpellAbilityId", Val::Int(0)),
+    ("GetSpellTargetX", Val::Real(0.0)),
+    ("GetSpellTargetY", Val::Real(0.0)),
+    ("GetSpellTargetLoc", Val::Null),
+    ("GetSpellTargetItem", Val::Null),
+    ("GetSpellTargetDestructable", Val::Null),
 ];
 
 /// What an order's given with.
@@ -60,8 +74,10 @@ pub(super) enum At {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Stage {
+pub(super) enum Stage {
     Going,
+    /// Turning to it, till then.
+    Turning(f64),
     /// There, at what takes no end here (a fight, work, following).
     There,
     /// Casting till then; after it, its arms let down till then.
@@ -72,32 +88,43 @@ enum Stage {
 /// What a unit's at.
 #[derive(Debug, Clone)]
 pub(super) struct Doing {
-    id: i64,
-    at: At,
+    pub(super) id: i64,
+    pub(super) at: At,
     /// The card's button lit: a command's, an ability's.
-    lit: String,
+    pub(super) lit: String,
     /// The ability cast, the building to be built.
-    of: Option<String>,
+    pub(super) of: Option<String>,
     /// How near it goes.
-    near: f64,
+    pub(super) near: f64,
     /// Where a patrol turns back to.
-    back: Option<[f64; 2]>,
-    stage: Stage,
+    pub(super) back: Option<[f64; 2]>,
+    pub(super) stage: Stage,
+    /// Which of all given it is.
+    pub(super) n: usize,
+    /// A spell's begun, its end not told; what it was for is let go.
+    pub(super) open: bool,
+    pub(super) let_go: bool,
 }
 
 impl Doing {
     /// One only told of: done as it is.
-    fn told(id: i64) -> Doing {
-        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There }
+    pub(super) fn told(id: i64) -> Doing {
+        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There, n: 0, open: false, let_go: false }
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Orders {
-    doing: HashMap<usize, Doing>,
+    pub(super) doing: HashMap<usize, Doing>,
     /// Those told to hold their position.
     held: HashSet<usize>,
-    pub(super) paused: HashSet<usize>,
+    /// What a paused one goes on with: what it was at, or is told to stop.
+    pub(super) paused: HashMap<usize, Option<(i64, At)>>,
+    /// Those let go: ordered it again then.
+    pub(super) wakes: Vec<(usize, f64, Option<(i64, At)>)>,
+    /// Spells stopped as they began: told finished then.
+    pub(super) late: Vec<(usize, f64, String)>,
+    pub(super) given: usize,
     /// When an ability's ready again.
     cooling: HashMap<(usize, String), f64>,
     /// What a building makes, till when; what it's paid with.
@@ -121,8 +148,10 @@ fn name_of(id: i64) -> &'static str {
 }
 
 /// What an ability is ordered with, by the code it works by: `I` nothing,
-/// `P` a point, `T` a unit; done at once (`!`). None: not measured.
-pub(crate) fn takes(code: &str) -> Option<&'static str> {
+/// `P` a point (a unit's its place), `T` a unit; done at once (`!`); then
+/// how it's cast
+/// ([`super::spells`]). None: not measured.
+pub(crate) fn measured(code: &str) -> Option<&'static str> {
     static ALL: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| include_str!("ability-orders.txt").lines().filter(|l| !l.starts_with("//")).filter_map(|l| l.split_once(' ')).collect());
     ALL.get(code).copied()
 }
@@ -138,7 +167,7 @@ pub(crate) enum Way {
 
 impl Run<'_> {
     /// The map with its units and techs as they are now.
-    fn now(&self) -> Option<Map> {
+    pub(super) fn now(&self) -> Option<Map> {
         Some(self.defs.map()?.with(self.units_after()?, &self.players.techs))
     }
 
@@ -158,22 +187,30 @@ impl Run<'_> {
             ("OrderId" | "OrderId2String", _) => return Some(None),
             ("GetUnitCurrentOrder", Some(Val::Unit(u))) => return Some(Some(Val::Int(self.current(*u)))),
             ("GetUnitCurrentOrder", Some(Val::Null)) => return Some(Some(Val::Int(0))),
-            ("IsUnitPaused", Some(Val::Unit(u))) => return Some(Some(Val::Bool(self.orders.paused.contains(u)))),
+            ("IsUnitPaused", Some(Val::Unit(u))) => return Some(Some(Val::Bool(self.orders.paused.contains_key(u)))),
             ("PauseUnit", Some(Val::Unit(u))) => {
                 let u = *u;
                 match v.get(1) {
                     // (Told as an order to a point, 0,0.)
-                    Some(Some(Val::Bool(true))) if self.there_is(u) && self.orders.paused.insert(u) => {
-                        self.orders.doing.insert(u, Doing::told(PAUSED));
+                    Some(Some(Val::Bool(true))) if self.there_is(u) && !self.orders.paused.contains_key(&u) => {
+                        let was = self.orders.doing.get(&u).map(|d| (d.id, d.at));
+                        self.take_up(u, Doing::told(PAUSED), line);
+                        self.orders.paused.insert(u, was);
                         self.tell_order(u, PAUSED, At::Point([0.0; 2]), line);
                     }
-                    Some(Some(Val::Bool(false))) if self.orders.paused.remove(&u) => self.idle(u),
+                    Some(Some(Val::Bool(false))) => {
+                        if let Some(was) = self.orders.paused.remove(&u) {
+                            self.orders.wakes.push((u, self.timers.clock + WAKES, was));
+                        }
+                    }
                     _ => {}
                 }
                 return Some(None);
             }
             ("UnitResetCooldown", Some(Val::Unit(u))) => {
-                self.orders.cooling.retain(|k, _| k.0 != *u);
+                // (Not for what's ordered at once after it.)
+                let soon = self.timers.clock + WAKES;
+                self.orders.cooling.iter_mut().filter(|c| c.0.0 == *u).for_each(|c| *c.1 = c.1.min(soon));
                 return Some(None);
             }
             _ => {}
@@ -234,7 +271,7 @@ impl Run<'_> {
     }
 
     /// The order a unit's at; 0: none.
-    fn current(&self, u: usize) -> i64 {
+    pub(super) fn current(&self, u: usize) -> i64 {
         self.orders.doing.get(&u).map_or(0, |d| d.id)
     }
 
@@ -244,10 +281,15 @@ impl Run<'_> {
         if !self.there_is(u) {
             return false;
         }
-        // (Taken for later, not told.)
-        if self.orders.paused.contains(&u) {
-            self.note(line, "a paused unit's orders wait till it's let go: not followed here");
-            return true;
+        if self.orders.paused.contains_key(&u) {
+            let stops = id == STOP && at == At::Nothing;
+            if stops {
+                self.orders.paused.insert(u, Some((STOP, at)));
+            }
+            return stops;
+        }
+        if self.locked(&map, u) {
+            return id == STOP && at == At::Nothing;
         }
         let name = name_of(id);
         let me = self.units.all[u].clone();
@@ -258,7 +300,7 @@ impl Run<'_> {
             At::Item(i) => !self.units.item(i).gone && self.units.item(i).by.is_none(),
             At::Point(_) | At::Nothing => true,
         };
-        let go = |lit: &str, near: f64| Some(Doing { id, at, lit: lit.into(), of: None, near, back: None, stage: Stage::Going });
+        let go = |lit: &str, near: f64| Some(Doing { at, lit: lit.into(), near, stage: Stage::Going, ..Doing::told(id) });
         // What it's at then (None: what it was at, over).
         let then = match (id, at) {
             (STOP, At::Nothing) => None,
@@ -290,7 +332,7 @@ impl Run<'_> {
             (CANCEL, At::Nothing) => {
                 let Some((what, _, paid)) = self.orders.making.get_mut(&u).and_then(Vec::pop) else { return false };
                 self.pay(me.owner, paid.map(|n| -n), line);
-                self.orders.doing.insert(u, Doing::told(id));
+                self.take_up(u, Doing::told(id), line);
                 self.tell_order(u, id, at, line);
                 self.orders.doing.remove(&u);
                 self.note(line, &format!("{what}: let go, its price given back"));
@@ -307,7 +349,7 @@ impl Run<'_> {
         // (While it's told of it's at it, whatever it is.)
         let lasts = then.is_some();
         let d = then.unwrap_or_else(|| Doing::told(id));
-        self.orders.doing.insert(u, d);
+        self.take_up(u, d, line);
         self.tell_order(u, id, at, line);
         // (Another given as it was told: that one's, but no hold.)
         if self.current(u) != id && lasts {
@@ -341,7 +383,7 @@ impl Run<'_> {
             // (It stays so, for others selected too, till Cancel.)
             self.note(line, "the game opens the building menu by it, whoever's selected then: not here");
             self.orders.held.remove(&u);
-            self.orders.doing.insert(u, Doing::told(id));
+            self.take_up(u, Doing::told(id), line);
             self.tell_order(u, id, at, line);
             if self.current(u) == id {
                 self.orders.doing.remove(&u);
@@ -360,24 +402,40 @@ impl Run<'_> {
             if (way != Way::Off) == on || way == Way::Cast && !self.can(map, u, &ability) {
                 return false;
             }
-            if way == Way::Cast {
+            self.cut(u, line);
+            self.orders.doing.remove(&u);
+            // (One whose spell is told of: its mana's spent then.)
+            let spell = way == Way::Cast && !How::of(map, &ability).quiet;
+            if way == Way::Cast && !spell {
                 self.spend(map, u, &ability);
             }
-            self.orders.doing.remove(&u);
             map.turn(&mut self.units.all[u], &ability, way != Way::Off);
             if !self.orders.by_hand {
-                self.orders.doing.insert(u, Doing::told(id));
+                self.take_up(u, Doing::told(id), line);
             }
             self.tell_order(u, id, at, line);
+            if spell && matches!(self.current(u), c if c == id || c == 0) {
+                self.take_up(u, Doing { of: Some(ability.clone()), ..Doing::told(id) }, line);
+                self.cast_now(map, u, line);
+            }
             if self.current(u) == id {
                 self.orders.doing.remove(&u);
             }
             return true;
         }
-        let Some(with) = takes(map.code_of(&ability)) else {
+        let Some(with) = map.takes(&ability) else {
             self.note(line, &format!("what {name} is ordered with isn't known here: not ordered"));
             return false;
         };
+        // (One for a place: where the unit is.)
+        let at = match at {
+            At::Unit(w) if with == "P" => At::Point(self.units.all[w].at),
+            at => at,
+        };
+        // (The same again before its effect: taken, it goes on.)
+        if self.orders.doing.get(&u).is_some_and(|d| d.id == id && d.at == at && matches!(d.stage, Stage::Casting(_))) {
+            return true;
+        }
         let aimed = !with.contains('I');
         let fits = match at {
             At::Nothing => true,
@@ -389,10 +447,10 @@ impl Run<'_> {
             return false;
         }
         self.orders.held.remove(&u);
-        let d = Doing { id, at, lit: ability.clone(), of: Some(ability.clone()), near: map.cast_range(&ability), back: None, stage: Stage::Going };
-        self.orders.doing.insert(u, d);
+        let d = Doing { of: Some(ability.clone()), lit: ability.clone(), near: map.cast_range(&ability), at, stage: Stage::Going, ..Doing::told(id) };
+        let n = self.take_up(u, d, line);
         self.tell_order(u, id, at, line);
-        if self.current(u) != id {
+        if !self.at_same(u, n) {
             return true;
         }
         if aimed && at == At::Nothing {
@@ -400,12 +458,10 @@ impl Run<'_> {
             self.orders.doing.remove(&u);
             return true;
         }
-        self.note(line, &format!("{}: what it does isn't followed here, but its mana and its cooldown", map.ability_name(&ability)));
-        if with.contains('!') {
-            self.spend(map, u, &ability);
-            self.orders.doing.remove(&u);
-        } else if at == At::Nothing && let Some(d) = self.orders.doing.get_mut(&u) {
-            d.stage = Stage::Casting(self.timers.clock + map.casting(&me)[0]);
+        self.note(line, &format!("{}: what it does isn't followed here, but its events, its mana and its cooldown", map.ability_name(&ability)));
+        // (There, faced already: cast where it's ordered.)
+        if at == At::Nothing || self.orders.doing.get(&u).is_some_and(|d| self.way_left(u, d) <= 0.0 && self.turn_left(u, d).abs() < FACED) {
+            self.cast_now(map, u, line);
         }
         true
     }
@@ -431,7 +487,7 @@ impl Run<'_> {
         ready && me.mana >= map.at_level(me, ability, "cost") && (me.owner != i64::from(map.viewer) || map.allows(ability))
     }
 
-    fn spend(&mut self, map: &Map, u: usize, ability: &str) {
+    pub(super) fn spend(&mut self, map: &Map, u: usize, ability: &str) {
         let me = &mut self.units.all[u];
         me.mana = (me.mana - map.at_level(me, ability, "cost")).max(0.0);
         let cools = map.at_level(me, ability, "cool");
@@ -454,7 +510,7 @@ impl Run<'_> {
                 let due = self.orders.making.get(&u).and_then(|m| m.last()).map_or(self.timers.clock, |m| m.1) + time;
                 self.orders.making.entry(u).or_default().push((what.clone(), due, price));
                 if !self.orders.by_hand {
-                    self.orders.doing.insert(u, Doing::told(id));
+                    self.take_up(u, Doing::told(id), line);
                 }
                 self.tell_order(u, id, at, line);
                 self.orders.doing.remove(&u);
@@ -462,7 +518,7 @@ impl Run<'_> {
             }
             At::Point(_) => {
                 self.orders.held.remove(&u);
-                self.orders.doing.insert(u, Doing { id, at, lit: String::new(), of: Some(what), near: NEAR, back: None, stage: Stage::Going });
+                self.take_up(u, Doing { at, of: Some(what), near: NEAR, stage: Stage::Going, ..Doing::told(id) }, line);
                 self.tell_order(u, id, at, line);
             }
             _ => return false,
@@ -497,25 +553,31 @@ impl Run<'_> {
     /// A unit's dead: what it was at is over; a footman's shield is put
     /// down, told.
     pub(super) fn fell(&mut self, u: usize, line: usize) {
+        self.cut(u, line);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
         self.orders.making.remove(&u);
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
             self.tell_order(u, UNDEFEND, At::Nothing, line);
         }
+        let mut e = Event::default();
+        e.data = super::units::of_unit(Some(DEATH), "", u);
+        e.data.push(("GetTriggerPlayer", Val::Player(self.owner(u).unwrap_or(0))));
+        self.tell_of_unit(DEATH, OWN_DEATH, u, e, line);
     }
 
-    /// What it was at is over, nothing's told of it.
-    pub(super) fn idle(&mut self, u: usize) {
+    /// What it was at is over: its spell's end told, if one's cast.
+    pub(super) fn idle(&mut self, u: usize, line: usize) {
+        self.cut(u, line);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
     }
 
     /// Put elsewhere by the code: it stops, told.
     pub(super) fn put_at(&mut self, u: usize, line: usize) {
-        self.idle(u);
+        self.idle(u, line);
         if self.there_is(u) {
-            self.orders.doing.insert(u, Doing::told(STOP));
+            self.take_up(u, Doing::told(STOP), line);
             self.tell_order(u, STOP, At::Nothing, line);
             if self.current(u) == STOP {
                 self.orders.doing.remove(&u);
@@ -530,7 +592,7 @@ impl Run<'_> {
         let going = self.orders.doing.iter().filter_map(|(u, d)| {
             Some((*u, match d.stage {
                 Stage::There => return None,
-                Stage::Casting(t) | Stage::Ending(t) => t,
+                Stage::Turning(t) | Stage::Casting(t) | Stage::Ending(t) => t,
                 Stage::Going => {
                     let speed = map.speed(&self.units.all[*u]);
                     let left = self.way_left(*u, d);
@@ -539,10 +601,11 @@ impl Run<'_> {
             }))
         });
         let making = self.orders.making.iter().filter_map(|(u, m)| Some((*u, m.first()?.1)));
-        going.chain(making).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        let late = self.orders.late.iter().map(|(u, t, _)| (*u, *t));
+        going.chain(making).chain(late).chain(self.orders.wakes.iter().map(|w| (w.0, w.1))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
     }
 
-    fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
+    pub(super) fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
         match d.at {
             At::Point(p) => p,
             At::Unit(w) => self.units.all[w].at,
@@ -589,10 +652,34 @@ impl Run<'_> {
             m.remove(0);
             return;
         }
+        if let Some(i) = self.orders.wakes.iter().position(|w| w.0 == u && w.1 <= now + 1e-7) {
+            let (_, _, was) = self.orders.wakes.remove(i);
+            if self.orders.doing.get(&u).is_some_and(|d| d.id == PAUSED) && !self.orders.paused.contains_key(&u) {
+                self.orders.doing.remove(&u);
+                if let Some((id, at)) = was {
+                    self.give(u, if id == PATROLLING { PATROL } else { id }, at, line);
+                }
+            }
+            return;
+        }
+        if let Some(i) = self.orders.late.iter().position(|l| l.0 == u && l.1 <= now + 1e-7) {
+            let (_, _, ability) = self.orders.late.remove(i);
+            self.tell_spell(FINISH, u, &ability, At::Nothing, line);
+            return;
+        }
         let Some(d) = self.orders.doing.get(&u).cloned() else { return };
         let Some(map) = self.now() else { return };
         let stage = match (d.stage, &d.of) {
-            (Stage::Going, Some(of)) if map.is_ability(of) => Some(Stage::Casting(now + map.casting(&self.units.all[u])[0])),
+            (Stage::Going, Some(of)) if map.is_ability(of) => {
+                let turn = self.turn_left(u, &d);
+                if turn.abs() < FACED {
+                    return self.cast_now(&map, u, line);
+                }
+                let me = &mut self.units.all[u];
+                me.facing = (me.facing + turn).rem_euclid(360.0);
+                Some(Stage::Turning(now + map.turning(me, turn.abs())))
+            }
+            (Stage::Turning(_), _) => return self.cast_now(&map, u, line),
             (Stage::Going, Some(of)) => {
                 if let Some((_, price, _)) = map.makes(&self.units.all[u], d.id) {
                     self.pay(self.units.all[u].owner, price, line);
@@ -600,10 +687,8 @@ impl Run<'_> {
                 self.note(line, &format!("{of}: paid for, not built here"));
                 None
             }
-            (Stage::Casting(_), Some(of)) => {
-                self.spend(&map, u, of);
-                Some(Stage::Ending(now + map.casting(&self.units.all[u])[1]))
-            }
+            (Stage::Casting(_), _) => return self.effect(&map, u, line),
+            (Stage::Ending(_), _) => return self.finish(&map, u, line),
             (Stage::Going, None) => match (d.at, d.back) {
                 (At::Point(p), Some(back)) => {
                     if let Some(d) = self.orders.doing.get_mut(&u) {

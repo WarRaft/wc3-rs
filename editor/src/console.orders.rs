@@ -53,6 +53,28 @@ impl Map {
         of(u).into_iter().find(|a| mine && matches!(self.code(a), "Ahar" | "Ahrl" | "Aaha" | "Awha"))
     }
 
+    /// An ability's order (`order`, `orderon` ...): a made one of Channel's
+    /// is of its data.
+    fn order_text(&self, ability: &str, key: &str) -> &str {
+        let own = if key == "order" && self.code(ability) == "ANcl" { self.text(Kind::Ability, ability, "dataf1") } else { "" };
+        if own.is_empty() { self.text(Kind::Ability, ability, key) } else { own }
+    }
+
+    /// What an ability's ordered with: `I` nothing, `P` a point, `T` a
+    /// unit; None: not measured.
+    pub(crate) fn takes(&self, ability: &str) -> Option<&'static str> {
+        match self.code(ability) {
+            "ANcl" => ["I", "T", "P", "PT"].get(self.number(Kind::Ability, ability, "datab1") as usize).copied(),
+            code => crate::moves::orders::measured(code).and_then(|m| m.split(' ').next()),
+        }
+    }
+
+    /// How long a unit turns so far (in degrees): `turnrate` is of 0.03 s.
+    pub(crate) fn turning(&self, u: &Stands, by: f64) -> f64 {
+        let rate = f64::from(self.number(Kind::Unit, &u.placed().id, "turnrate"));
+        0.03 + 0.03 * by.to_radians() / if rate > 0.0 { rate } else { 0.6 }
+    }
+
     /// Those of a unit that take orders, its hero's learnt.
     fn orderable(&self, u: &Placed) -> Vec<String> {
         let learned = self.list(Kind::Unit, &u.id, "heroabillist").into_iter().filter(|a| self.learned(u, a) > 0);
@@ -63,7 +85,7 @@ impl Map {
     pub(crate) fn ordered(&self, u: &Stands, order: &str) -> Option<(String, Way)> {
         let keys = [("order", Way::Cast), ("orderon", Way::On), ("orderoff", Way::Off), ("unorder", Way::Off)];
         self.orderable(u.placed()).into_iter().find_map(|a| {
-            let (_, way) = keys.iter().find(|(k, _)| self.text(Kind::Ability, &a, k).eq_ignore_ascii_case(order))?;
+            let (_, way) = keys.iter().find(|(k, _)| self.order_text(&a, k).eq_ignore_ascii_case(order))?;
             Some((a, *way))
         })
     }
@@ -211,7 +233,7 @@ impl Map {
             (_, true) if self.toggles(ability) => "unorder",
             _ => "order",
         };
-        Some(self.text(Kind::Ability, ability, key).to_string()).filter(|o| !o.is_empty())
+        Some(self.order_text(ability, key).to_string()).filter(|o| !o.is_empty())
     }
 
     /// What was done by a button, for the page.
@@ -247,7 +269,7 @@ impl Map {
         match c.id.as_str() {
             "CmdMove" | "CmdAttack" | "CmdPatrol" | "CmdRally" => "PT",
             "CmdAttackGround" => "P",
-            id if c.kind == "ability" && !self.toggles(id) => match crate::moves::orders::takes(self.code(id)).unwrap_or("") {
+            id if c.kind == "ability" && !self.toggles(id) => match self.takes(id).unwrap_or("") {
                 w if w.contains('I') => "",
                 w if w.contains('P') && w.contains('T') => "PT",
                 w if w.contains('P') => "PT",

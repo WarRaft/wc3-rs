@@ -1,168 +1,172 @@
 // What an ability's order is given with, by the code it works by: I nothing,
-// P a point, T a unit (a tree, an item); ! done at once, what the unit's at
-// goes on. Measured in 1.26a: wc3-run's tests/maps/abilities.py.
+// P a point (a unit's its place), T a unit (a tree, an item); ! done at once, what the unit's at
+// goes on. Then how it's cast, if not as most are: quiet (no spell event is
+// told), now (its effect as it begins), self (GetSpellTargetUnit is the
+// caster), unfinished (SPELL_FINISH isn't told), +time from its effect to
+// its end (seconds, or its data's fields), else the caster's castbsw.
+// Measured in 1.26a: wc3-run's tests/maps/abilities.py.
 ACdv T
 ACtb T
-ACtc I
-AEbl T
+ACtc I self
+AEbl P
 AEer T
-AEfk I
-AEfn PT
+AEfk I now self
+AEfn P
 AEim I!
 AEmb T
-AEme I
-AEpa T
-AEsf I
+AEme I now unfinished +1.50
+AEpa T +1.04
+AEsf I +dur
 AEsh T
 AEst I
 AEsv I
-AEtq I
-AHav I!
+AEtq I +dur
+AHav I! unfinished
 AHbn T
-AHbz PT
+AHbz P +dataa*cast
 AHds I!
 AHfa T
-AHfs PT
+AHfs P +cast
 AHhb T
-AHmt PT
+AHmt PT +datab
 AHpx I
-AHre I
+AHre I self
 AHtb T
-AHtc I
+AHtc I self
 AHwe I
 ANab T
-ANba T
+ANba T +1.04
 ANbf PT
-ANbr I
+ANbr I self
 ANbs T
 ANch T
-ANcl I
-ANcr I
-ANcs PT
+ANcl I self +dataa
+ANcr I now unfinished +0.35
+ANcs P +3.68
 ANdc T
 ANdh T
 ANdo T
-ANef I
+ANef I self +dur
 ANfl T
-ANhs PT
+ANhs P +5.88
 ANht I
-ANia T
-ANin PT
-ANmo PT
+ANia T +1.04
+ANin P
+ANmo P +dur
 ANmr T
 ANpa T
-ANrf PT
-ANrg I
+ANrf P +dataa*cast
+ANrg I now unfinished +1.50
 ANsg I
-ANsi PT
+ANsi P
 ANsl T
 ANso T
 ANsq I
-ANst PT
+ANst P +dur
 ANsw I
-ANsy PT
+ANsy P
 ANtm T
-ANto PT
-ANvc PT
+ANto P +dur
+ANvc P +datab*datac
 ANwm I
 AOcl T
-AOeq PT
-AOfs PT
+AOeq P +dur
+AOfs P
 AOhw T
-AOhx T
-AOmi I
+AOhx T now
+AOmi I unfinished +0.00
 AOsf I
 AOsh PT
-AOvd I
-AOwd PT
+AOvd I self +dur
+AOwd P
 AOwk I!
-AOws I
+AOws I self
 AOww I!
-AUan I
+AUan I self
 AUcs PT
 AUdc T
-AUdd PT
+AUdd P +dur
 AUdp T
 AUdr T
-AUds PT
+AUds P +datab
 AUfa T
 AUfn T
 AUfu T
-AUim PT
-AUls I
+AUim P +0.40
+AUls I self
 AUsl T
 Aadm T
-Aaha T
-Aami I
-Aamk I!
+Aaha T quiet
+Aami I self
+Aamk I! quiet
 Aams T
 Ablo T
-Abrf I
+Abrf I now +1.45
 Absk I!
-Abur I
+Abur I now +1.45
 Acan I
-Aclf PT
+Aclf P
 Acmg T
 Acor T
-Acpf I
+Acpf I now +0.70
 Acri T
 Acrs T
 Acyc T
-Adec T
-Adef I!
+Adec T now unfinished self +0.00
+Adef I! quiet
 Adev T
-Adis PT
-Adtn PT
+Adis P
+Adtn P unfinished +0.00
 Aeat T
 Aens T
 Aent T
 Aesn T
-Aetf I
-Aeye PT
+Aetf I now unfinished +0.70
+Aeye P
 Afae T
-Afla PT
+Afla P
 Afrz T
-Afzy I
+Afzy I self
 Agra T
-Ahar T
-Ahea T
-Ahid I!
-Ahrl T
-Ahwd PT
+Ahar T quiet
+Ahea T +1.01
+Ahid I! quiet
+Ahrl T quiet
+Ahwd P
 Ainf T
 Aivs T
-Aloa T
+Aloa T quiet
 Alsh T
 Ambt T
-Amdf I!
-Amfl I
-Amic I!
-Amil I
+Amdf I! quiet
+Amfl I self +dur
+Amic I! quiet
+Amil I quiet
 Amls T
-Aply T
-Apos T
+Aply T now
+Apos T unfinished +0.00
 Aprg T
-Aps2 T
-Apsh I
+Aps2 T +dur
+Apsh I self +1.60
 Arej T
-Aren T
-Arep T
+Aren T quiet
+Arep T quiet
 Aroa I
-Arpb I
-Arpl I
-Arpm I
-Arst T
+Arpb I now self +1.30
+Arpl I now self +1.30
+Arpm I now self +1.30
+Arst T quiet
 Asac T
-Asds PT
-Ashm I!
+Asds PT quiet
+Ashm I! quiet
 Aslo T
 Aspl T
 Asps T
-Asta PT
-Astn I
-Atau I
+Asta P
+Astn I now +0.50
+Atau I self
 Auco T
 Auhf T
 Auns T
 Aweb T
-Awha T
+Awha T quiet

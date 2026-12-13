@@ -437,6 +437,68 @@ fn several_units_consoles_are_the_games() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
+/// What's told of spells in wc3-run's `tests/maps/code-spells`: which
+/// events, when, what they say, how a cast is broken off, against the
+/// game's last tree (`tests/maps/steps.sh <game> <out> code-spells`, its
+/// folder `CODE_SPELLS_TREES`).
+#[test]
+fn the_spells_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_SPELLS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_SPELLS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-spells").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts = serde_json::json!((0..65).map(|_| serde_json::json!({"act": "time", "value": 4.5, "text": ""})).collect::<Vec<_>>());
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeSpells.Start", &[], Some(files), &crate::moves::Act::read(&acts.to_string())).unwrap()));
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("spells-59.json")).unwrap()).unwrap();
+    let said = |all: &[Value], step: usize| {
+        let name = format!("CodeTold{}", step + 1);
+        all.iter().find(|n| n["name"] == *name).and_then(|n| n["text"].as_str().or(n["draw"]["text"].as_str())).unwrap_or("").to_string()
+    };
+    // Its words; its times and mana apart: near the game's (it comes back
+    // there). Places are there or not: units push one another. Not
+    // followed: who else dies (an elemental, one fought), a footman's
+    // shield put down as he's paused.
+    let plain = |t: &str| -> (String, Vec<(char, f64)>) {
+        let mut t = t.to_string();
+        for k in 0..12 {
+            t = t.replace(&format!(" {{38 {k} a0 o852056}}"), "");
+        }
+        for gone in ["{38 ? a0 o852056}", "{20 ? a0 o0}", "{20 8 a0 o0}"] {
+            t = t.replace(&format!(" {gone}"), "");
+        }
+        let mut apart = Vec::new();
+        let words = t.split(' ').map(|w| {
+            let number = |c: char| w.strip_prefix(c).and_then(|n| n.trim_end_matches(')').parse::<f64>().ok());
+            if let Some((c, n)) = ['t', 'm'].into_iter().find_map(|c| Some((c, number(c)?))) {
+                apart.push((c, n));
+                return c.to_string();
+            }
+            match w.split_once(';') {
+                Some(("0", "0")) | None => w.to_string(),
+                Some(_) => "x;y".into(),
+            }
+        });
+        (words.collect::<Vec<_>>().join(" "), apart)
+    };
+    let mut differ = Vec::new();
+    // Not followed: an item used (23), militia's other type (37), what
+    // takes a burning off (55).
+    for step in (0..=59).filter(|s| ![23, 37, 55].contains(s)) {
+        let (g, o) = (said(&tree, step), said(ours["nodes"].as_array().unwrap(), step));
+        let (a, b) = (plain(&g), plain(&o));
+        // (Pushed, it turns first there; the way's gone at once here.)
+        let turned = |t: &str| if [11, 22, 38, 43].contains(&step) { t.replace(" yes o852092", "").replace(" yes o852089", "") } else { t.to_string() };
+        let near = if step == 2 { 0.35 } else { 0.11 };
+        let far = a.1.iter().zip(&b.1).any(|(a, b)| (a.1 - b.1).abs() > if a.0 == 't' { near } else { 30.0 });
+        if turned(&a.0) != turned(&b.0) || far {
+            differ.push(format!("{step}:\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
 /// The orders of wc3-run's `tests/maps/code-orders`, by the code and then
 /// by the player: taken or not, what's told, what a unit's at (a second
 /// later too) and the button lit, against the game's trees

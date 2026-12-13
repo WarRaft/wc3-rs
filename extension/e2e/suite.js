@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-orders']
+const CURRENT = ['code-spells']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,37 @@ async function steps(only) {
             }
             await sleep(500)
             await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'code-spells', run: async () => {
+            log('Console: what is told of spells, by the code and by the player (wc3-run\'s code-spells)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-spells')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeSpells.Start'})
+            await until(() => view.data.moves, 'the function run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const told = n => view.data.nodes.find(f => f.name === `CodeTold${n}`)?.draw.text ?? ''
+            const on = async (what, is) => {
+                for (let i = 0; i < 80 && !is(); i++) {
+                    const was = view.data.moves.time
+                    await view.post({type: 'test', name: '', press: 'next'})
+                    await until(() => view.data.moves.time > was, 'gone on to the next')
+                }
+                check(is(), what)
+            }
+            await on('Holy Light by the code: all five told', () => told(2).includes('(276 ') && told(2).includes('(274 t0.50'))
+            await on('the third step\'s done', () => told(4).includes('(276 '))
+            // The player's, as the hero's free.
+            await on('the hero free', () => told(4).includes('end'))
+            await view.post({type: 'test', name: '', command: 'AHre', play: true})
+            await until(() => told(4).includes('(273 t') && told(4).includes('a1095266917'), 'Resurrection clicked: its events told')
+            await sleep(500)
+            await shot('code-spells')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-orders', run: async () => {
