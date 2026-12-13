@@ -9,7 +9,8 @@
 // of the map has it (`editor/src/console.rs`), its units picked in the bar,
 // its menus opened by their buttons; where a function of the map's code
 // (the bar's "Frames by") puts its frames or makes its own, one moved
-// changes its calls.
+// changes its calls; with the bar's "Play" the mouse is the player's: the
+// triggers the function has for its frames run.
 
 ;(() => {
     // @ts-ignore
@@ -22,7 +23,7 @@
     /** A text's em for its height (`frames.rs`'s `EM`). */
     const EM = 0.965
 
-    /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[], units?: any, picked?: number, card?: string, viewer?: number, race?: string}} */
+    /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[], units?: any, picked?: number, card?: string, moves?: any, viewer?: number, race?: string}} */
     let data = {frames: [], shown: '', nodes: [], problems: [], textures: [], fonts: []}
     /** @type {Map<string, ImageBitmap | null>} a texture asked: its picture once it's here */
     const textures = new Map()
@@ -409,6 +410,7 @@
         if (n.about) about(n.about, line, dim)
         const own = data.units ? movable(picked) : n.own && !n.part
         if (data.units && own) moved(n, line, dim)
+        if (n.waits?.length) waits(n, line, dim)
         if ((n.scale ?? 1) !== 1) line(dim(`scaled ${num(n.scale)} times: its size, its points' numbers, its text too`))
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
         if (n.bar && n.kind !== 'TEXTAREA') {
@@ -477,6 +479,85 @@
         line(l)
     }
 
+    // ---- played: what the player does with the frames the code makes
+
+    /** Done with a frame; `more`: its last value goes on. */
+    const play = (/** @type {any} */ n, /** @type {string} */ act, /** @type {any} */ of = {}, more = false, quiet = false) => vscode.postMessage({type: 'play', act: {frame: n.id, act, ...of}, more, quiet})
+
+    /** The events its triggers wait for, each made to come. */
+    function waits(/** @type {any} */ n, /** @type {(...parts: (string | Node)[]) => void} */ line, /** @type {(t: string) => Node} */ dim) {
+        const to = (/** @type {string} */ text, /** @type {string} */ title, /** @type {number} */ l) => link(text, title, () => vscode.postMessage({type: 'code', line: l}))
+        for (const w of n.waits) line(dim(w.name), ...w.functions.map((/** @type {any} */ f) => f.line ? to(f.name.split('.').pop(), `${f.name}, line ${f.line}`, f.line) : f.name), dim('registered'), to(`line ${w.line}`, 'Where it\'s registered', w.line))
+        const is = (/** @type {number[]} */ ...events) => n.waits.some((/** @type {any} */ w) => events.includes(w.event))
+        const button = (/** @type {string} */ text, /** @type {string} */ act, /** @type {any} */ of = {}) => link(text, 'As the player would', () => play(n, act, of))
+        const all = [
+            ...is(1, 4, 7, 8) ? [button('Click', 'click')] : [], ...is(2) ? [button('Mouse over', 'over')] : [], ...is(3) ? [button('Mouse away', 'away')] : [],
+            ...is(6) ? [button('Wheel up', 'wheel', {value: 120}), button('Wheel down', 'wheel', {value: -120})] : [],
+            ...is(14) ? [button('Cancel', 'cancel')] : [], ...is(15) ? [button('OK', 'accept')] : [],
+        ]
+        if (all.length) line(...all)
+        if (is(9, 16)) {
+            const t = Object.assign(document.createElement('input'), {className: 'typed', placeholder: 'typed in it', value: n.typed ?? ''})
+            t.addEventListener('input', () => play(n, 'text', {text: t.value}))
+            t.addEventListener('keydown', e => e.key === 'Enter' && play(n, 'enter'))
+            line(t)
+        }
+        if (is(10) && n.items) line(...n.items.map((/** @type {string} */ t, /** @type {number} */ i) => button(t, 'item', {value: i})))
+    }
+
+    /** The frame the mouse is over, as the game has it: the last drawn of
+     * those it comes to (a BACKDROP is seen through, a TEXT isn't). */
+    function hit(/** @type {number[]} */ p) {
+        const on = (/** @type {any} */ n) => n.mouse && n.rect && inside(n.rect, p)
+        const simple = data.nodes.filter(n => n.simple && on(n) && shownNow(n)).sort((a, b) => a.level - b.level).pop()
+        let best = null
+        const go = (/** @type {number} */ i) => {
+            if (!data.nodes[i].shown) return
+            if (on(data.nodes[i])) best = data.nodes[i]
+            children(i).forEach(go)
+        }
+        if (data.nodes.length && !data.nodes[0].simple) go(0)
+        return best ?? simple ?? null
+    }
+
+    const playing = () => !!data.moves && !!$('play')?.checked
+    /** The frames (`id`) the button went down on, the mouse is over. */
+    let pressed = null
+    /** @type {string | null} */
+    let over = null
+    const waitsFor = (/** @type {any} */ n, /** @type {number[]} */ ...events) => n?.waits?.some((/** @type {any} */ w) => events.includes(w.event))
+
+    function hover(/** @type {number[]} */ p) {
+        const n = hit(p)
+        screen.style.cursor = barAt(p) >= 0 || waitsFor(n, 1, 4, 7, 8) ? 'pointer' : ''
+        if ((n?.id ?? null) === over) return
+        const was = data.nodes.find(o => o.id === over)
+        over = n?.id ?? null
+        if (waitsFor(was, 3)) play(was, 'away')
+        if (waitsFor(n, 2)) play(n, 'over')
+    }
+
+    function released(/** @type {number[]} */ p) {
+        const n = hit(p)
+        const on = pressed !== null && n?.id === pressed
+        pressed = null
+        if (!on) return
+        if (waitsFor(n, 1, 4, 7, 8) || /CHECKBOX/i.test(n.kind)) play(n, 'click')
+        // Typed in, its item chosen: in the panel.
+        else if (waitsFor(n, 9, 10, 16)) pick(data.nodes.indexOf(n))
+        else say(`${label(n)}: no trigger waits for its click`)
+    }
+
+    /** What the player did (the function's own events aside). */
+    const acts = () => (data.moves?.played ?? []).filter((/** @type {any} */ p) => p.act !== 'start')
+
+    /** What one thing done came to. */
+    function came(/** @type {any} */ p) {
+        const did = p.act === 'start' ? 'the function itself' : `${p.frame}: ${p.act}${p.act === 'value' || p.act === 'item' || p.act === 'wheel' ? ` ${num(p.value)}` : ''}${p.act === 'text' ? ` "${p.text}"` : ''}`
+        const ran = p.ran.map((/** @type {any} */ r) => `${r.event}: ${r.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'}${r.why ? ` (not run: ${r.why})` : ''}`)
+        return `${did}${p.why ? ` (${p.why})` : ''}${ran.length ? ` → ${ran.join('; ')}` : p.why ? '' : ' → no trigger run'}`
+    }
+
     /** What the function does here, none picked: its calls, what isn't known. */
     function calls() {
         const root = $('info')
@@ -486,6 +567,12 @@
             e.append(link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l})), Object.assign(document.createElement('span'), {className: name, textContent: text}))
             root.append(e)
         }
+        const start = data.moves.played.some((/** @type {any} */ p) => p.act === 'start') ? 0 : 1
+        data.moves.played.forEach((/** @type {any} */ p, /** @type {number} */ i) => {
+            const f = p.ran.flatMap((/** @type {any} */ r) => r.functions).find((/** @type {any} */ f) => f.line)
+            if (f) row(f.line, `${i + start}. ${came(p)}`, '')
+            else root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: `${i + start}. ${came(p)}`}))
+        })
         for (const n of data.moves.notes) row(n.line, n.message, 'wants')
         for (const c of data.moves.calls) {
             if (c.undone) row(c.line, 'not held: the game sets it again whenever a unit is selected', 'wants')
@@ -602,11 +689,26 @@
         }
     }
 
+    /** What was turned with nothing waiting for it told once it's done. */
+    let settling = 0
+    function settle() {
+        clearTimeout(settling)
+        settling = setTimeout(() => pulled >= 0 ? settle() : vscode.postMessage({type: 'follow'}), 200)
+    }
+
     /** A value by the mouse, in its least and most. */
     function turnTo(/** @type {any} */ n, /** @type {number} */ to) {
         const value = Math.max(n.bar.least, Math.min(n.bar.most, to))
         if (value === n.bar.value) return
         const key = barKey(n)
+        // The code asks for it, so it's done there too; a pull is of one
+        // value (its first says what was).
+        if (data.moves && n.id) {
+            const heard = n.waits?.length > 0
+            play(n, 'value', {value, ...pulling === n.id ? {} : {was: n.bar.value}}, pulling === n.id && !heard || n.kind === 'TEXTAREA', !heard)
+            if (!heard) settle()
+            if (pulled >= 0) pulling = n.id
+        }
         changed.set(key, {said: changed.get(key)?.said ?? n.bar.value, now: value})
         put(n, value)
         if (data.nodes[picked] === n) info()
@@ -615,6 +717,9 @@
 
     /** What's being pulled: its node, -1 nothing. */
     let pulled = -1
+    /** Whose value is told as it's pulled (`id`). */
+    /** @type {string | null} */
+    let pulling = null
     /** What's there to be pulled: a thumb, a text area's bar (a slider
      * itself is picked and moved), -1 nothing. */
     const barAt = (/** @type {number[]} */ p) => data.nodes.findLastIndex(n => {
@@ -640,6 +745,11 @@
     screen.addEventListener('wheel', e => {
         const p = at(e)
         const n = data.nodes.findLast(n => n.rect && n.draw?.lines && n.bar?.most > 0 && shownNow(n) && inside(n.rect, p))
+        const on = playing() ? hit(p) : null
+        if (waitsFor(on, 6)) {
+            e.preventDefault()
+            return play(on, 'wheel', {value: e.deltaY < 0 ? 120 : -120})
+        }
         if (!n) return
         e.preventDefault()
         turned -= e.deltaMode ? Math.sign(e.deltaY) * 40 : e.deltaY
@@ -659,13 +769,17 @@
     screen.addEventListener('mousedown', e => {
         if (e.button) return
         const p = at(e)
-        const hold = held(p)
+        const hold = playing() ? null : held(p)
         pulled = hold ? -1 : barAt(p)
         if (pulled >= 0) {
             // (A slider's value is told beside.)
-            if (data.nodes[pulled].kind !== 'TEXTAREA' && pulled !== picked) pick(pulled)
+            if (data.nodes[pulled].kind !== 'TEXTAREA' && pulled !== picked && !playing()) pick(pulled)
             pull(p)
             screen.focus()
+            return
+        }
+        if (playing()) {
+            pressed = hit(p)?.id ?? null
             return
         }
         if (!hold) {
@@ -685,6 +799,7 @@
     window.addEventListener('mousemove', e => {
         const p = at(e)
         if (pulled >= 0) return pull(p)
+        if (playing()) return hover(p)
         if (!drag) {
             const hold = held(p)
             screen.style.cursor = !hold && barAt(p) >= 0 ? 'pointer' : hold ? (hold[0] + hold[2] && hold[1] + hold[3] ? (hold[0] === hold[3] ? 'nwse-resize' : 'nesw-resize') : hold[0] + hold[2] ? 'ew-resize' : 'ns-resize') : ''
@@ -695,8 +810,10 @@
         drag.moved = drag.moved || Math.hypot(...by) * scale > 3
         if (drag.moved) draw()
     })
-    window.addEventListener('mouseup', () => {
+    window.addEventListener('mouseup', e => {
+        if (pressed !== null && pulled < 0) released(at(e))
         pulled = -1
+        pulling = null
         const d = drag
         drag = null
         if (d?.moved) to(d.rect, d.now)
@@ -752,6 +869,9 @@
         const o = $('mover').selectedOptions[0].dataset
         vscode.postMessage({type: 'mover', file: o.file, name: o.name, make: !!o.make})
     })
+    $('over')?.addEventListener('click', () => vscode.postMessage({type: 'over'}))
+    // Turned on: what's done is told where a frame's picked otherwise.
+    $('play')?.addEventListener('change', () => pick(-1))
     $('code')?.addEventListener('click', () => vscode.postMessage({type: 'code'}))
     $('borders').addEventListener('change', draw)
     $('hour')?.addEventListener('input', () => models?.setHour(Number($('hour').value)))
@@ -772,9 +892,20 @@
             case 'frames': {
                 // The same one picked still: by its place in the tree of the same frame.
                 const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
+                // What's pulled stays so, at its value now.
+                const hand = pulling === null ? null : data.nodes[pulled]?.bar?.value
+                const done = acts().length
                 data = {textures: [], fonts: [], ...m.data}
-                pulled = -1
+                pulled = pulling === null ? -1 : data.nodes.findIndex(n => n.id === pulling && n.bar)
+                if (pulled < 0) pulling = null
                 putAgain()
+                if (pulled >= 0 && data.nodes[pulled].bar.value !== hand) put(data.nodes[pulled], hand)
+                if ($('over')) {
+                    const all = acts()
+                    $('over').hidden = !all.length
+                    $('over').textContent = `Start over (${all.length})`
+                    if (all.length > done) queueMicrotask(() => say(came(all.at(-1))))
+                }
                 models?.set(data.nodes, m.anew)
                 if (data.units) units()
                 else $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
@@ -794,7 +925,14 @@
                 } else if (data.problems.length) say(`line ${data.problems[0].span[0]}: ${data.problems[0].message}${data.problems.length > 1 ? ` (and ${data.problems.length - 1} more)` : ''}`, true)
                 else say(data.nodes.length ? '' : 'no frames in this file')
                 tree()
+                const typed = /** @type {any} */ (document.activeElement?.className === 'typed' ? document.activeElement : null)
                 if (data.units) pick(same ? picked : -1)
+                const anew = typed && $('info').querySelector('.typed')
+                if (anew) {
+                    anew.value = typed.value
+                    anew.focus()
+                    anew.setSelectionRange(typed.selectionStart, typed.selectionEnd)
+                }
                 else pick(m.cursor ? inText(m.cursor) : same ? picked : data.nodes.length ? 0 : -1)
                 break
             }
@@ -842,17 +980,27 @@
                 const i = data.nodes.findIndex(n => m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
                 const box = screen.getBoundingClientRect()
-                const over = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
+                const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
+                // The player's: clicked, with "Play".
+                if (m.play) {
+                    const was = $('play').checked
+                    $('play').checked = true
+                    const [l, b, r, t] = data.nodes[i].rect
+                    const on = there((l + r) / 2, (t + b) / 2)
+                    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, on))
+                    $('play').checked = was
+                    break
+                }
                 if (m.wheel) {
                     const [l, b, r, t] = data.nodes[i].rect
-                    for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...over((l + r) / 2, (t + b) / 2), deltaY: -100}))
+                    for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...there((l + r) / 2, (t + b) / 2), deltaY: -100}))
                 }
                 // Its bar's thumb held, pulled to a place.
                 if (m.pull) {
                     const [l, b, r, t] = data.nodes[data.nodes[i].bar.thumb].rect
-                    screen.dispatchEvent(new MouseEvent('mousedown', over((l + r) / 2, (t + b) / 2)))
-                    screen.dispatchEvent(new MouseEvent('mousemove', over(...m.pull)))
-                    screen.dispatchEvent(new MouseEvent('mouseup', over(...m.pull)))
+                    screen.dispatchEvent(new MouseEvent('mousedown', there((l + r) / 2, (t + b) / 2)))
+                    screen.dispatchEvent(new MouseEvent('mousemove', there(...m.pull)))
+                    screen.dispatchEvent(new MouseEvent('mouseup', there(...m.pull)))
                 }
                 const r = place()
                 if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-frames']
+const CURRENT = ['code-events']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,67 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-events', run: async () => {
+            log('Console: the frames a map\'s code makes clicked, turned, typed in: its triggers run (wc3-run\'s code-events); the text changed, done again by it')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-events')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            const file = path.join(dir, 'src/tests.j')
+            await view.said({type: 'mover', file, name: 'CodeEvents.Make'})
+            const find = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)
+            const text = name => view.data.nodes.find(n => view.data.nodes[n.parent] === find(name) && n.part === 'ButtonText').draw.text
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1500)
+            const click = name => view.post({type: 'test', name, play: true})
+            await click('CodeCount')
+            await click('CodeCount')
+            await until(() => text('CodeCount') === 'Clicked 2', 'clicked twice')
+            await click('CodeToggle')
+            await until(() => !find('CodePanel').shown, 'a panel hidden by a click')
+            await click('CodeToggle')
+            await until(() => find('CodePanel').shown, 'shown again')
+            await click('CodeOpen')
+            await until(() => find('CodeClose'), 'a window made by a click')
+            await click('CodeClose')
+            await until(() => !find('CodeWindow'), 'closed by its own button')
+            await click('CodeOpen')
+            await until(() => find('CodeClose'), 'made again')
+            await click('CodeCheck')
+            await click('CodeOnce')
+            await until(() => /once/.test(find('CodeToldLog').draw.text), 'a button that turns itself off')
+            // Its thumb pulled: each value told.
+            const bar = find('CodeSlide').rect
+            await view.post({type: 'test', name: 'CodeSlide', pull: [bar[0] + (bar[2] - bar[0]) / 2, (bar[1] + bar[3]) / 2]})
+            await until(() => find('CodeSlide').bar.value > 45, 'the slider pulled')
+            await until(() => /CodeSlide:13:[45]/.test(find('CodeToldLog').draw.text), `told: ${find('CodeToldLog').draw.text}`)
+            const count = view.played.length
+            check(view.data.moves.played.filter(p => p.act !== 'start').length === count && count >= 10, `all that's done said: ${view.data.moves.played.map(p => `${p.frame} ${p.act}`)}`)
+            // The trigger's function typed, not saved: what's done is done by it.
+            const document = await view.code()
+            const was = document.getText()
+            const edit = new vscode.WorkspaceEdit()
+            edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), was.replace('"Clicked "', '"Times: "'))
+            await vscode.workspace.applyEdit(edit)
+            await until(() => text('CodeCount') === 'Times: 2', 'the text typed, the clicks done by it')
+            await vscode.commands.executeCommand('workbench.action.maximizeEditorHideSidebar')
+            view.panel.reveal()
+            await sleep(1500)
+            await shot('code-events')
+            await view.said({type: 'play', act: {frame: 'CodeEdit#1', act: 'text', text: 'typed'}})
+            await view.post({type: 'test', name: 'CodeEdit'})
+            await sleep(500)
+            await shot('code-events-waits')
+            await view.said({type: 'over'})
+            await until(() => text('CodeCount') === 'CodeCount' && !find('CodeWindow') && view.data.moves.played.length === 1, 'started over')
+            const back = new vscode.WorkspaceEdit()
+            back.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), was)
+            await vscode.workspace.applyEdit(back)
+            await vscode.commands.executeCommand('workbench.action.files.revert')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-frames', run: async () => {
             log('Console: the frames a function of the map\'s code makes, with no game: wc3-run\'s test map\'s (its pictures from the game: tests/maps/fdf-models.sh <game> <out> code-frames), compared by eye; the text changed followed, a frame dragged written in it')

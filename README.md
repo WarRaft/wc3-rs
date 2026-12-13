@@ -1779,6 +1779,24 @@ the browser.
   Dialogs (LogDialog, AllianceDialog, EscMenu...) aren't there in the
   map's initialization: said. Two of one name and context are two frames;
   `BlzGetFrameByName` gives the last there is.
+  **Events** (`moves.events.rs`): the triggers the function makes and
+  registers (`BlzTriggerRegisterFrameEvent`, actions, conditions,
+  `BlzGetTriggerFrame`, `...Value`, `...Text`, `BlzFrameClick`) run as
+  its frames are clicked, turned, typed in. With "Play" in the bar the
+  mouse is the player's (it comes to the last drawn control: a TEXT
+  hides a button, a BACKDROP doesn't); without it a picked frame's panel
+  has its events and buttons that make them. What's done is kept as a list
+  (none picked: the panel has it, what each ran) and done again after the
+  function at each change of the text, a frame known by its name and which
+  of those of the name; "Start over" forgets it. What's told runs after
+  what runs now is done, as it comes back in a turn in the game. A number
+  an event's trigger says is changed where it's written; what it says by
+  no number is refused, with the line. `GetLocalPlayer` is the player
+  whose console it is. Checked against the game: wc3-run's
+  `tests/maps/code-events` (`fdf-models.sh <game> <out> code-events`,
+  `CODE_EVENTS_TREE=<out>/tree.json cargo test codes_events`). Not run:
+  timers, other events' triggers, what follows a wait at its time (at
+  once, said); hashtables aren't known.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin

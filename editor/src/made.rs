@@ -34,6 +34,7 @@ struct Look {
     step: Option<f64>,
     color: Option<u32>,
     enabled: bool,
+    checked: bool,
 }
 
 pub(crate) struct Made<'a> {
@@ -207,7 +208,13 @@ impl<'a> Made<'a> {
             // (A scroll bar's is there with none said.)
             let step = n.prop("SliderStepSize").and_then(|p| p.numbers().first().copied()).map(|v| f64::from(v.abs()));
             let step = step.or(matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SCROLLBAR")).then_some(SCROLL_STEP));
-            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, step, color: None, enabled: true });
+            self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, step, color: None, enabled: true, checked: false });
+        }
+        for i in (at..nodes.len()).filter(|i| self.is(*i, "POPUPMENU")).collect::<Vec<_>>() {
+            let Some(menu) = self.part(nodes, i, "PopupMenuFrame") else { continue };
+            let Some(Is::Frame(m)) = self.looks.get(&menu).map(|l| &l.node.what) else { continue };
+            let items: Vec<&str> = m.props.iter().filter(|p| p.name.eq_ignore_ascii_case("MenuItem")).filter_map(|p| p.text()).map(|t| self.lib.text(t)).collect();
+            nodes[i]["items"] = json!(items);
         }
         crate::console::levels(nodes);
         Some(at)
@@ -231,20 +238,21 @@ impl<'a> Made<'a> {
         if self.is(i, "SIMPLEBUTTON") {
             return ["NormalText", "DisabledText", "HighlightText"].iter().filter_map(|p| self.part(nodes, i, p)).collect();
         }
-        if self.is(i, "EDITBOX") {
-            return self.part(nodes, i, "EditTextFrame").into_iter().collect();
-        }
-        if !self.is(i, "TEXTBUTTON") {
+        let edit = self.is(i, "EDITBOX");
+        if !edit && !self.is(i, "TEXTBUTTON") {
             return Vec::new();
         }
-        if let Some(t) = self.part(nodes, i, "ButtonText") {
+        let part = if edit { "EditTextFrame" } else { "ButtonText" };
+        if let Some(t) = self.part(nodes, i, part) {
             return vec![t];
         }
-        // One with no ButtonText: the game's own, from its top left.
+        // One with none: the game's own, from its top left (an edit box's
+        // in its border).
+        let by = if edit { self.looks[&i].node.prop("EditBorderSize").and_then(|p| p.numbers().first().copied()).map_or(0.0, f64::from) } else { 0.0 };
         let Some(t) = self.make(nodes, &String::new(), &Of::Type("TEXT".into(), String::new()), "", i, 0, 0) else { return Vec::new() };
         nodes[t]["key"] = Value::Null;
-        nodes[t]["part"] = json!("ButtonText");
-        nodes[t]["points"] = json!([{"point": "TOPLEFT", "to": "", "node": i, "toPoint": "TOPLEFT", "x": 0.0, "y": 0.0, "own": false, "said": false}]);
+        nodes[t]["part"] = json!(part);
+        nodes[t]["points"] = json!([{"point": "TOPLEFT", "to": "", "node": i, "toPoint": "TOPLEFT", "x": by, "y": -by, "own": false, "said": false}]);
         vec![t]
     }
 
@@ -336,6 +344,16 @@ impl<'a> Made<'a> {
             if nodes[k]["simple"] == true && !matches!(nodes[k]["kind"].as_str(), Some("String" | "Texture")) {
                 let to = (of(&nodes[k]) + by).clamp(0, 9);
                 Self::level(nodes, k, to);
+            }
+        }
+    }
+
+    /// A check box's mark, if it's checked.
+    fn mark(&self, nodes: &mut [Value], i: usize) {
+        let l = &self.looks[&i];
+        for (part, on) in [("CheckBoxCheckHighlight", l.enabled), ("CheckBoxDisabledCheckHighlight", !l.enabled)] {
+            if let Some(p) = self.part(nodes, i, part) {
+                nodes[p]["shown"] = json!(l.checked && on);
             }
         }
     }
@@ -478,6 +496,7 @@ impl<'a> Made<'a> {
             }
             Set::Enable(on) => {
                 self.looks.get_mut(&i).expect("made").enabled = *on;
+                self.mark(nodes, i);
                 let parts = [("ControlBackdrop", "ControlDisabledBackdrop"), ("NormalTexture", "DisabledTexture"), ("NormalText", "DisabledText")];
                 for (normal, disabled) in parts {
                     if let (Some(n), Some(d)) = (self.part(nodes, i, normal), self.part(nodes, i, disabled)) {
@@ -488,6 +507,13 @@ impl<'a> Made<'a> {
             }
             // As the game keeps it when its lines are counted (`area`).
             Set::Value(v) if self.is(i, "TEXTAREA") => self.looks.get_mut(&i).expect("made").bar[2] = v.max(0.0),
+            // A menu's item by its place: its title's text.
+            Set::Value(v) if self.is(i, "POPUPMENU") => {
+                let item = nodes[i]["items"].get(*v as usize).and_then(Value::as_str).map(str::to_string);
+                if let (Some(t), Some(title)) = (item, self.part(nodes, i, "PopupTitleFrame")) {
+                    self.set(nodes, title, &Set::Text(t), None, name, line, turn);
+                }
+            }
             Set::Value(_) | Set::Range(..) if !["SIMPLESTATUSBAR", "STATUSBAR", "SLIDER"].iter().any(|k| self.is(i, k)) => self.note(line, format!("a {kind}'s value isn't shown here")),
             Set::Value(v) => {
                 let b = &mut self.looks.get_mut(&i).expect("made").bar;
@@ -499,6 +525,10 @@ impl<'a> Made<'a> {
             }
             Set::Step(v) if self.is(i, "SLIDER") => self.looks.get_mut(&i).expect("made").step = Some(*v).filter(|v| *v > 0.0),
             Set::Step(_) => self.note(line, format!("a {kind} has no step")),
+            Set::Checked(on) => {
+                self.looks.get_mut(&i).expect("made").checked = *on;
+                self.mark(nodes, i);
+            }
             Set::Tip(_) => {
                 if let Some(t) = tip {
                     nodes[t]["shown"] = json!(false);
@@ -688,6 +718,12 @@ impl<'a> Made<'a> {
                 }
                 if let Some(c) = l.color {
                     d["color"] = json!(rgba(c));
+                }
+                // A disabled button's.
+                let up = nodes[i]["parent"].as_u64().map(|p| p as usize).filter(|_| nodes[i]["part"] == "ButtonText");
+                let off = up.is_some_and(|p| self.looks.get(&p).is_some_and(|l| !l.enabled));
+                if let Some(c) = l.node.prop("FontDisabledColor").filter(|_| off).map(|p| p.numbers()).filter(|c| c.len() >= 3) {
+                    d["color"] = json!(c);
                 }
             }
             Some("texture") => {

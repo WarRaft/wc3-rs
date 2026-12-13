@@ -56,7 +56,7 @@ pub(crate) fn edited(text: &str, edits: &Value) -> String {
 }
 
 fn moved(text: &str, function: &str) -> (Moves, Vec<Value>) {
-    let m = Moves { hold: true, ..read(text, Dialect::VJass, function, &[], None).unwrap() };
+    let m = Moves { hold: true, ..read(text, Dialect::VJass, function, &[], None, &[]).unwrap() };
     let mut n = nodes();
     m.apply(&mut n, None);
     (m, n)
@@ -189,7 +189,7 @@ fn the_other_files_functions_are_followed() {
     let code = "function Go takes nothing returns nothing\n    local framehandle bar = BlzGetFrameByName(\"Bar\", 0)\n    call At(bar, 0.4)\n    call Place(bar)\nendfunction\n";
     let others = [Code::read("other.j", other, Dialect::VJass), Code::read("help.j", lib, Dialect::VJass)];
     let run = |code: &str| {
-        let m = read(code, Dialect::VJass, "Go", &others.iter().collect::<Vec<_>>(), None).unwrap();
+        let m = read(code, Dialect::VJass, "Go", &others.iter().collect::<Vec<_>>(), None, &[]).unwrap();
         let mut n = nodes();
         m.apply(&mut n, None);
         (m, n)
@@ -347,7 +347,7 @@ fn a_structs_frames_are_moved_in_its_text() {
     // Another file's struct.
     let lib = [Code::read("s.j", "library T\nstruct S\n    framehandle f\n    static method create takes real x returns thistype\n        local thistype this = allocate()\n        set f = BlzGetFrameByName(\"Bar\", 0)\n        call BlzFrameClearAllPoints(f)\n        call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)\n        return this\n    endmethod\nendstruct\nendlibrary\n", Dialect::VJass)];
     let code = "function Go takes nothing returns nothing\n    local S s = S.create(0.05 * 4)\nendfunction\n";
-    let m = read(code, Dialect::VJass, "Go", &lib.iter().collect::<Vec<_>>(), None).unwrap();
+    let m = read(code, Dialect::VJass, "Go", &lib.iter().collect::<Vec<_>>(), None, &[]).unwrap();
     let mut n = nodes();
     m.apply(&mut n, None);
     let next = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
@@ -368,7 +368,7 @@ fn frames_say_what_the_code_set() {
     call BlzFrameSetText(g, {asked})
 endfunction
 ");
-        let m = read(&code, Dialect::VJass, "Place", &[], None).unwrap();
+        let m = read(&code, Dialect::VJass, "Place", &[], None, &[]).unwrap();
         let said = m.ops.iter().rev().find_map(|o| if let What::Set(Set::Text(t)) = &o.what { Some(t.clone()) } else { None });
         said.filter(|_| m.notes.is_empty())
     };
@@ -396,4 +396,51 @@ endfunction
     let shown = |body: &str| say(&format!("{body}\n    if BlzFrameIsVisible(f) then\n    call BlzFrameSetText(g, \"shown\")\n    endif"), "BlzFrameGetText(g)");
     assert_eq!(shown("").as_deref(), Some("shown"));
     assert_eq!(shown("call BlzFrameSetTooltip(g, f)").as_deref(), Some(""));
+}
+
+/// Clicked: its triggers run after the function, as the text has them;
+/// a frame known by its name, whatever's made before it.
+#[test]
+fn triggers_run_as_frames_are_clicked() {
+    let code = "library L initializer Init
+globals
+    private framehandle box = null
+    private integer n = 0
+endglobals
+private function Click takes nothing returns nothing
+    set n = n + 1
+    call BlzFrameClearAllPoints(box)
+    call BlzFrameSetAbsPoint(box, FRAMEPOINT_TOPLEFT, 0.1, 0.5)
+    call BlzFrameSetAbsPoint(BlzGetTriggerFrame(), FRAMEPOINT_TOPLEFT, 0.1 * n, 0.5)
+endfunction
+private function Init takes nothing returns nothing
+    local trigger t = CreateTrigger()
+    local framehandle ui = BlzGetOriginFrame(ORIGIN_FRAME_GAME_UI, 0)
+    local framehandle f = BlzCreateFrameByType(\"BUTTON\", \"Go\", ui, \"\", 0)
+    set box = BlzGetFrameByName(\"Bar\", 0)
+    call TriggerAddAction(t, function Click)
+    call BlzTriggerRegisterFrameEvent(t, f, FRAMEEVENT_CONTROL_CLICK)
+endfunction
+endlibrary
+";
+    let acts = Act::read(r##"[{"frame": "Go#1", "act": "click"}, {"frame": "Go#1", "act": "click"}, {"frame": "Gone#1", "act": "click"}]"##);
+    let run = |code: &str| read(code, Dialect::VJass, "L.Init", &[], None, &acts).unwrap();
+    let last = |m: &Moves| m.ops.iter().rev().find_map(|o| if let What::Point(_, None, [x, _]) = o.what { Some((o.frame.clone(), x)) } else { None }).unwrap();
+    let m = run(code);
+    assert!(m.notes.is_empty(), "{:?}", m.notes);
+    assert_eq!(last(&m), ("#1".to_string(), 0.2));
+    assert_eq!(m.played.iter().map(|p| p["why"].as_str().unwrap_or("")).collect::<Vec<_>>(), ["", "", "it isn't there"]);
+    assert_eq!(m.waits.iter().map(|w| (w.0.as_str(), w.1, w.2)).collect::<Vec<_>>(), [("#1", 1, 18)]);
+    let before = code.replace("    local framehandle f", "    local framehandle other = BlzCreateFrameByType(\"BUTTON\", \"Before\", ui, \"\", 0)\n    local framehandle f");
+    assert_eq!(last(&run(&before)).0, "#2");
+    // A number in the trigger's function, its line run by each click: one
+    // place. What it counts isn't a number: not said after it's done.
+    let mut n = nodes();
+    m.apply(&mut n, None);
+    let change = |x: f64| json!({"node": 1, "points": [{"point": "TOPLEFT", "x": x, "y": 0.5}]});
+    assert!(edited(code, &m.place(&n, &change(0.3)).unwrap()).contains("(box, FRAMEPOINT_TOPLEFT, 0.3, 0.5)"));
+    let m = run(&code.replace("TOPLEFT, 0.1, 0.5)", "TOPLEFT, 0.05 * 2, 0.5)"));
+    let mut n = nodes();
+    m.apply(&mut n, None);
+    assert_eq!(m.place(&n, &change(0.3)).unwrap_err(), "line 9 says it, run by Go's click: change it there");
 }

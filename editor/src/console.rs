@@ -64,7 +64,7 @@ pub struct Map {
     pub(crate) lib: Library,
     units: Vec<Placed>,
     /// Whose console it is: the first player a person plays.
-    viewer: u32,
+    pub(crate) viewer: u32,
     /// Its race's skin.
     race: &'static str,
     /// The viewer's techs the map makes unavailable, and its upgrades'
@@ -870,7 +870,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         let calls = m.apply(&mut s.nodes, Some(&mut made));
         let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
         notes.sort_by_key(|n| n.0);
-        json!({"hold": m.has_hold(), "calls": calls, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
+        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
     });
 
     let units: Vec<Value> = map

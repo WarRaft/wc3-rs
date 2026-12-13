@@ -90,8 +90,8 @@ pub const FRAMED: u8 = 18;
 /// skin, `1` to read the map anew, the function that moves its frames
 /// (its file, the file's text, its name: [`crate::moves`]; empty: none),
 /// and a frame's change (JSON: the answer is the text's edits then), the
-/// project's other files typed and not saved (JSON: `[[path, text]]`). Its
-/// answer ([`CONSOLED`]): `id`, `1` and the JSON, or `0` and why not.
+/// project's other files typed and not saved (JSON: `[[path, text]]`), what
+/// the player did with its frames (JSON: [`crate::moves::Act`]s). Its answer ([`CONSOLED`]): `id`, `1` and the JSON, or `0` and why not.
 pub const CONSOLE: u8 = 19;
 pub const CONSOLED: u8 = 20;
 /// A model the game's interface draws (the Console view's and the Frames
@@ -407,7 +407,7 @@ impl Viewer {
                 // Not one under another of its name.
                 let typed = typed.filter(|(path, name, _)| game.find(name).is_none_or(|s| matches!(s, wc3_server::game::Source::File(f) if f == **path)));
                 let typed = typed.map(|(_, name, text)| (name.to_lowercase(), text.clone())).collect::<HashMap<_, _>>();
-                match crate::moves::read(&text(7), dialect_of(manifest, file, &text(7)), &text(8), &code, Some(crate::moves::Files { game, map, typed: &typed })) {
+                match crate::moves::read(&text(7), dialect_of(manifest, file, &text(7)), &text(8), &code, Some(crate::moves::Files { game, map, typed: &typed }), &crate::moves::Act::read(&text(11))) {
                     Ok(m) => Some(m.with_hold(project.is_some_and(|p| wc3_server::jvm::wanted(&p)))),
                     Err(e) => return failed(format!("{name}: {e}")),
                 }

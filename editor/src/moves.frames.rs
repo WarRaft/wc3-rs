@@ -40,6 +40,11 @@ impl<'a> Defs<'a> {
         Defs { files, tocs, read: RefCell::default(), made: RefCell::default(), index: RefCell::default() }
     }
 
+    /// Whose screen it is.
+    pub(super) fn viewer(&self) -> Option<i64> {
+        self.files.map(|f| i64::from(f.map.viewer))
+    }
+
     /// Another TOC the code loads.
     pub(super) fn toc(&mut self, path: &str) {
         if !self.tocs.iter().any(|t| t.eq_ignore_ascii_case(path)) {
@@ -261,7 +266,7 @@ impl Run<'_> {
     }
 
     /// Is a frame not destroyed, nor one it's in?
-    fn there(&self, f: &Key) -> bool {
+    pub(super) fn there(&self, f: &Key) -> bool {
         let gone: HashSet<&Key> = self.out.ops.iter().filter(|o| o.what == What::Destroyed).map(|o| &o.frame).collect();
         if gone.is_empty() {
             return true;
@@ -290,6 +295,11 @@ impl Run<'_> {
         let What::Made(of, ..) = &self.out.ops[op].what else { return None };
         let nodes = self.defs.nodes(of);
         (at < nodes.len()).then_some(Place { op, nodes, at })
+    }
+
+    /// What a frame the code made, or one in it, is defined as.
+    pub(super) fn definition_of(&self, f: &Key) -> Option<Is> {
+        self.place(f).map(|p| p.node().what.clone())
     }
 
     /// A frame's children, in the game's order: those of its family (the

@@ -43,6 +43,10 @@ class ConsoleView {
         this.sprites = {}
         /** The project's functions that place frames, and the one shown (its file, its name). */
         this.movers = []
+        /** What the player did with the function's frames, in order (`moves::Act`): done again after it each time. */
+        this.played = []
+        this.following = false
+        this.more = false
         this.memory = context.workspaceState
         /** @type {{file: string, name: string} | null} */
         this.mover = this.memory.get(`console.mover:${manifest}`) ?? null
@@ -60,6 +64,8 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <label title="Whose interface: the skin's textures (UI\\war3skins.txt)">Skin <select id="race"><option>Human</option><option>Orc</option><option>NightElf</option><option>Undead</option></select></label>
 <label title="The function of the map's code whose frames are shown: those it makes, the game's it moves; moved here, its calls are changed">Frames by <select id="mover"></select></label>
 <button id="code" title="The function in its file">Code</button>
+<label title="The mouse is the player's: a frame under it is clicked, not picked, and the triggers the function registers for it (BlzTriggerRegisterFrameEvent) run"><input type="checkbox" id="play">Play</label>
+<button id="over" hidden title="What was clicked, turned and typed here forgotten: the frames as the function leaves them"></button>
 <label title="Every frame's border"><input type="checkbox" id="borders">Borders</label>
 <label title="The hour the clock shows (0 to 24)">Time of day <input type="number" id="hour" min="0" max="24" step="0.5" value="12"></label>
 <span id="said"></span></div>
@@ -121,6 +127,21 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
         }
     }
 
+    /** Asked again, once what's asked now is here. */
+    async follow() {
+        this.more = true
+        if (this.following) return
+        this.following = true
+        try {
+            while (this.more) {
+                this.more = false
+                await this.ask()
+            }
+        } finally {
+            this.following = false
+        }
+    }
+
     /** The function shown: its document, as it is now. */
     async code() {
         if (!this.mover) return null
@@ -146,12 +167,13 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
         }
         // The others as they're typed, saved or not.
         const typed = this.mover ? JSON.stringify(workspace.textDocuments.filter(d => d.isDirty && d.uri.fsPath !== this.mover?.file && this.typedHere(d)).map(d => [d.uri.fsPath, d.getText()])) : ''
-        const [ok, data] = await this.storage.request(CONSOLE, this.manifest, this.unit, this.card, this.race, anew ? '1' : '', this.mover?.file ?? '', text, this.mover?.name ?? '', change, typed)
+        const [ok, data] = await this.storage.request(CONSOLE, this.manifest, this.unit, this.card, this.race, anew ? '1' : '', this.mover?.file ?? '', text, this.mover?.name ?? '', change, typed, JSON.stringify(this.played))
         if (String(ok) !== '1') throw new Error(String(data))
         return JSON.parse(data.toString('utf8'))
     }
 
     remember(mover) {
+        if (mover?.file !== this.mover?.file || mover?.name !== this.mover?.name) this.played = []
         this.mover = mover
         this.memory.update(`console.mover:${this.manifest}`, mover ?? undefined)
         this.post({type: 'movers', list: this.shownMovers(), mover})
@@ -246,6 +268,19 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
                 return this.reveal(m.line)
             case 'place':
                 return this.place(m.change)
+            // Done with a frame: `act`; `more`: the last one's value goes
+            // on; `quiet`: nothing waits for it, the page has shown it.
+            case 'play': {
+                const last = this.played.at(-1)
+                if (m.more && last?.frame === m.act.frame && last.act === m.act.act) last.value = m.act.value
+                else this.played.push(m.act)
+                return m.quiet ? undefined : this.follow()
+            }
+            case 'follow':
+                return this.follow()
+            case 'over':
+                this.played = []
+                return this.follow()
             case 'undo':
             case 'redo': {
                 const document = await this.code()

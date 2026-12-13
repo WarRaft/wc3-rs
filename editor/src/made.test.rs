@@ -5,7 +5,11 @@ use serde_json::{Value, json};
 /// wc3-run's `tests/maps/code-frames`: its code, the game's files its
 /// project has, its map; None: they aren't here.
 pub(crate) fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wc3-run/tests/maps/code-frames");
+    code_of("code-frames")
+}
+
+fn code_of(map: &str) -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wc3-run/tests/maps").join(map);
     let project = wc3_server::project::load(&dir, &std::fs::read_to_string(dir.join("wc3.bni")).ok()?).0;
     let game = wc3_server::game::Lookup::of(&project).open().0;
     let map = crate::console::Map::read(&game);
@@ -15,7 +19,7 @@ pub(crate) fn code_frames() -> Option<(String, wc3_server::game::Game, crate::co
 
 fn read(code: &str, function: &str, game: &wc3_server::game::Game, map: &crate::console::Map) -> crate::moves::Moves {
     let files = crate::moves::Files { game, map, typed: &Default::default() };
-    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[], Some(files)).unwrap()
+    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[], Some(files), &[]).unwrap()
 }
 
 /// wc3-run's map of frames made by code (`tests/maps/code-frames`),
@@ -179,4 +183,71 @@ fn the_codes_frames_are_moved_in_its_text() {
     // The text's still a program, its calls before the variables are none.
     let (moves, _) = view(&code, "Init");
     assert!(moves.notes.is_empty(), "{:?}", moves.notes);
+}
+
+/// What's clicked, turned and typed in wc3-run's `tests/maps/code-events`,
+/// done here, against the game's tree after (`fdf-models.sh <game> <out>
+/// code-events`, its `tree.json` where `CODE_EVENTS_TREE` says).
+#[test]
+fn the_codes_events_are_the_games() {
+    let Some(tree_file) = std::env::var_os("CODE_EVENTS_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_EVENTS_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-events").expect("the test's project and the game");
+    let click = |name: &str| json!({"frame": format!("{name}#1"), "act": "click"});
+    // `Press`'s; clicks of one hidden (BlzFrameClick's) aren't there.
+    let mut acts: Vec<Value> = ["CodeCount", "CodeCount", "CodeCount", "CodeToggle", "CodeOnce", "CodeOnce", "CodeCheck", "CodeCheck", "CodeCheck"].map(click).into();
+    acts.push(json!({"frame": "CodeSlide#1", "act": "value", "value": 40.0, "was": 10.0}));
+    // The code's value is another: not put.
+    acts.push(json!({"frame": "CodeSlide#1", "act": "value", "value": 60.0, "was": 10.0}));
+    acts.push(json!({"frame": "CodeEdit#1", "act": "text", "text": "typed"}));
+    acts.push(json!({"frame": "ToldPopup#1", "act": "item", "value": 1.0}));
+    acts.extend(["CodeFirst", "CodeFirst", "CodeItem", "CodeItem", "CodeNot", "CodeRow0", "CodeRow1", "CodeRow2", "CodeOpen", "CodeOpen", "CodeClose", "CodeOpen", "ToldSimple"].map(click));
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeEvents.Make", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+    let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+    for p in v["moves"]["played"].as_array().unwrap() {
+        eprintln!("{p}");
+    }
+    for n in v["moves"]["notes"].as_array().unwrap().iter().filter(|n| !n["message"].as_str().unwrap().contains(" tell")) {
+        eprintln!("line {}: {}", n["line"], n["message"]);
+    }
+    let nodes: Vec<&Value> = v["nodes"].as_array().unwrap().iter().filter(|n| n["made"] == true && n["gone"] != true).collect();
+    let mut differ = Vec::new();
+    for f in &tree {
+        let name = f["name"].as_str().unwrap();
+        let Some(n) = nodes.iter().find(|n| n["name"] == f["name"]) else {
+            differ.push(format!("{name}: none here"));
+            continue;
+        };
+        // (`Press` makes the slider's range less, clicks a text: after.)
+        if name == "CodeToldMouse" {
+            continue;
+        }
+        if let Some(text) = f["text"].as_str() {
+            let text = text.split(" CodeSlide:13:20").next().unwrap().replace("ToldSimple:1:0.000::20", "ToldSimple:1:0.000::30");
+            if n["draw"]["text"].as_str().unwrap_or("") != text {
+                differ.push(format!("{name}: {text:?} in the game, here {}", n["draw"]["text"]));
+            }
+            continue;
+        }
+        let rect = |v: &Value| [0, 1, 2, 3].map(|i| v["rect"][i].as_f64().unwrap_or(-1.0));
+        let (g, o) = (rect(f), rect(n));
+        if g.iter().zip(o).any(|(g, o)| (g - o).abs() > 0.0002) || f["visible"] != n["shown"] {
+            differ.push(format!("{name}: game {g:.4?} {}, here {o:.4?} {}", f["visible"], n["shown"]));
+        }
+    }
+    assert!(tree.len() > 45 && differ.is_empty(), "{} of {} differ:\n{}", differ.len(), tree.len(), differ.join("\n"));
+    // Texts in buttons, as seen in the game's picture.
+    let find = |name: &str| v["nodes"].as_array().unwrap().iter().position(|n| n["name"] == name && n["gone"] != true).unwrap();
+    let in_it = |name: &str, part: &str| v["nodes"].as_array().unwrap().iter().find(|n| n["parent"] == find(name) && n["part"] == part).unwrap();
+    assert_eq!(in_it("CodeCount", "ButtonText")["draw"]["text"], "Clicked 3");
+    assert_eq!(in_it("CodeItem", "ButtonText")["draw"]["text"], "Worth 20");
+    assert_eq!(in_it("CodeEdit", "EditTextFrame")["draw"]["text"], "typed");
+    assert_eq!(in_it("CodeOnce", "ButtonText")["draw"]["color"][0], 0.5);
+    let title = v["nodes"].as_array().unwrap().iter().position(|n| n["parent"] == find("ToldPopup") && n["part"] == "PopupTitleFrame").unwrap();
+    assert!(v["nodes"].as_array().unwrap().iter().any(|n| n["parent"] == title && n["draw"]["text"] == "Second"), "{:?}", v["nodes"][find("ToldPopup")]["items"]);
+    assert_eq!(in_it("CodeCheck", "CheckBoxCheckHighlight")["shown"], true);
 }

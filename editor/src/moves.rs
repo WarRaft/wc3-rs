@@ -31,7 +31,11 @@ mod structs;
 mod frames;
 #[path = "moves.own.rs"]
 mod own;
+#[path = "moves.events.rs"]
+mod events;
 
+pub use events::Act;
+pub(crate) use events::control;
 pub use frames::Files;
 pub(crate) use frames::part_key;
 use structs::{Held, TypeCode, Types};
@@ -85,6 +89,8 @@ pub(crate) const ALIGNS: [&str; 6] = ["TOP", "MIDDLE", "BOTTOM", "LEFT", "CENTER
 
 /// As many statements as a function is run.
 const STEPS: usize = 100_000;
+/// As many as one that does nothing with frames is.
+const SHORT: usize = 10_000;
 /// As deep as its functions call each other.
 const DEEP: usize = 32;
 
@@ -107,6 +113,13 @@ enum Val {
     Origin(String),
     /// A struct's instance: which struct, its number (0: none).
     Object(usize, i64),
+    /// One the code made, by when.
+    Trigger(usize),
+    /// A function, by its place (a condition's: the function's).
+    Code(usize),
+    /// `FRAMEEVENT_...`.
+    Event(i64),
+    Player(i64),
 }
 
 impl Val {
@@ -172,6 +185,8 @@ pub(crate) enum Set {
     Level(i64),
     /// A text area's line.
     Add(String),
+    /// A check box clicked.
+    Checked(bool),
     /// The frame shown while the mouse is over it.
     Tip(Key),
     /// Where the light goes, its colour, the ambient one's; None: none.
@@ -186,7 +201,10 @@ type Said = (Span, usize);
 pub(crate) struct Op {
     pub(crate) frame: Key,
     pub(crate) what: What,
+    /// (0: no line's, the player's.)
     pub(crate) line: usize,
+    /// What the player did that it was made for; None: the function's own.
+    by: Option<Rc<str>>,
     /// The native's name.
     pub(crate) name: String,
     /// The function's own statement it was made in (its place among them).
@@ -223,6 +241,10 @@ pub struct Moves {
     /// Where a call put at its end goes (before this line), and how far in.
     end: usize,
     indent: String,
+    /// What the player did, what each ran (for the page).
+    pub(crate) played: Vec<Value>,
+    /// The events the code waits for.
+    waits: events::Waits,
 }
 
 /// A function of the project's.
@@ -300,12 +322,12 @@ impl Code {
 
 /// Which functions make frames or place them, themselves or by what they
 /// call.
-fn touching(all: &[Func]) -> Vec<bool> {
+fn touching(all: &[Func], yes: &dyn Fn(&str) -> bool) -> Vec<bool> {
     let mut callers: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut out = vec![false; all.len()];
     let mut next = Vec::new();
     for (i, f) in all.iter().enumerate() {
-        out[i] = f.calls.iter().any(|n| places(n));
+        out[i] = f.calls.iter().any(|n| yes(n));
         if out[i] {
             next.push(i);
         }
@@ -355,6 +377,7 @@ fn called(e: &Expr, yes: &dyn Fn(&str) -> bool) -> bool {
     let is = match &e.kind {
         ExprKind::Call(name, _) | ExprKind::MethodCall(_, name, _) => yes(name),
         ExprKind::Member(_, name) => yes(&format!("operator {name}")),
+        ExprKind::FuncRef(name) => yes(&format!("function {name}")),
         _ => false,
     };
     is || e.children().iter().any(|c| called(c, yes))
@@ -373,7 +396,7 @@ pub fn list(text: &str, dialect: Dialect) -> Vec<(String, usize)> {
     functions(&program.items, "", &mut all);
     let mut all: Vec<Func> = all.into_iter().map(|(name, f)| Func::new(name, "", f, None)).collect();
     all.extend(structs::own_methods(&program.items));
-    let touching = touching(&all);
+    let touching = touching(&all, &places);
     all.into_iter().zip(touching).filter(|(f, t)| *t && !f.f.sig.name.starts_with("operator")).map(|(f, _)| (f.name, f.f.sig.line)).collect()
 }
 
@@ -459,6 +482,11 @@ struct Run<'a> {
     assumed: Vec<(usize, String)>,
     /// What the frames it makes are by their definitions.
     defs: frames::Defs<'a>,
+    events: events::Events,
+    /// What the player did that's run now.
+    cause: Option<Rc<str>>,
+    /// As many steps as may be run now.
+    limit: usize,
 }
 
 impl<'a> Run<'a> {
@@ -569,7 +597,7 @@ impl<'a> Run<'a> {
         // The variables the function shown can say: its own, globals it
         // sees.
         let seen = |s: &Scope| !s.vars.contains_key(array) && (self.global(name) == name || self.scopes.last().is_some_and(|l| l.library == s.library));
-        if if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(seen) } {
+        if !self.events.playing && if own { self.scopes.len() == 1 } else { self.scopes.first().is_some_and(seen) } {
             let held = v.filter(|v| matches!(v, Val::Frame(_) | Val::Object(..)));
             self.out.vars.push((self.top, name.into(), held));
         }
@@ -626,6 +654,7 @@ impl<'a> Run<'a> {
                     Some(p) => Val::Point(p as u8),
                     None if HOLDS.iter().any(|h| h.0 == name) => Val::Int(HOLDS.iter().find(|h| h.0 == name)?.1),
                     None if name.starts_with("ORIGIN_FRAME_") => Val::Origin(name.clone()),
+                    None if events::named(name).is_some() => Val::Event(events::named(name)?),
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -635,6 +664,7 @@ impl<'a> Run<'a> {
                 let Val::Int(i) = self.value(i, line)?.plain() else { return None };
                 return self.element(name, i, line);
             }
+            ExprKind::FuncRef(name) => Val::Code(self.code(name)?),
             ExprKind::This => self.var("this")??,
             ExprKind::Member(of, name) => return self.member(of, name, None, line),
             ExprKind::Index(of, i) => {
@@ -713,7 +743,7 @@ impl<'a> Run<'a> {
     fn skip(&mut self, bodies: &[&[Stmt]], line: usize, why: &str) {
         let functions = self.functions;
         let touching: HashSet<&str> = functions.iter().zip(&self.touching).filter(|(_, t)| **t).map(|(f, _)| f.f.sig.name.as_str()).collect();
-        if bodies.iter().any(|b| calls(b, &|n| places(n) || touching.contains(&n))) {
+        if bodies.iter().any(|b| calls(b, &|n| places(n) || events::hears(n) || touching.contains(&n))) {
             self.note(line, why);
         }
         bodies.iter().for_each(|b| self.forget(b));
@@ -722,11 +752,13 @@ impl<'a> Run<'a> {
     fn block(&mut self, body: &[Stmt]) -> Flow {
         for (i, s) in body.iter().enumerate() {
             self.steps += 1;
-            if self.steps > STEPS {
-                self.note(s.line(), "too long a loop: not run to its end");
+            if self.steps > self.limit {
+                if self.limit == STEPS {
+                    self.note(s.line(), "too long a loop: not run to its end");
+                }
                 return Flow::Return(None);
             }
-            if self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
+            if !self.events.playing && self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
                 self.top = i;
             }
             if self.scopes.last().is_some_and(|s| s.from.is_none()) {
@@ -838,12 +870,26 @@ impl<'a> Run<'a> {
     /// A call, its value wanted or not.
     fn call(&mut self, name: &str, args: &[Expr], line: usize, wanted: bool) -> Option<Val> {
         if !places(name) {
+            // A method's struct's, said with no `this.`.
+            if let Some(v) = self.own_method(name, args, line) {
+                return v;
+            }
             if let Some(f) = self.function(name) {
+                let given = args.iter().map(|a| self.said(a, line)).collect();
+                let v = args.iter().map(|a| self.value(a, line)).collect();
                 if wanted || self.touching[f] {
-                    let given = args.iter().map(|a| self.said(a, line)).collect();
-                    let v = args.iter().map(|a| self.value(a, line)).collect();
                     return self.run(f, v, given, line, None);
                 }
+                // It only sets things: run if it isn't long.
+                let (steps, limit) = (self.steps, self.limit);
+                self.limit = limit.min(steps + SHORT);
+                self.run(f, v, given, line, None);
+                let over = self.steps > self.limit;
+                self.limit = limit;
+                if !over {
+                    return None;
+                }
+                self.steps = steps;
                 let functions = self.functions;
                 let Func { scope, f, .. } = &functions[f];
                 self.scopes.push(Scope { library: scope.to_string(), vars: locals(f), ..Scope::default() });
@@ -864,6 +910,9 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
+            if let Some(v) = self.trigger(name, &v, line) {
+                return v;
+            }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
             if let Some(Val::Frame(f)) = &got
                 && name == "BlzGetFrameByName"
@@ -885,7 +934,7 @@ impl<'a> Run<'a> {
         let frame = |i: usize| if let Some(Val::Frame(f)) = &v[i] { Some(f.clone()) } else { None };
         let real = |i: usize| v[i].as_ref().and_then(Val::real);
         let here = self.here(line);
-        let op = |run: &mut Self, frame: Key, what: What, said: Vec<Option<Said>>| run.out.ops.push(Op { frame, what, line: here, name: name.into(), top: run.top, said });
+        let op = |run: &mut Self, frame: Key, what: What, said: Vec<Option<Said>>| run.out.ops.push(Op { frame, what, line: here, name: name.into(), top: run.top, by: run.cause.clone(), said });
         let made = match name {
             "BlzLoadTOCFile" => {
                 match text(0) {
@@ -929,7 +978,11 @@ impl<'a> Run<'a> {
             "FrameHold" => int(1).zip(is(2)).map(|(what, on)| (What::Hold(what, on), 1..1)),
             "BlzDestroyFrame" => Some((What::Destroyed, 1..1)),
             "BlzFrameSetParent" => frame(1).map(|p| (What::Parent(p), 1..1)),
-            "BlzFrameSetFocus" | "BlzFrameCageMouse" | "BlzFrameSetTextSizeLimit" | "BlzFrameClick" => return None,
+            "BlzFrameSetFocus" | "BlzFrameCageMouse" | "BlzFrameSetTextSizeLimit" => return None,
+            "BlzFrameClick" => {
+                self.click(&on, false);
+                return None;
+            }
             _ => match name {
                 "BlzFrameSetScale" => real(1).map(Set::Scale),
                 "BlzFrameSetText" => text(1).map(Set::Text),
@@ -957,7 +1010,12 @@ impl<'a> Run<'a> {
             return None;
         };
         let said = said(self, at);
-        op(self, on, what, said);
+        let was = self.now_of(&on, name);
+        op(self, on.clone(), what, said);
+        self.changed(&on, name, was);
+        if name == "BlzDestroyFrame" {
+            self.unheard();
+        }
         None
     }
 }
@@ -1051,7 +1109,7 @@ fn globals(items: &[TopLevel], scope: &str, out: &mut Vec<Global>) {
 
 /// What `function` of `text` does with frames, the project's other files
 /// `others`; `files`: what frames are made of is read from.
-pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], files: Option<Files>) -> Result<Moves, String> {
+pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], files: Option<Files>, acts: &[Act]) -> Result<Moves, String> {
     let program: Program = jass_rs::parse_with(text, dialect).map_err(|e| format!("line {}: {}", e.line, e.message))?;
     let own = Code::of(&program, None);
     let mut all: Vec<Func> = own.functions.iter().chain(others.iter().flat_map(|c| &c.functions)).cloned().collect();
@@ -1085,7 +1143,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
     let tocs: Vec<String> = own.tocs.iter().chain(others.iter().flat_map(|c| &c.tocs)).cloned().collect();
     let mut run = Run {
         functions: &all,
-        touching: touching(&all),
+        touching: touching(&all, &|n| places(n) || events::hears(n)),
         globals: HashMap::new(),
         private,
         declared: HashMap::new(),
@@ -1101,6 +1159,9 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         line: 0,
         assumed: Vec::new(),
         defs: frames::Defs::new(files, tocs.clone()),
+        events: events::Events::default(),
+        cause: None,
+        limit: STEPS,
     };
     for (name, g) in &named {
         let scope = &name[..name.len() - g.name.len()];
@@ -1137,6 +1198,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
     }
     run.scopes.push(scope);
     run.block(&f.body);
+    run.play(acts, f.sig.line);
     for (line, name) in std::mem::take(&mut run.assumed) {
         run.note(line, &format!("{name} as it's declared: other code sets it too"));
     }
@@ -1246,7 +1308,7 @@ impl Moves {
     fn with_tocs(mut self, tocs: Vec<String>) -> Moves {
         let new: Vec<String> = tocs.into_iter().filter(|t| !self.ops.iter().any(|o| matches!(&o.what, What::Toc(p) if p.eq_ignore_ascii_case(t)))).collect();
         for path in new {
-            self.ops.insert(0, Op { frame: String::new(), what: What::Toc(path), line: 0, name: "BlzLoadTOCFile".into(), top: 0, said: Vec::new() });
+            self.ops.insert(0, Op { frame: String::new(), what: What::Toc(path), line: 0, name: "BlzLoadTOCFile".into(), top: 0, by: None, said: Vec::new() });
         }
         self
     }
@@ -1321,7 +1383,7 @@ impl Moves {
                 // The game sets its place, not its size.
                 _ => false,
             });
-            if node.is_none_or(|i| nodes[i]["made"] != true) && !out.iter().any(|o| o["line"] == op.line && o["code"] == op.frame) {
+            if op.line > 0 && node.is_none_or(|i| nodes[i]["made"] != true) && !out.iter().any(|o| o["line"] == op.line && o["code"] == op.frame) {
                 out.push(json!({"line": op.line, "code": op.frame, "node": node, "undone": undone}));
             }
             let Some(i) = node else { continue };
@@ -1374,6 +1436,9 @@ impl Moves {
                     }
                 }
                 What::Set(set) => {
+                    if let Set::Text(t) = set {
+                        nodes[i]["typed"] = json!(t);
+                    }
                     if let Some(made) = made.as_deref_mut() {
                         let tip = if let Set::Tip(t) = set { by.get(t).copied() } else { None };
                         made.set(nodes, i, set, tip, &op.name, op.line, at);
@@ -1382,7 +1447,7 @@ impl Moves {
                 What::Toc(_) | What::Made(..) => {}
             }
             let n = &mut nodes[i];
-            if !n["moved"].as_array().is_some_and(|m| m.iter().any(|l| *l == op.line)) {
+            if op.line > 0 && !n["moved"].as_array().is_some_and(|m| m.iter().any(|l| *l == op.line)) {
                 match n["moved"].as_array_mut() {
                     Some(m) => m.push(json!(op.line)),
                     None => n["moved"] = json!([op.line]),
@@ -1396,6 +1461,15 @@ impl Moves {
         }
         // How code says those it made, where a call would be put.
         let by = by_code(nodes);
+        let ids = events::ids(&self.ops);
+        for n in nodes.iter_mut() {
+            // (The game's own's are by what they're asked by.)
+            let key = n["key"].as_str().or(n["code"].as_str()).unwrap_or_default().to_string();
+            let waits: Vec<Value> = self.waits.iter().filter(|w| w.0 == key).map(|w| json!({"event": w.1, "name": events::name_of(w.1), "line": w.2, "functions": w.3})).collect();
+            n["id"] = json!(if n["made"] == true { events::id(&ids, &key) } else { Some(key).filter(|k| !k.is_empty()) });
+            n["mouse"] = json!(n["part"].is_null() && n["kind"].as_str().is_some_and(control));
+            n["waits"] = json!(waits);
+        }
         let said: Vec<Option<String>> = (0..nodes.len()).map(|i| self.expr(nodes, i, &by)).collect();
         for (n, code) in nodes.iter_mut().zip(said).filter(|(n, _)| n["made"] == true) {
             n["code"] = json!(code);
@@ -1553,6 +1627,17 @@ impl Moves {
             if is && self.undone(n, what) {
                 added.push(format!("call FrameHold({code}, {name}, true)"));
             }
+        }
+        // What an event's triggers say would be said over it again.
+        let last = |is: &dyn Fn(&What) -> bool| self.ops_of(n).rev().find(|o| is(&o.what));
+        let of = [
+            (added.iter().any(|a| a.contains("SetPoint(") || a.contains("SetAbsPoint(")), last(&|w| matches!(w, What::Clear | What::Point(..) | What::All(_)))),
+            (size.iter().any(Option::is_some) && added.iter().any(|a| a.contains("SetSize(")), last(&|w| matches!(w, What::Size(_)))),
+            (added.iter().any(|a| a.contains("SetVisible(")), last(&|w| matches!(w, What::Visible(_)))),
+            (!added.is_empty(), last(&|w| matches!(w, What::Made(..)))),
+        ];
+        if let Some((by, line)) = of.iter().filter(|o| o.0).find_map(|o| o.1.and_then(|o| o.by.as_ref().map(|b| (b, o.line)))) {
+            return Err(format!("line {line} says it, run by {by}: change it there"));
         }
         if !added.is_empty() {
             let text = added.iter().map(|a| format!("{}{a}\n", self.indent)).collect();

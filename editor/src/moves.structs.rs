@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use jass_rs::ast::{Access, BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Stmt, StructMember, TopLevel, all_members};
+use jass_rs::ast::{Access, BinOp, Expr, ExprKind, FunctionDecl, GlobalDecl, Span, Stmt, StructMember, TopLevel, all_members};
 
 use super::{Func, Key, Run, Scope, Val, binary};
 
@@ -211,7 +211,7 @@ pub(super) fn elsewhere(all: &[Func], at: usize) -> HashSet<&str> {
     let mut next = vec![at];
     come[at] = true;
     while let Some(i) = next.pop() {
-        for &c in all[i].calls.iter().filter_map(|n| named.get(n.as_str())).flatten() {
+        for &c in all[i].calls.iter().filter_map(|n| named.get(n.strip_prefix("function ").map_or(n.as_str(), |f| f.rsplit('.').next().unwrap_or(f)))).flatten() {
             if !come[c] {
                 come[c] = true;
                 next.push(c);
@@ -296,7 +296,7 @@ impl Types {
         self.line(class).into_iter().find(|c| self.all[*c].fields.contains_key(name))
     }
 
-    fn method(&self, class: usize, name: &str) -> Option<usize> {
+    pub(super) fn method(&self, class: usize, name: &str) -> Option<usize> {
         self.line(class).into_iter().find_map(|c| self.all[c].methods.get(name).copied())
     }
 
@@ -391,7 +391,7 @@ impl Run<'_> {
         let (decl, scope) = self.types.all[c].fields[name.split('[').next().unwrap_or(name)].clone();
         let v = self.typed(&decl.type_name, Some(c), &scope, v);
         let frame = if let Some(Val::Frame(f)) = &v { Some(f.clone()) } else { None };
-        if frame.is_some() || decl.type_name == "framehandle" {
+        if !self.events.playing && (frame.is_some() || decl.type_name == "framehandle") {
             let id = if decl.modifiers.is_static { 0 } else { id };
             let private = decl.modifiers.access == Access::Private;
             self.out.held.push(Held { top: self.top, class: c, root: self.types.root(c), id, name: name.into(), private, frame, of: None, sees: false, family: Vec::new() });
@@ -579,6 +579,18 @@ impl Run<'_> {
         }
         let delegates = if deep < 8 { self.delegates(class, id) } else { Vec::new() };
         delegates.into_iter().any(|(c, i)| self.set_of(Of::Object(c, i), name, index, v.clone(), line, deep + 1))
+    }
+
+    /// `name(args)` in a struct's method; None: the struct has none such.
+    pub(super) fn own_method(&mut self, name: &str, args: &[Expr], line: usize) -> Option<Option<Val>> {
+        let class = self.class()?;
+        if self.types.method(class, name).is_none() && name != "allocate" {
+            return None;
+        }
+        let this = self.scopes.last().is_some_and(|s| s.vars.contains_key("this"));
+        let span = Span { start_line: line, start_col: 1, end_line: line, end_col: 1 };
+        let of = Expr { kind: if this { ExprKind::This } else { ExprKind::ThisType }, span };
+        Some(self.method_call(&of, name, args, line))
     }
 
     /// `of.name(args)`.
