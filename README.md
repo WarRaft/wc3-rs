@@ -37,7 +37,6 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   - `extension/` — `extension.js`, `world-editor.js`, `model-viewer.js`,
     `ai-editor.js`, `storage-explorer.js`, `webview/`, `syntaxes/`,
     `e2e/` (`run.js`, `suite.js`), `bin/` (the built `wc3-*`).
-  - `CJASS.md` — cJass's manual.
 - **Build:** `server/build-mac.sh` (this Mac only, quick),
   `server/build.sh` (macOS universal, Linux, Windows into
   `extension/bin/`), `server/build-conf.sh` (one-time toolchain setup),
@@ -688,7 +687,7 @@ come as an event, the server not kept waiting.
 
 ### cJass's features
 
-cJass ([`CJASS.md`](CJASS.md), its manual) puts itself into every
+cJass (the sections below: AdicHelper's `cJass Manual.html`) puts itself into every
 dialect, so `[cjass] enable=0` by default; on, every feature is on unless
 its key turns it off. What jass-vm already reads has no key: `call`,
 `set`, `local` left out, locals anywhere, `!`, `&&`, `||`, `+=`, `-=`
@@ -1794,9 +1793,17 @@ the browser.
   no number is refused, with the line. `GetLocalPlayer` is the player
   whose console it is. Checked against the game: wc3-run's
   `tests/maps/code-events` (`fdf-models.sh <game> <out> code-events`,
-  `CODE_EVENTS_TREE=<out>/tree.json cargo test codes_events`). Not run:
-  timers, other events' triggers, what follows a wait at its time (at
-  once, said); hashtables aren't known.
+  `CODE_EVENTS_TREE=<out>/tree.json cargo test codes_events`). **Timers**
+  (`moves.timers.rs`): those of 0 fire as the function's done, the others
+  as the time goes on ("Run timers", or "Next timer" to the next one);
+  the time is one of the things done, kept and done again as the clicks;
+  5000 fire at most, said. As 1.26a has them: of one time in the order
+  they're started, a timer's triggers before its function; a periodic one
+  of 0 fires each 0.0001; one let go after a pause fires at what was left,
+  once more after its whole time, and stops, periodic or not. Checked:
+  wc3-run's `tests/maps/code-timers` (`CODE_TIMERS_TREE`). Not run:
+  other events' triggers, what follows a wait at its time (at once,
+  said); hashtables aren't known.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin

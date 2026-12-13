@@ -47,7 +47,7 @@ const EVENTS: [(i64, &str); 16] = [
 ];
 
 /// What a function that makes triggers calls.
-const CALLS: [&str; 9] = ["CreateTrigger", "DestroyTrigger", "EnableTrigger", "DisableTrigger", "TriggerAddAction", "TriggerAddCondition", "TriggerExecute", "TriggerEvaluate", "BlzTriggerRegisterFrameEvent"];
+const CALLS: [&str; 13] = ["CreateTimer", "TimerStart", "TriggerRegisterTimerEvent", "TriggerRegisterTimerExpireEvent", "CreateTrigger", "DestroyTrigger", "EnableTrigger", "DisableTrigger", "TriggerAddAction", "TriggerAddCondition", "TriggerExecute", "TriggerEvaluate", "BlzTriggerRegisterFrameEvent"];
 
 pub(super) fn hears(name: &str) -> bool {
     CALLS.contains(&name)
@@ -108,7 +108,7 @@ struct Heard {
 
 /// An event told.
 #[derive(Debug, Clone)]
-struct Event {
+pub(super) struct Event {
     frame: Key,
     event: i64,
     value: f64,
@@ -121,10 +121,15 @@ pub(super) struct Events {
     heard: Vec<Heard>,
     /// Told, their triggers not run yet.
     told: VecDeque<Event>,
-    /// Whose triggers run now, and which one.
-    now: Vec<(Event, usize)>,
+    /// Whose triggers run now.
+    now: Vec<Event>,
     running: Vec<usize>,
     checked: HashSet<Key>,
+    /// What the player did that's run: how it's said, what tells it from
+    /// others.
+    by: Option<(String, String)>,
+    /// How many times each line was run, by what ran it.
+    runs: HashMap<String, HashMap<usize, usize>>,
     /// What the player did is run: not the function itself.
     pub(super) playing: bool,
 }
@@ -251,10 +256,10 @@ impl Run<'_> {
             "GetTriggeringTrigger" => e.running.last().map(|t| Val::Trigger(*t)),
             "ConvertFrameEventType" => if let Some(Val::Int(i)) = first { Some(Val::Event(i)) } else { None },
             "GetHandleId" => if let Some(Val::Event(i)) = first { Some(Val::Int(i)) } else { return None },
-            "BlzGetTriggerFrame" => e.now.last().map(|n| Val::Frame(n.0.frame.clone())),
-            "BlzGetTriggerFrameEvent" => e.now.last().map(|n| Val::Event(n.0.event)),
-            "BlzGetTriggerFrameValue" => e.now.last().map(|n| Val::Real(n.0.value)),
-            "BlzGetTriggerFrameText" => e.now.last().map(|n| Val::Text(n.0.text.clone())),
+            "BlzGetTriggerFrame" => e.now.last().map(|n| Val::Frame(n.frame.clone())),
+            "BlzGetTriggerFrameEvent" => e.now.last().map(|n| Val::Event(n.event)),
+            "BlzGetTriggerFrameValue" => e.now.last().map(|n| Val::Real(n.value)),
+            "BlzGetTriggerFrameText" => e.now.last().map(|n| Val::Text(n.text.clone())),
             // The map's as the player seen has it.
             "GetLocalPlayer" => self.defs.viewer().map(Val::Player),
             "GetTriggerPlayer" if !e.now.is_empty() => self.defs.viewer().map(Val::Player),
@@ -394,44 +399,73 @@ impl Run<'_> {
     }
 
     /// What the player did, after the function, one by one: what's told
-    /// run, its calls put after the function's.
+    /// run, its calls put after the function's. The timers of 0 are run
+    /// before any.
     pub(super) fn play(&mut self, acts: &[Act], line: usize) {
         self.events.playing = true;
         self.top = self.out.top.len().saturating_sub(1);
         let own = std::mem::take(&mut self.out.runs);
-        // A line is run as many times as by what ran it: the same click
-        // again isn't another time.
-        let mut by: HashMap<(String, String), HashMap<usize, usize>> = HashMap::new();
         // (What the function itself told.)
-        self.turns(line, "the function's own");
+        self.turns(line);
+        self.at_once(line);
         let runs = std::mem::take(&mut self.out.played);
         if !runs.is_empty() {
             self.out.played.push(json!({"act": "start", "why": null, "ran": runs}));
         }
-        by.insert(Default::default(), std::mem::take(&mut self.out.runs));
         for a in acts {
             let label = a.frame.split('#').next().filter(|n| !n.is_empty()).unwrap_or(&a.frame).to_string();
             let ran = self.out.played.len();
-            let why = match self.frame_of(&a.frame) {
-                None => Some("it isn't there"),
-                Some(f) => self.played(a, &f),
-            };
-            let told: Vec<String> = self.events.told.iter().map(|e| name_of(e.event)).collect();
-            self.turns(line, &format!("{label}'s {}", a.act));
-            let runs = self.out.played.split_off(ran);
-            self.out.played.push(json!({"frame": label, "act": a.act, "value": a.value, "text": a.text, "why": why, "told": told, "ran": runs}));
-            let of = by.entry((a.frame.clone(), a.act.clone())).or_default();
-            for (l, n) in std::mem::take(&mut self.out.runs) {
-                let most = of.entry(l).or_default();
-                *most = n.max(*most);
+            let mut why = None;
+            if a.act == "time" {
+                self.until(self.timers.clock + a.value, line);
+            } else {
+                why = match self.frame_of(&a.frame) {
+                    None => Some("it isn't there"),
+                    Some(f) => self.played(a, &f),
+                };
+                self.events.by = Some((format!("{label}'s {}", a.act), format!("{} {}", a.frame, a.act)));
+                self.turns(line);
+                self.events.by = None;
             }
+            let runs = self.out.played.split_off(ran);
+            self.out.played.push(json!({"frame": label, "act": a.act, "value": a.value, "text": a.text, "why": why, "ran": runs}));
         }
         self.out.runs = own;
-        for (l, n) in by.into_values().flatten() {
+        for (l, n) in std::mem::take(&mut self.events.runs).into_values().flatten() {
             *self.out.runs.entry(l).or_default() += n;
         }
         let heard: Vec<Heard> = self.events.heard.iter().filter(|h| !self.events.triggers[h.trigger].gone).cloned().collect();
         self.out.waits = heard.into_iter().map(|h| (h.frame, h.event, h.line, self.names(h.trigger))).collect();
+        self.out.timers = self.pending();
+        self.out.time = self.timers.clock;
+    }
+
+    /// What's run now is run by this.
+    pub(super) fn begin(&mut self, by: &str) {
+        self.steps = 0;
+        self.cause = Some(by.into());
+    }
+
+    /// Done. A line is run as many times as by what ran it: the same click
+    /// again, the same timer's function, isn't another time.
+    pub(super) fn ended(&mut self, by: &str) {
+        self.cause = None;
+        let of = self.events.runs.entry(by.into()).or_default();
+        for (l, n) in std::mem::take(&mut self.out.runs) {
+            let most = of.entry(l).or_default();
+            *most = n.max(*most);
+        }
+    }
+
+    /// Functions run, for the page: the same again is counted.
+    pub(super) fn ran(&mut self, event: &str, functions: Vec<Value>, why: Option<&str>) {
+        let of = json!({"event": event, "functions": functions, "why": why});
+        let same = |p: &&mut Value| ["event", "functions", "why"].iter().all(|k| p[*k] == of[*k]);
+        // (What's done before has no event of its own.)
+        match self.out.played.iter_mut().rev().take_while(|p| p["event"].is_string()).find(same).filter(|_| event == "a timer") {
+            Some(p) => p["times"] = json!(p["times"].as_u64().unwrap_or(1) + 1),
+            None => self.out.played.push(of),
+        }
     }
 
     /// One: what it changes, what's told; why nothing is.
@@ -476,16 +510,50 @@ impl Run<'_> {
         None
     }
 
-    /// A trigger's functions, for the page.
-    fn names(&self, t: usize) -> Vec<Value> {
+    /// A function, for the page.
+    pub(super) fn name(&self, f: usize) -> Value {
+        let f = &self.functions[f];
+        json!({"name": f.name, "line": f.file.is_none().then_some(f.f.sig.line)})
+    }
+
+    /// A trigger's functions.
+    pub(super) fn names(&self, t: usize) -> Vec<Value> {
         let t = &self.events.triggers[t];
-        t.actions.iter().chain(&t.conditions).map(|f| &self.functions[*f]).map(|f| json!({"name": f.name, "line": f.file.is_none().then_some(f.f.sig.line)})).collect()
+        t.actions.iter().chain(&t.conditions).map(|f| self.name(*f)).collect()
+    }
+
+    /// A trigger run, if it's on and its conditions hold: `event`'s, a
+    /// frame's `told`; registered at `line`.
+    pub(super) fn run_trigger(&mut self, event: &str, t: usize, line: usize, told: Option<&Event>) {
+        if self.events.triggers[t].gone || self.events.triggers[t].off {
+            return;
+        }
+        let names = self.names(t);
+        let (by, key) = match (&self.events.by, told) {
+            (Some(by), _) => by.clone(),
+            (None, Some(e)) => (format!("{event} told by the code"), format!("{} {event}", e.frame)),
+            (None, None) => ("a timer's trigger".into(), format!("trigger {t}")),
+        };
+        self.begin(&by);
+        if let Some(e) = told {
+            self.events.now.push(e.clone());
+        }
+        match self.holds(t, line) {
+            Some(true) => {
+                self.act(t, line);
+                self.ran(event, names, None);
+            }
+            Some(false) => self.ran(event, names, Some("its condition is false")),
+            None => self.note(line, "its trigger's condition isn't known without the game: not run here"),
+        }
+        if told.is_some() {
+            self.events.now.pop();
+        }
+        self.ended(&key);
     }
 
     /// The triggers of what's told run, and of what they tell.
-    fn turns(&mut self, line: usize, by: &str) {
-        self.steps = 0;
-        self.cause = Some(by.into());
+    pub(super) fn turns(&mut self, line: usize) {
         let mut turns = 0;
         while let Some(e) = self.events.told.pop_front() {
             turns += 1;
@@ -496,23 +564,8 @@ impl Run<'_> {
             }
             let all: Vec<Heard> = self.events.heard.iter().filter(|h| h.event == e.event && h.frame == e.frame).cloned().collect();
             for h in all {
-                let t = &self.events.triggers[h.trigger];
-                if t.gone || t.off {
-                    continue;
-                }
-                let names = self.names(h.trigger);
-                self.events.now.push((e.clone(), h.trigger));
-                match self.holds(h.trigger, h.line) {
-                    Some(true) => {
-                        self.act(h.trigger, h.line);
-                        self.out.played.push(json!({"event": name_of(e.event), "functions": names}));
-                    }
-                    Some(false) => self.out.played.push(json!({"event": name_of(e.event), "functions": names, "why": "its condition is false"})),
-                    None => self.note(h.line, "its trigger's condition isn't known without the game: not run here"),
-                }
-                self.events.now.pop();
+                self.run_trigger(&name_of(e.event), h.trigger, h.line, Some(&e));
             }
         }
-        self.cause = None;
     }
 }

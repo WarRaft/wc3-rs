@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-events']
+const CURRENT = ['code-timers', 'code-events']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,39 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-timers', run: async () => {
+            log('Console: the timers a map\'s code starts (wc3-run\'s code-timers): those of 0 fired, the next one by its button, the time run')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-timers')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            check(view.movers.some(m => m.name === 'CodeTimers.Start'), `one that only starts a timer is there: ${view.movers.map(m => m.name)}`)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeTimers.Start'})
+            const find = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)
+            const order = () => find('CodeToldOrder').draw.text
+            check(order() === ' z w x', `those of 0 fired: ${order()}`)
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            for (let i = 0; i < 12 && !/p1/.test(order()); i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: 'CodeMover', press: 'next'})
+                await until(() => view.data.moves.time > was, 'the next timer fired')
+            }
+            check(order() === ' z w x p1', `one by one: ${order()}`)
+            check(view.played.length === 1, 'the time is one thing done')
+            await view.post({type: 'test', name: 'CodeMover', press: 'run'})
+            await until(() => view.data.moves.time > 1.5, 'the time run')
+            await shot('code-timers')
+            const [l] = find('CodeMover').rect
+            check(Math.abs(l - 0.25) < 1e-4 && order() === ' z w x p1 p2 p3 a b p4', `fired: ${l}, ${order()}`)
+            await view.post({type: 'test', name: 'CodeMover', press: 'run'})
+            await sleep(500)
+            await view.said({type: 'over'})
+            await until(() => order() === ' z w x' && view.data.moves.time < 0.01, 'started over')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-events', run: async () => {
             log('Console: the frames a map\'s code makes clicked, turned, typed in: its triggers run (wc3-run\'s code-events); the text changed, done again by it')

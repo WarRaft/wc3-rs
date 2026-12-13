@@ -442,5 +442,5 @@ endlibrary
     let m = run(&code.replace("TOPLEFT, 0.1, 0.5)", "TOPLEFT, 0.05 * 2, 0.5)"));
     let mut n = nodes();
     m.apply(&mut n, None);
-    assert_eq!(m.place(&n, &change(0.3)).unwrap_err(), "line 9 says it, run by Go's click: change it there");
+    assert_eq!(m.place(&n, &change(0.3)).unwrap_err(), "line 9 says it, run by Go's click: change it there, or say its function in \"Frames by\"");
 }

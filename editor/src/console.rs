@@ -870,7 +870,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         let calls = m.apply(&mut s.nodes, Some(&mut made));
         let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
         notes.sort_by_key(|n| n.0);
-        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
+        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "timers": m.timers, "time": m.time, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
     });
 
     let units: Vec<Value> = map

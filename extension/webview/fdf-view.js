@@ -548,14 +548,25 @@
         else say(`${label(n)}: no trigger waits for its click`)
     }
 
+    const short = (/** @type {number} */ v) => String(Math.round(v * 1000) / 1000)
+    /** The time gone on. */
+    const wait = (/** @type {number} */ value) => vscode.postMessage({type: 'play', act: {frame: '', act: 'time', value}})
+    /** The clock run: as much as there's been, while a timer's to fire. */
+    let since = 0
+    setInterval(() => {
+        const now = performance.now()
+        if ($('run')?.checked && data.moves?.timers?.length && since) wait((now - since) / 1000)
+        since = now
+    }, 100)
+
     /** What the player did (the function's own events aside). */
     const acts = () => (data.moves?.played ?? []).filter((/** @type {any} */ p) => p.act !== 'start')
 
     /** What one thing done came to. */
     function came(/** @type {any} */ p) {
-        const did = p.act === 'start' ? 'the function itself' : `${p.frame}: ${p.act}${p.act === 'value' || p.act === 'item' || p.act === 'wheel' ? ` ${num(p.value)}` : ''}${p.act === 'text' ? ` "${p.text}"` : ''}`
-        const ran = p.ran.map((/** @type {any} */ r) => `${r.event}: ${r.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'}${r.why ? ` (not run: ${r.why})` : ''}`)
-        return `${did}${p.why ? ` (${p.why})` : ''}${ran.length ? ` → ${ran.join('; ')}` : p.why ? '' : ' → no trigger run'}`
+        const did = p.act === 'time' ? `${num(p.value)} s` : p.act === 'start' ? 'the function itself' : `${p.frame}: ${p.act}${p.act === 'value' || p.act === 'item' || p.act === 'wheel' ? ` ${num(p.value)}` : ''}${p.act === 'text' ? ` "${p.text}"` : ''}`
+        const ran = p.ran.map((/** @type {any} */ r) => `${r.event}: ${r.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'}${r.times ? ` ×${r.times}` : ''}${r.why ? ` (not run: ${r.why})` : ''}`)
+        return `${did}${p.why ? ` (${p.why})` : ''}${ran.length ? ` → ${ran.join('; ')}` : p.why ? '' : p.act === 'time' ? ' → no timer fired' : ' → no trigger run'}`
     }
 
     /** What the function does here, none picked: its calls, what isn't known. */
@@ -573,6 +584,7 @@
             if (f) row(f.line, `${i + start}. ${came(p)}`, '')
             else root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: `${i + start}. ${came(p)}`}))
         })
+        for (const t of data.moves.timers) row(t.line, `in ${short(t.in)} s${t.every ? `, every ${short(t.every)}` : ''}: ${t.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ')}`, '')
         for (const n of data.moves.notes) row(n.line, n.message, 'wants')
         for (const c of data.moves.calls) {
             if (c.undone) row(c.line, 'not held: the game sets it again whenever a unit is selected', 'wants')
@@ -869,6 +881,7 @@
         const o = $('mover').selectedOptions[0].dataset
         vscode.postMessage({type: 'mover', file: o.file, name: o.name, make: !!o.make})
     })
+    $('next')?.addEventListener('click', () => data.moves?.timers?.length && wait(data.moves.timers[0].in))
     $('over')?.addEventListener('click', () => vscode.postMessage({type: 'over'}))
     // Turned on: what's done is told where a frame's picked otherwise.
     $('play')?.addEventListener('change', () => pick(-1))
@@ -887,7 +900,23 @@
         return best
     }
 
+    // What's clicked beside stays under the mouse till it's let go.
+    let holding = false
+    /** @type {any} */
+    let kept = null
+    document.querySelector('.side')?.addEventListener('mousedown', () => holding = true)
+    window.addEventListener('mouseup', () => {
+        holding = false
+        const m = kept
+        kept = null
+        if (m) setTimeout(() => window.postMessage(m))
+    })
+
     window.addEventListener('message', async ({data: m}) => {
+        if (holding && m.type === 'frames') {
+            kept = {...m, anew: m.anew || kept?.anew}
+            return
+        }
         switch (m.type) {
             case 'frames': {
                 // The same one picked still: by its place in the tree of the same frame.
@@ -900,6 +929,14 @@
                 if (pulled < 0) pulling = null
                 putAgain()
                 if (pulled >= 0 && data.nodes[pulled].bar.value !== hand) put(data.nodes[pulled], hand)
+                if ($('next')) {
+                    const first = data.moves?.timers?.[0]
+                    $('next').hidden = !first
+                    if (first) {
+                        $('next').textContent = `Next timer: ${short(first.in)} s`
+                        $('next').title = `The time put on to it: ${first.functions.map((/** @type {any} */ f) => f.name).join(', ')}\nIt's ${short(data.moves.time)} s now`
+                    }
+                }
                 if ($('over')) {
                     const all = acts()
                     $('over').hidden = !all.length
@@ -982,6 +1019,7 @@
                 const box = screen.getBoundingClientRect()
                 const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
                 // The player's: clicked, with "Play".
+                if (m.press) return void $(m.press).click()
                 if (m.play) {
                     const was = $('play').checked
                     $('play').checked = true

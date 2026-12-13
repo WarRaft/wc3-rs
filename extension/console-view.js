@@ -65,6 +65,8 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <label title="The function of the map's code whose frames are shown: those it makes, the game's it moves; moved here, its calls are changed">Frames by <select id="mover"></select></label>
 <button id="code" title="The function in its file">Code</button>
 <label title="The mouse is the player's: a frame under it is clicked, not picked, and the triggers the function registers for it (BlzTriggerRegisterFrameEvent) run"><input type="checkbox" id="play">Play</label>
+<label title="The time goes on: the timers the function starts fire (those of 0 are fired already)"><input type="checkbox" id="run">Run timers</label>
+<button id="next" hidden></button>
 <button id="over" hidden title="What was clicked, turned and typed here forgotten: the frames as the function leaves them"></button>
 <label title="Every frame's border"><input type="checkbox" id="borders">Borders</label>
 <label title="The hour the clock shows (0 to 24)">Time of day <input type="number" id="hour" min="0" max="24" step="0.5" value="12"></label>
@@ -272,7 +274,8 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
             // on; `quiet`: nothing waits for it, the page has shown it.
             case 'play': {
                 const last = this.played.at(-1)
-                if (m.more && last?.frame === m.act.frame && last.act === m.act.act) last.value = m.act.value
+                if (m.act.act === 'time' && last?.act === 'time') last.value += m.act.value
+                else if (m.more && last?.frame === m.act.frame && last.act === m.act.act) last.value = m.act.value
                 else this.played.push(m.act)
                 return m.quiet ? undefined : this.follow()
             }

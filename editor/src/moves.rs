@@ -33,6 +33,8 @@ mod frames;
 mod own;
 #[path = "moves.events.rs"]
 mod events;
+#[path = "moves.timers.rs"]
+mod timers;
 
 pub use events::Act;
 pub(crate) use events::control;
@@ -115,6 +117,7 @@ enum Val {
     Object(usize, i64),
     /// One the code made, by when.
     Trigger(usize),
+    Timer(usize),
     /// A function, by its place (a condition's: the function's).
     Code(usize),
     /// `FRAMEEVENT_...`.
@@ -245,6 +248,9 @@ pub struct Moves {
     pub(crate) played: Vec<Value>,
     /// The events the code waits for.
     waits: events::Waits,
+    /// The timers running (for the page), the time there is.
+    pub(crate) timers: Vec<Value>,
+    pub(crate) time: f64,
 }
 
 /// A function of the project's.
@@ -334,7 +340,10 @@ fn touching(all: &[Func], yes: &dyn Fn(&str) -> bool) -> Vec<bool> {
         f.calls.iter().for_each(|n| callers.entry(n).or_default().push(i));
     }
     while let Some(i) = next.pop() {
-        for &c in callers.get(all[i].f.sig.name.as_str()).into_iter().flatten() {
+        // (Said as a function's, a struct's: `function S.m`.)
+        let own = &all[i].f.sig.name;
+        let given = callers.iter().filter(|(n, _)| n.strip_prefix("function ").is_some_and(|f| f.rsplit('.').next() == Some(own))).flat_map(|c| c.1);
+        for &c in callers.get(own.as_str()).into_iter().flatten().chain(given) {
             if !out[c] {
                 out[c] = true;
                 next.push(c);
@@ -483,6 +492,7 @@ struct Run<'a> {
     /// What the frames it makes are by their definitions.
     defs: frames::Defs<'a>,
     events: events::Events,
+    timers: timers::Timers,
     /// What the player did that's run now.
     cause: Option<Rc<str>>,
     /// As many steps as may be run now.
@@ -910,12 +920,13 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
-            if let Some(v) = self.trigger(name, &v, line) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
             if let Some(Val::Frame(f)) = &got
                 && name == "BlzGetFrameByName"
+                && !self.events.playing
                 && self.late(f)
             {
                 self.note(line, &format!("{f} is null in the map's initialization: the game makes it after"));
@@ -1160,6 +1171,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         assumed: Vec::new(),
         defs: frames::Defs::new(files, tocs.clone()),
         events: events::Events::default(),
+        timers: timers::Timers::default(),
         cause: None,
         limit: STEPS,
     };
@@ -1637,7 +1649,7 @@ impl Moves {
             (!added.is_empty(), last(&|w| matches!(w, What::Made(..)))),
         ];
         if let Some((by, line)) = of.iter().filter(|o| o.0).find_map(|o| o.1.and_then(|o| o.by.as_ref().map(|b| (b, o.line)))) {
-            return Err(format!("line {line} says it, run by {by}: change it there"));
+            return Err(format!("line {line} says it, run by {by}: change it there, or say its function in \"Frames by\""));
         }
         if !added.is_empty() {
             let text = added.iter().map(|a| format!("{}{a}\n", self.indent)).collect();

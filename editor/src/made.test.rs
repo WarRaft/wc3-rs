@@ -251,3 +251,48 @@ fn the_codes_events_are_the_games() {
     assert!(v["nodes"].as_array().unwrap().iter().any(|n| n["parent"] == title && n["draw"]["text"] == "Second"), "{:?}", v["nodes"][find("ToldPopup")]["items"]);
     assert_eq!(in_it("CodeCheck", "CheckBoxCheckHighlight")["shown"], true);
 }
+
+/// The timers of wc3-run's `tests/maps/code-timers`, against the game's
+/// tree after (`fdf-models.sh <game> <out> code-timers`, its `tree.json`
+/// where `CODE_TIMERS_TREE` says).
+#[test]
+fn the_codes_timers_are_the_games() {
+    let Some(tree_file) = std::env::var_os("CODE_TIMERS_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_TIMERS_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-timers").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let run = |times: &[f64]| {
+        let acts: Vec<Value> = times.iter().map(|t| json!({"frame": "", "act": "time", "value": t})).collect();
+        let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeTimers.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+        crate::console::view(&game, &map, None, "", "", Some(&moves))
+    };
+    let of = |v: &Value, name: &str| v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == name).cloned().unwrap();
+    // In one go, or by parts.
+    for times in [vec![4.0], vec![0.1; 40]] {
+        let v = run(&times);
+        assert_eq!(v["moves"]["notes"], json!([]));
+        let mut differ = Vec::new();
+        for f in &tree {
+            let n = of(&v, f["name"].as_str().unwrap());
+            let same = match f["text"].as_str() {
+                Some(t) => n["draw"]["text"] == t,
+                None if f["name"] == "CodeMover" => (0..4).all(|k| (f["rect"][k].as_f64().unwrap() - n["rect"][k].as_f64().unwrap()).abs() < 2e-4),
+                None => true,
+            };
+            if !same {
+                differ.push(format!("{}: {} {} in the game, here {} {}", f["name"], f["text"], f["rect"], n["draw"]["text"], n["rect"]));
+            }
+        }
+        assert!(tree.len() == 11 && differ.is_empty(), "{}", differ.join("\n"));
+        // (Its trigger is off: it goes on.)
+        let left = v["moves"]["timers"].as_array().unwrap();
+        assert!(left.len() == 1 && left[0]["every"] == 0.5, "{left:?}");
+    }
+    // None gone on: those of 0 are run, the others wait.
+    let v = run(&[]);
+    assert_eq!(of(&v, "CodeToldOrder")["draw"]["text"], " z w x");
+    assert!(v["moves"]["timers"].as_array().unwrap().iter().any(|t| t["every"].as_f64().is_some_and(|e| (e - 0.03).abs() < 1e-6)));
+}
