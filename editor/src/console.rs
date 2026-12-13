@@ -1232,7 +1232,10 @@ impl Screen<'_> {
     /// What covers the inventory.
     fn no_items(&mut self, bar: usize) {
         let cover = self.add(Some(bar), "SIMPLEFRAME", "", &[(BOTTOMRIGHT, 0, BOTTOMLEFT, 0.6, 0.0)], [0.128, 0.175], Value::Null);
-        let draw = self.texture("ConsoleInventoryCoverTexture");
+        let mut draw = self.texture("ConsoleInventoryCoverTexture");
+        // (Its sheet's lower part, as big as the console's: 512 of it are
+        // 0.256, the rest over the frame is empty.)
+        draw["coords"] = json!([0.0, 1.0, 1.0 - 0.175 / 0.256, 1.0]);
         self.add(Some(cover), "Texture", "", &[(TOPLEFT, cover, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, cover, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
     }
 
