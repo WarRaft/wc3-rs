@@ -1765,10 +1765,10 @@ the browser.
   the font's hints), so a line that just fits may break otherwise.
   What it asks of a frame (`BlzFrameGetParent`, `GetName`, `GetWidth`,
   `GetHeight`, `GetText`, `GetValue`, `GetAlpha`, `GetEnable`,
-  `IsVisible`) is what the code has set, or what a frame it made has at
-  first; not known of the game's own frames, nor what a definition says
-  (a size, a text; a value with no `BlzFrameSetMinMaxValue`), nor which
-  child is `BlzFrameGetChild`'s.
+  `IsVisible`; `editor/src/moves.frames.rs`) is what the code has set, or
+  what its definition says (a frame's made with it too, by its name); not
+  known of the game's own frames, nor which child is
+  `BlzFrameGetChild`'s.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin

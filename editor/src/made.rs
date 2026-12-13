@@ -81,13 +81,59 @@ fn rgba(c: u32) -> [f64; 4] {
     [16, 8, 0, 24].map(|s| f64::from(c >> s & 0xFF) / 255.0)
 }
 
+/// A TOC's files read, as they're typed or the game has them; false:
+/// there's no such TOC.
+pub(crate) fn read_toc(lib: &mut Library, game: &Game, typed: &HashMap<String, String>, path: &str) -> bool {
+    let read = |p: &str| typed.get(&p.replace('/', "\\").to_lowercase()).cloned().or_else(|| game.read(p).map(|(b, _)| wc3_server::document::decode(b)));
+    let Some(toc) = read(path) else { return false };
+    lib.read_toc(&toc, &mut |p| read(p));
+    true
+}
+
+/// What a frame's made of (None: the game makes nothing), and what's wrong.
+pub(crate) fn definition(lib: &mut Library, of: &Of) -> (Option<Frame>, Option<String>) {
+    match of {
+        Of::Named(name, simple) => {
+            let Some(f) = lib.frame(name).cloned() else {
+                return (None, Some(format!("no frame \"{name}\" in the TOCs read (BlzLoadTOCFile): nothing is made")));
+            };
+            if is_a(&f.kind, "SIMPLEFRAME") != *simple {
+                return (None, Some(format!("\"{name}\" is a {}: {} makes it, this makes nothing", f.kind, if *simple { "BlzCreateFrame" } else { "BlzCreateSimpleFrame" })));
+            }
+            (Some((*f).clone()), None)
+        }
+        Of::Type(kind, from) => {
+            if !from.is_empty() && lib.frame(from).is_none() {
+                return (None, Some(format!("no frame \"{from}\" in the TOCs read to inherit: nothing is made")));
+            }
+            let name = format!("made:{kind}:{from}");
+            let before = lib.problems.len();
+            let inherits = if from.is_empty() { String::new() } else { format!(" INHERITS WITHCHILDREN \"{from}\"") };
+            let file = format!("Frame \"{kind}\" \"{name}\"{inherits} {{\n}}\n");
+            lib.read_file(&format!("{name}.fdf"), &mut |_| Some(file.clone()));
+            let said = lib.problems.get(before).map(|p| p.message.clone());
+            (lib.frame(&name).map(|f| (**f).clone()), said)
+        }
+    }
+}
+
+/// A bar's least, most and value at first ([`Look::bar`]).
+pub(crate) fn bar_of(n: &Node) -> [f64; 3] {
+    let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
+    match &n.what {
+        Is::Frame(f) if is_a(&f.kind, "SLIDER") => [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)],
+        Is::Frame(f) if is_a(&f.kind, "TEXTAREA") => [0.0; 3],
+        _ => [0.0, 100.0, 50.0],
+    }
+}
+
 impl<'a> Made<'a> {
     pub(crate) fn new(game: &'a Game, lib: &Library, typed: HashMap<String, String>, skin: &'a Skin, fonts: &'a mut Fonts, textures: &'a mut BTreeSet<String>) -> Made<'a> {
         Made { game, lib: lib.clone(), typed, skin, fonts, textures, models: Models::default(), looks: HashMap::new(), lights: HashMap::new(), notes: Vec::new() }
     }
 
     /// Said of a line of the code (0: none of it, other code's).
-    fn note(&mut self, line: usize, text: String) {
+    pub(crate) fn note(&mut self, line: usize, text: String) {
         if line > 0 && !self.notes.iter().any(|n| n.0 == line && n.1 == text) {
             self.notes.push((line, text));
         }
@@ -95,51 +141,21 @@ impl<'a> Made<'a> {
 
     /// `BlzLoadTOCFile`.
     pub(crate) fn toc(&mut self, path: &str, line: usize) {
-        let game = self.game;
-        let typed = std::mem::take(&mut self.typed);
-        let read = |p: &str| typed.get(&p.replace('/', "\\").to_lowercase()).cloned().or_else(|| game.read(p).map(|(b, _)| wc3_server::document::decode(b)));
-        let Some(toc) = read(path) else {
-            self.typed = typed;
-            return self.note(line, format!("no file \"{path}\""));
-        };
         let before = self.lib.problems.len();
-        self.lib.read_toc(&toc, &mut |p| read(p));
-        self.typed = typed;
+        if !read_toc(&mut self.lib, self.game, &self.typed, path) {
+            return self.note(line, format!("no file \"{path}\""));
+        }
         let said: Vec<String> = self.lib.problems[before..].iter().map(|p| format!("{} line {}: {}", self.lib.files[p.file], p.span.start_line, p.message)).collect();
         said.into_iter().for_each(|s| self.note(line, s));
     }
 
     /// What it's made of; None: the game makes nothing.
     fn definition(&mut self, of: &Of, line: usize) -> Option<Frame> {
-        match of {
-            Of::Named(name, simple) => {
-                let Some(f) = self.lib.frame(name).cloned() else {
-                    self.note(line, format!("no frame \"{name}\" in the TOCs read (BlzLoadTOCFile): nothing is made"));
-                    return None;
-                };
-                if is_a(&f.kind, "SIMPLEFRAME") != *simple {
-                    self.note(line, format!("\"{name}\" is a {}: {} makes it, this makes nothing", f.kind, if *simple { "BlzCreateFrame" } else { "BlzCreateSimpleFrame" }));
-                    return None;
-                }
-                Some((*f).clone())
-            }
-            Of::Type(kind, from) => {
-                if !from.is_empty() && self.lib.frame(from).is_none() {
-                    self.note(line, format!("no frame \"{from}\" in the TOCs read to inherit: nothing is made"));
-                    return None;
-                }
-                let name = format!("made:{kind}:{from}");
-                let before = self.lib.problems.len();
-                let inherits = if from.is_empty() { String::new() } else { format!(" INHERITS WITHCHILDREN \"{from}\"") };
-                let file = format!("Frame \"{kind}\" \"{name}\"{inherits} {{\n}}\n");
-                self.lib.read_file(&format!("{name}.fdf"), &mut |_| Some(file.clone()));
-                if let Some(p) = self.lib.problems.get(before) {
-                    let said = p.message.clone();
-                    self.note(line, said);
-                }
-                self.lib.frame(&name).map(|f| (**f).clone())
-            }
+        let (f, said) = definition(&mut self.lib, of);
+        if let Some(said) = said {
+            self.note(line, said);
         }
+        f
     }
 
     /// A frame made, put at the nodes' end: its place among them.
@@ -185,8 +201,7 @@ impl<'a> Made<'a> {
             v["set"] = v["size"].clone();
             nodes.push(v);
             let decorated = n.prop("DecorateFileNames").is_some() || matches!(&n.what, Is::Art(_)) && n.parent.is_some_and(|p| made[p].prop("DecorateFileNames").is_some());
-            let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
-            let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "TEXTAREA")) { [0.0; 3] } else { [0.0, 100.0, 50.0] };
+            let bar = bar_of(n);
             // (A scroll bar's is there with none said.)
             let step = n.prop("SliderStepSize").and_then(|p| p.numbers().first().copied()).map(|v| f64::from(v.abs()));
             let step = step.or(matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SCROLLBAR")).then_some(SCROLL_STEP));

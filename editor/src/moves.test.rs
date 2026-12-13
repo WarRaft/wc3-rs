@@ -56,7 +56,7 @@ pub(crate) fn edited(text: &str, edits: &Value) -> String {
 }
 
 fn moved(text: &str, function: &str) -> (Moves, Vec<Value>) {
-    let m = Moves { hold: true, ..read(text, Dialect::VJass, function, &[]).unwrap() };
+    let m = Moves { hold: true, ..read(text, Dialect::VJass, function, &[], None).unwrap() };
     let mut n = nodes();
     m.apply(&mut n, None);
     (m, n)
@@ -189,7 +189,7 @@ fn the_other_files_functions_are_followed() {
     let code = "function Go takes nothing returns nothing\n    local framehandle bar = BlzGetFrameByName(\"Bar\", 0)\n    call At(bar, 0.4)\n    call Place(bar)\nendfunction\n";
     let others = [Code::read("other.j", other, Dialect::VJass), Code::read("help.j", lib, Dialect::VJass)];
     let run = |code: &str| {
-        let m = read(code, Dialect::VJass, "Go", &others.iter().collect::<Vec<_>>()).unwrap();
+        let m = read(code, Dialect::VJass, "Go", &others.iter().collect::<Vec<_>>(), None).unwrap();
         let mut n = nodes();
         m.apply(&mut n, None);
         (m, n)
@@ -347,7 +347,7 @@ fn a_structs_frames_are_moved_in_its_text() {
     // Another file's struct.
     let lib = [Code::read("s.j", "library T\nstruct S\n    framehandle f\n    static method create takes real x returns thistype\n        local thistype this = allocate()\n        set f = BlzGetFrameByName(\"Bar\", 0)\n        call BlzFrameClearAllPoints(f)\n        call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)\n        return this\n    endmethod\nendstruct\nendlibrary\n", Dialect::VJass)];
     let code = "function Go takes nothing returns nothing\n    local S s = S.create(0.05 * 4)\nendfunction\n";
-    let m = read(code, Dialect::VJass, "Go", &lib.iter().collect::<Vec<_>>()).unwrap();
+    let m = read(code, Dialect::VJass, "Go", &lib.iter().collect::<Vec<_>>(), None).unwrap();
     let mut n = nodes();
     m.apply(&mut n, None);
     let next = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
@@ -368,7 +368,7 @@ fn frames_say_what_the_code_set() {
     call BlzFrameSetText(g, {asked})
 endfunction
 ");
-        let m = read(&code, Dialect::VJass, "Place", &[]).unwrap();
+        let m = read(&code, Dialect::VJass, "Place", &[], None).unwrap();
         let said = m.ops.iter().rev().find_map(|o| if let What::Set(Set::Text(t)) = &o.what { Some(t.clone()) } else { None });
         said.filter(|_| m.notes.is_empty())
     };
@@ -381,7 +381,8 @@ endfunction
         ("", "R2S(BlzFrameGetWidth(h))", None),
         ("", "R2S(BlzFrameGetWidth(ui))", None),
         ("call BlzFrameSetMinMaxValue(f, 0, 5)\n    call BlzFrameSetValue(f, 9)", "R2S(BlzFrameGetValue(f))", Some("5.000")),
-        ("call BlzFrameSetValue(f, 9)", "R2S(BlzFrameGetValue(f))", None),
+        ("call BlzFrameSetValue(f, 9)", "R2S(BlzFrameGetValue(f))", Some("1.000")),
+        ("", "BlzFrameGetText(null) + BlzFrameGetName(BlzFrameGetParent(g))", Some("A")),
         ("call BlzFrameSetAlpha(f, 100)", "I2S(BlzFrameGetAlpha(g))", Some("100")),
         ("call BlzFrameSetText(g, \"x\")\n    call BlzFrameAddText(g, \"y\")", "BlzFrameGetText(g)", Some("x\ny")),
         ("", "BlzFrameGetText(h)", None),
@@ -389,7 +390,7 @@ endfunction
     ] {
         assert_eq!(say(body, asked).as_deref(), is, "{body} {asked}");
     }
-    let shown = |body: &str| say(&format!("{body}\n    if BlzFrameIsVisible(h) then\n    call BlzFrameSetText(g, \"shown\")\n    endif"), "BlzFrameGetText(g)");
+    let shown = |body: &str| say(&format!("{body}\n    if BlzFrameIsVisible(f) then\n    call BlzFrameSetText(g, \"shown\")\n    endif"), "BlzFrameGetText(g)");
     assert_eq!(shown("").as_deref(), Some("shown"));
-    assert_eq!(shown("call BlzFrameSetTooltip(f, h)").as_deref(), Some(""));
+    assert_eq!(shown("call BlzFrameSetTooltip(g, f)").as_deref(), Some(""));
 }

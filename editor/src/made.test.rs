@@ -13,8 +13,9 @@ fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)
     Some((std::fs::read_to_string(dir.join("src/tests.j")).ok()?, game, map))
 }
 
-fn read(code: &str, function: &str) -> crate::moves::Moves {
-    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[]).unwrap()
+fn read(code: &str, function: &str, game: &wc3_server::game::Game, map: &crate::console::Map) -> crate::moves::Moves {
+    let files = crate::moves::Files { game, map, typed: &Default::default() };
+    crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[], Some(files)).unwrap()
 }
 
 /// wc3-run's map of frames made by code (`tests/maps/code-frames`),
@@ -29,7 +30,7 @@ fn the_codes_frames_are_the_games() {
     };
     let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_frames().expect("the test's project and the game");
-    let moves = read(&code, "Init");
+    let moves = read(&code, "Init", &game, &map);
     let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
     for n in v["moves"]["notes"].as_array().unwrap() {
         eprintln!("line {}: {}", n["line"], n["message"]);
@@ -52,6 +53,10 @@ fn the_codes_frames_are_the_games() {
         if n["simple"] == true && f["level"] != n["level"] {
             differ.push(format!("{name}: level {} in the game, here {}", f["level"], n["level"]));
         }
+        // What frames are asked, as the game's answer.
+        if name.starts_with("CodeTold") && f["text"].is_string() && f["text"] != n["draw"]["text"] {
+            differ.push(format!("{name}: {} in the game, here {}", f["text"], n["draw"]["text"]));
+        }
         let rect = |v: &Value| [0, 1, 2, 3].map(|i| v["rect"][i].as_f64().unwrap_or(-1.0));
         let (g, o) = (rect(f), rect(n));
         // (CodeLow: under the world, so hidden here.)
@@ -63,7 +68,16 @@ fn the_codes_frames_are_the_games() {
             Some("TEXT" | "String") => 0.008,
             _ => 0.0002,
         };
-        if g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != n["shown"] && name != "CodeLow" {
+        // (Hidden with no place: none here.)
+        let nowhere = g == [0.0; 4] && n["rect"].is_null();
+        // A simple frame's hidden with the one it's in.
+        let mut shown = n["shown"] == true;
+        let (mut up, all) = (*n, v["nodes"].as_array().unwrap());
+        while let Some(p) = up["parent"].as_u64().filter(|_| !matches!(n["kind"].as_str(), Some("String" | "Texture"))).map(|p| &all[p as usize]).filter(|p| p["simple"] == true) {
+            shown &= p["shown"] == true;
+            up = p;
+        }
+        if !nowhere && g.iter().zip(o).any(|(g, o)| (g - o).abs() > near) || f["visible"] != shown && name != "CodeLow" {
             differ.push(format!("{name}: game {g:.4?} {}, here {o:.4?} {}", f["visible"], n["shown"]));
         }
     }
@@ -108,7 +122,7 @@ fn the_codes_frames_are_the_games() {
 fn the_codes_frames_are_moved_in_its_text() {
     let Some((mut code, game, map)) = code_frames() else { return };
     let view = |code: &str, function: &str| {
-        let moves = read(code, function);
+        let moves = read(code, function, &game, &map);
         let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
         (moves, v["nodes"].as_array().unwrap().clone())
     };

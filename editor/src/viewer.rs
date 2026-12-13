@@ -406,9 +406,9 @@ impl Viewer {
                 let typed = typed.iter().flat_map(|(path, text)| lookup.roots.iter().filter_map(move |r| Some((path, path.strip_prefix(r).ok()?.to_string_lossy().replace('/', "\\"), text))));
                 // Not one under another of its name.
                 let typed = typed.filter(|(path, name, _)| game.find(name).is_none_or(|s| matches!(s, wc3_server::game::Source::File(f) if f == **path)));
-                let typed = typed.map(|(_, name, text)| (name.to_lowercase(), text.clone())).collect();
-                match crate::moves::read(&text(7), dialect_of(manifest, file, &text(7)), &text(8), &code) {
-                    Ok(m) => Some(m.with_typed(typed).with_hold(project.is_some_and(|p| wc3_server::jvm::wanted(&p)))),
+                let typed = typed.map(|(_, name, text)| (name.to_lowercase(), text.clone())).collect::<HashMap<_, _>>();
+                match crate::moves::read(&text(7), dialect_of(manifest, file, &text(7)), &text(8), &code, Some(crate::moves::Files { game, map, typed: &typed })) {
+                    Ok(m) => Some(m.with_hold(project.is_some_and(|p| wc3_server::jvm::wanted(&p)))),
                     Err(e) => return failed(format!("{name}: {e}")),
                 }
             }

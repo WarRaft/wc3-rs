@@ -61,7 +61,7 @@ pub struct Map {
     /// The game's constants (`Units\MiscGame.txt`, the map's
     /// `war3mapMisc.txt` over it), by key in lower case.
     misc: HashMap<String, f32>,
-    lib: Library,
+    pub(crate) lib: Library,
     units: Vec<Placed>,
     /// Whose console it is: the first player a person plays.
     viewer: u32,
@@ -766,6 +766,29 @@ fn change(frame: &mut Frame, set: &[(&str, &str, String)]) {
 /// own `CFrame`s, nor an FDF's (`cut`).
 fn is_simple(n: &Value) -> bool {
     n["cut"] != true && !["CGameUI", "CWorldFrameWar3", "CMinimap", "CPortraitButton", "CTimeOfDayIndicator", "CTimeCover"].iter().any(|k| n["kind"] == *k)
+}
+
+/// A frame shown or hidden, as the game does. A simple one in a hidden one
+/// is hidden, and stays as it is (false); shown, all the simple frames in
+/// it are, those hidden by themselves too.
+pub(crate) fn show(nodes: &mut [Value], i: usize, shown: bool) -> bool {
+    let simple = |n: &Value| is_simple(n) && !matches!(n["kind"].as_str(), Some("String" | "Texture"));
+    if simple(&nodes[i]) {
+        let up = |i: usize| nodes[i]["parent"].as_u64().map(|p| p as usize).filter(|p| simple(&nodes[*p]));
+        if std::iter::successors(up(i), |p| up(*p)).any(|p| nodes[p]["shown"] == false) {
+            return false;
+        }
+        if shown && nodes[i]["shown"] == false {
+            let mut of = vec![i];
+            while let Some(p) = of.pop() {
+                let within: Vec<usize> = (0..nodes.len()).filter(|k| nodes[*k]["parent"].as_u64() == Some(p as u64) && simple(&nodes[*k])).collect();
+                within.iter().for_each(|k| nodes[*k]["shown"] = json!(true));
+                of.extend(within);
+            }
+        }
+    }
+    nodes[i]["shown"] = json!(shown);
+    true
 }
 
 /// The simple frames' levels, of those that have none yet, as the game
