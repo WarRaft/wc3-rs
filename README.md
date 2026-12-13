@@ -1768,8 +1768,16 @@ the browser.
   `IsVisible`; `editor/src/moves.frames.rs`) is what the code has set, or
   what its definition says (a frame's made with it too, by its name or
   as a child: `BlzFrameGetChild`, `GetChildrenCount`, the nameless ones
-  the game makes in a control among them); not known of the game's own
-  frames. Two of one name and context are two frames;
+  the game makes in a control among them). Of the game's own frames, what they are as a map starts
+  (`editor/src/game-frames.txt`, read from 1.26a by wc3-run's
+  `tests/maps/game-frames.sh` and `.py`, then `GAME_FRAMES_RAW=<it>
+  cargo test games_frames_are_marked -- --ignored`: sizes and texts of
+  the FDF files are read there, the map's too); not known: what changes
+  with what's picked (the info panel's, the command buttons' and the
+  hero bar's shown, enabled, values), texts the game's code sets, how
+  many are in the GameUI and ConsoleUI (the game adds its own later).
+  Dialogs (LogDialog, AllianceDialog, EscMenu...) aren't there in the
+  map's initialization: said. Two of one name and context are two frames;
   `BlzGetFrameByName` gives the last there is.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 /// wc3-run's `tests/maps/code-frames`: its code, the game's files its
 /// project has, its map; None: they aren't here.
-fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
+pub(crate) fn code_frames() -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wc3-run/tests/maps/code-frames");
     let project = wc3_server::project::load(&dir, &std::fs::read_to_string(dir.join("wc3.bni")).ok()?).0;
     let game = wc3_server::game::Lookup::of(&project).open().0;

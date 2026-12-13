@@ -744,4 +744,4 @@ fn sides(n: &Value) -> Option<[f64; 2]> {
 
 #[cfg(test)]
 #[path = "made.test.rs"]
-mod tests;
+pub(crate) mod tests;

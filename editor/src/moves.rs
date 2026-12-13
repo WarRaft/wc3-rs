@@ -29,6 +29,8 @@ mod structs;
 
 #[path = "moves.frames.rs"]
 mod frames;
+#[path = "moves.own.rs"]
+mod own;
 
 pub use frames::Files;
 pub(crate) use frames::part_key;
@@ -862,7 +864,14 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
-            return self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
+            let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
+            if let Some(Val::Frame(f)) = &got
+                && name == "BlzGetFrameByName"
+                && self.late(f)
+            {
+                self.note(line, &format!("{f} is null in the map's initialization: the game makes it after"));
+            }
+            return got;
         }
         let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
