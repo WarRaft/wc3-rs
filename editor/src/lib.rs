@@ -21,6 +21,7 @@ pub mod frames;
 pub mod light;
 pub mod lock;
 pub mod minimap;
+pub mod moves;
 pub mod objdata;
 pub mod overlays;
 pub mod pathing;

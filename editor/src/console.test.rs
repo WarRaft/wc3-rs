@@ -8,8 +8,21 @@ use std::path::{Path, PathBuf};
 /// time change. Without them skipped.
 #[test]
 fn the_consoles_are_the_games() {
-    let Some(trees) = std::env::var_os("CONSOLE_GAME_TREES").map(PathBuf::from) else {
-        eprintln!("CONSOLE_GAME_TREES not set: skipped");
+    compare("CONSOLE_GAME_TREES", None);
+}
+
+/// The same with every frame the view can move moved by the map's code
+/// (`tests/moved.sh`, its folder `CONSOLE_GAME_MOVED`).
+#[test]
+fn the_moved_consoles_are_the_games() {
+    let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../UI/tests/moved/src/moved.j");
+    let moves = std::fs::read_to_string(code).ok().map(|t| crate::moves::read(&t, jass_rs::Dialect::VJass, "MovedFramesLibrary.MovedFrames").expect("the function")).map(|m| m.with_hold(true));
+    compare("CONSOLE_GAME_MOVED", moves.as_ref());
+}
+
+fn compare(folder: &str, moves: Option<&Moves>) {
+    let Some(trees) = std::env::var_os(folder).map(PathBuf::from) else {
+        eprintln!("{folder} not set: skipped");
         return;
     };
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../UI/tests");
@@ -43,9 +56,17 @@ fn the_consoles_are_the_games() {
             Some(c @ ("build" | "skills")) => c,
             _ => "",
         };
-        let ours = view(&game, &map, Some(unit), card, "");
+        let ours = view(&game, &map, Some(unit), card, "", moves);
         if made {
             map.units.pop();
+        }
+        // Laid out again by what they say of themselves: the same.
+        let nodes = ours["nodes"].as_array().unwrap();
+        let mut again = nodes.clone();
+        crate::moves::lay(&mut again);
+        for (a, b) in nodes.iter().zip(&again) {
+            let near = (0..4).all(|k| (a["rect"][k].as_f64().unwrap_or(-1.0) - b["rect"][k].as_f64().unwrap_or(-1.0)).abs() < 1e-5);
+            assert!(near, "{name}: {} {}: {} then {}", a["kind"], a["code"], a["rect"], b["rect"]);
         }
         for n in ours["nodes"].as_array().unwrap() {
             if let Some(id) = n["about"]["id"].as_str().filter(|id| !map.seen.iter().any(|s| s == id)) {
@@ -186,4 +207,43 @@ fn our_frames(nodes: &[Value]) -> HashMap<String, Seen> {
         })
         .collect();
     gather(&frames)
+}
+
+/// Writes the UI repo's `tests/moved/src/moved.j`: every frame code
+/// reaches in these consoles moved, as the view writes it.
+#[test]
+#[ignore]
+fn writes_the_moves() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../UI/tests");
+    let project = wc3_server::project::load(&project, &std::fs::read_to_string(project.join("wc3.bni")).unwrap()).0;
+    let game = wc3_server::game::Lookup::of(&project).open().0;
+    let map = Map::read(&game);
+    let d = jass_rs::Dialect::VJass;
+    let (mut text, _) = crate::moves::new_function("", d, "MovedFrames").unwrap();
+    let mut done: HashSet<String> = HashSet::new();
+    for id in ["Hpal", "hpea", "htow", "ngol", "hfoo", "hmpr"] {
+        let unit = map.units.iter().position(|u| u.id == id);
+        loop {
+            let moves = crate::moves::read(&text, d, "MovedFramesLibrary.MovedFrames").unwrap().with_hold(true);
+            let v = view(&game, &map, unit, "", "", Some(&moves));
+            let nodes = v["nodes"].as_array().unwrap();
+            let Some((i, n)) = nodes.iter().enumerate().find(|(_, n)| n["parent"].is_u64() && n["rect"].is_array() && n["code"].as_str().is_some_and(|c| !done.contains(c)) && n["points"].as_array().is_some_and(|p| !p.is_empty())) else { break };
+            let k = done.len();
+            done.insert(n["code"].as_str().unwrap().into());
+            let (dx, dy) = (0.002 * (k % 5) as f64 - 0.003, 0.0015 * (k % 4) as f64 - 0.002);
+            let points: Vec<Value> = n["points"].as_array().unwrap().iter().map(|p| json!({"point": p["point"], "x": p["x"].as_f64().unwrap() + dx, "y": p["y"].as_f64().unwrap() + dy})).collect();
+            let one = points.len() == 1 && n["kind"] != "String" && k % 3 == 0;
+            let size = if one { json!([n["size"][0].as_f64().unwrap() * 1.1, null]) } else { json!([null, null]) };
+            let edits = moves.place(nodes, &json!({"node": i, "points": points, "size": size})).unwrap();
+            let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+            for e in edits.as_array().unwrap().iter().rev() {
+                let s = |i: usize| e["span"][i].as_u64().unwrap() as usize;
+                assert_eq!((s(1), s(3)), (1, 1));
+                lines.insert(s(0) - 1, e["text"].as_str().unwrap().trim_end().to_string());
+            }
+            text = lines.join("\n");
+        }
+    }
+    eprintln!("{} frames", done.len());
+    std::fs::write("../../UI/tests/moved/src/moved.j", text).unwrap();
 }

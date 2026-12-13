@@ -21,6 +21,7 @@ use w3abdhqtu_rs::Kind;
 use wc3_server::game::Game;
 
 use crate::frames::{Fonts, Skin, drawn, measure};
+use crate::moves::Moves;
 use crate::types::Types;
 
 const TOPLEFT: u8 = 0;
@@ -648,6 +649,13 @@ impl Screen<'_> {
         self.nodes[node]["code"] = json!(format!("BlzGetOriginFrame(ORIGIN_FRAME_{kind}, {index})"));
     }
 
+    /// What of a node the game sets again itself whenever a unit's
+    /// selected (its `points`, whether it's `shown`; measured: the UI
+    /// repo's `tests/moved.sh`): code's stays only held.
+    fn own_again(&mut self, node: usize, what: &[&str]) {
+        self.nodes[node]["game"] = json!(what);
+    }
+
     fn texture(&mut self, file: &str) -> Value {
         let file = self.skin.named(file);
         self.textures.insert(file.clone());
@@ -780,9 +788,9 @@ fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value, code: Opt
 
 /// The console with unit `want` (its place in `war3mapUnits.doo`'s list;
 /// none: the viewer's first) picked, its command card `card`, in the skin
-/// of `race` (empty: the viewer's). JSON, `frames::view`'s with the map's
-/// units.
-pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str) -> Value {
+/// of `race` (empty: the viewer's), its frames where the map's code puts
+/// them (`moves`). JSON, `frames::view`'s with the map's units.
+pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str, moves: Option<&Moves>) -> Value {
     let picked = want.filter(|i| *i < map.units.len()).or_else(|| map.units.iter().position(|u| u.unit.player == map.viewer)).or((!map.units.is_empty()).then_some(0));
     let race = if race.is_empty() { map.race } else { race };
     let mut fonts = Fonts::default();
@@ -809,6 +817,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str)
     }
     s.bars(ui);
     s.heroes(ui);
+    let moved = moves.map(|m| json!({"hold": m.has_hold(), "calls": m.apply(&mut s.nodes), "notes": m.notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()}));
 
     let units: Vec<Value> = map
         .units
@@ -818,7 +827,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str)
         .collect();
     json!({
         "frames": [], "shown": "", "problems": problems, "nodes": s.nodes, "textures": s.textures, "fonts": s.fonts.files(),
-        "units": units, "picked": picked, "card": card, "race": race, "viewer": map.viewer,
+        "units": units, "picked": picked, "card": card, "race": race, "viewer": map.viewer, "moves": moved,
     })
 }
 
@@ -883,6 +892,7 @@ impl Screen<'_> {
         }
         let nodes = self.template(bar, "SimpleInfoPanelUnitDetail", 0, &[(TOPLEFT, bar, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, bar, BOTTOMRIGHT, 0.0, 0.0)], [None; 2], &[("SimpleNameValue", "Text", name), ("SimpleClassValue", "Text", class)], &hidden);
         let (Some(&panel), Some(&title)) = (nodes.get("SimpleInfoPanelUnitDetail"), nodes.get("SimpleNameValue")) else { return };
+        self.own_again(panel, &["shown"]);
         if stats.is_some()
             && let Some(&level) = nodes.get("SimpleHeroLevelBar")
         {
@@ -890,6 +900,7 @@ impl Screen<'_> {
             let filled = self.bar(panel, &[(TOP, title, BOTTOM, 0.0, -0.0015)], [0.18, 0.015625], "SimpleXpBarConsole", [0.5, 0.0, 0.5], 0.0);
             let border = self.texture("SimpleXpBarBorder");
             self.add(Some(filled), "Texture", "", &[(TOPLEFT, filled, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, filled, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], border);
+            self.own_again(filled, &["shown"]);
             for key in ["name", "code", "points"] {
                 self.nodes[filled][key] = self.nodes[level][key].take();
             }
@@ -937,6 +948,10 @@ impl Screen<'_> {
             under = (at, BOTTOMLEFT, 0.0);
         }
         let Some(first) = first else { return };
+        // The icons this unit hasn't: there, hidden, where they were last.
+        for (name, context) in [("SimpleInfoPanelIconDamage", 0), ("SimpleInfoPanelIconDamage", 1), ("SimpleInfoPanelIconGold", 5)] {
+            self.absent(panel, name, context, if context == 1 { (TOPLEFT, first, TOPRIGHT, 0.0, 0.0) } else { (TOPLEFT, panel, TOPLEFT, 0.0, -0.03125) });
+        }
         let right = &[(TOPLEFT, first, TOPRIGHT, 0.0, 0.0)];
         let food = map.number(k, &u.id, "fmade") as i64;
         if let Some(stats) = stats {
@@ -953,12 +968,31 @@ impl Screen<'_> {
             let set = texts(art.into(), rank.to_string(), names.get(rank.max(0) as usize).cloned().unwrap_or_default());
             self.template(panel, "SimpleInfoPanelIconRank", 3, right, half, &set, &[]);
         }
+        for (name, context) in [("SimpleInfoPanelIconRank", 3), ("SimpleInfoPanelIconFood", 4), ("SimpleInfoPanelIconHero", 6)] {
+            self.absent(panel, name, context, (TOPLEFT, first, TOPRIGHT, 0.0, 0.0));
+        }
+        let icons: Vec<usize> = (0..self.nodes.len()).filter(|i| self.nodes[*i]["parent"] == panel && self.nodes[*i]["name"].as_str().is_some_and(|n| n.starts_with("SimpleInfoPanelIcon"))).collect();
+        for i in icons {
+            self.own_again(i, &["points", "shown"]);
+        }
         if map.number(k, &u.id, "isbldg") != 1.0 {
             let buffs = self.add(Some(panel), "CBuffBar", "", &[(BOTTOMRIGHT, panel, BOTTOMRIGHT, -0.003, 0.00569)], [0.12, 0.015], Value::Null);
             let text = map.lib.text("COLON_STATUS").to_string();
             self.text(buffs, &[(RIGHT, buffs, LEFT, -0.01, 0.0)], &text, "InfoPanelTextFont", 0.0085, [0.99, 0.827, 0.0705], None, "JUSTIFYLEFT");
         }
         self.items(bar, u);
+    }
+
+    /// An icon of the info panel this unit has none of: hidden, so that
+    /// what's put by it has a place.
+    fn absent(&mut self, panel: usize, name: &str, context: u32, point: (u8, usize, u8, f32, f32)) {
+        let code = json!(format!("BlzGetFrameByName(\"{name}\", {context})"));
+        if self.nodes.iter().any(|n| n["code"] == code) {
+            return;
+        }
+        let at = self.add(Some(panel), "SIMPLEFRAME", name, &[point], [0.0940625, 0.03125], Value::Null);
+        self.nodes[at]["code"] = code;
+        self.nodes[at]["shown"] = json!(false);
     }
 
     /// The inventory, or what covers it.
@@ -985,6 +1019,7 @@ impl Screen<'_> {
             };
             let at = self.button(bar, "CCommandButton", &points, 0.03125, icon.as_deref(), uses);
             self.origin(at, "ITEM_BUTTON", i);
+            self.own_again(at, &["shown"]);
             if let Some(id) = item {
                 self.nodes[at]["about"] = json!({"id": id, "kind": "item", "name": map.name_of(&id), "tip": map.text(Kind::Item, &id, "tip"), "uber": map.text(Kind::Item, &id, "ubertip"), "wants": []});
             }
@@ -1019,6 +1054,7 @@ impl Screen<'_> {
             let art = if c.wants.is_empty() { c.art.clone() } else { disabled(&c.art) };
             let at = self.button(bar, "CCommandButton", &[(TOPLEFT, bar, TOPLEFT, COLUMN * column as f32, -ROW * row as f32)], BUTTON, Some(&art), c.count);
             self.origin(at, "COMMAND_BUTTON", place);
+            self.own_again(at, &["points", "shown"]);
             if c.id == "CmdStop" && moves {
                 // What it's doing: nothing.
                 let mut lit = self.texture("CommandButtonActiveHighlight");
@@ -1026,6 +1062,13 @@ impl Screen<'_> {
                 self.add(Some(at), "Texture", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], lit);
             }
             self.nodes[at]["about"] = json!({"id": c.id, "kind": c.kind, "name": c.name, "tip": c.tip, "uber": c.uber, "place": [x, y], "wants": c.wants, "opens": c.opens, "passive": c.passive});
+        }
+        // The places with nothing on them: there, hidden.
+        for place in (0..12).filter(|i| taken[*i].is_none()) {
+            let at = self.button(bar, "CCommandButton", &[(TOPLEFT, bar, TOPLEFT, COLUMN * (place % 4) as f32, -ROW * (place / 4) as f32)], BUTTON, None, None);
+            self.origin(at, "COMMAND_BUTTON", place);
+            self.own_again(at, &["points", "shown"]);
+            self.nodes[at]["shown"] = json!(false);
         }
         problems
     }
@@ -1074,6 +1117,7 @@ impl Screen<'_> {
                 let rect = [(l + r - size[0]) / 2.0, b, (l + r + size[0]) / 2.0, t];
                 self.rects[i] = Some(rect);
                 self.nodes[i]["rect"] = json!(rect);
+                self.nodes[i]["size"][0] = json!(size[0]);
             }
         }
         // Gold and lumber are the script's to give.
@@ -1095,12 +1139,15 @@ impl Screen<'_> {
             let icon = map.get(Kind::Unit, &u.id, "art").map(str::to_string);
             let at = self.button(bar, "CHeroBarButton", &[(TOPLEFT, bar, TOPLEFT, 0.0, -0.05118 * i as f32)], BUTTON, icon.as_deref(), (points > 0).then_some(points));
             self.origin(at, "HERO_BUTTON", i);
+            self.own_again(at, &["points", "shown"]);
             let [life, mana] = map.life_and_mana(u);
             let part = |v: [i64; 2]| v[0] as f32 / v[1].max(1) as f32;
             let hp = self.bar(at, &[(TOP, at, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleHpBarConsoleSmall", [0.0, 0.8, 0.0], part(life));
             self.origin(hp, "HERO_HP_BAR", i);
+            self.own_again(hp, &["shown"]);
             let mp = self.bar(at, &[(TOP, hp, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleManaBarConsoleSmall", [0.1, 0.3, 1.0], part(mana));
             self.origin(mp, "HERO_MANA_BAR", i);
+            self.own_again(mp, &["shown"]);
         }
         let idle = mine.iter().filter(|u| map.text(Kind::Unit, &u.id, "type").split(',').any(|t| t.trim().eq_ignore_ascii_case("peon"))).count();
         if idle > 0 {

@@ -620,7 +620,7 @@ fn names(project: &Project) -> String {
 }
 
 /// Is `path` the project's code (`[code] sources`, not `exclude`)?
-fn is_code(project: &Project, path: &Path) -> bool {
+pub fn is_code(project: &Project, path: &Path) -> bool {
     project.sources.iter().any(|m| m.matches(path)) && !project.exclude.iter().any(|m| m.matches(path))
 }
 
@@ -709,7 +709,7 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
 
 /// The project's code files of these extensions, in the order of their
 /// paths.
-fn code_files(project: &Project, extensions: &[&str]) -> Vec<PathBuf> {
+pub fn code_files(project: &Project, extensions: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for mask in &project.sources {

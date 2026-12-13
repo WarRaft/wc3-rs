@@ -7,7 +7,8 @@
 // or by its sides' and corners' handles, its place is changed in the text.
 // The Console view's page too (`data.units`): the game's console as a unit
 // of the map has it (`editor/src/console.rs`), its units picked in the bar,
-// its menus opened by their buttons.
+// its menus opened by their buttons; where a function of the map's code
+// (the bar's "Moved by") puts its frames, one moved changes its calls.
 
 ;(() => {
     // @ts-ignore
@@ -289,7 +290,7 @@
             row.className = `row${i === picked ? ' picked' : ''}${shownNow(n) ? '' : ' hidden-frame'}${n.rect ? '' : ' nowhere'}`
             row.style.paddingLeft = `${8 + deep * 14}px`
             row.dataset.node = String(i)
-            row.append(`${label(n)} `, Object.assign(document.createElement('span'), {className: 'kind', textContent: n.kind + (n.part && n.name ? ` · ${n.part}` : '')}))
+            row.append(`${label(n)} `, Object.assign(document.createElement('span'), {className: 'kind', textContent: n.kind + (n.part && n.name ? ` · ${n.part}` : '')}), ...(n.moved ? [Object.assign(document.createElement('span'), {className: 'moved', textContent: ' ●', title: 'Moved by the code'})] : []))
             if (!n.rect) row.title = 'Nowhere\nIts points and size don\'t say where it is: the game doesn\'t draw it'
             else if (!n.shown) row.title = 'Hidden at first\nThe control shows it when it\'s pushed, disabled, under the mouse ...'
             root.append(row)
@@ -311,6 +312,8 @@
      * other frames, no control lays it out. */
     function movable(/** @type {number} */ i) {
         const n = data.nodes[i]
+        // The console's: what code reaches, once there's a function for it.
+        if (data.units) return !!n && !!data.moves && !!n.code && n.parent !== null && !!n.rect && n.points.length > 0
         return !!n && n.own && !n.part && !!n.rect && n.points.length > 0 && n.points.every((/** @type {any} */ p) => p.to && p.said)
     }
 
@@ -329,7 +332,7 @@
         const n = data.nodes[picked]
         const root = $('info')
         root.replaceChildren()
-        if (!n) return
+        if (!n) return data.units ? calls() : undefined
         const line = (/** @type {(string | Node)[]} */ ...parts) => {
             const l = document.createElement('div')
             l.className = 'line'
@@ -345,10 +348,11 @@
             return f
         }
         if (n.about) about(n.about, line, dim)
-        const own = n.own && !n.part
+        const own = data.units ? movable(picked) : n.own && !n.part
+        if (data.units && own) moved(n, line, dim)
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
         for (const p of n.points) {
-            const set = own && p.to && p.said
+            const set = own && (data.units || p.to && p.said)
             const moved = (/** @type {string} */ k) => set ? (/** @type {number} */ v) => change([{...p, [k]: v}], [null, null]) : null
             line(dim(`${p.point} to`), p.to === null ? 'the screen' : p.to || 'its control', dim(p.to === null ? '' : p.toPoint), field(p.x, 'Right, in the screen\'s 0.8', moved('x')), field(p.y, 'Up, in the screen\'s 0.6', moved('y')))
             if (p.to && p.node === null) line(dim(`"${p.to}" isn't in this frame: the game looks for it when the frame is made`))
@@ -358,7 +362,48 @@
         if (code) line(Object.assign(document.createElement('code'), {textContent: code}))
         else if (data.units) line(dim('code can\'t reach it: no name, no origin frame'))
         else line(dim('copied by INHERITS WITHCHILDREN: code can\'t reach it by name'))
+        if (data.units && code && !data.moves && n.parent !== null) line(dim('to move it here, say what moves it: "Moved by" in the bar'))
         if (!data.units && !n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
+    }
+
+    const link = (/** @type {string} */ text, /** @type {string} */ title, /** @type {() => void} */ run) => {
+        const b = Object.assign(document.createElement('button'), {textContent: text, title})
+        b.addEventListener('click', run)
+        return b
+    }
+    const send = (/** @type {any} */ change) => vscode.postMessage({type: 'place', change: {node: picked, ...change}})
+
+    /** What the code does with a frame of the console's. */
+    function moved(/** @type {any} */ n, /** @type {(...parts: (string | Node)[]) => void} */ line, /** @type {(t: string) => Node} */ dim) {
+        const what = (/** @type {string} */ w) => n.game?.includes(w)
+        if (n.moved) {
+            line(dim('moved by'), ...n.moved.map((/** @type {number} */ l) => link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l}))), link('Put back', 'The function\'s calls for this frame taken away: the game\'s own place', () => send({back: true})))
+        }
+        if (n.undone) line(Object.assign(document.createElement('span'), {className: 'wants', textContent: 'the game sets this again whenever a unit is selected: it stays only held (FrameHold), so the game\'s is shown; moved here, it\'s held'}))
+        else if (what('points') && !(n.moved && data.moves.hold)) line(dim(`the game (1.26a) places it again whenever a unit is selected${n.moved ? ': without wc3-run\'s FrameHold it may not stay' : ''}`))
+        if (n.kind === 'String' || n.kind === 'Texture') return
+        const box = Object.assign(document.createElement('input'), {type: 'checkbox', checked: n.shown})
+        box.addEventListener('change', () => send({visible: box.checked}))
+        const l = document.createElement('label')
+        l.append(box, 'Shown')
+        line(l)
+    }
+
+    /** What the function does here, none picked: its calls, what isn't known. */
+    function calls() {
+        const root = $('info')
+        if (!data.moves) return
+        const row = (/** @type {number} */ l, /** @type {string} */ text, /** @type {string} */ name) => {
+            const e = Object.assign(document.createElement('div'), {className: 'line'})
+            e.append(link(`line ${l}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: l})), Object.assign(document.createElement('span'), {className: name, textContent: text}))
+            root.append(e)
+        }
+        for (const n of data.moves.notes) row(n.line, n.message, 'wants')
+        for (const c of data.moves.calls) {
+            if (c.undone) row(c.line, 'not held: the game sets it again whenever a unit is selected', 'wants')
+            else if (c.node === null) row(c.line, `${c.code}: not in this unit's console`, 'dim')
+        }
+        if (!root.childElementCount) root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: data.moves.calls.length ? 'All its calls are shown here. Pick a frame and drag it (Alt: from over what\'s in it).' : 'It moves nothing yet. Pick a frame and drag it (Alt: from over what\'s in it).'}))
     }
 
     /** What a console's button is for: the object, its tips, what it
@@ -397,6 +442,7 @@
     /** The picked one's place changed in the text. */
     function change(/** @type {any[]} */ points, /** @type {(number | null)[]} */ size) {
         const n = data.nodes[picked]
+        if (data.units) return send({points: points.map(p => ({point: p.point, x: p.x, y: p.y})), size})
         vscode.postMessage({type: 'place', change: {at: n.span.slice(0, 2), points: points.map(p => ({point: p.point, to: p.to, toPoint: p.toPoint, x: p.x, y: p.y})), size}})
     }
 
@@ -517,6 +563,11 @@
     })
     $('frame').addEventListener('change', () => vscode.postMessage({type: 'show', frame: $('frame').value}))
     $('race').addEventListener('change', () => vscode.postMessage({type: 'race', race: $('race').value}))
+    $('mover')?.addEventListener('change', () => {
+        const o = $('mover').selectedOptions[0].dataset
+        vscode.postMessage({type: 'mover', file: o.file, name: o.name, make: !!o.make})
+    })
+    $('code')?.addEventListener('click', () => vscode.postMessage({type: 'code'}))
     $('borders').addEventListener('change', draw)
     $('hour')?.addEventListener('input', () => models?.setHour(Number($('hour').value)))
     new ResizeObserver(draw).observe(/** @type {Element} */ (screen.parentElement))
@@ -560,6 +611,16 @@
                 else pick(m.cursor ? inText(m.cursor) : same ? picked : data.nodes.length ? 0 : -1)
                 break
             }
+            case 'movers': {
+                const option = (/** @type {string} */ text, /** @type {any} */ of, selected = false) => {
+                    const o = Object.assign(document.createElement('option'), {textContent: text, selected})
+                    Object.assign(o.dataset, of)
+                    return o
+                }
+                $('mover').replaceChildren(option('nothing: the game\'s places', {}, !m.mover), ...m.list.map((/** @type {any} */ f) => option(`${f.name} (${f.at})`, {file: f.file, name: f.name}, f.file === m.mover?.file && f.name === m.mover?.name)), option('a new function…', {make: '1'}))
+                $('code').disabled = !m.mover
+                break
+            }
             case 'cursor': {
                 const i = inText(m.at)
                 if (i >= 0 && i !== picked && !drag) pick(i)
@@ -590,7 +651,7 @@
                 break
             // For the tests: a frame picked by its name, dragged by as much.
             case 'test': {
-                const i = data.nodes.findIndex(n => n.name === m.name)
+                const i = data.nodes.findIndex(n => m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
                 const r = place()
                 if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))

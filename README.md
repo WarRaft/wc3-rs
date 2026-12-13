@@ -1701,7 +1701,25 @@ the browser.
   plays through its model's camera, in its owner's colour, and the clock
   shows the bar's Time of day, as the game draws both
   (`editor/src/sprites.rs`, `webview/console-models.js`; the rules: UI's
-  README, "The portrait and the clock"). Not there: several units selected, gold and lumber (the
+  README, "The portrait and the clock"). **Frames moved**
+  (`editor/src/moves.rs`): the bar's "Moved by" picks a function of the
+  project's `.j` files that places frames (or makes one, in a library run
+  as the map starts); its calls (`BlzFrameSetPoint`, `BlzFrameSetAbsPoint`,
+  `BlzFrameSetAllPoints`, `BlzFrameClearAllPoints`, `BlzFrameSetSize`,
+  `BlzFrameSetVisible`, `FrameHold`) are run as far as they're known
+  without the game (locals, loops, the file's constants; a condition or a
+  call that isn't is said, with its line) and the console laid out with
+  them, as the text is typed. A frame dragged, resized, moved by the
+  arrows, given numbers, hidden, put back changes that text: the numbers
+  of the call that alone says it, else calls at the function's end. What
+  the game sets again whenever a unit's selected (the command and hero
+  buttons, the info panel's icons: their place; those, the item slots, the
+  heroes' bars: whether shown) is written with the jvm's `FrameHold`, and
+  shown at the game's place without it; for a script without `FrameHold`
+  (not jvm) it's said that it may not stay. Checked with 89 frames moved
+  by code in the game (`CONSOLE_GAME_MOVED`, UI's `tests/moved.sh`): the
+  same 55 consoles, every frame where the game has it. Not compared: which
+  of two frames moved over each other is drawn on top. Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

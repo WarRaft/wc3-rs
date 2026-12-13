@@ -87,8 +87,10 @@ pub const FRAMED: u8 = 18;
 /// The game's console as a unit of the project's map picked has it (the
 /// Console view, [`crate::console`]): `id`, the project's `wc3.bni`, the
 /// unit's index (empty: the viewer's first), its card, the race whose
-/// skin, `1` to read the map anew. Its answer ([`CONSOLED`]): `id`, `1`
-/// and the JSON, or `0` and why not.
+/// skin, `1` to read the map anew, the function that moves its frames
+/// (its file, the file's text, its name: [`crate::moves`]; empty: none),
+/// and a frame's change (JSON: the answer is the text's edits then). Its
+/// answer ([`CONSOLED`]): `id`, `1` and the JSON, or `0` and why not.
 pub const CONSOLE: u8 = 19;
 pub const CONSOLED: u8 = 20;
 /// A model the game's interface draws (the Console view's,
@@ -100,6 +102,13 @@ pub const CONSOLED: u8 = 20;
 /// not.
 pub const SPRITE: u8 = 21;
 pub const SPRITED: u8 = 22;
+/// The project's functions that move frames: `id`, the project's
+/// `wc3.bni`, and nothing (their list: `[{"file", "name", "line"}]`), or a
+/// file (in the project), its text and a new function's name (the text
+/// with it, and its line). Its answer ([`MOVERED`]): `id`, `1` and the
+/// JSON, or `0` and why not.
+pub const MOVERS: u8 = 23;
+pub const MOVERED: u8 = 24;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -113,12 +122,13 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES | CONSOLE | SPRITE), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES | CONSOLE | SPRITE | MOVERS), body))) => {
                 let frames = match kind {
                     LIST | READ | THUMB => vec![viewer.storage_answer(kind, &body)],
                     VIEW => viewer.answer(&body),
                     FRAMES => vec![viewer.frames_answer(&body)],
                     CONSOLE => vec![viewer.console_answer(&body)],
+                    MOVERS => vec![movers_answer(&body)],
                     SPRITE => vec![viewer.sprite_answer(&body)],
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
@@ -141,6 +151,47 @@ pub fn run() -> i32 {
                 return 1;
             }
         }
+    }
+}
+
+/// The project of a `wc3.bni`.
+fn project_at(manifest: &Path) -> Result<wc3_server::project::Project, String> {
+    let src = std::fs::read_to_string(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    Ok(wc3_server::project::load(manifest.parent().unwrap_or(Path::new("")), &src).0)
+}
+
+/// The dialect a code file of the project is read in.
+fn dialect_of(manifest: &Path, file: &Path, text: &str) -> jass_rs::Dialect {
+    let doc = wc3_server::document::Document::new(wc3_server::document::Language::Jass, 0, text.into(), Some(file.into()));
+    wc3_server::analysis::jass_dialect(&doc, project_at(manifest).ok().as_ref())
+}
+
+/// The answer to a [`MOVERS`] body.
+pub fn movers_answer(body: &[u8]) -> Vec<u8> {
+    let p = parts(body);
+    let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+    let (manifest, file) = (text(1), text(2));
+    let manifest = Path::new(&manifest);
+    let made = (|| -> Result<serde_json::Value, String> {
+        let project = project_at(manifest)?;
+        if file.is_empty() {
+            let files = wc3_server::build::code_files(&project, &["j"]).into_iter().filter_map(|f| {
+                let text = wc3_server::document::decode(std::fs::read(&f).ok()?);
+                let found = crate::moves::list(&text, dialect_of(manifest, &f, &text));
+                Some(found.into_iter().map(move |(name, line)| serde_json::json!({"file": f, "name": name, "line": line})))
+            });
+            return Ok(files.flatten().collect());
+        }
+        let path = Path::new(&file);
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("j")) || !wc3_server::build::is_code(&project, path) {
+            return Err(format!("{file} isn't the project's code: a .j file that [code] sources= in wc3.bni has"));
+        }
+        let (text, line) = crate::moves::new_function(&text(3), dialect_of(manifest, path, &text(3)), &text(4))?;
+        Ok(serde_json::json!({"text": text, "line": line}))
+    })();
+    match made {
+        Ok(v) => frame(MOVERED, &[text(0).as_bytes(), b"1", v.to_string().as_bytes()]),
+        Err(e) => frame(MOVERED, &[text(0).as_bytes(), b"0", e.as_bytes()]),
     }
 }
 
@@ -319,7 +370,26 @@ impl Viewer {
             let map = crate::console::Map::read(&game);
             (game, map)
         });
-        let said = crate::console::view(game, map, text(2).parse().ok(), &text(3), &text(4));
+        let failed = |why: String| frame(CONSOLED, &[text(0).as_bytes(), b"0", why.as_bytes()]);
+        let moves = match text(6) {
+            f if f.is_empty() => None,
+            f => {
+                let file = Path::new(&f);
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                match crate::moves::read(&text(7), dialect_of(Path::new(&text(1)), file, &text(7)), &text(8)) {
+                    Ok(m) => Some(m.with_hold(project_at(Path::new(&text(1))).is_ok_and(|p| wc3_server::jvm::wanted(&p)))),
+                    Err(e) => return failed(format!("{name}: {e}")),
+                }
+            }
+        };
+        let said = crate::console::view(game, map, text(2).parse().ok(), &text(3), &text(4), moves.as_ref());
+        if let Some(moves) = moves.filter(|_| !text(9).is_empty()) {
+            let change = serde_json::from_str(&text(9)).unwrap_or_default();
+            return match moves.place(said["nodes"].as_array().map_or(&[][..], Vec::as_slice), &change) {
+                Ok(edits) => frame(CONSOLED, &[text(0).as_bytes(), b"1", edits.to_string().as_bytes()]),
+                Err(e) => failed(e),
+            };
+        }
         match said["nodes"].as_array() {
             Some(n) if !n.is_empty() && map.has_frames() => frame(CONSOLED, &[text(0).as_bytes(), b"1", said.to_string().as_bytes()]),
             _ => frame(CONSOLED, &[text(0).as_bytes(), b"0", b"the game's files aren't found: [project] game= in wc3.bni says where it is"]),

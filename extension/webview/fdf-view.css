@@ -118,7 +118,7 @@ select, input:not([type=checkbox]) {
     margin: 4px 0;
 }
 
-#info input {
+#info input:not([type=checkbox]) {
     width: 66px;
 }
 
@@ -160,3 +160,4 @@ select, input:not([type=checkbox]) {
 .bar select#frame {
     max-width: 320px;
 }
+.moved { color: #ffd24a; }
