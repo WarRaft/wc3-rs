@@ -17,7 +17,7 @@ const {kitHead} = require('./webview-kit')
 /**
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
  * @typedef {{field: string, file: string}} Texture
- * @typedef {{id: number, parent: number, name: string | null, context: number, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
+ * @typedef {{id: number, parent: number, name: string | null, context: number, origin?: {kind: string, index: number} | null, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
  * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string, textures?: Texture[], model?: string}} Change
  */
 
@@ -54,15 +54,15 @@ const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBack
  * @returns {{jass: string, fdf: string}}
  */
 function code(byId, changes) {
-    const handle = f => f?.name ? `BlzGetFrameByName(${jassString(f.name)}, ${f.context})` : null
-    const label = f => f ? (f.name || `a ${f.class} with no name (0x${f.id.toString(16)})`) : 'a frame gone'
+    const handle = f => f?.name ? `BlzGetFrameByName(${jassString(f.name)}, ${f.context})` : f?.origin ? `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})` : null
+    const label = f => f ? (f.name || (f.origin ? `${f.origin.kind} ${f.origin.index}` : '') || `a ${f.class} with no name (0x${f.id.toString(16)})`) : 'a frame gone'
     const jass = ['function ApplyUiChanges takes nothing returns nothing', '    local framehandle f']
     const fdf = []
     for (const [id, c] of changes) {
         const f = byId.get(id)
         const h = handle(f)
         jass.push(`    // ${label(f)}`)
-        if (!h) jass.push('    // (BlzGetFrameByName finds only named frames: give it a name in its FDF)')
+        if (!h) jass.push('    // (no name, not an origin frame: give it a name in its FDF)')
         const put = line => jass.push(h ? `    ${line}` : `    // ${line}`)
         put(`set f = ${h ?? 'null'}`)
         if (c.points) {

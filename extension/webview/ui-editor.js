@@ -50,7 +50,8 @@ document.body.append(
                 el('pre', {id: 'code'}, 'No changes yet.')))),
 )
 
-const label = f => f.name || f.class || '?'
+/** A frame's name, else how code finds it (an origin frame), else its class. */
+const label = f => f.name || (f.origin ? `${f.origin.kind.replace('ORIGIN_FRAME_', '')} ${f.origin.index}` : '') || f.class || '?'
 const isRegion = f => f.layer !== null && f.layer !== undefined
 const round = v => Math.round(v * 100000) / 100000
 const plain = t => t.replace(/\|c[0-9a-f]{8}/gi, '').replace(/\|r/gi, '')
@@ -60,7 +61,7 @@ function drawTree() {
     const shownOnly = document.getElementById('shown').checked
     // What matches, and its ancestors (shown open).
     const keep = new Set()
-    const matches = f => (!shownOnly || f.visible) && (!q || [f.name, f.class, f.text, f.model, ...f.textures.map(t => t.file)].some(s => s && s.toLowerCase().includes(q)))
+    const matches = f => (!shownOnly || f.visible) && (!q || [f.name, f.origin?.kind, f.class, f.text, f.model, ...f.textures.map(t => t.file)].some(s => s && s.toLowerCase().includes(q)))
     for (const f of frames) {
         if (!matches(f)) continue
         for (let a = f; a && !keep.has(a.id); a = byId.get(a.parent)) keep.add(a.id)
@@ -73,7 +74,7 @@ function drawTree() {
         const r = el('div', {class: `ui-row${f.id === selected ? ' sel' : ''}${f.visible ? '' : ' hidden'}${changed.has(f.id) ? ' changed' : ''}`, 'data-id': f.id, style: `padding-left:${depth * 14 + 4}px`, onclick: () => pick(f.id)},
             el('span', {class: `ui-twist${children.length ? '' : ' leaf'}`, onclick: e => { e.stopPropagation(); if (open.has(f.id)) open.delete(f.id); else open.add(f.id); drawTree() }}, children.length ? (opened ? '▾' : '▸') : ''),
             el('span', {class: 'ui-name'}, label(f)),
-            f.name ? el('span', {class: 'ui-dim'}, f.class) : null,
+            f.name || f.origin ? el('span', {class: 'ui-dim'}, f.class) : null,
             f.text ? el('span', {class: 'ui-text'}, `"${plain(f.text).slice(0, 30)}"`) : null,
             isRegion(f) ? el('span', {class: 'ui-dim'}, ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT'][f.layer]) : null,
             changed.has(f.id) ? el('span', {class: 'ui-mark'}, '●') : null)
@@ -150,6 +151,7 @@ function drawForm(force = false) {
     form.replaceChildren(...[
         el('h2', {}, label(f), el('span', {class: 'ui-dim'}, ` ${f.class}${isRegion(f) ? ' (a region)' : f.simple ? ' (simple)' : ''} 0x${f.id.toString(16)}`)),
         f.name ? el('div', {class: 'ui-dim'}, `context ${f.context}`) : null,
+        f.origin ? el('div', {class: 'ui-dim'}, `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})`) : null,
         el('div', {class: 'ui-dim'}, `left ${round(l)}, bottom ${round(b)}, right ${round(r)}, top ${round(t)} (${round(r - l)} × ${round(t - b)})`),
         el('h3', {}, 'Points'),
         points,

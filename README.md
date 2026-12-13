@@ -388,7 +388,9 @@ the selected frame's points, size, visibility, text and textures (a
 backdrop's background and edge, a texture region's file, a sprite's
 model) changed in the
 game as they're edited (the game's own functions), its art, and the
-code of the changes (JASS `BlzFrame*`, FDF), a frame's changes undone;
+code of the changes (JASS `BlzFrame*`, FDF; a frame with no name by
+`BlzGetOriginFrame` when it's one: the command buttons, the items), a
+frame's changes undone;
 a frame clicked in the layers view selected in the tab, one selected in
 the tab lit there, one dragged there moved, or resized by its corners'
 or sides' handles (its points and size, a change of the tab's). The MCP server's `ui_*` tools ask the same session

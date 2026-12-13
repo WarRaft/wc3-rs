@@ -92,10 +92,10 @@ function registerBridge(context, {modelViews, objectsScheme, uiEditor}) {
     const hex = id => `0x${id.toString(16)}`
     const brief = f => ({id: hex(f.id), name: f.name ?? undefined, class: f.class, parent: f.parent ? hex(f.parent) : undefined, visible: f.visible, rect: f.rect, ...f.text ? {text: f.text} : {}})
     const full = f => ({
-        ...brief(f), context: f.context, simple: f.simple, size: f.size, layer: f.layer ?? undefined,
+        ...brief(f), context: f.context, origin: f.origin ? `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})` : undefined, simple: f.simple, size: f.size, layer: f.layer ?? undefined,
         points: f.points.map(p => p.to === undefined ? p : {...p, to: uiEditor.byId.get(p.to)?.name ?? hex(p.to)}),
         textures: f.textures, model: f.model ?? undefined,
-        children: uiEditor.frames.filter(c => c.parent === f.id).map(c => c.name ?? `${c.class} ${hex(c.id)}`),
+        children: uiEditor.frames.filter(c => c.parent === f.id).map(c => c.name ?? `${c.origin ? `${c.origin.kind} ${c.origin.index}` : c.class} ${hex(c.id)}`),
     })
     const frame = which => {
         if (!uiEditor.game && !uiEditor.frames.length) throw new Error('no game: start it with ui_start (Edit UI)')
