@@ -4,6 +4,7 @@
 //! `tests/maps/code-units`).
 
 use super::*;
+use parser_rs::Rawcode;
 
 /// A unit as it stands: of the map's, or made by the code.
 #[derive(Clone)]
@@ -16,12 +17,36 @@ pub(crate) struct Stands {
     pub mana: f64,
     pub max: [f64; 2],
     pub data: i64,
+    /// Its speed, when the code has set it.
+    pub speed: Option<f64>,
     /// `RemoveUnit`'d.
     pub gone: bool,
 }
 
+/// An item: on the ground, or a unit's.
+#[derive(Debug, Clone)]
+pub(crate) struct Thing {
+    pub id: String,
+    pub charges: i64,
+    /// Whose, in which slot.
+    pub by: Option<(usize, usize)>,
+    pub at: [f64; 2],
+    /// `RemoveItem`'d.
+    pub gone: bool,
+}
+
+impl Thing {
+    pub(crate) fn number(&self) -> i64 {
+        number_of(&self.id)
+    }
+}
+
 fn id_of(id: i64) -> String {
     (id as u32).to_be_bytes().iter().map(|b| *b as char).collect()
+}
+
+fn rawcode(id: i64) -> Rawcode {
+    Rawcode((id as u32).to_be_bytes())
 }
 
 fn number_of(id: &str) -> i64 {
@@ -34,19 +59,239 @@ impl Map {
         self.units.iter().map(|p| self.stands(p.clone())).collect()
     }
 
-    fn stands(&self, placed: Placed) -> Stands {
+    fn stands(&self, mut placed: Placed) -> Stands {
+        // (Not whole, as the panel has it.)
+        let hp = std::mem::replace(&mut placed.unit.hp, -1);
         let [life, mana] = self.life_and_mana(&placed).map(|m| m.map(|v| v as f64));
         let of = &placed.unit;
         let (owner, at) = (i64::from(of.player), [of.placement.x, of.placement.y].map(f64::from));
         let facing = f64::from(of.placement.angle).to_degrees();
-        // (Not whole, as the panel has it.)
-        let now = if of.hp < 0 { life[0] } else { life[1] * f64::from(of.hp) / 100.0 };
-        Stands { owner, at, facing, life: now, mana: mana[0], max: [life[1], mana[1]], data: 0, gone: false, placed }
+        let now = if hp < 0 { life[0] } else { life[1] * f64::from(hp) / 100.0 };
+        // What its stats were set to adds to its level's.
+        if let Some(set) = self.stats(&placed) {
+            placed.unit.stats = [0; 3];
+            let own = self.stats(&placed).unwrap_or(set);
+            placed.now.raised = std::array::from_fn(|i| set[i] - own[i]);
+        }
+        Stands { owner, at, facing, life: now, mana: mana[0], max: [life[1], mana[1]], data: 0, speed: None, gone: false, placed }
+    }
+
+    /// The units as the console has them after the code: not one gone, nor
+    /// dead (a hero still is).
+    pub(crate) fn after(&self, all: &[Stands], things: &[Thing]) -> Vec<Placed> {
+        let there = |s: &&Stands| !s.gone && (s.life > 0.0 || is_hero(&s.placed.id));
+        all.iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut p = s.placed.clone();
+                p.index = i;
+                p.unit.player = s.owner as u32;
+                [p.unit.placement.x, p.unit.placement.y] = s.at.map(|v| v as f32);
+                p.now.has = Some([s.life, s.mana]);
+                p.now.charges = things.iter().filter_map(|t| t.by.filter(|b| b.0 == i).map(|b| (b.1 as u32, t.charges))).collect();
+                (s, p)
+            })
+            .filter(|(s, _)| there(s))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    /// The items the units are placed with.
+    pub(crate) fn things(&self, all: &[Stands]) -> Vec<Thing> {
+        let of = |(u, s): (usize, &Stands)| s.placed.unit.items.iter().map(|(slot, id)| self.thing(&id.to_string(), Some((u, *slot as usize)), s.at)).collect::<Vec<_>>();
+        all.iter().enumerate().flat_map(of).collect()
+    }
+
+    fn thing(&self, id: &str, by: Option<(usize, usize)>, at: [f64; 2]) -> Thing {
+        Thing { id: id.into(), charges: self.number(Kind::Item, id, "uses") as i64, by, at, gone: false }
+    }
+
+    /// `CreateItem`'s; None: there's no such type.
+    pub(crate) fn item_made(&self, id: i64, at: [f64; 2]) -> Option<Thing> {
+        let id = id_of(id);
+        self.types.has(Kind::Item, &id).then(|| self.thing(&id, None, at))
+    }
+
+    /// Is it used as it's taken (a tome, a rune)?
+    pub(crate) fn used_at_once(&self, t: &Thing) -> bool {
+        self.number(Kind::Item, &t.id, "powerup") == 1.0
+    }
+
+    /// A unit's items are now these.
+    pub(crate) fn holds(&self, s: &mut Stands, u: usize, things: &[Thing]) {
+        let all: Vec<(u32, Rawcode)> = things.iter().filter_map(|t| t.by.filter(|b| b.0 == u).map(|b| (b.1 as u32, rawcode(t.number())))).collect();
+        self.changed(s, false, |p| p.unit.items = all);
+    }
+
+    /// Something of a unit changed: its life and mana stay as great a part
+    /// of what they can be, whole, or (`grows`: a level, a lasting bonus) have as
+    /// much added as that has.
+    fn changed(&self, s: &mut Stands, grows: bool, change: impl FnOnce(&mut Placed)) {
+        change(&mut s.placed);
+        let most = self.life_and_mana(&s.placed).map(|m| m[1] as f64);
+        let dead = s.life <= 0.0;
+        for (i, (now, least)) in [(&mut s.life, 1.0), (&mut s.mana, 0.0)].into_iter().enumerate() {
+            let was = s.max[i];
+            *now = if grows { (*now + most[i] - was).max(least) } else if was > 0.0 && most[i] != was { (*now * most[i] / was).round() } else { *now };
+        }
+        if dead {
+            s.life = 0.0;
+        }
+        s.max = most;
+    }
+
+    /// The experience a level starts at.
+    fn xp_at(&self, level: i64) -> i64 {
+        let of = |k: &str, or: f32| f64::from(self.constant(k, or));
+        let (a, b, c) = (of("NeedHeroXPFormulaA", 1.0), of("NeedHeroXPFormulaB", 100.0), of("NeedHeroXPFormulaC", 0.0));
+        let first = of("NeedHeroXP", 200.0);
+        (2..=level).fold(0.0, |had, l| if l == 2 { first } else { had * a + l as f64 * b + c }) as i64
+    }
+
+    fn xp(&self, u: &Placed) -> i64 {
+        u.now.xp.unwrap_or_else(|| self.xp_at(i64::from(u.unit.level.max(1))))
+    }
+
+    /// How much of its level a hero has gone through.
+    pub(super) fn risen(&self, u: &Placed) -> f32 {
+        let level = i64::from(u.unit.level.max(1));
+        let (from, to) = (self.xp_at(level), self.xp_at(level + 1));
+        (self.xp(u) - from) as f32 / (to - from).max(1) as f32
+    }
+
+    fn levelled(&self, s: &mut Stands, level: i64) {
+        let points = self.points(&s.placed) + level - i64::from(s.placed.unit.level.max(1));
+        let xp = self.xp_at(level);
+        self.changed(s, true, |p| {
+            p.unit.level = level as u32;
+            p.now.points = Some(points.max(0));
+            p.now.xp = Some(xp);
+        });
+    }
+
+    /// `SetHeroLevel`: only up.
+    pub(crate) fn set_level(&self, s: &mut Stands, level: i64) {
+        let level = level.min(self.constant("MaxHeroLevel", 10.0) as i64);
+        if is_hero(&s.placed.id) && level > i64::from(s.placed.unit.level.max(1)) {
+            self.levelled(s, level);
+        }
+    }
+
+    /// `UnitStripHeroLevel`; had it any to take?
+    pub(crate) fn strip_level(&self, s: &mut Stands, by: i64) -> bool {
+        let level = i64::from(s.placed.unit.level.max(1));
+        let to = (level - by).max(1);
+        let does = is_hero(&s.placed.id) && by > 0 && to < level;
+        if does {
+            self.levelled(s, to);
+        }
+        does
+    }
+
+    /// `SetHeroXP`: only up.
+    pub(crate) fn set_xp(&self, s: &mut Stands, xp: i64) {
+        if !is_hero(&s.placed.id) || xp <= self.xp(&s.placed) {
+            return;
+        }
+        let now = i64::from(s.placed.unit.level.max(1));
+        let most = (self.constant("MaxHeroLevel", 10.0) as i64).max(now);
+        let level = (now..=most).take_while(|l| *l == now || self.xp_at(*l) <= xp).last().unwrap_or(now);
+        self.set_level(s, level);
+        s.placed.now.xp = Some(xp);
+    }
+
+    pub(crate) fn add_points(&self, s: &mut Stands, by: i64) -> bool {
+        let hero = is_hero(&s.placed.id);
+        if hero {
+            s.placed.now.points = Some((self.points(&s.placed) + by).max(0));
+        }
+        hero
+    }
+
+    /// `SetHeroStr` (0), `...Agi` (1), `...Int` (2).
+    pub(crate) fn set_stat(&self, s: &mut Stands, which: usize, to: i64, lasts: bool) {
+        if let Some(now) = self.stats(&s.placed) {
+            self.changed(s, lasts, |p| p.now.raised[which] += to - now[which]);
+        }
+    }
+
+    /// The hero's level an ability's next asks for.
+    pub(super) fn level_for(&self, ability: &str, learned: i64) -> f32 {
+        let skip = Some(self.number(Kind::Ability, ability, "levelskip")).filter(|s| *s > 0.0).unwrap_or(self.constant("HeroAbilityLevelSkip", 2.0));
+        self.number(Kind::Ability, ability, "reqlevel").max(1.0) + learned as f32 * skip
+    }
+
+    /// `SelectHeroSkill`: learnt if it may be.
+    pub(crate) fn learn(&self, s: &mut Stands, id: i64) {
+        let id = id_of(id);
+        let learned = i64::from(self.learned(&s.placed, &id));
+        let points = self.points(&s.placed);
+        let has = self.list(Kind::Unit, &s.placed.id, "heroabillist").contains(&id);
+        if has && points > 0 && (learned as f32) < self.number(Kind::Ability, &id, "levels") && s.placed.unit.level.max(1) as f32 >= self.level_for(&id, learned) {
+            self.put_level(s, &id, learned + 1);
+            s.placed.now.points = Some(points - 1);
+        }
+    }
+
+    fn put_level(&self, s: &mut Stands, id: &str, level: i64) {
+        // (A hero's points are what they were.)
+        let points = self.points(&s.placed);
+        if is_hero(&s.placed.id) {
+            s.placed.now.points = Some(points);
+        }
+        let all = &mut s.placed.unit.abilities;
+        match all.iter_mut().find(|a| a.0.to_string() == id) {
+            Some(a) => a.2 = level as u32,
+            None => all.push((rawcode(number_of(id)), 0, level as u32)),
+        }
+    }
+
+    /// `SetUnitAbilityLevel`: the level it has after.
+    pub(crate) fn set_ability_level(&self, s: &mut Stands, id: i64, to: impl Fn(i64) -> i64) -> i64 {
+        let now = self.ability_level(s, id);
+        if now == 0 {
+            return 0;
+        }
+        let id = id_of(id);
+        let to = to(now).clamp(1, (self.number(Kind::Ability, &id, "levels") as i64).max(1));
+        self.put_level(s, &id, to);
+        to
+    }
+
+    /// `UnitAddAbility`; false: it has it, or there's none such.
+    pub(crate) fn give(&self, s: &mut Stands, id: i64) -> bool {
+        let does = self.ability_level(s, id) == 0 && self.types.has(Kind::Ability, &id_of(id));
+        if does {
+            let id = id_of(id);
+            self.changed(s, false, |p| {
+                p.now.taken.retain(|a| *a != id);
+                p.now.given.push(id);
+            });
+        }
+        does
+    }
+
+    /// `UnitRemoveAbility`; had it it?
+    pub(crate) fn take(&self, s: &mut Stands, id: i64) -> bool {
+        let does = self.ability_level(s, id) > 0;
+        if does {
+            let id = id_of(id);
+            let points = self.points(&s.placed);
+            self.changed(s, false, |p| {
+                if is_hero(&p.id) {
+                    p.now.points = Some(points);
+                }
+                p.unit.abilities.retain(|a| a.0.to_string() != id);
+                p.now.given.retain(|a| *a != id);
+                p.now.taken.push(id);
+            });
+        }
+        does
     }
 
     /// `CreateUnit`'s; None: there's no such type.
     pub(crate) fn made(&self, owner: i64, id: i64, at: [f64; 2], facing: f64) -> Option<Stands> {
-        let code = parser_rs::Rawcode((id as u32).to_be_bytes());
+        let code = rawcode(id);
         let id = id_of(id);
         if !self.types.has(Kind::Unit, &id) {
             return None;
@@ -54,14 +299,14 @@ impl Map {
         let mut unit = doo_rs::Unit::new(code, at[0] as f32, at[1] as f32, owner as u32);
         unit.placement.angle = facing.to_radians() as f32;
         let name = self.text(Kind::Unit, &id, "name").to_string();
-        let mut s = self.stands(Placed { unit, id, name });
+        let mut s = self.stands(Placed { unit, id, name, index: 0, now: Now::default() });
         (s.at, s.facing) = (at, facing);
         Some(s)
     }
 
     /// The one shown: `want`, else the viewer's first, else any.
     pub(crate) fn shown(&self, want: Option<usize>) -> Option<usize> {
-        want.filter(|i| *i < self.units.len()).or_else(|| self.units.iter().position(|u| u.unit.player == self.viewer)).or((!self.units.is_empty()).then_some(0))
+        want.and_then(|i| self.units.iter().position(|u| u.index == i)).or_else(|| self.units.iter().position(|u| u.unit.player == self.viewer)).or((!self.units.is_empty()).then_some(0))
     }
 
     /// The one World Editor named so (`gg_unit_hfoo_0012`).
@@ -84,21 +329,6 @@ impl Map {
     pub(crate) fn friends(&self, a: i64, b: i64) -> bool {
         // (Neutral Passive is everyone's.)
         a == b || a == 15 || b == 15 || a < 12 && b < 12 && self.forces.iter().any(|f| f & 1 << a != 0 && f & 1 << b != 0)
-    }
-
-    fn item(&self, u: &Stands, slot: usize) -> Option<String> {
-        u.placed.unit.items.iter().find(|i| i.0 as usize == slot).map(|i| i.1.to_string())
-    }
-
-    /// Has it anything in the slot?
-    pub(crate) fn has_item(&self, u: &Stands, slot: usize) -> bool {
-        self.item(u, slot).is_some()
-    }
-
-    /// An item's id, its charges, its name.
-    pub(crate) fn item_is(&self, u: &Stands, slot: usize) -> Option<(i64, i64, String)> {
-        let id = self.item(u, slot)?;
-        Some((number_of(&id), self.number(Kind::Item, &id, "uses") as i64, self.name_of(&id)))
     }
 
     /// `IsUnitType`, by `unittype`'s number.
@@ -129,7 +359,7 @@ impl Map {
             18 => of("townhall"),
             19 => of("ancient"),
             20 => of("tauren"),
-            26 => self.list(Kind::Unit, id, "abillist").iter().any(|a| matches!(self.code(a), "Amim" | "ACmi")),
+            26 => self.abilities(&u.placed).iter().any(|a| matches!(self.code(a), "Amim" | "ACmi")),
             _ => false,
         }
     }
@@ -143,27 +373,12 @@ impl Map {
             "GetUnitTypeId" => number_of(id),
             "GetHeroLevel" => if is_hero(id) { level } else { 0 },
             "GetUnitLevel" => if is_hero(id) { level } else { n("level") },
-            "GetHeroXP" => {
-                if !is_hero(id) {
-                    return Some(0);
-                }
-                let of = |k: &str, or: f32| f64::from(self.constant(k, or));
-                let (a, b, c) = (of("NeedHeroXPFormulaA", 1.0), of("NeedHeroXPFormulaB", 100.0), of("NeedHeroXPFormulaC", 0.0));
-                let first = of("NeedHeroXP", 200.0);
-                (2..=level).fold(0.0, |had, l| if l == 2 { first } else { had * a + l as f64 * b + c }) as i64
-            }
-            "GetHeroSkillPoints" => {
-                let learnt: i64 = self.list(Kind::Unit, id, "heroabillist").iter().map(|a| self.level_of(u, a)).sum();
-                if is_hero(id) { (level - learnt).max(0) } else { 0 }
-            }
+            "GetHeroXP" => if is_hero(id) { self.xp(&u.placed) } else { 0 },
+            "GetHeroSkillPoints" => self.points(&u.placed),
             "GetUnitFoodUsed" => n("fused"),
             "GetUnitFoodMade" => n("fmade"),
             "GetUnitPointValue" => n("points"),
-            "UnitInventorySize" => {
-                let all = self.list(Kind::Unit, id, "abillist");
-                let has = all.iter().find(|a| self.code(a) == "AInv" && self.missing(&self.list(Kind::Ability, a, "requires"), &[]).is_empty());
-                has.map_or(0, |a| self.number(Kind::Ability, a, "dataa1") as i64)
-            }
+            "UnitInventorySize" => self.inventory(&u.placed).map_or(0, |a| self.number(Kind::Ability, &a, "dataa1") as i64),
             "GetUnitRace" => match self.text(Kind::Unit, id, "race") {
                 "human" => 1,
                 "orc" => 2,
@@ -186,7 +401,7 @@ impl Map {
         if let Some(a) = u.placed.unit.abilities.iter().find(|a| a.0.to_string() == id) {
             return i64::from(a.2);
         }
-        i64::from(self.list(Kind::Unit, &u.placed.id, "abillist").iter().any(|a| a == id || self.code(a) == id))
+        i64::from(self.abilities(&u.placed).iter().any(|a| a == id || self.code(a) == id))
     }
 
     pub(crate) fn ability_level(&self, u: &Stands, id: i64) -> i64 {
@@ -194,6 +409,13 @@ impl Map {
     }
 
     pub(crate) fn speed(&self, u: &Stands) -> f64 {
+        // (Of several boots, the best.)
+        let boots = self.adding(&u.placed).filter(|a| self.code(a) == "AIms").map(|a| self.number(Kind::Ability, &a, "dataa1")).fold(0.0, f32::max);
+        let own = u.speed.unwrap_or_else(|| f64::from(self.number(Kind::Unit, &u.placed.id, "spd")));
+        if own > 0.0 { own + f64::from(boots) } else { own }
+    }
+
+    pub(crate) fn default_speed(&self, u: &Stands) -> f64 {
         f64::from(self.number(Kind::Unit, &u.placed.id, "spd"))
     }
 

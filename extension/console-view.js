@@ -33,7 +33,7 @@ class ConsoleView {
     constructor(context, manifest, storage, closed) {
         this.manifest = manifest
         this.storage = storage
-        /** The unit picked: its place in the map's list; empty: the player's first. */
+        /** The unit picked: its place in the map's list; empty: the player's first. With a function's code: the one it starts with. */
         this.unit = ''
         this.card = ''
         this.race = ''
@@ -122,7 +122,7 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
             const data = await this.request(anew)
             if (n !== this.asked) return
             this.data = data
-            this.unit = String(this.data.picked ?? '')
+            this.unit = String(this.data.from ?? '')
             this.post({type: 'frames', data: this.data, anew})
         } catch (e) {
             this.post({type: 'error', message: String(e.message ?? e)})
@@ -294,8 +294,8 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
             }
             case 'show':
                 // With a function's code: selected, as the player would.
-                if (this.mover && this.data?.picked !== Number(m.frame)) this.played.push({frame: '', act: 'select', value: Number(m.frame), was: this.data?.picked ?? undefined})
-                this.unit = m.frame
+                if (!this.mover) this.unit = m.frame
+                else if (this.data?.picked !== Number(m.frame)) this.played.push({frame: '', act: 'select', value: Number(m.frame)})
                 this.card = ''
                 return this.ask()
             case 'card':

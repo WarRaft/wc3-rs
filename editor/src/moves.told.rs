@@ -7,6 +7,10 @@
 //! message's letters may be of any case, what's waited for anywhere in it
 //! (exact: all of it); a dialog's triggers run before its button's, and
 //! those aren't told of either (null). What's told is kept after a wait.
+//! A dialog's window is a frame of the game's `ScriptDialog.fdf`
+//! (`tests/maps/code-dialog`): made as it's first given a message or a
+//! button, its buttons as it's shown, all gone as it's hidden (a click,
+//! another shown), each with the next context there is.
 
 use super::events::{Act, Event};
 use super::*;
@@ -64,6 +68,8 @@ struct Dialog {
     message: String,
     buttons: Vec<usize>,
     shown: bool,
+    /// Its window's frame, as there's one, and its context.
+    frame: Option<(Key, i64)>,
 }
 
 #[derive(Debug, Default)]
@@ -72,6 +78,9 @@ pub(super) struct Told {
     dialogs: Vec<Dialog>,
     /// The buttons: whose, what they say.
     buttons: Vec<(usize, String)>,
+    /// How many windows, buttons' frames were made.
+    windows: i64,
+    frames: i64,
 }
 
 /// `limitop`, by its number.
@@ -127,6 +136,7 @@ impl Run<'_> {
                 self.told.buttons.push((d, says));
                 let b = self.told.buttons.len() - 1;
                 self.told.dialogs[d].buttons.push(b);
+                self.window(d, line);
                 Some(Val::Button(b))
             }
             "DialogSetMessage" | "DialogClear" | "DialogDestroy" | "DialogDisplay" => {
@@ -138,22 +148,91 @@ impl Run<'_> {
                     return Some(None);
                 };
                 let viewer = self.defs.viewer().unwrap_or(0);
-                let d = &mut self.told.dialogs[d];
                 match name {
-                    "DialogSetMessage" => d.message = text(1).unwrap_or_else(|| "?".into()),
+                    "DialogSetMessage" => {
+                        self.told.dialogs[d].message = text(1).unwrap_or_else(|| "?".into());
+                        let (_, context) = self.window(d, line);
+                        self.says(context, self.told.dialogs[d].message.clone(), line);
+                    }
                     "DialogDisplay" => match (v.first(), v.get(2)) {
                         (Some(Some(Val::Player(p))), _) if *p != viewer => {}
-                        (Some(Some(Val::Player(_))), Some(Some(Val::Bool(on)))) => d.shown = *on,
+                        (Some(Some(Val::Player(_))), Some(Some(Val::Bool(true)))) => self.display(d, line),
+                        (Some(Some(Val::Player(_))), Some(Some(Val::Bool(false)))) => self.hide(d),
                         _ => self.note(line, "whose dialog isn't known without the game: not shown here"),
                     },
-                    "DialogClear" => (d.message, d.buttons) = Default::default(),
-                    _ => *d = Dialog::default(),
+                    _ => {
+                        self.hide(d);
+                        self.told.dialogs[d] = Dialog::default();
+                    }
                 }
                 None
             }
             _ if name.starts_with("TriggerRegister") => return Some(self.register(name, v, line)),
             _ => return None,
         })
+    }
+
+    fn op(&mut self, frame: &Key, what: What, line: usize) {
+        self.out.ops.push(Op { frame: frame.clone(), what, line: self.here(line), name: "DialogDisplay".into(), top: self.top, by: self.cause.clone(), said: Vec::new() });
+    }
+
+    fn says(&mut self, context: i64, text: String, line: usize) {
+        let of = self.same(&by_name("ScriptDialogText", context));
+        self.op(&of, What::Set(Set::Text(text)), line);
+    }
+
+    fn frame_made(&mut self, name: &str, parent: Key, context: i64, line: usize) -> Key {
+        self.made += 1;
+        let key = format!("#{}", self.made);
+        self.op(&key, What::Made(Of::Named(name.into(), false), name.into(), Some(parent), context), line);
+        key
+    }
+
+    /// A dialog's window, made if there's none: its frame, its context.
+    fn window(&mut self, d: usize, line: usize) -> (Key, i64) {
+        if let Some(w) = &self.told.dialogs[d].frame {
+            return w.clone();
+        }
+        let context = self.told.windows;
+        self.told.windows += 1;
+        let key = self.frame_made("ScriptDialog", frames::GAME_UI.into(), context, line);
+        self.op(&key, What::Visible(false), line);
+        let says = self.told.dialogs[d].message.clone();
+        self.says(context, says, line);
+        self.told.dialogs[d].frame = Some((key.clone(), context));
+        (key, context)
+    }
+
+    /// Shown, its buttons made; another shown before is gone.
+    fn display(&mut self, d: usize, line: usize) {
+        if self.told.dialogs[d].shown {
+            return;
+        }
+        for other in (0..self.told.dialogs.len()).filter(|o| *o != d && self.told.dialogs[*o].shown).collect::<Vec<_>>() {
+            self.hide(other);
+        }
+        let (key, _) = self.window(d, line);
+        let mut all = Vec::new();
+        for b in self.told.dialogs[d].buttons.clone() {
+            // (The buttons' are counted from 1.)
+            self.told.frames += 1;
+            let context = self.told.frames;
+            let frame = self.frame_made("ScriptDialogButton", key.clone(), context, line);
+            let of = self.same(&by_name("ScriptDialogButtonText", context));
+            self.op(&of, What::Set(Set::Text(self.told.buttons[b].1.clone())), line);
+            all.push((frame, b));
+        }
+        self.op(&key, What::Dialog(all), line);
+        self.told.dialogs[d].shown = true;
+    }
+
+    fn hide(&mut self, d: usize) {
+        if !std::mem::take(&mut self.told.dialogs[d].shown) {
+            return;
+        }
+        if let Some((key, _)) = self.told.dialogs[d].frame.take() {
+            self.op(&key, What::Destroyed, 0);
+        }
     }
 
     fn register(&mut self, name: &str, v: &[Option<Val>], line: usize) -> Option<Val> {
@@ -287,7 +366,7 @@ impl Run<'_> {
                 if !self.told.dialogs[d].shown || !self.told.dialogs[d].buttons.contains(&b) {
                     return Some("its dialog isn't shown");
                 }
-                self.told.dialogs[d].shown = false;
+                self.hide(d);
                 for o in self.who(|o| o.by == By::Dialog(d)) {
                     let data = vec![("GetClickedButton", Val::Button(b)), ("GetClickedDialog", Val::Dialog(d))];
                     told.push((o, self.event(Some(DIALOG), Some(me), data)));

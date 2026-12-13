@@ -256,6 +256,57 @@ impl<'a> Made<'a> {
         vec![t]
     }
 
+    /// A dialog's window as the game puts it (measured on 1.26a: wc3-run's
+    /// `tests/maps/code-dialog`): as high as its message, its buttons and
+    /// its margins take, in whole tiles of its border; what's in it in the
+    /// middle of that.
+    pub(crate) fn dialog(&mut self, nodes: &mut [Value], i: usize, buttons: &[(usize, usize)]) {
+        const TILE: f64 = 0.048;
+        const MARGIN: f64 = 0.03;
+        // From the message to the first button, from one to the next.
+        const FIRST: f64 = 0.011;
+        const NEXT: f64 = 0.003;
+        // With no message: from the window's top to the first.
+        const ALONE: f64 = 0.027;
+        let point = |p: &str, to: usize, q: &str, y: f64| json!([{"point": p, "to": null, "node": to, "toPoint": q, "x": 0.0, "y": -y, "own": false, "said": false}]);
+        let message = (i + 1..nodes.len()).find(|k| nodes[*k]["parent"] == i && nodes[*k]["kind"] == "TEXT");
+        let says = message.and_then(|m| self.looks[&m].text.clone()).unwrap_or_default();
+        let mut high = 0.0;
+        if let Some(m) = message.filter(|_| !says.is_empty()) {
+            let l = &self.looks[&m];
+            let (file, height) = self.skin.font(self.game, &l.node, l.decorated);
+            self.fonts.read(self.game, &file);
+            high = f64::from(self.fonts.size(&file, &says, height, 0.0)[1]);
+        }
+        let mut all = high;
+        for (k, (b, which)) in buttons.iter().enumerate() {
+            nodes[*b]["button"] = json!(which);
+            all += nodes[*b]["size"][1].as_f64().unwrap_or(0.0);
+            nodes[*b]["points"] = match (k, message) {
+                (0, Some(m)) if !says.is_empty() => {
+                    all += FIRST;
+                    point("TOP", m, "BOTTOM", FIRST)
+                }
+                (0, _) => point("TOP", i, "TOP", ALONE),
+                _ => {
+                    all += NEXT;
+                    point("TOP", buttons[k - 1].0, "BOTTOM", NEXT)
+                }
+            };
+        }
+        let tiles = ((all + 2.0 * MARGIN) / TILE - 1e-6).ceil().max(2.0);
+        let size = [nodes[i]["size"][0].as_f64().unwrap_or(0.0), tiles * TILE];
+        nodes[i]["size"] = json!(size);
+        nodes[i]["set"] = json!(size);
+        let least = if buttons.is_empty() && !says.is_empty() { all + FIRST } else { all };
+        let world = nodes.iter().position(|n| n["kind"] == "CWorldFrameWar3").unwrap_or(0);
+        nodes[i]["points"] = point("CENTER", world, "CENTER", 0.0);
+        if let Some(m) = message {
+            nodes[m]["points"] = point("TOP", i, "TOP", if tiles > 2.0 { (size[1] - all) / 2.0 } else { MARGIN.min((size[1] - least) / 2.0) });
+        }
+        nodes[i]["shown"] = json!(true);
+    }
+
     /// A frame's and all in it.
     fn within(nodes: &[Value], i: usize) -> Vec<usize> {
         let mut out = vec![i];

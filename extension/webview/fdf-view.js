@@ -529,7 +529,7 @@
 
     function hover(/** @type {number[]} */ p) {
         const n = hit(p)
-        screen.style.cursor = barAt(p) >= 0 || waitsFor(n, 1, 4, 7, 8) ? 'pointer' : ''
+        screen.style.cursor = barAt(p) >= 0 || waitsFor(n, 1, 4, 7, 8) || n?.button !== undefined ? 'pointer' : ''
         if ((n?.id ?? null) === over) return
         const was = data.nodes.find(o => o.id === over)
         over = n?.id ?? null
@@ -542,6 +542,8 @@
         const on = pressed !== null && n?.id === pressed
         pressed = null
         if (!on) return
+        // A dialog's.
+        if (n.button !== undefined) return tell({act: 'button', value: n.button})
         if (waitsFor(n, 1, 4, 7, 8) || /CHECKBOX/i.test(n.kind)) play(n, 'click')
         // Typed in, its item chosen: in the panel.
         else if (waitsFor(n, 9, 10, 16)) pick(data.nodes.indexOf(n))
@@ -581,7 +583,7 @@
             return e
         }
         const dim = (/** @type {string} */ text) => Object.assign(document.createElement('span'), {className: 'dim', textContent: text})
-        for (const d of data.moves.dialogs) line(dim('Dialog'), d.message, ...d.buttons.map((/** @type {any} */ b) => link(b.text, 'Its button clicked', () => tell(b.act))))
+        for (const d of data.moves.dialogs) line(Object.assign(dim('Dialog'), {title: 'In a game of one player its time stands while a dialog is shown'}), d.message, ...d.buttons.map((/** @type {any} */ b) => link(b.text, 'Its button clicked', () => tell(b.act))))
         const events = data.moves.events
         if (events.some((/** @type {any} */ e) => e.act?.act === 'chat')) {
             const t = Object.assign(document.createElement('input'), {className: 'typed', placeholder: 'chat: typed, Enter'})
@@ -668,7 +670,9 @@
             }
             group.append(Object.assign(document.createElement('option'), {value: String(u.index), textContent: `${u.name} (${u.id}) at ${Math.round(u.x)}, ${Math.round(u.y)}`, selected: u.index === data.picked}))
         })
-        $('frame').replaceChildren(...[...players].sort(([a], [b]) => Number(b === data.viewer) - Number(a === data.viewer) || a - b).map(([, g]) => g))
+        // (The code has let it go, or it's dead.)
+        const none = data.picked === null && data.units.length ? [Object.assign(document.createElement('option'), {value: '', textContent: 'no one selected', disabled: true, selected: true})] : []
+        $('frame').replaceChildren(...none, ...[...players].sort(([a], [b]) => Number(b === data.viewer) - Number(a === data.viewer) || a - b).map(([, g]) => g))
         $('race').value = data.race
     }
 

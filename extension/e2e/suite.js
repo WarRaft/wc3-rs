@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-units']
+const CURRENT = ['code-panel']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,54 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-panel', run: async () => {
+            log('Console: units as the code changes them (wc3-run\'s code-panel), dialogs\' windows (code-dialog)')
+            const open = async (name, start) => {
+                const dir = path.join(__dirname, '../../../wc3-run/tests/maps', name)
+                const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+                await vscode.commands.executeCommand('wc3.console.view', own)
+                const view = api.consoleViews.get(own.fsPath)
+                await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+                await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: start})
+                await until(() => view.data.moves, 'the function run')
+                await vscode.commands.executeCommand('workbench.action.closeSidebar')
+                view.panel.reveal()
+                await sleep(1000)
+                return view
+            }
+            const node = (view, name) => view.data.nodes.find(n => n.name === name && n.shown && !n.gone)
+            let view = await open('code-panel', 'CodePanel.Start')
+            const next = async () => {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(node(view, 'InfoPanelIconHeroStrengthValue').draw.text === '47 |CFF00FF00+6|R', 'the hero\'s strength as the code and its items make it')
+            await next()
+            await next()
+            await sleep(500)
+            await shot('code-panel-hero')
+            for (let i = 0; i < 12 && node(view, 'CodeStep')?.draw.text !== 'dead'; i++) await next()
+            check(view.data.picked === null && !view.data.units.some(u => u.id === 'hpea'), 'the dead let go, the list without them')
+            await sleep(500)
+            await shot('code-panel-none')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+
+            view = await open('code-dialog', 'CodeDialog.Start')
+            const button = k => view.data.nodes.filter(n => n.button !== undefined && !n.gone)[k]
+            check(button(1)?.code === 'BlzGetFrameByName("ScriptDialogButton", 2)', 'the dialog\'s window made, its buttons')
+            await shot('code-dialog')
+            for (const step of ['dialog-2', 'dialog-3']) {
+                await view.post({type: 'test', name: '', code: button(0).code, play: true})
+                await until(() => !view.data.moves.dialogs.length, 'clicked: it\'s gone')
+                check(!node(view, 'ScriptDialog'), 'its window too')
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => node(view, 'CodeStep')?.draw.text === step, 'the next one shown')
+            }
+            await sleep(500)
+            await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-units', run: async () => {
             log('Console: what a map\'s code asks of its units, is told as one is selected (wc3-run\'s code-units)')

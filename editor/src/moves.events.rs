@@ -71,7 +71,7 @@ pub struct Act {
     /// `click`, `over`, `away`, `wheel`, `value`, `text`, `enter`, `item`,
     /// `cancel`, `accept`; with no frame: `time`, `key`, `chat`, `button`
     /// (a dialog's), `event` ([`super::told`]),
-    /// `select` (a unit: its place, `was`: the one before).
+    /// `select` (a unit: its place).
     pub(super) act: String,
     /// The value put, the wheel's turn, the item's place.
     pub(super) value: f64,
@@ -82,11 +82,6 @@ pub struct Act {
 }
 
 impl Act {
-    /// The unit there was before the player selected any.
-    pub(super) fn began(all: &[Act]) -> Option<usize> {
-        all.iter().find(|a| a.act == "select")?.was.map(|w| w as usize)
-    }
-
     /// The view's: `[{"frame", "act", "value", "text", "was"}]`.
     pub fn read(all: &str) -> Vec<Act> {
         let all: Vec<Value> = serde_json::from_str(all).unwrap_or_default();

@@ -20,6 +20,15 @@ fn the_moved_consoles_are_the_games() {
     compare("CONSOLE_GAME_MOVED", moves.as_ref());
 }
 
+/// Is a frame the game's?
+fn alike(key: &str, g: &Seen, o: &Seen) -> bool {
+    // A text's width is its font's at the window's size (the game draws no
+    // glyph taller than 32 pixels).
+    let near = g.rect.iter().zip(o.rect).enumerate().all(|(i, (g, x))| (g - x).abs() < if i % 2 == 0 && text(key) { 0.012 + (o.rect[2] - o.rect[0]) * 0.15 } else { 4e-4 });
+    // An empty text is nowhere, an empty slot a hidden icon.
+    near && says(g) == says(o) || o.says.is_empty() && (g.says.is_empty() && key.contains("Level ") || key.contains("ITEM_BUTTON"))
+}
+
 fn compare(folder: &str, moves: Option<&Moves>) {
     let Some(trees) = std::env::var_os(folder).map(PathBuf::from) else {
         eprintln!("{folder} not set: skipped");
@@ -49,7 +58,7 @@ fn compare(folder: &str, moves: Option<&Moves>) {
         if made {
             let player = if matches!(id, "nmer" | "ngad" | "nfoh" | "nvil" | "n000") { 15 } else { 0 };
             let unit = doo_rs::Unit::new(parser_rs::bin::Rawcode(id.as_bytes().try_into().unwrap()), 0.0, 0.0, player);
-            map.units.push(Placed { unit, id: id.into(), name: map.name_of(id) });
+            map.units.push(Placed { unit, id: id.into(), name: map.name_of(id), index: map.units.len(), now: Now::default() });
         }
         let unit = if made { map.units.len() - 1 } else { map.units.iter().position(|u| u.id == id).unwrap() };
         let card = match name.rsplit('-').next() {
@@ -116,11 +125,7 @@ fn compare(folder: &str, moves: Option<&Moves>) {
                 continue;
             }
             match (theirs.get(key), ours.get(key)) {
-                // A text's width is its font's at the window's size (the
-                // game draws no glyph taller than 32 pixels).
-                (Some(g), Some(o)) if g.rect.iter().zip(o.rect).enumerate().all(|(i, (g, x))| (g - x).abs() < if i % 2 == 0 && text(key) { 0.012 + (o.rect[2] - o.rect[0]) * 0.15 } else { 4e-4 }) && says(g) == says(o) => same += 1,
-                // An empty text is nowhere, an empty slot a hidden icon.
-                (Some(g), Some(o)) if o.says.is_empty() && (g.says.is_empty() && key.contains("Level ") || key.contains("ITEM_BUTTON")) => same += 1,
+                (Some(g), Some(o)) if alike(key, g, o) => same += 1,
                 (g, o) => differ.push(format!("{name}: {key}:\n    game {g:?}\n    ours {o:?}")),
             }
         }
@@ -257,4 +262,65 @@ fn writes_the_moves() {
     }
     eprintln!("{} frames", done.len());
     std::fs::write("../../UI/tests/moved/src/moved.j", text).unwrap();
+}
+
+/// The consoles of wc3-run's `tests/maps/code-panel`: units the code has
+/// changed, against the game's trees (`tests/maps/steps.sh <game> <out>
+/// code-panel`, its folder `CODE_PANEL_TREES`).
+#[test]
+fn the_changed_units_consoles_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_PANEL_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_PANEL_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-panel").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let mut acts = vec![serde_json::json!({"act": "time", "value": 0.6})];
+    let mut differ = Vec::new();
+    for name in ["paladin", "footman", "theirs", "made", "late", "townhall", "dead", "last"] {
+        let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodePanel.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+        acts.push(serde_json::json!({"act": "time", "value": 3.0}));
+        let ours = view(&game, &map, None, "", "", Some(&moves));
+        let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join(format!("{name}.json"))).unwrap()).unwrap();
+        let nodes = ours["nodes"].as_array().unwrap();
+        if name == "paladin" {
+            for n in ours["moves"]["notes"].as_array().unwrap() {
+                eprintln!("line {}: {}", n["line"], n["message"]);
+            }
+        }
+        for f in tree.iter().filter(|f| f["name"].as_str().is_some_and(|n| n.starts_with("Code"))) {
+            let here = nodes.iter().find(|n| n["name"] == f["name"]).map_or(&Value::Null, |n| &n["draw"]["text"]);
+            // (The view has one selected from the start: let go, too.)
+            let here = here.as_str().unwrap_or("").replacen(" deselected Paladin1", "", 1);
+            if here != f["text"].as_str().unwrap_or("") {
+                differ.push(format!("{name}: {}:\n    game {}\n    ours {here:?}", f["name"], f["text"]));
+            }
+        }
+        let (theirs, ours) = (game_frames(&tree), our_frames(nodes));
+        let mut keys: Vec<_> = theirs.keys().chain(ours.keys()).collect();
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            // (The map's own lines: their texts above.)
+            // A hero's name is the game's pick.
+            if key.starts_with("Code") || key == "SimpleNameValue 0" && name != "footman" && name != "theirs" && name != "townhall" {
+                continue;
+            }
+            // Not known: why the one idle peasant, killed as the map starts,
+            // has its button still; why a hero its level's taken from has
+            // the skills' with no point to spend.
+            if key == "ORIGIN_FRAME_PEON_BAR 0" || name == "late" && key == "ORIGIN_FRAME_COMMAND_BUTTON 7" {
+                continue;
+            }
+            // (A wounded one heals meanwhile.)
+            if key == "ConsoleUI 0" && matches!(name, "footman" | "last") {
+                continue;
+            }
+            match (theirs.get(key), ours.get(key)) {
+                (Some(g), Some(o)) if alike(key, g, o) => {}
+                (g, o) => differ.push(format!("{name}: {key}:\n    game {g:?}\n    ours {o:?}")),
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }

@@ -8,7 +8,7 @@ pub(crate) fn code_frames() -> Option<(String, wc3_server::game::Game, crate::co
     code_of("code-frames")
 }
 
-fn code_of(map: &str) -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
+pub(crate) fn code_of(map: &str) -> Option<(String, wc3_server::game::Game, crate::console::Map)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wc3-run/tests/maps").join(map);
     let project = wc3_server::project::load(&dir, &std::fs::read_to_string(dir.join("wc3.bni")).ok()?).0;
     let game = wc3_server::game::Lookup::of(&project).open().0;
@@ -442,7 +442,7 @@ fn the_codes_units_are_the_games() {
     }
     let read = |acts: &[Value]| crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeUnits.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
     // (The code's own: the grunt.)
-    assert_eq!((read(&[]).selected, read(&acts[..1]).selected), (None, Some(5)));
+    assert_eq!((read(&[]).selected, read(&acts[..1]).selected), (None, Some(Some(5))));
     let moves = read(&acts);
     let v = crate::console::view(&game, &map, Some(3), "", "", Some(&moves));
     assert_eq!(v["picked"], 0);
@@ -462,4 +462,54 @@ fn the_codes_units_are_the_games() {
         }
     }
     assert!(tree.len() == 35 && differ.is_empty(), "{}\n{}", tree.len(), differ.join("\n"));
+}
+
+/// The dialogs of wc3-run's `tests/maps/code-dialog`, each let go by its
+/// first button, against the game's trees (`tests/maps/steps.sh <game>
+/// <out> code-dialog`, its folder `CODE_DIALOG_TREES`).
+#[test]
+fn the_codes_dialogs_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_DIALOG_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_DIALOG_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = code_of("code-dialog").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let mut acts: Vec<Value> = Vec::new();
+    let mut differ = Vec::new();
+    let mut same = 0;
+    for step in 1..=28 {
+        let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeDialog.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+        let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+        let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join(format!("dialog-{step}.json"))).unwrap()).unwrap();
+        let nodes = v["nodes"].as_array().unwrap();
+        let is = |n: &&Value| n["name"].as_str().is_some_and(|n| n.starts_with("ScriptDialog"));
+        let there: Vec<&Value> = tree.iter().filter(is).collect();
+        let here: Vec<&Value> = nodes.iter().filter(is).filter(|n| n["gone"] != true).collect();
+        if there.len() != here.len() {
+            differ.push(format!("{step}: {} frames in the game, here {}", there.len(), here.len()));
+        }
+        for f in there {
+            let code = format!("BlzGetFrameByName({}, {})", f["name"], f["context"]);
+            let Some(n) = here.iter().find(|n| n["code"] == code) else {
+                differ.push(format!("{step}: no {code}"));
+                continue;
+            };
+            let says = |v: &Value| v.as_str().unwrap_or("").to_string();
+            let told = f["text"].is_null() || says(&f["text"]) == says(&n["draw"]["text"]);
+            // (A text's as wide as the font at the window's size makes it.)
+            let off = |k: usize| (f["rect"][k].as_f64().unwrap() - n["rect"][k].as_f64().unwrap_or(-1.0)).abs();
+            let wide = if f["name"] == "ScriptDialogText" { 0.03 } else { 1e-4 };
+            let shown = f["visible"] == n["shown"];
+            if f["visible"] == true && !says(&f["text"]).is_empty() && f["rect"] != json!([0.0, 0.0, 0.0, 0.0]) && (0..4).any(|k| off(k) > if k % 2 == 0 { wide } else { 2e-4 }) || !told || !shown {
+                differ.push(format!("{step}: {code}: {} {} {}\n    here {} {} {}", f["rect"], f["visible"], f["text"], n["rect"], n["shown"], n["draw"]["text"]));
+            } else {
+                same += 1;
+            }
+        }
+        let Some(b) = v["moves"]["dialogs"][0]["buttons"].get(0) else { continue };
+        acts.extend([b["act"].clone(), json!({"act": "time", "value": 0.2})]);
+    }
+    assert!(differ.is_empty(), "{same} the same, {} differ:\n{}", differ.len(), differ.join("\n"));
+    assert!(same > 300, "{same}");
 }

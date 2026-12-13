@@ -1814,24 +1814,43 @@ the browser.
   `BlzGetTriggerFrame` and the like tell nothing after it, said.
   Checked: wc3-run's `tests/maps/code-waits` (`CODE_WAITS_TREE`). **Other
   events** (`moves.told.rs`): keys (Esc, the arrows: pressed with Play, or
-  by the panel's buttons), chat, a dialog's buttons (in the panel: the
-  dialog isn't drawn), a variable set (its triggers run there, each time
+  by the panel's buttons), chat, a dialog's buttons, a variable set (its triggers run there, each time
   it's another and the limit holds), all as 1.26a tells them; any other
   (units, regions ...) is made to come by its button: who it's of isn't
   known but for the unit it's registered for or the one selected, its
   filter isn't asked, a condition not known is taken as true, said. The game's `common.j` and `Blizzard.j` are read after the
   project's code (`Map::scripts`), so constants and the `...BJ`s are the
   game's. Checked: wc3-run's `tests/maps/code-player`
-  (`CODE_PLAYER_TREE`). **Units** (`moves.units.rs`, what the map says of
+  (`CODE_PLAYER_TREE`). **Dialogs** are drawn, the game's own
+  `ScriptDialog.fdf` frames (`Made::dialog`), their buttons clicked with
+  Play or in the panel: the window is made with the first message or
+  button, its buttons' frames as it's shown, all gone as it's hidden, so
+  `BlzGetFrameByName("ScriptDialogButton", 1)` is the first button of the
+  first one shown; as high as its content takes, in steps of 0.048; a
+  message isn't broken into lines, however long. One's shown at a time.
+  Not shown: the game greys the rest, and with one player its time stands
+  till it's closed (here the time goes as you say). Checked: wc3-run's
+  `tests/maps/code-dialog` (`CODE_DIALOG_TREES`, 28 of them).
+  **Units** (`moves.units.rs`, what the map says of
   one: `console.units.rs`): the map's (`gg_unit_...`) and those of
   `CreateUnit`, asked their names, types, life, mana, stats, items,
   places, owners; groups (of a player, in a range, selected; in 1.26a's
   order: heroes first); a unit picked in the list is selected as the
   player would (the one before told deselected first), one the code
-  selects is shown. Life, mana, user data, owner, place set are followed;
-  levels, abilities, items, orders aren't, said; the panel shows the unit
-  as the map places it. Checked: wc3-run's `tests/maps/code-units`
-  (`CODE_UNITS_TREE`). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
+  selects is shown. What the code sets of them is
+  followed and the whole console shows it: life, mana, owner, place, user
+  data, speed, a hero's level, experience, stats, skill points and skills,
+  abilities given and taken, items (made, given, dropped, their charges);
+  the list has the units made, not the dead, the food and the heroes' bar
+  too; with no one selected the console is empty, as the game's. As 1.26a
+  counts: a level or a lasting stat adds to the life there is as much as
+  to the most it can be, an item or a passing one keeps its part.
+  Orders, types added, damage done, what a tome does aren't followed,
+  said. Checked: wc3-run's `tests/maps/code-units` (`CODE_UNITS_TREE`)
+  and `code-panel` (`CODE_PANEL_TREES`, eight consoles whole). Not known:
+  why a peasant killed as the map starts keeps the idle workers' button,
+  why a hero with its levels taken keeps the skills' button with no
+  points. **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
   `StringHash` and vJASS's `key`s: as 1.26a has them, one of each type at
   a place; a null handle isn't kept, what was there stays; a handle asked
   as another type's, or destroyed, is null; one flushed whole keeps

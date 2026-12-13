@@ -143,7 +143,7 @@ enum Val {
     /// The map's, by its place; those the code made after.
     Unit(usize),
     /// Whose, in which slot.
-    Item(usize, usize),
+    Item(usize),
     Group(usize),
 }
 
@@ -179,6 +179,9 @@ pub(crate) enum What {
     Destroyed,
     Parent(Key),
     Set(Set),
+    /// A dialog's window put as it's shown: its buttons' frames, which
+    /// each is ([`crate::made::Made::dialog`]).
+    Dialog(Vec<(Key, usize)>),
 }
 
 /// What a frame's made of: a definition of a TOC's file (a simple frame's:
@@ -274,7 +277,10 @@ pub struct Moves {
     pub(crate) events: Vec<Value>,
     pub(crate) dialogs: Vec<Value>,
     /// The unit selected by what the player did here, or by the code.
-    pub(crate) selected: Option<usize>,
+    /// (`Some(None)`: no one.)
+    pub(crate) selected: Option<Option<usize>>,
+    /// The map's units as the code leaves them.
+    pub(crate) units: Option<Vec<crate::console::Placed>>,
     /// The timers running (for the page), the time there is.
     pub(crate) timers: Vec<Value>,
     pub(crate) time: f64,
@@ -1324,12 +1330,13 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         scope.vars.insert("this".into(), Some(this.clone()));
         run.out.vars.push((0, "this".into(), Some(this)));
     }
-    run.units_stand(Act::began(acts).or(files.and_then(|f| f.unit)));
+    run.units_stand(files.and_then(|f| f.unit));
     run.scopes.push(scope);
     run.block(&f.body);
     run.own_stopped();
     run.play(acts, f.sig.line);
     run.out.selected = run.shown();
+    run.out.units = run.units_after();
     for (line, name) in std::mem::take(&mut run.assumed) {
         run.note(line, &format!("{name} as it's declared: other code sets it too"));
     }
@@ -1500,6 +1507,13 @@ impl Moves {
                     }
                     continue;
                 }
+                (What::Dialog(buttons), made) => {
+                    if let (Some(made), Some(&i)) = (made, by.get(&op.frame)) {
+                        let buttons: Vec<_> = buttons.iter().filter_map(|(k, b)| Some((*by.get(k)?, *b))).collect();
+                        made.dialog(nodes, i, &buttons);
+                    }
+                    continue;
+                }
                 _ if none.contains(&&op.frame) => continue,
                 (_, Some(made)) if op.frame.starts_with('#') && !by.contains_key(&op.frame) => {
                     made.note(op.line, "a frame the game makes itself in another: not shown here".into());
@@ -1575,7 +1589,7 @@ impl Moves {
                         made.set(nodes, i, set, tip, &op.name, op.line, at);
                     }
                 }
-                What::Toc(_) | What::Made(..) => {}
+                What::Toc(_) | What::Made(..) | What::Dialog(_) => {}
             }
             let n = &mut nodes[i];
             if op.line > 0 && !n["moved"].as_array().is_some_and(|m| m.iter().any(|l| *l == op.line)) {

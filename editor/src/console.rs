@@ -27,7 +27,7 @@ use crate::types::Types;
 
 #[path = "console.units.rs"]
 mod units;
-pub(crate) use units::Stands;
+pub(crate) use units::{Stands, Thing};
 
 const TOPLEFT: u8 = 0;
 const TOP: u8 = 1;
@@ -60,13 +60,27 @@ fn neutral(player: u32) -> bool {
 
 /// A map read for its console: kept while its files don't change.
 pub struct Map {
+    tables: Rc<Tables>,
+    units: Vec<Placed>,
+    /// The buttons shown before, the first first.
+    seen: Vec<String>,
+}
+
+impl std::ops::Deref for Map {
+    type Target = Tables;
+    fn deref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
+/// What of it its units don't change.
+pub struct Tables {
     types: Types,
     profile: HashMap<String, HashMap<String, String>>,
     /// The game's constants (`Units\MiscGame.txt`, the map's
     /// `war3mapMisc.txt` over it), by key in lower case.
     misc: HashMap<String, f32>,
     pub(crate) lib: Library,
-    units: Vec<Placed>,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
     /// Its `common.j` and `Blizzard.j`, for what its code does.
@@ -79,16 +93,43 @@ pub struct Map {
     researched: HashMap<String, i32>,
     /// The allied forces' players, a bit each.
     forces: Vec<u32>,
-    /// The buttons shown before, the first first.
-    seen: Vec<String>,
 }
 
-/// A unit of the map, its type's name with it.
-#[derive(Clone)]
-struct Placed {
+/// A unit of the map, its type's name with it; of those the code has
+/// changed, what else there is now.
+#[derive(Debug, Clone)]
+pub(crate) struct Placed {
     unit: doo_rs::Unit,
     id: String,
     name: String,
+    /// Its place among the map's, then those the code made.
+    index: usize,
+    now: Now,
+}
+
+/// What the map's file says nothing of.
+#[derive(Debug, Clone, Default)]
+struct Now {
+    /// Life and mana, when they're other than placed.
+    has: Option<[f64; 2]>,
+    /// What's added to a hero's strength, agility, intelligence.
+    raised: [i64; 3],
+    /// A hero's skill points, when they're other than its level's.
+    points: Option<i64>,
+    /// A hero's experience, when it's other than its level's least.
+    xp: Option<i64>,
+    /// The abilities given it, those taken.
+    given: Vec<String>,
+    taken: Vec<String>,
+    /// Its items' charges, by their slots.
+    charges: Vec<(u32, i64)>,
+}
+
+impl Placed {
+    /// (Of the dead only heroes are here.)
+    fn dead(&self) -> bool {
+        self.now.has.is_some_and(|h| h[0] <= 0.0)
+    }
 }
 
 /// A command button (or a place for one).
@@ -153,11 +194,12 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut out = Map { types, profile, misc, lib, units: Vec::new(), viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, seen: Vec::new() };
+        let mut tables = Tables { types, profile, misc, lib, viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
-            out.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
+            tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
         }
+        let mut out = Map { tables: Rc::new(tables), units: Vec::new(), seen: Vec::new() };
         let placed = game.read("war3mapUnits.doo").and_then(|(b, _)| doo_rs::parse_units_any(&b).ok());
         out.units = placed
             .into_iter()
@@ -165,9 +207,11 @@ impl Map {
             .map(|unit| {
                 let id = unit.placement.id.to_string();
                 let name = out.text(Kind::Unit, &id, "name").to_string();
-                Placed { unit, id, name }
+                Placed { unit, id, name, index: 0, now: Now::default() }
             })
             .filter(|p| out.types.has(Kind::Unit, &p.id) && p.id != "sloc")
+            .enumerate()
+            .map(|(index, p)| Placed { index, ..p })
             .collect();
         out
     }
@@ -223,7 +267,7 @@ impl Map {
     /// What of `needs` (a `Requires` list, each at `amounts`' level) the
     /// viewer hasn't got, by name.
     fn missing(&self, needs: &[String], amounts: &[String]) -> Vec<String> {
-        let has = |id: &str| self.units.iter().any(|u| u.unit.player == self.viewer && u.id == id);
+        let has = |id: &str| self.units.iter().any(|u| u.unit.player == self.viewer && u.id == id && !u.dead());
         needs
             .iter()
             .enumerate()
@@ -328,7 +372,7 @@ impl Map {
         let mine = u.unit.player == self.viewer;
         let k = Kind::Unit;
         let mut out = Vec::new();
-        let abilities = self.list(k, id, "abillist");
+        let abilities = self.abilities(u);
         // A shop's goods, to anyone with a unit at it.
         let shop = abilities.iter().find(|a| matches!(self.code(a), "Aneu" | "Aall"));
         let buyer = shop.is_some_and(|a| self.buyer(u, self.number(Kind::Ability, a, "dataa1")));
@@ -396,8 +440,7 @@ impl Map {
                         continue;
                     }
                     let Some(art) = self.get(Kind::Ability, &a, "researchart").or(self.get(Kind::Ability, &a, "art")) else { continue };
-                    let skip = Some(self.number(Kind::Ability, &a, "levelskip")).filter(|s| *s > 0.0).unwrap_or(self.constant("HeroAbilityLevelSkip", 2.0));
-                    let from = self.number(Kind::Ability, &a, "reqlevel").max(1.0) + learned as f32 * skip;
+                    let from = self.level_for(&a, i64::from(learned));
                     out.push(Command {
                         place: self.place(Kind::Ability, &a, "researchbuttonpos"),
                         art: art.into(),
@@ -494,6 +537,17 @@ impl Map {
         said.unwrap_or(" ").to_string()
     }
 
+    /// A unit's abilities, its hero's own aside: its type's, those given.
+    fn abilities(&self, u: &Placed) -> Vec<String> {
+        let own = self.list(Kind::Unit, &u.id, "abillist").into_iter().filter(|a| !u.now.taken.contains(a));
+        own.chain(u.now.given.iter().cloned()).collect()
+    }
+
+    /// Its inventory's ability, if it has what that needs.
+    fn inventory(&self, u: &Placed) -> Option<String> {
+        self.abilities(u).into_iter().find(|a| self.code(a) == "AInv" && self.ability_allowed(a))
+    }
+
     /// A hero's ability's level, as it's placed.
     fn learned(&self, u: &Placed, ability: &str) -> u32 {
         u.unit.abilities.iter().find(|a| a.0.to_string() == ability).map_or(0, |a| a.2)
@@ -503,6 +557,9 @@ impl Map {
     fn points(&self, u: &Placed) -> i64 {
         if !is_hero(&u.id) {
             return 0;
+        }
+        if let Some(points) = u.now.points {
+            return points;
         }
         let all = self.list(Kind::Unit, &u.id, "heroabillist");
         let learned: u32 = all.iter().map(|a| self.learned(u, a)).sum();
@@ -535,11 +592,15 @@ impl Map {
         self.units.iter().filter(|u| u.unit.player == self.viewer && self.number(Kind::Unit, &u.id, "isbldg") != 1.0).any(|u| (at(u).0 - x).hypot(at(u).1 - y) <= range)
     }
 
+    /// The abilities that add to it: its items', those given it.
+    fn adding<'a>(&'a self, u: &'a Placed) -> impl Iterator<Item = String> + 'a {
+        u.unit.items.iter().flat_map(|(_, item)| self.list(Kind::Item, &item.to_string(), "abillist")).chain(u.now.given.iter().cloned())
+    }
+
     /// The items' bonuses of one kind (`AIat`'s attack ...): the sum of
     /// their first data.
     fn bonus(&self, u: &Placed, code: &str) -> i64 {
-        let abilities = u.unit.items.iter().flat_map(|(_, item)| self.list(Kind::Item, &item.to_string(), "abillist"));
-        abilities.filter(|a| self.code(a) == code).map(|a| self.number(Kind::Ability, &a, "dataa1") as i64).sum()
+        self.adding(u).filter(|a| self.code(a) == code).map(|a| self.number(Kind::Ability, &a, "dataa1") as i64).sum()
     }
 
     /// A hero's strength, agility, intelligence; None: not a hero.
@@ -549,7 +610,7 @@ impl Map {
             std::array::from_fn(|i| match u.unit.stats[i] {
                 0 => {
                     let key = ["str", "agi", "int"][i];
-                    (self.number(Kind::Unit, &u.id, key) + self.number(Kind::Unit, &u.id, &format!("{key}plus")) * up as f32 + 1e-4) as i64
+                    (self.number(Kind::Unit, &u.id, key) + self.number(Kind::Unit, &u.id, &format!("{key}plus")) * up as f32 + 1e-4) as i64 + u.now.raised[i]
                 }
                 set => i64::from(set),
             })
@@ -559,8 +620,7 @@ impl Map {
     /// What a hero's items add to its strength, agility, intelligence
     /// (`AIab`: agility, intelligence, strength).
     fn more(&self, u: &Placed, which: usize) -> i64 {
-        let abilities = u.unit.items.iter().flat_map(|(_, item)| self.list(Kind::Item, &item.to_string(), "abillist"));
-        abilities.filter(|a| self.code(a) == "AIab").map(|a| self.number(Kind::Ability, &a, ["datac1", "dataa1", "datab1"][which]) as i64).sum()
+        self.adding(u).filter(|a| self.code(a) == "AIab").map(|a| self.number(Kind::Ability, &a, ["datac1", "dataa1", "datab1"][which]) as i64).sum()
     }
 
     /// Life and mana: now and at most (0 at most: it has none).
@@ -569,6 +629,9 @@ impl Map {
         let stats = self.stats(u).map_or([0; 3], |s| std::array::from_fn(|i| s[i] + self.more(u, i)));
         let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64;
         let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64;
+        if let Some(has) = u.now.has {
+            return [[has[0] as i64, life], [has[1] as i64, mana]];
+        }
         let now = if u.unit.hp < 0 { life } else { life * i64::from(u.unit.hp) / 100 };
         let has = match u.unit.mana {
             // A hero is placed with all of it.
@@ -855,8 +918,15 @@ pub(crate) fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value
 /// of `race` (empty: the viewer's), its frames where the map's code puts
 /// them (`moves`). JSON, `frames::view`'s with the map's units.
 pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str, moves: Option<&Moves>) -> Value {
-    // (Selected by what's done with the code, or by it.)
-    let picked = map.shown(moves.and_then(|m| m.selected).or(want));
+    // With the units as the code leaves them.
+    let after = moves.and_then(|m| m.units.clone()).map(|units| Map { tables: map.tables.clone(), units, seen: map.seen.clone() });
+    let from = map.shown(want).map(|i| map.units[i].index);
+    let map = after.as_ref().unwrap_or(map);
+    // (Selected by what's done with the code, or by it; none, by it.)
+    let picked = match moves.and_then(|m| m.selected) {
+        Some(by) => by.and_then(|i| map.units.iter().position(|u| u.index == i)),
+        None => map.shown(want),
+    };
     let race = if race.is_empty() { map.race } else { race };
     let mut fonts = Fonts::default();
     let skin = Skin::read(game, race);
@@ -879,6 +949,8 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         s.portrait(ui, console, u);
         s.info(console, u);
         problems = s.commands(console, u, card);
+    } else if !map.units.is_empty() {
+        s.nobody(ui, console);
     }
     s.bars(ui);
     s.heroes(ui);
@@ -894,12 +966,11 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
     let units: Vec<Value> = map
         .units
         .iter()
-        .enumerate()
-        .map(|(i, u)| json!({"index": i, "id": u.id, "name": u.name, "player": u.unit.player, "x": u.unit.placement.x, "y": u.unit.placement.y, "building": map.number(Kind::Unit, &u.id, "isbldg") == 1.0, "hero": is_hero(&u.id)}))
+        .map(|u| json!({"index": u.index, "id": u.id, "name": u.name, "player": u.unit.player, "x": u.unit.placement.x, "y": u.unit.placement.y, "building": map.number(Kind::Unit, &u.id, "isbldg") == 1.0, "hero": is_hero(&u.id)}))
         .collect();
     json!({
         "frames": [], "shown": "", "problems": problems, "nodes": s.nodes, "textures": s.textures, "fonts": s.fonts.files(),
-        "units": units, "picked": picked, "card": card, "race": race, "viewer": map.viewer, "moves": moved,
+        "units": units, "picked": picked.map(|i| map.units[i].index), "from": from, "card": card, "race": race, "viewer": map.viewer, "moves": moved,
     })
 }
 
@@ -918,6 +989,16 @@ impl Screen<'_> {
             let draw = self.texture(file);
             self.add(Some(at), "Texture", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
         }
+    }
+
+    /// What there is with no one selected.
+    fn nobody(&mut self, ui: usize, console: usize) {
+        let face = self.add(Some(ui), "CPortraitButton", "", &[(BOTTOMLEFT, ui, BOTTOMLEFT, 0.2075, 0.03063)], [0.09, 0.085625], Value::Null);
+        self.origin(face, "PORTRAIT", 0);
+        let info = self.add(Some(console), "CInfoBar", "", &[(BOTTOMLEFT, console, BOTTOMLEFT, 0.30937, 0.0)], [0.188125, 0.114063], Value::Null);
+        self.origin(info, "INFO_BAR", 0);
+        self.no_items(info);
+        self.command_bar(console);
     }
 
     /// The unit's face, its life and mana under it.
@@ -942,7 +1023,7 @@ impl Screen<'_> {
     }
 
     fn invulnerable(&self, u: &Placed) -> bool {
-        self.map.list(Kind::Unit, &u.id, "abillist").iter().any(|a| self.map.code(a) == "Avul")
+        self.map.abilities(u).iter().any(|a| self.map.code(a) == "Avul")
     }
 
     /// The info panel: the unit's name, its damage, armor, what else it
@@ -972,7 +1053,7 @@ impl Screen<'_> {
             && let Some(&level) = nodes.get("SimpleHeroLevelBar")
         {
             // The level's bar: the code says how wide, what's on it.
-            let filled = self.bar(panel, &[(TOP, title, BOTTOM, 0.0, -0.0015)], [0.18, 0.015625], "SimpleXpBarConsole", [0.5, 0.0, 0.5], 0.0);
+            let filled = self.bar(panel, &[(TOP, title, BOTTOM, 0.0, -0.0015)], [0.18, 0.015625], "SimpleXpBarConsole", [0.5, 0.0, 0.5], map.risen(u));
             let border = self.texture("SimpleXpBarBorder");
             self.add(Some(filled), "Texture", "", &[(TOPLEFT, filled, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, filled, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], border);
             self.own_again(filled, &["shown"]);
@@ -988,12 +1069,15 @@ impl Screen<'_> {
         let mut left: Vec<(&str, u32, Vec<(&str, &str, String)>)> = Vec::new();
         let texts = |file: String, level: String, value: String| vec![("InfoPanelIconBackdrop", "File", file), ("InfoPanelIconLevel", "Text", level), ("InfoPanelIconValue", "Text", value)];
         let gold = map.list(k, &u.id, "abillist").iter().any(|a| map.code(a) == "Agld");
+        // What its items add to a hero's own stat, to its attack too.
+        let main = ["STR", "AGI", "INT"].iter().position(|m| map.text(k, &u.id, "primary").eq_ignore_ascii_case(m));
+        let more = main.filter(|_| stats.is_some()).map_or(0, |i| (map.more(u, i) as f32 * map.constant("StrAttackBonus", 1.0)) as i64);
         for (i, n) in map.damages(&u.id).into_iter().enumerate() {
             let of = |key: &str| map.number(k, &u.id, &format!("{key}{n}")) as i64;
             let main = stats.map_or(0, |s| (s[match map.text(k, &u.id, "primary") { "STR" => 0, "AGI" => 1, _ => 2 }] as f32 * map.constant("StrAttackBonus", 1.0)) as i64);
             let (least, most) = (of("dmgplus") + of("dice") + main, of("dmgplus") + of("dice") * of("sides") + main);
             let up = map.upgraded(&u.id, &["melee", "ranged", "artillery"]);
-            let value = format!("{least} - {most}{}", plus(map.bonus(u, "AIat")));
+            let value = format!("{least} - {most}{}", plus(map.bonus(u, "AIat") + more));
             left.push(("SimpleInfoPanelIconDamage", i as u32, texts(icon("Damage", map.text(k, &u.id, &format!("atktype{n}")), up.is_some()), level(up), value)));
         }
         if gold {
@@ -1028,8 +1112,8 @@ impl Screen<'_> {
         if let Some(stats) = stats {
             let main = map.text(k, &u.id, "primary").to_ascii_uppercase();
             let mut set = vec![("InfoPanelIconHeroIcon", "File", format!("InfoPanelIconHeroIcon{main}"))];
-            for (name, v) in ["InfoPanelIconHeroStrengthValue", "InfoPanelIconHeroAgilityValue", "InfoPanelIconHeroIntellectValue"].into_iter().zip(stats) {
-                set.push((name, "Text", v.to_string()));
+            for (i, name) in ["InfoPanelIconHeroStrengthValue", "InfoPanelIconHeroAgilityValue", "InfoPanelIconHeroIntellectValue"].into_iter().enumerate() {
+                set.push((name, "Text", format!("{}{}", stats[i], plus(map.more(u, i)))));
             }
             self.template(panel, "SimpleInfoPanelIconHero", 6, right, half, &set, &[]);
         } else if food > 0 {
@@ -1066,16 +1150,19 @@ impl Screen<'_> {
         self.nodes[at]["shown"] = json!(false);
     }
 
+    /// What covers the inventory.
+    fn no_items(&mut self, bar: usize) {
+        let cover = self.add(Some(bar), "SIMPLEFRAME", "", &[(BOTTOMRIGHT, 0, BOTTOMLEFT, 0.6, 0.0)], [0.128, 0.175], Value::Null);
+        let draw = self.texture("ConsoleInventoryCoverTexture");
+        self.add(Some(cover), "Texture", "", &[(TOPLEFT, cover, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, cover, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
+    }
+
     /// The inventory, or what covers it.
     fn items(&mut self, bar: usize, u: &Placed) {
         let map = self.map;
         let k = Kind::Ability;
-        let has = map.list(Kind::Unit, &u.id, "abillist").into_iter().find(|a| map.code(a) == "AInv" && map.ability_allowed(a));
-        let Some(has) = has else {
-            let cover = self.add(Some(bar), "SIMPLEFRAME", "", &[(BOTTOMRIGHT, 0, BOTTOMLEFT, 0.6, 0.0)], [0.128, 0.175], Value::Null);
-            let draw = self.texture("ConsoleInventoryCoverTexture");
-            self.add(Some(cover), "Texture", "", &[(TOPLEFT, cover, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, cover, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
-            return;
+        let Some(has) = map.inventory(u) else {
+            return self.no_items(bar);
         };
         let text = map.lib.text("INVENTORY").to_string();
         self.text(bar, &[(TOPLEFT, bar, TOPRIGHT, 0.01563, 0.01656)], &text, "MasterFont", 0.01125, [0.99, 0.827, 0.0705], Some([0.076875, 0.01125]), "JUSTIFYCENTER");
@@ -1083,7 +1170,7 @@ impl Screen<'_> {
         for i in 0..6 {
             let points = [(TOPLEFT, bar, TOPRIGHT, 0.01875 + 0.04 * (i % 2) as f32, -0.00219 - 0.038125 * (i / 2) as f32)];
             let item = u.unit.items.iter().find(|s| s.0 as usize == i).map(|s| s.1.to_string());
-            let uses = item.as_ref().map(|id| map.number(Kind::Item, id, "uses") as i64).filter(|n| *n > 0);
+            let uses = item.as_ref().map(|id| u.now.charges.iter().find(|c| c.0 as usize == i).map_or_else(|| map.number(Kind::Item, id, "uses") as i64, |c| c.1)).filter(|n| *n > 0);
             let icon = match &item {
                 Some(id) => map.get(Kind::Item, id, "art").map(str::to_string),
                 None => (i >= slots).then(|| "ConsoleInventoryNoCapacity".to_string()),
@@ -1100,10 +1187,15 @@ impl Screen<'_> {
         }
     }
 
-    /// The command card; what's wrong with it.
-    fn commands(&mut self, console: usize, u: &Placed, card: &str) -> Vec<Value> {
+    fn command_bar(&mut self, console: usize) -> usize {
         let bar = self.add(Some(console), "CCommandBar", "", &[(BOTTOMRIGHT, console, BOTTOMRIGHT, -0.00738, 0.002)], [0.1745, 0.129], Value::Null);
         self.origin(bar, "COMMAND_BAR", 0);
+        bar
+    }
+
+    /// The command card; what's wrong with it.
+    fn commands(&mut self, console: usize, u: &Placed, card: &str) -> Vec<Value> {
+        let bar = self.command_bar(console);
         let moves = self.map.number(Kind::Unit, &u.id, "isbldg") != 1.0;
         let mut problems = Vec::new();
         let mut taken: [Option<String>; 12] = Default::default();
@@ -1157,7 +1249,7 @@ impl Screen<'_> {
         self.add(Some(clock), "CTimeCover", "", &[(TOP, ui, TOP, 0.0, 0.0)], [0.04125, 0.04125], json!({"kind": "model", "sprite": "clock", "file": model}));
         let mine = map.units.iter().filter(|u| u.unit.player == map.viewer);
         let (mut used, mut made) = (0, 0);
-        for u in mine {
+        for u in mine.filter(|u| !u.dead()) {
             used += map.number(Kind::Unit, &u.id, "fused") as i64;
             made += map.number(Kind::Unit, &u.id, "fmade") as i64;
         }
@@ -1211,7 +1303,8 @@ impl Screen<'_> {
         for (i, u) in mine.iter().filter(|u| is_hero(&u.id)).take(7).enumerate() {
             let points = map.points(u);
             let icon = map.get(Kind::Unit, &u.id, "art").map(str::to_string);
-            let at = self.button(bar, "CHeroBarButton", &[(TOPLEFT, bar, TOPLEFT, 0.0, -0.05118 * i as f32)], BUTTON, icon.as_deref(), (points > 0).then_some(points));
+            let icon = if u.dead() { icon.map(|i| disabled(&i)) } else { icon };
+            let at = self.button(bar, "CHeroBarButton", &[(TOPLEFT, bar, TOPLEFT, 0.0, -0.05118 * i as f32)], BUTTON, icon.as_deref(), (points > 0 && !u.dead()).then_some(points));
             self.origin(at, "HERO_BUTTON", i);
             self.own_again(at, &["points", "shown"]);
             let [life, mana] = map.life_and_mana(u);
@@ -1222,6 +1315,11 @@ impl Screen<'_> {
             let mp = self.bar(at, &[(TOP, hp, BOTTOM, 0.0, -0.00125)], [0.0379, 0.003125], "SimpleManaBarConsoleSmall", [0.1, 0.3, 1.0], part(mana));
             self.origin(mp, "HERO_MANA_BAR", i);
             self.own_again(mp, &["shown"]);
+            if u.dead() {
+                for b in [hp, mp] {
+                    self.nodes[b]["shown"] = json!(false);
+                }
+            }
         }
         let idle = mine.iter().filter(|u| map.text(Kind::Unit, &u.id, "type").split(',').any(|t| t.trim().eq_ignore_ascii_case("peon"))).count();
         if idle > 0 {

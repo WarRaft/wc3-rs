@@ -203,7 +203,7 @@ impl Place {
 
 /// The game's own root of the simple frames made in its UI.
 const CONSOLE: &str = "BlzGetFrameByName(\"ConsoleUI\", 0)";
-const GAME_UI: &str = "BlzGetOriginFrame(ORIGIN_FRAME_GAME_UI, 0)";
+pub(super) const GAME_UI: &str = "BlzGetOriginFrame(ORIGIN_FRAME_GAME_UI, 0)";
 
 impl Run<'_> {
     /// One of the game's own that the map's initialization has none of.
