@@ -139,8 +139,13 @@ async function steps(only) {
             await sleep(4000)
             const full = find('CodeAreaFull').draw.lines
             check(full.under === 0 && full.more === 6 && find('CodeAreaEarly').draw.lines.under === 1 && find('CodeAreaFirst').draw.lines.under === 5, 'text areas scrolled by the code')
-            // The wheel's turn over one.
+            // The wheel's turn over one, another's bar pulled: to 0.56 of
+            // it, so 3 of 5 lines under, "Line 3" the first.
+            const before = (await view.code()).getText()
             await view.post({type: 'test', name: 'CodeAreaFull', wheel: 4})
+            await view.post({type: 'test', name: 'CodeAreaLate', pull: 0.518})
+            await sleep(300)
+            check((await view.code()).getText() === before, 'the code is as it was')
             await sleep(500)
             await shot('code-frames')
             const document = await view.code()

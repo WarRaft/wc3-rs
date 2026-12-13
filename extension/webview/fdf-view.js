@@ -591,16 +591,33 @@
         }
     }
 
-    /** A line a notch, as the game's; a trackpad's small turns together. */
-    let turned = 0
-    function wheel(/** @type {any} */ n, /** @type {number} */ lines) {
+    /** A text area scrolled by the mouse: as many lines under those seen. */
+    function scrollBy(/** @type {any} */ n, /** @type {number} */ lines) {
         const l = n.draw.lines
-        const under = Math.max(0, Math.min(l.more, l.under + lines))
+        const under = Math.max(0, Math.min(l.more, lines))
         if (under === l.under) return
         scrolled.set(areaKey(n), {said: scrolled.get(areaKey(n))?.said ?? l.under, under})
         scrollTo(n, under)
         draw()
     }
+
+    /** The text area whose bar's being pulled (its node). */
+    let pulled = -1
+    /** The text area whose bar, or its thumb, is at a place, -1 none. */
+    const barAt = (/** @type {number[]} */ p) => data.nodes.findLastIndex(n => {
+        const thumb = data.nodes[n.draw?.lines?.thumb ?? -1]
+        return thumb && n.draw.lines.more > 0 && shownNow(thumb) && [thumb, data.nodes[thumb.parent]].some(b => b.rect && inside(b.rect, p))
+    })
+    /** As the game's: the line as far up as the mouse is along the bar,
+     * wherever the thumb's held; the bar pressed, the same. */
+    function pull(/** @type {number[]} */ p) {
+        const n = data.nodes[pulled]
+        const [, b, , t] = data.nodes[data.nodes[n.draw.lines.thumb].parent].rect
+        scrollBy(n, Math.round((p[1] - b) / (t - b) * n.draw.lines.more))
+    }
+
+    /** A line a notch, as the game's; a trackpad's small turns together. */
+    let turned = 0
     screen.addEventListener('wheel', e => {
         const p = at(e)
         const n = data.nodes.findLast(n => n.rect && n.draw?.lines?.more > 0 && shownNow(n) && inside(n.rect, p))
@@ -610,7 +627,7 @@
         const lines = Math.trunc(turned / 40)
         turned -= lines * 40
         // (A mouse's notch is 100 or so in one turn.)
-        if (lines) wheel(n, Math.abs(e.deltaY) >= 100 ? Math.sign(lines) : lines)
+        if (lines) scrollBy(n, n.draw.lines.under + (Math.abs(e.deltaY) >= 100 ? Math.sign(lines) : lines))
     }, {passive: false})
 
     function held(/** @type {number[]} */ p) {
@@ -624,6 +641,12 @@
         if (e.button) return
         const p = at(e)
         const hold = held(p)
+        pulled = hold ? -1 : barAt(p)
+        if (pulled >= 0) {
+            pull(p)
+            screen.focus()
+            return
+        }
         if (!hold) {
             const r = place()
             // The picked one again, when it's what's dragged (what's in it picked by a click).
@@ -640,6 +663,7 @@
     })
     window.addEventListener('mousemove', e => {
         const p = at(e)
+        if (pulled >= 0) return pull(p)
         if (!drag) {
             const hold = held(p)
             screen.style.cursor = hold ? (hold[0] + hold[2] && hold[1] + hold[3] ? (hold[0] === hold[3] ? 'nwse-resize' : 'nesw-resize') : hold[0] + hold[2] ? 'ew-resize' : 'ns-resize') : ''
@@ -651,6 +675,7 @@
         if (drag.moved) draw()
     })
     window.addEventListener('mouseup', () => {
+        pulled = -1
         const d = drag
         drag = null
         if (d?.moved) to(d.rect, d.now)
@@ -727,6 +752,7 @@
                 // The same one picked still: by its place in the tree of the same frame.
                 const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
                 data = {textures: [], fonts: [], ...m.data}
+                pulled = -1
                 scrollAgain()
                 models?.set(data.nodes, m.anew)
                 if (data.units) units()
@@ -794,10 +820,18 @@
             case 'test': {
                 const i = data.nodes.findIndex(n => m.code ? n.code === m.code : n.name === m.name)
                 pick(i)
+                const box = screen.getBoundingClientRect()
+                const over = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
                 if (m.wheel) {
-                    const [[l, b, r, t], box] = [data.nodes[i].rect, screen.getBoundingClientRect()]
-                    const over = {clientX: box.left + (l + r) / 2 / W * box.width, clientY: box.top + (1 - (t + b) / 2 / H) * box.height}
-                    for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...over, deltaY: -100, cancelable: true}))
+                    const [l, b, r, t] = data.nodes[i].rect
+                    for (let k = 0; k < m.wheel; k++) screen.dispatchEvent(new WheelEvent('wheel', {...over((l + r) / 2, (t + b) / 2), deltaY: -100}))
+                }
+                // Its bar's thumb held, pulled to a height.
+                if (m.pull) {
+                    const [l, b, r, t] = data.nodes[data.nodes[i].draw.lines.thumb].rect
+                    screen.dispatchEvent(new MouseEvent('mousedown', over((l + r) / 2, (t + b) / 2)))
+                    screen.dispatchEvent(new MouseEvent('mousemove', over(l, m.pull)))
+                    screen.dispatchEvent(new MouseEvent('mouseup', over(l, m.pull)))
                 }
                 const r = place()
                 if (m.by && r && movable(i)) to(r, r.map((v, k) => v + m.hold[k] * m.by[k % 2]))
