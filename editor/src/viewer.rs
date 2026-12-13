@@ -84,6 +84,13 @@ pub const THUMBED: u8 = 16;
 /// answer ([`FRAMED`]): `id`, `1` and the JSON, or `0` and why not.
 pub const FRAMES: u8 = 17;
 pub const FRAMED: u8 = 18;
+/// The game's console as a unit of the project's map picked has it (the
+/// Console view, [`crate::console`]): `id`, the project's `wc3.bni`, the
+/// unit's index (empty: the viewer's first), its card, the race whose
+/// skin, `1` to read the map anew. Its answer ([`CONSOLED`]): `id`, `1`
+/// and the JSON, or `0` and why not.
+pub const CONSOLE: u8 = 19;
+pub const CONSOLED: u8 = 20;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -97,11 +104,12 @@ pub fn run() -> i32 {
     let mut viewer = Viewer::default();
     loop {
         match crate::protocol::read_frame(&mut input) {
-            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES), body))) => {
+            Ok(Some((kind @ (VIEW | EDIT | EXPORT | SOUND | PACK | LIST | READ | THUMB | FRAMES | CONSOLE), body))) => {
                 let frames = match kind {
                     LIST | READ | THUMB => vec![viewer.storage_answer(kind, &body)],
                     VIEW => viewer.answer(&body),
                     FRAMES => vec![viewer.frames_answer(&body)],
+                    CONSOLE => vec![viewer.console_answer(&body)],
                     EDIT => vec![viewer.edit_answer(&body)],
                     SOUND => vec![viewer.sound_answer(&body)],
                     PACK => vec![pack_answer(&body)],
@@ -188,6 +196,8 @@ pub fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 #[derive(Default)]
 pub struct Viewer {
     games: HashMap<Lookup, Game>,
+    /// Each project's map as the game reads it, for its console.
+    consoles: HashMap<Lookup, (Game, crate::console::Map)>,
     /// Each project's tilesets: letter and name (`UI\\WorldEditData.txt`
     /// `[TileSets]`, the editor's strings).
     tilesets: HashMap<Lookup, Vec<(char, String)>>,
@@ -282,6 +292,28 @@ impl Viewer {
         };
         self.hd = None;
         out
+    }
+
+    /// The answer to a [`CONSOLE`] body.
+    pub fn console_answer(&mut self, body: &[u8]) -> Vec<u8> {
+        let p = parts(body);
+        let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let lookup = self.lookup_of(Path::new(&text(1)));
+        if text(5) == "1" {
+            self.consoles.remove(&lookup);
+            // Its textures too: the map's own may have changed.
+            self.games.remove(&lookup);
+        }
+        let (game, map) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
+            let game = lookup.open_as_played().0;
+            let map = crate::console::Map::read(&game);
+            (game, map)
+        });
+        let said = crate::console::view(game, map, text(2).parse().ok(), &text(3), &text(4));
+        match said["nodes"].as_array() {
+            Some(n) if !n.is_empty() && map.has_frames() => frame(CONSOLED, &[text(0).as_bytes(), b"1", said.to_string().as_bytes()]),
+            _ => frame(CONSOLED, &[text(0).as_bytes(), b"0", b"the game's files aren't found: [map] game= in wc3.bni says where it is"]),
+        }
     }
 
     /// The answer to a [`FRAMES`] body.

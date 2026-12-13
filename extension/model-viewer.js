@@ -33,7 +33,7 @@ const PACKED = 10
 const LIST = 11
 const READ = 13
 const THUMB = 15
-const STORAGE_ANSWERS = new Set([12, 14, 16, 18])
+const STORAGE_ANSWERS = new Set([12, 14, 16, 18, 20])
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024

@@ -1672,6 +1672,28 @@ the browser.
   code says is drawn in the middle. Not drawn: sprites and models (a
   grey box), and not compared with the game's picture: how a backdrop's
   background and edge are tiled, a text's exact place.
+- **Console** (`wc3.console.view`, "Console of the Map's Units", the
+  button over a `wc3.bni`; `extension/console-view.js`, the Frames view's
+  page, `editor/src/console.rs`): the game's whole console as a unit of
+  the project's map has it when the map starts, without the game. A unit
+  picked in the bar: its name, life, mana, damage, armor, inventory and
+  command card from the map's object data, the building menu and a hero's
+  skills opened by a double click on their buttons. A button picked shows
+  the object, its tips, its `Buttonpos`, what it lacks; a frame, the code
+  that reaches it. Two buttons that want one place are said. The project's
+  files saved, it's made anew (unsaved changes of object data aren't
+  seen). Checked against the game's own frames (`console.test.rs`, env
+  `CONSOLE_GAME_TREES`, the folder the [UI](../UI/README.md) repo's
+  `tests/consoles.sh` writes): 55 consoles and menus. Not there: portraits
+  and the clock (a grey box), several units selected, gold and lumber (the
+  script's: 0), what's trained or researched later. Not known: the order
+  of a neutral camp's units that want one place, why the goblin
+  laboratory's Reveal is grey with units near.
+- **The tables a running game reads** (`Lookup::open_as_played`,
+  `game::data_set`): a custom map's are `Custom_V1\…` in the game's
+  archives (The Frozen Throne; `Custom_V0` before it), not `Units\…`: its
+  tavern has five heroes, not eight. Only the Console reads so; the object
+  data's defaults elsewhere are still `Units\`'s.
 - **In `.fdf`:** go to definition (into the game's archive), references,
   hover (line, place, enclosing frame), rename (the project's frames and
   keys, not the game's); outline as a tree; workspace symbols; completion

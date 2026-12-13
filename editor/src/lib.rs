@@ -16,6 +16,7 @@ pub mod cliffs;
 pub mod constants;
 pub mod edit;
 pub mod extents;
+pub mod console;
 pub mod frames;
 pub mod light;
 pub mod lock;

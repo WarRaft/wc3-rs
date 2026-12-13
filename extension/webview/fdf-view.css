@@ -139,3 +139,24 @@ select, input:not([type=checkbox]) {
     position: absolute;
     outline: none;
 }
+
+#info .tip {
+    white-space: pre-wrap;
+}
+
+#info .wants {
+    color: var(--vscode-errorForeground);
+}
+
+#info button {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    border: none;
+    padding: 3px 8px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.bar select#frame {
+    max-width: 320px;
+}

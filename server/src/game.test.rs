@@ -212,3 +212,29 @@ fn the_maps_tileset_archive_lies_under_war3patch() {
     let (game, _) = Game::open(std::slice::from_ref(&wc3));
     assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("base"));
 }
+
+/// A custom map's tables are its data set's (`Custom_V1`), the map's own
+/// file over them, a file the set hasn't the game's.
+#[test]
+fn a_maps_data_set_is_read_as_the_game_does() {
+    let tmp = TempDir::new("game-data-set");
+    let (wc3, map) = (tmp.0.join("wc3"), tmp.0.join("map"));
+    std::fs::create_dir_all(&wc3).unwrap();
+    std::fs::create_dir_all(map.join("Units")).unwrap();
+    mpq(&wc3.join("War3x.mpq"), &[("Custom_V1\\Units\\A.txt", "custom"), ("Custom_V1\\Units\\B.txt", "custom")]);
+    mpq(&wc3.join("War3Patch.mpq"), &[("Units\\A.txt", "latest"), ("Units\\B.txt", "latest"), ("Units\\C.txt", "latest")]);
+    std::fs::write(map.join("Units/B.txt"), "map").unwrap();
+    let mut info = w3i_rs::Info { version: 25, ..Default::default() };
+    let lookup = Lookup { game: vec![wc3], roots: vec![map.clone()], ..Lookup::default() };
+    let read = |info: &w3i_rs::Info| {
+        std::fs::write(map.join("war3map.w3i"), info.to_bytes().unwrap()).unwrap();
+        let game = lookup.open_as_played().0;
+        ["A", "B", "C"].map(|n| text(&game, &format!("Units\\{n}.txt")).unwrap())
+    };
+    assert_eq!(read(&info), ["custom", "map", "latest"]);
+    info.flags = 4;
+    assert_eq!(read(&info), ["latest", "map", "latest"]);
+    info.game_data_set = 1;
+    assert_eq!(read(&info), ["custom", "map", "latest"]);
+    assert_eq!(text(&lookup.open().0, "Units\\A.txt").as_deref(), Some("latest"));
+}

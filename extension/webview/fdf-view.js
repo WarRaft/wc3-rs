@@ -5,6 +5,9 @@
 // screen, as `editor/src/frames.rs` lays them out. One picked (here, in
 // the tree, by the text's cursor) shows what it is and its place; dragged,
 // or by its sides' and corners' handles, its place is changed in the text.
+// The Console view's page too (`data.units`): the game's console as a unit
+// of the map has it (`editor/src/console.rs`), its units picked in the bar,
+// its menus opened by their buttons.
 
 ;(() => {
     // @ts-ignore
@@ -17,7 +20,7 @@
     /** A text's em for its height (`frames.rs`'s `EM`). */
     const EM = 0.888
 
-    /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[]}} */
+    /** @type {{frames: any[], shown: string, nodes: any[], problems: any[], textures: string[], fonts: string[], units?: any, picked?: number, card?: string, viewer?: number, race?: string}} */
     let data = {frames: [], shown: '', nodes: [], problems: [], textures: [], fonts: []}
     /** @type {Map<string, ImageBitmap | null>} a texture asked: its picture once it's here */
     const textures = new Map()
@@ -30,7 +33,9 @@
     let drag = null
 
     const num = (/** @type {number} */ v) => String(Math.round(v * 100000) / 100000)
-    const label = (/** @type {any} */ n) => n.name || (n.part ? `${n.part}'s` : 'no name')
+    const label = (/** @type {any} */ n) => n.name || n.about?.name || origin(n) || (n.part ? `${n.part}'s` : n.draw?.file?.split('\\').pop() || 'no name')
+    /** `COMMAND_BUTTON 3`: what code asks the game for it by. */
+    const origin = (/** @type {any} */ n) => /^BlzGetOriginFrame\(ORIGIN_FRAME_(\w+), (\d+)\)/.exec(n.code ?? '')?.slice(1).join(' ')
 
     function say(/** @type {string} */ text, error = false) {
         $('said').textContent = text
@@ -151,12 +156,31 @@
         })
     }
 
+    /** @type {Map<string, OffscreenCanvas>} */
+    const tints = new Map()
+    /** A texture its colour multiplied (a bar's). */
+    function tinted(/** @type {string} */ file, /** @type {ImageBitmap} */ img, /** @type {number[]} */ color) {
+        const key = `${file} ${color}`
+        const made = tints.get(key)
+        if (made) return made
+        const c = new OffscreenCanvas(img.width, img.height)
+        const t = /** @type {OffscreenCanvasRenderingContext2D} */ (c.getContext('2d'))
+        t.drawImage(img, 0, 0)
+        t.globalCompositeOperation = 'multiply'
+        t.fillStyle = css(color)
+        t.fillRect(0, 0, img.width, img.height)
+        t.globalCompositeOperation = 'destination-in'
+        t.drawImage(img, 0, 0)
+        tints.set(key, c)
+        return c
+    }
+
     const LAYERS = ['BACKGROUND', 'BORDER', 'ARTWORK', 'OVERLAY', 'HIGHLIGHT']
 
     /** A node's children in the order the game draws them: a simple
      * frame's art by its layers, a control's backdrop under its text. */
     function children(/** @type {number} */ i) {
-        const order = (/** @type {any} */ n) => n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : 6
+        const order = (/** @type {any} */ n) => n.kind === 'Texture' || n.kind === 'String' ? (n.layer ? LAYERS.indexOf(n.layer) : 2) : /Backdrop$/.test(n.part ?? '') ? 5 : n.over ? 7 : 6
         return data.nodes.map((n, k) => ({n, k})).filter(c => (c.n.parent ?? -1) === i).sort((a, b) => order(a.n) - order(b.n) || a.k - b.k).map(c => c.k)
     }
 
@@ -174,9 +198,14 @@
                     g.save()
                     if (d.add || d.blend === 'ADD') g.globalCompositeOperation = 'lighter'
                     const [u0 = 0, u1 = 1, v0 = 0, v1 = 1] = d.coords ?? []
-                    g.drawImage(img, u0 * img.width, v0 * img.height, (u1 - u0) * img.width, (v1 - v0) * img.height, x(l), y(t), x(r - l), x(t - b))
+                    const part = d.part ?? 1
+                    g.drawImage(d.color?.length ? tinted(d.file, img, d.color) : img, u0 * img.width, v0 * img.height, (u1 - u0) * img.width * part, (v1 - v0) * img.height, x(l), y(t), x(r - l) * part, x(t - b))
                     g.restore()
                 }
+            } else if (d.kind === 'fill') {
+                const [l, b, r, t] = n.rect
+                g.fillStyle = css(d.color)
+                g.fillRect(x(l), y(t), x(r - l), x(t - b))
             } else if (d.kind === 'model') {
                 const [l, b, r, t] = n.rect
                 g.fillStyle = 'rgba(120,120,160,.25)'
@@ -269,6 +298,7 @@
 
     /** The code that reaches it. */
     function reach(/** @type {any} */ n) {
+        if (data.units) return n.code
         if (n.parent === null) {
             const simple = /^SIMPLE/i.test(n.kind)
             return simple ? `BlzCreateSimpleFrame("${n.name}", parent, 0)` : `BlzCreateFrame("${n.name}", parent, 0, 0)`
@@ -296,6 +326,7 @@
             f.addEventListener('change', () => Number.isFinite(Number(f.value)) && f.value.trim() && set?.(Number(f.value)))
             return f
         }
+        if (n.about) about(n.about, line, dim)
         const own = n.own && !n.part
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
         for (const p of n.points) {
@@ -307,8 +338,42 @@
         if (!n.points.length) line(dim('no points: ' + (n.parent === null ? 'code says where it goes (here: the middle)' : 'nowhere')))
         const code = reach(n)
         if (code) line(Object.assign(document.createElement('code'), {textContent: code}))
+        else if (data.units) line(dim('code can\'t reach it: no name, no origin frame'))
         else line(dim('copied by INHERITS WITHCHILDREN: code can\'t reach it by name'))
-        if (!n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
+        if (!data.units && !n.own && n.name) line(dim('not this file\'s: change it where it\'s defined'))
+    }
+
+    /** What a console's button is for: the object, its tips, what it
+     * lacks, the menu it opens. */
+    function about(/** @type {any} */ a, /** @type {(...parts: (string | Node)[]) => void} */ line, /** @type {(t: string) => Node} */ dim) {
+        line(dim(a.kind), Object.assign(document.createElement('code'), {textContent: a.id}))
+        const said = (/** @type {string} */ t) => t.replace(/\|c[0-9a-f]{8}|\|r/gi, '').replace(/\|n/gi, '\n')
+        if (a.tip) line(said(a.tip))
+        if (a.uber) line(Object.assign(document.createElement('span'), {className: 'dim tip', textContent: said(a.uber)}))
+        if (a.place) line(dim('Buttonpos'), a.place.join(','))
+        for (const w of a.wants ?? []) line(Object.assign(document.createElement('span'), {className: 'wants', textContent: `needs ${w}`}))
+        if (a.opens !== null && a.opens !== undefined) {
+            const b = Object.assign(document.createElement('button'), {textContent: a.opens ? 'Open its menu' : 'Back to its commands', title: 'Or a double click on the button'})
+            b.addEventListener('click', () => vscode.postMessage({type: 'card', card: a.opens}))
+            line(b)
+        }
+    }
+
+    /** The map's units to pick, by their players. */
+    function units() {
+        /** @type {Map<number, HTMLOptGroupElement>} */
+        const players = new Map()
+        data.units.forEach((/** @type {any} */ u) => {
+            let group = players.get(u.player)
+            if (!group) {
+                const name = u.player < 12 ? `Player ${u.player + 1}` : ({12: 'Neutral Hostile', 15: 'Neutral Passive', 24: 'Neutral Hostile', 27: 'Neutral Passive'}[/** @type {12} */ (u.player)] ?? `Player ${u.player + 1}`)
+                group = Object.assign(document.createElement('optgroup'), {label: u.player === data.viewer ? `${name} (the one looking)` : name})
+                players.set(u.player, group)
+            }
+            group.append(Object.assign(document.createElement('option'), {value: String(u.index), textContent: `${u.name} (${u.id}) at ${Math.round(u.x)}, ${Math.round(u.y)}`, selected: u.index === data.picked}))
+        })
+        $('frame').replaceChildren(...[...players].sort(([a], [b]) => Number(b === data.viewer) - Number(a === data.viewer) || a - b).map(([, g]) => g))
+        $('race').value = data.race
     }
 
     /** The picked one's place changed in the text. */
@@ -339,6 +404,8 @@
         let area = Infinity
         data.nodes.forEach((n, i) => {
             if (!n.rect || !shownNow(n) || !inside(n.rect, p)) return
+            // The console's: what code can reach, not a button's icon.
+            if (data.units && !n.code) return
             const a = (n.rect[2] - n.rect[0]) * (n.rect[3] - n.rect[1])
             if (a <= area && !(n.part && n.parent !== null)) [best, area] = [i, a]
         })
@@ -365,6 +432,10 @@
         const r = place()
         if (movable(picked) && r) drag = {from: p, hold: hold ?? [1, 1, 1, 1], rect: r, now: r, moved: false}
         screen.focus()
+    })
+    screen.addEventListener('dblclick', e => {
+        const opens = data.nodes[under(at(e))]?.about?.opens
+        if (opens !== undefined && opens !== null) vscode.postMessage({type: 'card', card: opens})
     })
     window.addEventListener('mousemove', e => {
         const p = at(e)
@@ -445,9 +516,12 @@
         switch (m.type) {
             case 'frames': {
                 // The same one picked still: by its place in the tree of the same frame.
-                const same = m.data.shown === data.shown && data.nodes[picked]?.name === m.data.nodes[picked]?.name
+                const same = m.data.shown === data.shown && m.data.picked === data.picked && m.data.card === data.card && data.nodes[picked]?.name === m.data.nodes[picked]?.name
                 data = {textures: [], fonts: [], ...m.data}
-                $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
+                if (data.units) units()
+                else $('frame').replaceChildren(...data.frames.map(f => Object.assign(document.createElement('option'), {value: f.name, textContent: `${f.name} (${f.kind})`, selected: f.name === data.shown})))
+                // The map's own pictures may be others now.
+                if (m.anew) for (const of of [textures, tints]) of.clear()
                 for (const t of data.textures) if (!textures.has(t)) {
                     textures.set(t, null)
                     vscode.postMessage({type: 'texture', file: t})
@@ -456,10 +530,14 @@
                     fonts.set(f, null)
                     vscode.postMessage({type: 'font', file: f})
                 }
-                if (data.problems.length) say(`line ${data.problems[0].span[0]}: ${data.problems[0].message}${data.problems.length > 1 ? ` (and ${data.problems.length - 1} more)` : ''}`, true)
+                if (data.units) {
+                    say(data.problems[0] ? `${data.problems[0].message}${data.problems.length > 1 ? ` (and ${data.problems.length - 1} more)` : ''}` : '', true)
+                    $('said').title = data.problems.map(p => p.message).join('\n')
+                } else if (data.problems.length) say(`line ${data.problems[0].span[0]}: ${data.problems[0].message}${data.problems.length > 1 ? ` (and ${data.problems.length - 1} more)` : ''}`, true)
                 else say(data.nodes.length ? '' : 'no frames in this file')
                 tree()
-                pick(m.cursor ? inText(m.cursor) : same ? picked : data.nodes.length ? 0 : -1)
+                if (data.units) pick(same ? picked : -1)
+                else pick(m.cursor ? inText(m.cursor) : same ? picked : data.nodes.length ? 0 : -1)
                 break
             }
             case 'cursor': {

@@ -195,6 +195,12 @@
         "icon": "$(library)"
       },
       {
+        "command": "wc3.console.view",
+        "title": "Console of the Map's Units",
+        "category": "WC3",
+        "icon": "$(dashboard)"
+      },
+      {
         "command": "wc3.fdf.view",
         "title": "Frames",
         "category": "WC3",
@@ -780,6 +786,11 @@
         },
         {
           "command": "wc3.storage.open",
+          "when": "resourceFilename == wc3.bni",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.console.view",
           "when": "resourceFilename == wc3.bni",
           "group": "navigation"
         },

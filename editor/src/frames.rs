@@ -41,6 +41,11 @@ impl Skin {
         Skin(out)
     }
 
+    /// The file of the skin's `name` (itself, when it's no name of its).
+    pub(crate) fn named(&self, name: &str) -> String {
+        self.0.get(&name.to_ascii_lowercase()).map_or(name, String::as_str).to_string()
+    }
+
     fn file(&self, n: &Node, name: &str, decorated: bool) -> String {
         let file = if decorated || n.prop("DecorateFileNames").is_some() { self.0.get(&name.to_ascii_lowercase()).map_or(name, String::as_str) } else { name };
         file.to_string()
@@ -52,6 +57,24 @@ impl Skin {
 pub struct Fonts(HashMap<String, Option<Vec<u8>>>);
 
 impl Fonts {
+    /// The font's file read, if it isn't.
+    pub(crate) fn read(&mut self, game: &Game, file: &str) {
+        self.0.entry(file.to_ascii_lowercase()).or_insert_with(|| game.read(file).map(|(b, _)| b));
+    }
+
+    /// The files read.
+    pub(crate) fn files(&self) -> Vec<&String> {
+        self.0.keys().collect()
+    }
+
+    /// A text's size at `height`, broken at `width` (0: at its own ends).
+    pub(crate) fn size(&self, font: &str, text: &str, height: f32, width: f32) -> [f32; 2] {
+        let text = plain(text);
+        let of = |t: &str| self.width(font, t) * height * EM;
+        let widest = text.split('\n').map(of).fold(0.0, f32::max);
+        [widest, if text.is_empty() { 0.0 } else { height * lines(&text, width, &of) as f32 }]
+    }
+
     fn width(&self, font: &str, text: &str) -> f32 {
         let face = self.0.get(&font.to_ascii_lowercase()).and_then(Option::as_ref).and_then(|b| ttf_parser::Face::parse(b, 0).ok());
         let Some(face) = face else { return text.chars().count() as f32 * 0.5 };
@@ -123,7 +146,7 @@ fn text_of<'a>(n: &'a Node, name: &str) -> Option<&'a str> {
 }
 
 /// What a node draws, for the page (JSON), the textures it names told.
-fn drawn(lib: &Library, skin: &Skin, n: &Node, frame_decorated: bool, textures: &mut BTreeSet<String>) -> Value {
+pub(crate) fn drawn(lib: &Library, skin: &Skin, n: &Node, frame_decorated: bool, textures: &mut BTreeSet<String>) -> Value {
     let mut file = |name: &str| {
         let f = skin.file(n, name, frame_decorated);
         textures.insert(f.clone());
@@ -228,7 +251,7 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
     for n in layout::layout(&lib, frame, None, &|_, _, _| [0.0; 2]) {
         if layout::shown_text(&lib, &n).is_some() {
             let file = skin.file(&n, &font(&n).0, true);
-            fonts.0.entry(file.to_ascii_lowercase()).or_insert_with(|| game.read(&file).map(|(b, _)| b));
+            fonts.read(game, &file);
         }
     }
     let nodes = laid_out(&lib, frame, &skin, &fonts);
@@ -259,19 +282,20 @@ pub fn view(game: &Game, file: &Path, text: &str, want: &str, race: &str) -> Val
             })
         })
         .collect();
-    json!({"frames": list, "shown": frame.name, "problems": problems, "nodes": out, "textures": textures, "fonts": fonts.0.keys().collect::<Vec<_>>()})
+    json!({"frames": list, "shown": frame.name, "problems": problems, "nodes": out, "textures": textures, "fonts": fonts.files()})
+}
+
+/// Texts measured by the fonts of their nodes.
+pub(crate) fn measure<'a>(skin: &'a Skin, fonts: &'a Fonts) -> impl Fn(&str, &Node, f32) -> [f32; 2] + 'a {
+    |text, n, width| {
+        let (f, height) = font(n);
+        fonts.size(&skin.file(n, &f, true), text, height, width)
+    }
 }
 
 /// The frame laid out, its texts measured.
 fn laid_out(lib: &Library, frame: &std::rc::Rc<Frame>, skin: &Skin, fonts: &Fonts) -> Vec<Node> {
-    let measure = |text: &str, n: &Node, width: f32| {
-        let (f, height) = font(n);
-        let f = skin.file(n, &f, true);
-        let text = plain(text);
-        let of = |t: &str| fonts.width(&f, t) * height * EM;
-        let widest = text.split('\n').map(of).fold(0.0, f32::max);
-        [widest, if text.is_empty() { 0.0 } else { height * lines(&text, width, &of) as f32 }]
-    };
+    let measure = measure(skin, fonts);
     let nodes = layout::layout(lib, frame, None, &measure);
     if nodes[0].rect.is_some() {
         return nodes;

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['fdf-view']
+const CURRENT = ['console-view']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -113,94 +113,53 @@ async function steps(only) {
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
         }},
-        {name: 'fdf-view', run: async () => {
-            log('Frames: an .fdf drawn beside its text as the game lays it out, the game\'s templates and textures in it; a frame dragged and resized there changed in the text, typing followed, undone')
-            const dir = path.join(path.dirname(manifest.fsPath ?? manifest), 'frames')
-            fs.mkdirSync(dir, {recursive: true})
-            fs.writeFileSync(path.join(dir, 'Panel.toc'), 'frames\\Panel.fdf\n')
-            fs.writeFileSync(path.join(dir, 'Panel.fdf'), `IncludeFile "UI\\FrameDef\\UI\\EscMenuTemplates.fdf",
-
-Frame "DIALOG" "Panel" {
-    Width 0.4,
-    Height 0.3,
-
-    DialogBackdrop "PanelBackdrop",
-    Frame "BACKDROP" "PanelBackdrop" {
-        DecorateFileNames,
-        BackdropTileBackground,
-        BackdropBackground "EscMenuBackground",
-        BackdropCornerFlags "UL|UR|BL|BR|T|L|B|R",
-        BackdropCornerSize 0.048,
-        BackdropBackgroundSize 0.128,
-        BackdropBackgroundInsets 0.01 0.01 0.01 0.01,
-        BackdropEdgeFile "EscMenuBorder",
-        BackdropBlendAll,
-    }
-
-    Frame "TEXT" "PanelTitle" INHERITS "EscMenuTitleTextTemplate" {
-        SetPoint TOP, "Panel", TOP, 0.0, -0.035,
-        Text "A |cffffffffmap's|r panel",
-    }
-
-    Frame "GLUETEXTBUTTON" "PanelOk" INHERITS WITHCHILDREN "EscMenuButtonTemplate" {
-        Width 0.15,
-        SetPoint BOTTOM, "Panel", BOTTOM, 0.0, 0.04,
-        ButtonText "PanelOkText",
-        Frame "TEXT" "PanelOkText" INHERITS "EscMenuButtonTextTemplate" {
-            Text "OK",
-        }
-    }
-
-    Frame "GLUECHECKBOX" "PanelCheck" INHERITS WITHCHILDREN "EscMenuCheckBoxTemplate" {
-        SetPoint TOPLEFT, "PanelTitle", BOTTOMLEFT, -0.05, -0.03,
-    }
-
-    Frame "SLIDER" "PanelSlider" INHERITS WITHCHILDREN "EscMenuSliderTemplate" {
-        SetPoint LEFT, "PanelCheck", RIGHT, 0.02, 0.0,
-        SliderMinValue 0,
-        SliderMaxValue 10,
-        SliderInitialValue 4,
-    }
-}
-`)
-            const uri = vscode.Uri.file(path.join(dir, 'Panel.fdf'))
-            const doc = await vscode.workspace.openTextDocument(uri)
-            await vscode.window.showTextDocument(doc)
-            await vscode.commands.executeCommand('wc3.fdf.view')
-            const view = api.fdfViews.get(uri.toString())
-            check(!!view, 'the view "Frames" open')
-            const by = name => view.data.nodes.find(n => n.name === name)
-            await until(() => view.data, 'the file laid out', 60000)
-            check(view.data.problems.length === 0 && view.shown === 'Panel', `no problems: ${JSON.stringify(view.data.problems)}`)
-            const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-4)
-            check(near(by('Panel').rect, [0.2, 0.15, 0.6, 0.45]), `Panel in the middle: ${by('Panel').rect}`)
-            check(near(by('PanelOk').rect, [0.325, 0.19, 0.475, 0.225]), `PanelOk, its height its template's: ${by('PanelOk').rect}`)
-            check(/human-options-menu-border\.blp$/i.test(by('PanelBackdrop').draw.edge), `the skin's border: ${by('PanelBackdrop').draw.edge}`)
+        {name: 'console-view', run: async () => {
+            log('Console: the game\'s console as the map\'s units have it, without the game: a unit picked, the building menu, a hero\'s skills, another skin; the map\'s files changed, read anew, two buttons on one place said. Run with the UI repo\'s map (run.js ../../UI/build/scene.w3x)')
+            await vscode.commands.executeCommand('wc3.console.view', manifest)
+            const view = api.consoleViews.get(manifest.fsPath)
+            check(!!view, 'the view "Console" open')
+            await until(() => view.data, 'the console made', 60000)
+            const buttons = () => view.data.nodes.filter(n => /ORIGIN_FRAME_COMMAND_BUTTON/.test(n.code ?? '')).map(n => n.about.id)
+            const text = name => view.data.nodes.find(n => n.name === name)?.draw?.text
+            /** A unit of the map picked, by its id. */
+            const pick = async (id, card = '') => {
+                await view.said({type: 'show', frame: String(view.data.units.find(u => u.id === id).index)})
+                if (card) await view.said({type: 'card', card})
+            }
+            await pick('hpea')
+            check(text('SimpleNameValue') === 'Peasant', `the peasant's name: ${text('SimpleNameValue')}`)
+            check(buttons().join() === 'CmdMove,CmdStop,CmdHoldPos,CmdAttack,CmdPatrol,CmdBuildHuman,Ahar,Amil,Ahrp', `its commands: ${buttons()}`)
             await sleep(2500)
-            await shot('fdf-view')
-            // Dragged: its point's offset in the text.
-            view.post({type: 'test', name: 'PanelOk', by: [0.05, 0.01], hold: [1, 1, 1, 1]})
-            await until(() => doc.getText().includes('SetPoint BOTTOM, "Panel", BOTTOM, 0.05, 0.05,'), 'PanelOk dragged: its SetPoint changed', 10000)
-            await until(() => near(by('PanelOk').rect, [0.375, 0.2, 0.525, 0.235]), 'and drawn there', 10000)
-            // By its right side: wider, its middle moved as much as half.
-            view.post({type: 'test', name: 'PanelOk', by: [0.02, 0], hold: [0, 0, 1, 0]})
-            await until(() => doc.getText().includes('Width 0.17,') && doc.getText().includes('BOTTOM, 0.06, 0.05,'), 'by its right side: its Width and its point', 10000)
-            // A template's height: its own said in the text.
-            view.post({type: 'test', name: 'PanelOk', by: [0, 0.01], hold: [0, 0, 0, 1]})
-            await until(() => /Height 0\.045,/.test(doc.getText()), 'by its top: a Height of its own over the template\'s', 10000)
-            await sleep(500)
-            await shot('fdf-view-changed')
-            // Typing followed, an error the game would stop at said.
-            const edit = new vscode.WorkspaceEdit()
-            const at = doc.positionAt(doc.getText().indexOf('    SliderMinValue'))
-            edit.insert(uri, at, '    Text "x",\n    ')
-            await vscode.workspace.applyEdit(edit)
-            await until(() => view.data.problems.some(p => /SLIDER has no "Text"/.test(p.message)), 'a statement not a SLIDER\'s said', 10000)
-            await vscode.window.showTextDocument(doc, vscode.ViewColumn.One)
-            await vscode.commands.executeCommand('undo')
-            await until(() => view.data.problems.length === 0, 'undone', 10000)
+            await shot('console-peasant')
+            await view.said({type: 'card', card: 'build'})
+            check(buttons().includes('htow') && buttons().includes('CmdCancel'), `its building menu: ${buttons()}`)
+            await sleep(800)
+            await shot('console-build')
+            await pick('Hpal', 'skills')
+            check(buttons().sort().join() === 'AHad,AHds,AHhb,AHre,CmdCancel', `the Paladin's skills: ${buttons()}`)
+            await pick('Hpal')
+            await sleep(800)
+            await shot('console-paladin')
+            await view.said({type: 'race', race: 'Orc'})
+            check(view.data.textures.some(t => /Orc/i.test(t)), 'the orcs\' skin')
+            await sleep(1500)
+            await shot('console-orc')
+            await view.said({type: 'race', race: 'Human'})
+            await pick('hbar')
+            check(view.data.problems.length === 0, `the barracks with no problems: ${JSON.stringify(view.data.problems)}`)
+            // A root over the map: its Barracks train a Peasant too.
+            const over = path.join(root, 'over')
+            fs.mkdirSync(over, {recursive: true})
+            const int = v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b }
+            fs.writeFileSync(path.join(over, 'war3map.w3u'), Buffer.concat([int(2), int(1), Buffer.from('hbar'), int(0), int(1), Buffer.from('utra'), int(3), Buffer.from('hpea,hfoo,hrif\0'), int(0), int(0)]))
+            fs.writeFileSync(manifest.fsPath, fs.readFileSync(manifest.fsPath, 'utf8').replace('root=map.w3x\n', 'root=map.w3x\nroot=over\n'))
+            await until(() => view.data.problems.length, 'the files saved: the console read anew', 15000)
+            check(/Footman \(hfoo\).*0,0.*Peasant \(hpea\)'s/.test(view.data.problems[0].message), `two units on one place said: ${view.data.problems[0].message}`)
+            check(buttons().slice(0, 9).includes('hpea'), `the Peasant trained: ${buttons()}`)
+            await sleep(800)
+            await shot('console-collision')
             view.panel.dispose()
-            await until(() => !api.fdfViews.has(uri.toString()), 'closed', 5000)
+            await until(() => !api.consoleViews.has(manifest.fsPath), 'closed', 5000)
         }},
         {name: 'edit-ui', run: async () => {
             log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, one by a side, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy;UpperButtonBarMenuButton,dx,0,RIGHT')

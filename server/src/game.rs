@@ -274,6 +274,12 @@ impl Lookup {
     /// Reforged folder's tileset mod, and a 1.26 folder's tileset archive
     /// (War3x.mpq's `C.mpq`: [`Game::open_with`]).
     pub fn open(&self) -> (Game, Vec<String>) {
+        let (game, _, errors) = self.layers();
+        (game, errors)
+    }
+
+    /// Every layer opened, and how many are under the map's.
+    fn layers(&self) -> (Game, usize, Vec<String>) {
         let tileset = self.tileset();
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
         let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref());
@@ -283,11 +289,21 @@ impl Lookup {
                 game.0.push_store(Box::new(crate::icons::Store(catalog)));
             }
         }
+        let under = game.0.len();
         for root in self.roots.iter().filter(|r| r.exists()) {
             if let Err(e) = game.0.push(root) {
                 errors.push(e);
             }
         }
+        (game, under, errors)
+    }
+
+    /// [`open`](Self::open), the tables as the map's game data set has
+    /// them ([`data_set`]): what a running game reads.
+    pub fn open_as_played(&self) -> (Game, Vec<String>) {
+        let (mut game, under, errors) = self.layers();
+        let set = game.read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok()).and_then(|i| data_set(&i));
+        game.2 = set.map(|folder| DataSet { folder, game: under });
         (game, errors)
     }
 
@@ -328,7 +344,35 @@ pub use storm_rs::archive::Source;
 /// The game's files, layered: see the module docs. Built on
 /// `storm_rs::archive::Layers`, with the game's archives in its order.
 #[derive(Debug, Default)]
-pub struct Game(storm_rs::archive::Layers, bool);
+pub struct Game(storm_rs::archive::Layers, bool, Option<DataSet>);
+
+/// The folder of a map's game data set, and how many layers are the
+/// game's: the map's own files are over it.
+#[derive(Debug, Clone, Copy)]
+struct DataSet {
+    folder: &'static str,
+    game: usize,
+}
+
+/// The folder the game looks a map's tables up in first, by its
+/// `war3map.w3i`: a custom map's are `Custom_V1` (The Frozen Throne),
+/// `Custom_V0`; a melee one's the game's latest (none), `Melee_V0`. Seen
+/// in 1.26a for the standard set (a custom map's tavern has `Custom_V1`'s
+/// five heroes, not `Units\\`' eight); the sets a map names (1 custom, 2
+/// melee) are World Editor's.
+pub fn data_set(info: &w3i_rs::Info) -> Option<&'static str> {
+    let melee = match info.game_data_set {
+        1 => false,
+        2 => true,
+        _ => info.flags & 4 != 0,
+    };
+    match (melee, info.version >= 25) {
+        (false, true) => Some("Custom_V1"),
+        (false, false) => Some("Custom_V0"),
+        (true, true) => None,
+        (true, false) => Some("Melee_V0"),
+    }
+}
 
 impl Game {
     /// Opens the game folders, lowest first. Never fails: an archive that
@@ -358,7 +402,7 @@ impl Game {
             layers.extend(l);
             errors.extend(e);
         }
-        (Game(layers, graphics != crate::casc::Graphics::Sd), errors)
+        (Game(layers, graphics != crate::casc::Graphics::Sd, None), errors)
     }
 
     /// Opened with a Reforged folder's HD files over the rest
@@ -370,7 +414,15 @@ impl Game {
     /// Where `name` comes from: the topmost layer that has it (without
     /// reading it).
     pub fn find(&self, name: &str) -> Option<Source> {
-        self.0.find(name)
+        self.in_set(name).and_then(|n| self.0.find(&n)).or_else(|| self.0.find(name))
+    }
+
+    /// `name` in the map's data set, when that's the one the game reads
+    /// (the map has no file of that name itself).
+    fn in_set(&self, name: &str) -> Option<String> {
+        let set = self.2?;
+        let own = self.0.holders(name).last().is_some_and(|&l| l >= set.game);
+        (!own).then(|| format!("{}\\{name}", set.folder))
     }
 
     /// Every file's name its layers know (`storm_rs::archive::Layers::
@@ -382,7 +434,7 @@ impl Game {
     /// The contents of `name` from the topmost layer that has it, and
     /// where it came from.
     pub fn read(&self, name: &str) -> Option<(Vec<u8>, Source)> {
-        self.0.read(name)
+        self.in_set(name).and_then(|n| self.0.read(&n)).or_else(|| self.0.read(name))
     }
 
     /// The resource `path` (a texture, a model, a sound) as the game finds

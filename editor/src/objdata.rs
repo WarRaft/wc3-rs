@@ -35,7 +35,7 @@ pub fn kind_of(name: &str) -> Option<Kind> {
 }
 
 /// Each kind's tables, a row per object, lower ones first.
-fn tables(kind: Kind) -> &'static [&'static str] {
+pub(crate) fn tables(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::Unit => &["Units\\UnitData.slk", "Units\\UnitBalance.slk", "Units\\UnitUI.slk", "Units\\UnitAbilities.slk", "Units\\UnitWeapons.slk"],
         Kind::Item => &["Units\\ItemData.slk"],
@@ -48,7 +48,7 @@ fn tables(kind: Kind) -> &'static [&'static str] {
 }
 
 /// The profile files, as the game reads them all.
-fn profile_files() -> Vec<String> {
+pub(crate) fn profile_files() -> Vec<String> {
     let mut out = Vec::new();
     for race in ["Campaign", "Common", "Human", "Item", "Neutral", "NightElf", "Orc", "Undead"] {
         for what in ["UnitFunc", "UnitStrings", "AbilityFunc", "AbilityStrings", "UpgradeFunc", "UpgradeStrings"] {
@@ -126,6 +126,13 @@ impl Standard {
     /// The profile files through `game`: their sections by id, each
     /// field's key in lower case, a list's items joined by commas.
     pub fn profile(game: &Game) -> HashMap<String, HashMap<String, String>> {
+        Standard::profile_of(game, |_| false)
+    }
+
+    /// [`profile`](Self::profile), the fields `first` names their first
+    /// item alone (a text's, its first level's: its own commas are no
+    /// list's).
+    pub(crate) fn profile_of(game: &Game, first: impl Fn(&str) -> bool) -> HashMap<String, HashMap<String, String>> {
         let mut out: HashMap<String, HashMap<String, String>> = HashMap::new();
         for name in profile_files() {
             let Some((bytes, _)) = game.read(&name) else { continue };
@@ -136,8 +143,10 @@ impl Standard {
                     if let Some(k) = &item.key
                         && !item.fields.is_empty()
                     {
-                        let v: Vec<String> = item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect();
-                        fields.insert(k.text.trim().to_ascii_lowercase(), v.join(","));
+                        let key = k.text.trim().to_ascii_lowercase();
+                        let many = if first(&key) { 1 } else { item.fields.len() };
+                        let v: Vec<String> = item.fields.iter().take(many).map(|f| f.text().trim().trim_matches('"').to_string()).collect();
+                        fields.insert(key, v.join(","));
                     }
                 }
             }

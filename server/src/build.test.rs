@@ -478,6 +478,8 @@ fn jass_vm_builds_the_program_for_wc3_runs_vm() {
     // The game's scripts, as the lookup finds them (here: in the map):
     // what the map's `main` and `config` call.
     let common = b"type agent extends handle
+type trigger extends agent
+type event extends agent
 type mapcontrol extends handle
 type placement extends handle
 type camerafield extends handle

@@ -6,7 +6,7 @@
 //! (`umdl` is a unit's `file`), a custom object starting from its
 //! standard one. Keys in any case: `file`, `numVar`, `modelScale`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use w3abdhqtu_rs::{Kind, Metadata, Value};
 use wc3_server::game::Game;
@@ -89,25 +89,53 @@ impl Types {
             }
             out.meta.insert(kind, Metadata::load(kind, text));
         }
-        out.game = out.of.clone();
-        // The map's object data over them.
-        let data: HashMap<Kind, w3abdhqtu_rs::ObjectData> = PLACED
-            .iter()
+        out.with_map(game)
+    }
+
+    /// Everything of `kinds`' objects as the game has it (what the console
+    /// needs: abilities and upgrades too, names and tooltips): all of the
+    /// tables and the profile, a text with levels its first level's.
+    pub fn whole(game: &Game, kinds: &[Kind], profile: &HashMap<String, HashMap<String, String>>) -> Types {
+        let text = |name: &str| game.read(name).map(|(b, _)| String::from_utf8_lossy(&b).into_owned());
+        let mut out = Types { hd: game.hd(), ..Types::default() };
+        for &kind in kinds {
+            let objects = out.of.entry(kind).or_default();
+            for name in crate::objdata::tables(kind) {
+                for (id, row) in Slk::read(game, name).iter().flat_map(Slk::rows) {
+                    objects.entry(id.clone()).or_default().extend(row.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())));
+                }
+            }
+            for (id, fields) in objects.iter_mut() {
+                fields.extend(profile.get(id).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
+            }
+            out.meta.insert(kind, Metadata::load(kind, text));
+        }
+        out.with_map(game)
+    }
+
+    /// The map's object data over the game's types read.
+    fn with_map(mut self, game: &Game) -> Types {
+        self.game = self.of.clone();
+        let data: HashMap<Kind, w3abdhqtu_rs::ObjectData> = self
+            .of
+            .keys()
             .filter_map(|kind| {
                 let (bytes, _) = game.read(&format!("war3map.{}", kind.extension()))?;
                 Some((*kind, w3abdhqtu_rs::parse(&bytes, *kind).ok()?))
             })
             .collect();
-        out.apply(&data);
-        out
+        self.apply(&data);
+        self
     }
 
     /// The game's types with `data` (the map's object data, as the editor
     /// has it now) over them.
     pub fn apply(&mut self, data: &HashMap<Kind, w3abdhqtu_rs::ObjectData>) {
         self.of = self.game.clone();
-        for kind in PLACED {
-            let (Some(data), Some(meta), Some(objects)) = (data.get(&kind), self.meta.get(&kind), self.of.get_mut(&kind)) else { continue };
+        for (kind, objects) in &mut self.of {
+            let (Some(data), Some(meta)) = (data.get(kind), self.meta.get(kind)) else { continue };
+            // The keys with a field for each of their values (`Buttonpos`).
+            let lists: HashSet<String> = meta.fields().filter(|(_, f)| f.index.is_some_and(|i| i > 0)).map(|(_, f)| f.key.to_ascii_lowercase()).collect();
             for (o, custom) in data.originals.iter().map(|o| (o, false)).chain(data.customs.iter().map(|o| (o, true))) {
                 let id = if custom { o.id } else { o.base }.to_string();
                 let mut fields = objects.get(&o.base.to_string()).cloned().unwrap_or_default();
@@ -119,17 +147,38 @@ impl Types {
                     if m.level > 1 {
                         continue;
                     }
-                    let Some(key) = meta.get(m.field).map(|f| f.key.as_str()).filter(|k| !k.is_empty()) else { continue };
+                    let Some(f) = meta.get(m.field).filter(|f| !f.key.is_empty()) else { continue };
                     let value = match &m.value {
                         Value::Int(i) => i.to_string(),
                         Value::Real(f) | Value::Unreal(f) => f.to_string(),
                         Value::Str(s) => s.clone(),
                     };
-                    fields.insert(key.to_ascii_lowercase(), value);
+                    let key = f.key.to_ascii_lowercase();
+                    // A level's is its own column (`dataa1`).
+                    if f.levels && fields.contains_key(&format!("{key}1")) {
+                        fields.insert(format!("{key}1"), value);
+                        continue;
+                    }
+                    // One of a list's (`Buttonpos` X): the others stay.
+                    let value = match f.index {
+                        Some(i) if !f.levels && lists.contains(&key) => {
+                            let mut list: Vec<&str> = fields.get(&key).map_or(Vec::new(), |v| v.split(',').collect());
+                            list.resize(list.len().max(i as usize + 1), "0");
+                            list[i as usize] = &value;
+                            list.join(",")
+                        }
+                        _ => value,
+                    };
+                    fields.insert(key, value);
                 }
                 objects.insert(id, fields);
             }
         }
+    }
+
+    /// Every value changed by `change` (the map's strings put in).
+    pub(crate) fn each_text(&mut self, change: impl Fn(&mut String)) {
+        self.of.values_mut().flat_map(HashMap::values_mut).flat_map(HashMap::values_mut).for_each(change);
     }
 
     /// Field `key` (any case) of type `id` of `kind` (its `key:hd` first
