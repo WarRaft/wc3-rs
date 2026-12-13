@@ -584,7 +584,7 @@
             if (f) row(f.line, `${i + start}. ${came(p)}`, '')
             else root.append(Object.assign(document.createElement('div'), {className: 'line dim', textContent: `${i + start}. ${came(p)}`}))
         })
-        for (const t of data.moves.timers) row(t.line, `in ${short(t.in)} s${t.every ? `, every ${short(t.every)}` : ''}: ${t.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ')}`, '')
+        for (const t of data.moves.timers) row(t.line, `in ${short(t.in)} s${t.every ? `, every ${short(t.every)}` : ''}${t.wait ? ', its wait over' : ''}: ${t.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ')}`, '')
         for (const n of data.moves.notes) row(n.line, n.message, 'wants')
         for (const c of data.moves.calls) {
             if (c.undone) row(c.line, 'not held: the game sets it again whenever a unit is selected', 'wants')
@@ -933,7 +933,7 @@
                     const first = data.moves?.timers?.[0]
                     $('next').hidden = !first
                     if (first) {
-                        $('next').textContent = `Next timer: ${short(first.in)} s`
+                        $('next').textContent = `Next ${first.wait ? 'wait' : 'timer'}: ${short(first.in)} s`
                         $('next').title = `The time put on to it: ${first.functions.map((/** @type {any} */ f) => f.name).join(', ')}\nIt's ${short(data.moves.time)} s now`
                     }
                 }

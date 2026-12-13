@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-hashtables']
+const CURRENT = ['code-waits']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,35 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-waits', run: async () => {
+            log('Console: what a map\'s code does after its waits (wc3-run\'s code-waits): the next one by its button, the time run')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-waits')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeWaits.Start'})
+            const said = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)?.draw.text
+            await until(() => said('CodeToldOrder') !== undefined, 'its frames made')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const next = async () => {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: 'CodeBar', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            await next()
+            check(said('CodeToldOrder') === ' a c' && view.data.moves.timers[0].wait, `stopped at its wait, who ran it gone on: ${said('CodeToldOrder')}`)
+            await shot('code-waits-stopped')
+            for (let i = 0; i < 20 && !/b$/.test(said('CodeToldOrder')); i++) await next()
+            check(said('CodeToldOrder') === ' a c a2 b', `the next action after: ${said('CodeToldOrder')}`)
+            await view.post({type: 'test', name: 'CodeBar', press: 'run'})
+            await until(() => !view.data.moves.timers.length, 'the time run till nothing waits', 30000)
+            check(said('CodeToldKept') === ' in1 7 value1 10 h2 2 n5 n0 end', `all done: ${said('CodeToldKept')}`)
+            await shot('code-waits')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-hashtables', run: async () => {
             log('Console: what a map\'s code keeps in hashtables by its buttons\' handles (wc3-run\'s code-hashtables)')

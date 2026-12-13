@@ -38,6 +38,8 @@ mod events;
 mod timers;
 #[path = "moves.tables.rs"]
 mod tables;
+#[path = "moves.waits.rs"]
+mod waits;
 
 pub use events::Act;
 pub(crate) use events::control;
@@ -445,6 +447,8 @@ enum Flow {
     Exit,
     /// With what it gives.
     Return(Option<Val>),
+    /// Stopped ([`waits`]): in the statement itself, not in a body of it.
+    Wait(bool),
 }
 
 /// A function being run: its variables by their names (an array's
@@ -498,6 +502,7 @@ struct Run<'a> {
     events: events::Events,
     timers: timers::Timers,
     tables: tables::Tables,
+    waiting: waits::Waiting<'a>,
     /// The last `key` given its number.
     keys: Cell<i64>,
     /// What the player did that's run now.
@@ -635,11 +640,15 @@ impl<'a> Run<'a> {
 
     /// A function of the project's called (a method with its `this`); None: what it gives isn't known.
     fn run(&mut self, f: usize, v: Vec<Option<Val>>, given: Vec<Option<Said>>, line: usize, this: Option<Val>) -> Option<Val> {
+        if self.stopped() {
+            return None;
+        }
         if self.scopes.len() >= DEEP {
             self.note(line, "functions calling each other too deep: not followed");
             return None;
         }
         let functions = self.functions;
+        let at = f;
         let Func { scope, class, f, file, .. } = &functions[f];
         let from = file.as_ref().map(|file| (self.here(line), file.clone()));
         let mut s = Scope { library: scope.to_string(), class: *class, from, ..Scope::default() };
@@ -652,13 +661,27 @@ impl<'a> Run<'a> {
         }
         self.scopes.push(s);
         let flow = self.block(&f.body);
-        self.scopes.pop();
+        let scope = self.scopes.pop();
+        if matches!(flow, Flow::Wait(_)) {
+            self.left(waits::Part::Call(at, scope, line));
+            return None;
+        }
+        self.given_back(at, flow, line)
+    }
+
+    /// What a function run gives.
+    fn given_back(&mut self, f: usize, flow: Flow, line: usize) -> Option<Val> {
         self.line = line;
+        let functions = self.functions;
+        let Func { scope, class, f, .. } = &functions[f];
         let v = if let Flow::Return(v) = flow { v } else { None };
         self.typed(f.sig.returns.as_deref().unwrap_or(""), *class, scope, v)
     }
 
     fn value(&mut self, e: &Expr, line: usize) -> Option<Val> {
+        if self.stopped() {
+            return None;
+        }
         Some(match &e.kind {
             ExprKind::IntLiteral(i) => Val::Int(*i),
             ExprKind::RealLiteral(r) => Val::Real(*r),
@@ -672,6 +695,11 @@ impl<'a> Run<'a> {
                     None if HOLDS.iter().any(|h| h.0 == name) => Val::Int(HOLDS.iter().find(|h| h.0 == name)?.1),
                     None if name.starts_with("ORIGIN_FRAME_") => Val::Origin(name.clone()),
                     None if events::named(name).is_some() => Val::Event(events::named(name)?),
+                    // As the build has them: `ExecuteFunc(SCOPE_PRIVATE + "F")`.
+                    None if name == "SCOPE_PREFIX" || name == "SCOPE_PRIVATE" => {
+                        let scope = self.scopes.last()?.library.trim_end_matches('.').replace('.', "_");
+                        Val::Text(if scope.is_empty() { scope } else { scope + if name == "SCOPE_PREFIX" { "_" } else { "__" } })
+                    }
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -688,8 +716,8 @@ impl<'a> Run<'a> {
                 let Val::Int(i) = self.value(i, line)?.plain() else { return None };
                 return self.index(of, i, line);
             }
-            ExprKind::MethodCall(of, name, args) => return self.method_call(of, name, args, line),
-            ExprKind::Call(name, args) => return self.call(name, args, line, true),
+            ExprKind::MethodCall(of, name, args) => return self.remembered(|run| run.method_call(of, name, args, line)),
+            ExprKind::Call(name, args) => return self.remembered(|run| run.call(name, args, line, true)),
             ExprKind::Unary(op, e) => match (op, self.value(e, line)?) {
                 (UnaryOp::Neg, Val::Int(i)) => Val::Int(i.checked_neg()?),
                 (UnaryOp::Neg, Val::Real(r)) => Val::Real(-r),
@@ -767,103 +795,123 @@ impl<'a> Run<'a> {
         bodies.iter().for_each(|b| self.forget(b));
     }
 
-    fn block(&mut self, body: &[Stmt]) -> Flow {
-        for (i, s) in body.iter().enumerate() {
-            self.steps += 1;
-            if self.steps > self.limit {
-                if self.limit == STEPS {
-                    self.note(s.line(), "too long a loop: not run to its end");
-                }
-                return Flow::Return(None);
+    fn block(&mut self, body: &'a [Stmt]) -> Flow {
+        self.go(body, 0, waits::Memo::default())
+    }
+
+    /// A body's statement.
+    fn statement(&mut self, body: &'a [Stmt], i: usize) -> Flow {
+        let s = &body[i];
+        self.steps += 1;
+        if self.steps > self.limit {
+            if self.limit == STEPS {
+                self.note(s.line(), "too long a loop: not run to its end");
             }
-            if !self.events.playing && self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
-                self.top = i;
+            return Flow::Return(None);
+        }
+        if !self.events.playing && self.scopes.len() == 1 && std::ptr::eq(body, self.own()) {
+            self.top = i;
+        }
+        if self.scopes.last().is_some_and(|s| s.from.is_none()) {
+            *self.out.runs.entry(s.line()).or_default() += 1;
+        }
+        self.line = s.line();
+        match s {
+            Stmt::Local { type_name, name, initializer, is_array, line, .. } => {
+                let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e, *line));
+                if self.stopped() {
+                    return Flow::Wait(true);
+                }
+                self.scope().vars.insert(name.clone(), None);
+                self.scope().types.insert(name.clone(), type_name.clone());
+                self.put(name, v);
             }
-            if self.scopes.last().is_some_and(|s| s.from.is_none()) {
-                *self.out.runs.entry(s.line()).or_default() += 1;
+            Stmt::Set { name, index, op, value, line, .. } => {
+                let index = index.as_ref().map(|i| self.value(i, *line));
+                let mut v = self.value(value, *line);
+                if self.stopped() {
+                    return Flow::Wait(true);
+                }
+                let name = match index {
+                    None => name.clone(),
+                    Some(Some(Val::Int(i) | Val::Object(_, i))) => {
+                        if self.set_element(name, i, v.clone(), *line) {
+                            return if self.stopped() { Flow::Wait(true) } else { Flow::Next };
+                        }
+                        format!("{name}[{i}]")
+                    }
+                    Some(_) => {
+                        self.forget_array(name);
+                        return Flow::Next;
+                    }
+                };
+                if let Some(op) = op {
+                    v = self.var(&name).flatten().zip(v).and_then(|(a, b)| binary(*op, a, b));
+                }
+                self.put(&name, v);
             }
-            self.line = s.line();
-            match s {
-                Stmt::Local { type_name, name, initializer, is_array, line, .. } => {
-                    let v = initializer.as_ref().filter(|_| !is_array).and_then(|e| self.value(e, *line));
-                    self.scope().vars.insert(name.clone(), None);
-                    self.scope().types.insert(name.clone(), type_name.clone());
-                    self.put(name, v);
+            Stmt::Call { name, args, line, .. } => {
+                self.call(name, args, *line, false);
+                if self.stopped() {
+                    return Flow::Wait(true);
                 }
-                Stmt::Set { name, index, op, value, line, .. } => {
-                    let index = index.as_ref().map(|i| self.value(i, *line));
-                    let mut v = self.value(value, *line);
-                    let name = match index {
-                        None => name.clone(),
-                        Some(Some(Val::Int(i) | Val::Object(_, i))) => {
-                            if self.set_element(name, i, v.clone(), *line) {
-                                continue;
-                            }
-                            format!("{name}[{i}]")
-                        }
-                        Some(_) => {
-                            self.forget_array(name);
-                            continue;
-                        }
-                    };
-                    if let Some(op) = op {
-                        v = self.var(&name).flatten().zip(v).and_then(|(a, b)| binary(*op, a, b));
+            }
+            Stmt::If { branches, else_branch, line, .. } | Stmt::StaticIf { branches, else_branch, line, .. } => {
+                let mut run = else_branch.as_deref();
+                let mut unknown = false;
+                for (cond, body) in branches {
+                    let is = self.value(cond, *line);
+                    if self.stopped() {
+                        return Flow::Wait(true);
                     }
-                    self.put(&name, v);
-                }
-                Stmt::Call { name, args, line, .. } => {
-                    self.call(name, args, *line, false);
-                }
-                Stmt::If { branches, else_branch, line, .. } | Stmt::StaticIf { branches, else_branch, line, .. } => {
-                    let mut run = else_branch.as_deref();
-                    let mut unknown = false;
-                    for (cond, body) in branches {
-                        match self.value(cond, *line) {
-                            Some(Val::Bool(true)) => {
-                                run = Some(body);
-                                break;
-                            }
-                            Some(Val::Bool(false)) => {}
-                            _ => {
-                                unknown = true;
-                                break;
-                            }
+                    match is {
+                        Some(Val::Bool(true)) => {
+                            run = Some(body);
+                            break;
                         }
-                    }
-                    if unknown {
-                        let all: Vec<&[Stmt]> = branches.iter().map(|b| &b.1[..]).chain(else_branch.as_deref()).collect();
-                        self.skip(&all, *line, "its condition isn't known without the game: not run here");
-                    } else if let Some(body) = run {
-                        match self.block(body) {
-                            Flow::Next => {}
-                            f => return f,
+                        Some(Val::Bool(false)) => {}
+                        _ => {
+                            unknown = true;
+                            break;
                         }
                     }
                 }
-                Stmt::Loop { body, .. } => loop {
-                    if body.is_empty() {
-                        break;
-                    }
+                if unknown {
+                    let all: Vec<&[Stmt]> = branches.iter().map(|b| &b.1[..]).chain(else_branch.as_deref()).collect();
+                    self.skip(&all, *line, "its condition isn't known without the game: not run here");
+                } else if let Some(body) = run {
                     match self.block(body) {
                         Flow::Next => {}
-                        Flow::Exit => break,
                         f => return f,
                     }
-                },
-                Stmt::ExitWhen { cond, line } => match self.value(cond, *line) {
-                    Some(Val::Bool(true)) => return Flow::Exit,
-                    Some(Val::Bool(false)) => {}
-                    _ => {
-                        self.skip(&[body], *line, "how many times it goes round isn't known without the game: not run here");
-                        return Flow::Exit;
-                    }
-                },
-                Stmt::Return { value, line } => return Flow::Return(value.as_ref().and_then(|e| self.value(e, *line))),
-                // Left out of a map as it's played.
-                Stmt::Debug { .. } => {}
-                Stmt::SetMember { target, index, op, value, line, .. } => self.set_member(target, index.as_ref(), *op, value, *line),
-                Stmt::CallMethod { call, line, .. } => {
-                    self.value(call, *line);
+                }
+            }
+            Stmt::Loop { body, .. } => return self.looped(body),
+            Stmt::ExitWhen { cond, line } => match self.value(cond, *line) {
+                _ if self.stopped() => return Flow::Wait(true),
+                Some(Val::Bool(true)) => return Flow::Exit,
+                Some(Val::Bool(false)) => {}
+                _ => {
+                    self.skip(&[body], *line, "how many times it goes round isn't known without the game: not run here");
+                    return Flow::Exit;
+                }
+            },
+            Stmt::Return { value, line } => {
+                let v = value.as_ref().and_then(|e| self.value(e, *line));
+                return if self.stopped() { Flow::Wait(true) } else { Flow::Return(v) };
+            }
+            // Left out of a map as it's played.
+            Stmt::Debug { .. } => {}
+            Stmt::SetMember { target, index, op, value, line, .. } => {
+                self.set_member(target, index.as_ref(), *op, value, *line);
+                if self.stopped() {
+                    return Flow::Wait(true);
+                }
+            }
+            Stmt::CallMethod { call, line, .. } => {
+                self.value(call, *line);
+                if self.stopped() {
+                    return Flow::Wait(true);
                 }
             }
         }
@@ -895,6 +943,9 @@ impl<'a> Run<'a> {
             if let Some(f) = self.function(name) {
                 let given = args.iter().map(|a| self.said(a, line)).collect();
                 let v = args.iter().map(|a| self.value(a, line)).collect();
+                if self.stopped() {
+                    return None;
+                }
                 if wanted || self.touching[f] {
                     return self.run(f, v, given, line, None);
                 }
@@ -902,7 +953,7 @@ impl<'a> Run<'a> {
                 let (steps, limit) = (self.steps, self.limit);
                 self.limit = limit.min(steps + SHORT);
                 self.run(f, v, given, line, None);
-                let over = self.steps > self.limit;
+                let over = self.steps > self.limit && !self.stopped();
                 self.limit = limit;
                 if !over {
                     return None;
@@ -928,8 +979,11 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
+            if self.stopped() {
+                return None;
+            }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.table(name, &v, table, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -943,6 +997,9 @@ impl<'a> Run<'a> {
             return got;
         }
         let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
+        if self.stopped() {
+            return None;
+        }
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
             self.note(line, &format!("{name} has other arguments"));
             return None;
@@ -1182,6 +1239,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         events: events::Events::default(),
         timers: timers::Timers::default(),
         tables: tables::Tables::default(),
+        waiting: waits::Waiting::default(),
         keys: Cell::new(0),
         cause: None,
         limit: STEPS,
@@ -1221,6 +1279,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
     }
     run.scopes.push(scope);
     run.block(&f.body);
+    run.own_stopped();
     run.play(acts, f.sig.line);
     for (line, name) in std::mem::take(&mut run.assumed) {
         run.note(line, &format!("{name} as it's declared: other code sets it too"));

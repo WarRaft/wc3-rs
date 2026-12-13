@@ -29,6 +29,8 @@ struct Timer {
     /// Triggers told of its end.
     triggers: Vec<(usize, usize)>,
     gone: bool,
+    /// Not the code's: an event's.
+    unnamed: bool,
     /// Where it's started, in the file shown.
     line: usize,
 }
@@ -39,7 +41,7 @@ pub(super) struct Timers {
     pub(super) clock: f64,
     starts: usize,
     fires: usize,
-    expired: Vec<usize>,
+    pub(super) expired: Vec<usize>,
 }
 
 impl Timers {
@@ -62,7 +64,11 @@ impl Run<'_> {
                 all.push(Timer::default());
                 return Some(Some(Val::Timer(all.len() - 1)));
             }
-            "GetExpiredTimer" => return Some(if self.events.playing { Some(self.timers.expired.last().map_or(Val::Null, |t| Val::Timer(*t))) } else { None }),
+            // (A `TriggerRegisterTimerEvent`'s isn't told.)
+            "GetExpiredTimer" => {
+                let t = self.timers.expired.last().filter(|t| !self.timers.all[**t].unnamed);
+                return Some(if self.events.playing { Some(t.map_or(Val::Null, |t| Val::Timer(*t))) } else { None });
+            }
             "TriggerRegisterTimerEvent" | "TriggerRegisterTimerEventSingle" | "TriggerRegisterTimerEventPeriodic" => {
                 let periodic = match v.get(2) {
                     Some(Some(Val::Bool(b))) => Some(*b),
@@ -73,7 +79,7 @@ impl Run<'_> {
                     self.note(line, "which trigger or when isn't known without the game: not run here");
                     return Some(None);
                 };
-                all.push(Timer { triggers: vec![(t, here)], ..Timer::default() });
+                all.push(Timer { triggers: vec![(t, here)], unnamed: true, ..Timer::default() });
                 let i = all.len() - 1;
                 self.start(i, timeout, periodic, None, here);
                 return Some(Some(Val::Event(0)));
@@ -141,7 +147,7 @@ impl Run<'_> {
         let t = &mut self.timers.all[i];
         // (The game's reals.)
         let timeout = f64::from(timeout as f32).max(LEAST);
-        *t = Timer { timeout, periodic, code, on: Some((now, now + timeout)), started, line, triggers: std::mem::take(&mut t.triggers), ..Timer::default() };
+        *t = Timer { timeout, periodic, code, on: Some((now, now + timeout)), started, line, triggers: std::mem::take(&mut t.triggers), unnamed: t.unnamed, ..Timer::default() };
     }
 
     /// The one to fire next, when.
@@ -162,14 +168,17 @@ impl Run<'_> {
     /// The time goes on: the timers due till then fired; not all, if
     /// they're too many.
     pub(super) fn until(&mut self, to: f64, line: usize) -> bool {
-        while let Some((i, due)) = self.next().filter(|n| n.1 <= to + 1e-7) {
+        loop {
+            let wait = self.next_wait();
+            let timer = self.next().filter(|t| wait.is_none_or(|w| t.1 <= w.1));
+            let Some((i, due)) = timer.or(wait).filter(|n| n.1 <= to + 1e-7) else { break };
             self.timers.fires += 1;
             if self.timers.fires > FIRES {
                 self.note(line, &format!("{FIRES} timers fired: the time stopped at {:.2}", self.timers.clock));
                 return false;
             }
             self.timers.clock = due.max(self.timers.clock);
-            self.fire(i, due);
+            if timer.is_some() { self.fire(i, due) } else { self.go_on(i) }
         }
         self.timers.clock = to.max(self.timers.clock);
         true
@@ -194,7 +203,7 @@ impl Run<'_> {
         if let Some(f) = code {
             let named = vec![self.name(f)];
             self.begin(&format!("{}'s timer", self.functions[f].name));
-            self.run(f, Vec::new(), Vec::new(), line, None);
+            self.apart(Some("a timer's function"), |run| run.run(f, Vec::new(), Vec::new(), line, None));
             self.ended(&format!("timer {f}"));
             self.ran("a timer", named, None);
         }

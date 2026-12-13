@@ -113,6 +113,8 @@ pub(super) struct Event {
     event: i64,
     value: f64,
     text: String,
+    /// What's run by it waited: nothing of it is told any more.
+    pub(super) waited: bool,
 }
 
 #[derive(Debug, Default)]
@@ -249,7 +251,8 @@ impl Run<'_> {
             }
             "Condition" | "Filter" => first,
             "TriggerEvaluate" => return Some(self.holds(of?, line).map(Val::Bool)),
-            "TriggerExecute" => {
+            // (`TriggerExecuteWait` waits for nothing in the game.)
+            "TriggerExecute" | "TriggerExecuteWait" => {
                 self.act(of?, line);
                 None
             }
@@ -261,19 +264,28 @@ impl Run<'_> {
             }
             "GetTriggeringTrigger" => e.running.last().map(|t| Val::Trigger(*t)),
             "ConvertFrameEventType" => if let Some(Val::Int(i)) = first { Some(Val::Event(i)) } else { None },
-            "BlzGetTriggerFrame" => e.now.last().map(|n| Val::Frame(n.frame.clone())),
-            "BlzGetTriggerFrameEvent" => e.now.last().map(|n| Val::Event(n.event)),
-            "BlzGetTriggerFrameValue" => e.now.last().map(|n| Val::Real(n.value)),
-            "BlzGetTriggerFrameText" => e.now.last().map(|n| Val::Text(n.text.clone())),
+            "BlzGetTriggerFrame" | "BlzGetTriggerFrameEvent" | "BlzGetTriggerFrameValue" | "BlzGetTriggerFrameText" => {
+                let playing = e.playing;
+                let now = e.now.last().cloned();
+                if now.as_ref().is_some_and(|n| n.waited) {
+                    self.note(line, &format!("{name} tells nothing after a wait: ask it before, into a variable"));
+                }
+                match (name, now.filter(|n| !n.waited)) {
+                    ("BlzGetTriggerFrame", Some(n)) => Some(Val::Frame(n.frame)),
+                    ("BlzGetTriggerFrameEvent", Some(n)) => Some(Val::Event(n.event)),
+                    ("BlzGetTriggerFrameValue", Some(n)) => Some(Val::Real(n.value)),
+                    (_, Some(n)) => Some(Val::Text(n.text)),
+                    _ if !playing => None,
+                    ("BlzGetTriggerFrameValue", _) => Some(Val::Real(0.0)),
+                    ("BlzGetTriggerFrameText", _) => Some(Val::Text(String::new())),
+                    _ => Some(Val::Null),
+                }
+            }
             // The map's as the player seen has it.
             "GetLocalPlayer" => self.defs.viewer().map(Val::Player),
             "GetTriggerPlayer" if !e.now.is_empty() => self.defs.viewer().map(Val::Player),
             "Player" => if let Some(Val::Int(i)) = first { Some(Val::Player(i)) } else { None },
             "GetPlayerId" => if let Some(Val::Player(i)) = first { Some(Val::Int(i)) } else { None },
-            "TriggerSleepAction" | "PolledWait" => {
-                self.note(line, "the wait isn't waited for here: what's after it is run at once");
-                None
-            }
             "BlzTriggerRegisterFrameEvent" => {
                 let (Some(t), Some(Some(Val::Frame(f))), Some(Some(Val::Event(event)))) = (of, v.get(1), v.get(2)) else {
                     let null = v.iter().take(2).any(|v| *v == Some(Val::Null));
@@ -306,7 +318,7 @@ impl Run<'_> {
         self.events.running.push(t);
         let mut out = true;
         for f in all {
-            match self.run(f, Vec::new(), Vec::new(), line, None) {
+            match self.condition(f, line) {
                 Some(Val::Bool(true)) => {}
                 Some(Val::Bool(false)) => out = false,
                 _ => known = false,
@@ -319,16 +331,14 @@ impl Run<'_> {
     fn act(&mut self, t: usize, line: usize) {
         let all = self.events.triggers[t].actions.clone();
         self.events.running.push(t);
-        for f in all {
-            self.run(f, Vec::new(), Vec::new(), line, None);
-        }
+        self.actions(&all, line);
         self.events.running.pop();
     }
 
     /// A frame tells an event: to who's registered, once what runs is done.
     fn tell(&mut self, f: &Key, event: i64, value: f64, text: &str) {
         if self.events.heard.iter().any(|h| h.event == event && h.frame == *f) {
-            self.events.told.push_back(Event { frame: f.clone(), event, value, text: text.into() });
+            self.events.told.push_back(Event { frame: f.clone(), event, value, text: text.into(), waited: false });
         }
     }
 
@@ -408,7 +418,9 @@ impl Run<'_> {
     /// before any.
     pub(super) fn play(&mut self, acts: &[Act], line: usize) {
         self.events.playing = true;
-        self.top = self.out.top.len().saturating_sub(1);
+        if !self.own_waits() {
+            self.top = self.out.top.len().saturating_sub(1);
+        }
         let own = std::mem::take(&mut self.out.runs);
         // (What the function itself told.)
         self.turns(line);
@@ -441,7 +453,10 @@ impl Run<'_> {
         }
         let heard: Vec<Heard> = self.events.heard.iter().filter(|h| !self.events.triggers[h.trigger].gone).cloned().collect();
         self.out.waits = heard.into_iter().map(|h| (h.frame, h.event, h.line, self.names(h.trigger))).collect();
-        self.out.timers = self.pending();
+        let mut timers = self.pending();
+        timers.extend(self.waiting());
+        timers.sort_by(|a, b| a["in"].as_f64().partial_cmp(&b["in"].as_f64()).expect("a time"));
+        self.out.timers = timers;
         self.out.time = self.timers.clock;
     }
 
@@ -467,7 +482,7 @@ impl Run<'_> {
         let of = json!({"event": event, "functions": functions, "why": why});
         let same = |p: &&mut Value| ["event", "functions", "why"].iter().all(|k| p[*k] == of[*k]);
         // (What's done before has no event of its own.)
-        match self.out.played.iter_mut().rev().take_while(|p| p["event"].is_string()).find(same).filter(|_| event == "a timer") {
+        match self.out.played.iter_mut().rev().take_while(|p| p["event"].is_string()).find(same).filter(|_| matches!(event, "a timer" | "a wait")) {
             Some(p) => p["times"] = json!(p["times"].as_u64().unwrap_or(1) + 1),
             None => self.out.played.push(of),
         }
@@ -555,6 +570,21 @@ impl Run<'_> {
             self.events.now.pop();
         }
         self.ended(&key);
+    }
+
+    /// What the code run now asks of what it's run by: the event told,
+    /// the trigger, the timer expired.
+    pub(super) fn data(&self) -> (Option<Event>, Option<usize>, Option<usize>) {
+        (self.events.now.last().cloned(), self.events.running.last().copied(), self.timers.expired.last().copied())
+    }
+
+    /// These put for it; what was is given.
+    pub(super) fn put_data(&mut self, (now, trigger, expired): (Option<Event>, Option<usize>, Option<usize>)) -> (Option<Event>, Option<usize>, Option<usize>) {
+        let was = self.data();
+        self.events.now = now.into_iter().collect();
+        self.events.running = trigger.into_iter().collect();
+        self.timers.expired = expired.into_iter().collect();
+        was
     }
 
     /// The triggers of what's told run, and of what they tell.

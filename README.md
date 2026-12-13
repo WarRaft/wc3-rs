@@ -1802,9 +1802,18 @@ the browser.
   they're started, a timer's triggers before its function; a periodic one
   of 0 fires each 0.0001; one let go after a pause fires at what was left,
   once more after its whole time, and stops, periodic or not. Checked:
-  wc3-run's `tests/maps/code-timers` (`CODE_TIMERS_TREE`). Not run:
-  other events' triggers, what follows a wait at its time (at once,
-  said). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
+  wc3-run's `tests/maps/code-timers` (`CODE_TIMERS_TREE`). **Waits**
+  (`moves.waits.rs`): `TriggerSleepAction`, `PolledWait` stop a trigger's
+  action where it is (in a loop, an expression, a function it called: the
+  bodies and calls left are kept, the statement done again with what its
+  calls gave), it goes on as the time does; the function shown too. As
+  1.26a has them: on at the network's first turn (0.1) after the time;
+  who ran it goes on at once (`TriggerExecuteWait` too), the trigger's
+  next action once it's done; in a timer's function, a condition,
+  `evaluate` a wait ends it, said (`ExecuteFunc` and `execute` can);
+  `BlzGetTriggerFrame` and the like tell nothing after it, said.
+  Checked: wc3-run's `tests/maps/code-waits` (`CODE_WAITS_TREE`). Not
+  run: other events' triggers. **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
   `StringHash` and vJASS's `key`s: as 1.26a has them, one of each type at
   a place; a null handle isn't kept, what was there stays; a handle asked
   as another type's, or destroyed, is null; one flushed whole keeps

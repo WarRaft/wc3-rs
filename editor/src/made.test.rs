@@ -328,3 +328,50 @@ fn the_codes_hashtables_are_the_games() {
     }
     assert!(tree.len() == 12 && differ.is_empty(), "{}", differ.join("\n"));
 }
+
+/// What the waits of wc3-run's `tests/maps/code-waits` do, against the
+/// game's tree after (`fdf-models.sh <game> <out> code-waits`, its
+/// `tree.json` where `CODE_WAITS_TREE` says).
+#[test]
+fn the_codes_waits_are_the_games() {
+    let Some(tree_file) = std::env::var_os("CODE_WAITS_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_WAITS_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-waits").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    for times in [vec![10.0], vec![0.05; 200]] {
+        let acts: Vec<Value> = times.iter().map(|t| json!({"frame": "", "act": "time", "value": t})).collect();
+        let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeWaits.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+        let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
+        // (What can't wait is said: the condition, the timer's function;
+        // a click's frame asked after a wait.)
+        let notes: Vec<&str> = v["moves"]["notes"].as_array().unwrap().iter().filter_map(|n| n["message"].as_str()).collect();
+        let is = |n: &&&str| n.contains("TriggerSleepAction ends a") || n.contains("tells nothing after a wait");
+        assert!(notes.len() == 3 && notes.iter().filter(is).count() == 3, "{notes:?}");
+        let mut differ = Vec::new();
+        for f in &tree {
+            let n = v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == f["name"]).unwrap();
+            let here = n["draw"]["text"].as_str().unwrap_or("");
+            let same = match (f["name"].as_str().unwrap(), f["text"].as_str()) {
+                // The game's turns come a little early or late: its times
+                // are another by a turn or two each run.
+                ("CodeToldLong" | "CodeToldPolled", Some(t)) => {
+                    let of = |t: &str| t.split_whitespace().map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>();
+                    let (a, b) = (of(t), of(here));
+                    a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= 30)
+                }
+                // So a timer of the same time is before or after.
+                ("CodeToldTies", Some(t)) => t.replace(" t5", "") == here.replace(" t5", ""),
+                (_, Some(t)) => here == t,
+                _ => (0..4).all(|k| (f["rect"][k].as_f64().unwrap() - n["rect"][k].as_f64().unwrap()).abs() < 2e-4),
+            };
+            if !same {
+                differ.push(format!("{}: {} {} in the game, here {here} {}", f["name"], f["text"], f["rect"], n["rect"]));
+            }
+        }
+        assert!(tree.len() == 11 && differ.is_empty(), "{}", differ.join("\n"));
+        assert_eq!(v["moves"]["timers"], json!([]));
+    }
+}

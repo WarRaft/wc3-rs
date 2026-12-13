@@ -557,6 +557,9 @@ impl Run<'_> {
         let of = self.of(of, line);
         let index = index.map(|i| self.value(i, line).map(Val::plain));
         let mut v = self.value(value, line);
+        if self.stopped() {
+            return;
+        }
         let index = match index {
             None => None,
             Some(Some(Val::Int(i))) => Some(i),
@@ -608,9 +611,10 @@ impl Run<'_> {
     pub(super) fn method_call(&mut self, of: &Expr, name: &str, args: &[Expr], line: usize) -> Option<Val> {
         // `S.m.evaluate(...)`, `F.execute(...)`: called.
         if let "evaluate" | "execute" = name {
+            let ends = (name == "evaluate").then_some("what's evaluated");
             match &of.kind {
-                ExprKind::Member(of, m) => return self.method_call(of, m, args, line),
-                ExprKind::Var(f) if self.var(f).is_none() && self.function(f).is_some() => return self.call(f, args, line, true),
+                ExprKind::Member(of, m) => return self.apart(ends, |run| run.method_call(of, m, args, line)),
+                ExprKind::Var(f) if self.var(f).is_none() && self.function(f).is_some() => return self.apart(ends, |run| run.call(f, args, line, true)),
                 _ => {}
             }
         }
@@ -626,6 +630,9 @@ impl Run<'_> {
         };
         let given = args.iter().map(|a| self.said(a, line)).collect();
         let v = args.iter().map(|a| self.value(a, line)).collect();
+        if self.stopped() {
+            return None;
+        }
         self.method_of(of, own, name, (v, given), line, 0)
     }
 

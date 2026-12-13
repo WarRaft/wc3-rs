@@ -488,3 +488,51 @@ endfunction
     assert_eq!(say("", "I2S(LoadInteger(t, 9, 9))"), (Some("0".into()), vec!["nothing is in t there by what's run here: other code saves in it too".to_string()]));
     assert_eq!(say("", "I2S(GetHandleId(f))").1, ["a handle's number: the game's is another"]);
 }
+
+/// The function shown stops at its wait, goes on as the time does: what
+/// it calls after is its own, its literals changed as any.
+#[test]
+fn the_function_shown_waits() {
+    let code = "function Three takes real x returns real
+    call TriggerSleepAction(0.3)
+    return x * 3
+endfunction
+function Show takes nothing returns nothing
+    local framehandle f = BlzGetFrameByName(\"Bar\", 0)
+    local real x = 0.1
+    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)
+    call PolledWait(1)
+    call BlzFrameClearAllPoints(f)
+    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, 0.2, 0.5)
+    set x = x + Three(x) + x
+    call BlzFrameClearAllPoints(f)
+    call BlzFrameSetAbsPoint(f, FRAMEPOINT_TOPLEFT, x, 0.5)
+    loop
+        exitwhen x > 0.69
+        set x = x + 0.1
+        call TriggerSleepAction(0.1)
+        call BlzFrameSetText(f, R2S(x))
+    endloop
+    call BlzFrameSetText(f, \"end\")
+endfunction
+";
+    let run = |time: f64| read(code, Dialect::VJass, "Show", &[], None, &Act::read(&json!([{"frame": "", "act": "time", "value": time}]).to_string())).unwrap();
+    let at = |m: &Moves| m.ops.iter().rev().find_map(|o| if let What::Point(_, None, [x, _]) = o.what { Some(x) } else { None }).unwrap();
+    let text = |m: &Moves| m.ops.iter().rev().find_map(|o| if let What::Set(Set::Text(t)) = &o.what { Some(t.clone()) } else { None });
+    let m = run(0.0);
+    assert!(m.notes.is_empty(), "{:?}", m.notes);
+    assert_eq!((at(&m), m.ops.len()), (0.1, 1));
+    assert!(m.timers.len() == 1 && m.timers[0]["wait"] == true && m.timers[0]["line"] == 9 && m.timers[0]["functions"][0]["name"] == "Show", "{:?}", m.timers);
+    let m = run(1.25);
+    assert_eq!((at(&m), m.timers[0]["line"].as_u64()), (0.2, Some(2)));
+    assert_eq!(m.ops.last().unwrap().by, None);
+    let mut n = nodes();
+    m.apply(&mut n, None);
+    let changed = edited(code, &m.place(&n, &json!({"node": 1, "points": [{"point": "TOPLEFT", "x": 0.3, "y": 0.5}]})).unwrap());
+    assert!(changed.contains("(f, FRAMEPOINT_TOPLEFT, 0.3, 0.5)") && changed.contains("TOPLEFT, x, 0.5)"), "{changed}");
+    let m = run(1.9);
+    assert!((at(&m) - 0.5).abs() < 1e-9, "{}", at(&m));
+    let m = run(5.0);
+    assert_eq!((text(&m).as_deref(), m.timers.len()), (Some("end"), 0));
+    assert_eq!(m.ops.iter().filter(|o| matches!(&o.what, What::Set(Set::Text(_)))).count(), 3);
+}
