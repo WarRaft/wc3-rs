@@ -413,7 +413,7 @@
         line(dim('size'), ...['Width', 'Height'].map((name, k) => field(n.size[k], `${name}${n.size[k] ? '' : ': by its points'}`, own ? v => change([], k ? [null, v] : [v, null]) : null)))
         if (n.bar && n.kind !== 'TEXTAREA') {
             const said = changed.get(barKey(n))?.said
-            line(dim('value'), num(n.bar.value), dim(`from ${num(n.bar.least)} to ${num(n.bar.most)}${n.bar.step > 0 ? ` by ${num(n.bar.step)}` : ''}${said !== undefined && said !== n.bar.value ? `; the code says ${num(said)}` : ''}`))
+            line(dim('value'), num(n.bar.value), dim(`from ${num(n.bar.least)} to ${num(n.bar.most)}${n.bar.step === null ? '' : n.bar.step ? ` by ${num(n.bar.step)}` : ' by 0: the mouse puts only 0 (SliderStepSize 0)'}${said !== undefined && said !== n.bar.value ? `; the code says ${num(said)}` : ''}`))
         }
         for (const p of n.points) {
             const set = own && (data.units || p.to && p.said)
@@ -632,7 +632,7 @@
         const run = (bar[k + 2] - bar[k]) - (whole ? 0 : of[k + 2] - of[k])
         if (!(run > 0)) return
         const value = least + (p[k] - bar[k]) / run * (most - least)
-        turnTo(n, step > 0 ? Math.round(value / step) * step : value)
+        turnTo(n, step === null ? value : step ? Math.round(value / step) * step : 0)
     }
 
     /** A line a notch, as the game's; a trackpad's small turns together. */

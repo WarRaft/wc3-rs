@@ -29,8 +29,9 @@ struct Look {
     /// A bar's least, most and value; a text area's: how many lines are
     /// under those seen.
     bar: [f64; 3],
-    /// A slider's value is put by the mouse at its multiples, 0 at any.
-    step: f64,
+    /// A slider's value is put by the mouse at its multiples, at any with
+    /// none (an FDF's 0 is a step: all it puts is 0).
+    step: Option<f64>,
     color: Option<u32>,
     enabled: bool,
 }
@@ -187,7 +188,8 @@ impl<'a> Made<'a> {
             let said = |p: &str, or: f64| n.prop(p).and_then(|p| p.numbers().first().copied()).map_or(or, f64::from);
             let bar = if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SLIDER")) { [said("SliderMinValue", 0.0), said("SliderMaxValue", 1.0), said("SliderInitialValue", 0.0)] } else if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "TEXTAREA")) { [0.0; 3] } else { [0.0, 100.0, 50.0] };
             // (A scroll bar's is there with none said.)
-            let step = said("SliderStepSize", if matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SCROLLBAR")) { SCROLL_STEP } else { 0.0 }).abs();
+            let step = n.prop("SliderStepSize").and_then(|p| p.numbers().first().copied()).map(|v| f64::from(v.abs()));
+            let step = step.or(matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SCROLLBAR")).then_some(SCROLL_STEP));
             self.looks.insert(at + i, Look { node: n.clone(), decorated, text: None, bar, step, color: None, enabled: true });
         }
         crate::console::levels(nodes);
@@ -474,7 +476,7 @@ impl<'a> Made<'a> {
                 let b = &mut self.looks.get_mut(&i).expect("made").bar;
                 *b = [*least, *most, b[2].max(least.min(*most)).min(*most)];
             }
-            Set::Step(v) if self.is(i, "SLIDER") => self.looks.get_mut(&i).expect("made").step = v.max(0.0),
+            Set::Step(v) if self.is(i, "SLIDER") => self.looks.get_mut(&i).expect("made").step = Some(*v).filter(|v| *v > 0.0),
             Set::Step(_) => self.note(line, format!("a {kind} has no step")),
             Set::Tip(_) => {
                 if let Some(t) = tip {
@@ -580,7 +582,7 @@ impl<'a> Made<'a> {
         let l = &self.looks[&i];
         let [least, most, value] = l.bar;
         Some(json!({
-            "least": least, "most": most, "value": value, "step": if area { 1.0 } else { l.step }, "thumb": self.part(nodes, bar, "SliderThumbButtonFrame")?,
+            "least": least, "most": most, "value": value, "step": if area { Some(1.0) } else { l.step }, "thumb": self.part(nodes, bar, "SliderThumbButtonFrame")?,
             "upright": self.looks[&bar].node.prop("SliderLayoutVertical").is_some(), "whole": self.is(bar, "SCROLLBAR"),
         }))
     }

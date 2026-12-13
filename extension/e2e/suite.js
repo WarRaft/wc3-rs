@@ -145,10 +145,14 @@ async function steps(only) {
             await view.post({type: 'test', name: 'CodeAreaFull', wheel: 4})
             await view.post({type: 'test', name: 'CodeAreaLate', pull: [0.78, 0.518]})
             // Sliders', to where the game was pulled (tests/maps/fdf-models.sh,
-            // ALSO): 0.4065, by steps 8, upright 0.5.
+            // ALSO): 0.4065, by steps 8, upright 0.5; by FDF's steps 9, 9, 0, 8.
+            await view.post({type: 'test', name: 'CodeSliderSteps', pull: [0.36, 0.298]})
+            await view.post({type: 'test', name: 'CodeStepThree', pull: [0.375, 0.359]})
+            await view.post({type: 'test', name: 'CodeStepMinus', pull: [0.375, 0.184]})
+            await view.post({type: 'test', name: 'CodeStepUpright', pull: [0.611, 0.2725]})
+            await view.post({type: 'test', name: 'CodeStepNone', pull: [0.515, 0.184]})
             await view.post({type: 'test', name: 'CodeSlider', pull: [0.33, 0.334]})
             await view.post({type: 'test', name: 'CodeScroll', pull: [0.446, 0.3]})
-            await view.post({type: 'test', name: 'CodeSliderSteps', pull: [0.36, 0.298]})
             await sleep(300)
             check((await view.code()).getText() === before, 'the code is as it was')
             await sleep(500)
