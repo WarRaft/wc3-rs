@@ -1478,3 +1478,50 @@ fn a_file_none_of_the_roots_has_is_saved_where_the_editor_says() {
     assert!(dir.path().join("map/war3map.w3r").exists());
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if !st.dirty), "{:?}", msgs.last());
 }
+
+/// The game's tables are the map's data set's, followed as the map's info
+/// names another (not saved yet), undone with it, or changes on disk.
+#[test]
+fn the_games_tables_are_the_maps_data_sets() {
+    let dir = TestDir::new("session-data-set");
+    dir.write("wc3.bni", b"[project]\ngame=wc3\n\n[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let mut info = w3i_rs::Info { version: 25, ..Default::default() };
+    dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
+    dir.write("wc3/Units/UnitMetaData.slk", &testdir::slk(&[&["ID", "field", "slk", "type", "category", "useItem", "useUnit", "useHero", "useBuilding"], &["uhpm", "HP", "UnitBalance", "int", "stats", "0", "1", "1", "1"], &["unam", "Name", "Profile", "string", "text", "1", "1", "1", "1"]]));
+    dir.write("wc3/Units/UnitData.slk", &testdir::slk(&[&["unitID", "race"], &["hfoo", "human"]]));
+    dir.write("wc3/Units/UnitBalance.slk", &testdir::slk(&[&["unitBalanceID", "HP"], &["hfoo", "420"]]));
+    dir.write("wc3/Units/HumanUnitStrings.txt", b"[hfoo]\nName=Latest\n");
+    dir.write("wc3/Custom_V1/Units/UnitBalance.slk", &testdir::slk(&[&["unitBalanceID", "HP"], &["hfoo", "400"]]));
+    dir.write("wc3/Custom_V1/Units/HumanUnitStrings.txt", b"[hfoo]\nName=Custom\n");
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let shown = |s: &mut Session| {
+        let ServerMsg::ObjectFields(f) = s.object_fields(0, "hfoo") else { panic!() };
+        let v = |id: &str| f.fields.iter().find(|r| r.field == id).unwrap_or_else(|| panic!("{id}: {f:?}")).value.clone();
+        let ServerMsg::ObjectList(l) = s.object_list(0) else { panic!() };
+        (v("uhpm"), v("unam"), l.objects[0].1.clone(), s.types.as_ref().unwrap().get(w3abdhqtu_rs::Kind::Unit, "hfoo", "HP").unwrap().to_string(), s.names.objects.of[&w3abdhqtu_rs::Kind::Unit]["hfoo"].name.clone())
+    };
+    let all = |hp: &str, name: &str| (hp.to_string(), name.to_string(), name.to_string(), hp.to_string(), name.to_string());
+    assert_eq!(shown(&mut s), all("400", "Custom"));
+    let out = s.info_set("game_data_set", "2");
+    assert!(out.iter().any(|m| matches!(m, ServerMsg::ObjectList(l) if l.kind == 0 && l.objects[0].1 == "Latest")), "{out:?}");
+    assert_eq!(shown(&mut s), all("420", "Latest"));
+    s.undo(false);
+    assert_eq!(shown(&mut s), all("400", "Custom"));
+    // A melee map's (its flag), and what the map changes still over it.
+    s.object_set(0, "hfoo", "uhpm", 0, 0, "999");
+    s.info_set("flags", "4");
+    assert_eq!(shown(&mut s), ("999".into(), "Latest".into(), "Latest".into(), "999".into(), "Latest".into()));
+    s.undo(false);
+    s.undo(false);
+    let out = s.info_set("author", "me");
+    assert!(!out.iter().any(|m| matches!(m, ServerMsg::ObjectList(_))), "the same set: nothing read again");
+    s.undo(false);
+    // Saved by another program.
+    s.edits.dirty.info = false;
+    info.game_data_set = 2;
+    dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
+    s.disk_changed(&[dir.path().join("map/war3map.w3i")]);
+    assert_eq!(shown(&mut s), all("420", "Latest"));
+}

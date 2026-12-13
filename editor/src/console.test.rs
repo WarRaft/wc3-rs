@@ -14,7 +14,7 @@ fn the_consoles_are_the_games() {
     };
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../UI/tests");
     let project = wc3_server::project::load(&project, &std::fs::read_to_string(project.join("wc3.bni")).expect("the UI project")).0;
-    let game = wc3_server::game::Lookup::of(&project).open_as_played().0;
+    let game = wc3_server::game::Lookup::of(&project).open().0;
     let mut map = Map::read(&game);
     let consoles = [
         ("townhall", "htow"), ("altar", "halt"), ("tower", "hgtw"), ("peasant", "hpea"), ("footman", "hfoo"), ("priest", "hmpr"),

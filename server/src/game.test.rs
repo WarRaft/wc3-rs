@@ -228,7 +228,7 @@ fn a_maps_data_set_is_read_as_the_game_does() {
     let lookup = Lookup { game: vec![wc3], roots: vec![map.clone()], ..Lookup::default() };
     let read = |info: &w3i_rs::Info| {
         std::fs::write(map.join("war3map.w3i"), info.to_bytes().unwrap()).unwrap();
-        let game = lookup.open_as_played().0;
+        let game = lookup.open().0;
         ["A", "B", "C"].map(|n| text(&game, &format!("Units\\{n}.txt")).unwrap())
     };
     assert_eq!(read(&info), ["custom", "map", "latest"]);
@@ -236,5 +236,21 @@ fn a_maps_data_set_is_read_as_the_game_does() {
     assert_eq!(read(&info), ["latest", "map", "latest"]);
     info.game_data_set = 1;
     assert_eq!(read(&info), ["custom", "map", "latest"]);
-    assert_eq!(text(&lookup.open().0, "Units\\A.txt").as_deref(), Some("latest"));
+    // A loose file in the game's folder is over its archives' set, as
+    // Storm looks on disk first; a folder over the game's too.
+    std::fs::create_dir_all(lookup.game[0].join("Units")).unwrap();
+    std::fs::write(lookup.game[0].join("Units/C.txt"), "loose").unwrap();
+    std::fs::write(lookup.game[0].join("Units/A.txt"), "loose").unwrap();
+    assert_eq!(read(&info), ["loose", "map", "loose"]);
+    std::fs::remove_dir_all(lookup.game[0].join("Units")).unwrap();
+    let over = tmp.0.join("mod");
+    std::fs::create_dir_all(over.join("Units")).unwrap();
+    std::fs::write(over.join("Units/A.txt"), "mod").unwrap();
+    let two = Lookup { game: vec![lookup.game[0].clone(), over], ..lookup.clone() };
+    assert_eq!(text(&two.open().0, "Units\\A.txt").as_deref(), Some("mod"));
+    // Where it is, by its name there; the set of a map asked for.
+    let game = lookup.open().0;
+    assert_eq!((game.set(), game.name_of("Units\\A.txt").as_str()), (Some("Custom_V1"), "Custom_V1\\Units\\A.txt"));
+    assert_eq!(game.name_of("Units\\B.txt"), "Units\\B.txt");
+    assert_eq!(text(&lookup.open_in(None).0, "Units\\A.txt").as_deref(), Some("latest"));
 }

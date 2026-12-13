@@ -454,9 +454,14 @@ pub fn with_objects(lookup: &Lookup) -> Names {
     if lookup.is_empty() {
         return Names::default();
     }
-    let (game, _) = lookup.open();
-    let mut names = Names::load(&game);
-    add_objects(&mut names, lookup, &game);
+    with_objects_in(lookup, &lookup.open().0)
+}
+
+/// [`with_objects`], `lookup`'s layers opened already (in a data set of
+/// the caller's: `Lookup::open_in`).
+pub fn with_objects_in(lookup: &Lookup, game: &Game) -> Names {
+    let mut names = Names::load(game);
+    add_objects(&mut names, lookup, game);
     names
 }
 
@@ -468,10 +473,13 @@ struct GameObjects {
     meta: Vec<(w3abdhqtu_rs::Kind, w3abdhqtu_rs::Metadata)>,
 }
 
-/// The game's part, by game folders: read once (a map's every save drops
+/// What the game's part is of: the game folders, the map's data set.
+type GameOf = (Vec<PathBuf>, Option<&'static str>);
+
+/// The game's part, by [`GameOf`]: read once (a map's every save drops
 /// the names, and reading the game's tables from its archives takes
 /// seconds), dropped when they change ([`Cache::disk_changed`]).
-static GAME_OBJECTS: std::sync::LazyLock<std::sync::Mutex<HashMap<Vec<PathBuf>, Arc<GameObjects>>>> = std::sync::LazyLock::new(Default::default);
+static GAME_OBJECTS: std::sync::LazyLock<std::sync::Mutex<HashMap<GameOf, Arc<GameObjects>>>> = std::sync::LazyLock::new(Default::default);
 
 /// The files of the game's part: its tables, profile, metadata and the
 /// editor's strings.
@@ -492,7 +500,7 @@ fn read_game_objects(game: &Game, names: &Names) -> GameObjects {
     }
 }
 
-/// `names`' objects: the game's (read once per game folders, unless the
+/// `names`' objects: the game's (read once per game folders and data set, unless the
 /// map's roots replace one of their files: then through `game`, the whole
 /// lookup), the map's object data over them.
 fn add_objects(names: &mut Names, lookup: &Lookup, game: &Game) {
@@ -501,11 +509,12 @@ fn add_objects(names: &mut Names, lookup: &Lookup, game: &Game) {
     let base = if replaced {
         Arc::new(read_game_objects(game, names))
     } else {
-        let cached = GAME_OBJECTS.lock().ok().and_then(|c| c.get(&lookup.game).cloned());
+        let of = (lookup.game.clone(), game.set());
+        let cached = GAME_OBJECTS.lock().ok().and_then(|c| c.get(&of).cloned());
         cached.unwrap_or_else(|| {
-            let read = Arc::new(read_game_objects(&Game::open(&lookup.game).0, names));
+            let read = Arc::new(read_game_objects(&Lookup { game: lookup.game.clone(), ..Default::default() }.open_in(of.1).0, names));
             if let Ok(mut c) = GAME_OBJECTS.lock() {
-                c.insert(lookup.game.clone(), read.clone());
+                c.insert(of, read.clone());
             }
             read
         })
@@ -558,7 +567,7 @@ impl Cache {
         self.read.retain(|lookup, _| !paths.iter().any(|p| lookup.affected_by(p, in_game)));
         // The game's part of the objects: only the game folders' changes.
         if let Ok(mut c) = GAME_OBJECTS.lock() {
-            c.retain(|folders, _| !paths.iter().any(|p| folders.iter().any(|f| in_game(f, p))));
+            c.retain(|(folders, _), _| !paths.iter().any(|p| folders.iter().any(|f| in_game(f, p))));
         }
         self.read.len() != before
     }

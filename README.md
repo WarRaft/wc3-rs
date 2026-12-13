@@ -205,6 +205,19 @@ is one map. Code: `server/src/project.rs` (the manifest), `game.rs`
   splats over the base (Game.dll opens `%c.mpq` at priority 6, War3.mpq
   2, War3x.mpq 3, War3Patch.mpq 8). **Nothing the game's files say is built into the server**
   (weather and tileset names come from them: `names.rs`).
+- **The map's game data set** (`game::data_set`, in `Lookup::open`: every
+  reader has it): the tables are the ones a running game reads. A custom
+  map's are `Custom_V1\…` in the game's archives (The Frozen Throne;
+  `Custom_V0` before it), not `Units\…`: 498 objects of 1.26a have other
+  values there (a tavern five heroes, not eight). As Game.dll picks it
+  (`0x6f01f510`): the set `war3map.w3i` names (1 custom, 2 melee), else
+  custom unless it's a melee map; a melee one's are `Units\…`,
+  `Melee_V0\…` before The Frozen Throne. Over the folder's archives,
+  under its loose files, higher `game=` folders and the roots. Reforged's
+  are mods: `War3.w3mod:_Balance/Custom_V1.w3mod:`. No `war3map.w3i`, no
+  set. The World Editor follows its own map info, saved or not
+  (`Session::data_set_changed`). Not checked: what Blizzard's World
+  Editor shows, a Reforged map in the game.
 - **Resources are found as the game finds them** (wc3-build `resource`,
   `Game::find_resource`): the written extension dropped, the kind's tried
   in order, **the first found** wins across layers (a game `.dds` over a
@@ -1689,11 +1702,6 @@ the browser.
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.
-- **The tables a running game reads** (`Lookup::open_as_played`,
-  `game::data_set`): a custom map's are `Custom_V1\…` in the game's
-  archives (The Frozen Throne; `Custom_V0` before it), not `Units\…`: its
-  tavern has five heroes, not eight. Only the Console reads so; the object
-  data's defaults elsewhere are still `Units\`'s.
 - **In `.fdf`:** go to definition (into the game's archive), references,
   hover (line, place, enclosing frame), rename (the project's frames and
   keys, not the game's); outline as a tree; workspace symbols; completion

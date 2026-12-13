@@ -127,7 +127,7 @@ pub fn scripts(lookup: &Lookup) -> Vec<(PathBuf, crate::document::Document)> {
     let read = |name: &str, language: Language| {
         let (bytes, source) = game.read(name)?;
         let path = match source {
-            Source::Archive(archive) => crate::map::inner_path(&archive, name),
+            Source::Archive(archive) => crate::map::inner_path(&archive, &game.name_of(name)),
             Source::File(path) => path,
             Source::Storage(folder, inner) => folder.join(inner),
         };
@@ -273,48 +273,40 @@ impl Lookup {
     /// The map's tileset (its `war3map.w3e`'s, of the roots) picks a
     /// Reforged folder's tileset mod, and a 1.26 folder's tileset archive
     /// (War3x.mpq's `C.mpq`: [`Game::open_with`]).
+    /// The map's game data set ([`data_set`], its `war3map.w3i`'s) picks
+    /// the tables, as a running game has them.
     pub fn open(&self) -> (Game, Vec<String>) {
-        let (game, _, errors) = self.layers();
-        (game, errors)
+        self.open_in(self.map().read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok()).and_then(|i| data_set(&i)))
     }
 
-    /// Every layer opened, and how many are under the map's.
-    fn layers(&self) -> (Game, usize, Vec<String>) {
-        let tileset = self.tileset();
+    /// [`open`](Self::open) in data set `set`, whatever the map's
+    /// `war3map.w3i` on disk says (one changed and not saved).
+    pub fn open_in(&self, set: Option<&'static str>) -> (Game, Vec<String>) {
+        // The map's tileset letter, its `war3map.w3e`'s.
+        let tileset = self.map().read("war3map.w3e").filter(|(b, _)| b.get(..4) == Some(b"W3E!")).and_then(|(b, _)| b.get(8).map(|b| *b as char)).filter(char::is_ascii_alphabetic);
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
-        let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref());
+        let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref(), set);
         if let Some((root, icons)) = &self.icons {
             let catalog = crate::icons::Catalog::new(root, icons);
             if !catalog.is_empty() {
-                game.0.push_store(Box::new(crate::icons::Store(catalog)));
+                game.layers.push_store(Box::new(crate::icons::Store(catalog)));
             }
         }
-        let under = game.0.len();
         for root in self.roots.iter().filter(|r| r.exists()) {
-            if let Err(e) = game.0.push(root) {
+            if let Err(e) = game.layers.push(root) {
                 errors.push(e);
             }
         }
-        (game, under, errors)
-    }
-
-    /// [`open`](Self::open), the tables as the map's game data set has
-    /// them ([`data_set`]): what a running game reads.
-    pub fn open_as_played(&self) -> (Game, Vec<String>) {
-        let (mut game, under, errors) = self.layers();
-        let set = game.read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok()).and_then(|i| data_set(&i));
-        game.2 = set.map(|folder| DataSet { folder, game: under });
         (game, errors)
     }
 
-    /// The map's tileset letter: its `war3map.w3e`'s, the roots' alone.
-    fn tileset(&self) -> Option<char> {
+    /// The roots' files alone.
+    fn map(&self) -> Game {
         let mut roots = Game::default();
         for root in self.roots.iter().filter(|r| r.exists()) {
-            let _ = roots.0.push(root);
+            let _ = roots.layers.push(root);
         }
-        let (w3e, _) = roots.read("war3map.w3e")?;
-        (w3e.get(..4) == Some(b"W3E!")).then(|| w3e.get(8).map(|b| *b as char)).flatten().filter(char::is_ascii_alphabetic)
+        roots
     }
 
     /// Does a change to `path` change the game's scripts ([`scripts`]):
@@ -344,22 +336,31 @@ pub use storm_rs::archive::Source;
 /// The game's files, layered: see the module docs. Built on
 /// `storm_rs::archive::Layers`, with the game's archives in its order.
 #[derive(Debug, Default)]
-pub struct Game(storm_rs::archive::Layers, bool, Option<DataSet>);
+pub struct Game {
+    layers: storm_rs::archive::Layers,
+    /// With a Reforged folder's HD files.
+    hd: bool,
+    set: Option<DataSet>,
+}
 
-/// The folder of a map's game data set, and how many layers are the
-/// game's: the map's own files are over it.
-#[derive(Debug, Clone, Copy)]
+/// The folder of a map's game data set, and where it goes among the
+/// game's layers: over its folder's archives, under that folder's loose
+/// files and everything above (Game.dll gives the set 9 to 12, the
+/// archives 0 to 8, the map 16; Storm looks on disk first).
+#[derive(Debug, Clone)]
 struct DataSet {
     folder: &'static str,
-    game: usize,
+    /// Past each game folder's archives, then past the game's layers.
+    tops: Vec<usize>,
 }
 
 /// The folder the game looks a map's tables up in first, by its
 /// `war3map.w3i`: a custom map's are `Custom_V1` (The Frozen Throne),
-/// `Custom_V0`; a melee one's the game's latest (none), `Melee_V0`. Seen
-/// in 1.26a for the standard set (a custom map's tavern has `Custom_V1`'s
-/// five heroes, not `Units\\`' eight); the sets a map names (1 custom, 2
-/// melee) are World Editor's.
+/// `Custom_V0`; a melee one's the game's latest (none), `Melee_V0`. As
+/// Game.dll 1.26a picks it (`0x6f01f510`): the set the map names (1
+/// custom, 2 melee; any other as 0), else by its being a melee map. Seen
+/// in the game: a custom map's tavern has `Custom_V1`'s five heroes, not
+/// `Units\\`' eight.
 pub fn data_set(info: &w3i_rs::Info) -> Option<&'static str> {
     let melee = match info.game_data_set {
         1 => false,
@@ -379,17 +380,20 @@ impl Game {
     /// can't be opened is left out and reported (`path: error`), and the
     /// rest still apply. A folder that doesn't exist adds nothing.
     pub fn open(folders: &[PathBuf]) -> (Game, Vec<String>) {
-        Game::open_with(folders, crate::casc::Graphics::Sd, None, None)
+        Game::open_with(folders, crate::casc::Graphics::Sd, None, None, None)
     }
 
     /// [`open`](Self::open), a Reforged folder (`crate::casc`) its
-    /// storage's mods for `graphics`, the map's `tileset` and `locale`.
-    pub fn open_with(folders: &[PathBuf], graphics: crate::casc::Graphics, tileset: Option<char>, locale: Option<&str>) -> (Game, Vec<String>) {
+    /// storage's mods for `graphics`, the map's `tileset` and `locale`,
+    /// the tables of data set `set` ([`data_set`]) over the game's.
+    pub fn open_with(folders: &[PathBuf], graphics: crate::casc::Graphics, tileset: Option<char>, locale: Option<&str>, set: Option<&'static str>) -> (Game, Vec<String>) {
         let mut layers = storm_rs::archive::Layers::default();
         let mut errors = Vec::new();
+        let mut tops = Vec::new();
         for folder in folders {
             if crate::casc::is_storage(folder) {
-                match crate::casc::Mods::open(folder, graphics, tileset, locale) {
+                // (The set one of its mods: no layer of its own.)
+                match crate::casc::Mods::open(folder, graphics, tileset, locale, set) {
                     Ok(mods) => layers.push_store(Box::new(mods)),
                     Err(e) => errors.push(e),
                 }
@@ -401,40 +405,60 @@ impl Game {
             let (l, e) = storm_rs::archive::Layers::open_with_inner(std::slice::from_ref(folder), &ARCHIVES, inner.as_deref());
             layers.extend(l);
             errors.extend(e);
+            // (The folder itself its last layer.)
+            tops.push(layers.len() - folder.is_dir() as usize);
         }
-        (Game(layers, graphics != crate::casc::Graphics::Sd, None), errors)
+        tops.push(layers.len());
+        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }) }, errors)
     }
 
     /// Opened with a Reforged folder's HD files over the rest
     /// (`[reforged] hd=1`, or `de=1`): what a type's `file:hd` is read for.
     pub fn hd(&self) -> bool {
-        self.1
+        self.hd
+    }
+
+    /// The data set its tables are of ([`data_set`]).
+    pub fn set(&self) -> Option<&'static str> {
+        self.set.as_ref().map(|s| s.folder)
     }
 
     /// Where `name` comes from: the topmost layer that has it (without
     /// reading it).
     pub fn find(&self, name: &str) -> Option<Source> {
-        self.in_set(name).and_then(|n| self.0.find(&n)).or_else(|| self.0.find(name))
+        match self.in_set(name) {
+            Some((_, n)) => self.layers.find(&n),
+            None => self.layers.find(name),
+        }
     }
 
-    /// `name` in the map's data set, when that's the one the game reads
-    /// (the map has no file of that name itself).
-    fn in_set(&self, name: &str) -> Option<String> {
-        let set = self.2?;
-        let own = self.0.holders(name).last().is_some_and(|&l| l >= set.game);
-        (!own).then(|| format!("{}\\{name}", set.folder))
+    /// `name` in the map's data set and the layer that has it, when
+    /// that's the one the game reads.
+    fn in_set(&self, name: &str) -> Option<(usize, String)> {
+        let set = self.set.as_ref()?;
+        let inner = format!("{}\\{name}", set.folder);
+        let game = *set.tops.last()?;
+        let at = self.layers.holders(&inner).into_iter().rev().find(|l| *l < game)?;
+        let top = set.tops.iter().copied().find(|t| *t > at)?;
+        self.layers.holders(name).last().is_none_or(|l| *l < top).then_some((at, inner))
+    }
+
+    /// The name `name` is under where it comes from: its data set's
+    /// (`Custom_V1\Units\UnitData.slk`), or its own.
+    pub fn name_of(&self, name: &str) -> String {
+        self.in_set(name).map_or_else(|| name.to_string(), |(_, n)| n)
     }
 
     /// Every file's name its layers know (`storm_rs::archive::Layers::
     /// names`): sorted, each once.
     pub fn names(&self) -> Vec<String> {
-        self.0.names()
+        self.layers.names()
     }
 
     /// The contents of `name` from the topmost layer that has it, and
     /// where it came from.
     pub fn read(&self, name: &str) -> Option<(Vec<u8>, Source)> {
-        self.in_set(name).and_then(|n| self.0.read(&n)).or_else(|| self.0.read(name))
+        self.in_set(name).and_then(|(l, n)| self.layers.read_in(l, &n)).or_else(|| self.layers.read(name))
     }
 
     /// The resource `path` (a texture, a model, a sound) as the game finds
@@ -454,18 +478,18 @@ impl Game {
     /// `None` when there is neither. Only for the files a caller chooses
     /// to read so (see the module docs).
     pub fn read_patched(&self, name: &str) -> Option<String> {
-        let base = self.0.holders(name).last().copied();
+        let base = self.layers.holders(name).last().copied();
         let mut text = match base {
-            Some(layer) => crate::document::decode(self.0.read_in(layer, name)?.0),
+            Some(layer) => crate::document::decode(self.layers.read_in(layer, name)?.0),
             None => String::new(),
         };
         let patch = patch_name(name);
-        let patches: Vec<usize> = self.0.holders(&patch).into_iter().filter(|&l| base.is_none_or(|b| l >= b)).collect();
+        let patches: Vec<usize> = self.layers.holders(&patch).into_iter().filter(|&l| base.is_none_or(|b| l >= b)).collect();
         if base.is_none() && patches.is_empty() {
             return None;
         }
         for layer in patches {
-            if let Some((bytes, _)) = self.0.read_in(layer, &patch) {
+            if let Some((bytes, _)) = self.layers.read_in(layer, &patch) {
                 text = bni_rs::patch(&text, &crate::document::decode(bytes));
             }
         }

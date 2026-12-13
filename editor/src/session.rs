@@ -158,7 +158,7 @@ impl Session {
         let strings = read("war3map.wts").map(|b| wts_rs::parse(&String::from_utf8_lossy(&b)));
         // With the objects' names (the game's and the map's), for what
         // a pick says.
-        let names = wc3_server::names::with_objects(&Lookup::of(&project));
+        let names = wc3_server::names::with_objects_in(&Lookup::of(&project), &game);
         let tileset = Tileset::load(&game, terrain.tileset as char);
         let disk = Self::disk_hashes(&game);
         notes.extend(tileset.notes.iter().cloned());
@@ -654,6 +654,7 @@ impl Session {
             crate::edit::Snapshot::Info(_) => {
                 out.push(self.info_msg());
                 out.push(self.map_msg());
+                out.extend(self.data_set_changed());
                 out.push(ServerMsg::Overlays(self.overlays()));
             }
             crate::edit::Snapshot::Many(all) => {
@@ -1072,7 +1073,9 @@ impl Session {
         if !paths.iter().any(ours) {
             return Vec::new();
         }
-        let (game, _) = Lookup::of(&self.project).open();
+        // (In the data set the map's info has here; a changed one's after
+        // it's taken in.)
+        let (game, _) = Lookup::of(&self.project).open_in(self.game.set());
         let now = Self::disk_hashes(&game);
         let changed: Vec<&str> = Self::PIECES.iter().copied().filter(|n| now.get(n) != self.disk.get(n)).collect();
         if changed.is_empty() {
@@ -1160,6 +1163,7 @@ impl Session {
             if taken.contains(&"war3map.w3i") {
                 out.push(self.info_msg());
                 out.push(self.map_msg());
+                out.extend(self.data_set_changed());
             }
             for book in crate::constants::BOOKS {
                 // (The interface's texts often the map's strings.)
@@ -1344,6 +1348,9 @@ impl Session {
             "war3map.w3i" => vec![self.info_msg(), self.map_msg()],
             _ => self.place_objects(),
         };
+        if name == "war3map.w3i" {
+            out.extend(self.data_set_changed());
+        }
         out.extend(self.sync_docs());
         out.push(ServerMsg::State(self.state(String::new())));
         out
@@ -1959,8 +1966,15 @@ impl Session {
         if let Some(t) = self.types.as_mut() {
             t.apply(&self.placed.objects);
         }
-        // The palette's names: the map's own objects as they are now, a
-        // changed one's name.
+        self.objects_renamed(kind);
+        let mut out = self.place_objects();
+        out.push(ServerMsg::ObjectPalette(self.object_palette()));
+        out
+    }
+
+    /// The palette's names: `kind`'s of the map's own objects as they are
+    /// now, a changed one's name.
+    fn objects_renamed(&mut self, kind: w3abdhqtu_rs::Kind) {
         self.object_tables.load(&self.game, kind);
         let mut names = std::mem::take(&mut self.names.objects);
         if let Some(of) = names.of.get_mut(&kind) {
@@ -1970,9 +1984,6 @@ impl Session {
             names.add_object_data(data, &self.object_tables.meta[&kind], |t| self.text(t));
         }
         self.names.objects = names;
-        let mut out = self.place_objects();
-        out.push(ServerMsg::ObjectPalette(self.object_palette()));
-        out
     }
 
     /// The version a new object data file of the map takes: its other
@@ -2676,7 +2687,40 @@ impl Session {
         let before = self.info.replace(info);
         self.edits.record(crate::edit::Snapshot::Info(Box::new(before)));
         // (The overlays: the bounds' lines.)
-        vec![self.info_msg(), self.map_msg(), ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(String::new()))]
+        let mut out = vec![self.info_msg(), self.map_msg(), ServerMsg::Overlays(self.overlays())];
+        out.extend(self.data_set_changed());
+        out.push(ServerMsg::State(self.state(String::new())));
+        out
+    }
+
+    /// The map's info may name another game data set now (itself, or by
+    /// being a melee map or not): the game's tables that set's then, as a
+    /// running game has them, all that's read from them again; nothing
+    /// when it's the same.
+    fn data_set_changed(&mut self) -> Vec<ServerMsg> {
+        let set = self.info.as_ref().and_then(wc3_server::game::data_set);
+        if set == self.game.set() {
+            return Vec::new();
+        }
+        let lookup = Lookup::of(&self.project);
+        self.game = lookup.open_in(set).0;
+        self.names = wc3_server::names::with_objects_in(&lookup, &self.game);
+        self.object_tables = Default::default();
+        self.constants = [None, None];
+        let mut types = crate::types::Types::load(&self.game);
+        types.apply(&self.placed.objects);
+        self.types = Some(types);
+        let mut out = Vec::new();
+        for (k, kind) in crate::objdata::KINDS.into_iter().enumerate() {
+            self.objects_renamed(kind);
+            out.push(self.object_list(k as u8));
+        }
+        out.extend(crate::constants::BOOKS.map(|b| self.constants_msg(b)));
+        if self.drawn.is_some() {
+            out.extend(self.place_objects());
+            out.push(ServerMsg::ObjectPalette(self.object_palette()));
+        }
+        out
     }
 
     /// The map's imported files (`war3map.imp`), as the page lists them:

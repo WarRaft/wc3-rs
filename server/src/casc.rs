@@ -6,12 +6,15 @@
 //!    `_DE.w3mod` in `_HD.w3mod`'s place): `War3.w3mod:_HD.w3mod:` and in
 //!    it the map's tileset's `_Tilesets/<letter>.w3mod:`, then the
 //!    locale's `_Locales/<locale>.w3mod:`, then the mod itself;
-//! 2. `War3.w3mod:_Tilesets/<letter>.w3mod:`;
-//! 3. `War3.w3mod:_Locales/<locale>.w3mod:`;
-//! 4. `War3.w3mod:`, the game's files;
-//! 5. `War3.w3mod:_Deprecated.w3mod:`, files the game keeps for old maps.
+//! 2. the map's game data set's tables (`game::data_set`):
+//!    `War3.w3mod:_Balance/Custom_V1.w3mod:`;
+//! 3. `War3.w3mod:_Tilesets/<letter>.w3mod:`;
+//! 4. `War3.w3mod:_Locales/<locale>.w3mod:`;
+//! 5. `War3.w3mod:`, the game's files;
+//! 6. `War3.w3mod:_Deprecated.w3mod:`, files the game keeps for old maps.
 //!
-//! The order HiveWE reads them in. The tileset: the map's (`war3map.w3e`
+//! The order HiveWE reads them in (the data set's place ours: its files
+//! are in no mod but the game's own). The tileset: the map's (`war3map.w3e`
 //! of the roots, `game::Lookup::open`), none without one.
 //!
 //! A picture (`.blp`, an HD model's `.tif` ...) the storage hasn't is
@@ -107,9 +110,13 @@ impl Graphics {
 
 /// The mods' prefixes for `graphics`, `tileset` (its letter) and
 /// `locale`, the first first (see the module docs).
-pub fn prefixes(graphics: Graphics, tileset: Option<char>, locale: Option<&str>) -> Vec<String> {
+pub fn prefixes(graphics: Graphics, tileset: Option<char>, locale: Option<&str>, set: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let mut layer = |base: String| {
+        // (A data set's has its tables alone.)
+        if base.contains("_Balance") {
+            return out.push(base);
+        }
         if let Some(t) = tileset {
             out.push(format!("{base}_Tilesets/{t}.w3mod:"));
         }
@@ -121,6 +128,9 @@ pub fn prefixes(graphics: Graphics, tileset: Option<char>, locale: Option<&str>)
     if let Some(m) = graphics.mod_name() {
         layer(format!("War3.w3mod:{m}:"));
     }
+    if let Some(set) = set {
+        layer(format!("War3.w3mod:_Balance/{set}.w3mod:"));
+    }
     layer("War3.w3mod:".into());
     out.push("War3.w3mod:_Deprecated.w3mod:".into());
     out
@@ -128,11 +138,12 @@ pub fn prefixes(graphics: Graphics, tileset: Option<char>, locale: Option<&str>)
 
 impl Mods {
     /// The storage of `folder`, its mods for `graphics`, the map's
-    /// `tileset` and `locale` (`None`: the one installed).
-    pub fn open(folder: &Path, graphics: Graphics, tileset: Option<char>, locale: Option<&str>) -> Result<Mods, String> {
+    /// `tileset`, its data set (`crate::game::data_set`) and `locale`
+    /// (`None`: the one installed).
+    pub fn open(folder: &Path, graphics: Graphics, tileset: Option<char>, locale: Option<&str>, set: Option<&str>) -> Result<Mods, String> {
         let o = open(folder)?;
         let locale = locale.map(str::to_string).or_else(|| o.installed.clone());
-        let prefixes = prefixes(graphics, tileset, locale.as_deref());
+        let prefixes = prefixes(graphics, tileset, locale.as_deref(), set);
         Ok(Mods { storage: o.storage.clone(), folder: folder.to_path_buf(), prefixes })
     }
 

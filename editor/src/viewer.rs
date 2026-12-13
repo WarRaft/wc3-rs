@@ -305,14 +305,14 @@ impl Viewer {
             self.games.remove(&lookup);
         }
         let (game, map) = self.consoles.entry(lookup.clone()).or_insert_with(|| {
-            let game = lookup.open_as_played().0;
+            let game = lookup.open().0;
             let map = crate::console::Map::read(&game);
             (game, map)
         });
         let said = crate::console::view(game, map, text(2).parse().ok(), &text(3), &text(4));
         match said["nodes"].as_array() {
             Some(n) if !n.is_empty() && map.has_frames() => frame(CONSOLED, &[text(0).as_bytes(), b"1", said.to_string().as_bytes()]),
-            _ => frame(CONSOLED, &[text(0).as_bytes(), b"0", b"the game's files aren't found: [map] game= in wc3.bni says where it is"]),
+            _ => frame(CONSOLED, &[text(0).as_bytes(), b"0", b"the game's files aren't found: [project] game= in wc3.bni says where it is"]),
         }
     }
 

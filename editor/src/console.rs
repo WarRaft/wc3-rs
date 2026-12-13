@@ -6,7 +6,7 @@
 //! where 1.26a's code puts them, taken from its live tree (the UI repo's
 //! `tests/consoles.sh`, what `console.test.rs` checks this against); what
 //! they show comes from the object data the game reads for the map
-//! ([`Lookup::open_as_played`](wc3_server::game::Lookup::open_as_played)).
+//! ([`Lookup::open`](wc3_server::game::Lookup::open)).
 //!
 //! The moment shown is the map's start: what's placed is there, nothing
 //! trained, researched or bought.

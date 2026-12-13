@@ -6,8 +6,8 @@ use super::*;
 fn a_reforged_folder_as_the_game() {
     let Some(folder) = std::env::var_os("CASC_GAME").map(PathBuf::from) else { return };
     assert!(is_storage(&folder));
-    let sd = Mods::open(&folder, Graphics::Sd, None, None).unwrap();
-    let hd = Mods::open(&folder, Graphics::Hd, None, None).unwrap();
+    let sd = Mods::open(&folder, Graphics::Sd, None, None, None).unwrap();
+    let hd = Mods::open(&folder, Graphics::Hd, None, None, None).unwrap();
     eprintln!("{:?}\n{:?}", sd.prefixes, hd.prefixes);
     assert_eq!(sd.prefixes.last().unwrap(), "War3.w3mod:_Deprecated.w3mod:");
     assert!(hd.prefixes.iter().any(|p| p == "War3.w3mod:_HD.w3mod:"));
@@ -26,12 +26,17 @@ fn a_reforged_folder_as_the_game() {
     let (game, errors) = lookup.open();
     assert!(errors.is_empty(), "{errors:?}");
     assert!(game.read("Units\\UnitData.slk").unwrap().0.starts_with(b"ID;"));
+    // A custom map's tables: the data set's mod's.
+    let custom = lookup.open_in(Some("Custom_V1")).0;
+    let table = "Units\\UnitBalance.slk";
+    assert!(matches!(custom.find(table), Some(Source::Storage(_, n)) if n.contains("_Balance/Custom_V1.w3mod:")), "{:?}", custom.find(table));
+    assert_ne!(custom.read(table).unwrap().0, game.read(table).unwrap().0);
     assert!(game.read_patched("UI\\WorldEditStrings.txt").is_some_and(|t| t.contains("WESTRING")));
     // 2.0: Lordaeron Capital's ground, in HD and in Definitive alone; a
     // tileset's own (Lordaeron Summer's bridge) through its mod.
     let grass = "TerrainArt\\LordaeronCapital\\LordC_GrassTrim_Diffuse.dds";
     for g in [Graphics::Hd, Graphics::De] {
-        let m = Mods::open(&folder, g, Some('L'), None).unwrap();
+        let m = Mods::open(&folder, g, Some('L'), None, None).unwrap();
         assert!(m.find(grass).is_some(), "{g:?}");
         assert!(m.find("ReplaceableTextures\\Bridges\\ElvenBridge_Diffuse.dds").is_some_and(|s| matches!(&s, Source::Storage(_, n) if n.contains("_Tilesets/L.w3mod:"))), "{g:?}");
     }
@@ -43,19 +48,20 @@ fn a_reforged_folder_as_the_game() {
 #[test]
 fn the_mods_in_order() {
     assert_eq!(
-        prefixes(Graphics::De, Some('L'), Some("ruRU")),
+        prefixes(Graphics::De, Some('L'), Some("ruRU"), Some("Custom_V1")),
         [
             "War3.w3mod:_DE.w3mod:_Tilesets/L.w3mod:",
             "War3.w3mod:_DE.w3mod:_Locales/ruRU.w3mod:",
             "War3.w3mod:_DE.w3mod:",
+            "War3.w3mod:_Balance/Custom_V1.w3mod:",
             "War3.w3mod:_Tilesets/L.w3mod:",
             "War3.w3mod:_Locales/ruRU.w3mod:",
             "War3.w3mod:",
             "War3.w3mod:_Deprecated.w3mod:",
         ]
     );
-    assert_eq!(prefixes(Graphics::Sd, None, None), ["War3.w3mod:", "War3.w3mod:_Deprecated.w3mod:"]);
-    assert_eq!(prefixes(Graphics::Hd, None, None)[0], "War3.w3mod:_HD.w3mod:");
+    assert_eq!(prefixes(Graphics::Sd, None, None, None), ["War3.w3mod:", "War3.w3mod:_Deprecated.w3mod:"]);
+    assert_eq!(prefixes(Graphics::Hd, None, None, None)[0], "War3.w3mod:_HD.w3mod:");
     assert_eq!(Graphics::of(true, true), Graphics::De);
 }
 
