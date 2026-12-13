@@ -86,7 +86,7 @@ fn the_codes_frames_are_the_games() {
         let all: Vec<Value> = serde_json::from_slice(&all).unwrap();
         // The text areas' lines seen (theirs is "Line 1", "Line 2" ...).
         let mut areas = 0;
-        for f in all.iter().filter(|f| f["class"] == "CTextArea" && f["name"].as_str().is_some_and(|n| n.starts_with("Code"))) {
+        for f in all.iter().filter(|f| f["class"] == "CTextArea" && f["name"].as_str().is_some_and(|n| n.starts_with("CodeArea"))) {
             let seen: Vec<&str> = all.iter().filter(|g| g["parent"] == f["id"] && g["class"] == "CTextFrame").filter_map(|g| g["text"].as_str()).collect();
             let n = nodes.iter().find(|n| n["name"] == f["name"]).unwrap();
             if !seen[0].starts_with("Line") || f["name"] == "CodeAreaLate" || f["name"] == "CodeAreaAdded" {

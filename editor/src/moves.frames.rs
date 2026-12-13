@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use fdf_rs::defs::{Library, is_a};
+use fdf_rs::defs::{Frame, Library, is_a};
 use fdf_rs::layout::{self, Node, What as Is};
 use wc3_server::game::Game;
 
@@ -28,20 +28,22 @@ pub(super) struct Defs<'a> {
     files: Option<Files<'a>>,
     tocs: Vec<String>,
     read: RefCell<Option<Library>>,
-    /// What's made of each, its root first.
+    /// What's made of each, its root first: as [`crate::made`] lays it out,
+    /// then what the game makes itself.
     made: RefCell<HashMap<Of, Rc<Vec<Node>>>>,
+    index: RefCell<Index>,
 }
 
 impl<'a> Defs<'a> {
     pub(super) fn new(files: Option<Files<'a>>, tocs: Vec<String>) -> Defs<'a> {
-        Defs { files, tocs, read: RefCell::default(), made: RefCell::default() }
+        Defs { files, tocs, read: RefCell::default(), made: RefCell::default(), index: RefCell::default() }
     }
 
     /// Another TOC the code loads.
     pub(super) fn toc(&mut self, path: &str) {
         if !self.tocs.iter().any(|t| t.eq_ignore_ascii_case(path)) {
             self.tocs.push(path.into());
-            (self.read, self.made) = Default::default();
+            (self.read, self.made, self.index) = Default::default();
         }
     }
 
@@ -60,7 +62,23 @@ impl<'a> Defs<'a> {
             lib
         });
         let nodes = crate::made::definition(lib, of).0.map(|f| layout::layout(lib, &Rc::new(f), None, &|_, _, _| [0.0; 2]));
-        let nodes = Rc::new(nodes.unwrap_or_default());
+        let mut nodes = nodes.unwrap_or_default();
+        let mut i = 0;
+        while i < nodes.len() {
+            let Is::Frame(f) = nodes[i].what.clone() else {
+                i += 1;
+                continue;
+            };
+            for (part, kind, shown) in own(&f.kind) {
+                if part.is_empty() || f.prop(part).is_none() {
+                    let what = Is::Frame(Rc::new(Frame { kind: (*kind).into(), name: String::new(), copied: true, inherits: None, chain: Vec::new(), props: Vec::new(), art: Vec::new(), children: Vec::new(), ..(*f).clone() }));
+                    let part = (!part.is_empty()).then(|| (*part).to_string());
+                    nodes.push(Node { parent: Some(i), what, part, shown: *shown, points: Vec::new(), size: if *kind == "SCROLLBAR" { [OWN_BAR, 0.0] } else { [0.0; 2] }, rect: None });
+                }
+            }
+            i += 1;
+        }
+        let nodes = Rc::new(nodes);
         self.made.borrow_mut().insert(of.clone(), nodes.clone());
         nodes
     }
@@ -71,13 +89,66 @@ impl<'a> Defs<'a> {
     }
 }
 
+/// A frame made with another, by its place in it ([`Defs::nodes`]): of
+/// what `#3` is made, `#3.2`.
+pub(crate) fn part_key(made: &str, at: usize) -> Key {
+    if at == 0 { made.into() } else { format!("{made}.{at}") }
+}
+
+/// The parts the game gives a level of their own, in the order it does:
+/// under their control, over all in it.
+const LEVELS: [(&str, i64); 8] = [
+    ("ControlBackdrop", -1),
+    ("ControlPushedBackdrop", -1),
+    ("ControlDisabledBackdrop", -1),
+    ("ControlDisabledPushedBackdrop", -1),
+    ("ControlMouseOverHighlight", 9750),
+    ("ControlFocusHighlight", 9750),
+    ("CheckBoxCheckHighlight", 9750),
+    ("CheckBoxDisabledCheckHighlight", 9750),
+];
+
+/// A frame's level as it's made, its place among those of it.
+fn level(n: &Node) -> (i64, usize) {
+    n.part.as_deref().and_then(|p| LEVELS.iter().position(|l| l.0 == p)).map_or((0, 0), |i| (LEVELS[i].1, i))
+}
+
+/// How wide a scroll bar the game makes itself is.
+const OWN_BAR: f32 = 0.03;
+
+/// What the game makes itself in a control with no such part said (or
+/// always, ""): its kind, shown or not.
+fn own(kind: &str) -> &'static [(&'static str, &'static str, bool)] {
+    let of = |k: &str| is_a(kind, k);
+    match () {
+        () if of("TEXTBUTTON") => &[("ButtonText", "TEXT", true)],
+        () if of("SCROLLBAR") => &[("SliderThumbButtonFrame", "BUTTON", true), ("ScrollBarIncButtonFrame", "BUTTON", true), ("ScrollBarDecButtonFrame", "BUTTON", true)],
+        () if of("SLIDER") => &[("SliderThumbButtonFrame", "BUTTON", true)],
+        () if of("TEXTAREA") => &[("TextAreaScrollBar", "SCROLLBAR", false)],
+        () if of("LISTBOX") => &[("ListBoxScrollBar", "SCROLLBAR", false), ("", "LISTFRAME", true)],
+        () if of("DIALOG") => &[("DialogBackdrop", "BACKDROP", true)],
+        () if of("POPUPMENU") => &[("", "TEXTBUTTON", true), ("", "BUTTON", true)],
+        // (Its text's, its selection's, its cursor's.)
+        () if of("EDITBOX") => &[("", "SCROLLFRAME", true), ("", "TEXT", false), ("", "HIGHLIGHT", false), ("", "TEXT", false)],
+        () if kind == "SCROLLFRAME" => &[("", "TEXT", true), ("", "TEXT", false), ("", "HIGHLIGHT", false), ("", "TEXT", false), ("", "HIGHLIGHT", false)],
+        () => &[],
+    }
+}
+
 /// A frame the code made, or one made with it: the call that made it, its
-/// place in what's made, its context.
+/// place in what's made.
 struct Place {
     op: usize,
     nodes: Rc<Vec<Node>>,
     at: usize,
-    context: i64,
+}
+
+/// The frames made, by how code names them, and the calls that made them.
+#[derive(Default)]
+struct Index {
+    upto: usize,
+    named: HashMap<Key, Key>,
+    made: HashMap<Key, usize>,
 }
 
 impl Place {
@@ -91,25 +162,115 @@ impl Place {
 }
 
 impl Run<'_> {
-    /// A frame by one name: one the code made is by when it was.
+    /// The names of the frames made, and the calls that made them, up to
+    /// now.
+    fn frames(&self) -> std::cell::RefMut<'_, Index> {
+        let mut index = self.defs.index.borrow_mut();
+        for (at, o) in self.out.ops.iter().enumerate().skip(index.upto) {
+            let What::Made(of, name, _, context) = &o.what else { continue };
+            index.made.insert(o.frame.clone(), at);
+            for (i, n) in self.defs.nodes(of).iter().enumerate().skip(1) {
+                if let Some(name) = n.name().filter(|n| !n.is_empty()) {
+                    index.named.insert(by_name(name, *context), part_key(&o.frame, i));
+                }
+            }
+            index.named.insert(by_name(name, *context), o.frame.clone());
+        }
+        index.upto = self.out.ops.len();
+        index
+    }
+
+    /// A frame by one name: one the code made is by when it was, one made
+    /// with it by its place in it.
     fn same(&self, f: &Key) -> Key {
-        let Some(called) = f.strip_prefix("BlzGetFrameByName(\"") else { return f.clone() };
-        let made = |o: &&Op| matches!(&o.what, What::Made(_, name, _, context) if called.starts_with(name.as_str()) && by_name(name, *context) == *f);
-        self.out.ops.iter().rfind(made).map_or_else(|| f.clone(), |o| o.frame.clone())
+        if !f.starts_with("BlzGetFrameByName(") {
+            return f.clone();
+        }
+        self.frames().named.get(f).unwrap_or(f).clone()
     }
 
     /// Where a frame ([`Run::same`]) is in what the code made; None: the
     /// game's own, or of no definition read.
     fn place(&self, f: &Key) -> Option<Place> {
-        for (op, o) in self.out.ops.iter().enumerate().rev() {
-            let What::Made(of, _, _, context) = &o.what else { continue };
-            let nodes = self.defs.nodes(of);
-            let at = if o.frame == *f { (!nodes.is_empty()).then_some(0) } else { nodes.iter().skip(1).position(|n| n.name().is_some_and(|n| by_name(n, *context) == *f)).map(|i| i + 1) };
-            if let Some(at) = at {
-                return Some(Place { op, nodes, at, context: *context });
+        let (root, at) = f.split_once('.').map_or((f.as_str(), 0), |(r, i)| (r, i.parse().unwrap_or(0)));
+        let op = *self.frames().made.get(root).filter(|_| f.starts_with('#'))?;
+        let What::Made(of, ..) = &self.out.ops[op].what else { return None };
+        let nodes = self.defs.nodes(of);
+        (at < nodes.len()).then_some(Place { op, nodes, at })
+    }
+
+    /// A frame's children, in the game's order: those of its family (the
+    /// simple ones', the others'), the others' by their levels, one put
+    /// after those of its level. None: not all known.
+    fn children(&self, f: &Key) -> Option<Vec<Key>> {
+        let place = self.place(f)?;
+        let Is::Frame(def) = &place.node().what else { return Some(Vec::new()) };
+        // What the game makes in these of their parts isn't measured.
+        let with = |p: &str| def.prop(p).is_some();
+        if ["MENU", "CHATDISPLAY", "TIMERTEXT"].iter().any(|k| is_a(&def.kind, k)) || ["EditTextFrame", "PopupTitleFrame", "PopupArrowFrame", "PopupMenuFrame", "ListBoxBorder", "ListBoxScrollBar"].into_iter().any(with) {
+            return None;
+        }
+        let simple = |n: &Node| matches!(&n.what, Is::Frame(f) if is_a(&f.kind, "SIMPLEFRAME"));
+        let family = simple(place.node());
+        let root = &self.out.ops[place.op].frame;
+        let mut all: Vec<(i64, usize, Key)> = place.nodes.iter().enumerate().filter(|(_, n)| n.parent == Some(place.at) && matches!(n.what, Is::Frame(_)) && simple(n) == family).map(|(i, n)| (level(n).0, level(n).1, part_key(root, i))).collect();
+        all.sort_by_key(|c| (c.0, c.1));
+        let mut all: Vec<(i64, Key)> = all.into_iter().map(|c| (c.0, c.2)).collect();
+        let put = |all: &mut Vec<(i64, Key)>, level: i64, c: Key| {
+            let at = if family { all.len() } else { all.iter().position(|a| a.0 > level).unwrap_or(all.len()) };
+            all.insert(at, (level, c));
+        };
+        let mut levels: HashMap<Key, i64> = HashMap::new();
+        for (at, o) in self.out.ops.iter().enumerate() {
+            let c = || self.same(&o.frame);
+            let after = at > place.op;
+            match &o.what {
+                What::Set(Set::Level(to)) => {
+                    let c = c();
+                    levels.insert(c.clone(), *to);
+                    if let Some(i) = all.iter().position(|a| a.1 == c && !family) {
+                        all.remove(i);
+                        put(&mut all, *to, c);
+                    }
+                }
+                What::Made(of, _, parent, _) if after => {
+                    if self.same(parent.as_ref()?) != *f {
+                        continue;
+                    }
+                    let nodes = self.defs.nodes(of);
+                    let Some(n) = nodes.first() else {
+                        // No definition: the game makes nothing.
+                        self.defs.files?;
+                        continue;
+                    };
+                    if simple(n) == family {
+                        put(&mut all, 0, c());
+                    }
+                }
+                What::Parent(p) if after => {
+                    let (c, here) = (c(), self.same(p) == *f);
+                    match all.iter().position(|a| a.1 == c) {
+                        Some(i) if !here => {
+                            all.remove(i);
+                        }
+                        None if here => {
+                            let of = self.place(&c)?;
+                            if simple(of.node()) == family {
+                                let level = levels.get(&c).copied().unwrap_or(level(of.node()).0);
+                                put(&mut all, level, c);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                What::Destroyed => {
+                    let c = c();
+                    all.retain(|a| a.1 != c);
+                }
+                _ => {}
             }
         }
-        None
+        Some(all.into_iter().map(|a| a.1).collect())
     }
 
     fn parent(&self, f: &Key) -> Option<Val> {
@@ -125,10 +286,7 @@ impl Run<'_> {
         if matches!(p.node().what, Is::Art(_)) {
             return Some(Val::Null);
         }
-        match p.node().parent? {
-            0 => Some(Val::Frame(self.out.ops[p.op].frame.clone())),
-            i => p.nodes[i].name().map(|n| Val::Frame(by_name(n, p.context))),
-        }
+        Some(Val::Frame(part_key(&self.out.ops[p.op].frame, p.node().parent?)))
     }
 
     /// Is a simple frame the code made shown, as [`crate::console::show`]
@@ -158,15 +316,15 @@ impl Run<'_> {
     }
 
     /// What `BlzFrameGet...` gives of a frame.
-    pub(super) fn got(&self, name: &str, f: &Val) -> Option<Val> {
-        let f = match f {
+    pub(super) fn got(&self, name: &str, v: &[Option<Val>]) -> Option<Val> {
+        let f = match v.first()?.as_ref()? {
             Val::Frame(f) => self.same(f),
             Val::Null => {
                 return Some(match name {
-                    "BlzFrameGetParent" => Val::Null,
+                    "BlzFrameGetParent" | "BlzFrameGetChild" => Val::Null,
                     "BlzFrameGetName" | "BlzFrameGetText" => Val::Text(String::new()),
                     "BlzFrameGetWidth" | "BlzFrameGetHeight" | "BlzFrameGetValue" => Val::Real(0.0),
-                    "BlzFrameGetAlpha" => Val::Int(0),
+                    "BlzFrameGetAlpha" | "BlzFrameGetChildrenCount" => Val::Int(0),
                     "BlzFrameIsVisible" | "BlzFrameGetEnable" => Val::Bool(false),
                     _ => return None,
                 });
@@ -186,13 +344,26 @@ impl Run<'_> {
         let kind = |p: &Place, kind: &str| matches!(&p.node().what, Is::Frame(f) if is_a(&f.kind, kind));
         match name {
             "BlzFrameGetParent" => self.parent(&f),
+            "BlzFrameGetChildrenCount" => Some(Val::Int(self.children(&f)?.len() as i64)),
+            "BlzFrameGetChild" => {
+                let Some(Some(Val::Int(i))) = v.get(1) else { return None };
+                let all = self.children(&f)?;
+                Some(usize::try_from(*i).ok().and_then(|i| all.get(i).cloned()).map_or(Val::Null, Val::Frame))
+            }
+            "BlzFrameGetName" if f.contains('.') && f.starts_with('#') => Some(Val::Text(place?.node().name().unwrap_or_default().into())),
             "BlzFrameGetName" => match ops.iter().find(|o| o.frame == f).map(|o| &o.what) {
                 Some(What::Made(_, called, ..)) => Some(Val::Text(called.clone())),
                 _ => f.strip_prefix("BlzGetFrameByName(\"").and_then(|f| f.split_once('"')).map(|f| Val::Text(f.0.into())),
             },
             "BlzFrameGetWidth" | "BlzFrameGetHeight" => {
                 let k = usize::from(name.ends_with("Height"));
-                last(&|w| if let What::Size(s) = w { Some(Val::Real(s[k])) } else { None }).or_else(|| Some(Val::Real(f64::from(place?.node().size[k]))))
+                last(&|w| if let What::Size(s) = w { Some(Val::Real(s[k])) } else { None }).or_else(|| {
+                    let place = place?;
+                    let n = place.node();
+                    let itself = matches!(&n.what, Is::Frame(f) if f.name.is_empty());
+                    let said = n.prop(["Width", "Height"][k]).and_then(|p| p.numbers().first().copied()).unwrap_or(if itself { n.size[k] } else { 0.0 });
+                    Some(Val::Real((f64::from(said) * 1e6).round() / 1e6))
+                })
             }
             "BlzFrameGetText" => {
                 // (Lines added to a text area: its text with them.)

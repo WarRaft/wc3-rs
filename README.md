@@ -1766,9 +1766,10 @@ the browser.
   What it asks of a frame (`BlzFrameGetParent`, `GetName`, `GetWidth`,
   `GetHeight`, `GetText`, `GetValue`, `GetAlpha`, `GetEnable`,
   `IsVisible`; `editor/src/moves.frames.rs`) is what the code has set, or
-  what its definition says (a frame's made with it too, by its name); not
-  known of the game's own frames, nor which child is
-  `BlzFrameGetChild`'s.
+  what its definition says (a frame's made with it too, by its name or
+  as a child: `BlzFrameGetChild`, `GetChildrenCount`, the nameless ones
+  the game makes in a control among them); not known of the game's own
+  frames.
   Not there: several units selected, gold and lumber (the
   script's: 0), what's trained or researched later. Not known: the order
   of a neutral camp's units that want one place, why the goblin

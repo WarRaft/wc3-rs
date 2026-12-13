@@ -102,6 +102,8 @@ pub(crate) fn definition(lib: &mut Library, of: &Of) -> (Option<Frame>, Option<S
             }
             (Some((*f).clone()), None)
         }
+        // (The game's own has no frame of it: it would fall.)
+        Of::Type(kind, _) if kind.eq_ignore_ascii_case("CONTROL") => (None, Some("CONTROL is what others are made of, no frame itself: nothing is made".into())),
         Of::Type(kind, from) => {
             if !from.is_empty() && lib.frame(from).is_none() {
                 return (None, Some(format!("no frame \"{from}\" in the TOCs read to inherit: nothing is made")));
@@ -188,9 +190,9 @@ impl<'a> Made<'a> {
                     q["node"] = json!(known.get(&by_name(name, if here { context } else { 0 })));
                 }
             }
+            v["key"] = json!(crate::moves::part_key(key, i));
             if i == 0 {
                 v["parent"] = json!(parent);
-                v["key"] = json!(key);
                 if over {
                     v["points"] = json!([0, 8].map(|p: usize| json!({"point": POINTS[p], "to": nodes[parent]["name"], "node": parent, "toPoint": POINTS[p], "x": 0.0, "y": 0.0, "own": false, "said": false})));
                 }
@@ -272,6 +274,10 @@ impl<'a> Made<'a> {
     pub(crate) fn put_under(&mut self, nodes: &mut [Value], i: usize, parent: usize, line: usize, turn: usize) {
         if Self::within(nodes, i).contains(&parent) {
             return self.note(line, "its parent is in it: the game leaves it as it is".into());
+        }
+        // There already: it changes nothing.
+        if nodes[i]["parent"].as_u64() == Some(parent as u64) {
+            return;
         }
         nodes[i]["parent"] = json!(parent);
         // Over those there.

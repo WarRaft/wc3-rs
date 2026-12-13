@@ -31,6 +31,7 @@ mod structs;
 mod frames;
 
 pub use frames::Files;
+pub(crate) use frames::part_key;
 use structs::{Held, TypeCode, Types};
 
 /// The natives read, and how many arguments each has.
@@ -861,7 +862,7 @@ impl<'a> Run<'a> {
                 self.note(line, &format!("{name} isn't shown here"));
             }
             let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
-            return if let [Some(f)] = &v[..] { self.got(name, f) } else { None }.or_else(|| known(name, &v));
+            return self.got(name, &v).or_else(|| known(name, &v));
         }
         let v: Vec<Option<Val>> = args.iter().map(|a| self.value(a, line).map(Val::plain)).collect();
         if NATIVES.iter().any(|n| n.0 == name && n.1 != args.len()) {
@@ -899,8 +900,9 @@ impl<'a> Run<'a> {
             };
             self.made += 1;
             let key = format!("#{}", self.made);
+            let none = matches!(&of, Of::Type(kind, _) if kind.eq_ignore_ascii_case("CONTROL"));
             op(self, key.clone(), What::Made(of, called.unwrap_or_default(), frame(parent), int(context).unwrap_or(0)), Vec::new());
-            return Some(Val::Frame(key));
+            return Some(if none { Val::Null } else { Val::Frame(key) });
         }
         let Some(on) = frame(0) else {
             self.note(line, if v[0] == Some(Val::Null) { "no frame: null" } else { "which frame isn't known without the game" });
@@ -1296,6 +1298,10 @@ impl Moves {
                     continue;
                 }
                 _ if none.contains(&&op.frame) => continue,
+                (_, Some(made)) if op.frame.starts_with('#') && !by.contains_key(&op.frame) => {
+                    made.note(op.line, "a frame the game makes itself in another: not shown here".into());
+                    continue;
+                }
                 _ => {}
             }
             let node = by.get(&op.frame).copied();
