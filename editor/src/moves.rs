@@ -44,6 +44,8 @@ mod waits;
 mod told;
 #[path = "moves.orders.rs"]
 pub(crate) mod orders;
+#[path = "moves.items.rs"]
+mod items;
 #[path = "moves.places.rs"]
 pub(crate) mod places;
 #[path = "moves.regions.rs"]
@@ -561,6 +563,7 @@ struct Run<'a> {
     timers: timers::Timers,
     told: told::Told,
     units: units::Units,
+    items: items::Items,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -1072,7 +1075,7 @@ impl<'a> Run<'a> {
                 return v;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1393,6 +1396,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         timers: timers::Timers::default(),
         told: told::Told::default(),
         units: units::Units::default(),
+        items: items::Items::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

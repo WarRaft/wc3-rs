@@ -33,11 +33,30 @@ pub(crate) struct Thing {
     pub at: [f64; 2],
     /// `RemoveItem`'d.
     pub gone: bool,
+    /// A tome taken, being told of; what it does done (it lies there yet).
+    pub taking: bool,
+    pub spent: bool,
+    /// Its last charge is used.
+    pub last: bool,
+    pub life: f64,
+    pub player: i64,
+    pub data: i64,
+    pub visible: bool,
+    /// Invulnerable.
+    pub safe: bool,
+    pub droppable: bool,
+    pub pawnable: bool,
 }
 
 impl Stands {
     pub(crate) fn placed(&self) -> &Placed {
         &self.placed
+    }
+
+    /// Life and mana given back to it.
+    pub(crate) fn mended(&mut self, by: [f64; 2]) {
+        self.life = (self.life + by[0]).min(self.max[0]);
+        self.mana = (self.mana + by[1]).min(self.max[1]);
     }
 }
 
@@ -109,7 +128,25 @@ impl Map {
     }
 
     fn thing(&self, id: &str, by: Option<(usize, usize)>, at: [f64; 2]) -> Thing {
-        Thing { id: id.into(), charges: self.number(Kind::Item, id, "uses") as i64, by, at, gone: false }
+        let n = |key: &str| self.number(Kind::Item, id, key);
+        let is = |key: &str| n(key) == 1.0;
+        Thing {
+            id: id.into(),
+            charges: n("uses") as i64,
+            by,
+            at,
+            gone: false,
+            taking: false,
+            spent: false,
+            last: false,
+            life: f64::from(n("hp")),
+            player: 15,
+            data: 0,
+            visible: true,
+            safe: false,
+            droppable: is("droppable"),
+            pawnable: is("pawnable"),
+        }
     }
 
     /// `CreateItem`'s; None: there's no such type.
@@ -121,6 +158,52 @@ impl Map {
     /// Is it used as it's taken (a tome, a rune)?
     pub(crate) fn used_at_once(&self, t: &Thing) -> bool {
         self.number(Kind::Item, &t.id, "powerup") == 1.0
+    }
+
+    /// What its table says of an item, by the column.
+    pub(crate) fn item_is(&self, id: i64, key: &str) -> bool {
+        self.number(Kind::Item, &id_of(id), key) == 1.0
+    }
+
+    pub(crate) fn item_text(&self, t: &Thing, key: &str) -> String {
+        self.text(Kind::Item, &t.id, key).into()
+    }
+
+    pub(crate) fn item_level(&self, t: &Thing) -> i64 {
+        self.number(Kind::Item, &t.id, "level") as i64
+    }
+
+    /// Its `itemtype`'s number.
+    pub(crate) fn item_class(&self, t: &Thing) -> i64 {
+        let all = ["Permanent", "Charged", "PowerUp", "Artifact", "Purchasable", "Campaign", "Miscellaneous"];
+        let class = self.text(Kind::Item, &t.id, "class");
+        all.iter().position(|c| c.eq_ignore_ascii_case(class)).unwrap_or(7) as i64
+    }
+
+    pub(crate) fn item_abilities(&self, id: &str) -> Vec<String> {
+        self.list(Kind::Item, id, "abillist")
+    }
+
+    /// The ability an item's used for, and what with (`I` nothing, `P` a
+    /// point, `T` a unit); None: none, or it isn't known.
+    pub(crate) fn item_used(&self, id: &str) -> Option<(String, &'static str)> {
+        if self.number(Kind::Item, id, "usable") != 1.0 {
+            return None;
+        }
+        self.item_abilities(id).into_iter().find_map(|a| {
+            let with = crate::moves::orders::of_item(self.code(&a))?.split(' ').next()?;
+            Some((a, with))
+        })
+    }
+
+    /// How near a unit comes to an item, or to put one down.
+    pub(crate) fn near(&self, range: &str) -> f64 {
+        f64::from(self.constant(range, if range == "DropItemRange" { 100.0 } else { 150.0 }))
+    }
+
+    /// The most life it can have, lastingly more.
+    pub(crate) fn more_life(&self, s: &mut Stands, by: i64) {
+        self.changed(s, true, |p| p.now.more_life += by);
     }
 
     /// A unit's items are now these.

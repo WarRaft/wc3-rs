@@ -242,12 +242,15 @@ impl Map {
 
     /// What was done by a button, for the page.
     pub(crate) fn said_of(&self, text: &str) -> String {
-        let (button, at) = text.split_once(' ').unwrap_or((text, ""));
+        // (An item's, by its slot.)
+        let item = text.strip_prefix("use ").map(|t| (t, "used")).or(text.strip_prefix("drop ").map(|t| (t, "put")));
+        let (button, at) = item.map_or(text, |i| i.0).split_once(' ').unwrap_or((item.map_or(text, |i| i.0), ""));
+        let item = item.and_then(|i| Some(format!("item {} {}", button.parse::<usize>().ok()? + 1, i.1)));
         let id = button.trim_end_matches('!');
-        let name = COMMANDS.iter().find(|c| c.0 == id).map_or_else(|| self.name_of(id), |c| c.1.into());
+        let name = item.unwrap_or_else(|| COMMANDS.iter().find(|c| c.0 == id).map_or_else(|| self.name_of(id), |c| c.1.into()));
         let at = match at.strip_prefix('u').and_then(|u| u.parse::<usize>().ok()) {
             Some(u) => self.units.get(u).map_or("a unit".into(), |u| u.name.clone()),
-            None => at.replace(' ', ", "),
+            None => at.strip_prefix('s').and_then(|s| s.parse::<usize>().ok()).map_or_else(|| at.replace(' ', ", "), |s| format!("slot {}", s + 1)),
         };
         if at.is_empty() { name } else { format!("{name}: {at}") }
     }

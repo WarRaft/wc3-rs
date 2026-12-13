@@ -525,12 +525,15 @@
 
     /** A button of the command card there. */
     const commandAt = (/** @type {number[]} */ p) => data.nodes.find(n => n.about?.id && n.rect && inside(n.rect, p) && shownNow(n))
+    /** Which it is: two items may be of one type. */
+    const buttonOf = (/** @type {any} */ n) => n.about.slot === undefined ? n.about.id : `slot ${n.about.slot}`
     /** What an order's to be pointed at: asked in the panel. */
-    /** @type {{id: string, name: string, asks: string} | null} */
+    /** (`S`: a slot of the inventory; `act`: `slot`, an item's, not an order.) */
+    /** @type {{id: string, name: string, asks: string, act?: string} | null} */
     let aim = null
-    const order = (/** @type {string} */ text) => {
+    const order = (/** @type {string} */ text, act = 'command') => {
         aim = null
-        tell({act: 'command', text})
+        tell({act, text})
     }
     function aimed(/** @type {typeof aim} */ a) {
         aim = a
@@ -541,6 +544,15 @@
      * (`other`: the right button, cast by itself or not). */
     function commanded(/** @type {any} */ n, /** @type {boolean} */ other) {
         const a = n.about
+        // An item's: used, or (the right one) taken up to be put elsewhere;
+        // one taken up is put in the slot clicked.
+        if (a.kind === 'item') {
+            if (aim?.asks.includes('S') && !other) return order(`${aim.id} s${a.slot}`, 'slot')
+            if (other) return aimed({id: `drop ${a.slot}`, name: `Put ${a.name}`, asks: 'PTS', act: 'slot'})
+            if (a.used === null) return say(`${a.name}: nothing to use`)
+            if (a.used) return aimed({id: `use ${a.slot}`, name: a.name, asks: a.used, act: 'slot'})
+            return order(`use ${a.slot}`, 'slot')
+        }
         if (a.opens !== null && a.opens !== undefined) return other ? undefined : vscode.postMessage({type: 'card', card: a.opens})
         if (a.wants?.length) return say(`${a.name}: needs ${a.wants.join(', ')}`)
         if (a.passive) return say(`${a.name}: passive`)
@@ -657,13 +669,13 @@
     }
 
     /** An order's target asked: a unit, a place. */
-    function aiming(/** @type {HTMLElement} */ root, /** @type {{id: string, name: string, asks: string}} */ a) {
+    function aiming(/** @type {HTMLElement} */ root, /** @type {{id: string, name: string, asks: string, act?: string}} */ a) {
         const e = Object.assign(document.createElement('div'), {className: 'line selected aim'})
         e.append(Object.assign(document.createElement('span'), {textContent: `${a.name}:`}))
         if (a.asks.includes('T')) {
             const on = Object.assign(document.createElement('select'), {title: 'The unit it\'s pointed at'})
             on.append(new Option('on a unit…', ''), ...data.units.map((/** @type {any} */ u) => new Option(`${u.name} (${u.id}) of ${u.player + 1} at ${Math.round(u.x)}, ${Math.round(u.y)}`, String(u.index))))
-            on.addEventListener('change', () => order(`${a.id} u${on.value}`))
+            on.addEventListener('change', () => order(`${a.id} u${on.value}`, a.act))
             e.append(on)
         }
         if (a.asks.includes('P')) {
@@ -673,8 +685,14 @@
                 const p = to.value.split(/[\s,]+/).filter(Boolean).map(Number)
                 if (k.key !== 'Enter') return
                 if (p.length !== 2 || p.some(isNaN)) return say('a place: x, y')
-                order(`${a.id} ${p[0]} ${p[1]}`)
+                order(`${a.id} ${p[0]} ${p[1]}`, a.act)
             })
+            e.append(to)
+        }
+        if (a.asks.includes('S')) {
+            const to = Object.assign(document.createElement('select'), {title: 'The slot it\'s moved to (or a click on an item there)'})
+            to.append(new Option('in a slot…', ''), ...[0, 1, 2, 3, 4, 5].map(i => new Option(`slot ${i + 1}`, String(i))))
+            to.addEventListener('change', () => order(`${a.id} s${to.value}`, a.act))
             e.append(to)
         }
         e.append(link('×', 'Not ordered', () => aimed(null)))
@@ -917,7 +935,7 @@
         // (The right one is the card's.)
         if (e.button === 2 && playing()) {
             const c = commandAt(p)
-            down = c ? {id: c.about.id, other: true} : null
+            down = c ? {id: buttonOf(c), other: true} : null
         }
         if (e.button) return
         const hold = playing() ? null : held(p)
@@ -933,7 +951,7 @@
             pressed = hit(p)?.id ?? null
             face = pressed === null ? unitAt(p)?.unit ?? null : null
             const c = pressed === null && commandAt(p)
-            down = c ? {id: c.about.id, other: false} : null
+            down = c ? {id: buttonOf(c), other: false} : null
             return
         }
         if (!hold) {
@@ -971,7 +989,7 @@
         if (face !== null && unitAt(at(e))?.unit === face) tell({act: 'turn', value: face})
         face = null
         const c = down && commandAt(at(e))
-        if (c && c.about.id === down?.id) commanded(c, !!down?.other)
+        if (c && buttonOf(c) === down?.id) commanded(c, !!down?.other)
         down = null
         if (pressed !== null && pulled < 0) released(at(e))
         pulled = -1

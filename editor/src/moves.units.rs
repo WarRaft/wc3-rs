@@ -14,7 +14,7 @@
 
 use super::events::Event;
 use super::*;
-use crate::console::{Map, Placed, Stands, Thing};
+use crate::console::{Map, Placed, Stands};
 
 const SELECTED: i64 = 24;
 const DESELECTED: i64 = 25;
@@ -80,10 +80,6 @@ impl Units {
         self.selected.contains(&u)
     }
 
-    pub(super) fn item(&self, i: usize) -> &Thing {
-        &self.items[i]
-    }
-
     pub(super) fn selected(&self) -> &[usize] {
         &self.selected
     }
@@ -97,7 +93,6 @@ impl Units {
 #[derive(Default)]
 pub(super) struct Units {
     pub(super) all: Vec<Stands>,
-    items: Vec<Thing>,
     /// How many of them are the map's.
     own: usize,
     /// Each a group's units; None: not known.
@@ -129,7 +124,8 @@ impl<'a> Run<'a> {
     pub(super) fn units_stand(&mut self, shown: Option<usize>) {
         let Some(map) = self.map() else { return };
         let all = map.standing();
-        self.units = Units { own: all.len(), items: map.things(&all), all, first: map.shown(shown), ..Units::default() };
+        self.items.all = map.things(&all);
+        self.units = Units { own: all.len(), all, first: map.shown(shown), ..Units::default() };
     }
 
     /// A unit's variable World Editor makes.
@@ -144,7 +140,7 @@ impl<'a> Run<'a> {
 
     /// The units, for the console.
     pub(super) fn units_after(&self) -> Option<Vec<Placed>> {
-        let mut all = self.map()?.after(&self.units.all, &self.units.items);
+        let mut all = self.map()?.after(&self.units.all, &self.items.all);
         all.iter_mut().for_each(|p| Map::at_it(p, self.at_it(p.place())));
         Some(all)
     }
@@ -220,44 +216,6 @@ impl<'a> Run<'a> {
             }
             "GetObjectName" => return Some(int(0).map(|i| Val::Text(map.object_name(i)))),
             "IsHeroUnitId" => return Some(int(0).map(|i| Val::Bool(map.is_hero_id(i)))),
-            "GetItemTypeId" | "GetItemCharges" | "GetItemName" => {
-                let is = match first? {
-                    Val::Item(i) => Some(&self.units.items[i]).filter(|t| !t.gone),
-                    Val::Null => None,
-                    _ => return Some(None),
-                };
-                return Some(Some(match name {
-                    "GetItemTypeId" => Val::Int(is.map_or(0, Thing::number)),
-                    "GetItemCharges" => Val::Int(is.map_or(0, |t| t.charges)),
-                    _ => Val::Text(is.map_or(String::new(), |t| map.object_name(t.number()))),
-                }));
-            }
-            "CreateItem" => {
-                let (Some(id), Some(x), Some(y)) = (int(0), real(1), real(2)) else { return Some(None) };
-                return Some(Some(map.item_made(id, [x, y]).map_or(Val::Null, |t| {
-                    self.units.items.push(t);
-                    Val::Item(self.units.items.len() - 1)
-                })));
-            }
-            "GetItemX" | "GetItemY" => {
-                let at = match first? {
-                    Val::Item(i) if !self.units.items[i].gone => self.units.items[i].at,
-                    Val::Item(_) | Val::Null => [0.0; 2],
-                    _ => return Some(None),
-                };
-                return Some(Some(Val::Real(at[usize::from(name == "GetItemY")])));
-            }
-            "RemoveItem" | "SetItemCharges" => {
-                let Some(Val::Item(i)) = first else { return Some(None) };
-                if name == "SetItemCharges" {
-                    self.units.items[i].charges = int(1)?.max(0);
-                } else {
-                    let by = self.units.items[i].by.take();
-                    self.units.items[i].gone = true;
-                    self.held_again(by.map(|b| b.0));
-                }
-                return Some(None);
-            }
             "ClearSelection" => {
                 self.clear();
                 return Some(None);
@@ -351,25 +309,6 @@ impl<'a> Run<'a> {
                 }
                 Some(Val::Bool(dead))
             }
-            "UnitAddItem" | "UnitAddItemById" | "UnitAddItemToSlotById" => return Some(self.take_item(map, u, name, v, line)),
-            "UnitRemoveItem" | "UnitRemoveItemFromSlot" => {
-                let which = match v.get(1)? {
-                    Some(Val::Item(i)) => Some(*i),
-                    Some(Val::Int(slot)) => self.in_slot(u, *slot),
-                    _ => None,
-                };
-                let at = has_at(&self.units.all[u]);
-                if let Some(i) = which.filter(|i| self.units.items[*i].by.is_some_and(|b| b.0 == u)) {
-                    (self.units.items[i].by, self.units.items[i].at) = (None, at);
-                    self.held_again(Some(u));
-                }
-                if name == "UnitRemoveItem" { None } else { Some(which.map_or(Val::Null, Val::Item)) }
-            }
-            "UnitHasItem" => match v.get(1)? {
-                Some(Val::Item(i)) => Some(Val::Bool(self.units.items[*i].by.is_some_and(|b| b.0 == u))),
-                Some(Val::Null) => Some(Val::Bool(false)),
-                _ => None,
-            },
             "GetWidgetLife" => Some(Val::Real(has.life)),
             "GetUnitState" => Some(Val::Real(match konst(1) {
                 Some(0) => has.life,
@@ -431,7 +370,6 @@ impl<'a> Run<'a> {
                 let told = self.events.now().is_some_and(|e| e.picked == Some((u, false)) && !e.waited);
                 Some(Val::Bool(player(1) == self.defs.viewer() && (told || self.units.has(u) || self.units.to_be().contains(&u))))
             }
-            "UnitItemInSlot" => int(1).map(|i| self.in_slot(u, i).map_or(Val::Null, Val::Item)),
             "SelectUnit" => {
                 if let Some(Some(Val::Bool(on))) = v.get(1) {
                     self.ask(u, *on);
@@ -444,58 +382,6 @@ impl<'a> Run<'a> {
             }
             _ => return map.number_asked(has, name).map(|n| Some(Val::Int(n))),
         })
-    }
-
-    /// The item in a unit's slot (from 0).
-    fn in_slot(&self, u: usize, slot: i64) -> Option<usize> {
-        self.units.items.iter().position(|t| t.by.is_some_and(|b| b.0 == u && b.1 as i64 == slot))
-    }
-
-    /// A unit's items are others now.
-    fn held_again(&mut self, u: Option<usize>) {
-        if let (Some(map), Some(u)) = (self.map(), u) {
-            map.holds(&mut self.units.all[u], u, &self.units.items);
-        }
-    }
-
-    /// An item given: what the native gives back. With no place left one
-    /// made is on the ground.
-    pub(super) fn take_item(&mut self, map: &Map, u: usize, name: &str, v: &[Option<Val>], line: usize) -> Option<Val> {
-        let size = map.number_asked(&self.units.all[u], "UnitInventorySize")?;
-        let place = match v.get(2) {
-            Some(slot) => {
-                let Some(Val::Int(slot)) = slot else { return None };
-                Some(*slot).filter(|s| (0..size).contains(s) && self.in_slot(u, *s).is_none())
-            }
-            None => (0..size).find(|s| self.in_slot(u, *s).is_none()),
-        };
-        let (item, made) = match v.get(1)? {
-            Some(Val::Item(i)) if !self.units.items[*i].gone => (*i, false),
-            Some(Val::Item(_) | Val::Null) => return Some(Val::Bool(false)),
-            Some(Val::Int(id)) => {
-                let none = if name == "UnitAddItemById" { Val::Null } else { Val::Bool(false) };
-                let Some(t) = map.item_made(*id, has_at(&self.units.all[u])).filter(|_| size > 0) else { return Some(none) };
-                self.units.items.push(t);
-                (self.units.items.len() - 1, true)
-            }
-            _ => return None,
-        };
-        let was = self.units.items[item].by;
-        let does = if map.used_at_once(&self.units.items[item]) && size > 0 {
-            self.note(line, "it's used as it's taken: what it does isn't followed here");
-            self.units.items[item].gone = true;
-            true
-        } else if was.is_some_and(|w| w.0 == u) {
-            true
-        } else if let Some(slot) = place {
-            self.units.items[item].by = Some((u, slot as usize));
-            self.held_again(was.map(|w| w.0));
-            self.held_again(Some(u));
-            true
-        } else {
-            false
-        };
-        Some(if made && name == "UnitAddItemById" { if does { Val::Item(item) } else { Val::Null } } else { Val::Bool(does) })
     }
 
     /// What's told of one selected or let go: its triggers run.
@@ -840,10 +726,6 @@ impl<'a> Run<'a> {
     }
 }
 
-fn has_at(u: &Stands) -> [f64; 2] {
-    u.at
-}
-
 /// What's asked of no unit.
 fn none(name: &str, v: &[Option<Val>]) -> Option<Option<Val>> {
     Some(match name {
@@ -855,7 +737,7 @@ fn none(name: &str, v: &[Option<Val>]) -> Option<Option<Val>> {
         "GetUnitRace" => Some(Val::Const(0)),
         "UnitItemInSlot" | "UnitAddItemById" | "UnitRemoveItemFromSlot" => Some(Val::Null),
         "SetUnitAbilityLevel" | "IncUnitAbilityLevel" | "DecUnitAbilityLevel" => Some(Val::Int(0)),
-        "UnitAddItem" | "UnitAddItemToSlotById" | "UnitHasItem" | "UnitAddAbility" | "UnitRemoveAbility" | "UnitStripHeroLevel" | "UnitModifySkillPoints" | "ReviveHero" => Some(Val::Bool(false)),
+        "UnitAddItem" | "UnitAddItemToSlotById" | "UnitHasItem" | "UnitUseItem" | "UnitUseItemPoint" | "UnitUseItemTarget" | "UnitDropItemPoint" | "UnitDropItemSlot" | "UnitDropItemTarget" | "UnitAddAbility" | "UnitRemoveAbility" | "UnitStripHeroLevel" | "UnitModifySkillPoints" | "ReviveHero" => Some(Val::Bool(false)),
         "IsUnitType" | "IsUnitAlly" | "IsUnitOwnedByPlayer" | "IsUnitHidden" | "IsUnitPaused" | "IsUnitIllusion" | "IsUnitSelected" => Some(Val::Bool(false)),
         "IsUnit" => v.get(1).map(|w| Val::Bool(*w == Some(Val::Null))),
         _ => return None,

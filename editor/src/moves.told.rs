@@ -435,6 +435,8 @@ impl Run<'_> {
             }
             // A button of the card, pointed at something or not.
             "command" => return self.commanded(&a.text),
+            // A button of the inventory.
+            "slot" => return self.handled(&a.text),
             // Tab.
             "next" => self.next_turn(),
             "button" => {
@@ -558,7 +560,7 @@ impl Run<'_> {
             "add" => format!("{} with Shift", self.unit_name(a.value as usize)),
             "turn" => format!("{}'s button", self.unit_name(a.value as usize)),
             "next" => "Tab".into(),
-            "command" => self.defs.map()?.said_of(&a.text),
+            "command" | "slot" => self.defs.map()?.said_of(&a.text),
             "event" => a.text.split('#').next()?.into(),
             _ => return None,
         })

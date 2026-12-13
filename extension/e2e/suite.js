@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-regions']
+const CURRENT = ['code-items']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,44 @@ async function steps(only) {
             }
             await sleep(500)
             await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'code-items', run: async () => {
+            log('Console: items taken, dropped and used, by the code and by the player (wc3-run\'s code-items)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-items')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeItems.Start'})
+            await until(() => view.data.moves, 'the function run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const line = start => view.data.nodes.filter(f => f.name?.startsWith('CodeTold')).map(f => f.draw?.text ?? '').find(t => t.startsWith(start)) ?? ''
+            for (let i = 0; i < 300 && !line('the player'); i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(line('a potion').includes('(50 hh pheac0own1h0m- o852008') && line('a potion').includes('[l350/650'), 'a potion used: told, its life given')
+            check(line('tomes').includes('x300'), 'tomes: what they do')
+            const mine = () => line('the player')
+            const act = async (m, what, is) => {
+                await view.post({type: 'test', name: '', ...m})
+                await until(is, what)
+            }
+            const slots = () => view.data.nodes.filter(n => n.about?.kind === 'item').map(n => `${n.about.slot}${n.about.id}`).join()
+            await act({command: 'phea', play: true}, 'a potion clicked: used, gone', () => mine().includes('(48 hh pheac0own1h0m- o852008') && !slots().includes('phea'))
+            await act({command: 'whwd', play: true}, 'wards clicked: where to is asked', () => true)
+            await sleep(400)
+            await shot('code-items-aim')
+            await act({place: '900, 1300'}, 'their place given: used, a charge less', () => mine().includes('whwdc2own1h1m- o852009'))
+            await act({command: 'ratf', play: true, right: true}, 'a right click: taken up', () => true)
+            await sleep(300)
+            await act({command: 'whwd', play: true}, 'put in the other\'s slot', () => slots().includes('1ratf') && slots().includes('3whwd') && mine().includes('o852003'))
+            await sleep(500)
+            await shot('code-items')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-regions', run: async () => {

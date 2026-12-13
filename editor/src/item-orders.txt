@@ -1,0 +1,63 @@
+// What an item's ability is used with, by the code it works by: I
+// nothing, P a point, T a unit; then self: GetSpellTargetUnit is the one
+// that uses it. (As ability-orders.txt, which has those units cast too.)
+// Measured in 1.26a: wc3-run's tests/maps/items.py.
+AEbl P
+AHds I
+AHhb T
+AHmt T
+AIbl P
+AIco T
+AIct I
+AIda I self
+AIdc T
+AIdi P
+AIfa P
+AIfs I self
+AIha I self
+AIhe I self
+AIil T
+AIma I self
+AImo P
+AImr I self
+AIpm P
+AIpv I self
+AIra I self
+AIre I self
+AIrg I self
+AIrt P
+AIrv I
+AIsa I self
+AIsh I
+AIso T
+AIsp I self
+AIta P
+AItb I self
+AItp T
+AIvi I self
+AIvu I self
+AIwb T
+ANfd T
+ANpr T
+ANsa T
+ANsi P
+ANwm I
+AOcl T
+AUdp T
+AUds P
+AUin P
+Aami I self
+Ablp P
+Absk I
+Aclf P
+Acmg T
+Acyc T
+Aeye P
+Ahwd P
+Alsh T
+Amec I
+Aprg T
+Aroa I
+Ashs T
+Aspb I
+Aste T

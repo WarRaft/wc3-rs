@@ -1845,7 +1845,7 @@ the browser.
   too; with no one selected the console is empty, as the game's. As 1.26a
   counts: a level or a lasting stat adds to the life there is as much as
   to the most it can be, an item or a passing one keeps its part.
-  Types added, damage done, what a tome does aren't followed,
+  Types added, damage done aren't followed,
   said. Checked: wc3-run's `tests/maps/code-units` (`CODE_UNITS_TREE`)
   and `code-panel` (`CODE_PANEL_TREES`, eight consoles whole). Not known:
   why a peasant killed as the map starts keeps the idle workers' button,
@@ -1908,7 +1908,7 @@ the browser.
   Channel (`ANcl`): its data says its target, its order, how long it's
   held; "Disable Other Abilities" locks it. Each ability's own way (`now`,
   `self`, `quiet`, `+time`) is in `ability-orders.txt`, measured. Checked:
-  `code-spells` (`CODE_SPELLS_TREES`). Not there: items used, Cluster
+  `code-spells` (`CODE_SPELLS_TREES`). Not there: Cluster
   Rockets' and such ends by their data (seconds measured), chemical rage's
   second EFFECT, `GetSpellAbility`.
   **Places** (`moves.places.rs`): locations, rects, regions, the map's own
@@ -1940,6 +1940,25 @@ the browser.
   `RegionAddRect`: said. Checked: `code-regions` (`CODE_REGIONS_TREES`).
   Not so: a unit removed still answers (its place, its regions) till the
   turn's over there, here it's gone at once.
+  **Items** (`moves.items.rs`): taken, dropped, given, moved, used, by the
+  code and the player (with Play: a click on one uses it, a place or a unit
+  asked if it needs one; a right click takes it up, then a slot, a place, a
+  unit). As 1.26a: PICKUP_ITEM and DROP_ITEM are told in the native (as a
+  unit comes there, if it walks), the item its by then, its still; one of
+  another's is dropped, then taken; one there's no place for stays on the
+  ground. Used: an order (852008 and its slot), all five spell events at
+  once, USE_ITEM with the charge spent, DROP_ITEM as the last is, then it's
+  gone; a town portal is cast its time first. `UnitUseItem` of one for a
+  target is true and does nothing; `UnitUseItemPoint` is always false.
+  Put down (852001) no order is told, moved to a slot (852002 and it) one
+  is. A tome or a rune is taken and dropped, not used: it works with the
+  slots full. Cooldowns are by group (`cooldownID`), kept for those taken
+  later; `UnitResetCooldown` resets only what's held. What's done: life,
+  mana, stats, levels, experience, gold, lumber; else said. What each is
+  used with no table says: `item-orders.txt`, measured (wc3-run's
+  `tests/maps/items.py`). Checked: `code-items` (`CODE_ITEMS_TREES`). Not
+  there: shops, what needs a corpse, where a portal takes to. Nearly so:
+  `EnumItemsInRect`'s order (few seen).
   Not there: what's trained or researched later, fights, healing.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin

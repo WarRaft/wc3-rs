@@ -483,9 +483,8 @@ fn the_spells_are_the_games() {
         (words.collect::<Vec<_>>().join(" "), apart)
     };
     let mut differ = Vec::new();
-    // Not followed: an item used (23), militia's other type (37), what
-    // takes a burning off (55).
-    for step in (0..=59).filter(|s| ![23, 37, 55].contains(s)) {
+    // Not followed: militia's other type (37), what takes a burning off (55).
+    for step in (0..=59).filter(|s| ![37, 55].contains(s)) {
         let (g, o) = (said(&tree, step), said(ours["nodes"].as_array().unwrap(), step));
         let (a, b) = (plain(&g), plain(&o));
         // (Pushed, it turns first there; the way's gone at once here.)
@@ -691,5 +690,65 @@ fn the_orders_are_the_games() {
             differ.push(format!("{step}: the card:\n    game {}\n    ours {}", only(&g, &o), only(&o, &g)));
         }
     }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Items taken, dropped and used, as wc3-run's `tests/maps/code-items`
+/// tells of them, against the game's tree (`tests/maps/steps.sh <game>
+/// <out> code-items`, its folder `CODE_ITEMS_TREES`).
+#[test]
+fn the_items_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_ITEMS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_ITEMS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-items").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    // The player's: a potion, wards put, a shield on the other hero, an item
+    // moved and dropped, as the game's script did them.
+    let act = |act: &str, value: f64, text: &str| serde_json::json!({"act": act, "value": value, "text": text});
+    let mut acts: Vec<_> = (0..20).map(|_| act("time", 4.0, "")).collect();
+    acts.push(act("time", 2.5, ""));
+    let by_hand = ["use 0", "use 1 944 1300", "use 2 u1", "drop 3 s4", "drop 4 1000 1300"];
+    let sure = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeItems.Start", &[], Some(crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None }), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+    let tree = |m: &crate::moves::Moves| view(&game, &map, None, "", "", Some(m));
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    assert!(said(tree(&sure)["nodes"].as_array().unwrap()).last().is_some_and(|l| l.starts_with("the player's")), "its step's come to: {:?}", said(tree(&sure)["nodes"].as_array().unwrap()).last());
+    // (Whose unit it is, of those the code made: the second.)
+    let other = sure.units.as_ref().unwrap().iter().find(|u| u.id == "Hamg").unwrap().place();
+    for b in by_hand {
+        acts.push(act("slot", 0.0, &b.replace("u1", &format!("u{other}"))));
+        acts.push(act("time", 1.5, ""));
+    }
+    let ours = tree(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeItems.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap());
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("items-1.json")).unwrap()).unwrap();
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        // (It turns a little first there, so it's answered before it's told;
+        // those round it taken by the portal, where to, isn't followed.)
+        let plain = |t: &str| match t.split(':').next() {
+            Some("a shield") => t.replace(" 1wlsdc3own1h2m-", "").replace(" 1wlsdc2own1h2m-", ""),
+            Some("to the town") => [" <38 f ", " <38 m "].iter().fold(t.split(" at ").next().unwrap_or("").to_string(), |t, u| match t.split_once(u) {
+                Some((before, after)) => format!("{before}{}", after.split_once("> ").map_or(String::new(), |a| format!(" {}", a.1))),
+                None => t,
+            }),
+            _ => t.to_string(),
+        };
+        let words = |t: &str| plain(t).split([' ', ',']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let (a, b) = (words(g), words(o));
+        // (When: the player's by the game's script. Where: pushed, turned as
+        // it goes, dropped in the next cell.)
+        let same = |a: &String, b: &String| {
+            let n = |t: &str| t.trim_start_matches('t').trim_end_matches(['>', '}', ')']).parse::<f64>().ok();
+            a == b || n(a).zip(n(b)).is_some_and(|(x, y)| if a.starts_with('t') { (x - y).abs() < 0.4 || g.starts_with("the player") } else { a.contains('.') && (x - y).abs() < 70.0 })
+        };
+        if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
+            let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| !same(a, b)).take(6).collect();
+            differ.push(format!("{odd:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }

@@ -29,7 +29,7 @@ use crate::types::Types;
 mod orders;
 #[path = "console.units.rs"]
 pub(crate) mod units;
-pub(crate) use units::{Stands, Thing};
+pub(crate) use units::Stands;
 
 const TOPLEFT: u8 = 0;
 const TOP: u8 = 1;
@@ -124,6 +124,8 @@ struct Now {
     has: Option<[f64; 2]>,
     /// What's added to a hero's strength, agility, intelligence.
     raised: [i64; 3],
+    /// What's lastingly added to its life.
+    more_life: i64,
     /// A hero's skill points, when they're other than its level's.
     points: Option<i64>,
     /// A hero's experience, when it's other than its level's least.
@@ -665,7 +667,7 @@ impl Map {
     fn life_and_mana(&self, u: &Placed) -> [[i64; 2]; 2] {
         let k = Kind::Unit;
         let stats = self.stats(u).map_or([0; 3], |s| std::array::from_fn(|i| s[i] + self.more(u, i)));
-        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64;
+        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64 + u.now.more_life;
         let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64;
         if let Some(has) = u.now.has {
             return [[has[0] as i64, life], [has[1] as i64, mana]];
@@ -698,6 +700,12 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Upgrade => "upgrade",
         _ => "ability",
     }
+}
+
+/// What an item of the inventory is used with: `""` nothing, `T` a unit,
+/// `P` a place; null: it isn't used.
+fn uses_of(map: &Map, id: &str) -> Option<&'static str> {
+    map.item_used(id).map(|(_, with)| if with.contains('I') { "" } else { with })
 }
 
 /// An icon's disabled picture, as the game names it.
@@ -1264,7 +1272,7 @@ impl Screen<'_> {
             self.nodes[at]["simple"] = json!(true);
             self.own_again(at, &["shown"]);
             if let Some(id) = item {
-                self.nodes[at]["about"] = json!({"id": id, "kind": "item", "name": map.name_of(&id), "tip": map.text(Kind::Item, &id, "tip"), "uber": map.text(Kind::Item, &id, "ubertip"), "wants": []});
+                self.nodes[at]["about"] = json!({"id": id, "kind": "item", "slot": i, "used": uses_of(map, &id), "name": map.name_of(&id), "tip": map.text(Kind::Item, &id, "tip"), "uber": map.text(Kind::Item, &id, "ubertip"), "wants": []});
             }
         }
     }

@@ -47,7 +47,8 @@ const NEAR: f64 = 100.0;
 const GIVE: [&str; 5] = ["ImmediateOrder", "PointOrder", "TargetOrder", "BuildOrder", "TrainOrder"];
 
 /// What an event says of its order, what it is of another event.
-const SAID: [(&str, Val); 12] = [
+const SAID: [(&str, Val); 13] = [
+    ("GetManipulatedItem", Val::Null),
     ("GetIssuedOrderId", Val::Int(0)),
     ("GetOrderPointX", Val::Real(0.0)),
     ("GetOrderPointY", Val::Real(0.0)),
@@ -92,6 +93,10 @@ pub(super) struct Doing {
     pub(super) lit: String,
     /// The ability cast, the building to be built.
     pub(super) of: Option<String>,
+    /// The item used, or put down.
+    pub(super) item: Option<usize>,
+    /// That's used: told so as its spell ends.
+    pub(super) used: bool,
     /// How near it goes.
     pub(super) near: f64,
     /// Where a patrol turns back to.
@@ -109,7 +114,7 @@ pub(super) struct Doing {
 impl Doing {
     /// One only told of: done as it is.
     pub(super) fn told(id: i64) -> Doing {
-        Doing { id, at: At::Nothing, lit: String::new(), of: None, near: 0.0, back: None, stage: Stage::There, n: 0, open: false, let_go: false, from: 0.0 }
+        Doing { id, at: At::Nothing, lit: String::new(), of: None, item: None, used: false, near: 0.0, back: None, stage: Stage::There, n: 0, open: false, let_go: false, from: 0.0 }
     }
 }
 
@@ -161,6 +166,13 @@ fn name_of(id: i64) -> &'static str {
 /// ([`super::spells`]). None: not measured.
 pub(crate) fn measured(code: &str) -> Option<&'static str> {
     static ALL: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| include_str!("ability-orders.txt").lines().filter(|l| !l.starts_with("//")).filter_map(|l| l.split_once(' ')).collect());
+    ALL.get(code).copied().or_else(|| of_item(code))
+}
+
+/// The same of an item's ability, as the item's used: `self` after, if
+/// `GetSpellTargetUnit` is the one that uses it.
+pub(crate) fn of_item(code: &str) -> Option<&'static str> {
+    static ALL: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| include_str!("item-orders.txt").lines().filter(|l| !l.starts_with("//")).filter_map(|l| l.split_once(' ')).collect());
     ALL.get(code).copied()
 }
 
@@ -229,6 +241,7 @@ impl Run<'_> {
                 // (Not for what's ordered at once after it.)
                 let soon = self.timers.clock + WAKES;
                 self.orders.cooling.iter_mut().filter(|c| c.0.0 == *u).for_each(|c| *c.1 = c.1.min(soon));
+                self.items_ready(*u, soon);
                 return Some(None);
             }
             _ => {}
@@ -312,7 +325,7 @@ impl Run<'_> {
         let seen = match at {
             At::Unit(w) if self.units.all.get(w).is_none_or(|t| t.gone) => return false,
             At::Unit(w) => self.there_is(w),
-            At::Item(i) => !self.units.item(i).gone && self.units.item(i).by.is_none(),
+            At::Item(i) => !self.item(i).gone && !self.item(i).spent && self.item(i).by.is_none() && (id != SMART || self.may_take(&map, u, i)),
             At::Point(_) | At::Nothing => true,
         };
         let go = |lit: &str, near: f64| Some(Doing { at, lit: lit.into(), near, stage: Stage::Going, ..Doing::told(id) });
@@ -339,7 +352,7 @@ impl Run<'_> {
                     // (To itself: to where it is.)
                     At::Unit(w) if w == u => return self.give(u, id, At::Point(me.at), line),
                     At::Unit(_) => go(&lit, NEAR + range),
-                    At::Item(_) => go(&lit, NEAR),
+                    At::Item(_) => go(&lit, if id == SMART { map.near("PickupItemRange") } else { NEAR }),
                     _ => go(&lit, 0.0).map(|d| Doing { back: (id == PATROL).then_some(me.at), ..d }),
                 }
             }
@@ -490,7 +503,7 @@ impl Run<'_> {
     }
 
     /// May an ability be cast on a unit?
-    fn may(&self, map: &Map, ability: &str, u: usize, w: usize) -> bool {
+    pub(super) fn may(&self, map: &Map, ability: &str, u: usize, w: usize) -> bool {
         let [a, b] = [u, w].map(|u| &self.units.all[u]);
         // (Gold's dug at a mine whatever it may be used on; what's whole
         // isn't mended.)
@@ -550,7 +563,7 @@ impl Run<'_> {
     }
 
     /// An order's triggers run, where it's given.
-    fn tell_order(&mut self, u: usize, id: i64, at: At, line: usize) {
+    pub(super) fn tell_order(&mut self, u: usize, id: i64, at: At, line: usize) {
         let which = match at {
             At::Nothing => 0,
             At::Point(_) => 1,
@@ -619,7 +632,7 @@ impl Run<'_> {
                 Stage::Going => {
                     let speed = map.speed(&self.units.all[*u]);
                     let left = self.way_left(*u, d);
-                    if left <= 0.0 { now } else if speed > 0.0 { now.max(d.from) + left / speed } else { return None }
+                    if left <= 0.0 { if d.of.is_none() && d.item.is_some() { now.max(d.from) } else { now } } else if speed > 0.0 { now.max(d.from) + left / speed } else { return None }
                 }
             }))
         });
@@ -632,7 +645,7 @@ impl Run<'_> {
         match d.at {
             At::Point(p) => p,
             At::Unit(w) => self.units.all[w].at,
-            At::Item(i) => self.units.item(i).at,
+            At::Item(i) => self.item(i).at,
             At::Nothing => self.units.all[u].at,
         }
     }
@@ -643,7 +656,7 @@ impl Run<'_> {
     }
 
     /// How far it has to go.
-    fn way_left(&self, u: usize, d: &Doing) -> f64 {
+    pub(super) fn way_left(&self, u: usize, d: &Doing) -> f64 {
         let (a, b) = (self.units.all[u].at, self.goal(u, d));
         ((a[0] - b[0]).hypot(a[1] - b[1]) - d.near).max(0.0)
     }
@@ -718,6 +731,7 @@ impl Run<'_> {
             }
             (Stage::Casting(_), _) => return self.effect(&map, u, line),
             (Stage::Ending(_), _) => return self.finish(&map, u, line),
+            (Stage::Going, None) if d.item.is_some() => return self.there_with(&map, u, &d, line),
             (Stage::Going, None) => match (d.at, d.back) {
                 (At::Point(p), Some(back)) => {
                     if let Some(d) = self.orders.doing.get_mut(&u) {
@@ -727,9 +741,13 @@ impl Run<'_> {
                 }
                 (At::Unit(_), _) => Some(Stage::There),
                 (At::Item(i), _) => {
-                    self.orders.doing.remove(&u);
-                    if let Some(map) = self.defs.map() {
-                        self.take_item(map, u, "UnitAddItem", &[Some(Val::Unit(u)), Some(Val::Item(i))], line);
+                    // (The order's its still as it's told.)
+                    if let Some(d) = self.orders.doing.get_mut(&u) {
+                        d.stage = Stage::There;
+                    }
+                    self.gets(&map, u, i, None, line);
+                    if self.at_same(u, d.n) {
+                        self.orders.doing.remove(&u);
                     }
                     return;
                 }

@@ -79,7 +79,11 @@ impl Run<'_> {
         let Some(d) = self.orders.doing.get_mut(&u).filter(|d| d.open) else { return };
         d.open = false;
         let (of, at) = (d.of.clone().unwrap_or_default(), if d.let_go { At::Nothing } else { d.at });
+        let used = d.item.filter(|_| std::mem::take(&mut d.used));
         self.tell_spell(ENDCAST, u, &of, at, line);
+        if let Some(i) = used {
+            self.used(u, i, line);
+        }
     }
 
     /// An ability's taken from it: cast no more.
@@ -112,6 +116,9 @@ impl Run<'_> {
         let Some(d) = self.orders.doing.get_mut(&u) else { return };
         let Some(of) = d.of.clone() else { return };
         let (n, at) = (d.n, d.at);
+        if let Some(i) = d.item {
+            return self.use_now(map, u, (n, i), &of, at, line);
+        }
         let how = How::of(map, &of);
         d.open = !how.quiet;
         self.tell_spell(CHANNEL, u, &of, at, line);
@@ -139,9 +146,56 @@ impl Run<'_> {
         }
     }
 
+    /// The same of an item: all its events at once, but what it's cast for
+    /// a while (a town portal) before its SPELL_CAST, what it's held for
+    /// after.
+    fn use_now(&mut self, map: &Map, u: usize, (n, i): (usize, usize), of: &str, at: At, line: usize) {
+        if self.item(i).by.is_none_or(|b| b.0 != u) {
+            _ = self.orders.doing.remove(&u);
+            return;
+        }
+        if let Some(d) = self.orders.doing.get_mut(&u) {
+            d.open = true;
+        }
+        self.tell_spell(CHANNEL, u, of, at, line);
+        if !self.at_same(u, n) {
+            return self.tell_spell(FINISH, u, of, At::Nothing, line);
+        }
+        let takes = map.at_level(&self.units.all[u], of, "cast");
+        match self.orders.doing.get_mut(&u).filter(|_| takes > 0.0) {
+            Some(d) => d.stage = Stage::Casting(self.timers.clock + takes),
+            None => self.item_effect(map, u, line),
+        }
+    }
+
+    fn item_effect(&mut self, map: &Map, u: usize, line: usize) {
+        let Some(d) = self.orders.doing.get(&u).cloned() else { return };
+        let (Some(of), Some(i)) = (d.of, d.item) else { return };
+        self.tell_spell(CAST, u, &of, d.at, line);
+        self.tell_spell(EFFECT, u, &of, d.at, line);
+        if self.item(i).by.is_none_or(|b| b.0 != u) {
+            return self.finish(map, u, line);
+        }
+        self.spend_item(map, u, i, &of);
+        self.item_does(map, u, &of, line);
+        let ends = How::of(map, &of).ends.map_or(0.0, |e| e.split('*').map(|f| f.parse().unwrap_or_else(|_| map.at_level(&self.units.all[u], &of, f))).product::<f64>());
+        if !self.at_same(u, d.n) {
+            return self.used(u, i, line);
+        }
+        if let Some(d) = self.orders.doing.get_mut(&u) {
+            (d.used, d.stage) = (true, Stage::Ending(self.timers.clock + ends));
+        }
+        if ends <= 0.0 {
+            self.finish(map, u, line);
+        }
+    }
+
     /// Its effect: none, if what it's for is dead by now.
     pub(super) fn effect(&mut self, map: &Map, u: usize, line: usize) {
         let Some(d) = self.orders.doing.get(&u).cloned() else { return };
+        if d.item.is_some() {
+            return self.item_effect(map, u, line);
+        }
         let of = d.of.unwrap_or_default();
         if let At::Unit(w) = d.at
             && !self.there_is(w)
