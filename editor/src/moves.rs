@@ -42,6 +42,8 @@ mod tables;
 mod waits;
 #[path = "moves.told.rs"]
 mod told;
+#[path = "moves.units.rs"]
+mod units;
 
 pub use events::Act;
 pub(crate) use events::control;
@@ -138,6 +140,11 @@ enum Val {
     Const(i64),
     Dialog(usize),
     Button(usize),
+    /// The map's, by its place; those the code made after.
+    Unit(usize),
+    /// Whose, in which slot.
+    Item(usize, usize),
+    Group(usize),
 }
 
 impl Val {
@@ -266,6 +273,8 @@ pub struct Moves {
     /// Those of no frame (for the page), the dialogs shown.
     pub(crate) events: Vec<Value>,
     pub(crate) dialogs: Vec<Value>,
+    /// The unit selected by what the player did here, or by the code.
+    pub(crate) selected: Option<usize>,
     /// The timers running (for the page), the time there is.
     pub(crate) timers: Vec<Value>,
     pub(crate) time: f64,
@@ -528,6 +537,7 @@ struct Run<'a> {
     events: events::Events,
     timers: timers::Timers,
     told: told::Told,
+    units: units::Units,
     tables: tables::Tables,
     waiting: waits::Waiting<'a>,
     /// The last `key` given its number.
@@ -727,6 +737,7 @@ impl<'a> Run<'a> {
                         let scope = self.scopes.last()?.library.trim_end_matches('.').replace('.', "_");
                         Val::Text(if scope.is_empty() { scope } else { scope + if name == "SCOPE_PREFIX" { "_" } else { "__" } })
                     }
+                    None if name.starts_with("gg_unit_") => self.editors(name)?,
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -1015,7 +1026,7 @@ impl<'a> Run<'a> {
                 return None;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1273,6 +1284,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         events: events::Events::default(),
         timers: timers::Timers::default(),
         told: told::Told::default(),
+        units: units::Units::default(),
         tables: tables::Tables::default(),
         waiting: waits::Waiting::default(),
         keys: Cell::new(0),
@@ -1312,10 +1324,12 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         scope.vars.insert("this".into(), Some(this.clone()));
         run.out.vars.push((0, "this".into(), Some(this)));
     }
+    run.units_stand(Act::began(acts).or(files.and_then(|f| f.unit)));
     run.scopes.push(scope);
     run.block(&f.body);
     run.own_stopped();
     run.play(acts, f.sig.line);
+    run.out.selected = run.shown();
     for (line, name) in std::mem::take(&mut run.assumed) {
         run.note(line, &format!("{name} as it's declared: other code sets it too"));
     }

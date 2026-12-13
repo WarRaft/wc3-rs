@@ -595,7 +595,7 @@
         }
         for (const e of events) {
             const names = e.functions.map((/** @type {any} */ f) => f.name.split('.').slice(-2).join('.')).join(', ') || 'a trigger with no function'
-            const what = e.act?.act === 'event' ? 'It comes: what it\'s about (which unit ...) isn\'t known without the game' : 'As the player would'
+            const what = e.act?.act === 'event' ? 'It comes, of the unit it\'s registered for, or the one selected (if it\'s the player\'s it\'s for)' : 'As the player would'
             const whose = e.players > 1 ? `, ${e.players} players` : e.player !== null && e.player !== data.viewer ? `, player ${e.player + 1}` : ''
             line(link(`line ${e.line}`, 'Show it in the code', () => vscode.postMessage({type: 'code', line: e.line})), e.act && !(e.act.act === 'chat' && !e.act.text) ? link(e.name, what, () => tell(e.act)) : e.name, dim(`${whose} → ${names}`.replace(/^, /, '')))
         }
@@ -1068,6 +1068,10 @@
                 const there = (/** @type {number} */ mx, /** @type {number} */ my) => ({clientX: box.left + mx / W * box.width, clientY: box.top + (1 - my / H) * box.height, bubbles: true, cancelable: true})
                 // The player's: clicked, with "Play".
                 if (m.press) return void $(m.press).click()
+                if (m.unit) {
+                    $('frame').value = m.unit
+                    return void $('frame').dispatchEvent(new Event('change'))
+                }
                 if (m.key) {
                     $('play').checked = true
                     for (const type of ['keydown', 'keyup']) screen.dispatchEvent(new KeyboardEvent(type, {key: m.key}))

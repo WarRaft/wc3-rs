@@ -293,6 +293,8 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
                 return this.panel.reveal(undefined, false)
             }
             case 'show':
+                // With a function's code: selected, as the player would.
+                if (this.mover && this.data?.picked !== Number(m.frame)) this.played.push({frame: '', act: 'select', value: Number(m.frame), was: this.data?.picked ?? undefined})
                 this.unit = m.frame
                 this.card = ''
                 return this.ask()

@@ -22,6 +22,8 @@ pub struct Files<'a> {
     pub game: &'a Game,
     pub map: &'a crate::console::Map,
     pub typed: &'a HashMap<String, String>,
+    /// The unit shown.
+    pub unit: Option<usize>,
 }
 
 /// The definitions, read when one's first asked for.
@@ -43,6 +45,10 @@ impl<'a> Defs<'a> {
     /// Whose screen it is.
     pub(super) fn viewer(&self) -> Option<i64> {
         self.files.map(|f| i64::from(f.map.viewer))
+    }
+
+    pub(super) fn map(&self) -> Option<&'a crate::console::Map> {
+        self.files.map(|f| f.map)
     }
 
     /// Another TOC the code loads.
@@ -603,7 +609,7 @@ mod tests {
         let raw = std::fs::read_to_string(std::env::var("GAME_FRAMES_RAW").expect("GAME_FRAMES_RAW")).unwrap();
         let (_, game, map) = crate::made::tests::code_frames().expect("wc3-run's code-frames");
         let typed = HashMap::new();
-        let defs = Defs::new(Some(Files { game: &game, map: &map, typed: &typed }), Vec::new());
+        let defs = Defs::new(Some(Files { game: &game, map: &map, typed: &typed, unit: None }), Vec::new());
         let mut out = String::new();
         for (i, line) in raw.lines().enumerate() {
             let mut c: Vec<String> = line.splitn(14, ';').map(str::to_string).collect();

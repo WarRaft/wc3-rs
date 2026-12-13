@@ -70,7 +70,8 @@ pub struct Act {
     pub(super) frame: String,
     /// `click`, `over`, `away`, `wheel`, `value`, `text`, `enter`, `item`,
     /// `cancel`, `accept`; with no frame: `time`, `key`, `chat`, `button`
-    /// (a dialog's), `event` ([`super::told`]).
+    /// (a dialog's), `event` ([`super::told`]),
+    /// `select` (a unit: its place, `was`: the one before).
     pub(super) act: String,
     /// The value put, the wheel's turn, the item's place.
     pub(super) value: f64,
@@ -81,6 +82,11 @@ pub struct Act {
 }
 
 impl Act {
+    /// The unit there was before the player selected any.
+    pub(super) fn began(all: &[Act]) -> Option<usize> {
+        all.iter().find(|a| a.act == "select")?.was.map(|w| w as usize)
+    }
+
     /// The view's: `[{"frame", "act", "value", "text", "was"}]`.
     pub fn read(all: &str) -> Vec<Act> {
         let all: Vec<Value> = serde_json::from_str(all).unwrap_or_default();
@@ -120,6 +126,8 @@ pub(super) struct Event {
     pub(super) data: Vec<(&'static str, Val)>,
     /// Made to come: a condition not known is taken as true.
     pub(super) made: bool,
+    /// A unit selected, or let go.
+    pub(super) picked: Option<(usize, bool)>,
 }
 
 #[derive(Debug, Default)]
@@ -144,6 +152,10 @@ pub(super) struct Events {
 impl Events {
     pub(super) fn gone(&self, t: usize) -> bool {
         self.triggers[t].gone
+    }
+
+    pub(super) fn tell_other(&mut self, e: Event) {
+        self.told.push_back(e);
     }
 
     /// What's told now.
@@ -639,6 +651,10 @@ impl Run<'_> {
                 self.events.told.clear();
                 self.note(line, "its triggers tell each other without end: stopped here");
                 break;
+            }
+            if let Some(picked) = e.picked {
+                self.tell_picked(picked, &e);
+                continue;
             }
             let all: Vec<Heard> = self.events.heard.iter().filter(|h| h.event == e.event && h.frame == e.frame).cloned().collect();
             for h in all {

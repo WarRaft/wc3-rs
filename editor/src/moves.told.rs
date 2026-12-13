@@ -53,6 +53,7 @@ struct Other {
     by: By,
     /// Whose it is; None: no player's, or not known whose.
     player: Option<i64>,
+    unit: Option<usize>,
     /// The event's name.
     name: String,
     line: usize,
@@ -103,6 +104,16 @@ impl Run<'_> {
                     None => Some(none),
                 }
             }
+            // (Of one made to come, whose it isn't known.)
+            _ if super::units::subject(name) => match self.events.now() {
+                Some(e) => match e.data.iter().find(|d| d.0 == name) {
+                    Some((_, v)) => Some(v.clone()),
+                    None if e.made || e.picked.is_some() && name != "GetTriggerUnit" => None,
+                    None => Some(Val::Null),
+                },
+                None if self.events.playing => Some(Val::Null),
+                None => None,
+            },
             "DialogCreate" => {
                 self.told.dialogs.push(Dialog::default());
                 Some(Val::Dialog(self.told.dialogs.len() - 1))
@@ -156,6 +167,7 @@ impl Run<'_> {
         };
         let event = v.iter().flatten().find_map(|v| if let Val::Const(i) = v { Some(*i) } else { None });
         let player = v.iter().flatten().find_map(|v| if let Val::Player(p) = v { Some(*p) } else { None });
+        let unit = v.iter().flatten().find_map(|v| if let Val::Unit(u) = v { Some(*u) } else { None });
         let mut called = name.trim_start_matches("TriggerRegister").to_string();
         let by = match (name, v) {
             ("TriggerRegisterPlayerEvent", _) if event.and_then(key).is_some() => {
@@ -188,18 +200,18 @@ impl Run<'_> {
             _ => {
                 // A filter's nothing of what it's of.
                 let of: Option<Vec<String>> = v[1..].iter().filter(|v| !matches!(v, Some(Val::Code(_)))).map(|v| Some(format!("{:?}", v.as_ref()?))).collect();
-                let unit = matches!(name, "TriggerRegisterPlayerUnitEvent" | "TriggerRegisterGameEvent" | "TriggerRegisterPlayerEvent");
+                let plain = matches!(name, "TriggerRegisterPlayerUnitEvent" | "TriggerRegisterGameEvent" | "TriggerRegisterPlayerEvent");
                 if let Some(e) = event.filter(|_| name != "TriggerRegisterPlayerStateEvent" && name != "TriggerRegisterGameStateEvent" && name != "TriggerRegisterUnitStateEvent") {
                     let named = self.globals.iter().filter(|(n, v)| n.starts_with("EVENT_") && **v == Some(Val::Const(e))).map(|(n, _)| n).min();
                     called = named.cloned().unwrap_or_else(|| format!("{called} {e}"));
                 }
                 // Units aren't known: one's event isn't another's.
-                let same = if unit { player.map_or(Some(String::new()), |p| Some(p.to_string())) } else { of.map(|of| of.join(" ")) };
+                let same = if plain { player.map_or(Some(String::new()), |p| Some(p.to_string())) } else { of.map(|of| of.join(" ")) };
                 By::Any(same, event)
             }
         };
         let line = self.here(line);
-        self.told.others.push(Other { trigger, by, player, name: called, line });
+        self.told.others.push(Other { trigger, by, player, unit, name: called, line });
         Some(Val::Event(0))
     }
 
@@ -262,6 +274,13 @@ impl Run<'_> {
                     told.push((o.clone(), self.event(Some(CHAT), Some(me), data)));
                 }
             }
+            "select" => {
+                let u = a.value as usize;
+                if !self.there_is(u) {
+                    return Some("it isn't there");
+                }
+                self.select(Some(u));
+            }
             "button" => {
                 let b = a.value as usize;
                 let Some((d, _)) = self.told.buttons.get(b).cloned() else { return Some("it isn't there") };
@@ -285,7 +304,11 @@ impl Run<'_> {
                 };
                 for o in all {
                     let By::Any(_, event) = o.by else { continue };
-                    let mut e = self.event(event, o.player, Vec::new());
+                    // The unit's it's of, else the one selected (a player's
+                    // units': if it's one of them).
+                    let mine = |u: &usize| matches!(event, Some(24 | 25)) || o.player.is_none() || self.owner(*u) == o.player;
+                    let unit = o.unit.or(self.units.selected.filter(mine));
+                    let mut e = self.event(event, o.player, unit.map(|u| super::units::of_unit(event, &o.name, u)).unwrap_or_default());
                     e.made = true;
                     told.push((o, e));
                 }
@@ -295,6 +318,17 @@ impl Run<'_> {
             self.run_trigger(&o.name, o.trigger, o.line, Some(&e));
         }
         None
+    }
+
+    /// A unit selected or let go.
+    pub(super) fn tell_picked(&mut self, picked: (usize, bool), e: &Event) {
+        let of = |o: &Other| if let By::Any(_, event) = o.by { Self::selects(picked, event, o.unit) } else { None };
+        let me = self.defs.viewer();
+        for o in self.who(|o| of(o).is_some() && (o.player.is_none() || o.player == me)) {
+            let mut e = e.clone();
+            e.data.iter_mut().filter(|d| d.0 == "GetTriggerEventId").for_each(|d| d.1 = of(&o).map_or(Val::Null, Val::Const));
+            self.run_trigger(&o.name, o.trigger, o.line, Some(&e));
+        }
     }
 
     /// The events registered, the same of other players (or none's) as
@@ -345,6 +379,7 @@ impl Run<'_> {
             "key" => key(a.value as i64)?.into(),
             "chat" => format!("said \"{}\"", a.text),
             "button" => format!("the button \"{}\"", self.told.buttons.get(a.value as usize)?.1),
+            "select" => format!("{} selected", self.unit_name(a.value as usize)),
             "event" => a.text.split('#').next()?.into(),
             _ => return None,
         })

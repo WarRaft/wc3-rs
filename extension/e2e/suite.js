@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-player']
+const CURRENT = ['code-units']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -112,6 +112,36 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'code-units', run: async () => {
+            log('Console: what a map\'s code asks of its units, is told as one is selected (wc3-run\'s code-units)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-units')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeUnits.Start'})
+            const said = name => view.data.nodes.find(n => n.name === name && n.made && !n.gone)?.draw.text ?? ''
+            await until(() => said('CodeToldUnit1').includes('Footman'), 'its units told of')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            await view.post({type: 'test', name: '', unit: '1'})
+            await until(() => said('CodeToldPicked') === ' d0p01 s1p01' && view.data.picked === 1, 'another selected: its triggers told, the panel its')
+            await view.post({type: 'test', name: '', unit: '2'})
+            await until(() => said('CodeToldPicked').endsWith(' d1p01 s2p01') && view.data.picked === 2, 'another again')
+            await sleep(500)
+            await shot('code-units')
+            // The code selects one itself, a second on.
+            for (let i = 0; i < 30 && view.data.picked !== 5; i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(view.data.picked === 5, 'the code\'s own selected: its panel shown')
+            await sleep(500)
+            await shot('code-units-own')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-player', run: async () => {
             log('Console: what a map\'s triggers are told by the player (wc3-run\'s code-player): keys, chat, a dialog')

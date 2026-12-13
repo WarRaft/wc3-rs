@@ -1818,11 +1818,20 @@ the browser.
   dialog isn't drawn), a variable set (its triggers run there, each time
   it's another and the limit holds), all as 1.26a tells them; any other
   (units, regions ...) is made to come by its button: who it's of isn't
-  known, its filter isn't asked, a condition not known is taken as true,
-  said. The game's `common.j` and `Blizzard.j` are read after the
+  known but for the unit it's registered for or the one selected, its
+  filter isn't asked, a condition not known is taken as true, said. The game's `common.j` and `Blizzard.j` are read after the
   project's code (`Map::scripts`), so constants and the `...BJ`s are the
   game's. Checked: wc3-run's `tests/maps/code-player`
-  (`CODE_PLAYER_TREE`). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
+  (`CODE_PLAYER_TREE`). **Units** (`moves.units.rs`, what the map says of
+  one: `console.units.rs`): the map's (`gg_unit_...`) and those of
+  `CreateUnit`, asked their names, types, life, mana, stats, items,
+  places, owners; groups (of a player, in a range, selected; in 1.26a's
+  order: heroes first); a unit picked in the list is selected as the
+  player would (the one before told deselected first), one the code
+  selects is shown. Life, mana, user data, owner, place set are followed;
+  levels, abilities, items, orders aren't, said; the panel shows the unit
+  as the map places it. Checked: wc3-run's `tests/maps/code-units`
+  (`CODE_UNITS_TREE`). **Hashtables** (`moves.tables.rs`), by `GetHandleId`,
   `StringHash` and vJASS's `key`s: as 1.26a has them, one of each type at
   a place; a null handle isn't kept, what was there stays; a handle asked
   as another type's, or destroyed, is null; one flushed whole keeps

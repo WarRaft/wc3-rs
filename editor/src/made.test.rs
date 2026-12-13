@@ -18,7 +18,7 @@ fn code_of(map: &str) -> Option<(String, wc3_server::game::Game, crate::console:
 }
 
 fn read(code: &str, function: &str, game: &wc3_server::game::Game, map: &crate::console::Map) -> crate::moves::Moves {
-    let files = crate::moves::Files { game, map, typed: &Default::default() };
+    let files = crate::moves::Files { game, map, typed: &Default::default(), unit: None };
     crate::moves::read(code, jass_rs::Dialect::VJass, &format!("CodeFramesTests.{function}"), &[], Some(files), &[]).unwrap()
 }
 
@@ -205,7 +205,7 @@ fn the_codes_events_are_the_games() {
     acts.push(json!({"frame": "CodeEdit#1", "act": "text", "text": "typed"}));
     acts.push(json!({"frame": "ToldPopup#1", "act": "item", "value": 1.0}));
     acts.extend(["CodeFirst", "CodeFirst", "CodeItem", "CodeItem", "CodeNot", "CodeRow0", "CodeRow1", "CodeRow2", "CodeOpen", "CodeOpen", "CodeClose", "CodeOpen", "ToldSimple"].map(click));
-    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
     let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeEvents.Make", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
     let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
     for p in v["moves"]["played"].as_array().unwrap() {
@@ -263,7 +263,7 @@ fn the_codes_timers_are_the_games() {
     };
     let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_of("code-timers").expect("the test's project and the game");
-    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
     let run = |times: &[f64]| {
         let acts: Vec<Value> = times.iter().map(|t| json!({"frame": "", "act": "time", "value": t})).collect();
         let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeTimers.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
@@ -308,7 +308,7 @@ fn the_codes_hashtables_are_the_games() {
     };
     let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_of("code-hashtables").expect("the test's project and the game");
-    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
     let acts = crate::moves::Act::read(r#"[{"frame": "", "act": "time", "value": 2}]"#);
     let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeHashtables.Start", &[], Some(files), &acts).unwrap();
     let v = crate::console::view(&game, &map, None, "", "", Some(&moves));
@@ -340,7 +340,7 @@ fn the_codes_waits_are_the_games() {
     };
     let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_of("code-waits").expect("the test's project and the game");
-    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
     for times in [vec![10.0], vec![0.05; 200]] {
         let acts: Vec<Value> = times.iter().map(|t| json!({"frame": "", "act": "time", "value": t})).collect();
         let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeWaits.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
@@ -387,7 +387,7 @@ fn what_the_player_does_is_told_as_the_game_tells_it() {
     };
     let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
     let (code, game, map) = code_of("code-player").expect("the test's project and the game");
-    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default() };
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
     let time = |v: f64| json!({"act": "time", "value": v});
     let mut acts = vec![time(1.0)];
     // (As `fdf-models.sh` presses them: each key goes up at once.)
@@ -421,4 +421,45 @@ fn what_the_player_does_is_told_as_the_game_tells_it() {
         }
     }
     assert!(tree.len() == 7 && differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// The units of wc3-run's `tests/maps/code-units` as its code asks of
+/// them and as they're selected, against the game's tree after
+/// (`fdf-models.sh <game> <out> code-units`, its `tree.json` where
+/// `CODE_UNITS_TREE` says).
+#[test]
+fn the_codes_units_are_the_games() {
+    let Some(tree_file) = std::env::var_os("CODE_UNITS_TREE").map(PathBuf::from) else {
+        eprintln!("CODE_UNITS_TREE not set: skipped");
+        return;
+    };
+    let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(&tree_file).unwrap()).unwrap();
+    let (code, game, map) = code_of("code-units").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let mut acts = vec![json!({"act": "time", "value": 2.0})];
+    for u in [1, 2, 2, 0] {
+        acts.extend([json!({"act": "select", "value": u}), json!({"act": "time", "value": 0.6})]);
+    }
+    let read = |acts: &[Value]| crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeUnits.Start", &[], Some(files), &crate::moves::Act::read(&json!(acts).to_string())).unwrap();
+    // (The code's own: the grunt.)
+    assert_eq!((read(&[]).selected, read(&acts[..1]).selected), (None, Some(5)));
+    let moves = read(&acts);
+    let v = crate::console::view(&game, &map, Some(3), "", "", Some(&moves));
+    assert_eq!(v["picked"], 0);
+    let notes: Vec<&str> = v["moves"]["notes"].as_array().unwrap().iter().filter_map(|n| n["message"].as_str()).collect();
+    assert!(notes.len() == 1 && notes[0].contains("hero's own name"), "{notes:?}");
+    // A hero's own name is the game's pick.
+    let names = ["Hpal", "Obla", "Ulic", "Hmkg"].map(|id| map.proper_names(id));
+    let no_name = |t: &str| names.iter().flatten().fold(t.to_string(), |t, n| t.replace(n.as_str(), "*"));
+    let mut differ = Vec::new();
+    for f in &tree {
+        let n = v["nodes"].as_array().unwrap().iter().find(|n| n["name"] == f["name"]).unwrap();
+        let (here, there) = (n["draw"]["text"].as_str().unwrap_or(""), f["text"].as_str().unwrap_or(""));
+        // (The view has one selected from the start.)
+        let there = if f["name"] == "CodeToldNow" { format!(" 0Paladin{there}") } else { there.to_string() };
+        if no_name(here) != no_name(&there) {
+            differ.push(format!("{}\n  {there}\n  {here}", f["name"]));
+        }
+    }
+    assert!(tree.len() == 35 && differ.is_empty(), "{}\n{}", tree.len(), differ.join("\n"));
 }

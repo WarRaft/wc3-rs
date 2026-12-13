@@ -25,6 +25,10 @@ use crate::made::Made;
 use crate::moves::Moves;
 use crate::types::Types;
 
+#[path = "console.units.rs"]
+mod units;
+pub(crate) use units::Stands;
+
 const TOPLEFT: u8 = 0;
 const TOP: u8 = 1;
 const TOPRIGHT: u8 = 2;
@@ -73,11 +77,14 @@ pub struct Map {
     /// levels researched at the start.
     unavailable: HashSet<String>,
     researched: HashMap<String, i32>,
+    /// The allied forces' players, a bit each.
+    forces: Vec<u32>,
     /// The buttons shown before, the first first.
     seen: Vec<String>,
 }
 
 /// A unit of the map, its type's name with it.
+#[derive(Clone)]
 struct Placed {
     unit: doo_rs::Unit,
     id: String,
@@ -140,12 +147,13 @@ impl Map {
         };
         let mine = |players: u32| players & 1 << viewer != 0;
         let unavailable = info.iter().flat_map(|i| &i.techs).filter(|t| mine(t.players)).map(|t| t.id.to_string()).collect();
+        let forces = info.iter().flat_map(|i| &i.forces).filter(|f| f.flags & 1 != 0).map(|f| f.players).collect();
         let mut researched: HashMap<String, i32> = HashMap::new();
         for u in info.iter().flat_map(|i| &i.upgrades).filter(|u| mine(u.players) && u.availability == 2) {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut out = Map { types, profile, misc, lib, units: Vec::new(), viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, seen: Vec::new() };
+        let mut out = Map { types, profile, misc, lib, units: Vec::new(), viewer, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, seen: Vec::new() };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             out.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
@@ -548,10 +556,17 @@ impl Map {
         })
     }
 
+    /// What a hero's items add to its strength, agility, intelligence
+    /// (`AIab`: agility, intelligence, strength).
+    fn more(&self, u: &Placed, which: usize) -> i64 {
+        let abilities = u.unit.items.iter().flat_map(|(_, item)| self.list(Kind::Item, &item.to_string(), "abillist"));
+        abilities.filter(|a| self.code(a) == "AIab").map(|a| self.number(Kind::Ability, &a, ["datac1", "dataa1", "datab1"][which]) as i64).sum()
+    }
+
     /// Life and mana: now and at most (0 at most: it has none).
     fn life_and_mana(&self, u: &Placed) -> [[i64; 2]; 2] {
         let k = Kind::Unit;
-        let stats = self.stats(u).unwrap_or_default();
+        let stats = self.stats(u).map_or([0; 3], |s| std::array::from_fn(|i| s[i] + self.more(u, i)));
         let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64;
         let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64;
         let now = if u.unit.hp < 0 { life } else { life * i64::from(u.unit.hp) / 100 };
@@ -840,7 +855,8 @@ pub(crate) fn node(n: &Node, nodes: &[Node], at: usize, shown: bool, draw: Value
 /// of `race` (empty: the viewer's), its frames where the map's code puts
 /// them (`moves`). JSON, `frames::view`'s with the map's units.
 pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str, moves: Option<&Moves>) -> Value {
-    let picked = want.filter(|i| *i < map.units.len()).or_else(|| map.units.iter().position(|u| u.unit.player == map.viewer)).or((!map.units.is_empty()).then_some(0));
+    // (Selected by what's done with the code, or by it.)
+    let picked = map.shown(moves.and_then(|m| m.selected).or(want));
     let race = if race.is_empty() { map.race } else { race };
     let mut fonts = Fonts::default();
     let skin = Skin::read(game, race);

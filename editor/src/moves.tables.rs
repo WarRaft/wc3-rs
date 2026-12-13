@@ -112,7 +112,7 @@ impl Run<'_> {
                 };
                 return Some(Some(Val::Int(match v {
                     Val::Null => 0,
-                    Val::Event(i) => i,
+                    Val::Event(i) | Val::Const(i) => i,
                     Val::Point(i) | Val::Align(i) => i.into(),
                     Val::Origin(o) => match ORIGINS.iter().find(|n| o.strip_prefix("ORIGIN_FRAME_") == Some(n.0)) {
                         Some(n) => n.1,
@@ -243,6 +243,11 @@ impl Run<'_> {
             Val::Trigger(t) => (&["Trigger"], self.events.gone(*t)),
             Val::Table(t) => (&["Hashtable"], self.tables.all[*t].gone),
             Val::Player(_) => (&["Player"], false),
+            Val::Unit(_) => (&["Unit", "Widget"], false),
+            Val::Item(..) => (&["Item", "Widget"], false),
+            Val::Group(_) => (&["Group"], false),
+            Val::Dialog(_) => (&["Dialog"], false),
+            Val::Button(_) => (&["Button"], false),
             Val::Frame(_) => (&["Frame"], false),
             Val::Code(_) => (&["BooleanExpr", "TriggerCondition"], false),
             _ => return None,
