@@ -1690,6 +1690,24 @@ strike out what's done:
 9. Small natives: `SetItemTypeSlots`, `SetUnitTypeSlots`, `GetSpellAbility`;
    a click on one of the queue.
 
+Left of 2, small: scene 16 of `code-formation` (four on patrol through one
+another), all the same to tick 205 of it. There the third turns back at
+about -470, 6 (tick 199, as many cells looked at, 19): the game's goes by the
+corner of the first cell, 50.5, 64.5, ours straight on to the part's end, as
+nothing's between. So `Path_Visible` sees something there by that place;
+which isn't found. Next: a probe in it (0x6F49BEE0) at that tick. Two checks
+were let looser by 2: `code-spells`' step 2 (whom one waits for in the crowd:
+a cast 0.97 s later, 1 s allowed), `code-crowds` (two 31.8 apart in one
+picture, 30 allowed; the game's nearest are 35.6).
+
+How to find such a difference: the game's events by wc3-run's
+`tests/maps/moves-trace.py`, ours printed in the same form where
+`moves.meets.rs` searches, waits, tries again; the first tick they differ
+at; the units' numbers differ, as each counts them as they come. A change to
+how units meet is checked by all of `code-ways`, `code-crowds`,
+`code-turns`, `code-formation`, `code-fights`, `code-spells` together: one
+alone can be right by what breaks another.
+
 Known not to be as the game: a unit removed is gone at once (there it still
 answers till the turn's over); `EnumItemsInRect`'s order (few seen); where by its building one
 trained with a rally point comes out (the side nearest it here).
@@ -1697,7 +1715,8 @@ trained with a rally point comes out (the side nearest it here).
 Not known, to be measured if it matters: why a peasant killed as the map
 starts keeps the idle workers' button; why a hero with its levels taken
 keeps the skills' button with no points; the order in a group of units
-selected as they're made, and of the map's units and the code's once moved;
+selected as they're made, and of the map's units and the code's once moved
+(`GroupAddUnit`'s is known: [Groups](#reference));
 the order of a neutral camp's units that want one place; why the goblin
 laboratory's Reveal is grey with units near.
 
