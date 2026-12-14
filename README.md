@@ -411,7 +411,8 @@ through the extension's bridge (`bridge.js`: `ui.start`, `ui.frames`,
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
   `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run
-  (`wc3-run War3.exe -loadfile <map> -window`); another version is said,
+  (`wc3-run War3.exe -loadfile <map> -window`; the folder needs no War3.exe
+  there: Game.dll and Storm.dll beside the archives); another version is said,
   not run ("Game.dll 1.27.0.52240; Test Map runs Warcraft III 1.26a").
   Reforged (`_retail_/x86_64/`) runs itself on macOS and Windows (`Warcraft
   III.app` / `.exe` with `-launch -loadfile <map>`), the map in the user's

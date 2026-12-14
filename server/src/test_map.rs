@@ -8,7 +8,8 @@
 //!
 //! The classic game: on Windows `War3.exe` itself; elsewhere wc3-run
 //! (WarRaft's: the original `Game.dll` in a native host), which runs
-//! 1.26a alone: another version is said, not run.
+//! 1.26a alone: another version is said, not run. It needs no `War3.exe`:
+//! `Game.dll` and `Storm.dll` beside the game's archives.
 //!
 //! Reforged (1.32 and on: a folder with `_retail_/x86_64/`) runs on macOS
 //! and Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
@@ -97,9 +98,11 @@ pub fn map_path(game: &Path, home: &Path, macos: bool) -> PathBuf {
     }
 }
 
-/// `War3.exe` in `folder`, in any case.
+/// `War3.exe` in `folder`, in any case. Where wc3-run runs the game it
+/// needn't be there (wc3-run does what it does): 1.26a's folder is enough.
 fn exe_in(folder: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("war3.exe")))
+    let there = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("war3.exe")));
+    there.or_else(|| (!cfg!(windows) && wc3_run_knows(folder)).then(|| folder.join("War3.exe")))
 }
 
 /// What runs the game in `game` with the test map: `[test] command`
@@ -165,7 +168,7 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         }
         return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf() });
     }
-    let exe = exe_in(game).ok_or_else(|| format!("{}: no War3.exe, no Reforged", game.display()))?;
+    let exe = exe_in(game).ok_or_else(|| format!("{}: no Warcraft III", game.display()))?;
     let loaded = loaded(project);
     let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", &loaded);
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
@@ -200,7 +203,7 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
     let reforged = game.as_deref().is_some_and(|g| exe_in(g).is_none());
     let launch = match &game {
         Some(g) => launch(&project, g, cfg!(windows)).map(|l| format!("{} {}", l.program, l.args.join(" "))),
-        None => Err("no game folder with War3.exe or Reforged: [project] game=".into()),
+        None => Err("no game folder with Warcraft III: [project] game=".into()),
     };
     let wc3_run = find_wc3_run(&home, macos);
     let runner = match &launch {
@@ -250,8 +253,8 @@ pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<
     let text = std::fs::read(&manifest).map(crate::document::decode).map_err(|e| vec![format!("{}: {e}", manifest.display())])?;
     let (project, _) = crate::project::load(&root, &text);
     let game = game_folder(&project).ok_or_else(|| match &project.test.game {
-        Some(g) => vec![format!("{}: no War3.exe, no Reforged ([test] game=)", g.display())],
-        None => vec![format!("No game folder of {} has War3.exe or Reforged ([project] game=)", manifest.display())],
+        Some(g) => vec![format!("{}: no Warcraft III ([test] game=)", g.display())],
+        None => vec![format!("No game folder of {} has Warcraft III ([project] game=)", manifest.display())],
     })?;
     let launch = launch(&project, &game, cfg!(windows)).map_err(|e| vec![e])?;
     let to = map_path(&game, &home(), cfg!(target_os = "macos"));

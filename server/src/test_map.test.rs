@@ -112,6 +112,10 @@ fn the_classic_game_run_by_wc3_run() {
         let l = launch_with(&project, &game, false, true, &home).unwrap();
         assert_eq!((l.program.as_str(), l.args), (run.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
     }
+    // With no War3.exe too, where wc3-run runs it.
+    std::fs::remove_file(game.join("War3.exe")).unwrap();
+    assert_eq!(game_folder(&project).is_some(), !cfg!(windows));
+    std::fs::write(game.join("War3.exe"), b"").unwrap();
     // Windows: the game itself, wc3-run or not.
     assert_eq!(launch_with(&project, &game, true, false, &home).unwrap().program, exe);
     // wc3-run not found: said.
