@@ -1665,6 +1665,33 @@ the browser.
   literal means by its parameter is the extended declarations' (`@frame`,
   [Status](#status)).
 
+### Status
+
+What the Console's run of the code hasn't yet, in the order it's planned:
+
+1. Fights: damage (`UnitDamageTarget` too, its events), armor and attack
+   types, attacks and their cooldowns, missiles, who's attacked by itself,
+   deaths of it, experience and bounty; what immolation burns a second.
+2. Training, building, research: paid for and queued now, not made as their
+   time comes; a unit trained goes to its rally point.
+3. What abilities do: only told, with their mana and cooldown (items' life,
+   mana, stats and such are done). Buffs, summons, another type (militia, a
+   phoenix's egg); the end of Cluster Rockets and such by their data,
+   chemical rage's second EFFECT, `GetSpellAbility`.
+4. Items: shops, what needs a corpse, where a town portal takes to.
+5. Visibility and fog by place, cameras' places.
+
+Known not to be as the game: a unit removed is gone at once (there it still
+answers till the turn's over); walking units don't push one another or turn
+first; `EnumItemsInRect`'s order (few seen).
+
+Not known, to be measured if it matters: why a peasant killed as the map
+starts keeps the idle workers' button; why a hero with its levels taken
+keeps the skills' button with no points; the order in a group of units
+selected as they're made, and of the map's units and the code's once moved;
+the order of a neutral camp's units that want one place; why the goblin
+laboratory's Reveal is grey with units near.
+
 ### Reference
 
 - **Frames** (`wc3.fdf.view`, the button in an `.fdf`'s title;
