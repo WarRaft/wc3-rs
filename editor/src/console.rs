@@ -29,6 +29,8 @@ use crate::types::Types;
 mod orders;
 #[path = "console.fights.rs"]
 mod fights;
+#[path = "console.sight.rs"]
+mod sight;
 #[path = "console.shops.rs"]
 mod shops;
 #[path = "console.casts.rs"]

@@ -229,6 +229,7 @@ impl<'a> Run<'a> {
                             self.units.all[made].at = self.free_by(map, made, [x, y]);
                         }
                         self.spreads(made);
+                        self.sees(made);
                         self.crossed();
                         Val::Unit(made)
                     }
@@ -412,11 +413,6 @@ impl<'a> Run<'a> {
             },
             "IsUnitHidden" => Some(Val::Bool(false)),
             "IsUnitIllusion" => Some(Val::Bool(map.image(has).is_some())),
-            "IsUnitInvisible" => {
-                let owner = has.owner;
-                let unseen = map.unseen(has);
-                player(1).map(|p| Val::Bool(unseen && !self.friends(owner, p)))
-            }
             "UnitApplyTimedLife" => {
                 let buff = int(1).map_or_else(String::new, crate::console::units::id_of);
                 self.lives_for(u, &buff, real(2)?);

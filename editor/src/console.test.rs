@@ -1173,6 +1173,77 @@ fn the_shops_are_the_games() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
+/// What players see, the camera, as wc3-run's `tests/maps/code-sight` tells
+/// of it (`CODE_SIGHT_TREES`).
+#[test]
+fn the_sight_is_the_games() {
+    let Some(trees) = std::env::var_os("CODE_SIGHT_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_SIGHT_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-sight").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..11).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeSight.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+    let ours = view(&game, &map, None, "", "", Some(&moves));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("sight-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    // What's said when, its words; the numbers in them apart.
+    let told = |t: &str| -> Vec<(f64, String, Vec<f64>)> {
+        let part = |p: &str| {
+            let (when, what) = p.split(')').next()?.split_once(' ')?;
+            let mut words = String::new();
+            let numbers = what.split([' ', ',', ':', '@']).filter_map(|w| w.parse::<f64>().map_err(|_| words += w).ok()).collect();
+            Some((when.parse().ok()?, words, numbers))
+        };
+        t.split('(').skip(1).filter_map(part).collect()
+    };
+    let (mut differ, mut shapes) = (Vec::new(), Vec::new());
+    for (s, (g, o)) in theirs.iter().zip(&ours).enumerate() {
+        // (Handles' numbers; two made where others stand, put to the next
+        // cell there; what buildings off the map's edge see.)
+        if matches!(s, 28 | 30 | 31 | 38) {
+            continue;
+        }
+        // How far apart: the sight's a cell, in its steps; the
+        // camera's over the smoothed ground, by the pictures; after a unit.
+        let far = match s {
+            0..=11 => 8.0,
+            12..=22 | 25 => 30.0,
+            23 | 24 => 60.0,
+            _ => 2.0,
+        };
+        let (a, b) = (told(g), told(o));
+        // Each of the game's is here, at its time (one just before it's
+        // changed counts too).
+        for (when, words, numbers) in &a {
+            let like = |b: &&(f64, String, Vec<f64>)| b.1 == *words && b.2.len() == numbers.len() && b.2.iter().zip(numbers).all(|(x, y)| (x - y).abs() <= far);
+            let near = b.iter().filter(|b| (b.0 - when).abs() < if s == 8 { 0.65 } else { 0.11 }).any(|b| like(&b));
+            let before = b.iter().rev().find(|b| b.0 <= *when + 1e-6).is_some_and(|b| like(&b));
+            // (A shape: its cells, by rows, those seen by both of all.)
+            if s >= 29 {
+                let cells = |n: &[f64]| -> HashSet<[i64; 2]> { n[n.len() % 3..].chunks(3).flat_map(|r| (r[1] as i64..=r[2] as i64).map(|x| [r[0] as i64, x])).collect() };
+                let of = cells(numbers);
+                let alike = b.iter().filter(|b| b.0 == *when && b.1 == *words).map(|b| cells(&b.2)).map(|o| of.intersection(&o).count() as f64 / of.union(&o).count().max(1) as f64).fold(if of.is_empty() { 1.0 } else { 0.0 }, f64::max);
+                shapes.push((s, *when, words.clone(), alike));
+                continue;
+            }
+            // (One just removed still answers there.)
+            if !near && !before && !(s == 8 && *when == 4.0) {
+                differ.push(format!("\n  {s}: no {when} {words} {numbers:?}\n    ours {:?}", b.iter().filter(|b| (b.0 - when).abs() < 0.7).collect::<Vec<_>>()));
+            }
+        }
+        if a.len().abs_diff(b.len()) > 2 {
+            differ.push(format!("\n  {s}: {} said, ours {}", a.len(), b.len()));
+        }
+    }
+    differ.extend(shapes.iter().filter(|s| s.3 < 0.8).map(|s| format!("\n  a shape {s:?}")));
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:{}", differ.len(), differ.join(""));
+}
+
 /// Units under spells, as wc3-run's `tests/maps/code-buffs` tells of them
 /// (`tests/maps/steps.sh <game> <out> code-buffs`, its folder
 /// `CODE_BUFFS_TREES`): their orders, their types, their life, till what

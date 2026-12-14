@@ -62,6 +62,10 @@ mod items;
 pub(crate) mod places;
 #[path = "moves.regions.rs"]
 mod regions;
+#[path = "moves.camera.rs"]
+mod camera;
+#[path = "moves.sight.rs"]
+mod sight;
 #[path = "moves.shops.rs"]
 mod shops;
 #[path = "moves.spells.rs"]
@@ -174,6 +178,8 @@ enum Val {
     Location(usize),
     Rect(usize),
     Region(usize),
+    Fog(usize),
+    Camera(usize),
 }
 
 impl Val {
@@ -591,6 +597,8 @@ struct Run<'a> {
     casts: casts::Casts,
     autos: autos::Autos,
     shops: shops::Shops,
+    sight: sight::Sight,
+    camera: camera::Camera,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -811,6 +819,7 @@ impl<'a> Run<'a> {
                     }
                     None if name.starts_with("gg_unit_") => self.editors(name)?,
                     None if name.starts_with("gg_rct_") => self.own_rect(name)?,
+                    None if name.starts_with("gg_cam_") => self.own_camera(name)?,
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -1110,7 +1119,7 @@ impl<'a> Run<'a> {
                 return v;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.shops(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.shops(name, &v, line)).or_else(|| self.sights(name, &v, line)).or_else(|| self.cameras(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
                 // (What asks changes nothing: a limit come to isn't told by it.)
                 if ["Set", "Kill", "Unit", "Add", "Revive", "Select", "Issue"].iter().any(|n| name.starts_with(n)) {
                     self.limits(false, line);
@@ -1454,6 +1463,9 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         casts: casts::Casts::default(),
         autos: autos::Autos::default(),
         shops: shops::Shops::default(),
+        // (Asked by the code itself: the game's scripts always do.)
+        sight: sight::Sight::asked(touching(&all, &sight::asks).iter().zip(&all).any(|(asks, f)| *asks && !f.file.as_deref().is_some_and(|f| f == "common.j" || f == BLIZZARD))),
+        camera: camera::Camera::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),
@@ -1498,6 +1510,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         run.out.vars.push((0, "this".into(), Some(this)));
     }
     run.units_stand(files.and_then(|f| f.unit));
+    run.sight_begins();
     run.scopes.push(scope);
     run.block(&f.body);
     run.own_stopped();

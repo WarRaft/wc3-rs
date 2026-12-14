@@ -42,6 +42,9 @@ pub(crate) struct Grounds {
     /// The camera's: left, bottom, right, top.
     pub(crate) camera: Option<[f64; 4]>,
     pub(crate) starts: Vec<(i64, [f64; 2])>,
+    /// Its editor's cameras, by the variable's name: where they look, their
+    /// fields.
+    pub(crate) cameras: HashMap<String, ([f64; 2], [f64; 7])>,
 }
 
 /// How far the camera's bounds are from the playable ones: left, right,
@@ -58,7 +61,10 @@ impl Grounds {
             let side = |k: usize, least: bool| (0..4).map(|c| f64::from(i.camera_bounds[c * 2 + k])).reduce(if least { f64::min } else { f64::max }).unwrap_or(0.0);
             [side(0, true), side(1, true), side(0, false), side(1, false)]
         });
+        let cameras = game.read("war3map.w3c").and_then(|(b, _)| w3c_rs::parse_any(&b).ok());
+        let fields = |c: &w3c_rs::Camera| [c.distance, c.far_z, c.angle_of_attack, c.field_of_view, c.roll, c.rotation, c.z_offset].map(f64::from);
         Grounds {
+            cameras: cameras.iter().flat_map(|c| &c.cameras).map(|c| (format!("gg_cam_{}", c.name.replace(' ', "_")), ([c.target_x, c.target_y].map(f64::from), fields(c)))).collect(),
             terrain: game.read("war3map.w3e").and_then(|(b, _)| w3e_rs::parse(&b).ok()),
             rects: rects.iter().flat_map(|r| &r.regions).map(|r| (r.variable(), of(r))).collect(),
             camera,
@@ -204,6 +210,11 @@ impl Run<'_> {
             "SetUnitPositionLoc" => ("SetUnitPosition", 1),
             "ReviveHeroLoc" => ("ReviveHero", 1),
             "IsUnitInRangeLoc" => ("IsUnitInRangeXY", 1),
+            "IsLocationVisibleToPlayer" => ("IsVisibleToPlayer", 0),
+            "IsLocationFoggedToPlayer" => ("IsFoggedToPlayer", 0),
+            "IsLocationMaskedToPlayer" => ("IsMaskedToPlayer", 0),
+            "SetFogStateRadiusLoc" => ("SetFogStateRadius", 2),
+            "CreateFogModifierRadiusLoc" => ("CreateFogModifierRadius", 2),
             _ => return None,
         };
         let point = match v.get(at)? {
@@ -213,7 +224,7 @@ impl Run<'_> {
         };
         let Some(point) = point else {
             return Some(Err(match plain {
-                "CreateUnit" => Some(Val::Null),
+                "CreateUnit" | "CreateFogModifierRadius" => Some(Val::Null),
                 "GroupEnumUnitsInRange" => {
                     self.group_cleared(v.first());
                     None
@@ -335,7 +346,7 @@ impl Run<'_> {
             "GetCameraMargin" => MARGINS.get(int(0)? as usize).map(|m| Val::Real(*m)),
             "GetCameraBoundMinX" | "GetCameraBoundMinY" | "GetCameraBoundMaxX" | "GetCameraBoundMaxY" => {
                 let k = usize::from(name.ends_with('Y')) + if name.contains("Max") { 2 } else { 0 };
-                grounds()?.camera.map(|c| Val::Real(c[k]))
+                self.camera.bounds.or(grounds()?.camera).map(|c| Val::Real(c[k]))
             }
             "CreateRegion" => {
                 self.places.regions.push(Some(HashSet::new()));

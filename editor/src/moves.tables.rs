@@ -249,6 +249,7 @@ impl Run<'_> {
             Val::Location(_) => (&["Location"], self.place_gone(&v)),
             Val::Rect(_) => (&["Rect"], self.place_gone(&v)),
             Val::Region(_) => (&["Region"], false),
+            Val::Fog(m) => (&["FogModifier"], self.fog_gone(*m)),
             Val::Dialog(_) => (&["Dialog"], false),
             Val::Button(_) => (&["Button"], false),
             Val::Frame(_) => (&["Frame"], false),

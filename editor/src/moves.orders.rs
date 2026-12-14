@@ -702,6 +702,15 @@ impl Run<'_> {
 
     /// The time's `to` now: those on their way are further.
     pub(super) fn go_to(&mut self, to: f64) {
+        // (What's seen is looked at on the way.)
+        while let Some(at) = self.next_sight().filter(|at| *at <= to + 1e-7) {
+            self.moves_on(at.max(self.timers.clock));
+            self.looks_again();
+        }
+        self.moves_on(to.max(self.timers.clock));
+    }
+
+    fn moves_on(&mut self, to: f64) {
         let (was, then) = (self.timers.clock, to);
         let by = to - was;
         self.work(by);

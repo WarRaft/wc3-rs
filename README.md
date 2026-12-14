@@ -1667,12 +1667,9 @@ the browser.
 
 ### Status
 
-What the Console's run of the code hasn't yet, in the order it's planned:
-
-1. Visibility and fog by place, cameras' places.
-
-What a few abilities do is left out ([Casts](#reference)), noted as they're
-cast.
+Done as planned; what's left is said by each part of the
+[Reference](#reference) ("Not there"). What a few abilities do is left out
+([Casts](#reference)), noted as they're cast.
 
 Known not to be as the game: a unit removed is gone at once (there it still
 answers till the turn's over); walking units don't push one another or turn
@@ -2013,8 +2010,7 @@ laboratory's Reveal is grey with units near.
   Blizzard.j's filters are there (`GetUnitsInRectOfPlayer`,
   `GetUnitsOfTypeIdAll`). Trigonometry, roots and powers too: a last digit
   can differ (the game has its own tables). Checked: `code-places`
-  (`CODE_PLACES_TREES`). Not there:
-  visibility and fog by place, cameras' places. Not known: the order in a
+  (`CODE_PLACES_TREES`). Not known: the order in a
   group of the map's units and the code's once they've moved.
   **Regions' events** (`moves.regions.rs`): `TriggerRegisterEnterRegion`,
   `LeaveRegion` (the BJs and GUI's too), `TriggerRegisterUnitInRange`, as
@@ -2048,6 +2044,29 @@ laboratory's Reveal is grey with units near.
   used with no table says: `item-orders.txt`, measured (wc3-run's
   `tests/maps/items.py`). Checked: `code-items` (`CODE_ITEMS_TREES`).
   Nearly so: `EnumItemsInRect`'s order (few seen).
+  **Sight** (`moves.sight.rs`, `console.sight.rs`): `IsVisibleToPlayer`,
+  `IsFoggedToPlayer`, `IsMaskedToPlayer`, `IsUnitVisible` and its like,
+  fog modifiers, `SetFogState...`, `FogEnable`, shared vision. Kept only
+  when the project's code asks of it. As 1.26a: cells of 128, masked, fogged
+  or seen, looked at anew each 0.4 s; the fog's state, a modifier as it's
+  made (not as it's started) and a unit made show at once. A unit sees a
+  circle round its cell, `sight` by day, `nsight` by night, changing by 200 a
+  second; not past higher ground, unless it flies; a modifier's circle has
+  its radius in whole cells, none to the north's last row. The units (not
+  the buildings) of a player the map hasn't see 4 cells. `IsUnitInvisible`
+  is true of any not seen. Checked: `code-sight` (`CODE_SIGHT_TREES`; shapes
+  to 80% and more of their cells). Nearly so: a circle's edge (a cell), one
+  that detects does at once (there in 0.6 s). Not there: trees and
+  buildings in the way, forces' shared vision of the map's info, the fog in
+  what units go for.
+  **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
+  setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
+  where it's at. As 1.26a: places are asked as of the last picture, fields
+  as they're now (angles in radians, a setup's in degrees); all goes evenly;
+  with no time said 3000 a second; `SetCameraQuickPosition` moves nothing.
+  Checked there too. Nearly so: its height (the game smooths the ground's).
+  Not there (noted): shakes, `SetCameraRotateMode`, cinematic models,
+  turning with the unit; a pan's height (`...WithZ`).
   **Shops** (`moves.shops.rs`, `console.shops.rs`): bought of by the code
   (`IssueNeutralImmediateOrder(ById)`, one's own by `IssueImmediateOrderById`;
   at a target it's always false) and the player, a click on the goods. As

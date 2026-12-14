@@ -159,7 +159,7 @@ impl Run<'_> {
     }
 
     /// Is it night; how soon it isn't (or is), if ever.
-    fn night(&self) -> (bool, Option<f64>) {
+    pub(super) fn night(&self) -> (bool, Option<f64>) {
         let (length, hours, dawn, dusk) = self.day_of();
         let (hour, d) = (self.hour(), &self.healing.day);
         // (Come to it, it is.)
