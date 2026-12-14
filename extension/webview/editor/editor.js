@@ -271,6 +271,13 @@
         if (toggle) {
             show[toggle.key] = !show[toggle.key]
             applyShow()
+        } else if ((e.code === 'Equal' || e.code === 'Minus' || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract') && !NO_BRUSH.includes(brush.tool)) {
+            const delta = (e.code === 'Equal' || e.code === 'NumpadAdd') ? 2 : -2
+            if (isPathing(brush.tool)) brush.pathingSize = Math.max(1, Math.min(64, brush.pathingSize + delta))
+            else brush.size = Math.max(1, Math.min(32, brush.size + delta))
+            keep()
+            showTools()
+            refreshBrushOverlay()
         } else if (e.code === 'KeyG' && terrain) terrain.grid = !terrain.grid
         else if (e.code === 'Home' && terrain?.terrain) camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1)
         else held.add(e.code)
@@ -466,18 +473,29 @@
         {tool: 'regions', label: 'Regions'},
         {tool: 'cameras', label: 'Cameras'},
         {tool: 'sounds', label: 'Sounds'},
-        {tool: 'pathingOn', label: 'Pathing +'},
-        {tool: 'pathingOff', label: 'Pathing −'},
+        {tool: 'pathing', label: 'Pathing'},
     ]
+    const PATHING_OPS = ['pathingReplace', 'pathingOn', 'pathingOff']
+    const isPathing = tool => PATHING_OPS.includes(tool)
     /** The tools that lay no brush. */
     const NO_BRUSH = ['select', 'place', 'regions', 'cameras', 'sounds']
-    const brush = {tool: 'select', size: 4, strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...(vscode.getState()?.brush ?? {})}
+    const savedBrush = vscode.getState()?.brush ?? {}
+    if (!savedBrush.shape && savedBrush.square) savedBrush.shape = 'square'
+    const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...savedBrush}
+    if (isPathing(brush.tool)) brush.pathingOp = brush.tool
+    const shapeCode = s => s === 'diamond' ? 2 : s === 'square' ? 1 : 0
+    const wireBrush = () => ({...brush, size: isPathing(brush.tool) ? brush.pathingSize / 4 : brush.size, shape: brush.shape})
+    // The pathing grid last sent (for the status bar and the tests).
+    let lastPathing = null
     /** The tools that set a variation, and how many each has: the ground's 18, a cliff's 8. */
     const variations = tool => tool === 'texture' ? 18 : ['cliffUp', 'cliffDown', 'shallowWater', 'deepWater'].includes(tool) ? 8 : 0
     const keep = () => vscode.setState({...(vscode.getState() ?? {}), brush})
     const tools = $('tools')
     function showTools() {
-        for (const b of tools.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === brush.tool)
+        const pathing = isPathing(brush.tool)
+        for (const b of tools.querySelectorAll('[data-tool]')) {
+            b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool)
+        }
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -493,19 +511,23 @@
             $('variation').value = String(brush.variation)
         }
         $('objects-palette').hidden = brush.tool !== 'place'
-        const pathing = brush.tool.startsWith('pathing')
-        $('pathing-flags').hidden = !pathing
+        $('pathing-panel').hidden = !pathing
         $('region-panel').hidden = brush.tool !== 'regions'
         $('camera-panel').hidden = brush.tool !== 'cameras'
         $('thing-panel').hidden = brush.tool !== 'select'
         $('sound-panel').hidden = brush.tool !== 'sounds'
         // (Not before the page's state is all declared: its first showing.)
         if (usedByReady) refreshUsedBy()
-        $('size-label').hidden = NO_BRUSH.includes(brush.tool)
-        $('shape-label').hidden = NO_BRUSH.includes(brush.tool)
-        $('shape').value = brush.square ? 'square' : 'circle'
+        $('size-label').hidden = NO_BRUSH.includes(brush.tool) || pathing
+        $('shape-label').hidden = NO_BRUSH.includes(brush.tool) || pathing
+        $('shape').value = brush.shape
         $('strength-label').hidden = NO_BRUSH.includes(brush.tool) || pathing || ['ramp', 'cliffUp', 'cliffDown', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff'].includes(brush.tool)
-        for (const c of $('pathing-flags').querySelectorAll('input')) c.checked = (brush.flags & Number(c.value)) !== 0
+        for (const b of $('pathing-ops').querySelectorAll('[data-op]')) b.classList.toggle('on', b.dataset.op === brush.tool)
+        for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) b.classList.toggle('on', (brush.flags & Number(b.dataset.flag)) !== 0)
+        for (const b of $('pathing-sizes').querySelectorAll('[data-size]')) b.classList.toggle('on', Number(b.dataset.size) === brush.pathingSize)
+        for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) b.classList.toggle('on', b.dataset.shape === brush.shape)
+        $('pathing-size').value = String(brush.pathingSize)
+        if (document.activeElement !== $('pathing-size-num')) $('pathing-size-num').value = String(brush.pathingSize)
         // A tool of a layer shows the layer.
         if ((pathing && !show.pathing) || (brush.tool === 'regions' && !show.regions) || (brush.tool === 'cameras' && !show.cameras)) {
             if (pathing) show.pathing = true
@@ -514,26 +536,33 @@
             applyShow()
         }
         for (const b of $('textures').children) b.classList.toggle('on', b.dataset.id === brush.texture)
+        $('size').value = String(brush.size)
         $('size-value').textContent = brush.size
         $('strength-value').textContent = brush.strength.toFixed(2)
         canvas.style.cursor = brush.tool === 'select' ? '' : 'crosshair'
-        if (NO_BRUSH.includes(brush.tool) && terrain) terrain.brush = [0, 0, 0]
+        if (NO_BRUSH.includes(brush.tool) && terrain) {
+            terrain.brush = [0, 0, 0, 0]
+            terrain.pathingBrush = [0, 0, 0, 0]
+        } else if (terrain) {
+            if (pathing) terrain.brush = [0, 0, 0, 0]
+            else terrain.pathingBrush = [0, 0, 0, 0]
+        }
     }
     for (const t of TOOL_LIST) {
         const b = document.createElement('button')
         b.dataset.tool = t.tool
         b.textContent = t.label
         b.onclick = () => {
-            brush.tool = t.tool
+            brush.tool = t.tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : t.tool
             keep()
             showTools()
         }
         $('tool-buttons').append(b)
     }
     $('size').value = brush.size
-    // World Editor's brush shape: a circle or a square.
+    // World Editor's and HiveWE's brush shape: circle, square or diamond.
     $('shape').onchange = () => {
-        brush.square = $('shape').value === 'square'
+        brush.shape = $('shape').value
         keep()
         showTools()
     }
@@ -556,12 +585,46 @@
         brush.cliff = Number($('cliff-types').value)
         keep()
     }
-    for (const c of $('pathing-flags').querySelectorAll('input')) {
-        c.onchange = () => {
-            brush.flags = c.checked ? brush.flags | Number(c.value) : brush.flags & ~Number(c.value)
+    for (const b of $('pathing-ops').querySelectorAll('[data-op]')) {
+        b.onclick = () => {
+            brush.pathingOp = b.dataset.op
+            brush.tool = b.dataset.op
             keep()
+            showTools()
         }
     }
+    for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) {
+        b.onclick = () => {
+            const bit = Number(b.dataset.flag)
+            brush.flags = (brush.flags & bit) ? (brush.flags & ~bit) : (brush.flags | bit)
+            keep()
+            showTools()
+        }
+    }
+    const setPathingSize = v => {
+        const n = Math.max(1, Math.min(64, Math.round(Number(v) || 1)))
+        brush.pathingSize = n
+        keep()
+        showTools()
+    }
+    for (const b of $('pathing-sizes').querySelectorAll('[data-size]')) {
+        b.onclick = () => setPathingSize(b.dataset.size)
+    }
+    $('pathing-size').oninput = () => setPathingSize($('pathing-size').value)
+    $('pathing-size-num').oninput = () => {
+        const v = Number($('pathing-size-num').value)
+        if ($('pathing-size-num').value !== '' && Number.isFinite(v)) setPathingSize(v)
+    }
+    $('pathing-size-num').onchange = () => setPathingSize($('pathing-size-num').value)
+    for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) {
+        b.onclick = () => {
+            brush.shape = b.dataset.shape
+            keep()
+            showTools()
+        }
+    }
+    $('pathing-import').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'import'})
+    $('pathing-export').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'export'})
     $('undo').onclick = () => send(encode.undo())
     $('redo').onclick = () => send(encode.redo())
     /** The map's files saved, and the triggers' documents (war3map.wtg, war3map.wct: VS Code's) with them. */
@@ -836,17 +899,50 @@
         const {origin, dir} = rayAt(x, y)
         send(encode.paste(origin, dir))
     }
+    function pathingBox(p) {
+        const n = brush.pathingSize
+        return [Math.floor(p[0] * 4 - n / 2 + 0.5), Math.floor(p[1] * 4 - n / 2 + 0.5), n, shapeCode(brush.shape)]
+    }
+    function refreshBrushOverlay() {
+        if (!terrain?.ready || NO_BRUSH.includes(brush.tool) || !hover) return
+        const {origin, dir} = rayAt(hover.x, hover.y)
+        const p = terrain.groundHit(origin, dir)
+        if (!p) {
+            terrain.brush = [0, 0, 0, 0]
+            terrain.pathingBrush = [0, 0, 0, 0]
+        } else if (isPathing(brush.tool)) {
+            terrain.brush = [0, 0, 0, 0]
+            terrain.pathingBrush = pathingBox(p)
+        } else {
+            terrain.pathingBrush = [0, 0, 0, 0]
+            terrain.brush = [p[0], p[1], brush.size / 2, shapeCode(brush.shape)]
+        }
+    }
     /** A step of the stroke at the mouse, unless one is still unanswered. */
     function step() {
-        if (!stroke || stroke.pending) return
+        if (!stroke) return
+        if (stroke.pending) {
+            stroke.queued = true
+            return
+        }
         const {origin, dir} = rayAt(mouse.x, mouse.y)
+        if (isPathing(brush.tool) && !stroke.first && terrain?.ready) {
+            const p = terrain.groundHit(origin, dir)
+            const key = p ? pathingBox(p).slice(0, 2).join(',') : ''
+            if (key === stroke.cellKey) return
+            stroke.cellKey = key
+        } else if (isPathing(brush.tool) && terrain?.ready) {
+            const p = terrain.groundHit(origin, dir)
+            stroke.cellKey = p ? pathingBox(p).slice(0, 2).join(',') : ''
+        }
         stroke.pending = true
-        send(encode.brush(stroke.first, origin, dir, brush))
+        stroke.queued = false
+        send(encode.brush(stroke.first, origin, dir, wireBrush()))
         stroke.first = false
     }
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || NO_BRUSH.includes(brush.tool) || !terrain?.ready) return
-        stroke = {first: true, pending: false}
+        stroke = {first: true, pending: false, queued: false, cellKey: ''}
         Object.assign(mouse, {x: e.clientX, y: e.clientY})
         step()
     })
@@ -861,11 +957,26 @@
         if (!NO_BRUSH.includes(brush.tool) && terrain?.ready) {
             const {origin, dir} = rayAt(e.clientX, e.clientY)
             const p = terrain.groundHit(origin, dir)
-            // A square's: its half size, negative.
-            terrain.brush = p ? [p[0], p[1], (brush.square ? -1 : 1) * brush.size / 2] : [0, 0, 0]
+            if (!p) {
+                terrain.brush = [0, 0, 0, 0]
+                terrain.pathingBrush = [0, 0, 0, 0]
+            } else if (isPathing(brush.tool)) {
+                terrain.brush = [0, 0, 0, 0]
+                terrain.pathingBrush = pathingBox(p)
+                if (stroke) step()
+            } else {
+                terrain.pathingBrush = [0, 0, 0, 0]
+                terrain.brush = [p[0], p[1], brush.size / 2, shapeCode(brush.shape)]
+            }
         }
     })
-    setInterval(step, 50)
+    canvas.addEventListener('mouseleave', () => {
+        if (terrain) {
+            terrain.brush = [0, 0, 0, 0]
+            terrain.pathingBrush = [0, 0, 0, 0]
+        }
+    })
+    setInterval(() => { if (!isPathing(brush.tool)) step() }, 50)
 
     // The bottom line: where the mouse points on the ground (the game's
     // coordinates, the height, the cell), asked again as the view moves.
@@ -1714,6 +1825,7 @@
                 }))
             }
         } else if (msg.kind === 'overlays' && terrain) {
+            lastPathing = msg.pathing
             terrain.setOverlays(msg)
             regions = msg.regions
             if (selectNewRegion || (regionDrag?.made && selectedRegion === null)) {
@@ -1760,7 +1872,10 @@
             mapPanel.set(msg)
             vscode.postMessage({type: 'mapSettings', settings: {width: msg.width, height: msg.height, margins: msg.margins, tileset: msg.tileset, mapTiles: msg.mapTiles, tiles: msg.tiles.length}})
         } else if (msg.kind === 'state') {
-            if (stroke) stroke.pending = false
+            if (stroke) {
+                stroke.pending = false
+                if (stroke.queued) step()
+            }
             if (thingDrag) thingDrag.pending = false
             if (regionDrag) regionDrag.pending = false
             if (cameraDrag) cameraDrag.pending = false
@@ -1897,16 +2012,31 @@
             const t = lastTerrain
             const i = msg.y * t.width + msg.x
             vscode.postMessage({type: 'corner', corner: {height: t.heights[i], water: t.water[i], wet: (t.corners[i] & 1) !== 0, blight: (t.corners[i] & 8) !== 0, boundary: (t.corners[i] & 2) !== 0}})
+        } else if (msg.type === 'pathingCell') {
+            // A cell of the pathing map last sent (pathing coordinates from bottom left): for the tests.
+            const p = lastPathing
+            const flags = p && msg.x >= 0 && msg.y >= 0 && msg.x < p.width && msg.y < p.height ? p.data[msg.y * p.width + msg.x] : -1
+            vscode.postMessage({type: 'pathingCell', pathingCell: {x: msg.x, y: msg.y, flags, width: p?.width ?? 0, height: p?.height ?? 0}})
         } else if (msg.type === 'brush') {
             // A stroke at points of the view (-1 to 1, y up), as the mouse
             // would lay it, or at points of the map (`cells`, from above): for the tests.
-            Object.assign(brush, msg.brush)
+            const next = {...msg.brush}
+            if (next.tool === 'pathing') next.tool = brush.pathingOp || 'pathingReplace'
+            if (!next.shape && next.square !== undefined) next.shape = next.square ? 'square' : 'circle'
+            Object.assign(brush, next)
+            if (isPathing(brush.tool)) {
+                brush.pathingOp = brush.tool
+                if (next.pathingSize === undefined && next.size !== undefined) {
+                    brush.pathingSize = Math.max(1, Math.round(next.size * 4))
+                }
+            }
             showTools()
             const r = canvas.getBoundingClientRect()
             const rays = msg.cells
                 ? msg.cells.map(([x, y]) => ({origin: [x, y, 1000], dir: [0, 0, -1]}))
                 : msg.points.map(p => camera.ray(p[0], p[1], r.width / r.height))
-            rays.forEach(({origin, dir}, i) => send(encode.brush(i === 0, origin, dir, brush)))
+            const wb = wireBrush()
+            rays.forEach(({origin, dir}, i) => send(encode.brush(i === 0, origin, dir, wb)))
             send(encode.strokeEnd())
         } else if (msg.type === 'place') {
             // A type placed at a point of the view: for the tests.
@@ -1997,6 +2127,8 @@
         } else if (msg.type === 'objectFile') {
             // A path the extension's dialog gave (or the tests): the kind exported there, or imported from it.
             send(msg.action === 'export' ? encode.objectExport(msg.kind, msg.path) : encode.objectImport(msg.kind, msg.path))
+        } else if (msg.type === 'pathingFile') {
+            send(msg.action === 'export' ? encode.pathingExport(msg.path) : encode.pathingImport(msg.path))
         } else if (msg.type === 'constants') {
             // The gameplay constants' panel (`book` 1: the game interface's), for the tests:
             // `open`, a field `set` (`id`, `value`), `close`.
@@ -2091,7 +2223,8 @@
             f.input.oninput()
         } else if (msg.type === 'tool') {
             // A tool picked, as its button does: for the tests.
-            brush.tool = msg.tool
+            brush.tool = msg.tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : msg.tool
+            if (isPathing(brush.tool)) brush.pathingOp = brush.tool
             showTools()
         } else if (msg.type === 'regionRename' && selectedRegion !== null) {
             send(encode.regionRename(selectedRegion, msg.name))

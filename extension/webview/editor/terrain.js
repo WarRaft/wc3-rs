@@ -77,7 +77,27 @@ float shadowed(vec2 pos) {
     return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
 }
 uniform bool u_grid;
-uniform vec3 u_brush;
+uniform vec4 u_brush;
+uniform ivec4 u_pathingBrush;
+vec3 drawBrush(vec3 c, vec2 pos) {
+    if (u_pathingBrush.z > 0) {
+        ivec2 cell = ivec2(floor(pos * 4.0));
+        ivec2 rel = cell - u_pathingBrush.xy;
+        int n = u_pathingBrush.z;
+        if (rel.x >= 0 && rel.y >= 0 && rel.x < n && rel.y < n) {
+            float mid = float(n - 1) * 0.5;
+            vec2 d = abs(vec2(rel) - vec2(mid));
+            float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
+            if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+        }
+    } else if (u_brush.z > 0.0) {
+        vec2 off = abs(pos - u_brush.xy);
+        float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
+        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
+        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
+    }
+    return c;
+}
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;
@@ -134,13 +154,7 @@ void main() {
     color.rgb *= shadowed(v_pos);
     color.rgb *= 1.0 - 0.55 * v_boundary;
     color.rgb = overlays(color.rgb, v_pos);
-    // The brush: a ring where it would be laid (a square's, its half size negative).
-    if (u_brush.z != 0.0) {
-        vec2 off = v_pos - u_brush.xy;
-        float dist = u_brush.z > 0.0 ? length(off) : max(abs(off.x), abs(off.y));
-        float d = abs(dist - abs(u_brush.z)) / fwidth(dist);
-        color.rgb = mix(color.rgb, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
-    }
+    color.rgb = drawBrush(color.rgb, v_pos);
     if (u_grid) {
         vec2 g = abs(fract(v_pos - 0.5) - 0.5) / fwidth(v_pos);
         float line = 1.0 - clamp(min(g.x, g.y), 0.0, 1.0);
@@ -196,6 +210,27 @@ float shadowed(vec2 pos) {
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) return 1.0;
     return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
 }
+uniform vec4 u_brush;
+uniform ivec4 u_pathingBrush;
+vec3 drawBrush(vec3 c, vec2 pos) {
+    if (u_pathingBrush.z > 0) {
+        ivec2 cell = ivec2(floor(pos * 4.0));
+        ivec2 rel = cell - u_pathingBrush.xy;
+        int n = u_pathingBrush.z;
+        if (rel.x >= 0 && rel.y >= 0 && rel.x < n && rel.y < n) {
+            float mid = float(n - 1) * 0.5;
+            vec2 d = abs(vec2(rel) - vec2(mid));
+            float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
+            if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+        }
+    } else if (u_brush.z > 0.0) {
+        vec2 off = abs(pos - u_brush.xy);
+        float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
+        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
+        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
+    }
+    return c;
+}
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;
@@ -241,6 +276,7 @@ void main() {
     color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0));
     color.rgb *= shadowed(v_pos);
     color.rgb = overlays(color.rgb, v_pos);
+    color.rgb = drawBrush(color.rgb, v_pos);
     color.rgb = fogged(color.rgb, v_dist);
     color.a = 1.0;
 }`
@@ -436,8 +472,10 @@ void main() {
             this.light = null
             this.hours = 12
             this.eye = [0, 0, 0]
-            /** The brush's ring: x, y, radius (cells; a square's half size, negative); 0 none. */
-            this.brush = [0, 0, 0]
+            /** The terrain brush's ring: x, y, radius (cells), shape (0 circle, 1 square, 2 diamond); radius 0 none. */
+            this.brush = [0, 0, 0, 0]
+            /** The pathing brush's grid cells: x0, y0, size (pathing cells), shape (0 circle, 1 square, 2 diamond); size 0 none. */
+            this.pathingBrush = [0, 0, 0, 0]
             this.vao = gl.createVertexArray()
             this.terrain = null
             this.layers = null
@@ -649,7 +687,8 @@ void main() {
             gl.uniform1uiv(g.uniforms.u_first, this.first)
             gl.uniform3fv(g.uniforms.u_light, LIGHT)
             gl.uniform1i(g.uniforms.u_grid, this.grid ? 1 : 0)
-            gl.uniform3fv(g.uniforms.u_brush, this.brush)
+            gl.uniform4fv(g.uniforms.u_brush, this.brush)
+            gl.uniform4iv(g.uniforms.u_pathingBrush, this.pathingBrush)
             bind(0, gl.TEXTURE_2D, t.textures.heights, g.uniforms.u_heights)
             bind(1, gl.TEXTURE_2D, t.textures.ground, g.uniforms.u_ground)
             bind(2, gl.TEXTURE_2D, t.textures.tiles, g.uniforms.u_tiles)
@@ -666,6 +705,8 @@ void main() {
                 gl.uniformMatrix4fv(c.uniforms.u_mvp, false, mvp)
                 gl.uniform2i(c.uniforms.u_size, t.width, t.height)
                 gl.uniform3fv(c.uniforms.u_light, LIGHT)
+                gl.uniform4fv(c.uniforms.u_brush, this.brush)
+                gl.uniform4iv(c.uniforms.u_pathingBrush, this.pathingBrush)
                 bind(0, gl.TEXTURE_2D, t.textures.ground, c.uniforms.u_ground)
                 bind(1, gl.TEXTURE_2D_ARRAY, this.cliffTextures, c.uniforms.u_cliffs)
                 this.bindOverlays(c)

@@ -290,3 +290,60 @@ fn noise_up_and_down_at_random_and_a_square_brush_to_its_corners() {
     assert_eq!(t.point(13, 13).unwrap().height, 0x2000);
     assert_eq!(Brush { square: true, ..brush(Tool::Raise) }.distance(3.0, -2.0), 3.0);
 }
+
+#[test]
+fn pathing_brush_replace_add_remove_shapes_and_126a_amphibious_bit() {
+    use wpm_rs::{BLIGHT, BOUNDARY, NO_BUILD, NO_FLY, NO_WALK, NO_WATER, Pathing};
+
+    // 16 by 16 pathing cells (4 by 4 terrain cells), all dry land (`NO_WATER`).
+    let mut p = Pathing { version: 0, width: 16, height: 16, cells: vec![NO_WATER; 16 * 16] };
+    let mut e = Edits::default();
+
+    // Size 1 pathing cell (0.25 terrain cells) at (1.1, 0.6) -> pathing cell (4, 2) alone.
+    let one = Brush { size: 0.25, flags: NO_WALK | NO_BUILD, ..brush(Tool::PathingOn) };
+    e.pathing(&mut p, 1.1, 0.6, &one, true);
+    e.end();
+    // On dry land, NO_WALK also sets 0x80 (`BOUNDARY`, Game.dll 1.26a unamphibious).
+    assert_eq!(p.cell(4, 2), Some(NO_WATER | NO_WALK | NO_BUILD | BOUNDARY));
+    assert_eq!(p.cell(3, 2), Some(NO_WATER));
+    assert_eq!(p.cell(5, 2), Some(NO_WATER));
+
+    // Remove `NO_WALK` on that cell: `0x80` cleared too so amphibious units aren't blocked in 1.26a.
+    e.pathing(&mut p, 1.1, 0.6, &Brush { flags: NO_WALK, ..brush(Tool::PathingOff) }, true);
+    e.end();
+    assert_eq!(p.cell(4, 2), Some(NO_WATER | NO_BUILD));
+
+    // Replace on a cell with blight and water: keeps `BLIGHT` and `NO_WATER` as they are,
+    // replaces `NO_WALK | NO_FLY | NO_BUILD` with `NO_FLY` alone, and clears `0x80`.
+    p.cells[2 * 16 + 4] = NO_WATER | BLIGHT | NO_WALK | NO_BUILD | BOUNDARY;
+    e.pathing(&mut p, 1.1, 0.6, &Brush { size: 0.25, flags: NO_FLY, ..brush(Tool::PathingReplace) }, true);
+    e.end();
+    assert_eq!(p.cell(4, 2), Some(NO_WATER | BLIGHT | NO_FLY));
+
+    // On deep water (`NO_WATER == 0`), adding `NO_WALK` does not set `0x80`.
+    p.cells[0] = 0;
+    e.pathing(&mut p, 0.1, 0.1, &Brush { size: 0.25, flags: NO_WALK, ..brush(Tool::PathingOn) }, true);
+    e.end();
+    assert_eq!(p.cell(0, 0), Some(NO_WALK));
+
+    // Undo back to clean dry land.
+    let mut t = flat(5);
+    let mut files = crate::placed::Files { pathing: Some(p), ..Default::default() };
+    for _ in 0..4 {
+        assert!(e.undo(Target { terrain: &mut t, files: &mut files, info: &mut None }).is_some());
+    }
+    assert!(files.pathing.as_ref().unwrap().cells.iter().all(|&c| c == NO_WATER));
+
+    // Shapes of size 7 pathing cells (1.75 terrain cells) at the middle:
+    // Square 49, HiveWE's Circle 29 (1-5-5-7-5-5-1), Diamond 25 (1-3-5-7-5-3-1).
+    let count_of = |square: bool, extra_flags: u8| {
+        let mut grid = Pathing { version: 0, width: 16, height: 16, cells: vec![0; 16 * 16] };
+        let mut ed = Edits::default();
+        let b = Brush { size: 1.75, square, flags: NO_BUILD | extra_flags, ..brush(Tool::PathingReplace) };
+        ed.pathing(&mut grid, 2.1, 2.1, &b, true);
+        grid.cells.iter().filter(|&&c| c & NO_BUILD != 0).count()
+    };
+    assert_eq!(count_of(true, 0), 49);
+    assert_eq!(count_of(false, 0), 29);
+    assert_eq!(count_of(false, SHAPE_DIAMOND), 25);
+}
