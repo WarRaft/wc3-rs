@@ -64,6 +64,7 @@ impl Run<'_> {
     pub(super) fn take_up(&mut self, u: usize, d: Doing, line: usize) -> usize {
         self.cut(u, line);
         self.lets_be(u);
+        self.quits(u, line);
         self.orders.given += 1;
         let n = self.orders.given;
         self.orders.doing.insert(u, Doing { n, from: self.timers.clock + super::regions::TURN, ..d });
@@ -119,6 +120,11 @@ impl Run<'_> {
         let (n, at) = (d.n, d.at);
         if let Some(i) = d.item {
             return self.use_now(map, u, (n, i), &of, at, line);
+        }
+        if let At::Unit(w) = at
+            && map.mending(&of).is_some()
+        {
+            return self.mends_now(u, &of, w, line);
         }
         let how = How::of(map, &of);
         d.open = !how.quiet;

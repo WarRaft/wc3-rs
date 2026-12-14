@@ -1669,18 +1669,17 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. Training, building, research: paid for and queued now, not made as their
-   time comes; a unit trained goes to its rally point.
-2. What abilities do: only told, with their mana and cooldown (items' life,
+1. What abilities do: only told, with their mana and cooldown (items' life,
    mana, stats and such are done). Buffs, summons, another type (militia, a
    phoenix's egg); the end of Cluster Rockets and such by their data,
    chemical rage's second EFFECT, `GetSpellAbility`.
-3. Items: shops, what needs a corpse, where a town portal takes to.
-4. Visibility and fog by place, cameras' places.
+2. Items: shops, what needs a corpse, where a town portal takes to.
+3. Visibility and fog by place, cameras' places.
 
 Known not to be as the game: a unit removed is gone at once (there it still
 answers till the turn's over); walking units don't push one another or turn
-first; `EnumItemsInRect`'s order (few seen).
+first; `EnumItemsInRect`'s order (few seen); where by its building one
+trained with a rally point comes out (the side nearest it here).
 
 Not known, to be measured if it matters: why a peasant killed as the map
 starts keeps the idle workers' button; why a hero with its levels taken
@@ -2028,7 +2027,26 @@ laboratory's Reveal is grey with units near.
   within half a second (the game begins when it picks). Not there: missed
   and critical hits, bounces and lines of missiles, auras on attack,
   units in one another's way, sleeping creeps.
-  Not there: what's trained or researched later.
+  **Making** (`moves.making.rs`, `console.making.rs`): units, upgrades,
+  heroes made alive, buildings made another, seven asked at once. As
+  1.26a: the order's told, then paid, the first starts (`..._START`) if
+  there's food for it (else it waits), the next as it's done; a timer due
+  then comes before. Let go (851976, the last asked): units and upgrades
+  told, then given back, a building's price (0.75 of it) back, then told;
+  all of it back as the building dies. A hero's alive again 3 s after its
+  death's over (`HERO_REVIVABLE`), its price and time in fives. A building
+  made another is it at once, its greatest life the old till it's done; it
+  costs the whole of its price or what's over the old by
+  `RelativeUpgradeCost`. Built: the price is taken as it's ordered, the
+  place on the grid of 64 and free (on blight, if it says so), there with
+  a tenth of its life as the worker comes, the rest as it goes on: by a
+  human's beside it (each more 0.6 as fast, 0.15 of the price), an orc's
+  or elf's in it (an ancient takes it), an undead's by itself. Mending
+  takes 1.5 of the time, 0.35 of the price, a piece of gold as it's
+  begun. The panel of a building at work has its queue. Checked:
+  `code-making` (`CODE_MAKING_TREES`), `code-queue`
+  (`CODE_QUEUE_TREES`). Not there: a mine haunted or entangled, a click
+  on one of the queue, what's sold at shops.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

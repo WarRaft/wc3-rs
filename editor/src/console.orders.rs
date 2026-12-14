@@ -22,7 +22,7 @@ impl Map {
     /// The map with these units, these techs of the viewer's over its own.
     pub(crate) fn with(&self, units: Vec<Placed>, techs: &HashMap<(i64, String), i32>) -> Map {
         let mine = techs.iter().filter(|t| t.0.0 == i64::from(self.viewer)).map(|(t, n)| (t.1.clone(), *n)).collect();
-        Map { tables: self.tables.clone(), units, seen: self.seen.clone(), techs: mine }
+        Map { tables: self.tables.clone(), viewer: self.viewer, units, seen: self.seen.clone(), techs: mine }
     }
 
     /// Does it walk (or fly)?
@@ -193,32 +193,6 @@ impl Map {
             && of(&[(hero, &["hero"]), (!hero, &["nonhero"])])
             && of(&[(is("mechanical"), &["mechanical"]), (!is("mechanical") && !built, &["organic"])])
             && !(is("ancient") && has(&["nonancient"]) || is("sapper") && has(&["nonsapper"]))
-    }
-
-    /// What a unit makes ordered by this id: its name, its gold and
-    /// lumber, its time; None: it can't.
-    pub(crate) fn makes(&self, u: &Stands, id: i64) -> Option<(String, [i64; 2], f64)> {
-        let id = units::id_of(id);
-        let of = &u.placed().id;
-        let has = ["trains", "upgrade", "researches", "builds"].iter().any(|k| self.list(Kind::Unit, of, k).contains(&id));
-        let mine = u.owner == i64::from(self.viewer);
-        if !has || mine && self.making(&id).is_none_or(|c| !c.wants.is_empty()) {
-            return None;
-        }
-        let kind = self.kind_of(&id)?;
-        let n = |key: &str| f64::from(self.number(kind, &id, key));
-        Some(match kind {
-            Kind::Upgrade => {
-                let had = f64::from(self.level(&id));
-                let at = |base: &str, more: &str| (n(base) + n(more) * had) as i64;
-                (self.name_of(&id), [at("goldbase", "goldmod"), at("lumberbase", "lumbermod")], n("timebase") + n("timemod") * had)
-            }
-            _ => {
-                // (An upgrade of a building costs what's over its own.)
-                let was = if self.list(Kind::Unit, of, "upgrade").contains(&id) { ["goldcost", "lumbercost"].map(|k| self.number(Kind::Unit, of, k) as i64) } else { [0; 2] };
-                (self.name_of(&id), [n("goldcost") as i64 - was[0], n("lumbercost") as i64 - was[1]], n("bldtm"))
-            }
-        })
     }
 
     /// The order a button of a unit's card gives: its name, or an object's

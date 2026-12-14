@@ -150,7 +150,7 @@ impl Run<'_> {
             let moves = self.mending(map, u).then(|| self.rates(map, u, night));
             let me = &self.units.all[u];
             moves.is_some_and(|r| r[0] < 0.0 || r[0] > 0.0 && me.life < me.max[0] || r[1] > 0.0 && me.mana < me.max[1])
-        }) || !self.healing.pours.is_empty() || self.anyone_fights()
+        }) || !self.healing.pours.is_empty() || self.anyone_fights() || self.works.go_on()
     }
 
     /// How long a day is in seconds, in hours; its dawn, its dusk.
@@ -170,7 +170,12 @@ impl Run<'_> {
         (night, (speed > 0.0).then(|| left / speed))
     }
 
-    fn blighted(&self, at: [f64; 2]) -> bool {
+    /// Blight put round a place.
+    pub(super) fn blights(&mut self, [x, y]: [f64; 2], far: f64) {
+        self.healing.blight.push(([x - far, y - far, x + far, y + far], Some(far), true));
+    }
+
+    pub(super) fn blighted(&self, at: [f64; 2]) -> bool {
         let last = self.healing.blight.iter().rev().find(|(r, round, _)| match round {
             Some(far) => (at[0] - (r[0] + r[2]) / 2.0).hypot(at[1] - (r[1] + r[3]) / 2.0) <= *far,
             None => at[0] >= r[0] && at[0] <= r[2] && at[1] >= r[1] && at[1] <= r[3],

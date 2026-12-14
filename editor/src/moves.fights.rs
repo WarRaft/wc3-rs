@@ -65,13 +65,13 @@ impl Run<'_> {
         let first = v.first().cloned().flatten();
         Some(match name {
             "ConvertAttackType" | "ConvertDamageType" | "ConvertWeaponType" => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
-            "GetEventDamage" | "GetEventDamageSource" | "GetLearnedSkill" | "GetLearnedSkillLevel" => {
+            "GetEventDamage" | "GetEventDamageSource" | "GetLearnedSkill" | "GetLearnedSkillLevel" | "GetTrainedUnitType" | "GetTrainedUnit" | "GetResearched" => {
                 let now = self.events.now();
                 match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
                     Some((_, v)) => Some(v.clone()),
                     None if now.is_some_and(|n| n.made) || !self.events.playing => None,
                     None if name == "GetEventDamage" => Some(Val::Real(0.0)),
-                    None if name == "GetEventDamageSource" => Some(Val::Null),
+                    None if matches!(name, "GetEventDamageSource" | "GetTrainedUnit") => Some(Val::Null),
                     None => Some(Val::Int(0)),
                 }
             }

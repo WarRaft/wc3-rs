@@ -216,6 +216,11 @@ impl Types {
         self.get(kind, id, key)?.trim().parse().ok()
     }
 
+    /// The types of a kind.
+    pub(crate) fn ids(&self, kind: Kind) -> impl Iterator<Item = &String> {
+        self.of.get(&kind).into_iter().flat_map(|o| o.keys())
+    }
+
     /// Is `id` a type of `kind`?
     pub fn has(&self, kind: Kind, id: &str) -> bool {
         self.of.get(&kind).is_some_and(|o| o.contains_key(id))

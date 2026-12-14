@@ -165,7 +165,7 @@ impl Run<'_> {
             None => true,
             Some(d) => d.id == 0 || matches!((d.id, d.at), (super::orders::ATTACK | super::orders::PATROL | super::orders::PATROLLING, At::Point(_))),
         };
-        idle && self.there_is(u) && !self.attacks(u) && !self.orders.paused.contains_key(&u) && map.fights(&self.units.all[u]) && !map.is_type(&self.units.all[u], 16)
+        idle && !self.works.busy(u) && !self.works.inside(u) && self.there_is(u) && !self.attacks(u) && !self.orders.paused.contains_key(&u) && map.fights(&self.units.all[u]) && !map.is_type(&self.units.all[u], 16)
     }
 
     /// How far apart they are, edge to edge.

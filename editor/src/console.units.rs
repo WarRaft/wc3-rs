@@ -9,7 +9,7 @@ use parser_rs::Rawcode;
 /// A unit as it stands: of the map's, or made by the code.
 #[derive(Clone)]
 pub(crate) struct Stands {
-    placed: Placed,
+    pub(super) placed: Placed,
     pub owner: i64,
     pub at: [f64; 2],
     pub facing: f64,
@@ -81,7 +81,7 @@ impl Thing {
     }
 }
 
-pub(super) fn id_of(id: i64) -> String {
+pub(crate) fn id_of(id: i64) -> String {
     (id as u32).to_be_bytes().iter().map(|b| *b as char).collect()
 }
 
@@ -416,8 +416,8 @@ impl Map {
 
     /// What it's at, as the console shows it: the button lit, what it
     /// makes.
-    pub(crate) fn at_it(p: &mut Placed, (lit, making): (String, Option<String>)) {
-        (p.now.lit, p.now.making) = (Some(lit), making);
+    pub(crate) fn at_it(p: &mut Placed, (lit, work): (String, crate::moves::making::AtWork)) {
+        (p.now.lit, p.now.work) = (Some(lit), work);
     }
 
     fn put_level(&self, s: &mut Stands, id: &str, level: i64) {

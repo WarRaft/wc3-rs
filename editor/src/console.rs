@@ -29,6 +29,8 @@ use crate::types::Types;
 mod orders;
 #[path = "console.fights.rs"]
 mod fights;
+#[path = "console.making.rs"]
+pub(crate) mod making;
 #[path = "console.units.rs"]
 pub(crate) mod units;
 pub(crate) use units::Stands;
@@ -65,6 +67,8 @@ fn neutral(player: u32) -> bool {
 /// A map read for its console: kept while its files don't change.
 pub struct Map {
     tables: Rc<Tables>,
+    /// Whose it is here.
+    pub(crate) viewer: u32,
     units: Vec<Placed>,
     /// The buttons shown before, the first first.
     seen: Vec<String>,
@@ -93,6 +97,7 @@ pub struct Tables {
     pub(crate) lib: Library,
     /// Its terrain, regions, bounds.
     pub(crate) grounds: crate::moves::places::Grounds,
+    footprints: HashMap<String, [f64; 2]>,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
     /// Who play, by the map: a person's or a computer's.
@@ -141,8 +146,8 @@ struct Now {
     charges: Vec<(u32, i64)>,
     /// The button of what it's doing; None: nothing's known, it stands.
     lit: Option<String>,
-    /// What's made in it: its name.
-    making: Option<String>,
+    /// What's made in it.
+    work: crate::moves::making::AtWork,
 }
 
 impl Placed {
@@ -235,12 +240,13 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut tables = Tables { types, profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
+        let footprints = making::footprints(game, &types);
+        let mut tables = Tables { types, footprints, profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
         }
-        let mut out = Map { tables: Rc::new(tables), units: Vec::new(), seen: Vec::new(), techs: HashMap::new() };
+        let mut out = Map { tables: Rc::new(tables), viewer, units: Vec::new(), seen: Vec::new(), techs: HashMap::new() };
         let placed = game.read("war3mapUnits.doo").and_then(|(b, _)| doo_rs::parse_units_any(&b).ok());
         out.units = placed
             .into_iter()
@@ -307,13 +313,13 @@ impl Map {
 
     /// An upgrade's level the viewer has.
     fn level(&self, id: &str) -> i32 {
-        self.techs.get(id).or(self.researched.get(id)).copied().unwrap_or(0)
+        self.techs.get(id).or(self.researched.get(id).filter(|_| self.viewer == self.tables.viewer)).copied().unwrap_or(0)
     }
 
     /// What of `needs` (a `Requires` list, each at `amounts`' level) the
     /// viewer hasn't got, by name.
     fn missing(&self, needs: &[String], amounts: &[String]) -> Vec<String> {
-        let has = |id: &str| self.units.iter().any(|u| u.unit.player == self.viewer && u.id == id && !u.dead());
+        let has = |id: &str| self.units.iter().any(|u| u.unit.player == self.viewer && u.id == id && !u.dead() && !u.now.work.site);
         needs
             .iter()
             .enumerate()
@@ -340,6 +346,11 @@ impl Map {
         self.missing(&self.list(kind, id, &key), &self.list(kind, id, "requiresamount"))
     }
 
+    /// Is an upgrade being researched already?
+    fn asked(&self, id: &String) -> bool {
+        self.kind_of(id) == Some(Kind::Upgrade) && self.units.iter().any(|u| u.unit.player == self.viewer && u.now.work.asked.contains(id))
+    }
+
     fn place(&self, kind: Kind, id: &str, key: &str) -> (i32, i32) {
         let at = |n| self.types.item(kind, id, key, n).unwrap_or(0.0) as i32;
         (at(0), at(1))
@@ -354,7 +365,7 @@ impl Map {
             Kind::Unit if is_hero(id) => self.units.iter().filter(|u| u.unit.player == self.viewer && is_hero(&u.id)).count(),
             _ => 0,
         };
-        if kind == Kind::Upgrade && nth >= self.number(kind, id, "maxlevel").max(1.0) as usize || self.unavailable.contains(id) {
+        if kind == Kind::Upgrade && nth >= self.number(kind, id, "maxlevel").max(1.0) as usize || self.viewer == self.tables.viewer && self.unavailable.contains(id) {
             return None;
         }
         let art = self.list(kind, id, "art");
@@ -544,11 +555,11 @@ impl Map {
         }
         // (While it's made another building, nothing else.)
         let upgrades = self.list(k, id, "upgrade");
-        let another = u.now.making.as_ref().is_some_and(|m| upgrades.iter().any(|u| self.name_of(u) == *m));
-        for made in trains.iter().chain(&upgrades).chain(&self.list(k, id, "researches")).filter(|_| !another) {
+        let another = u.now.work.into || u.now.work.site;
+        for made in trains.iter().chain(&upgrades).chain(&self.list(k, id, "researches")).filter(|_| !another).filter(|m| !self.asked(m)) {
             out.extend(self.making(made));
         }
-        if u.now.making.is_some() {
+        if another || !u.now.work.asked.is_empty() {
             out.push(self.command(skin, "CmdCancel"));
         }
         let rooted = building && abilities.iter().any(|a| self.code(a) == "Aroo");
@@ -1096,6 +1107,10 @@ impl Screen<'_> {
         let k = Kind::Unit;
         let bar = self.add(Some(console), "CInfoBar", "", &[(BOTTOMLEFT, console, BOTTOMLEFT, 0.30937, 0.0)], [0.188125, 0.114063], Value::Null);
         self.origin(bar, "INFO_BAR", 0);
+        if group.len() <= 1 && u.unit.player == map.viewer && (u.now.work.site || !u.now.work.asked.is_empty()) {
+            self.at_work(bar, u);
+            return self.items(bar, u);
+        }
         let stats = map.stats(u);
         let name = match &stats {
             Some(_) => map.list(k, &u.id, "propernames").into_iter().next().unwrap_or_else(|| u.name.clone()),
@@ -1203,6 +1218,60 @@ impl Screen<'_> {
             self.group(bar, u, group);
         }
         self.items(bar, u);
+    }
+
+    /// The panel of a building at work: what it does, how far it is, the
+    /// first of what's asked big, the rest in a row.
+    fn at_work(&mut self, bar: usize, u: &Placed) {
+        let map = self.map;
+        let work = &u.now.work;
+        let queue = !work.site && !work.into;
+        let first = work.asked.first().unwrap_or(&u.id);
+        let label = match map.kind_of(first) {
+            _ if !queue => "CONSTRUCTING",
+            _ if work.revives => "REVIVING",
+            Some(Kind::Upgrade) => "RESEARCHING",
+            _ => "TRAINING",
+        };
+        let label = map.lib.text(label).to_string();
+        let mut hidden = vec!["SimpleBuildTimeIndicator", "SimpleBuildingDescriptionValue"];
+        if !queue {
+            hidden.push("SimpleBuildQueueBackdrop");
+        }
+        let nodes = self.template(bar, "SimpleInfoPanelBuildingDetail", 1, &[(TOPLEFT, bar, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, bar, BOTTOMRIGHT, 0.0, 0.0)], [None; 2], &[("SimpleBuildingNameValue", "Text", u.name.clone()), ("SimpleBuildingActionLabel", "Text", label)], &hidden);
+        let Some(&panel) = nodes.get("SimpleInfoPanelBuildingDetail") else { return };
+        self.own_again(panel, &["shown"]);
+        let whole = |at: usize| [(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)];
+        if let Some(&was) = nodes.get("SimpleBuildTimeIndicator") {
+            let filled = self.add(Some(panel), "SIMPLESTATUSBAR", "", &[(TOPLEFT, panel, TOPLEFT, 0.06125, -0.038125)], [0.105, 0.01], Value::Null);
+            let mut draw = self.texture("SimpleBuildTimeIndicator");
+            draw["part"] = json!((work.part as f32).clamp(0.0, 1.0));
+            self.add(Some(filled), "Texture", "", &whole(filled), [0.0; 2], draw);
+            let over = self.add(Some(filled), "SIMPLEFRAME", "", &whole(filled), [0.0; 2], Value::Null);
+            let border = self.texture("SimpleBuildTimeIndicatorBorder");
+            self.add(Some(over), "Texture", "", &whole(over), [0.0; 2], border);
+            self.own_again(filled, &["shown"]);
+            for key in ["name", "code", "points"] {
+                self.nodes[filled][key] = self.nodes[was][key].take();
+            }
+            self.nodes[was]["shown"] = json!(false);
+        }
+        let art = |id: &String| map.kind_of(id).and_then(|k| {
+            let all = map.list(k, id, "art");
+            all.get(if k == Kind::Upgrade { map.level(id) as usize } else { 0 }).or(all.first()).cloned()
+        });
+        let put = |s: &mut Self, on: usize, point, size: [f32; 2], id: &String| {
+            let at = s.add(Some(on), "CTrainableButton", "", &[point], size, Value::Null);
+            if let Some(art) = art(id) {
+                let draw = s.texture(&art);
+                s.add(Some(at), "Texture", "", &whole(at), [0.0; 2], draw);
+            }
+        };
+        put(self, panel, (TOPLEFT, panel, BOTTOMLEFT, 0.0105, 0.08134), [0.02888, 0.03116], first);
+        let grid = self.add(Some(panel), "SIMPLEGRID", "", &[(TOPLEFT, panel, BOTTOMLEFT, 0.0095, 0.04044)], [0.1772, 0.02301], Value::Null);
+        for (i, id) in work.asked.iter().skip(1).enumerate() {
+            put(self, grid, (TOPLEFT, grid, TOPLEFT, 0.029533 * i as f32, 0.0), [0.0209, 0.02242], id);
+        }
     }
 
     /// Several selected: a button each, six in a row, its life and mana
@@ -1433,12 +1502,15 @@ impl Screen<'_> {
                 }
             }
         }
-        let idle = mine.iter().filter(|u| map.text(Kind::Unit, &u.id, "type").split(',').any(|t| t.trim().eq_ignore_ascii_case("peon"))).count();
-        if idle > 0 {
+        let peons: Vec<&&Placed> = mine.iter().filter(|u| map.text(Kind::Unit, &u.id, "type").split(',').any(|t| t.trim().eq_ignore_ascii_case("peon"))).collect();
+        let idle = peons.iter().filter(|u| u.now.lit.as_deref().is_none_or(|l| l == "CmdStop")).count();
+        if !peons.is_empty() {
             let peons = self.add(Some(ui), "CPeonBar", "", &[(BOTTOMLEFT, ui, BOTTOMLEFT, 0.00375, 0.17)], [BUTTON; 2], Value::Null);
             self.origin(peons, "PEON_BAR", 0);
             let icon = self.skin.named("IdlePeon");
-            self.button(peons, "CCommandButton", &[(TOPLEFT, peons, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, peons, BOTTOMRIGHT, 0.0, 0.0)], 0.0, Some(&icon), Some(idle as i64));
+            if idle > 0 {
+                self.button(peons, "CCommandButton", &[(TOPLEFT, peons, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, peons, BOTTOMRIGHT, 0.0, 0.0)], 0.0, Some(&icon), Some(idle as i64));
+            }
         }
     }
 }

@@ -180,6 +180,14 @@ impl Run<'_> {
                 self.come(line);
                 continue;
             }
+            // (What's made, after the timers.)
+            if let Some(due) = self.next_work().filter(|d| *d <= to + 1e-7 && first.is_none_or(|f| *d < f.1 - 1e-7) && done.is_none_or(|f| *d <= f.1) && look.is_none_or(|l| *d <= l)) {
+                self.go_to(due.max(self.timers.clock));
+                self.works(line);
+                self.limits(false, line);
+                self.turns(line);
+                continue;
+            }
             // (A blow to come.)
             if let Some(due) = self.next_blow().into_iter().chain(self.next_attack()).min_by(f64::total_cmp).filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d <= f.1) && look.is_none_or(|l| *d <= l)) {
                 self.go_to(due.max(self.timers.clock));

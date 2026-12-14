@@ -62,14 +62,22 @@ impl Run<'_> {
 
     /// The food a player's units make, and use (none's of one who isn't in
     /// the game).
+    /// The most food it may have, what it uses.
+    pub(super) fn food_of(&self, player: i64) -> [i64; 2] {
+        self.defs.map().map_or([0; 2], |m| [CAP, USED].map(|s| self.state(m, player, s).unwrap_or(0)))
+    }
+
     fn food(&self, map: &Map, player: i64) -> [i64; 2] {
-        if !map.plays(player) {
-            return [0; 2];
-        }
-        let mine = self.units.all.iter().filter(|u| u.owner == player && !u.gone && u.life > 0.0);
-        mine.fold([0; 2], |[made, used], u| {
+        // (Of one who isn't in the game only those the code made.)
+        let plays = map.plays(player);
+        let mine = self.units.all.iter().enumerate().filter(|(i, u)| (plays || self.units.codes(*i)) && u.owner == player && !u.gone && u.life > 0.0);
+        mine.fold([0; 2], |[made, used], (i, u)| {
             let n = |name| map.number_asked(u, name).unwrap_or(0);
-            [made + n("GetUnitFoodMade"), used + n("GetUnitFoodUsed")]
+            // (A building being built gives none yet, a wisp that's one now
+            // eats none; what's trained does.)
+            let gives = if self.works.site(i) { 0 } else { n("GetUnitFoodMade") };
+            let eats = if self.works.eaten(i) { 0 } else { n("GetUnitFoodUsed") };
+            [made + gives, used + eats + self.works.trained(i).map_or(0, |id| map.food_of(id))]
         })
     }
 

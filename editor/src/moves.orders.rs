@@ -6,7 +6,7 @@
 //! comes to what it's for; what an ability is ordered with (nothing, a
 //! point, a unit) no table says: measured (`ability-orders.txt`, of
 //! `tests/maps/code-abilities`). Units go straight, at their speed at once;
-//! fights, work and what an ability does aren't followed, said.
+//! what an ability does isn't followed, said.
 
 use super::events::Event;
 use super::spells::{FACED, FINISH, How};
@@ -15,9 +15,9 @@ use crate::console::Map;
 
 /// The game's own.
 const STOP: i64 = 851972;
-const CANCEL: i64 = 851976;
-const RALLY: i64 = 851980;
-const SMART: i64 = 851971;
+pub(super) const CANCEL: i64 = 851976;
+pub(super) const RALLY: i64 = 851980;
+pub(super) const SMART: i64 = 851971;
 pub(super) const ATTACK: i64 = 851983;
 pub(super) const MOVE: i64 = 851986;
 pub(super) const PATROL: i64 = 851990;
@@ -26,6 +26,7 @@ const PAUSED: i64 = 851973;
 /// What a patrol between two points goes on as.
 pub(super) const PATROLLING: i64 = 851991;
 const GROUND: i64 = 851984;
+const REVIVE: i64 = 852039;
 const HOLD: i64 = 851993;
 const UNDEFEND: i64 = 852056;
 
@@ -41,7 +42,7 @@ pub(super) const DEATH: i64 = 20;
 pub(super) const OWN_DEATH: i64 = 53;
 
 /// How near a unit comes to one it follows, and to an item to take it.
-const NEAR: f64 = 100.0;
+pub(super) const NEAR: f64 = 100.0;
 
 /// The natives that give orders: to a unit (a group, `Group...`), by
 /// name or number (`...ById`).
@@ -135,10 +136,8 @@ pub(super) struct Orders {
     rallies: HashMap<usize, Result<[f64; 2], usize>>,
     /// When an ability's ready again.
     cooling: HashMap<(usize, String), f64>,
-    /// What a building makes, till when; what it's paid with.
-    making: HashMap<usize, Vec<(String, f64, [i64; 2])>>,
     /// The player's, not the code's.
-    by_hand: bool,
+    pub(super) by_hand: bool,
 }
 
 impl Orders {
@@ -322,6 +321,9 @@ impl Run<'_> {
             w.2 = Some((id, at));
             return true;
         }
+        if self.works.inside(u) || self.works.site(u) && id != CANCEL || self.works.busy(u) && !super::making::while_busy(id) {
+            return false;
+        }
         if self.locked(&map, u) {
             return id == STOP && at == At::Nothing;
         }
@@ -384,16 +386,9 @@ impl Run<'_> {
                 }
                 None
             }
-            (CANCEL, At::Nothing) => {
-                let Some((what, _, paid)) = self.orders.making.get_mut(&u).and_then(Vec::pop) else { return false };
-                self.pay(me.owner, paid.map(|n| -n), line);
-                self.take_up(u, Doing::told(id), line);
-                self.tell_order(u, id, at, line);
-                self.orders.doing.remove(&u);
-                self.note(line, &format!("{what}: let go, its price given back"));
-                return true;
-            }
-            _ if name.is_empty() => return self.make(&map, u, id, at, line),
+            (CANCEL, At::Nothing) => return self.lets_make_go(u, id, line),
+            (REVIVE, At::Unit(w)) if map.altar(&me) => return self.revive(u, id, w, line),
+            _ if name.is_empty() => return self.make(u, id, at, line),
             _ => return self.cast(&map, u, id, name, at, seen, line),
         };
         self.orders.held.remove(&u);
@@ -517,7 +512,7 @@ impl Run<'_> {
             return false;
         }
         self.orders.held.remove(&u);
-        let d = Doing { of: Some(ability.clone()), lit: ability.clone(), near: map.cast_range(&ability), at, stage: Stage::Going, ..Doing::told(id) };
+        let d = Doing { of: Some(ability.clone()), lit: ability.clone(), near: self.cast_near(map, u, &ability, at), at, stage: Stage::Going, ..Doing::told(id) };
         let n = self.take_up(u, d, line);
         self.tell_order(u, id, at, line);
         if !self.at_same(u, n) {
@@ -528,12 +523,23 @@ impl Run<'_> {
             self.orders.doing.remove(&u);
             return true;
         }
-        self.note(line, &format!("{}: what it does isn't followed here, but its events, its mana and its cooldown", map.ability_name(&ability)));
+        if map.mending(&ability).is_none() {
+            self.note(line, &format!("{}: what it does isn't followed here, but its events, its mana and its cooldown", map.ability_name(&ability)));
+        }
         // (There, faced already: cast where it's ordered.)
         if at == At::Nothing || self.orders.doing.get(&u).is_some_and(|d| self.way_left(u, d) <= 0.0 && self.turn_left(u, d).abs() < FACED) {
             self.cast_now(map, u, line);
         }
         true
+    }
+
+    /// How near it casts: one that mends from edge to edge.
+    fn cast_near(&self, map: &Map, u: usize, ability: &str, at: At) -> f64 {
+        let bodies = match at {
+            At::Unit(w) if map.mending(ability).is_some() => [u, w].iter().map(|u| map.collision(&self.units.all[*u])).sum(),
+            _ => 0.0,
+        };
+        map.cast_range(ability) + bodies
     }
 
     /// May an ability be cast on a unit?
@@ -544,7 +550,7 @@ impl Run<'_> {
         if map.harvests(a, b).as_deref() == Some(ability) {
             return true;
         }
-        if matches!(map.code_of(ability), "Arep" | "Aren" | "Arst") && b.life >= b.max[0] {
+        if matches!(map.code_of(ability), "Arep" | "Aren" | "Arst") && (b.life >= b.max[0] && !self.works.site(w) || !self.may_mend(map, ability, w)) {
             return false;
         }
         map.may_target(ability, b, u == w, a.owner == b.owner, self.friends(a.owner, b.owner))
@@ -564,36 +570,6 @@ impl Run<'_> {
         if cools > 0.0 {
             self.orders.cooling.insert((u, ability.into()), self.timers.clock + cools);
         }
-    }
-
-    /// A unit's type or an upgrade as an order: trained, researched, built.
-    fn make(&mut self, map: &Map, u: usize, id: i64, at: At, line: usize) -> bool {
-        let me = self.units.all[u].clone();
-        let Some((what, price, time)) = map.makes(&me, id) else { return false };
-        let has = self.resources_of(me.owner);
-        if price[0] > has[0] || price[1] > has[1] || matches!(at, At::Point(_)) == map.built(&me) {
-            return false;
-        }
-        match at {
-            At::Nothing => {
-                self.pay(me.owner, price, line);
-                let due = self.orders.making.get(&u).and_then(|m| m.last()).map_or(self.timers.clock, |m| m.1) + time;
-                self.orders.making.entry(u).or_default().push((what.clone(), due, price));
-                if !self.orders.by_hand {
-                    self.take_up(u, Doing::told(id), line);
-                }
-                self.tell_order(u, id, at, line);
-                self.orders.doing.remove(&u);
-                self.note(line, &format!("{what}: paid for, not made here as its time comes"));
-            }
-            At::Point(_) => {
-                self.orders.held.remove(&u);
-                self.take_up(u, Doing { at, of: Some(what), near: NEAR, stage: Stage::Going, ..Doing::told(id) }, line);
-                self.tell_order(u, id, at, line);
-            }
-            _ => return false,
-        }
-        true
     }
 
     /// An order's triggers run, where it's given.
@@ -627,7 +603,7 @@ impl Run<'_> {
         self.lets_be(u);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
-        self.orders.making.remove(&u);
+        self.work_over(u, line);
         self.burns(u, false);
         self.no_more(u);
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
@@ -671,9 +647,8 @@ impl Run<'_> {
                 }
             }))
         });
-        let making = self.orders.making.iter().filter_map(|(u, m)| Some((*u, m.first()?.1)));
         let late = self.orders.late.iter().map(|(u, t, _)| (*u, *t));
-        going.chain(making).chain(late).chain(self.orders.wakes.iter().map(|w| (w.0, w.1))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        going.chain(late).chain(self.orders.wakes.iter().map(|w| (w.0, w.1))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
     }
 
     pub(super) fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
@@ -700,6 +675,7 @@ impl Run<'_> {
     pub(super) fn go_to(&mut self, to: f64) {
         let (was, then) = (self.timers.clock, to);
         let by = to - was;
+        self.work(by);
         self.heal(to);
         let Some(map) = self.defs.map().filter(|_| by > 0.0 && !(self.orders.doing.is_empty() && !self.anyone_seeks())) else { return };
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
@@ -734,12 +710,6 @@ impl Run<'_> {
     /// What a unit's at has come to its next.
     pub(super) fn done(&mut self, u: usize, line: usize) {
         let now = self.timers.clock;
-        if let Some(m) = self.orders.making.get_mut(&u)
-            && m.first().is_some_and(|f| f.1 <= now + 1e-7)
-        {
-            m.remove(0);
-            return;
-        }
         if let Some(i) = self.orders.wakes.iter().position(|w| w.0 == u && w.1 <= now + 1e-7) {
             let (_, _, was) = self.orders.wakes.remove(i);
             if self.orders.doing.get(&u).is_some_and(|d| d.id == PAUSED) && !self.orders.paused.contains_key(&u) {
@@ -769,12 +739,9 @@ impl Run<'_> {
                 Some(Stage::Turning(now + map.turning(me, turn.abs())))
             }
             (Stage::Turning(_), _) => return self.cast_now(&map, u, line),
-            (Stage::Going, Some(of)) => {
-                if let Some((_, price, _)) = map.makes(&self.units.all[u], d.id) {
-                    self.pay(self.units.all[u].owner, price, line);
-                }
-                self.note(line, &format!("{of}: paid for, not built here"));
-                None
+            (Stage::Going, Some(_)) => {
+                let At::Point(p) = d.at else { return };
+                return self.raises(u, p, line);
             }
             (Stage::Casting(_), _) => return self.effect(&map, u, line),
             (Stage::Ending(_), _) => return self.finish(&map, u, line),
@@ -812,12 +779,12 @@ impl Run<'_> {
     }
 
     /// The card's button lit, what's being made, for the console.
-    pub(super) fn at_it(&self, u: usize) -> (String, Option<String>) {
+    pub(super) fn at_it(&self, u: usize) -> (String, super::making::AtWork) {
         let lit = match self.orders.doing.get(&u) {
             Some(d) => d.lit.clone(),
             None => if self.orders.held.contains(&u) { "CmdHoldPos" } else { "CmdStop" }.into(),
         };
-        (lit, self.orders.making.get(&u).and_then(|m| m.first()).map(|m| m.0.clone()))
+        (lit, self.works.at_work(u, self.timers.clock))
     }
 
     /// The player's: a button of the card by its id, and what it's

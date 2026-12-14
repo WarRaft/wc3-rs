@@ -84,6 +84,11 @@ impl Units {
         &self.selected
     }
 
+    /// Is it made by the code, not the map's own?
+    pub(super) fn codes(&self, u: usize) -> bool {
+        u >= self.own
+    }
+
     /// The selected once all that's asked is done.
     fn to_be(&self) -> &Vec<usize> {
         self.ahead.as_ref().unwrap_or(&self.selected)
@@ -210,10 +215,12 @@ impl<'a> Run<'a> {
                     self.note(line, "where it's made isn't known without the game: in the map's middle here");
                 }
                 let (x, y, a) = (real(2).unwrap_or(0.0), real(3).unwrap_or(0.0), real(4).unwrap_or(270.0));
+                let [x, y] = map.on_grid(&crate::console::units::id_of(id), [x, y]);
                 return Some(Some(match map.made(p, id, [x, y], a) {
                     Some(u) => {
                         self.units.all.push(u);
                         let made = self.units.all.len() - 1;
+                        self.spreads(made);
                         self.crossed();
                         Val::Unit(made)
                     }
@@ -325,6 +332,7 @@ impl<'a> Run<'a> {
                 if dead {
                     (has.at, has.life) = ([real(1)?, real(2)?], has.max[0]);
                     has.mana = map.mana_at_first(has);
+                    self.lives(u);
                     self.crossed();
                 }
                 Some(Val::Bool(dead))

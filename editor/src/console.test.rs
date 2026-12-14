@@ -909,3 +909,94 @@ fn the_fights_are_the_games() {
     assert_eq!(theirs.len(), ours.len());
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
+
+/// What's made as its time comes, as wc3-run's `tests/maps/code-making`
+/// tells of it, against the game's tree (`tests/maps/steps.sh <game> <out>
+/// code-making`, its folder `CODE_MAKING_TREES`): all that's told in its
+/// order, when within half a second; where they stand aside.
+#[test]
+fn the_makings_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_MAKING_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_MAKING_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-making").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..18).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeMaking.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("making-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    let parts = |t: &str| -> Vec<Vec<String>> {
+        let t = t.replace('[', "\n").replace(']', "\n").replace(" (", "\n").replace(')', "\n");
+        // (What's gone has no name there; its worker's, and an acolyte's,
+        // order is over a moment later.)
+        let t = t.replace("made Farm dead", "made dead").replace("made  dead", "made dead").replace("u35/Acolyte 1456,1008 220 Ziggurat", "u35/Acolyte 220 0");
+        let t = t.lines().map(|l| if l.contains("made dead") { l.replace("852024", "0") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        let place = |w: &str| w.split(',').count() == 2 && w.split(',').all(|n| n.parse::<f64>().is_ok());
+        t.lines().map(|l| l.split(' ').filter(|w| !w.is_empty() && !place(w)).map(str::to_string).collect()).filter(|l: &Vec<String>| !l.is_empty()).collect()
+    };
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        let (mut a, mut b) = (parts(g), parts(o));
+        // (A text too long is cut there.)
+        if !g.ends_with(']') {
+            a.pop();
+            b.truncate(a.len());
+        }
+        // (A piece of gold is paid for mending as it's begun: by a turn.)
+        let rich = |w: &String| w.split([',', '/']).map(|n| n.parse::<i64>().ok()).collect::<Option<Vec<_>>>().filter(|n| n.len() == 4);
+        let same = |a: &String, b: &String, far: f64| a == b || rich(a).zip(rich(b)).is_some_and(|(a, b)| a[2..] == b[2..] && (a[0] - b[0]).abs() < 2 && (a[1] - b[1]).abs() < 2) || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(x, y)| (x - y).abs() <= far);
+        let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| a.len() != b.len() || !a.iter().zip(*b).enumerate().all(|(i, (x, y))| same(x, y, if i == 0 { 0.5 } else { 8.0 }))).take(4).collect();
+        if a.len() != b.len() || !odd.is_empty() {
+            differ.push(format!("{} {} {}:\n{}", a.len(), b.len(), &g[..10], odd.iter().map(|(a, b)| format!("    game {}\n    ours {}", a.join(" "), b.join(" "))).collect::<Vec<_>>().join("\n")));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// The panel of a building at work, as wc3-run's `tests/maps/code-queue`
+/// has it selected, against the game's trees (`tests/maps/steps.sh <game>
+/// <out> code-queue`, its folder `CODE_QUEUE_TREES`).
+#[test]
+fn the_panels_at_work_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_QUEUE_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_QUEUE_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-queue").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let mut acts = vec![serde_json::json!({"act": "time", "value": 4.6})];
+    let mut differ = Vec::new();
+    for name in ["trains", "researches", "into", "many", "site", "idle"] {
+        let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeQueue.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+        acts.push(serde_json::json!({"act": "time", "value": 4.0}));
+        let ours = view(&game, &map, None, "", "", Some(&moves));
+        let tree: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join(format!("{name}.json"))).unwrap()).unwrap();
+        let nodes = ours["nodes"].as_array().unwrap();
+        // The icons asked for, the biggest first: they've no names.
+        let at = |f: &Value, up: &dyn Fn(&Value) -> bool| up(f);
+        let icons = |all: &[Value], class: &str| -> Vec<String> {
+            let by: std::collections::HashMap<String, &Value> = all.iter().enumerate().map(|(i, f)| (f["id"].as_u64().map_or(i.to_string(), |i| i.to_string()), f)).collect();
+            all.iter()
+                .filter_map(|f| {
+                    let on = by.get(&f["parent"].as_u64()?.to_string())?;
+                    let file = f["textures"][0]["file"].as_str().or(f["draw"]["file"].as_str())?;
+                    let there = on["visible"].as_bool() != Some(false) && (on["class"] == class || on["kind"] == class) && by.get(&on["parent"].as_u64()?.to_string()).is_some_and(|p| at(p, &|p| p["visible"].as_bool() != Some(false)));
+                    let rect: Vec<i64> = on["rect"].as_array()?.iter().map(|v| (v.as_f64().unwrap() * 500.0).round() as i64).collect();
+                    there.then(|| format!("{} {rect:?}", file.to_ascii_lowercase().rsplit(['\\', '/']).next().unwrap()))
+                })
+                .collect()
+        };
+        let (a, b) = (icons(&tree, "CTrainableButton"), icons(nodes, "CTrainableButton"));
+        if name != "idle" && a != b {
+            differ.push(format!("{name}: icons\n    game {a:?}\n    ours {b:?}"));
+        }
+        // (A panel not shown isn't made here; whose peon's idle by then.)
+        let skip = |k: &str| k == "ConsoleUI 0" && name == "site" || k.starts_with("SimpleInfoPanel") || k.starts_with("SimpleBuildTime") && name == "idle" || name == "idle" && k.starts_with("SimpleBuild");
+        differ.extend(differing(name, &tree, nodes, &skip));
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
