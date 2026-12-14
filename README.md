@@ -1692,10 +1692,11 @@ strike out what's done:
 
 Left of 2, small: scene 16 of `code-formation` (four on patrol through one
 another), all the same to tick 205 of it. There the third turns back at
-about -470, 6 (tick 199, as many cells looked at, 19): the game's goes by the
-corner of the first cell, 50.5, 64.5, ours straight on to the part's end, as
-nothing's between. So `Path_Visible` sees something there by that place;
-which isn't found. Next: a probe in it (0x6F49BEE0) at that tick. Two checks
+about -470, 6 (tick 199, as many cells looked at, 19): the game's goes, by
+where it's seen at (told each 0.1 s), by about the first cell's middle, 50.5,
+64.5, ours straight on to the part's end, as
+nothing's between. Perhaps `Path_Visible` sees something in the way
+there; it isn't checked. Next: a probe in it (0x6F49BEE0) at that tick. Two checks
 were let looser by 2: `code-spells`' step 2 (whom one waits for in the crowd:
 a cast 0.97 s later, 1 s allowed), `code-crowds` (two 31.8 apart in one
 picture, 30 allowed; the game's nearest are 35.6).
