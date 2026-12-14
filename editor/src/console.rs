@@ -29,6 +29,8 @@ use crate::types::Types;
 mod orders;
 #[path = "console.fights.rs"]
 mod fights;
+#[path = "console.casts.rs"]
+pub(crate) mod casts;
 #[path = "console.making.rs"]
 pub(crate) mod making;
 #[path = "console.units.rs"]
@@ -148,6 +150,11 @@ struct Now {
     lit: Option<String>,
     /// What's made in it.
     work: crate::moves::making::AtWork,
+    /// What spells have left on it.
+    under: Vec<casts::Under>,
+    /// Summoned; an image: the part of its damage it does.
+    summoned: bool,
+    image: Option<f64>,
 }
 
 impl Placed {
@@ -1097,7 +1104,7 @@ impl Screen<'_> {
     }
 
     fn invulnerable(&self, u: &Placed) -> bool {
-        self.map.abilities(u).iter().any(|a| self.map.code(a) == "Avul")
+        self.map.abilities(u).iter().any(|a| self.map.code(a) == "Avul") || u.now.under.iter().any(|b| b.safe)
     }
 
     /// The info panel: the unit's name, its damage, armor, what else it

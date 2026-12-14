@@ -65,13 +65,13 @@ impl Run<'_> {
         let first = v.first().cloned().flatten();
         Some(match name {
             "ConvertAttackType" | "ConvertDamageType" | "ConvertWeaponType" => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
-            "GetEventDamage" | "GetEventDamageSource" | "GetLearnedSkill" | "GetLearnedSkillLevel" | "GetTrainedUnitType" | "GetTrainedUnit" | "GetResearched" => {
+            "GetEventDamage" | "GetEventDamageSource" | "GetLearnedSkill" | "GetLearnedSkillLevel" | "GetTrainedUnitType" | "GetTrainedUnit" | "GetResearched" | "GetSummonedUnit" | "GetSummoningUnit" => {
                 let now = self.events.now();
                 match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
                     Some((_, v)) => Some(v.clone()),
                     None if now.is_some_and(|n| n.made) || !self.events.playing => None,
                     None if name == "GetEventDamage" => Some(Val::Real(0.0)),
-                    None if matches!(name, "GetEventDamageSource" | "GetTrainedUnit") => Some(Val::Null),
+                    None if matches!(name, "GetEventDamageSource" | "GetTrainedUnit" | "GetSummonedUnit" | "GetSummoningUnit") => Some(Val::Null),
                     None => Some(Val::Int(0)),
                 }
             }
@@ -202,6 +202,8 @@ impl Run<'_> {
         let was = self.eaten();
         let me = &mut self.units.all[to];
         me.life = (me.life - much).min(me.max[0]);
+        self.wakes_up(to);
+        let me = &mut self.units.all[to];
         if me.life <= super::healing::DEAD {
             me.life = 0.0;
             self.killed(to, blow.by, line);
@@ -211,7 +213,7 @@ impl Run<'_> {
     }
 
     /// One killed by another: the experience, the bounty, its death told.
-    fn killed(&mut self, u: usize, by: usize, line: usize) {
+    pub(super) fn killed(&mut self, u: usize, by: usize, line: usize) {
         self.lost(u);
         if let Some(map) = self.defs.map() {
             self.experience(map, u, by, line);

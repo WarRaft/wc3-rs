@@ -19,7 +19,7 @@ impl Map {
 
     /// Is it invulnerable?
     pub(crate) fn safe(&self, u: &Stands) -> bool {
-        self.abilities(u.placed()).iter().any(|a| self.code(a) == "Avul")
+        self.abilities(u.placed()).iter().any(|a| self.code(a) == "Avul") || u.placed().now.under.iter().any(|b| b.safe)
     }
 
     /// The upgrade its armor's of.
@@ -32,7 +32,7 @@ impl Map {
         let p = u.placed();
         let n = |key: &str| f64::from(self.number(Kind::Unit, &p.id, key));
         let agility = self.stats(p).map_or(0.0, |s| f64::from(self.constant("AgiDefenseBase", -2.0)) + (s[1] + self.more(p, 1)) as f64 * f64::from(self.constant("AgiDefenseBonus", 0.3)));
-        n("def") + n("defup") * level as f64 + agility + self.bonus(p, "AIde") as f64
+        n("def") + n("defup") * level as f64 + agility + self.bonus(p, "AIde") as f64 + self.added(u, |b| b.armor)
     }
 
     /// How much of damage done is taken: by the armor's kind, its amount.
@@ -43,7 +43,7 @@ impl Map {
             return 0.0;
         }
         let kind = self.text(Kind::Unit, &u.placed().id, "deftype").to_ascii_lowercase();
-        let by = ARMORS.iter().position(|k| *k == kind).and_then(|i| self.one_of(&format!("DamageBonus{attack}"), i)).unwrap_or(1.0);
+        let by = ARMORS.iter().position(|k| *k == kind).and_then(|i| self.one_of(&format!("DamageBonus{attack}"), i)).unwrap_or(1.0) * self.through(u, attack);
         if damage != Some(4) {
             return by;
         }
@@ -54,6 +54,9 @@ impl Map {
 
     /// Which of its attacks is for this one; None: none is.
     pub(crate) fn weapon(&self, u: &Stands, to: &Stands) -> Option<u32> {
+        if self.ethereal(to) && !self.attack_kind(u, 1).is_some_and(|k| k == 4) {
+            return None;
+        }
         let kind = self.aimed_as(to);
         self.attacks(&u.placed().id).into_iter().find(|n| self.list(Kind::Unit, &u.placed().id, &format!("targs{n}")).iter().any(|t| t == kind))
     }
@@ -90,7 +93,7 @@ impl Map {
         let p = u.placed();
         let agility = self.stats(p).map_or(0.0, |s| (s[1] + self.more(p, 1)) as f64 * f64::from(self.constant("AgiAttackSpeedBonus", 0.02)));
         let items: f64 = self.adding(p).filter(|a| self.code(a) == "AIas").map(|a| f64::from(self.number(Kind::Ability, &a, "dataa1"))).sum();
-        (1.0 + agility + items).clamp(0.2, 5.0)
+        (1.0 + agility + items + self.added(u, |b| b.haste)).clamp(0.2, 5.0)
     }
 
     /// The upgrade its attack's of.
@@ -109,7 +112,9 @@ impl Map {
         let p = u.placed();
         let main = ["STR", "AGI", "INT"].iter().position(|m| self.text(Kind::Unit, &p.id, "primary").eq_ignore_ascii_case(m));
         let stat = self.stats(p).zip(main).map_or(0.0, |(s, i)| (s[i] + self.more(p, i)) as f64 * f64::from(self.constant("StrAttackBonus", 1.0)));
-        self.weapons(u, "dmgplus", n) + (self.weapons(u, "dice", n) + level as f64) * (self.weapons(u, "sides", n) + 1.0) / 2.0 + stat + self.bonus(p, "AIat") as f64
+        let own = self.weapons(u, "dmgplus", n) + (self.weapons(u, "dice", n) + level as f64) * (self.weapons(u, "sides", n) + 1.0) / 2.0 + stat;
+        let all = own * (1.0 + self.added(u, |b| b.much)).max(0.0) + self.bonus(p, "AIat") as f64 + self.added(u, |b| b.flat);
+        all * self.image(u).unwrap_or(1.0)
     }
 
     /// `ATTACK_TYPE_...` of it.
@@ -153,9 +158,17 @@ impl Map {
     pub(crate) fn burning(&self, u: &Stands) -> Option<(String, [f64; 3])> {
         let p = u.placed();
         let learned = self.list(Kind::Unit, &p.id, "heroabillist").into_iter().filter(|a| self.learned(p, a) > 0);
-        let a = self.abilities(p).into_iter().chain(learned).find(|a| self.code(a) == "AEim" && self.is_on(u, a))?;
-        let of = ["dataa", "datab", "area"].map(|k| self.at_level(u, &a, k));
+        let a = self.abilities(p).into_iter().chain(learned).find(|a| self.code(a) == "AEim" && self.is_on(u, a) || matches!(self.code(a), "Apig" | "ANpi"))?;
+        let mut of = ["dataa", "datab", "area"].map(|k| self.at_level(u, &a, k));
+        if self.code(&a) != "AEim" {
+            of[1] = 0.0;
+        }
         Some((a, of))
+    }
+
+    /// Does it burn all the time (an infernal)?
+    pub(crate) fn always_burns(&self, u: &Stands) -> bool {
+        self.list(Kind::Unit, u.placed().kind_id(), "abillist").iter().any(|a| matches!(self.code(a), "Apig" | "ANpi"))
     }
 
     /// It's out, its mana spent.

@@ -31,7 +31,8 @@ impl Map {
     }
 
     pub(crate) fn fights(&self, u: &Stands) -> bool {
-        !self.attacks(&u.placed().id).is_empty()
+        // (What carries others in it doesn't by itself.)
+        !self.attacks(&u.placed().id).is_empty() && !self.abilities(u.placed()).iter().any(|a| self.code(a) == "Abun")
     }
 
     /// How far it hits.
@@ -61,6 +62,14 @@ impl Map {
     /// is of its data.
     fn order_text(&self, ability: &str, key: &str) -> &str {
         let own = if key == "order" && self.code(ability) == "ANcl" { self.text(Kind::Ability, ability, "dataf1") } else { "" };
+        // (What the game goes by; the file's are the editor's, and were
+        // given others.)
+        let own = match self.code(ability) {
+            "ANlm" if key == "order" => "lavamonster",
+            "AUin" if key == "order" => "dreadlordinferno",
+            "AHdr" if key == "order" => "drain",
+            _ => own,
+        };
         if own.is_empty() { self.text(Kind::Ability, ability, key) } else { own }
     }
 
@@ -188,7 +197,7 @@ impl Map {
         let (built, flies) = (self.built(to), self.is_type(to, 3));
         let hero = is_hero(&to.placed().id);
         (to.life > 0.0 || has(&["dead"]))
-            && of(&[(owned, &["player"]), (friend, &["friend", "allies"]), (!friend, &["enemies", "enemy"]), (neutral(to.owner as u32), &["neutral"])])
+            && of(&[(owned, &["player"]), (friend, &["friend", "allies"]), (!friend, &["enemies", "enemy"]), (!friend && !has(&["enemies", "enemy"]) || neutral(to.owner as u32), &["neutral"])])
             && of(&[(built, &["structure"]), (flies, &["air"]), (!built && !flies, &["ground"]), (false, &["tree", "debris", "item", "wall", "ward"])])
             && of(&[(hero, &["hero"]), (!hero, &["nonhero"])])
             && of(&[(is("mechanical"), &["mechanical"]), (!is("mechanical") && !built, &["organic"])])

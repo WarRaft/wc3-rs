@@ -24,6 +24,7 @@ AEtq I +dur
 AHav I! unfinished
 AHbn T
 AHbz P +dataa*cast
+AHdr T +dur
 AHds I!
 AHfa T
 AHfs P +cast
@@ -52,6 +53,7 @@ ANhs P +5.88
 ANht I
 ANia T +1.04
 ANin P
+ANlm I
 ANmo P +dur
 ANmr T
 ANpa T

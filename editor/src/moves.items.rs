@@ -319,7 +319,7 @@ impl Run<'_> {
             let t = &mut self.items.all[i];
             (t.taking, t.spent) = (false, true);
             for a in map.item_abilities(&self.item(i).id.clone()) {
-                self.item_does(map, u, &a, line);
+                self.item_does(map, u, &a, At::Nothing, line);
             }
             return true;
         }
@@ -486,7 +486,7 @@ impl Run<'_> {
     }
 
     /// What an item's ability does, where the game's tables say it all.
-    pub(super) fn item_does(&mut self, map: &Map, u: usize, ability: &str, line: usize) {
+    pub(super) fn item_does(&mut self, map: &Map, u: usize, ability: &str, at: At, line: usize) {
         let code = map.code_of(ability).to_string();
         let [a, b, c] = ["dataa", "datab", "datac"].map(|f| map.at_level(&self.units.all[u], ability, f));
         let mends = match code.as_str() {
@@ -540,6 +540,7 @@ impl Run<'_> {
             "AImi" => map.more_life(me, a as i64),
             "AIgo" => self.pay(owner, [-(a as i64), 0], line),
             "AIlu" => self.pay(owner, [0, -(a as i64)], line),
+            _ if self.casts(map, u, ability, at, line) => {}
             _ => self.note(line, &format!("{}: what it does isn't followed here, but its events, its charges and its cooldown", map.ability_name(ability))),
         }
     }

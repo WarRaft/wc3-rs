@@ -126,6 +126,12 @@ impl Run<'_> {
         {
             return self.mends_now(u, &of, w, line);
         }
+        if map.muted(&self.units.all[u]) {
+            _ = self.orders.doing.remove(&u);
+            return;
+        }
+        self.seen(u);
+        let Some(d) = self.orders.doing.get_mut(&u) else { return };
         let how = How::of(map, &of);
         d.open = !how.quiet;
         self.tell_spell(CHANNEL, u, &of, at, line);
@@ -135,10 +141,14 @@ impl Run<'_> {
             return self.tell_spell(FINISH, u, &of, At::Nothing, line);
         }
         self.tell_spell(CAST, u, &of, at, line);
-        let after = self.timers.clock + map.casting(&self.units.all[u])[0];
+        let me = &self.units.all[u];
+        // (Blink is as quick as its data says.)
+        let point = map.casting(me)[0];
+        let after = self.timers.clock + if map.code_of(&of) == "AEbl" { point.min(map.at_level(me, &of, "dur")) } else { point };
         if how.at_once {
             self.tell_spell(EFFECT, u, &of, at, line);
             self.spend(map, u, &of);
+            self.cast_does(map, u, &of, at, line);
             if self.at_same(u, n) {
                 self.finish(map, u, line);
             }
@@ -184,7 +194,7 @@ impl Run<'_> {
             return self.finish(map, u, line);
         }
         self.spend_item(map, u, i, &of);
-        self.item_does(map, u, &of, line);
+        self.item_does(map, u, &of, d.at, line);
         let ends = How::of(map, &of).ends.map_or(0.0, |e| e.split('*').map(|f| f.parse().unwrap_or_else(|_| map.at_level(&self.units.all[u], &of, f))).product::<f64>());
         if !self.at_same(u, d.n) {
             return self.used(u, i, line);
@@ -195,6 +205,14 @@ impl Run<'_> {
         if ends <= 0.0 {
             self.finish(map, u, line);
         }
+    }
+
+    /// What a spell does.
+    fn cast_does(&mut self, map: &Map, u: usize, of: &str, at: At, line: usize) {
+        if !self.there_is(u) || self.casts(map, u, of, at, line) || How::of(map, of).quiet || map.code_of(of) == "ANcl" {
+            return;
+        }
+        self.note(line, &format!("{}: what it does isn't followed here, but its events, its mana and its cooldown", map.ability_name(of)));
     }
 
     /// Its effect: none, if what it's for is dead by now.
@@ -212,6 +230,7 @@ impl Run<'_> {
         }
         self.tell_spell(EFFECT, u, &of, d.at, line);
         self.spend(map, u, &of);
+        self.cast_does(map, u, &of, d.at, line);
         if !self.at_same(u, d.n) {
             return;
         }

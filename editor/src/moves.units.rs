@@ -60,7 +60,7 @@ pub(super) fn of_unit(event: Option<i64>, name: &str, u: usize) -> Vec<(&'static
 }
 
 /// What changes a unit, not followed here.
-const CHANGES: [&str; 4] = ["UnitAddType", "UnitRemoveType", "ShowUnit", "UnitApplyTimedLife"];
+const CHANGES: [&str; 3] = ["UnitAddType", "UnitRemoveType", "ShowUnit"];
 
 /// How many can be selected.
 const MOST: usize = 12;
@@ -313,7 +313,11 @@ impl<'a> Run<'a> {
             }
             "UnitAddAbility" => Some(Val::Bool(map.give(has, int(1)?))),
             "UnitRemoveAbility" => {
-                let took = map.take(has, int(1)?);
+                let id = crate::console::units::id_of(int(1)?);
+                if self.lifts(u, |b| b.buff == id) {
+                    return Some(Some(Val::Bool(true)));
+                }
+                let took = map.take(&mut self.units.all[u], int(1)?);
                 if took {
                     self.taken(u, int(1)?, line);
                 }
@@ -390,7 +394,29 @@ impl<'a> Run<'a> {
                 let owner = has.owner;
                 player(1).map(|p| Val::Bool(self.friends(owner, p) == (name == "IsUnitAlly")))
             },
-            "IsUnitHidden" | "IsUnitIllusion" => Some(Val::Bool(false)),
+            "IsUnitHidden" => Some(Val::Bool(false)),
+            "IsUnitIllusion" => Some(Val::Bool(map.image(has).is_some())),
+            "IsUnitInvisible" => {
+                let owner = has.owner;
+                let unseen = map.unseen(has);
+                player(1).map(|p| Val::Bool(unseen && !self.friends(owner, p)))
+            }
+            "UnitApplyTimedLife" => {
+                self.lives_for(u, real(2)?);
+                None
+            }
+            "UnitRemoveBuffs" | "UnitRemoveBuffsEx" => {
+                let on = |i: usize| matches!(v.get(i), Some(Some(Val::Bool(true))));
+                let (good, bad) = (on(1), on(2));
+                self.lifts(u, |b| if b.bad { bad } else { good });
+                None
+            }
+            "UnitHasBuffsEx" | "UnitCountBuffsEx" => {
+                let on = |i: usize| matches!(v.get(i), Some(Some(Val::Bool(true))));
+                let (good, bad) = (on(1), on(2));
+                let many = map.many_buffs(has, good, bad);
+                Some(if name == "UnitHasBuffsEx" { Val::Bool(many > 0) } else { Val::Int(many) })
+            }
             "IsUnit" => unit(1).map(|w| Val::Bool(u == w)),
             "IsUnitSelected" => {
                 // (One let go is till its turn comes, and as it's told.)

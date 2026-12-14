@@ -1000,3 +1000,62 @@ fn the_panels_at_work_are_the_games() {
     }
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
+
+/// What abilities do, as wc3-run's `tests/maps/code-casts` tells of it,
+/// against the game's tree (`tests/maps/steps.sh <game> <out> code-casts`,
+/// its folder `CODE_CASTS_TREES`): what changes, when within an eighth of
+/// a second. What's dice there, what only flickers stand aside.
+#[test]
+fn the_casts_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_CASTS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_CASTS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-casts").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..43).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeCasts.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+    let last = (1..).map_while(|i| std::fs::read(trees.join(format!("casts-{i}.json"))).ok()).last().unwrap();
+    let theirs: Vec<Value> = serde_json::from_slice(&last).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    let told = |t: &str| -> Vec<(f64, String)> {
+        let code = &t[..4];
+        let mut out = Vec::new();
+        for part in t.split('(').skip(1) {
+            let (when, what) = part.split(')').next().unwrap_or("").split_once(' ').unwrap_or(("", ""));
+            // (A wave's buff, a fire's, a quake's: seen for a moment.)
+            let flickers = what == "endcast" && ["ANcs", "ANhs"].contains(&code) || what.starts_with("died Spirit") || part.starts_with("40.00") || code == "AUin" && what.starts_with("d life") || code == "AOmi" && (what.starts_with("c at") || what.starts_with("summon  ")) || ["BOsh", "BUcs", "BNbf", "BHfs", "BOea", "BNhs", "BUsp"].iter().any(|b| what.ends_with(b)) || code == "Alsh" && !what.starts_with('a') && what.contains("Blsh");
+            // (Where the summoned and the moved come is by who's in the way.)
+            let what = if what.starts_with("summon") { what.rsplitn(3, ' ').nth(2).unwrap_or(what) } else { what.split(" at ").next().unwrap_or(what) };
+            if !flickers {
+                out.push((when.parse().unwrap_or(-1.0), what.to_string()));
+            }
+        }
+        out
+    };
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours).filter(|(g, _)| !g.starts_with("AHre") && !g.starts_with("Ahea")) {
+        // (One dead is needed; what heals by itself isn't here.)
+        // (What's struck by chance, an attack's dice.)
+        let chance = ["AEsf", "ANmo", "ANcr", "AEme", "ANrg", "AHpx", "AOmi"].contains(&&g[..4]);
+        let (a, mut b) = (told(g), told(o));
+        let number = |t: &str| t.rsplit_once(' ').and_then(|(w, n)| Some((w.to_string(), n.parse::<f64>().ok()?)));
+        let same = |a: &str, b: &str| a == b || number(a).zip(number(b)).is_some_and(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() <= if a.0.ends_with("speed") { 2.0 } else { 0.6 });
+        let mut left: Vec<String> = Vec::new();
+        let dice = |t: &str| chance && (t.starts_with("a ") || t.starts_with("b ") || t.starts_with("d ") || t.starts_with("died"));
+        for (when, what) in a {
+            match b.iter().position(|o| same(&what, &o.1) && (o.0 - when).abs() < 0.126) {
+                Some(i) => _ = b.remove(i),
+                None => if !dice(&what) { left.push(format!("no {when} {what}")) },
+            }
+        }
+        left.extend(b.iter().filter(|o| !dice(&o.1)).map(|o| format!("more {} {}", o.0, o.1)));
+        if !left.is_empty() {
+            differ.push(format!("{left:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}

@@ -150,7 +150,7 @@ impl Run<'_> {
             let moves = self.mending(map, u).then(|| self.rates(map, u, night));
             let me = &self.units.all[u];
             moves.is_some_and(|r| r[0] < 0.0 || r[0] > 0.0 && me.life < me.max[0] || r[1] > 0.0 && me.mana < me.max[1])
-        }) || !self.healing.pours.is_empty() || self.anyone_fights() || self.works.go_on()
+        }) || !self.healing.pours.is_empty() || self.anyone_fights() || self.works.go_on() || self.casts_go_on()
     }
 
     /// How long a day is in seconds, in hours; its dawn, its dusk.

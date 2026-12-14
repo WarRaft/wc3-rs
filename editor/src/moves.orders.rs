@@ -483,7 +483,11 @@ impl Run<'_> {
                 self.take_up(u, Doing { of: Some(ability.clone()), ..Doing::told(id) }, line);
                 self.cast_now(map, u, line);
             }
-            if self.current(u) == id {
+            // (Back to its own shape.)
+            if way == Way::Off {
+                self.shapes_back(map, u, &ability);
+            }
+            if self.current(u) == id && !self.orders.doing.get(&u).is_some_and(|d| d.open) {
                 self.orders.doing.remove(&u);
             }
             return true;
@@ -522,9 +526,6 @@ impl Run<'_> {
             // (Taken with nothing, it does nothing.)
             self.orders.doing.remove(&u);
             return true;
-        }
-        if map.mending(&ability).is_none() {
-            self.note(line, &format!("{}: what it does isn't followed here, but its events, its mana and its cooldown", map.ability_name(&ability)));
         }
         // (There, faced already: cast where it's ordered.)
         if at == At::Nothing || self.orders.doing.get(&u).is_some_and(|d| self.way_left(u, d) <= 0.0 && self.turn_left(u, d).abs() < FACED) {
@@ -605,6 +606,7 @@ impl Run<'_> {
         self.orders.held.remove(&u);
         self.work_over(u, line);
         self.burns(u, false);
+        self.casts_over(u);
         self.no_more(u);
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
             self.tell_order(u, UNDEFEND, At::Nothing, line);
@@ -636,12 +638,12 @@ impl Run<'_> {
     pub(super) fn next_done(&self) -> Option<(usize, f64)> {
         let now = self.timers.clock;
         let map = self.defs.map()?;
-        let going = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter_map(|(u, d)| {
+        let going = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u) && !map.stunned(&self.units.all[**u])).filter_map(|(u, d)| {
             Some((*u, match d.stage {
                 Stage::There => return None,
                 Stage::Turning(t) | Stage::Casting(t) | Stage::Ending(t) => t,
                 Stage::Going => {
-                    let speed = map.speed(&self.units.all[*u]);
+                    let speed = map.walks(&self.units.all[*u]);
                     let left = self.way_left(*u, d);
                     if left <= 0.0 { if d.of.is_none() && d.item.is_some() { now.max(d.from) } else { now } } else if speed > 0.0 { now.max(d.from) + left / speed } else { return None }
                 }
@@ -683,7 +685,7 @@ impl Run<'_> {
         for (u, to, near, from) in self.chased(map) {
             let at = self.units.all[u].at;
             let way = (to[0] - at[0]).hypot(to[1] - at[1]);
-            let step = (map.speed(&self.units.all[u]) * (then - was.max(from)).max(0.0)).min(way - near);
+            let step = (map.walks(&self.units.all[u]) * (then - was.max(from)).max(0.0)).min(way - near);
             if step > 0.0 {
                 let me = &mut self.units.all[u];
                 me.at = [at[0] + (to[0] - at[0]) * step / way, at[1] + (to[1] - at[1]) * step / way];
@@ -693,7 +695,7 @@ impl Run<'_> {
         for (u, d) in going {
             let left = self.way_left(u, &d);
             let goal = self.goal(u, &d);
-            let step = (map.speed(&self.units.all[u]) * (to - was.max(d.from)).max(0.0)).min(left);
+            let step = (map.walks(&self.units.all[u]) * (to - was.max(d.from)).max(0.0)).min(left);
             let at = self.units.all[u].at;
             let all = (goal[0] - at[0]).hypot(goal[1] - at[1]);
             if step <= 0.0 || all <= 0.0 {

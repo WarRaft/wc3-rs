@@ -296,7 +296,7 @@ impl Map {
     /// Something of a unit changed: its life and mana stay as great a part
     /// of what they can be, whole, or (`grows`: a level, a lasting bonus) have as
     /// much added as that has.
-    fn changed(&self, s: &mut Stands, grows: bool, change: impl FnOnce(&mut Placed)) {
+    pub(super) fn changed(&self, s: &mut Stands, grows: bool, change: impl FnOnce(&mut Placed)) {
         change(&mut s.placed);
         let most = self.life_and_mana(&s.placed).map(|m| m[1] as f64);
         let dead = s.life <= 0.0;
@@ -563,7 +563,12 @@ impl Map {
             7 => fights(&melee),
             8 => fights(&|n| !melee(n)),
             9 => of("giant"),
-            10 => of("summoned"),
+            10 => of("summoned") || u.placed.now.summoned,
+            11 => u.placed.now.under.iter().any(|b| b.stuns),
+            13 => u.placed.now.under.iter().any(|b| b.roots),
+            22 => u.placed.now.under.iter().any(|b| b.shape.is_some()),
+            23 => u.placed.now.under.iter().any(|b| b.sleeps),
+            25 => self.ethereal(u),
             14 => of("undead"),
             15 => of("mechanical"),
             16 => of("peon"),
@@ -613,7 +618,7 @@ impl Map {
         if let Some(a) = u.placed.unit.abilities.iter().find(|a| a.0.to_string() == id) {
             return i64::from(a.2);
         }
-        i64::from(self.abilities(&u.placed).iter().any(|a| a == id || self.code(a) == id))
+        i64::from(self.has_buff(&u.placed, id) || self.abilities(&u.placed).iter().any(|a| a == id || self.code(a) == id))
     }
 
     pub(crate) fn ability_level(&self, u: &Stands, id: i64) -> i64 {
@@ -624,7 +629,7 @@ impl Map {
         // (Of several boots, the best.)
         let boots = self.adding(&u.placed).filter(|a| self.code(a) == "AIms").map(|a| self.number(Kind::Ability, &a, "dataa1")).fold(0.0, f32::max);
         let own = u.speed.unwrap_or_else(|| f64::from(self.number(Kind::Unit, &u.placed.id, "spd")));
-        if own > 0.0 { own + f64::from(boots) } else { own }
+        self.slowed(u, if own > 0.0 { own + f64::from(boots) } else { own })
     }
 
     pub(crate) fn default_speed(&self, u: &Stands) -> f64 {

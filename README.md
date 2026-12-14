@@ -1669,10 +1669,9 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. What abilities do: only told, with their mana and cooldown (items' life,
-   mana, stats and such are done). Buffs, summons, another type (militia, a
-   phoenix's egg); the end of Cluster Rockets and such by their data,
-   chemical rage's second EFFECT, `GetSpellAbility`.
+1. What the abilities not there yet do ([Casts](#reference), noted as
+   they're cast); one stunned given an order; the buffs' icons in the
+   panel; a militia, a phoenix's egg; what's cast by itself (Heal).
 2. Items: shops, what needs a corpse, where a town portal takes to.
 3. Visibility and fog by place, cameras' places.
 
@@ -1932,8 +1931,36 @@ laboratory's Reveal is grey with units near.
   held; "Disable Other Abilities" locks it. Each ability's own way (`now`,
   `self`, `quiet`, `+time`) is in `ability-orders.txt`, measured. Checked:
   `code-spells` (`CODE_SPELLS_TREES`). Not there: Cluster
-  Rockets' and such ends by their data (seconds measured), chemical rage's
-  second EFFECT, `GetSpellAbility`.
+  Rockets' and such ends by their data (seconds measured),
+  `GetSpellAbility`.
+  **Casts** (`moves.casts.rs`, `console.casts.rs`): what a spell does, by
+  what its ability works by (`code`) and its data, at its level; so a
+  custom ability made of one has it too, an item's as well. As 1.26a:
+  - At once or as what's thrown comes (`Missilespeed`): damage (spells',
+    magic's, by the armor), healing (on one ethereal 1.66 of it), mana
+    burned; a wave reaches each as it comes there; a chain goes on each
+    0.25 s, the healing one to the most hurt.
+  - Left on a unit: one of an ability at a time, its buff (what
+    `GetUnitAbilityLevel` answers to), for its `Dur`, a hero `HeroDur`:
+    slower (from 150) and quicker (to 400), stunned, held, silenced, an
+    animal (its speed), ethereal, safe, unseen till it attacks or casts;
+    damage each second, the first at once or a second on. Shadow Strike's
+    slow wears off each second, Doom's is till death and makes its demon,
+    one asleep wakes as it's hurt.
+  - Held (Blizzard, Earthquake, Drain Life): over with what's cast. Where
+    a star or a lightning falls is the game's dice: each in turn here,
+    noted.
+  - Summoned: told (`..._SUMMON`), in front of its caster by the
+    ability's area where it's free, or where it's told; it dies as its
+    time's over (`UnitApplyTimedLife` too). An infernal lands 1 s after
+    it's told.
+  - Another shape (Metamorphosis, Chemical Rage, Robo-Goblin): another type
+    after `Dur`, for `HeroDur` if it has one; Chemical Rage's EFFECT is told
+    again as it's over.
+  - An ability's order isn't always what `Order` says: the Lava Spawn's is
+    `lavamonster`, Inferno's `dreadlordinferno`, Drain Life's `drain`.
+  Not done is noted as it's cast. Checked: `code-casts` (60 abilities,
+  `CODE_CASTS_TREES`).
   **Places** (`moves.places.rs`): locations, rects, regions, the map's own
   `gg_rct_...`, bounds, start locations, `GetLocationZ` by its terrain,
   and every `...Loc` native that's followed as its x, y one; a building's

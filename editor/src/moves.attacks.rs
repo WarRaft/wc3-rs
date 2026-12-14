@@ -151,8 +151,13 @@ impl Run<'_> {
                 self.look_round(map, u, line);
             }
         }
+        for u in 0..self.units.all.len() {
+            if !self.attacks.burns.contains_key(&u) && self.there_is(u) && map.always_burns(&self.units.all[u]) {
+                self.burns(u, true);
+            }
+        }
         for u in self.attacks.burns.keys().copied().collect::<Vec<_>>() {
-            if self.units.all[u].mana <= 0.0 {
+            if self.units.all[u].mana <= 0.0 && !map.always_burns(&self.units.all[u]) {
                 self.attacks.burns.remove(&u);
                 map.douse(&mut self.units.all[u]);
             }
@@ -163,9 +168,10 @@ impl Run<'_> {
     fn idles(&self, map: &Map, u: usize) -> bool {
         let idle = match self.orders.doing.get(&u) {
             None => true,
+            Some(d) if d.open => false,
             Some(d) => d.id == 0 || matches!((d.id, d.at), (super::orders::ATTACK | super::orders::PATROL | super::orders::PATROLLING, At::Point(_))),
         };
-        idle && !self.works.busy(u) && !self.works.inside(u) && self.there_is(u) && !self.attacks(u) && !self.orders.paused.contains_key(&u) && map.fights(&self.units.all[u]) && !map.is_type(&self.units.all[u], 16)
+        idle && !self.works.busy(u) && !self.works.inside(u) && self.there_is(u) && !self.attacks(u) && !map.stunned(&self.units.all[u]) && !map.disarmed(&self.units.all[u]) && !self.orders.paused.contains_key(&u) && map.fights(&self.units.all[u]) && !map.is_type(&self.units.all[u], 16)
     }
 
     /// How far apart they are, edge to edge.
@@ -309,6 +315,13 @@ impl Run<'_> {
             At::Point(p) => p,
             _ => return self.over(u, line),
         };
+        let kept = self.kept_till(u);
+        if kept > now + 1e-6 && !matches!(f.phase, Phase::After(_)) {
+            if let Some(f) = self.attacks.all.get_mut(&u) {
+                f.phase = Phase::Seeks(kept);
+            }
+            return;
+        }
         let me = &self.units.all[u];
         let n = if let At::Unit(w) = f.foe { map.weapon(me, &self.units.all[w]) } else { Some(1) };
         let Some(n) = n else { return self.over(u, line) };
@@ -349,7 +362,7 @@ impl Run<'_> {
                 if f.own && self.orders.held.contains(&u) || !map.goes(me) {
                     return self.over(u, line);
                 }
-                let speed = map.speed(me);
+                let speed = map.walks(me);
                 if speed <= 0.0 {
                     return self.over(u, line);
                 }
@@ -382,6 +395,7 @@ impl Run<'_> {
         let me = &self.units.all[u].clone();
         let more = map.arms(me).map_or(0, |id| map.tech(me.owner, crate::console::units::number_of(&id), &self.players.techs).1);
         let blow = Blow { by: u, much: map.blow(me, n, more), attack: map.attack_kind(me, n), damage: Some(4) };
+        self.seen(u);
         if map.rolls(me, n) {
             self.note(line, "an attack's damage is the game's dice: the middle of it here");
         }
@@ -444,6 +458,10 @@ impl Run<'_> {
         } else {
             self.attacks.burns.remove(&u);
         }
+    }
+
+    pub(super) fn burns_from(&mut self, u: usize, after: f64) {
+        self.attacks.burns.insert(u, (self.timers.clock + after, true));
     }
 
     /// The mana it takes a second.

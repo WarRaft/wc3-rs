@@ -52,6 +52,8 @@ mod fights;
 pub(crate) mod making;
 #[path = "moves.attacks.rs"]
 mod attacks;
+#[path = "moves.casts.rs"]
+mod casts;
 #[path = "moves.items.rs"]
 mod items;
 #[path = "moves.places.rs"]
@@ -543,6 +545,8 @@ struct Scope {
 /// The program being run.
 struct Run<'a> {
     functions: &'a [Func],
+    /// Which of them a name may mean, in their order.
+    named: HashMap<String, Vec<usize>>,
     /// Which of them make frames or place them.
     touching: Vec<bool>,
     /// By their names, a library's private ones with its name before.
@@ -580,6 +584,7 @@ struct Run<'a> {
     fights: fights::Fights,
     works: making::Works,
     attacks: attacks::Attacks,
+    casts: casts::Casts,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -592,6 +597,13 @@ struct Run<'a> {
     cause: Option<Rc<str>>,
     /// As many steps as may be run now.
     limit: usize,
+}
+
+impl Func {
+    /// A library's public one, by its name from outside.
+    fn public_as(&self) -> Option<String> {
+        (self.class.is_none() && self.f.sig.modifiers.access == Access::Public).then(|| self.name.replace('.', "_"))
+    }
 }
 
 impl<'a> Run<'a> {
@@ -714,13 +726,14 @@ impl<'a> Run<'a> {
     fn function(&self, name: &str) -> Option<usize> {
         let library = self.scopes.last().map_or("", |s| &s.library);
         let own = format!("{library}{name}");
-        let is = |yes: &dyn Fn(&Func) -> bool| self.functions.iter().position(|f| f.f.sig.name == name && yes(f));
+        let named = self.named.get(name).map_or(&[][..], |n| n);
+        let is = |yes: &dyn Fn(&Func) -> bool| named.iter().copied().find(|i| self.functions[*i].f.sig.name == name && yes(&self.functions[*i]));
         let file = self.scopes.last().and_then(|s| s.from.as_ref()).map(|f| &f.1);
         is(&|f| f.name == own)
             .or_else(|| is(&|f| f.class.is_none() && f.file.as_ref() == file))
             .or_else(|| is(&|f| f.class.is_none() && f.f.sig.modifiers.access != Access::Private))
             // A public one by its library's name.
-            .or_else(|| self.functions.iter().position(|f| f.class.is_none() && f.f.sig.modifiers.access == Access::Public && f.name.replace('.', "_") == name))
+            .or_else(|| named.iter().copied().find(|i| self.functions[*i].public_as().as_deref() == Some(name)))
     }
 
     /// A function of the project's called (a method with its `this`); None: what it gives isn't known.
@@ -1396,6 +1409,17 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
     let tocs: Vec<String> = own.tocs.iter().chain(others.iter().flat_map(|c| &c.tocs)).cloned().collect();
     let mut run = Run {
         functions: &all,
+        named: {
+            let mut named: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, f) in all.iter().enumerate() {
+                let own = f.f.sig.name.to_string();
+                let other = f.public_as().filter(|o| *o != own);
+                for n in std::iter::once(own).chain(other) {
+                    named.entry(n).or_default().push(i);
+                }
+            }
+            named
+        },
         touching: touching(&all, &|n| places(n) || events::hears(n)),
         globals: HashMap::new(),
         private,
@@ -1421,6 +1445,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         fights: fights::Fights::default(),
         works: making::Works::default(),
         attacks: attacks::Attacks::default(),
+        casts: casts::Casts::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),
