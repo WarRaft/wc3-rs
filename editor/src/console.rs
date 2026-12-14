@@ -147,6 +147,11 @@ impl Placed {
         self.index
     }
 
+    /// Its type.
+    pub(crate) fn kind_id(&self) -> &String {
+        &self.id
+    }
+
     /// (Of the dead only heroes are here.)
     fn dead(&self) -> bool {
         self.now.has.is_some_and(|h| h[0] <= 0.0)
@@ -1010,7 +1015,7 @@ pub fn view(game: &Game, map: &Map, want: Option<usize>, card: &str, race: &str,
         let calls = m.apply(&mut s.nodes, Some(&mut made));
         let mut notes: Vec<_> = m.notes.iter().chain(&made.notes).collect();
         notes.sort_by_key(|n| n.0);
-        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "timers": m.timers, "time": m.time, "events": m.events, "dialogs": m.dialogs, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
+        json!({"hold": m.has_hold(), "calls": calls, "played": m.played, "timers": m.timers, "time": m.time, "hour": m.hour, "mends": m.mends, "events": m.events, "dialogs": m.dialogs, "notes": notes.iter().map(|(line, message)| json!({"line": line, "message": message})).collect::<Vec<_>>()})
     });
 
     let units: Vec<Value> = map

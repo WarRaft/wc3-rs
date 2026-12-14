@@ -495,6 +495,8 @@ impl Run<'_> {
         timers.sort_by(|a, b| a["in"].as_f64().partial_cmp(&b["in"].as_f64()).expect("a time"));
         self.out.timers = timers;
         self.out.time = self.timers.clock;
+        self.out.hour = self.hour_set();
+        self.out.mends = self.mends();
         self.out.events = self.heard();
         self.out.dialogs = self.dialogs();
     }

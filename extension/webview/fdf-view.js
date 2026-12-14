@@ -601,11 +601,11 @@
     const short = (/** @type {number} */ v) => String(Math.round(v * 1000) / 1000)
     /** The time gone on. */
     const wait = (/** @type {number} */ value) => vscode.postMessage({type: 'play', act: {frame: '', act: 'time', value}})
-    /** The clock run: as much as there's been, while a timer's to fire. */
+    /** The clock run: as much as there's been, while a timer's to fire, a unit's life or mana to come back. */
     let since = 0
     setInterval(() => {
         const now = performance.now()
-        if ($('run')?.checked && data.moves?.timers?.length && since) wait((now - since) / 1000)
+        if ($('run')?.checked && (data.moves?.timers?.length || data.moves?.mends) && since) wait((now - since) / 1000)
         since = now
     }, 100)
 
@@ -1099,6 +1099,10 @@
                 if (pulled < 0) pulling = null
                 putAgain()
                 if (pulled >= 0 && data.nodes[pulled].bar.value !== hand) put(data.nodes[pulled], hand)
+                if ($('hour') && typeof data.moves?.hour === 'number') {
+                    $('hour').value = String(Math.round(data.moves.hour * 100) / 100)
+                    models?.setHour(data.moves.hour)
+                }
                 if ($('next')) {
                     const first = data.moves?.timers?.[0]
                     $('next').hidden = !first

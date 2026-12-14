@@ -143,7 +143,7 @@ impl Run<'_> {
         }
     }
 
-    fn hears_still(&self, of: usize) -> bool {
+    pub(super) fn hears_still(&self, of: usize) -> bool {
         !self.events.gone(self.told.trigger_of(of))
     }
 

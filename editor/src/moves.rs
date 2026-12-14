@@ -44,6 +44,8 @@ mod waits;
 mod told;
 #[path = "moves.orders.rs"]
 pub(crate) mod orders;
+#[path = "moves.healing.rs"]
+mod healing;
 #[path = "moves.items.rs"]
 mod items;
 #[path = "moves.places.rs"]
@@ -303,6 +305,10 @@ pub struct Moves {
     /// The timers running (for the page), the time there is.
     pub(crate) timers: Vec<Value>,
     pub(crate) time: f64,
+    /// The hour of the day, if the code has to do with it.
+    pub(crate) hour: Option<f64>,
+    /// Does a unit have life or mana to come back yet?
+    pub(crate) mends: bool,
 }
 
 /// A function of the project's.
@@ -564,6 +570,7 @@ struct Run<'a> {
     told: told::Told,
     units: units::Units,
     items: items::Items,
+    healing: healing::Healing,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -1075,7 +1082,11 @@ impl<'a> Run<'a> {
                 return v;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)) {
+                // (What asks changes nothing: a limit come to isn't told by it.)
+                if ["Set", "Kill", "Unit", "Add", "Revive", "Select", "Issue"].iter().any(|n| name.starts_with(n)) {
+                    self.limits(false, line);
+                }
                 return v;
             }
             let got = self.got(name, &v).or_else(|| known(name, &v)).map(|v| if let Val::Frame(f) = v { Val::Frame(self.same(&f)) } else { v });
@@ -1397,6 +1408,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         told: told::Told::default(),
         units: units::Units::default(),
         items: items::Items::default(),
+        healing: healing::Healing::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

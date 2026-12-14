@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['code-items']
+const CURRENT = ['code-healing']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,31 @@ async function steps(only) {
             }
             await sleep(500)
             await shot('code-dialog-long')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'code-healing', run: async () => {
+            log('Console: life and mana coming back, the time of the day (wc3-run\'s code-healing)')
+            const dir = path.join(__dirname, '../../../wc3-run/tests/maps/code-healing')
+            const own = vscode.Uri.file(path.join(dir, 'wc3.bni'))
+            await vscode.commands.executeCommand('wc3.console.view', own)
+            const view = api.consoleViews.get(own.fsPath)
+            await until(() => view.data && view.movers.length, 'the console made, its functions listed', 60000)
+            await view.said({type: 'mover', file: path.join(dir, 'src/tests.j'), name: 'CodeHealing.Start'})
+            await until(() => view.data.moves, 'the function run')
+            await vscode.commands.executeCommand('workbench.action.closeSidebar')
+            view.panel.reveal()
+            await sleep(1000)
+            const line = start => view.data.nodes.filter(f => f.name?.startsWith('CodeTold')).map(f => f.draw?.text ?? '').find(t => t.startsWith(start)) ?? ''
+            for (let i = 0; i < 300 && !line('comes to').includes('(0 e59'); i++) {
+                const was = view.data.moves.time
+                await view.post({type: 'test', name: '', press: 'next'})
+                await until(() => view.data.moves.time > was, 'gone on to the next')
+            }
+            check(line('paladin:').includes('101.350,10.850'), 'a hero\'s life and mana after a second')
+            check(line('comes to').includes('(1 e59 s0 102.000,11.259'), 'its limit come to: told')
+            check(view.data.moves.mends && view.data.moves.hour === 12, 'more to come back; the hour the code set')
+            await sleep(500)
+            await shot('code-healing')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'code-items', run: async () => {

@@ -173,8 +173,15 @@ impl Run<'_> {
             let timer = self.next().filter(|t| wait.is_none_or(|w| t.1 <= w.1));
             let first = timer.or(wait);
             let done = self.next_done();
+            // (What comes to a limit by itself: so too.)
+            let look = self.next_look();
+            if let Some(due) = self.next_limit().filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d < f.1 - 1e-7) && look.is_none_or(|l| *d <= l)) {
+                self.go_to(due.max(self.timers.clock));
+                self.come(line);
+                continue;
+            }
             // (Those walking, the ranges: a timer due then comes before.)
-            if let Some(due) = self.next_look().filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d < f.1 - 1e-7)) {
+            if let Some(due) = look.filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d < f.1 - 1e-7)) {
                 self.go_to(due.max(self.timers.clock));
                 self.look(line);
                 continue;
@@ -185,6 +192,7 @@ impl Run<'_> {
                 if self.timers.fires <= FIRES {
                     self.go_to(due.max(self.timers.clock));
                     self.done(u, line);
+                    self.limits(false, line);
                     self.crossed();
                     self.turns(line);
                     continue;

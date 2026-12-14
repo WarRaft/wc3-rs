@@ -1959,7 +1959,23 @@ the browser.
   `tests/maps/items.py`). Checked: `code-items` (`CODE_ITEMS_TREES`). Not
   there: shops, what needs a corpse, where a portal takes to. Nearly so:
   `EnumItemsInRect`'s order (few seen).
-  Not there: what's trained or researched later, fights, healing.
+  **Healing** (`moves.healing.rs`): life and mana come back as the time
+  goes on ("Run timers" runs while there's some to come). As 1.26a: all the
+  time, not in steps; by `regenHP` when `regenType` says (night, blight:
+  the map's and `SetBlight`'s), `regenMana`, a hero's strength and
+  intelligence (0.05 a point; none of it while it's paused; the 0.01 of
+  mana most heroes have isn't there), items (two rings add). An aura gives
+  a buff of 4 s each 2 s, the first 0.5 s on (its owner has its own at
+  once); a fountain's two at a time add up, so it's twice as fast after
+  2.5 s. Potions over a while give each second, the last one drunk only.
+  With 0.405 life or less a unit's dead. `TriggerRegisterUnitStateEvent`
+  is told as the limit is come to, in the native that does it or by the
+  time, the last registered first; one that holds already isn't, EQUAL and
+  NOT_EQUAL never are (said). The time of the day goes on too
+  (`SetFloatGameState`, `SuspendTimeOfDay`, `SetTimeOfDayScale`), 0 at
+  first. Checked: `code-healing` (`CODE_HEALING_TREES`). Not there: a
+  phoenix's egg (it's dead here), what immolation burns a second.
+  Not there: what's trained or researched later, fights.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

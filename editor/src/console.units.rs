@@ -60,6 +60,21 @@ impl Stands {
     }
 }
 
+/// What the tables say a type has back a second.
+#[derive(Debug)]
+pub(crate) struct Healing {
+    pub life: f64,
+    /// `always`, `night`, `day`, `blight`.
+    pub when: String,
+    pub mana: f64,
+    /// Its own abilities that heal, its auras.
+    of: Vec<String>,
+}
+
+/// What heals: its own life, its mana by a part; auras.
+const HEALS: [&str; 2] = ["Arel", "AIrm"];
+const AURAS: [&str; 4] = ["AHab", "AUau", "Aoar", "Aarm"];
+
 impl Thing {
     pub(crate) fn number(&self) -> i64 {
         number_of(&self.id)
@@ -204,6 +219,72 @@ impl Map {
     /// The most life it can have, lastingly more.
     pub(crate) fn more_life(&self, s: &mut Stands, by: i64) {
         self.changed(s, true, |p| p.now.more_life += by);
+    }
+
+    pub(crate) fn healing(&self, id: &str) -> Healing {
+        let n = |key: &str| f64::from(self.number(Kind::Unit, id, key));
+        let heals = |a: &String| HEALS.contains(&self.code(a)) || AURAS.contains(&self.code(a));
+        let of = ["abillist", "heroabillist"].iter().flat_map(|k| self.list(Kind::Unit, id, k)).filter(heals).collect();
+        Healing { life: n("regenhp"), when: self.text(Kind::Unit, id, "regentype").to_ascii_lowercase(), mana: n("regenmana"), of }
+    }
+
+    /// Does a type come back of an egg (the phoenix)?
+    pub(crate) fn has_egg(&self, id: &str) -> bool {
+        self.list(Kind::Unit, id, "abillist").iter().any(|a| self.code(a) == "Aphx")
+    }
+
+    /// Those of a unit's abilities that heal: its type's, its items', given.
+    fn healers(&self, u: &Stands, own: &Healing) -> Vec<String> {
+        let placed = &u.placed;
+        let had = own.of.iter().filter(|a| !placed.now.taken.contains(a) && (!is_hero(&placed.id) || !self.list(Kind::Unit, &placed.id, "heroabillist").contains(a) || self.learned(placed, a) > 0)).cloned();
+        let more: Vec<String> = if placed.unit.items.is_empty() && placed.now.given.is_empty() { Vec::new() } else { self.adding(placed).filter(|a| HEALS.contains(&self.code(a)) || AURAS.contains(&self.code(a))).collect() };
+        had.chain(more).collect()
+    }
+
+    pub(crate) fn auras(&self, u: &Stands, own: &Healing) -> Vec<String> {
+        if own.of.is_empty() && u.placed.unit.items.is_empty() && u.placed.now.given.is_empty() {
+            return Vec::new();
+        }
+        let mut all = self.healers(u, own);
+        all.retain(|a| AURAS.contains(&self.code(a)));
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// The life and mana a unit has back a second by itself (`when`: its
+    /// kind's time or place is now). A paused hero has none of its
+    /// strength's and intelligence's.
+    pub(crate) fn heals(&self, u: &Stands, own: &Healing, when: bool, paused: bool) -> [f64; 2] {
+        let hero = is_hero(&u.placed.id);
+        let [strong, clever] = [(0, "StrRegenBonus"), (2, "IntRegenBonus")].map(|(i, k)| if hero { self.stat(u, i, true) as f64 * f64::from(self.constant(k, 0.05)) } else { 0.0 });
+        let mut life = if when { own.life } else { 0.0 };
+        // (The 0.01 most heroes have isn't there, but in what's a part of it.)
+        let mut mana = if own.mana > 0.0101 { own.mana } else { 0.0 };
+        if !paused {
+            (life, mana) = (life + strong, mana + clever);
+        }
+        for a in self.healers(u, own) {
+            let n = |key: &str| self.at_level(u, &a, key);
+            match self.code(&a) {
+                "Arel" => life += n("dataa"),
+                "AIrm" => mana += n("dataa") * (own.mana + clever),
+                // (Its own aura's at once.)
+                _ => {}
+            }
+        }
+        [life, mana]
+    }
+
+    /// A hero come back has the mana it's made with.
+    pub(crate) fn mana_at_first(&self, u: &Stands) -> f64 {
+        f64::from(self.number(Kind::Unit, &u.placed.id, "mana0")).min(u.max[1])
+    }
+
+    /// A day's length in seconds, in hours; its dawn, its dusk.
+    pub(crate) fn day(&self) -> (f64, f64, f64, f64) {
+        let n = |key: &str, or: f32| f64::from(self.constant(key, or));
+        (n("DayLength", 480.0), n("DayHours", 24.0), n("Dawn", 6.0), n("Dusk", 18.0))
     }
 
     /// A unit's items are now these.

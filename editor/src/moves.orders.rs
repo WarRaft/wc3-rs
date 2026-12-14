@@ -665,7 +665,7 @@ impl Run<'_> {
     pub(super) fn go_to(&mut self, to: f64) {
         let was = self.timers.clock;
         let by = to - was;
-        self.timers.clock = to;
+        self.heal(to);
         let Some(map) = self.defs.map().filter(|_| by > 0.0 && !self.orders.doing.is_empty()) else { return };
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
         for (u, d) in going {

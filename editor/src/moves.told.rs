@@ -133,7 +133,7 @@ impl Run<'_> {
         let text = |i: usize| if let Some(Some(Val::Text(t))) = v.get(i) { Some(t.clone()) } else { None };
         Some(match name {
             _ if name == "ConvertLimitOp" || name.starts_with("Convert") && name.ends_with("Event") => if let Some(Val::Int(i)) = first { Some(Val::Const(i)) } else { None },
-            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" | "GetEventPlayerState" | "GetTriggeringRegion" => {
+            "GetTriggerEventId" | "GetEventPlayerChatString" | "GetEventPlayerChatStringMatched" | "GetClickedButton" | "GetClickedDialog" | "GetEventPlayerState" | "GetEventUnitState" | "GetTriggeringRegion" => {
                 let now = self.events.now();
                 let none = if name.contains("String") { Val::Text(String::new()) } else { Val::Null };
                 match now.and_then(|n| n.data.iter().find(|d| d.0 == name)) {
@@ -323,7 +323,7 @@ impl Run<'_> {
                 }
                 // Units aren't known: one's event isn't another's.
                 let same = if plain { player.map_or(Some(String::new()), |p| Some(p.to_string())) } else { of.map(|of| of.join(" ")) };
-                let placed = self.region_heard(name, v);
+                let placed = self.region_heard(name, v).or_else(|| self.limit_heard(name, v, line));
                 if placed.is_some() && v.get(1) == Some(&Some(Val::Null)) {
                     return Some(Val::Null);
                 }

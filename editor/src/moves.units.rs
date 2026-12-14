@@ -160,6 +160,12 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// It has no life left.
+    pub(super) fn dies(&mut self, u: usize, line: usize) {
+        self.lost(u);
+        self.fell(u, line);
+    }
+
     pub(super) fn unit_name(&self, u: usize) -> String {
         self.map().zip(self.units.all.get(u)).map_or_else(|| "a unit".into(), |(m, u)| m.unit_name(u))
     }
@@ -305,6 +311,7 @@ impl<'a> Run<'a> {
                 let dead = has.life <= 0.0 && map.is_type(has, 0);
                 if dead {
                     (has.at, has.life) = ([real(1)?, real(2)?], has.max[0]);
+                    has.mana = map.mana_at_first(has);
                     self.crossed();
                 }
                 Some(Val::Bool(dead))
@@ -327,11 +334,9 @@ impl<'a> Run<'a> {
                     (Some(0), Some(v)) => {
                         let was = has.life;
                         has.life = v.clamp(0.0, has.max[0]);
-                        if has.life <= 0.0 {
-                            self.lost(u);
-                            if was > 0.0 {
-                                self.fell(u, line);
-                            }
+                        if has.life <= super::healing::DEAD {
+                            has.life = 0.0;
+                            if was > 0.0 { self.dies(u, line) } else { self.lost(u) }
                         }
                     }
                     (Some(2), Some(v)) => has.mana = v.clamp(0.0, has.max[1]),

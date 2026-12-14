@@ -66,6 +66,15 @@ impl Grounds {
         }
     }
 
+    /// Is the map's own blight there (its nearest point's)?
+    pub(crate) fn blighted(&self, at: [f64; 2]) -> bool {
+        let point = self.terrain.as_ref().and_then(|t| {
+            let [x, y] = [(at[0] - f64::from(t.offset_x), t.width), (at[1] - f64::from(t.offset_y), t.height)].map(|(v, most)| Some((v / 128.0).round() as i64).filter(|n| (0..i64::from(most)).contains(n)));
+            Some(t.points.get((y? * i64::from(t.width) + x?) as usize)?.blight(t.flags_version()))
+        });
+        point.unwrap_or(false)
+    }
+
     fn world(&self) -> Option<[f64; 4]> {
         let t = self.terrain.as_ref()?;
         let (x, y) = (f64::from(t.offset_x), f64::from(t.offset_y));

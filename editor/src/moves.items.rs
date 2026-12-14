@@ -510,6 +510,18 @@ impl Run<'_> {
                     }
                 }
             }
+            // (Over a while; a scroll's to those round it too.)
+            "AIrg" => {
+                let (at, area) = (me.at, map.at_level(me, ability, "area"));
+                for w in 0..self.units.all.len() {
+                    let t = &self.units.all[w];
+                    let near = w == u || area > 0.0 && (t.at[0] - at[0]).hypot(t.at[1] - at[1]) <= area && self.may(map, ability, u, w);
+                    if near && self.there_is(w) {
+                        let lasts = map.at_level(t, ability, if map.is_type(t, 0) { "herodur" } else { "dur" });
+                        self.pours(w, [a, b], lasts);
+                    }
+                }
+            }
             // (Agility, intelligence, strength.)
             "AIam" | "AIim" | "AIsm" | "AIxm" => {
                 for (stat, by) in [(1, a), (2, b), (0, c)].into_iter().filter(|s| s.1 != 0.0) {
