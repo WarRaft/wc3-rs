@@ -2156,7 +2156,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   there; right drag moves the minimap within the view (kept with the
   view).
 - **Camera:** right drag, WASD, arrows (the map follows the mouse both
-  ways), Page Up / Page Down (raise or lower height offset; Home resets);
+  ways), Page Up / Page Down (higher or lower, kept as it's moved, the
+  camera never under the ground; Home resets);
   two cameras, Game camera (V) switching. The game's: the ground's
   height there (HiveWE's and Waric's `interpolated_height` /
   `CM_GetHeightAtPoint`, unsmoothed; a cliff a jump). The developer's
@@ -2288,7 +2289,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   where 17 is), only where a texture is new or a layer changes; or a fixed
   number (ground 0–17, cliff 0–7). Noise (WE's Apply Height Noise),
   Ripple (ours: rings, a wave each half radius, falling to the edge).
-  Circle, Square or Diamond (`Brush::distance`; `−` / `=` changes the size). Tests: `brush` takes `cells`,
+  Circle, Square or Diamond (`Brush::shape`; `−` / `=` changes the size). Tests: `brush` takes `cells`,
   `corner` asks a corner's state, `pathingCell` a pathing cell's flags.
 - **Things** (6b): the object palette (every type, the game's and the
   map's, WE's names and groups, hidden ones left out; icons lazily, 64 a

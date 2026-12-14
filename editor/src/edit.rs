@@ -100,9 +100,6 @@ pub const TOOLS: [Tool; 20] = [
 /// The flags a pathing brush edits (`wpm_rs`: 2 no walking, 4 no flying, 8 no building).
 pub const PATHING_MASK: u8 = wpm_rs::NO_WALK | wpm_rs::NO_FLY | wpm_rs::NO_BUILD;
 
-/// Set in [`Brush::flags`] (bit 0, unused in `war3map.wpm`) for a diamond brush.
-pub const SHAPE_DIAMOND: u8 = 0x01;
-
 /// World Editor's and HiveWE's brush shapes (`Brush::Shape`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shape {
@@ -148,26 +145,15 @@ pub struct Brush {
     /// Texture: the ground variation (0-17); Cliff, water: the cliff
     /// variation (0-7); -1 at random, as World Editor's.
     pub variation: i32,
-    /// World Editor's brush shape: a square (`size` across), else a circle.
-    pub square: bool,
+    /// Its shape, `size` across.
+    pub shape: Shape,
 }
 
 impl Brush {
-    /// Its shape: a diamond ([`SHAPE_DIAMOND`] in `flags`), a square, else a circle.
-    pub fn shape(&self) -> Shape {
-        if self.flags & SHAPE_DIAMOND != 0 {
-            Shape::Diamond
-        } else if self.square {
-            Shape::Square
-        } else {
-            Shape::Circle
-        }
-    }
-
     /// How far `(dx, dy)` is from the brush's middle, by its shape: a
     /// circle's distance, a square's larger of the two, a diamond's sum.
     pub fn distance(&self, dx: f32, dy: f32) -> f32 {
-        self.shape().distance(dx, dy)
+        self.shape.distance(dx, dy)
     }
 }
 

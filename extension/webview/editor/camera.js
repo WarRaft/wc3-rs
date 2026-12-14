@@ -82,7 +82,7 @@ const EditorCamera = (() => {
             this.game = false
             /** Whether the height it looks at was given (a thing looked at): kept till it's moved. */
             this.pinned = false
-            /** Vertical offset (cells) added to the target height, adjusted with Page Up / Page Down. */
+            /** How far over the ground's height it looks (cells): Page Up and Page Down; kept as it's moved. */
             this.heightOffset = 0
         }
 
@@ -143,37 +143,34 @@ const EditorCamera = (() => {
             this.pinned = false
         }
 
-        /** Raises or lowers the view by `dz` (scaled with the distance). */
+        /** Raises or lowers the view by `dz` (scaled with the distance), the camera never under the ground. */
         elevate(dz) {
             const delta = dz * (this.distance / 75)
-            if (this.pinned) {
-                this.position[2] += delta
-                return
-            }
-            this.heightOffset = Math.max(-200, Math.min(200, this.heightOffset + delta))
+            const was = this.heightOffset
+            this.heightOffset = Math.max(-200, Math.min(200, was + delta))
+            if (!this.pinned) return
+            const z = this.position[2]
+            this.position[2] = Math.max(z + this.heightOffset - was, Math.min(z, this.lowest()))
+            this.heightOffset = was + this.position[2] - z
+        }
+
+        /** The least height it looks at: its own place above the ground there by half a cell (that doesn't hang on the height). */
+        lowest() {
+            const d = this.direction
+            const [x, y] = this.position
+            return this.heightAt(x - d[0] * this.distance, y - d[1] * this.distance) + 0.5 + d[2] * this.distance
         }
 
         /** The height it looks at, from where it looks and how far it is (see above). */
         update() {
             if (this.pinned) return
             const [x, y] = this.position
-            if (this.game) {
-                this.position[2] = this.heightAt(x, y) + this.heightOffset
-                return
-            }
-            const d = this.direction
-            // The camera's own place doesn't hang on the height: above the ground there by half a cell.
-            const ex = x - d[0] * this.distance
-            const ey = y - d[1] * this.distance
-            const above = this.heightAt(ex, ey) + 0.5 + d[2] * this.distance
-            const ground = this.smoothHeightAt(x, y, this.distance / SMOOTH)
-            const target = ground + this.heightOffset
-            if (target < above) {
-                this.position[2] = above
-                if (this.heightOffset < 0) this.heightOffset = Math.min(0, above - ground)
-            } else {
-                this.position[2] = target
-            }
+            // (The game's: as high as the game has it, unless it's lowered.)
+            const ground = this.game ? this.heightAt(x, y) : this.smoothHeightAt(x, y, this.distance / SMOOTH)
+            const lowest = this.game && this.heightOffset >= 0 ? -Infinity : this.lowest()
+            if (this.heightOffset < 0) this.heightOffset = Math.max(this.heightOffset, Math.min(0, lowest - ground))
+            const z = ground + this.heightOffset
+            this.position[2] = this.game ? z : Math.max(z, lowest)
         }
 
         turn(dx, dy) {

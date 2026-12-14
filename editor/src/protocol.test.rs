@@ -37,7 +37,7 @@ fn unknown_kinds_are_skipped_and_short_bodies_are_errors() {
 
 #[test]
 fn edits_round_trip() {
-    let brush = crate::edit::Brush { tool: crate::edit::Tool::Texture, size: 4.0, strength: 0.5, texture: parser_rs::bin::Rawcode::parse("Lgrs"), cliff: -1, flags: 0, variation: -1, square: false };
+    let brush = crate::edit::Brush { tool: crate::edit::Tool::Texture, size: 4.0, strength: 0.5, texture: parser_rs::bin::Rawcode::parse("Lgrs"), cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle };
     for msg in [
         ClientMsg::Brush { start: true, origin: [1.0, 2.0, 3.0], dir: [0.0, 0.0, -1.0], brush },
         ClientMsg::StrokeEnd,
@@ -76,9 +76,9 @@ fn edits_round_trip() {
                 strength: 0.0,
                 texture: None,
                 cliff: -1,
-                flags: wpm_rs::NO_WALK | crate::edit::SHAPE_DIAMOND,
+                flags: wpm_rs::NO_WALK,
                 variation: -1,
-                square: false,
+                shape: crate::edit::Shape::Diamond,
             },
         },
         ClientMsg::PathingExport { path: "/a/pathing.png".into() },
@@ -93,7 +93,7 @@ fn edits_round_trip() {
         start: true,
         origin: [1.0, 2.0, 3.0],
         dir: [0.0, 0.0, -1.0],
-        brush: crate::edit::Brush { tool: crate::edit::Tool::Texture, size: 4.0, strength: 0.5, texture: parser_rs::bin::Rawcode::parse("Lgrs"), cliff: -1, flags: 0, variation: -1, square: false },
+        brush: crate::edit::Brush { tool: crate::edit::Tool::Texture, size: 4.0, strength: 0.5, texture: parser_rs::bin::Rawcode::parse("Lgrs"), cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle },
     };
     assert_eq!(page.encode().len(), 57);
     let mut rain = w3s_rs::Sound::new("gg_snd_Rain", "Sound\\Ambient\\Rain.wav");

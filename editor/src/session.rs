@@ -538,46 +538,30 @@ impl Session {
             Ok(b) => b,
             Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
         };
-        if bytes.starts_with(&wpm_rs::MAGIC) {
-            let imported = match wpm_rs::parse(&bytes) {
-                Ok(p) => p,
-                Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
-            };
-            if (imported.width, imported.height) != (pw, ph) {
-                return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", imported.width, imported.height)))];
+        // The picture's rows are north first.
+        let read = if bytes.starts_with(&wpm_rs::MAGIC) {
+            wpm_rs::parse(&bytes).map_err(|e| e.to_string())
+        } else {
+            let tex = wc3_server::texture::decode(&bytes);
+            match tex.mips.into_iter().next().filter(|m| !m.rgba.is_empty()) {
+                Some(m) => {
+                    let flags = |px: &[u8]| [wpm_rs::NO_WALK, wpm_rs::NO_FLY, wpm_rs::NO_BUILD].into_iter().zip(px).filter(|(_, v)| **v > 250).fold(0, |all, (f, _)| all | f);
+                    let cells = m.rgba.chunks_exact(m.width as usize * 4).rev().flat_map(|row| row.chunks_exact(4).map(flags)).collect();
+                    Ok(wpm_rs::Pathing { version: wpm_rs::VERSION, width: m.width, height: m.height, cells })
+                }
+                None if tex.error.is_empty() => Err("couldn't decode the picture".into()),
+                None => Err(tex.error),
             }
-            let p = self.placed.pathing.as_mut().expect("checked");
-            self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
-            p.cells = imported.cells;
-            return vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))];
-        }
-        let tex = wc3_server::texture::decode(&bytes);
-        let Some(mip) = tex.mips.first().filter(|m| !m.rgba.is_empty()) else {
-            let why = if tex.error.is_empty() { "couldn't decode the picture".into() } else { tex.error };
-            return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {why}")))];
         };
-        if (mip.width, mip.height) != (pw, ph) {
-            return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", mip.width, mip.height)))];
-        }
+        let imported = match read {
+            Ok(p) if (p.width, p.height) == (pw, ph) => p,
+            Ok(p) => return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", p.width, p.height)))],
+            Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
+        };
         let p = self.placed.pathing.as_mut().expect("checked");
         self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
-        let (w, h) = (pw as usize, ph as usize);
-        for y in 0..h {
-            let img_row = h - 1 - y;
-            for x in 0..w {
-                let px = &mip.rgba[(img_row * w + x) * 4..][..4];
-                let mask = (if px[0] > 250 { wpm_rs::NO_WALK } else { 0 })
-                    | (if px[1] > 250 { wpm_rs::NO_FLY } else { 0 })
-                    | (if px[2] > 250 { wpm_rs::NO_BUILD } else { 0 });
-                let cell = &mut p.cells[y * w + x];
-                *cell = (*cell & !crate::edit::PATHING_MASK) | mask;
-                if *cell & wpm_rs::NO_WALK != 0 && *cell & wpm_rs::NO_WATER != 0 {
-                    *cell |= wpm_rs::BOUNDARY;
-                } else {
-                    *cell &= !wpm_rs::BOUNDARY;
-                }
-            }
-        }
+        let all: Vec<usize> = (0..p.cells.len()).collect();
+        crate::tiles::repath(p, &imported, &all);
         vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))]
     }
 

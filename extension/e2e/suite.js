@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['pathing-brush']
+const CURRENT = ['pathing-brush', 'camera-keys']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,60 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'camera-keys', editor: true, run: async () => {
+            log('The camera by the keys: Page Up and Page Down, the arrows, Home; the camera never under the ground (the developer\'s, the game\'s, one a thing was looked at with)')
+            const page = m => we.panel.webview.postMessage(m)
+            const key = async (k, ms) => {
+                we.cameraAt = undefined
+                page({type: 'key', key: k, ms})
+                return await until(() => we.cameraAt, `${k} held`)
+            }
+            page({type: 'look', x: 60, y: 60, distance: 20, vertical: -0.6, horizontal: 0})
+            const first = await key('F13', 100)
+            await shot('camera')
+            const up = await key('PageUp', 700)
+            check(up.position[2] > first.position[2] + 1, `Page Up raises it (${first.position[2].toFixed(2)} to ${up.position[2].toFixed(2)})`)
+            await shot('camera-up')
+            const there = await key('ArrowUp', 400)
+            check(there.position[1] > up.position[1] + 0.5 && there.position[2] > first.position[2] + 1, 'the arrow moves it, as high as it was')
+            for (const [name, how] of [['the developer\'s', {}], ['the game\'s', {gameCamera: true}], ['one looked at', null]]) {
+                await key('Home', 1)
+                if (how) page({type: 'show', show: {gameCamera: false, ...how}})
+                page({type: 'look', x: 60, y: 60, distance: 20, vertical: -0.6, horizontal: 0, ...(how ? {} : {z: 3})})
+                const down = await key('PageDown', 2500)
+                check(down.over > 0.4 && down.over < 1, `${name}: Page Down stops over the ground (${down.over.toFixed(2)})`)
+            }
+            await shot('camera-down')
+            page({type: 'show', show: {gameCamera: false}})
+            await key('Home', 1)
+        }},
+        {name: 'pathing-show', editor: true, run: async () => {
+            log('The pathing brush seen (a flat map): its panel, the shapes, Replace, Add, Remove, its cells under the mouse')
+            await until(() => we.overlays?.pathing > 0, 'the pathing read', 30000)
+            const page = m => we.panel.webview.postMessage(m)
+            const [x, y] = [we.map.width / 2, we.map.height / 2]
+            page({type: 'look', x: x - 0.5, y, distance: 11, vertical: -1.5, horizontal: 0})
+            page({type: 'show', show: {pathing: true, minimap: false, shadows: false}})
+            const lay = async (brush, cells) => {
+                const was = we.overlays
+                page({type: 'brush', brush, cells})
+                await until(() => we.overlays !== was, `${brush.tool} laid`)
+            }
+            // Each shape, of one flag each.
+            const at = [x - 4, x, x + 4]
+            for (const [k, [shape, flags]] of [['circle', 2], ['square', 4], ['diamond', 8]].entries()) await lay({tool: 'pathingReplace', pathingSize: 11, flags, shape}, [[at[k] + 0.125, y + 0.125]])
+            page({type: 'tools'})
+            await shot('shapes')
+            // Squares of no walking and no building: in each a smaller one replaced, added, removed.
+            for (const a of at) await lay({tool: 'pathingReplace', pathingSize: 11, flags: 10, shape: 'square'}, [[a + 0.125, y + 0.125]])
+            await lay({tool: 'pathingReplace', pathingSize: 5, flags: 4, shape: 'square'}, [[at[0] + 0.125, y + 0.125]])
+            await lay({tool: 'pathingOn', pathingSize: 5, flags: 4, shape: 'square'}, [[at[1] + 0.125, y + 0.125]])
+            await lay({tool: 'pathingOff', pathingSize: 5, flags: 2, shape: 'square'}, [[at[2] + 0.125, y + 0.125]])
+            await shot('operations')
+            await lay({tool: 'pathingReplace', pathingSize: 9, flags: 2, shape: 'diamond'}, [[at[0] + 0.125, y - 8]])
+            page({type: 'hover', x: 0, y: -0.75})
+            await shot('under-the-mouse')
+        }},
         {name: 'pathing-brush', editor: true, run: async () => {
             log('The pathing brush (as HiveWE\'s Pathing Palette): Replace, Add and Remove on the quarter-tile grid, Circle / Square / Diamond, 0x80 kept in step on dry land (1.26a), Export and Import as a PNG picture, Undo and Save')
             await until(() => we.overlays?.pathing > 0, 'the pathing read', 30000)

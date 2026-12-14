@@ -496,7 +496,6 @@
     /** The tools that lay no brush. */
     const NO_BRUSH = ['select', 'place', 'regions', 'cameras', 'sounds']
     const savedBrush = vscode.getState()?.brush ?? {}
-    if (!savedBrush.shape && savedBrush.square) savedBrush.shape = 'square'
     const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...savedBrush}
     if (isPathing(brush.tool)) brush.pathingOp = brush.tool
     const shapeCode = s => s === 'diamond' ? 2 : s === 'square' ? 1 : 0
@@ -2024,6 +2023,23 @@
             if (msg.distance) camera.distance = msg.distance
             if (msg.horizontal !== undefined) camera.horizontal = msg.horizontal
             if (msg.vertical !== undefined) camera.vertical = msg.vertical
+        } else if (msg.type === 'tools') {
+            // The tools' window, as its button does: for the tests.
+            toggle(toolsPanel)
+        } else if (msg.type === 'hover') {
+            // The mouse over a point of the view (-1 to 1, y up): for the tests.
+            const r = canvas.getBoundingClientRect()
+            canvas.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: r.left + (msg.x + 1) / 2 * r.width, clientY: r.top + (1 - msg.y) / 2 * r.height}))
+        } else if (msg.type === 'key') {
+            // A key held for a while; where the camera is then: for the tests.
+            const key = {key: msg.key, code: msg.code ?? msg.key, bubbles: true}
+            canvas.dispatchEvent(new KeyboardEvent('keydown', key))
+            setTimeout(() => {
+                window.dispatchEvent(new KeyboardEvent('keyup', key))
+                camera.update()
+                const eye = camera.eye()
+                vscode.postMessage({type: 'cameraAt', cameraAt: {position: [...camera.position], over: eye[2] - camera.heightAt(eye[0], eye[1])}})
+            }, msg.ms ?? 50)
         } else if (msg.type === 'corner') {
             // A corner of the terrain last sent (cells): for the tests.
             const t = lastTerrain
@@ -2039,7 +2055,6 @@
             // would lay it, or at points of the map (`cells`, from above): for the tests.
             const next = {...msg.brush}
             if (next.tool === 'pathing') next.tool = brush.pathingOp || 'pathingReplace'
-            if (!next.shape && next.square !== undefined) next.shape = next.square ? 'square' : 'circle'
             Object.assign(brush, next)
             if (isPathing(brush.tool)) {
                 brush.pathingOp = brush.tool

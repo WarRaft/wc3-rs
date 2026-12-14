@@ -239,9 +239,9 @@ const EditorProtocol = (() => {
             for (const v of [...origin, ...dir, brush.size, brush.strength]) w.f32(v)
             w.string(brush.texture ?? '')
             w.u32(brush.cliff ?? -1)
-            w.u8((brush.flags ?? 0) & ~1)
+            w.u8(brush.flags ?? 0)
             w.u32(brush.variation ?? -1)
-            const shape = brush.shape === 'diamond' ? 2 : (brush.shape === 'square' || brush.square) ? 1 : 0
+            const shape = brush.shape === 'diamond' ? 2 : brush.shape === 'square' ? 1 : 0
             w.u8(shape)
             return w.frame(KIND.BRUSH)
         },

@@ -642,6 +642,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 }
             } else if (msg.type === 'corner') {
                 editor.corner = msg.corner
+            } else if (msg.type === 'cameraAt') {
+                editor.cameraAt = msg.cameraAt
             } else if (msg.type === 'pathingCell') {
                 editor.pathingCell = msg.pathingCell
             } else if (msg.type === 'cliffs') {

@@ -748,17 +748,11 @@ impl ClientMsg {
                 let (size, strength) = (r.f32()?, r.f32()?);
                 let texture = r.string()?;
                 let cliff = r.u32()? as i32;
-                let mut flags = r.u8()?;
+                let flags = r.u8()?;
                 let variation = r.u32()? as i32;
                 let shape = crate::edit::Shape::from_byte(r.u8()?);
-                let square = shape == crate::edit::Shape::Square;
-                if shape == crate::edit::Shape::Diamond {
-                    flags |= crate::edit::SHAPE_DIAMOND;
-                } else {
-                    flags &= !crate::edit::SHAPE_DIAMOND;
-                }
                 let texture = parser_rs::bin::Rawcode::parse(&texture);
-                Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, square } })
+                Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, shape } })
             }
             kind::STROKE_END => Some(ClientMsg::StrokeEnd),
             kind::UNDO => Some(ClientMsg::Undo),
@@ -876,9 +870,9 @@ impl ClientMsg {
                 w.f32(brush.strength);
                 w.string(&brush.texture.map(|t| t.to_string()).unwrap_or_default());
                 w.u32(brush.cliff as u32);
-                w.u8(brush.flags & !crate::edit::SHAPE_DIAMOND);
+                w.u8(brush.flags);
                 w.u32(brush.variation as u32);
-                w.u8(brush.shape() as u8);
+                w.u8(brush.shape as u8);
                 kind::BRUSH
             }
             ClientMsg::StrokeEnd => kind::STROKE_END,

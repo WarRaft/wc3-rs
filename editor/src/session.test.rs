@@ -140,7 +140,7 @@ fn a_real_map_draws_with_its_textures() {
 
 /// A brush where a ray from above meets the ground, at (1, 0.5).
 fn raise(s: &mut Session, start: bool) -> Vec<ServerMsg> {
-    let brush = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, square: false };
+    let brush = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle };
     s.brush([1.0, 0.5, 10.0], [0.0, 0.0, -1.0], &brush, start)
 }
 
@@ -309,7 +309,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     assert_eq!(picked.region, Some(0));
     assert!(picked.text.contains("in Spawn"), "{}", picked.text);
     // Pathing: no building painted where the brush is.
-    let brush = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 1.0, strength: 0.0, texture: None, cliff: -1, flags: 8, variation: -1, square: false };
+    let brush = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 1.0, strength: 0.0, texture: None, cliff: -1, flags: 8, variation: -1, shape: crate::edit::Shape::Circle };
     let msgs = s.brush([1.0, 0.5, 9.0], down, &brush, true);
     assert!(matches!(&msgs[..], [ServerMsg::Overlays(o), ServerMsg::State(st)] if o.pathing.data.contains(&8) && st.dirty));
     s.stroke_end();
@@ -333,11 +333,11 @@ fn the_pathing_made_again_on_save_with_the_paint_over_it() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // Painted: no walking around (1, 0.5) cells.
-    let paint = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 0.5, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_WALK, variation: -1, square: false };
+    let paint = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 0.5, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_WALK, variation: -1, shape: crate::edit::Shape::Circle };
     // The map had no war3map.wpm: a brush has nothing to paint until a
     // save made one.
     assert!(matches!(s.brush([1.0, 0.5, 9.0], down, &paint, true).last(), Some(ServerMsg::State(st)) if st.message.contains("no war3map.wpm")));
-    let raise = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 0.1, texture: None, cliff: -1, flags: 0, variation: -1, square: false };
+    let raise = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 0.1, texture: None, cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle };
     s.brush([1.0, 0.5, 9.0], down, &raise, true);
     s.stroke_end();
     save(&mut s);
@@ -367,7 +367,7 @@ fn pathing_replace_export_import_undo_and_save() {
     let down = [0.0, 0.0, -1.0];
 
     // 1x1 Replace at (1.1, 0.6) -> cell (4, 2): clears NO_WALK and 0x80, sets NO_FLY alone.
-    let replace = crate::edit::Brush { tool: crate::edit::Tool::PathingReplace, size: 0.25, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_FLY, variation: -1, square: false };
+    let replace = crate::edit::Brush { tool: crate::edit::Tool::PathingReplace, size: 0.25, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_FLY, variation: -1, shape: crate::edit::Shape::Circle };
     s.brush([1.1, 0.6, 9.0], down, &replace, true);
     s.stroke_end();
     assert_eq!(s.placed.pathing.as_ref().unwrap().cell(4, 2), Some(wpm_rs::NO_WATER | wpm_rs::NO_FLY));
@@ -391,6 +391,13 @@ fn pathing_replace_export_import_undo_and_save() {
     assert_eq!(now.cell(0, 3), Some(wpm_rs::NO_WATER | wpm_rs::NO_BUILD));
     assert_eq!(now.cell(1, 3), Some(wpm_rs::NO_WATER | wpm_rs::NO_WALK | wpm_rs::BOUNDARY));
     assert_eq!(now.cell(2, 3), Some(wpm_rs::NO_WATER));
+
+    // A `.wpm`'s: its walking, flying, building alone, the map's water and blight kept.
+    s.undo(false);
+    let wpm_path = dir.path().join("other.wpm");
+    std::fs::write(&wpm_path, wpm_rs::Pathing { version: 0, width: 8, height: 4, cells: vec![wpm_rs::NO_WALK | wpm_rs::BLIGHT; 32] }.to_bytes().unwrap()).unwrap();
+    s.pathing_import(&wpm_path.display().to_string());
+    assert!(s.placed.pathing.as_ref().unwrap().cells.iter().all(|c| *c == wpm_rs::NO_WATER | wpm_rs::NO_WALK | wpm_rs::BOUNDARY));
 
     // Wrong size refused.
     let wrong = dir.path().join("wrong.png");

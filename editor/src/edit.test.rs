@@ -10,7 +10,7 @@ fn flat(n: u32) -> Terrain {
 }
 
 fn brush(tool: Tool) -> Brush {
-    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, square: false }
+    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: Shape::Circle }
 }
 
 #[test]
@@ -283,12 +283,12 @@ fn noise_up_and_down_at_random_and_a_square_brush_to_its_corners() {
     e.end();
     // A square of 6: its corner (3, 3) from the middle in, a circle's out.
     let mut t = flat(21);
-    e.apply(&mut t, 10.0, 10.0, &Brush { size: 6.0, square: true, ..brush(Tool::Raise) }, true).unwrap();
+    e.apply(&mut t, 10.0, 10.0, &Brush { size: 6.0, shape: Shape::Square, ..brush(Tool::Raise) }, true).unwrap();
     assert!(t.point(12, 12).unwrap().height > 0x2000);
     let mut t = flat(21);
     e.apply(&mut t, 10.0, 10.0, &Brush { size: 6.0, ..brush(Tool::Raise) }, true).unwrap();
     assert_eq!(t.point(13, 13).unwrap().height, 0x2000);
-    assert_eq!(Brush { square: true, ..brush(Tool::Raise) }.distance(3.0, -2.0), 3.0);
+    assert_eq!(Brush { shape: Shape::Square, ..brush(Tool::Raise) }.distance(3.0, -2.0), 3.0);
 }
 
 #[test]
@@ -336,14 +336,14 @@ fn pathing_brush_replace_add_remove_shapes_and_126a_amphibious_bit() {
 
     // Shapes of size 7 pathing cells (1.75 terrain cells) at the middle:
     // Square 49, HiveWE's Circle 29 (1-5-5-7-5-5-1), Diamond 25 (1-3-5-7-5-3-1).
-    let count_of = |square: bool, extra_flags: u8| {
+    let count_of = |shape: Shape| {
         let mut grid = Pathing { version: 0, width: 16, height: 16, cells: vec![0; 16 * 16] };
         let mut ed = Edits::default();
-        let b = Brush { size: 1.75, square, flags: NO_BUILD | extra_flags, ..brush(Tool::PathingReplace) };
+        let b = Brush { size: 1.75, shape, flags: NO_BUILD, ..brush(Tool::PathingReplace) };
         ed.pathing(&mut grid, 2.1, 2.1, &b, true);
         grid.cells.iter().filter(|&&c| c & NO_BUILD != 0).count()
     };
-    assert_eq!(count_of(true, 0), 49);
-    assert_eq!(count_of(false, 0), 29);
-    assert_eq!(count_of(false, SHAPE_DIAMOND), 25);
+    assert_eq!(count_of(Shape::Square), 49);
+    assert_eq!(count_of(Shape::Circle), 29);
+    assert_eq!(count_of(Shape::Diamond), 25);
 }
