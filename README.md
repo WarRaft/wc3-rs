@@ -2051,14 +2051,33 @@ laboratory's Reveal is grey with units near.
   or seen, looked at anew each 0.4 s; the fog's state, a modifier as it's
   made (not as it's started) and a unit made show at once. A unit sees a
   circle round its cell, `sight` by day, `nsight` by night, changing by 200 a
-  second; not past higher ground, unless it flies; a modifier's circle has
-  its radius in whole cells, none to the north's last row. The units (not
-  the buildings) of a player the map hasn't see 4 cells. `IsUnitInvisible`
-  is true of any not seen. Checked: `code-sight` (`CODE_SIGHT_TREES`; shapes
-  to 80% and more of their cells). Nearly so: a circle's edge (a cell), one
-  that detects does at once (there in 0.6 s). Not there: trees and
-  buildings in the way, forces' shared vision of the map's info, the fog in
-  what units go for.
+  second; a modifier's circle has its radius in whole cells, none to the
+  north's last row. The units (not the buildings) of a player the map hasn't
+  see 4 cells. `IsUnitInvisible` is true of any not seen. **In its way**
+  (Game.dll 0x6F409E00, taken cell by cell): a cell's height is the highest
+  of its corners' cliff levels, 128 each, or what stands in it: a tree's, a
+  gate's, a creeps' building's `occH` over the cliff level at its place (that
+  one cell alone, however wide it is). The circle's cells go from the middle
+  out, each past two nearer ones: one higher than the unit's own level is
+  seen and hides what's past it. The 3×3 round it is always seen; who flies
+  sees over all. Kept as the game has them: one killed or removed clears its
+  cell for others as high there too; a bridge's middle cell stays high after
+  it; at the map's edge the middle's cells are taken out of their order.
+  Checked: `code-trees` (`CODE_TREES_TREES`) and `code-sight`
+  (`CODE_SIGHT_TREES`), each cell the same; not where units are put aside by
+  what stands there (here they aren't). Nearly so: one that detects does at
+  once (there in 0.6 s); on the naga's stairs one's as high as their
+  `cliffHeight` (there as their slope is). Not there: ships' height over the
+  water, forces' shared vision of the map's info, the fog in what units go
+  for.
+  **Destructables** (`moves.trees.rs`, `console.trees.rs`): those of
+  `war3map.doo` (`gg_dest_...`, their life) and those the code makes, dead
+  ones too: put on the grid by their pathing's sides, life and its most,
+  killed, restored, removed, `TriggerRegisterDeathEvent` (told within the
+  call, once more as one's removed), `EnumDestructablesInRect` in the game's
+  order, the occluder's height; hidden they're in sight's way still. Not
+  there: units harming them or chopping, going round them, orders on them,
+  what they drop, their looks.
   **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
   setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
   where it's at. As 1.26a: places are asked as of the last picture, fields

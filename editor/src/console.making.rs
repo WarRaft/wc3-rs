@@ -46,18 +46,30 @@ pub(crate) struct Mends {
     pub helps: Option<[f64; 2]>,
 }
 
-/// The sides of the buildings' pathing textures, by their names: in cells
-/// of 32.
+/// The sides of the buildings' and destructables' pathing textures, by
+/// their names: in cells of 32.
 pub(super) fn footprints(game: &Game, types: &Types) -> HashMap<String, [f64; 2]> {
     let mut all = HashMap::new();
-    for id in types.ids(Kind::Unit) {
-        let Some(path) = types.get(Kind::Unit, id, "pathTex").map(str::trim).filter(|p| p.contains('.')) else { continue };
+    for (kind, id) in [Kind::Unit, Kind::Destructable].into_iter().flat_map(|k| types.ids(k).map(move |id| (k, id))) {
+        let Some(path) = types.get(kind, id, "pathTex").map(str::trim).filter(|p| p.contains('.')) else { continue };
         all.entry(path.to_ascii_lowercase()).or_insert_with(|| {
             let side = |b: &[u8], i: usize| Some(f64::from(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?])));
             game.read(path).and_then(|(b, _)| Some([side(&b, 12)?, side(&b, 14)?])).unwrap_or([4.0; 2])
         });
     }
     all
+}
+
+/// Where one of so big a pathing stands put there: its sides on the grid
+/// of 64.
+pub(super) fn on_64(half: [f64; 2], at: [f64; 2]) -> [f64; 2] {
+    if half == [0.0; 2] {
+        return at;
+    }
+    std::array::from_fn(|i| {
+        let on = (at[i] / 64.0).trunc() * 64.0;
+        if half[i] % 64.0 == 0.0 { on } else { on + 32f64.copysign(at[i]) }
+    })
 }
 
 impl Map {
@@ -142,20 +154,18 @@ impl Map {
 
     /// Half a building's ground, each way.
     pub(crate) fn ground_of(&self, id: &str) -> [f64; 2] {
-        let cells = self.footprints.get(&self.text(Kind::Unit, id, "pathtex").to_ascii_lowercase());
-        cells.map_or([0.0; 2], |c| c.map(|n| n * 16.0))
+        self.half(&self.text(Kind::Unit, id, "pathtex").to_ascii_lowercase())
+    }
+
+    /// The same of a pathing texture.
+    pub(super) fn half(&self, path: &str) -> [f64; 2] {
+        self.footprints.get(path).map_or([0.0; 2], |c| c.map(|n| n * 16.0))
     }
 
     /// Where a building stands put there: its sides on the grid of 64.
     pub(crate) fn on_grid(&self, id: &str, at: [f64; 2]) -> [f64; 2] {
         let half = self.ground_of(id);
-        if half == [0.0; 2] || self.number(Kind::Unit, id, "isbldg") != 1.0 {
-            return at;
-        }
-        std::array::from_fn(|i| {
-            let on = (at[i] / 64.0).trunc() * 64.0;
-            if half[i] % 64.0 == 0.0 { on } else { on + 32f64.copysign(at[i]) }
-        })
+        if self.number(Kind::Unit, id, "isbldg") != 1.0 { at } else { on_64(half, at) }
     }
 
     /// How a worker builds; whether it's the building then.

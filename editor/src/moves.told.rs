@@ -23,6 +23,7 @@ const END_CINEMATIC: i64 = 17;
 const DIALOG_BUTTON: i64 = 90;
 const DIALOG: i64 = 91;
 
+pub(super) const WIDGET_DEATH: i64 = 89;
 /// The player's keys, by their events.
 const KEYS: [(i64, &str); 9] = [
     (END_CINEMATIC, "Esc"),
@@ -313,6 +314,7 @@ impl Run<'_> {
                 called = format!("{} {is} {limit}", named.map_or("a player's state", |n| n.trim_start_matches("PLAYER_STATE_")));
                 By::State(*p, *state, *op, limit)
             }
+            ("TriggerRegisterDeathEvent", [_, Some(of @ Val::Tree(_))]) => By::Any(Some(format!("{of:?}")), Some(WIDGET_DEATH)),
             _ => {
                 // A filter's nothing of what it's of.
                 let of: Option<Vec<String>> = v[1..].iter().filter(|v| !matches!(v, Some(Val::Code(_)))).map(|v| Some(format!("{:?}", v.as_ref()?))).collect();
@@ -492,6 +494,17 @@ impl Run<'_> {
             let By::Any(_, Some(id)) = o.by else { continue };
             let mut e = e.clone();
             e.data.push(("GetTriggerEventId", Val::Const(id)));
+            self.run_within(&o.name, o.trigger, line, e);
+            self.line = line;
+        }
+    }
+
+    /// What's told of a destructable: its own triggers run here.
+    pub(super) fn tell_widget(&mut self, t: usize, event: i64, line: usize) {
+        let is = Val::Tree(t);
+        let of = format!("{is:?}");
+        for o in self.who(|o| matches!(&o.by, By::Any(Some(w), Some(e)) if *e == event && *w == of)) {
+            let e = self.event(Some(event), None, vec![("GetTriggerWidget", is.clone()), ("GetTriggerDestructable", is.clone())]);
             self.run_within(&o.name, o.trigger, line, e);
             self.line = line;
         }

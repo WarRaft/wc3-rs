@@ -31,6 +31,8 @@ mod orders;
 mod fights;
 #[path = "console.sight.rs"]
 mod sight;
+#[path = "console.trees.rs"]
+pub(crate) mod trees;
 #[path = "console.shops.rs"]
 mod shops;
 #[path = "console.casts.rs"]
@@ -52,7 +54,7 @@ const BOTTOM: u8 = 7;
 const BOTTOMRIGHT: u8 = 8;
 
 /// The kinds whose objects the console shows.
-const KINDS: [Kind; 5] = [Kind::Unit, Kind::Item, Kind::Ability, Kind::Upgrade, Kind::Buff];
+const KINDS: [Kind; 6] = [Kind::Unit, Kind::Item, Kind::Ability, Kind::Upgrade, Kind::Buff, Kind::Destructable];
 
 /// The profile's texts: one with commas is one text (levels apart).
 const TEXTS: [&str; 10] = ["name", "tip", "ubertip", "untip", "unubertip", "researchtip", "researchubertip", "description", "revivetip", "awakentip"];
@@ -104,6 +106,8 @@ pub struct Tables {
     /// Its terrain, regions, bounds.
     pub(crate) grounds: crate::moves::places::Grounds,
     footprints: HashMap<String, [f64; 2]>,
+    /// Its destructables.
+    trees: Vec<trees::Tree>,
     /// Whose console it is: the first player a person plays.
     pub(crate) viewer: u32,
     /// Who play, by the map: a person's or a computer's.
@@ -203,6 +207,12 @@ struct Command {
     passive: bool,
 }
 
+/// A text file's values by their keys, whatever section they're in.
+fn strings_of(text: &str) -> HashMap<String, String> {
+    let all = bni_rs::parse(text).sections.into_iter().flat_map(|s| s.items);
+    all.filter_map(|i| Some((i.key.as_ref()?.text.trim().to_string(), i.value_text().trim().trim_matches('"').to_string()))).collect()
+}
+
 impl Map {
     pub fn read(game: &Game) -> Map {
         let mut profile = crate::objdata::Standard::profile_of(game, |k| TEXTS.contains(&k));
@@ -256,12 +266,21 @@ impl Map {
             *level = (*level).max(u.level + 1);
         }
         let footprints = making::footprints(game, &types);
-        let mut tables = Tables { types, footprints, profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
+        let mut tables = Tables { types, footprints, trees: Vec::new(), profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });
         }
+        // The destructables' names are the editor's strings.
+        if let Some((b, _)) = game.read("UI\\WorldEditGameStrings.txt") {
+            let said = strings_of(&wc3_server::document::decode(b));
+            tables.types.each_text(|t| if let Some(is) = t.starts_with("WESTRING_").then(|| said.get(t.as_str())).flatten() { t.clone_from(is) });
+        }
         let mut out = Map { tables: Rc::new(tables), viewer, units: Vec::new(), seen: Vec::new(), techs: HashMap::new() };
+        let trees = out.planted(game);
+        if let Some(tables) = Rc::get_mut(&mut out.tables) {
+            tables.trees = trees;
+        }
         let placed = game.read("war3mapUnits.doo").and_then(|(b, _)| doo_rs::parse_units_any(&b).ok());
         out.units = placed
             .into_iter()

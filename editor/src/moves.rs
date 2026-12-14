@@ -66,6 +66,8 @@ mod regions;
 mod camera;
 #[path = "moves.sight.rs"]
 mod sight;
+#[path = "moves.trees.rs"]
+mod trees;
 #[path = "moves.shops.rs"]
 mod shops;
 #[path = "moves.spells.rs"]
@@ -180,6 +182,8 @@ enum Val {
     Region(usize),
     Fog(usize),
     Camera(usize),
+    /// A destructable: the map's, then those the code made.
+    Tree(usize),
 }
 
 impl Val {
@@ -458,8 +462,9 @@ fn calls(body: &[Stmt], yes: &dyn Fn(&str) -> bool) -> bool {
     body.iter().any(|s| match s {
         Stmt::Call { name, args, .. } => yes(name) || args.iter().any(|a| called(a, yes)),
         Stmt::Set { value, .. } | Stmt::Local { initializer: Some(value), .. } | Stmt::Return { value: Some(value), .. } => called(value, yes),
-        Stmt::If { branches, else_branch, .. } | Stmt::StaticIf { branches, else_branch, .. } => branches.iter().any(|b| calls(&b.1, yes)) || else_branch.as_ref().is_some_and(|b| calls(b, yes)),
+        Stmt::If { branches, else_branch, .. } | Stmt::StaticIf { branches, else_branch, .. } => branches.iter().any(|b| called(&b.0, yes) || calls(&b.1, yes)) || else_branch.as_ref().is_some_and(|b| calls(b, yes)),
         Stmt::Loop { body, .. } => calls(body, yes),
+        Stmt::ExitWhen { cond, .. } => called(cond, yes),
         Stmt::Debug { stmt, .. } => calls(std::slice::from_ref(stmt), yes),
         Stmt::CallMethod { call, .. } => called(call, yes),
         Stmt::SetMember { target, index, value, .. } => matches!(&target.kind, ExprKind::Member(_, n) if yes(&format!("operator {n}="))) || [Some(target), index.as_ref(), Some(value)].into_iter().flatten().any(|e| called(e, yes)),
@@ -598,6 +603,7 @@ struct Run<'a> {
     autos: autos::Autos,
     shops: shops::Shops,
     sight: sight::Sight,
+    trees: trees::Trees,
     camera: camera::Camera,
     players: players::Players,
     places: places::Places,
@@ -820,6 +826,7 @@ impl<'a> Run<'a> {
                     None if name.starts_with("gg_unit_") => self.editors(name)?,
                     None if name.starts_with("gg_rct_") => self.own_rect(name)?,
                     None if name.starts_with("gg_cam_") => self.own_camera(name)?,
+                    None if name.starts_with("gg_dest_") => self.own_tree(name)?,
                     None if name == "DEBUG_MODE" => Val::Bool(false),
                     None if name.starts_with("LIBRARY_") => Val::Bool(self.libraries.contains(&name["LIBRARY_".len()..])),
                     None => Val::Align(name.strip_prefix("TEXT_JUSTIFY_").and_then(|p| ALIGNS.iter().position(|q| *q == p))? as u8),
@@ -1119,7 +1126,7 @@ impl<'a> Run<'a> {
                 return v;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.shops(name, &v, line)).or_else(|| self.sights(name, &v, line)).or_else(|| self.cameras(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.shops(name, &v, line)).or_else(|| self.sights(name, &v, line)).or_else(|| self.cameras(name, &v, line)).or_else(|| self.tree(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
                 // (What asks changes nothing: a limit come to isn't told by it.)
                 if ["Set", "Kill", "Unit", "Add", "Revive", "Select", "Issue"].iter().any(|n| name.starts_with(n)) {
                     self.limits(false, line);
@@ -1342,10 +1349,12 @@ fn binary(op: BinOp, a: Val, b: Val) -> Option<Val> {
     let (a, b) = (a.plain(), b.plain());
     if let (Val::Int(a), Val::Int(b)) = (&a, &b) {
         let of = |v: Option<i64>| v.map(Val::Int);
+        // (32 bits, past them from the other end.)
+        let whole = |v: i64| Some(Val::Int(i64::from(v as i32)));
         match op {
-            BinOp::Add => return of(a.checked_add(*b)),
-            BinOp::Sub => return of(a.checked_sub(*b)),
-            BinOp::Mul => return of(a.checked_mul(*b)),
+            BinOp::Add => return whole(a.wrapping_add(*b)),
+            BinOp::Sub => return whole(a.wrapping_sub(*b)),
+            BinOp::Mul => return whole(a.wrapping_mul(*b)),
             BinOp::Div => return of(a.checked_div(*b)),
             BinOp::Mod => return of(a.checked_rem(*b)),
             _ => {}
@@ -1466,6 +1475,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         // (Asked by the code itself: the game's scripts always do.)
         sight: sight::Sight::asked(touching(&all, &sight::asks).iter().zip(&all).any(|(asks, f)| *asks && !f.file.as_deref().is_some_and(|f| f == "common.j" || f == BLIZZARD))),
         camera: camera::Camera::default(),
+        trees: trees::Trees::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),
@@ -1510,6 +1520,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         run.out.vars.push((0, "this".into(), Some(this)));
     }
     run.units_stand(files.and_then(|f| f.unit));
+    run.trees_stand();
     run.sight_begins();
     run.scopes.push(scope);
     run.block(&f.body);

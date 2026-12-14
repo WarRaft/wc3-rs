@@ -44,7 +44,7 @@ const SUBJECTS: [(&[i64], &str); 17] = [
 
 /// Asked in an event, of which unit it is.
 pub(super) fn subject(name: &str) -> bool {
-    matches!(name, "GetTriggerUnit" | "GetTriggerWidget" | "GetEnteringUnit" | "GetLeavingUnit" | "GetAttacker" | "GetKillingUnit" | "GetEventTargetUnit" | "GetSpellTargetUnit" | "GetSellingUnit" | "GetBuyingUnit" | "GetSoldUnit" | "GetSoldItem" | "GetChangingUnitPrevOwner") || SUBJECTS.iter().any(|s| s.1 == name)
+    matches!(name, "GetTriggerUnit" | "GetTriggerWidget" | "GetTriggerDestructable" | "GetEnteringUnit" | "GetLeavingUnit" | "GetAttacker" | "GetKillingUnit" | "GetEventTargetUnit" | "GetSpellTargetUnit" | "GetSellingUnit" | "GetBuyingUnit" | "GetSoldUnit" | "GetSoldItem" | "GetChangingUnitPrevOwner") || SUBJECTS.iter().any(|s| s.1 == name)
 }
 
 /// The same of a unit made to be told of.

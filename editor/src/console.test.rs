@@ -1202,9 +1202,8 @@ fn the_sight_is_the_games() {
     };
     let (mut differ, mut shapes) = (Vec::new(), Vec::new());
     for (s, (g, o)) in theirs.iter().zip(&ours).enumerate() {
-        // (Handles' numbers; two made where others stand, put to the next
-        // cell there; what buildings off the map's edge see.)
-        if matches!(s, 28 | 30 | 31 | 38) {
+        // (Handles' numbers.)
+        if matches!(s, 28) {
             continue;
         }
         // How far apart: the sight's a cell, in its steps; the
@@ -1239,9 +1238,37 @@ fn the_sight_is_the_games() {
             differ.push(format!("\n  {s}: {} said, ours {}", a.len(), b.len()));
         }
     }
-    differ.extend(shapes.iter().filter(|s| s.3 < 0.8).map(|s| format!("\n  a shape {s:?}")));
+    // (Made where others stand, put aside: a cell from here.)
+    let aside = |s: usize, when: f64| matches!(s, 30 | 31) || s == 29 && matches!(when as i64, 37 | 41 | 43);
+    differ.extend(shapes.iter().filter(|s| s.3 < if aside(s.0, s.1) { 0.6 } else { 1.0 }).map(|s| format!("\n  a shape {s:?}")));
     assert_eq!(theirs.len(), ours.len());
     assert!(differ.is_empty(), "{} differ:{}", differ.len(), differ.join(""));
+}
+
+/// What's in the way of sight, the natives of destructables, as wc3-run's
+/// `tests/maps/code-trees` tells of them (`tests/maps/steps.sh <game> <out>
+/// code-trees`, its folder `CODE_TREES_TREES`): each cell the same.
+#[test]
+fn the_trees_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_TREES_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_TREES_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-trees").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..13).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeTrees.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+    let ours = view(&game, &map, None, "", "", Some(&moves));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("trees-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    assert_eq!(theirs.len(), ours.len());
+    let cells = |t: &str| t.split(" (at ").next().unwrap_or("").to_string();
+    // (The unit put by a tree, a gate, a bridge is pushed off it there; the
+    // naga's stairs are a slope, as high as their model is there.)
+    let differ: Vec<String> = theirs.iter().zip(&ours).enumerate().filter(|(s, (a, b))| !matches!(s, 18 | 21 | 54 | 57 | 58) && cells(a) != cells(b)).map(|(s, (a, b))| format!("{s}\n  game {a}\n  ours {b}")).collect();
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
 /// Units under spells, as wc3-run's `tests/maps/code-buffs` tells of them
