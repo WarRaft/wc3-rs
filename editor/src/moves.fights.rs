@@ -28,11 +28,19 @@ pub(super) struct Blow {
     pub damage: Option<i64>,
 }
 
-/// One to come: when, at whom, or at all in a circle.
+/// At whom it is: all in a circle; what an attack's bursts over.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum What {
+    One(usize),
+    Round([f64; 3]),
+    Burst([f64; 2], u32),
+}
+
+/// One to come, when.
 #[derive(Debug, Clone)]
 struct Later {
     at: f64,
-    round: [f64; 3],
+    what: What,
     blow: Blow,
 }
 
@@ -88,7 +96,7 @@ impl Run<'_> {
                 };
                 let blow = Blow { by, much, attack: konst(8), damage: konst(9) };
                 if wait > 0.0 {
-                    self.fights.later.push(Later { at: self.timers.clock + wait, round: [x, y, far], blow });
+                    self.fights.later.push(Later { at: self.timers.clock + wait, what: What::Round([x, y, far]), blow });
                 } else {
                     self.hit_round([x, y, far], blow, line);
                 }
@@ -128,7 +136,31 @@ impl Run<'_> {
         let now = self.timers.clock;
         let Some(i) = self.fights.later.iter().position(|l| l.at <= now + 1e-7) else { return };
         let due = self.fights.later.remove(i);
-        self.hit_round(due.round, due.blow, line);
+        match due.what {
+            What::One(w) => self.hit(w, due.blow, line),
+            What::Round(r) => self.hit_round(r, due.blow, line),
+            What::Burst(at, n) => self.burst(at, n, due.blow, line),
+        }
+    }
+
+    /// Shot: there so long after.
+    pub(super) fn lands(&mut self, after: f64, what: What, blow: Blow) {
+        self.fights.later.push(Later { at: self.timers.clock + after, what, blow });
+    }
+
+    /// All round where it falls, the less the farther.
+    fn burst(&mut self, at: [f64; 2], n: u32, blow: Blow, line: usize) {
+        let Some(map) = self.defs.map() else { return };
+        let by = self.units.all[blow.by].clone();
+        let part = |w: usize| {
+            let t = &self.units.all[w];
+            let far = (t.at[0] - at[0]).hypot(t.at[1] - at[1]) - map.collision(t);
+            (w != blow.by && self.there_is(w) && map.bursts_on(&by, n, t, self.friends(by.owner, t.owner))).then(|| map.burst_part(&by, n, far))
+        };
+        let all: Vec<(usize, f64)> = (0..self.units.all.len()).filter_map(|w| Some((w, part(w).filter(|p| *p > 0.0)?))).collect();
+        for (w, part) in all {
+            self.hit(w, Blow { much: blow.much * part, ..blow }, line);
+        }
     }
 
     fn hit_round(&mut self, [x, y, far]: [f64; 3], blow: Blow, line: usize) {
@@ -157,6 +189,9 @@ impl Run<'_> {
             return;
         }
         let much = self.done_of(map, to, &blow);
+        if much > 0.0 {
+            self.struck(to, blow.by, line);
+        }
         let mut e = Event::default();
         e.data = super::units::of_unit(None, "", to);
         e.data.extend([("GetTriggerPlayer", Val::Player(self.owner(to).unwrap_or(0))), ("GetEventDamage", Val::Real(much)), ("GetEventDamageSource", Val::Unit(blow.by))]);

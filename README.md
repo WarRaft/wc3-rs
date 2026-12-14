@@ -1669,17 +1669,14 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. Fights: attacks and their cooldowns, missiles, who's attacked by
-   itself; what immolation burns a second. (Damage by the code, armor,
-   experience and bounty are done.)
-2. Training, building, research: paid for and queued now, not made as their
+1. Training, building, research: paid for and queued now, not made as their
    time comes; a unit trained goes to its rally point.
-3. What abilities do: only told, with their mana and cooldown (items' life,
+2. What abilities do: only told, with their mana and cooldown (items' life,
    mana, stats and such are done). Buffs, summons, another type (militia, a
    phoenix's egg); the end of Cluster Rockets and such by their data,
    chemical rage's second EFFECT, `GetSpellAbility`.
-4. Items: shops, what needs a corpse, where a town portal takes to.
-5. Visibility and fog by place, cameras' places.
+3. Items: shops, what needs a corpse, where a town portal takes to.
+4. Visibility and fog by place, cameras' places.
 
 Known not to be as the game: a unit removed is gone at once (there it still
 answers till the turn's over); walking units don't push one another or turn
@@ -2001,8 +1998,37 @@ laboratory's Reveal is grey with units near.
   NOT_EQUAL never are (said). The time of the day goes on too
   (`SetFloatGameState`, `SuspendTimeOfDay`, `SetTimeOfDayScale`), 0 at
   first. Checked: `code-healing` (`CODE_HEALING_TREES`). Not there: a
-  phoenix's egg (it's dead here), what immolation burns a second.
-  Not there: what's trained or researched later, fights.
+  phoenix's egg (it's dead here).
+  **Damage** (`moves.fights.rs`, `console.fights.rs`): of the attack's kind
+  by the armor's (`DamageBonus...`), then, of `DAMAGE_TYPE_NORMAL` alone,
+  1 / (1 + 0.06 × armor) (a hero's agility, items, upgrades in it); none
+  to one invulnerable, of magic to one immune. As 1.26a:
+  `EVENT_UNIT_DAMAGED` is told in the native with what's done of it, the
+  life taken after (of what it is then); 0 or less is told too. Killed:
+  the experience (a level told), then its death, its killer said.
+  Experience is shared by the player's heroes within 1200, each by its own
+  level (`HeroFactorXP` of creeps); none there: by all of them. One
+  removed has its part till the turn's over; `SuspendHeroXP`,
+  `SetPlayerHandicapXP`. The creeps give a bounty, others as
+  `PLAYER_STATE_GIVES_BOUNTY` says. `SetHeroLevel(h, 1)` of a new hero
+  makes it the second level. Checked: `code-damage`
+  (`CODE_DAMAGE_TREES`).
+  **Attacks** (`moves.attacks.rs`): in range (from edge to edge) it swings
+  (`..._UNIT_ATTACKED`), hits at its damage point or shoots, waits its
+  cooldown (a hero's agility, items); stopped before the hit it has none.
+  One with nothing to do looks for the nearest (buildings that don't fight
+  last), on its way by "attack" or a patrol too; one hit goes for who did
+  it, with those of its side within 600; a peon runs; a creep's camp comes
+  with it. After, it's back within 50 of where it was; 1000 from there and
+  long unhurt it's told to go back (a creep in any case). An order to
+  attack one invulnerable is one to its place. Mortars hit all round by
+  their areas, their own too. Immolation burns each second (a paused one
+  once) for its mana, out with it. Dice are the game's: the middle of them
+  here, said. Checked: `code-fights` (`CODE_FIGHTS_TREES`): who does what,
+  within half a second (the game begins when it picks). Not there: missed
+  and critical hits, bounces and lines of missiles, auras on attack,
+  units in one another's way, sleeping creeps.
+  Not there: what's trained or researched later.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

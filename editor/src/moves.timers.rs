@@ -181,9 +181,9 @@ impl Run<'_> {
                 continue;
             }
             // (A blow to come.)
-            if let Some(due) = self.next_blow().filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d <= f.1) && look.is_none_or(|l| *d <= l)) {
+            if let Some(due) = self.next_blow().into_iter().chain(self.next_attack()).min_by(f64::total_cmp).filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d <= f.1) && look.is_none_or(|l| *d <= l)) {
                 self.go_to(due.max(self.timers.clock));
-                self.blows(line);
+                if self.next_blow().is_some_and(|b| b <= due) { self.blows(line) } else { self.attack(line) }
                 self.turns(line);
                 continue;
             }

@@ -63,6 +63,7 @@ impl Run<'_> {
     /// Something new a unit's at, what it was at broken off; which it is.
     pub(super) fn take_up(&mut self, u: usize, d: Doing, line: usize) -> usize {
         self.cut(u, line);
+        self.lets_be(u);
         self.orders.given += 1;
         let n = self.orders.given;
         self.orders.doing.insert(u, Doing { n, from: self.timers.clock + super::regions::TURN, ..d });

@@ -150,7 +150,7 @@ impl Run<'_> {
             let moves = self.mending(map, u).then(|| self.rates(map, u, night));
             let me = &self.units.all[u];
             moves.is_some_and(|r| r[0] < 0.0 || r[0] > 0.0 && me.life < me.max[0] || r[1] > 0.0 && me.mana < me.max[1])
-        }) || !self.healing.pours.is_empty()
+        }) || !self.healing.pours.is_empty() || self.anyone_fights()
     }
 
     /// How long a day is in seconds, in hours; its dawn, its dusk.
@@ -200,6 +200,7 @@ impl Run<'_> {
             _ => false,
         };
         let [mut life, mut mana] = map.heals(me, &own, when, self.orders.paused.contains_key(&u));
+        mana -= self.burnt(map, u);
         // (Of those of one kind, the most; a fountain's all.)
         let mut best: HashMap<&str, [f64; 2]> = HashMap::new();
         for b in self.healing.buffs.iter().filter(|b| b.unit == u) {

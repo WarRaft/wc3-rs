@@ -170,6 +170,12 @@ impl Run<'_> {
         Some(v)
     }
 
+    /// The nearest place there one can go to: not the map's last cells.
+    pub(super) fn on_map(&self, p: [f64; 2]) -> [f64; 2] {
+        let Some(w) = self.defs.map().and_then(|m| m.grounds.world()) else { return p };
+        std::array::from_fn(|i| p[i].min(w[i + 2] - 128.0).max(w[i] + 128.0))
+    }
+
     /// A native given a location as its `...XY` one, with its numbers;
     /// what one of no location gives.
     pub(super) fn by_numbers(&mut self, name: &str, v: &[Option<Val>]) -> Option<Result<Plain, Option<Val>>> {

@@ -18,13 +18,14 @@ const STOP: i64 = 851972;
 const CANCEL: i64 = 851976;
 const RALLY: i64 = 851980;
 const SMART: i64 = 851971;
-const ATTACK: i64 = 851983;
-const MOVE: i64 = 851986;
-const PATROL: i64 = 851990;
+pub(super) const ATTACK: i64 = 851983;
+pub(super) const MOVE: i64 = 851986;
+pub(super) const PATROL: i64 = 851990;
 /// What a paused one's at.
 const PAUSED: i64 = 851973;
 /// What a patrol between two points goes on as.
-const PATROLLING: i64 = 851991;
+pub(super) const PATROLLING: i64 = 851991;
+const GROUND: i64 = 851984;
 const HOLD: i64 = 851993;
 const UNDEFEND: i64 = 852056;
 
@@ -122,7 +123,7 @@ impl Doing {
 pub(super) struct Orders {
     pub(super) doing: HashMap<usize, Doing>,
     /// Those told to hold their position.
-    held: HashSet<usize>,
+    pub(super) held: HashSet<usize>,
     /// What a paused one goes on with: what it was at, or is told to stop.
     pub(super) paused: HashMap<usize, Option<(i64, At)>>,
     /// Those let go: ordered it again then.
@@ -316,6 +317,11 @@ impl Run<'_> {
             }
             return stops;
         }
+        // (Let go just now: it's told, and done, in a moment.)
+        if let Some(w) = self.orders.wakes.iter_mut().find(|w| w.0 == u && w.1 > self.timers.clock) {
+            w.2 = Some((id, at));
+            return true;
+        }
         if self.locked(&map, u) {
             return id == STOP && at == At::Nothing;
         }
@@ -338,6 +344,18 @@ impl Run<'_> {
                 if id == ATTACK && !map.fights(&me) {
                     return false;
                 }
+                if let (ATTACK, At::Unit(w)) = (id, at)
+                    && w != u
+                {
+                    let to = &self.units.all[w];
+                    // (To one that can't be: to where it is.)
+                    if map.safe(to) {
+                        return self.give(u, id, At::Point(to.at), line);
+                    }
+                    if map.weapon(&me, to).is_none() {
+                        return false;
+                    }
+                }
                 let lit = match id {
                     MOVE => "CmdMove".into(),
                     ATTACK => "CmdAttack".into(),
@@ -356,6 +374,7 @@ impl Run<'_> {
                     _ => go(&lit, 0.0).map(|d| Doing { back: (id == PATROL).then_some(me.at), ..d }),
                 }
             }
+            (GROUND, At::Point(_)) if map.bursts(&me, 1) => go("CmdAttackGround", 0.0),
             (RALLY | SMART, At::Point(_) | At::Unit(_)) if map.rallies(&me) && seen => {
                 match at {
                     At::Unit(w) if w == u => _ = self.orders.rallies.remove(&u),
@@ -387,6 +406,18 @@ impl Run<'_> {
         let d = then.unwrap_or_else(|| Doing::told(id));
         self.take_up(u, d, line);
         self.tell_order(u, id, at, line);
+        if self.current(u) == id {
+            let lit = self.orders.doing.get(&u).map_or("", |d| d.lit.as_str());
+            match at {
+                At::Unit(w) if lit == "CmdAttack" && map.weapon(&me, &self.units.all[w]).is_some() => self.set_on(u, at),
+                At::Point(_) if id == GROUND => self.set_on(u, at),
+                _ => {}
+            }
+            // (Told to stop, it looks round at once.)
+            if matches!(id, STOP | HOLD) {
+                self.looks_at(u, 0.02);
+            }
+        }
         // (Another given as it was told: that one's, but no hold.)
         if self.current(u) != id && lasts {
             self.orders.held.remove(&u);
@@ -446,6 +477,9 @@ impl Run<'_> {
                 self.spend(map, u, &ability);
             }
             map.turn(&mut self.units.all[u], &ability, way != Way::Off);
+            if map.code_of(&ability) == "AEim" {
+                self.burns(u, way != Way::Off);
+            }
             if !self.orders.by_hand {
                 self.take_up(u, Doing::told(id), line);
             }
@@ -590,9 +624,12 @@ impl Run<'_> {
     /// down, told.
     pub(super) fn fell(&mut self, u: usize, by: Option<usize>, line: usize) {
         self.cut(u, line);
+        self.lets_be(u);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
         self.orders.making.remove(&u);
+        self.burns(u, false);
+        self.no_more(u);
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
             self.tell_order(u, UNDEFEND, At::Nothing, line);
         }
@@ -602,6 +639,7 @@ impl Run<'_> {
     /// What it was at is over: its spell's end told, if one's cast.
     pub(super) fn idle(&mut self, u: usize, line: usize) {
         self.cut(u, line);
+        self.lets_be(u);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
     }
@@ -622,7 +660,7 @@ impl Run<'_> {
     pub(super) fn next_done(&self) -> Option<(usize, f64)> {
         let now = self.timers.clock;
         let map = self.defs.map()?;
-        let going = self.orders.doing.iter().filter_map(|(u, d)| {
+        let going = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter_map(|(u, d)| {
             Some((*u, match d.stage {
                 Stage::There => return None,
                 Stage::Turning(t) | Stage::Casting(t) | Stage::Ending(t) => t,
@@ -640,7 +678,7 @@ impl Run<'_> {
 
     pub(super) fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
         match d.at {
-            At::Point(p) => p,
+            At::Point(p) => self.on_map(p),
             At::Unit(w) => self.units.all[w].at,
             At::Item(i) => self.item(i).at,
             At::Nothing => self.units.all[u].at,
@@ -649,7 +687,7 @@ impl Run<'_> {
 
     /// Does anyone go anywhere?
     pub(super) fn walks(&self) -> bool {
-        self.orders.doing.values().any(|d| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_)))
+        self.anyone_seeks() || self.orders.doing.values().any(|d| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_)))
     }
 
     /// How far it has to go.
@@ -660,11 +698,22 @@ impl Run<'_> {
 
     /// The time's `to` now: those on their way are further.
     pub(super) fn go_to(&mut self, to: f64) {
-        let was = self.timers.clock;
+        let (was, then) = (self.timers.clock, to);
         let by = to - was;
         self.heal(to);
-        let Some(map) = self.defs.map().filter(|_| by > 0.0 && !self.orders.doing.is_empty()) else { return };
-        let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
+        let Some(map) = self.defs.map().filter(|_| by > 0.0 && !(self.orders.doing.is_empty() && !self.anyone_seeks())) else { return };
+        let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
+        // (Those after one they attack.)
+        for (u, to, near, from) in self.chased(map) {
+            let at = self.units.all[u].at;
+            let way = (to[0] - at[0]).hypot(to[1] - at[1]);
+            let step = (map.speed(&self.units.all[u]) * (then - was.max(from)).max(0.0)).min(way - near);
+            if step > 0.0 {
+                let me = &mut self.units.all[u];
+                me.at = [at[0] + (to[0] - at[0]) * step / way, at[1] + (to[1] - at[1]) * step / way];
+                me.facing = (to[1] - at[1]).atan2(to[0] - at[0]).to_degrees();
+            }
+        }
         for (u, d) in going {
             let left = self.way_left(u, &d);
             let goal = self.goal(u, &d);
@@ -698,6 +747,7 @@ impl Run<'_> {
                 if let Some((id, at)) = was {
                     self.give(u, if id == PATROLLING { PATROL } else { id }, at, line);
                 }
+                self.looks_at(u, 0.0);
             }
             return;
         }
@@ -754,7 +804,10 @@ impl Run<'_> {
         };
         match (stage, self.orders.doing.get_mut(&u)) {
             (Some(s), Some(d)) => d.stage = s,
-            _ => _ = self.orders.doing.remove(&u),
+            _ => {
+                self.orders.doing.remove(&u);
+                self.arrived(u, line);
+            }
         }
     }
 

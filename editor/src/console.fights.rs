@@ -52,6 +52,119 @@ impl Map {
         by * if armor >= 0.0 { 1.0 / (1.0 + each * armor) } else { 2.0 - (1.0 - each).powf(-armor) }
     }
 
+    /// Which of its attacks is for this one; None: none is.
+    pub(crate) fn weapon(&self, u: &Stands, to: &Stands) -> Option<u32> {
+        let kind = self.aimed_as(to);
+        self.attacks(&u.placed().id).into_iter().find(|n| self.list(Kind::Unit, &u.placed().id, &format!("targs{n}")).iter().any(|t| t == kind))
+    }
+
+    fn aimed_as(&self, to: &Stands) -> &'static str {
+        if self.built(to) { "structure" } else if self.is_type(to, 3) { "air" } else { "ground" }
+    }
+
+    fn weapons(&self, u: &Stands, key: &str, n: u32) -> f64 {
+        f64::from(self.number(Kind::Unit, &u.placed().id, &format!("{key}{n}")))
+    }
+
+    pub(crate) fn range_of(&self, u: &Stands, n: u32) -> f64 {
+        self.weapons(u, "rangen", n)
+    }
+
+    /// How much farther one may be gone as it hits.
+    pub(crate) fn keeps(&self, u: &Stands, n: u32) -> f64 {
+        self.weapons(u, "rngbuff", n)
+    }
+
+    /// How far it sees whom to attack.
+    pub(crate) fn acquires(&self, u: &Stands) -> f64 {
+        f64::from(self.number(Kind::Unit, &u.placed().id, "acquire"))
+    }
+
+    /// Till it hits, after it, from one to another.
+    pub(crate) fn swing(&self, u: &Stands, n: u32) -> [f64; 3] {
+        ["dmgpt", "backsw", "cool"].map(|k| self.weapons(u, k, n))
+    }
+
+    /// How many times as fast it attacks: a hero's agility, its items.
+    pub(crate) fn haste(&self, u: &Stands) -> f64 {
+        let p = u.placed();
+        let agility = self.stats(p).map_or(0.0, |s| (s[1] + self.more(p, 1)) as f64 * f64::from(self.constant("AgiAttackSpeedBonus", 0.02)));
+        let items: f64 = self.adding(p).filter(|a| self.code(a) == "AIas").map(|a| f64::from(self.number(Kind::Ability, &a, "dataa1"))).sum();
+        (1.0 + agility + items).clamp(0.2, 5.0)
+    }
+
+    /// The upgrade its attack's of.
+    pub(crate) fn arms(&self, u: &Stands) -> Option<String> {
+        self.list(Kind::Unit, &u.placed().id, "upgrades").into_iter().find(|u| matches!(self.get(Kind::Upgrade, u, "class"), Some("melee" | "ranged" | "artillery")))
+    }
+
+    /// Is its damage of dice?
+    pub(crate) fn rolls(&self, u: &Stands, n: u32) -> bool {
+        self.weapons(u, "dice", n) > 0.0 && self.weapons(u, "sides", n) > 1.0
+    }
+
+    /// How much an attack does, the dice in the middle, with so many levels
+    /// of the upgrade (a die each).
+    pub(crate) fn blow(&self, u: &Stands, n: u32, level: i64) -> f64 {
+        let p = u.placed();
+        let main = ["STR", "AGI", "INT"].iter().position(|m| self.text(Kind::Unit, &p.id, "primary").eq_ignore_ascii_case(m));
+        let stat = self.stats(p).zip(main).map_or(0.0, |(s, i)| (s[i] + self.more(p, i)) as f64 * f64::from(self.constant("StrAttackBonus", 1.0)));
+        self.weapons(u, "dmgplus", n) + (self.weapons(u, "dice", n) + level as f64) * (self.weapons(u, "sides", n) + 1.0) / 2.0 + stat + self.bonus(p, "AIat") as f64
+    }
+
+    /// `ATTACK_TYPE_...` of it.
+    pub(crate) fn attack_kind(&self, u: &Stands, n: u32) -> Option<i64> {
+        let kind = self.text(Kind::Unit, &u.placed().id, &format!("atktype{n}")).to_ascii_lowercase();
+        ATTACKS.iter().position(|a| *a == kind).map(|i| i as i64)
+    }
+
+    /// How fast what it shoots flies; 0: nothing's shot.
+    pub(crate) fn missile(&self, u: &Stands, n: u32) -> f64 {
+        if matches!(self.text(Kind::Unit, &u.placed().id, &format!("weaptp{n}")), "normal" | "instant") {
+            return 0.0;
+        }
+        let all = self.list(Kind::Unit, &u.placed().id, "missilespeed");
+        all.get(n as usize - 1).or(all.last()).and_then(|v| v.parse().ok()).unwrap_or(900.0)
+    }
+
+    /// Does it burst over where it falls?
+    pub(crate) fn bursts(&self, u: &Stands, n: u32) -> bool {
+        matches!(self.text(Kind::Unit, &u.placed().id, &format!("weaptp{n}")), "artillery" | "aline" | "msplash")
+    }
+
+    /// Over this one?
+    pub(crate) fn bursts_on(&self, u: &Stands, n: u32, to: &Stands, friend: bool) -> bool {
+        let all = self.list(Kind::Unit, &u.placed().id, &format!("splashtargs{n}"));
+        let has = |k: &str| all.iter().any(|t| t == k);
+        has(self.aimed_as(to)) && !(friend && has("enemy") || friend && has("enemies"))
+    }
+
+    /// How much of it one so far has.
+    pub(crate) fn burst_part(&self, u: &Stands, n: u32, far: f64) -> f64 {
+        [("farea", None), ("harea", Some("hfact")), ("qarea", Some("qfact"))].into_iter().find(|(a, _)| far <= self.weapons(u, a, n)).map_or(0.0, |(_, p)| p.map_or(1.0, |p| self.weapons(u, p, n)))
+    }
+
+    /// How far one hit calls those of its side.
+    pub(crate) fn calls(&self, creep: bool) -> f64 {
+        f64::from(self.constant(if creep { "CreepCallForHelp" } else { "CallForHelp" }, 600.0))
+    }
+
+    /// The immolation it's lit: which, its damage and mana a second, how far.
+    pub(crate) fn burning(&self, u: &Stands) -> Option<(String, [f64; 3])> {
+        let p = u.placed();
+        let learned = self.list(Kind::Unit, &p.id, "heroabillist").into_iter().filter(|a| self.learned(p, a) > 0);
+        let a = self.abilities(p).into_iter().chain(learned).find(|a| self.code(a) == "AEim" && self.is_on(u, a))?;
+        let of = ["dataa", "datab", "area"].map(|k| self.at_level(u, &a, k));
+        Some((a, of))
+    }
+
+    /// It's out, its mana spent.
+    pub(crate) fn douse(&self, u: &mut Stands) {
+        if let Some((a, _)) = self.burning(u) {
+            self.turn(u, &a, false);
+        }
+    }
+
     /// The experience there is for one killed.
     pub(crate) fn worth(&self, u: &Stands) -> f64 {
         let id = &u.placed().id;

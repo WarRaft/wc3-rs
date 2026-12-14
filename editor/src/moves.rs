@@ -48,6 +48,8 @@ pub(crate) mod orders;
 mod healing;
 #[path = "moves.fights.rs"]
 mod fights;
+#[path = "moves.attacks.rs"]
+mod attacks;
 #[path = "moves.items.rs"]
 mod items;
 #[path = "moves.places.rs"]
@@ -574,6 +576,7 @@ struct Run<'a> {
     items: items::Items,
     healing: healing::Healing,
     fights: fights::Fights,
+    attacks: attacks::Attacks,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -1413,6 +1416,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         items: items::Items::default(),
         healing: healing::Healing::default(),
         fights: fights::Fights::default(),
+        attacks: attacks::Attacks::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

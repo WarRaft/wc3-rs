@@ -544,7 +544,9 @@ fn the_places_are_the_games() {
             // (The game's own sines and roots: their last digits.)
             "maths" => 0.0015,
             // (Walked there, pushed by those in the way.)
-            "blizzard" | "holybolt" => 60.0,
+            "holybolt" => 60.0,
+            // (After a footman in a fight, wherever that goes.)
+            "blizzard" => 700.0,
             _ => 0.0005,
         };
         let same = |a: &String, b: &String| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < far);
@@ -834,6 +836,74 @@ fn the_damage_is_the_games() {
         if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
             let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| !same(a, b)).take(6).collect();
             differ.push(format!("{odd:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Units attacking, as wc3-run's `tests/maps/code-fights` tells of them,
+/// against the game's tree (`tests/maps/steps.sh <game> <out> code-fights`,
+/// its folder `CODE_FIGHTS_TREES`): who does what to whom, in what order,
+/// nearly when (the game's own begin at a moment it picks).
+#[test]
+fn the_fights_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_FIGHTS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_FIGHTS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-fights").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..75).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeFights.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("fights-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    // What's told: when, what. (Not of those removed, nor of a camp's first
+    // orders; one's found twice there at times; how much a hit is, it's dice.)
+    let told = |t: &str| -> Vec<(f64, String)> {
+        let mut out: Vec<(f64, String)> = Vec::new();
+        for part in t.rsplit_once(']').map_or(t, |t| t.0).split('(').skip(1) {
+            let part = part.split(')').next().unwrap_or("");
+            let (when, what) = part.split_once(' ').unwrap_or((part, ""));
+            let mut what = what.split(" at ").next().unwrap_or("").to_string();
+            let camp = ["851972stop", "851974"].iter().any(|o| what.contains(o)) && when == "0.00";
+            let skip = camp || what.contains(" ?") || what.contains("undefend") || what.contains("healon") || what.contains("by null") && what.starts_with("hit");
+            if what.starts_with("hit") && !what.ends_with(" 10.00") {
+                what = what.split(' ').take(4).collect::<Vec<_>>().join(" ");
+            }
+            if !skip && !(what.starts_with("acquired") && out.iter().rev().take(2).any(|o| o.1 == what)) {
+                out.push((when.parse().unwrap_or(-1.0), what));
+            }
+        }
+        out
+    };
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        let (mut a, mut b) = (told(g), told(o));
+        // (One in another's way is there later.)
+        if g.starts_with("a creep shot") {
+            [&mut a, &mut b].into_iter().for_each(|l| l.retain(|e| !e.1.contains("by u2")));
+        }
+        // (Those passing one another go round there; a camp back home
+        // looks round when the game picks.)
+        let far = if g.starts_with("shot on") || g.starts_with("immolation alone") || g.starts_with("runs away from one") { 0.8 } else { 0.5 };
+        let round = g.starts_with("chases") || g.starts_with("a creep:");
+        let end = a.iter().chain(&b).map(|e| e.0).fold(0.0, f64::max) - 0.6;
+        let mut left: Vec<String> = Vec::new();
+        for (when, what) in a {
+            match b.iter().position(|o| o.1 == what && (o.0 - when).abs() < far) {
+                Some(i) => _ = b.remove(i),
+                None => if when < end { left.push(format!("no {when} {what}")) },
+            }
+        }
+        left.extend(b.iter().filter(|o| o.0 < end).map(|o| format!("more {} {}", o.0, o.1)));
+        if round {
+            left.retain(|l| l.contains("ordered u0"));
+        }
+        if !left.is_empty() {
+            differ.push(format!("{left:?}\n    game {g}\n    ours {o}"));
         }
     }
     assert_eq!(theirs.len(), ours.len());
