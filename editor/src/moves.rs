@@ -70,6 +70,8 @@ mod sight;
 mod trees;
 #[path = "moves.cells.rs"]
 mod cells;
+#[path = "moves.meets.rs"]
+mod meets;
 #[path = "moves.ways.rs"]
 mod ways;
 #[path = "moves.shops.rs"]

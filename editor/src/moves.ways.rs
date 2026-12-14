@@ -2,20 +2,18 @@
 //! buildings, those who stand ([`super::cells`] looks for them); where one
 //! made, put where something stands comes to be. As 1.26a has them (wc3-run's
 //! `tests/maps/code-ways`). A way's kept till something stands across it.
-//! Not there: those who go are in no one's way (there they wait, go round),
-//! a group's order keeps no formation, turning takes no time.
+//! Those who meet: [`super::meets`]. Not there: a group's order keeps no formation, turning takes no time.
 
 use std::cell::RefCell;
 
 use super::cells::{self, Area, Cell, Cells, To, Who};
+use super::meets::{Meet, TICK};
 use super::orders::{At, Doing, Stage};
 use super::*;
 use crate::console::{Map, Stands};
 
 /// A pathing's cell.
 const CELL: f64 = 32.0;
-/// How often the game moves them.
-const TICK: f64 = 0.03;
 /// How often what's across a way is looked for along it.
 const STEP: f64 = 8.0;
 
@@ -55,6 +53,10 @@ pub(super) struct Ways {
     builds: HashMap<usize, (Point2, String, Taken)>,
     stand: HashMap<usize, Area>,
     plans: RefCell<HashMap<usize, Plan>>,
+    /// Those who stood till just now, when: so others see them then.
+    stood: HashMap<usize, (Area, f64)>,
+    /// Those who have met others on their way.
+    pub(super) meets: HashMap<usize, Meet>,
     /// What the units' types take: how big, stopped by which flags; None:
     /// nothing (it flies, it's a building).
     kinds: RefCell<HashMap<String, Option<(usize, u8)>>>,
@@ -65,7 +67,7 @@ fn far(a: Point2, b: Point2) -> f64 {
 }
 
 impl Ways {
-    fn in_cells(&self, p: Point2) -> Point2 {
+    pub(super) fn in_cells(&self, p: Point2) -> Point2 {
         [0, 1].map(|i| (p[i] - self.from[i]) / CELL)
     }
 
@@ -74,7 +76,7 @@ impl Ways {
     }
 
     /// A unit's type's.
-    fn kind(&self, map: &Map, u: &Stands) -> Option<(usize, u8)> {
+    pub(super) fn kind(&self, map: &Map, u: &Stands) -> Option<(usize, u8)> {
         let id = u.type_id();
         if let Some(k) = self.kinds.borrow().get(id) {
             return *k;
@@ -82,6 +84,24 @@ impl Ways {
         let is = map.takes_ground(u);
         self.kinds.borrow_mut().insert(id.to_string(), is);
         is
+    }
+
+    /// Where one goes next.
+    pub(super) fn next_of(&self, u: usize) -> Option<Point2> {
+        self.plans.borrow().get(&u)?.points.last().copied()
+    }
+
+    /// How many more turns it has.
+    pub(super) fn points_of(&self, u: usize) -> usize {
+        self.plans.borrow().get(&u).map_or(0, |p| p.points.len())
+    }
+
+    /// One goes no further.
+    pub(super) fn ends(&mut self, u: usize) {
+        if let Some(p) = self.plans.get_mut().get_mut(&u) {
+            p.points.clear();
+            (p.left, p.halts, p.comes) = (0.0, None, false);
+        }
     }
 
     /// Something stands there now: those going across it go up to it, then
@@ -202,6 +222,9 @@ impl Run<'_> {
                 if let Some(a) = was {
                     self.ways.stand.remove(&u);
                     cells.put(a, false);
+                    if is.is_none() && there {
+                        self.ways.stood.insert(u, (a, now));
+                    }
                 }
                 if let Some(a) = is {
                     self.ways.stand.insert(u, a);
@@ -290,10 +313,35 @@ impl Run<'_> {
         if let Some(p) = self.ways.plans.borrow().get(&u).filter(|p| p.goal == goal && p.near == near && p.at == me.at) {
             return (p.left, p.comes);
         }
-        let plan = self.planned(map, u, goal, near, to);
+        // (Those told before it haven't begun yet: they stand.)
+        let n = |u: usize| self.orders.doing.get(&u).map_or(0, |d| d.n);
+        let now = self.timers.clock;
+        let others: Vec<Area> = self.ways.stood.iter().filter(|(w, s)| **w != u && to != Some(**w) && s.1 == now && n(**w) < n(u)).map(|(_, s)| s.0).collect();
+        let plan = self.planned_by(map, u, goal, near, to, &others);
         let out = (plan.left, plan.comes);
         self.ways.plans.borrow_mut().insert(u, plan);
         out
+    }
+
+    /// Another way, round those standing there: after how many looks.
+    pub(super) fn way_round(&mut self, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area]) -> usize {
+        let Some(map) = self.defs.map() else { return 0 };
+        let plan = self.planned_by(map, u, goal, near, to, others);
+        self.ways.plans.get_mut().insert(u, plan);
+        self.ways.cells.get_mut().as_ref().map_or(0, |c| c.looks.get())
+    }
+
+    /// Round those too, who'll go on.
+    fn planned_by(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area]) -> Plan {
+        let put = |there| others.iter().for_each(|a| self.ways.cells.borrow_mut().iter_mut().for_each(|c| c.put(*a, there)));
+        put(true);
+        let mut plan = self.planned(map, u, goal, near, to);
+        put(false);
+        // (Not there by them: looked for again there.)
+        if !others.is_empty() && !plan.comes && plan.left > 1.0 {
+            plan.halts = Some(1.0);
+        }
+        plan
     }
 
     fn planned(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>) -> Plan {

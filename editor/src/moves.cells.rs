@@ -250,12 +250,14 @@ pub(super) struct Cells {
     /// How many units stand there.
     units: Vec<u16>,
     squares: HashMap<u8, Squares>,
+    /// How many places the last way's first search looked at.
+    pub(super) looks: std::cell::Cell<usize>,
 }
 
 impl Cells {
     pub(super) fn new([wide, high]: Cell, flags: Vec<u8>) -> Cells {
         let n = flags.len();
-        Cells { wide, high, flags, stand: vec![0; n], decks: vec![0; n], units: vec![0; n], squares: HashMap::new() }
+        Cells { wide, high, flags, stand: vec![0; n], decks: vec![0; n], units: vec![0; n], squares: HashMap::new(), looks: Default::default() }
     }
 
     fn index(&self, [x, y]: Cell) -> Option<usize> {
@@ -372,7 +374,9 @@ impl Cells {
         let mut s = Search { nodes: vec![Node { at: a, level: 0, cost: 0, left: about(a, b), from: None, turn: 0 }], nearest: Some((off, 0)), ..Search::default() };
         s.push(0);
         let (mut clear, mut found) = (true, None);
+        let mut looks = 0;
         'looks: for _ in 0..LOOKS {
+            looks += 1;
             let Some((n, turn)) = s.pop() else { break };
             if s.nodes[n].turn != turn {
                 continue;
@@ -406,6 +410,7 @@ impl Cells {
                 s.come(next, n, node.cost + cost, about(at, b), b);
             }
         }
+        self.looks.set(looks);
         let whole = found.is_some();
         let end = found.or(s.nearest.map(|n| n.1)).unwrap_or(0);
         if end == 0 && found.is_none() {
@@ -511,7 +516,11 @@ impl Cells {
         loop {
             i = next(i);
             let there = if i > 0 { far_way[i].map(|v| v * 2.0) } else { goal };
-            let (way, clear, all) = self.near(who, at, there, to);
+            let (mut way, clear, all) = self.near(who, at, there, to);
+            // (On the way: the cell's middle.)
+            if i > 0 {
+                way[0] = cell(way[0]).map(|c| c as f64 + 0.5);
+            }
             let whole = all && (i == 0 || cell(way[0]) != cell(there));
             let mut k = if clear { 0 } else { way.len().saturating_sub(2) };
             loop {

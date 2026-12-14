@@ -9,6 +9,7 @@
 //! what an ability does isn't followed, said.
 
 use super::events::Event;
+use super::meets::Goes;
 use super::spells::{FACED, FINISH, How};
 use super::*;
 use crate::console::Map;
@@ -723,15 +724,11 @@ impl Run<'_> {
         self.heal(to);
         let Some(map) = self.defs.map().filter(|_| by > 0.0 && !(self.orders.doing.is_empty() && !self.anyone_seeks())) else { return };
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
-        // (Those after one they attack.)
-        for (u, goal, near, from, to) in self.chased(map) {
-            let by = map.walks(&self.units.all[u]) * (then - was.max(from)).max(0.0);
-            self.goes_by(u, goal, near, to, by);
-        }
-        for (u, d) in going {
-            let by = map.walks(&self.units.all[u]) * (then - was.max(d.from)).max(0.0);
-            self.goes_by(u, self.goal(u, &d), d.near, if let At::Unit(w) = d.at { Some(w) } else { None }, by);
-        }
+        // (Those after one they attack too.)
+        let speed = |u: usize| map.walks(&self.units.all[u]);
+        let mut all: Vec<Goes> = self.chased(map).into_iter().map(|(u, goal, near, from, to)| Goes { u, goal, near, to, from, speed: speed(u) }).collect();
+        all.extend(going.iter().map(|(u, d)| Goes { u: *u, goal: self.goal(*u, d), near: d.near, to: if let At::Unit(w) = d.at { Some(w) } else { None }, from: d.from, speed: speed(*u) }));
+        self.go_all(map, all, was, then);
     }
 
     /// What a unit's at has come to its next.

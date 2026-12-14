@@ -2095,9 +2095,22 @@ laboratory's Reveal is grey with units near.
   does dead till the time goes on. Checked: `code-ways` (`CODE_WAYS_TREES`):
   each place the same; the ways within a cell or so, the time within 0.4 s.
   Nearly so: turning takes no time (there corners are cut, 10 to 30 off); one
-  ends just where it's told (there some 10 short). Not there: those who go are
-  in no one's way (there they wait, go round); a group's order keeps no
-  formation; a building made on another isn't put aside; waygates.
+  ends just where it's told (there some 10 short). Not there: a group's
+  order keeps no formation; a building made on another isn't put aside; waygates.
+  **Those who meet** (`moves.meets.rs`), a tick (0.03 s) at a time while any
+  two are near: each looks at the cells one cell ahead (0x6F49D8D0). One who
+  goes is there (0x6F49D770): it waits 5 ticks for it; unless that one's the
+  same player's and slower: then that one's told to wait 20, and it goes round
+  it. One who stands, waits, turns is there: another way's looked for, round
+  all who don't go just then (after a long search, 10 ticks between two). Some
+  8 such tries without coming to a turn of its way, 2 within 12 cells of the
+  end: the order's over there. Those told last are moved first; those just
+  told, not yet gone, stand for the ones before them. Turned over 60 degrees,
+  it turns where it stands. Checked: `code-crowds` (`CODE_CROWDS_TREES`, 24
+  scenes: head on, across, from behind, in a gap, a corridor, to one place):
+  when and where each ends, none goes through another; three against three
+  only the last. Which of two equals waits, by which side one goes hangs on a
+  tick, so not compared.
   **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
   setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
   where it's at. As 1.26a: places are asked as of the last picture, fields
