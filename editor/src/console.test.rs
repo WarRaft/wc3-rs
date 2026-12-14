@@ -774,9 +774,8 @@ fn the_healing_is_the_games() {
     let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
     let mut differ = Vec::new();
     for (g, o) in theirs.iter().zip(&ours) {
-        // (Damage isn't followed yet, nor a phoenix's egg.)
+        // (A phoenix's egg isn't followed yet.)
         let g = match g.split_once(':') {
-            Some(("hit", _)) => continue,
             Some(("phoenix", said)) if said.contains("null") => continue,
             _ => &g.replace("50.000,0.000 200.000,0.000", "50.000,0.000 0.000,0.000"),
         };
@@ -788,6 +787,50 @@ fn the_healing_is_the_games() {
             let n = |t: &str| t.trim_start_matches('t').trim_end_matches(')').parse::<f64>().ok();
             a == b || a.contains('.') && n(a).zip(n(b)).is_some_and(|(x, y)| (x - y).abs() < far)
         };
+        if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
+            let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| !same(a, b)).take(6).collect();
+            differ.push(format!("{odd:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Damage, deaths, experience, bounty, as wc3-run's `tests/maps/code-damage`
+/// tells of them, against the game's tree (`tests/maps/steps.sh <game> <out>
+/// code-damage`, its folder `CODE_DAMAGE_TREES`).
+#[test]
+fn the_damage_is_the_games() {
+    let Some(trees) = std::env::var_os("CODE_DAMAGE_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_DAMAGE_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-damage").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..20).map(|_| serde_json::json!({"act": "time", "value": 1.0, "text": ""})).collect();
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeDamage.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("damage-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    let mut differ = Vec::new();
+    for (g, o) in theirs.iter().zip(&ours) {
+        let words = |t: &str| t.split([' ', '/', ',', '=']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let (mut a, mut b) = (words(g), words(o));
+        // (No one's told by whom it's dead: what's left there of another.
+        // Those in a circle: in the order of the game's cells.)
+        for w in [&mut a, &mut b] {
+            for i in 2..w.len() {
+                if w[i - 2] == "(e53" && w.len() > i + 3 { (w[i + 2], w[i + 3]) = ("?".into(), "?".into()) }
+            }
+            if g.starts_with("a circle") { w.sort() }
+            // (A type added isn't followed, so what's after neither.)
+            if g.starts_with("summoned") { w.truncate(4) }
+            if g.starts_with("edge of") { w.retain(|w| !w.parse::<i64>().is_ok_and(|n| n == 97 || n == 103)) }
+        }
+        // (A bounty is dice.)
+        let dice = if g.starts_with("bounty") { 6.0 } else { 0.06 };
+        let same = |a: &String, b: &String| a == b || dice > 1.0 && a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(x, y)| (x - y).abs() < dice) || a.contains('.') && a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(x, y)| (x - y).abs() < 0.06);
         if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same(a, b)) {
             let odd: Vec<_> = a.iter().zip(&b).filter(|(a, b)| !same(a, b)).take(6).collect();
             differ.push(format!("{odd:?}\n    game {g}\n    ours {o}"));

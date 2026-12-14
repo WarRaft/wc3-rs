@@ -60,7 +60,7 @@ pub(super) fn of_unit(event: Option<i64>, name: &str, u: usize) -> Vec<(&'static
 }
 
 /// What changes a unit, not followed here.
-const CHANGES: [&str; 5] = ["UnitAddType", "UnitRemoveType", "UnitDamageTarget", "ShowUnit", "UnitApplyTimedLife"];
+const CHANGES: [&str; 4] = ["UnitAddType", "UnitRemoveType", "ShowUnit", "UnitApplyTimedLife"];
 
 /// How many can be selected.
 const MOST: usize = 12;
@@ -151,7 +151,7 @@ impl<'a> Run<'a> {
     }
 
     /// Selected no more, dead or removed: nothing's told of it.
-    fn lost(&mut self, u: usize) {
+    pub(super) fn lost(&mut self, u: usize) {
         if self.units.to_be().contains(&u) || self.units.has(u) {
             let mut ahead = self.units.to_be().clone();
             ahead.retain(|w| *w != u);
@@ -163,7 +163,7 @@ impl<'a> Run<'a> {
     /// It has no life left.
     pub(super) fn dies(&mut self, u: usize, line: usize) {
         self.lost(u);
-        self.fell(u, line);
+        self.fell(u, None, line);
     }
 
     pub(super) fn unit_name(&self, u: usize) -> String {
@@ -272,12 +272,14 @@ impl<'a> Run<'a> {
                 None
             }
             "SetHeroLevel" => {
-                map.set_level(has, int(1)?);
+                let to = int(1)?;
+                self.learns(u, line, |map, t| map.set_level(t, to));
                 None
             }
             "AddHeroXP" | "SetHeroXP" => {
                 let had = if name == "AddHeroXP" { map.number_asked(has, "GetHeroXP")? } else { 0 };
-                map.set_xp(has, had + int(1)?);
+                let to = had + int(1)?;
+                self.learns(u, line, |map, t| map.set_xp(t, to));
                 None
             }
             "UnitStripHeroLevel" => Some(Val::Bool(map.strip_level(has, int(1)?))),
@@ -288,7 +290,18 @@ impl<'a> Run<'a> {
                 None
             }
             "SelectHeroSkill" => {
-                map.learn(has, int(1)?);
+                let id = int(1)?;
+                let was = map.ability_level(has, id);
+                let points = map.number_asked(has, "GetHeroSkillPoints").unwrap_or(0);
+                map.learn(has, id);
+                let level = map.ability_level(has, id);
+                if level > was {
+                    // (Its point's taken after it's told.)
+                    map.add_points(has, 1);
+                    self.learnt(u, id, level, line);
+                    let now = &mut self.units.all[u];
+                    if map.number_asked(now, "GetHeroSkillPoints") == Some(points) { map.add_points(now, -1); }
+                }
                 None
             }
             "UnitAddAbility" => Some(Val::Bool(map.give(has, int(1)?))),
@@ -346,6 +359,7 @@ impl<'a> Run<'a> {
             }
             "RemoveUnit" => {
                 self.idle(u, line);
+                self.leaves(u);
                 self.units.all[u].gone = true;
                 self.lost(u);
                 None
@@ -631,7 +645,7 @@ impl<'a> Run<'a> {
     /// the code's always as they were made, each among the map's by where
     /// it is. (Moved since, where among them isn't always so: how isn't
     /// known.)
-    fn in_place(&self, all: &mut Vec<usize>) {
+    pub(super) fn in_place(&self, all: &mut Vec<usize>) {
         let before = |a: usize, b: usize| {
             let [p, q] = [a, b].map(|u| self.units.all[u].at);
             p[1].total_cmp(&q[1]).then(p[0].total_cmp(&q[0]))

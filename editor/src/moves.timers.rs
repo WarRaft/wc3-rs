@@ -180,6 +180,13 @@ impl Run<'_> {
                 self.come(line);
                 continue;
             }
+            // (A blow to come.)
+            if let Some(due) = self.next_blow().filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d <= f.1) && look.is_none_or(|l| *d <= l)) {
+                self.go_to(due.max(self.timers.clock));
+                self.blows(line);
+                self.turns(line);
+                continue;
+            }
             // (Those walking, the ranges: a timer due then comes before.)
             if let Some(due) = look.filter(|d| *d <= to + 1e-7 && first.iter().chain(&done).all(|f| *d < f.1 - 1e-7)) {
                 self.go_to(due.max(self.timers.clock));

@@ -1669,9 +1669,9 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. Fights: damage (`UnitDamageTarget` too, its events), armor and attack
-   types, attacks and their cooldowns, missiles, who's attacked by itself,
-   deaths of it, experience and bounty; what immolation burns a second.
+1. Fights: attacks and their cooldowns, missiles, who's attacked by
+   itself; what immolation burns a second. (Damage by the code, armor,
+   experience and bounty are done.)
 2. Training, building, research: paid for and queued now, not made as their
    time comes; a unit trained goes to its rally point.
 3. What abilities do: only told, with their mana and cooldown (items' life,

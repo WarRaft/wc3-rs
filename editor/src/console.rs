@@ -27,6 +27,8 @@ use crate::types::Types;
 
 #[path = "console.orders.rs"]
 mod orders;
+#[path = "console.fights.rs"]
+mod fights;
 #[path = "console.units.rs"]
 pub(crate) mod units;
 pub(crate) use units::Stands;
@@ -84,6 +86,8 @@ pub struct Tables {
     /// The game's constants (`Units\MiscGame.txt`, the map's
     /// `war3mapMisc.txt` over it), by key in lower case.
     misc: HashMap<String, f32>,
+    /// Those that are lists (`DamageBonusNormal` ...).
+    lists: HashMap<String, Vec<f32>>,
     /// The food used over which upkeep's low, high (`UpkeepUsage`).
     upkeep: Vec<f32>,
     pub(crate) lib: Library,
@@ -190,6 +194,7 @@ impl Map {
         }
         let types = Types::whole(game, &KINDS, &profile);
         let mut misc = HashMap::new();
+        let mut lists = HashMap::new();
         let mut upkeep = vec![50.0, 80.0];
         for name in ["UI\\MiscData.txt", "Units\\MiscData.txt", "Units\\MiscGame.txt", "war3mapMisc.txt"] {
             let Some((bytes, _)) = game.read(name) else { continue };
@@ -197,6 +202,10 @@ impl Map {
                 if item.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case("UpkeepUsage")) {
                     // (To its first 0, as the game.)
                     upkeep = item.value_text().split(',').map_while(|v| v.trim().parse().ok()).take_while(|v| *v != 0.0).collect();
+                }
+                let list: Vec<f32> = item.value_text().split(',').map_while(|v| v.trim().parse().ok()).collect();
+                if let Some(k) = item.key.as_ref().filter(|_| !list.is_empty()) {
+                    lists.insert(k.text.trim().to_ascii_lowercase(), list);
                 }
                 if let (Some(k), Ok(v)) = (&item.key, item.value_text().trim().parse()) {
                     misc.insert(k.text.trim().to_ascii_lowercase(), v);
@@ -226,7 +235,7 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let mut tables = Tables { types, profile, misc, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
+        let mut tables = Tables { types, profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {
             tables.types.each_text(|t| if t.contains("TRIGSTR_") { *t = strings.resolve(t) });

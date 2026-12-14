@@ -14,9 +14,10 @@ const LUMBER: i64 = 2;
 const CAP: i64 = 4;
 const USED: i64 = 5;
 const CEILING: i64 = 6;
-/// Those that are 0 till they're set: the hero tokens, the bounty, the
+const BOUNTY: i64 = 7;
+/// Those that are 0 till they're set: the hero tokens, the
 /// allies' victory, the observer, the gold and the lumber gathered.
-const ZERO: [i64; 6] = [3, 7, 8, 11, 15, 16];
+const ZERO: [i64; 5] = [3, 8, 11, 15, 16];
 const MOST: i64 = 1_000_000;
 
 /// What the resource bar says.
@@ -54,6 +55,7 @@ impl Run<'_> {
             }
             CEILING => Some(set.unwrap_or_else(|| map.food_ceiling())),
             GOLD | LUMBER => Some(set.unwrap_or(0)),
+            BOUNTY => Some(set.unwrap_or(i64::from(player == 12))),
             _ => set.or(ZERO.contains(&state).then_some(0)),
         }
     }
@@ -152,6 +154,16 @@ impl Run<'_> {
     /// Is `b` a friend to `a`: as the code set it, else as the map has it?
     pub(super) fn friends(&self, a: i64, b: i64) -> bool {
         self.players.allied.get(&(a, b, 0)).copied().unwrap_or_else(|| self.defs.map().is_some_and(|m| m.friends(a, b)))
+    }
+
+    /// What else a player lets another (`ALLIANCE_...`).
+    pub(super) fn allied(&self, a: i64, b: i64, what: i64) -> bool {
+        self.players.allied.get(&(a, b, what)).copied().unwrap_or(false)
+    }
+
+    /// Is there a bounty for its units: the creeps' by default?
+    pub(super) fn gives_bounty(&self, player: i64) -> bool {
+        self.players.states.get(&(player, BOUNTY)).map_or(player == 12, |v| *v != 0)
     }
 
     /// The food there is, for what changes the units: each player's whose

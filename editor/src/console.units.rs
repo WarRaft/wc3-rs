@@ -341,6 +341,8 @@ impl Map {
 
     /// `SetHeroLevel`: only up.
     pub(crate) fn set_level(&self, s: &mut Stands, level: i64) {
+        // (The first level's experience is the second's there.)
+        let level = if level <= 1 && self.xp(&s.placed) < self.xp_at(2) { 2 } else { level };
         let level = level.min(self.constant("MaxHeroLevel", 10.0) as i64);
         if is_hero(&s.placed.id) && level > i64::from(s.placed.unit.level.max(1)) {
             self.levelled(s, level);
@@ -360,13 +362,15 @@ impl Map {
 
     /// `SetHeroXP`: only up.
     pub(crate) fn set_xp(&self, s: &mut Stands, xp: i64) {
-        if !is_hero(&s.placed.id) || xp <= self.xp(&s.placed) {
-            return;
-        }
         let now = i64::from(s.placed.unit.level.max(1));
         let most = (self.constant("MaxHeroLevel", 10.0) as i64).max(now);
+        if !is_hero(&s.placed.id) || xp <= self.xp(&s.placed) || now == most {
+            return;
+        }
         let level = (now..=most).take_while(|l| *l == now || self.xp_at(*l) <= xp).last().unwrap_or(now);
-        self.set_level(s, level);
+        if level > now {
+            self.levelled(s, level);
+        }
         s.placed.now.xp = Some(xp);
     }
 

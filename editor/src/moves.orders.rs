@@ -36,8 +36,8 @@ const TOLD: [(i64, i64); 3] = [(38, 75), (39, 76), (40, 77)];
 const WAKES: f64 = 0.01;
 
 /// A unit's death.
-const DEATH: i64 = 20;
-const OWN_DEATH: i64 = 53;
+pub(super) const DEATH: i64 = 20;
+pub(super) const OWN_DEATH: i64 = 53;
 
 /// How near a unit comes to one it follows, and to an item to take it.
 const NEAR: f64 = 100.0;
@@ -588,7 +588,7 @@ impl Run<'_> {
 
     /// A unit's dead: what it was at is over; a footman's shield is put
     /// down, told.
-    pub(super) fn fell(&mut self, u: usize, line: usize) {
+    pub(super) fn fell(&mut self, u: usize, by: Option<usize>, line: usize) {
         self.cut(u, line);
         self.orders.doing.remove(&u);
         self.orders.held.remove(&u);
@@ -596,10 +596,7 @@ impl Run<'_> {
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
             self.tell_order(u, UNDEFEND, At::Nothing, line);
         }
-        let mut e = Event::default();
-        e.data = super::units::of_unit(Some(DEATH), "", u);
-        e.data.push(("GetTriggerPlayer", Val::Player(self.owner(u).unwrap_or(0))));
-        self.tell_of_unit(DEATH, OWN_DEATH, u, e, line);
+        self.tell_death(u, by, line);
     }
 
     /// What it was at is over: its spell's end told, if one's cast.

@@ -531,11 +531,11 @@ impl Run<'_> {
             }
             "AIem" => {
                 let xp = map.number_asked(me, "GetHeroXP").unwrap_or(0) + a as i64;
-                map.set_xp(me, xp);
+                self.learns(u, line, |map, t| map.set_xp(t, xp));
             }
             "AIlm" => {
                 let level = map.number_asked(me, "GetHeroLevel").unwrap_or(0) + a as i64;
-                map.set_level(me, level);
+                self.learns(u, line, |map, t| map.set_level(t, level));
             }
             "AImi" => map.more_life(me, a as i64),
             "AIgo" => self.pay(owner, [-(a as i64), 0], line),
