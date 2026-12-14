@@ -776,11 +776,8 @@ fn the_healing_is_the_games() {
     let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
     let mut differ = Vec::new();
     for (g, o) in theirs.iter().zip(&ours) {
-        // (A phoenix's egg isn't followed yet.)
-        let g = match g.split_once(':') {
-            Some(("phoenix", said)) if said.contains("null") => continue,
-            _ => &g.replace("50.000,0.000 200.000,0.000", "50.000,0.000 0.000,0.000"),
-        };
+        // (A timer's null for who's told isn't said here.)
+        let g = g.trim_end_matches(" null");
         // (The dusk is seen a little later there.)
         let far = if g.starts_with("archer at dusk") { 0.11 } else { 0.06 };
         let words = |t: &str| t.split([' ', ',', '=']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
@@ -1058,4 +1055,88 @@ fn the_casts_are_the_games() {
     }
     assert_eq!(theirs.len(), ours.len());
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Units under spells, as wc3-run's `tests/maps/code-buffs` tells of them
+/// (`tests/maps/steps.sh <game> <out> code-buffs`, its folder
+/// `CODE_BUFFS_TREES`): their orders, their types, their life, till what
+/// they do else begins (a fight's dice). Then the panel's icons of buffs.
+#[test]
+fn the_buffs_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_BUFFS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_BUFFS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-buffs").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let run = |times: usize| {
+        let acts: Vec<_> = (0..times).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+        view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeBuffs.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()))
+    };
+    let tree = |name: &str| -> Vec<Value> { serde_json::from_slice(&std::fs::read(trees.join(name)).unwrap()).unwrap() };
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (last, ours) = (tree("icons.json"), run(13));
+    let (theirs, own) = (said(&last), said(ours["nodes"].as_array().unwrap()));
+    assert_eq!(theirs.len(), own.len());
+    let mut differ = Vec::new();
+    for (s, (g, o)) in theirs.iter().zip(&own).enumerate() {
+        let (till, only): (f64, fn(&str) -> bool) = match s {
+            // (Who fights whom, from where, how it's hit.)
+            1 => (6.8, |t| !t.starts_with("m l") && !t.starts_with("a goes") && !t.starts_with("a stands")),
+            0 | 33 => (9.0, |_| true),
+            2 => (9.0, |t| !t.starts_with("m l-22")),
+            7 => (6.0, |_| true),
+            10 => (2.2, |t| t.starts_with("m ordered") || t.starts_with("m s2") || matches!(t, "yes" | "no")),
+            11 => (60.0, |t| !t.contains("goes") && !t.contains("stands")),
+            // (Off to fight, then; the one back by its time.)
+            13 => (60.0, |t| t.contains("85207") || t == "yes" || t.contains(" tMilitia") || t.starts_with("a tPeasant")),
+            12 | 32 => (13.0, |t| t.starts_with("a ") && t != "a goes" && t != "a stands"),
+            14 => (3.5, |t| !t.starts_with("m o8") && t != "m o0"),
+            16 | 26 => (4.1, |t| t.starts_with("m ")),
+            18 => (3.0, |t| t.contains("ordered") || t.starts_with("m ")),
+            19 => (5.0, |t| t.contains("ordered") || t.starts_with("m ")),
+            20 | 21 => (6.0, |t| !t.starts_with("a goes") && !t.starts_with("a stands")),
+            22 => (1.9, |t| !t.starts_with("b stands")),
+            23 | 24 | 27 | 30 | 31 => (0.0, |_| true),
+            25 => (4.0, |t| t.starts_with("m ordered") || t.starts_with("m s2")),
+            28 => (1.5, |t| t.contains("ordered")),
+            29 => (2.0, |t| t != "m o0"),
+            _ => (9.0, |_| true),
+        };
+        // (What's seen of it: goes, stands, its order at each look.)
+        let told = |t: &str| -> Vec<(f64, String)> {
+            let all = t.split('(').skip(1).filter_map(|p| p.split(')').next()?.split_once(' '));
+            all.map(|(when, what)| (when.parse().unwrap_or(-1.0), what.to_string())).filter(|(w, t)| *w < till && only(t)).collect()
+        };
+        let number = |t: &str| t.rsplit_once(" l").and_then(|(w, n)| Some((w.to_string(), n.parse::<f64>().ok()?)));
+        let same = |a: &str, b: &str| a == b || number(a).zip(number(b)).is_some_and(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1.3) || a.contains(" tPhoenix 12") && b.contains(" tPhoenix 12");
+        let (a, mut b) = (told(g), told(o));
+        let mut left = Vec::new();
+        for (when, what) in a {
+            match b.iter().position(|o| same(&what, &o.1) && (o.0 - when).abs() < if matches!(s, 0 | 33) { 0.31 } else { 0.16 }) {
+                Some(i) => _ = b.remove(i),
+                None => left.push(format!("no {when} {what}")),
+            }
+        }
+        left.extend(b.iter().map(|o| format!("more {} {}", o.0, o.1)));
+        if !left.is_empty() {
+            let short = |t: &str| t.chars().take(900).collect::<String>();
+            differ.push(format!("{s} {left:?}\n    game {}\n    ours {}", short(g), short(o)));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+    // The buffs of the one selected, left to right.
+    let icons = |all: &[Value], id: fn(&Value) -> Value, class: fn(&Value) -> bool, file: fn(&Value) -> Option<&str>| -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, f) in all.iter().enumerate().filter(|(_, f)| class(f)) {
+            let me = if id(f).is_null() { serde_json::json!(i) } else { id(f) };
+            out.extend(all.iter().filter(|g| g["parent"] == me).filter_map(file).map(|f| f.replace(".blp", "").to_lowercase()));
+        }
+        out
+    };
+    let theirs = icons(&last, |f| f["id"].clone(), |f| f["class"] == "CBuffIndicator" && f["visible"] == true, |g| g["textures"][0]["file"].as_str());
+    let shown = run(15);
+    let ours = icons(shown["nodes"].as_array().unwrap(), |_| Value::Null, |f| f["kind"] == "CBuffIndicator", |g| g["draw"]["file"].as_str());
+    assert_eq!(theirs, ours);
 }

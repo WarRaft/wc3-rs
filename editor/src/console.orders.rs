@@ -89,9 +89,17 @@ impl Map {
     }
 
     /// Those of a unit that take orders, its hero's learnt.
-    fn orderable(&self, u: &Placed) -> Vec<String> {
+    pub(super) fn orderable(&self, u: &Placed) -> Vec<String> {
         let learned = self.list(Kind::Unit, &u.id, "heroabillist").into_iter().filter(|a| self.learned(u, a) > 0);
         self.abilities(u).into_iter().chain(learned).filter(|a| !self.unavailable.contains(a)).collect()
+    }
+
+    pub(crate) fn order_is(&self, ability: &str, key: &str, order: &str) -> bool {
+        self.order_text(ability, key).eq_ignore_ascii_case(order)
+    }
+
+    pub(crate) fn order_number(&self, ability: &str) -> Option<i64> {
+        Some(crate::moves::orders::number(self.order_text(ability, "order"))).filter(|n| *n != 0)
     }
 
     /// The ability an order is of, and what it does of it.
@@ -218,6 +226,7 @@ impl Map {
         let key = match (auto, self.is_on(u, ability)) {
             (true, on) => if on { "orderoff" } else { "orderon" },
             (_, true) if self.toggles(ability) => "unorder",
+            _ if self.code(ability) == "Amil" && self.said_at(u, ability, "datab") == u.placed().id => "unorder",
             _ => "order",
         };
         Some(self.order_text(ability, key).to_string()).filter(|o| !o.is_empty())

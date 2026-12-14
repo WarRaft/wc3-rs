@@ -105,6 +105,7 @@ impl Run<'_> {
     /// Looks round then.
     pub(super) fn looks_at(&mut self, u: usize, after: f64) {
         self.attacks.soon.push((u, self.timers.clock + after));
+        self.auto_soon(u);
     }
 
     /// Ordered to attack one, or the ground.
@@ -185,6 +186,10 @@ impl Run<'_> {
             return;
         }
         let me = &self.units.all[u];
+        // (Unseen, it waits to be told.)
+        if map.unseen(me) {
+            return;
+        }
         let mine = me.owner;
         let stays = self.orders.held.contains(&u) || !map.goes(me);
         let far = if stays { map.range(me) } else { map.acquires(me).max(map.range(me)) };
@@ -230,7 +235,7 @@ impl Run<'_> {
     }
 
     /// One's hit by another: it goes for it, so do those near; a peon runs.
-    pub(super) fn struck(&mut self, u: usize, by: usize, line: usize) {
+    pub(super) fn struck(&mut self, u: usize, by: usize, attacked: bool, line: usize) {
         let Some(map) = self.defs.map() else { return };
         if !self.there_is(u) || !self.there_is(by) || self.friends(self.units.all[u].owner, self.units.all[by].owner) {
             return;
@@ -239,12 +244,10 @@ impl Run<'_> {
         if let Some(f) = self.attacks.all.get_mut(&u).filter(|_| !creep) {
             f.since = f.since.max(now);
         }
-        if map.is_type(&self.units.all[u], 16) && !self.orders.doing.contains_key(&u) && !self.orders.held.contains(&u) && !self.attacks(u) && map.goes(&self.units.all[u]) {
-            let [a, b] = [u, by].map(|i| self.units.all[i].at);
-            let way = (a[0] - b[0]).hypot(a[1] - b[1]).max(1.0);
-            let to = At::Point([a[0] + (a[0] - b[0]) / way * RUNS, a[1] + (a[1] - b[1]) / way * RUNS]);
-            self.take_up(u, Doing { at: to, lit: "CmdMove".into(), stage: Stage::Going, ..Doing::told(MOVE) }, line);
-            self.tell_order(u, MOVE, to, line);
+        self.auto_soon(u);
+        let peon = map.is_type(&self.units.all[u], 16);
+        if (peon || attacked && !map.fights(&self.units.all[u])) && !self.orders.doing.contains_key(&u) && !self.orders.held.contains(&u) && !self.attacks(u) && map.goes(&self.units.all[u]) {
+            self.runs(u, if peon { MOVE } else { super::orders::ATTACK }, by, RUNS, line);
         }
         let (owner, help) = (self.units.all[u].owner, map.calls(creep));
         let at = self.units.all[u].at;

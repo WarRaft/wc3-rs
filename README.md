@@ -1670,8 +1670,7 @@ the browser.
 What the Console's run of the code hasn't yet, in the order it's planned:
 
 1. What the abilities not there yet do ([Casts](#reference), noted as
-   they're cast); one stunned given an order; the buffs' icons in the
-   panel; a militia, a phoenix's egg; what's cast by itself (Heal).
+   they're cast).
 2. Items: shops, what needs a corpse, where a town portal takes to.
 3. Visibility and fog by place, cameras' places.
 
@@ -1961,6 +1960,26 @@ laboratory's Reveal is grey with units near.
     `lavamonster`, Inferno's `dreadlordinferno`, Drain Life's `drain`.
   Not done is noted as it's cast. Checked: `code-casts` (60 abilities,
   `CODE_CASTS_TREES`).
+  **Under them, by themselves** (`moves.autos.rs`). As 1.26a:
+  - One stunned or asleep is told 851973, as paused; what it was at (a
+    spell not yet cast too) is kept, what it's ordered meanwhile is taken
+    untold, the last of it; 0.01 s after it's itself again that's ordered,
+    told. Silenced: an ability's order isn't taken; an animal attacks and
+    goes. Held: its way is over, another is taken and waits. What fights
+    one made ethereal: that one's told to stop.
+  - Cast by itself (Heal, Inner Fire, Bloodlust, Slow, Curse, Faerie Fire,
+    Cripple): with nothing to do it looks round as it's made, as it's
+    done, as it's hit, else each 3 s; heals whoever's hurt, the rest go on
+    those that fight. Which of several: the nearest here, unknown there.
+  - One that can't fight, hit by an attack, runs 300 from it, told 851983
+    (a worker 851986). One unseen attacks no one unless told.
+  - A phoenix with no life left is told 852482 and its spell's events, an
+    egg 1 s after; 10 s later itself again. Its egg killed is dead.
+  - Militia: to the nearest hall, there another type for 45 s; the bell
+    (`townbellon`) tells all in its area, the last first. Of several timed
+    lives the shortest counts (`BTLF` has a level then).
+  - The panel's icons: the buffs by their ids, the last first, 8 at most.
+  Checked: `code-buffs` (`CODE_BUFFS_TREES`).
   **Places** (`moves.places.rs`): locations, rects, regions, the map's own
   `gg_rct_...`, bounds, start locations, `GetLocationZ` by its terrain,
   and every `...Loc` native that's followed as its x, y one; a building's

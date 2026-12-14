@@ -22,7 +22,7 @@ pub(super) const ATTACK: i64 = 851983;
 pub(super) const MOVE: i64 = 851986;
 pub(super) const PATROL: i64 = 851990;
 /// What a paused one's at.
-const PAUSED: i64 = 851973;
+pub(super) const PAUSED: i64 = 851973;
 /// What a patrol between two points goes on as.
 pub(super) const PATROLLING: i64 = 851991;
 const GROUND: i64 = 851984;
@@ -35,7 +35,7 @@ const UNDEFEND: i64 = 852056;
 const TOLD: [(i64, i64); 3] = [(38, 75), (39, 76), (40, 77)];
 
 /// How soon a pause let go, a cooldown reset are so.
-const WAKES: f64 = 0.01;
+pub(super) const WAKES: f64 = 0.01;
 
 /// A unit's death.
 pub(super) const DEATH: i64 = 20;
@@ -127,6 +127,8 @@ pub(super) struct Orders {
     pub(super) held: HashSet<usize>,
     /// What a paused one goes on with: what it was at, or is told to stop.
     pub(super) paused: HashMap<usize, Option<(i64, At)>>,
+    /// The same of those stunned, asleep: what they're ordered then too.
+    pub(super) stuns: HashMap<usize, Option<(i64, At)>>,
     /// Those let go: ordered it again then.
     pub(super) wakes: Vec<(usize, f64, Option<(i64, At)>)>,
     /// Spells stopped as they began: told finished then.
@@ -152,7 +154,7 @@ fn names() -> &'static [(i64, &'static str)] {
     &ALL
 }
 
-fn number(name: &str) -> i64 {
+pub(crate) fn number(name: &str) -> i64 {
     names().iter().find(|o| o.1.eq_ignore_ascii_case(name)).map_or(0, |o| o.0)
 }
 
@@ -223,13 +225,15 @@ impl Run<'_> {
                 match v.get(1) {
                     // (Told as an order to a point, 0,0.)
                     Some(Some(Val::Bool(true))) if self.there_is(u) && !self.orders.paused.contains_key(&u) => {
-                        let was = self.orders.doing.get(&u).map(|d| (d.id, d.at));
+                        let was = self.orders.stuns.get(&u).copied().unwrap_or_else(|| self.orders.doing.get(&u).map(|d| (d.id, d.at)));
                         self.take_up(u, Doing::told(PAUSED), line);
                         self.orders.paused.insert(u, was);
                         self.tell_order(u, PAUSED, At::Point([0.0; 2]), line);
                     }
                     Some(Some(Val::Bool(false))) => {
-                        if let Some(was) = self.orders.paused.remove(&u) {
+                        if let Some(was) = self.orders.paused.remove(&u)
+                            && !self.orders.stuns.contains_key(&u)
+                        {
                             self.orders.wakes.push((u, self.timers.clock + WAKES, was));
                         }
                     }
@@ -315,6 +319,11 @@ impl Run<'_> {
                 self.orders.paused.insert(u, Some((STOP, at)));
             }
             return stops;
+        }
+        // (Done as it comes to: the last of them.)
+        if let Some(then) = self.orders.stuns.get_mut(&u) {
+            *then = Some((id, at));
+            return true;
         }
         // (Let go just now: it's told, and done, in a moment.)
         if let Some(w) = self.orders.wakes.iter_mut().find(|w| w.0 == u && w.1 > self.timers.clock) {
@@ -453,6 +462,12 @@ impl Run<'_> {
             return true;
         }
         let Some((ability, way)) = map.ordered(&me, name) else { return false };
+        if map.muted(&me) {
+            return false;
+        }
+        if let Some(took) = self.militia(map, u, id, name, &ability, line) {
+            return took;
+        }
         let on = map.is_on(&me, &ability);
         let toggles = map.toggles(&ability);
         if at != At::Nothing && (way != Way::Cast || toggles) {
@@ -472,6 +487,9 @@ impl Run<'_> {
                 self.spend(map, u, &ability);
             }
             map.turn(&mut self.units.all[u], &ability, way != Way::Off);
+            if way == Way::On {
+                self.auto_set(u);
+            }
             if map.code_of(&ability) == "AEim" {
                 self.burns(u, way != Way::Off);
             }
@@ -537,7 +555,7 @@ impl Run<'_> {
     /// How near it casts: one that mends from edge to edge.
     fn cast_near(&self, map: &Map, u: usize, ability: &str, at: At) -> f64 {
         let bodies = match at {
-            At::Unit(w) if map.mending(ability).is_some() => [u, w].iter().map(|u| map.collision(&self.units.all[*u])).sum(),
+            At::Unit(w) if map.mending(ability).is_some() || map.code_of(ability) == "Ahea" => [u, w].iter().map(|u| map.collision(&self.units.all[*u])).sum(),
             _ => 0.0,
         };
         map.cast_range(ability) + bodies
@@ -558,7 +576,7 @@ impl Run<'_> {
     }
 
     /// Has it the mana, what the ability needs, is it ready?
-    fn can(&self, map: &Map, u: usize, ability: &str) -> bool {
+    pub(super) fn can(&self, map: &Map, u: usize, ability: &str) -> bool {
         let me = &self.units.all[u];
         let ready = self.orders.cooling.get(&(u, ability.to_string())).is_none_or(|t| *t <= self.timers.clock);
         ready && me.mana >= map.at_level(me, ability, "cost") && (me.owner != i64::from(map.viewer) || map.allows(ability))
@@ -607,6 +625,7 @@ impl Run<'_> {
         self.work_over(u, line);
         self.burns(u, false);
         self.casts_over(u);
+        self.orders.stuns.remove(&u);
         self.no_more(u);
         if self.defs.map().is_some_and(|m| m.defends(&self.units.all[u])) {
             self.tell_order(u, UNDEFEND, At::Nothing, line);
@@ -731,6 +750,7 @@ impl Run<'_> {
         let Some(d) = self.orders.doing.get(&u).cloned() else { return };
         let Some(map) = self.now() else { return };
         let stage = match (d.stage, &d.of) {
+            (Stage::Going, Some(of)) if map.code_of(of) == "Amil" => return self.called(&map, u, of, line),
             (Stage::Going, Some(of)) if map.is_ability(of) => {
                 let turn = self.turn_left(u, &d);
                 if turn.abs() < FACED {

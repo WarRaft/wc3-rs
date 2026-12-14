@@ -195,6 +195,10 @@ impl Run<'_> {
 
     /// The life and mana a unit has back a second.
     fn rates(&mut self, map: &Map, u: usize, night: bool) -> [f64; 2] {
+        // (Neither, while it's to be an egg.)
+        if self.orders.doing.get(&u).is_some_and(|d| d.id == super::autos::MORPHS) {
+            return [0.0; 2];
+        }
         let own = self.own_of(map, u);
         let me = &self.units.all[u];
         let when = match own.when.as_str() {
@@ -429,11 +433,10 @@ impl Run<'_> {
         for u in 0..self.units.all.len() {
             let me = &mut self.units.all[u];
             if !me.gone && me.life > 0.0 && me.life <= DEAD + THERE {
-                me.life = 0.0;
-                if map.is_some_and(|m| m.has_egg(me.placed().kind_id())) {
-                    self.note(line, "a phoenix is an egg now in the game: it's dead here");
+                if !map.is_some_and(|m| self.eggs(m, u, line)) {
+                    self.units.all[u].life = 0.0;
+                    self.dies(u, line);
                 }
-                self.dies(u, line);
             }
         }
         self.limits(false, line);

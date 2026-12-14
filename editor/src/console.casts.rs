@@ -70,7 +70,20 @@ impl Map {
 
     /// How many are, of the good, of the bad.
     pub(crate) fn many_buffs(&self, u: &Stands, good: bool, bad: bool) -> i64 {
-        self.under(u).iter().filter(|b| if b.bad { bad } else { good }).count() as i64
+        self.under(u).iter().filter(|b| b.of != "timed").filter(|b| if b.bad { bad } else { good }).count() as i64
+    }
+
+    pub(crate) fn buffed(&self, u: &Stands, id: &str) -> bool {
+        self.has_buff(u.placed(), id)
+    }
+
+    /// The icons of what's on it, as the panel has them: by their ids, the
+    /// last first.
+    pub(super) fn buff_icons(&self, u: &Placed) -> Vec<String> {
+        let mut all: Vec<&str> = u.now.under.iter().filter(|b| b.of != "timed").map(|b| b.buff.as_str()).collect();
+        all.sort_unstable_by(|a, b| b.cmp(a));
+        all.dedup();
+        all.into_iter().filter_map(|b| self.get(Kind::Buff, b, "buffart")).map(str::to_string).collect()
     }
 
     /// Is a buff on it?
@@ -171,5 +184,20 @@ impl Map {
 
     pub(crate) fn image(&self, u: &Stands) -> Option<f64> {
         u.placed().now.image
+    }
+
+    /// What turns it, dead, to an egg: not one that is one.
+    pub(crate) fn egg_of(&self, u: &Stands) -> Option<String> {
+        self.abilities(u.placed()).into_iter().find(|a| self.code(a) == "Aphx" && self.said_at(u, a, "dataa") == u.placed().id)
+    }
+
+    /// What makes a worker militia, and back.
+    pub(crate) fn called_up(&self, u: &Stands) -> Option<String> {
+        self.abilities(u.placed()).into_iter().find(|a| self.code(a) == "Amil")
+    }
+
+    /// What it casts by itself now.
+    pub(crate) fn by_itself(&self, u: &Stands) -> Vec<String> {
+        self.orderable(u.placed()).into_iter().filter(|a| self.auto(a) && self.is_on(u, a) && !self.toggles(a)).collect()
     }
 }

@@ -13,12 +13,15 @@ use super::*;
 use crate::console::casts::Under;
 use crate::console::{Map, Stands};
 
+/// What a timed life is here.
+pub(super) const TIMED: &str = "timed";
+
 const SUMMON: i64 = 47;
 const OWN_SUMMON: i64 = 84;
 
 /// What's done to one.
 #[derive(Debug, Clone, Default)]
-struct Does {
+pub(super) struct Does {
     hurts: f64,
     /// Life and mana.
     heals: [f64; 2],
@@ -42,7 +45,7 @@ struct Lies {
 }
 
 #[derive(Debug, Clone)]
-enum What {
+pub(super) enum What {
     One(usize, Does),
     /// Those round a place.
     Round([f64; 2], f64, Does),
@@ -64,6 +67,8 @@ enum What {
     Back(String, i64),
     /// A slow that wears off: whose, its end.
     Fades(usize, f64),
+    /// An egg, or a phoenix again.
+    Egg,
     /// Its effect told once more.
     Told,
 }
@@ -372,7 +377,10 @@ impl Run<'_> {
 
     /// Those round a place an ability may be used on.
     fn round(&self, map: &Map, u: usize, of: &str, at: [f64; 2], far: f64) -> Vec<usize> {
-        let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.there_is(*w) && self.away(*w, at) <= far && self.may(map, of, u, *w)).collect();
+        // (Their data says nothing of whose: the enemy's.)
+        let foes = matches!(map.code_of(of), "AHtc" | "ACtc" | "AOws" | "Awrs");
+        let side = |w: usize| !foes || !self.friends(self.units.all[u].owner, self.units.all[w].owner);
+        let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.there_is(*w) && self.away(*w, at) <= far && side(*w) && self.may(map, of, u, *w)).collect();
         self.in_place(&mut all);
         all
     }
@@ -444,12 +452,12 @@ impl Run<'_> {
 
     /// A buff put on one: instead of the same ability's.
     #[allow(clippy::too_many_arguments)]
-    fn lays(&mut self, map: &Map, by: usize, w: usize, is: Under, each: Option<[f64; 3]>, lasts: f64, line: usize) {
+    pub(super) fn lays(&mut self, map: &Map, by: usize, w: usize, is: Under, each: Option<[f64; 3]>, lasts: f64, line: usize) {
         if !self.there_is(w) || map.safe(&self.units.all[w]) && is.bad {
             return;
         }
         let now = self.timers.clock;
-        let breaks = is.stuns || is.sleeps || is.mutes;
+        let (breaks, knocks, roots, ethereal) = (is.mutes, is.stuns || is.sleeps, is.roots, is.ethereal);
         let till = now + if lasts > 0.0 { lasts } else { f64::INFINITY };
         self.casts.lies.retain(|l| l.unit != w || l.is.of != is.of);
         self.casts.lies.push(Lies { unit: w, by, is, since: now, till, each: each.map(|[much, every, first]| [much, every, now + first]) });
@@ -462,16 +470,43 @@ impl Run<'_> {
             self.cut(w, line);
             self.orders.doing.remove(&w);
         }
+        if knocks {
+            self.knocked(w, line);
+        }
+        if roots && self.orders.doing.get(&w).is_some_and(|d| d.stage == super::orders::Stage::Going) {
+            self.orders.doing.remove(&w);
+        }
+        // (It fights no more, told to stop.)
+        if ethereal && self.attacks(w) {
+            self.put_at(w, line);
+        }
+    }
+
+    /// What comes so long after.
+    pub(super) fn casts_later(&mut self, after: f64, by: usize, of: &str, what: What) {
+        self.casts.later.push(Later { at: self.timers.clock + after, by, ability: of.into(), what });
+    }
+
+    /// Nothing of an ability of one comes any more.
+    pub(super) fn casts_never(&mut self, by: usize, of: &str) {
+        self.casts.later.retain(|l| l.by != by || l.ability != of);
     }
 
     /// `UnitRemoveAbility`'s of a buff, `UnitRemoveBuffs`: those it says;
     /// was there any?
     pub(super) fn lifts(&mut self, u: usize, which: impl Fn(&Under) -> bool) -> bool {
         let had = self.casts.lies.len();
+        // (The timed life itself, its buff gone.)
+        if self.casts.lies.iter().any(|l| l.unit == u && l.is.of == TIMED && which(&l.is)) {
+            self.casts.timed.retain(|t| t.0 != u);
+        }
         self.casts.lies.retain(|l| l.unit != u || !which(&l.is));
         let does = self.casts.lies.len() != had;
         if does {
             self.lie(u);
+            if let Some(map) = self.defs.map() {
+                self.comes_to(map, u);
+            }
             self.looks_at(u, 0.0);
         }
         does
@@ -505,10 +540,15 @@ impl Run<'_> {
         self.lie(u);
     }
 
-    /// `UnitApplyTimedLife`.
-    pub(super) fn lives_for(&mut self, u: usize, lasts: f64) {
-        self.casts.timed.retain(|t| t.0 != u);
+    /// `UnitApplyTimedLife`: of several, the shortest. Its buff's id, if
+    /// it has one.
+    pub(super) fn lives_for(&mut self, u: usize, buff: &str, lasts: f64) {
         if lasts > 0.0 {
+            if !buff.is_empty() {
+                let is = Under { of: TIMED.into(), buff: buff.into(), ..Under::default() };
+                self.casts.lies.push(Lies { unit: u, by: u, is, since: self.timers.clock, till: f64::INFINITY, each: None });
+                self.lie(u);
+            }
             self.casts.timed.push((u, self.timers.clock + lasts));
         }
     }
@@ -550,7 +590,7 @@ impl Run<'_> {
             self.units.all[w].at = self.free_by(map, w, at);
         }
         self.eaten_since(was, line);
-        self.lives_for(w, lasts);
+        self.lives_for(w, "", lasts);
         self.crossed();
         let mut e = Event::default();
         e.data = super::units::of_unit(Some(SUMMON), "", w);
@@ -624,6 +664,7 @@ impl Run<'_> {
         if let Some(i) = self.casts.lies.iter().position(|l| l.till <= due) {
             let l = self.casts.lies.remove(i);
             self.lie(l.unit);
+            self.comes_to(map, l.unit);
             return self.looks_at(l.unit, 0.0);
         }
         if let Some(i) = self.casts.timed.iter().position(|t| t.1 <= due) {
@@ -738,7 +779,7 @@ impl Run<'_> {
                 }
             }
             What::Back(id, less) => {
-                if self.units.all[u].gone {
+                if self.units.all[u].gone || self.units.all[u].life <= 0.0 {
                     return;
                 }
                 if id.is_empty() {
@@ -767,6 +808,7 @@ impl Run<'_> {
                     self.casts.later.push(Later { at: l.at + 1.0, ..l });
                 }
             }
+            What::Egg => self.egg(map, u, &l.ability, line),
             What::Told => {
                 if self.there_is(u) {
                     self.tell_spell(274, u, &l.ability, At::Nothing, line);

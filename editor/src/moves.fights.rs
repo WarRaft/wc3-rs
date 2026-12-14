@@ -190,7 +190,7 @@ impl Run<'_> {
         }
         let much = self.done_of(map, to, &blow);
         if much > 0.0 {
-            self.struck(to, blow.by, line);
+            self.struck(to, blow.by, blow.damage == Some(4), line);
         }
         let mut e = Event::default();
         e.data = super::units::of_unit(None, "", to);
@@ -205,8 +205,10 @@ impl Run<'_> {
         self.wakes_up(to);
         let me = &mut self.units.all[to];
         if me.life <= super::healing::DEAD {
-            me.life = 0.0;
-            self.killed(to, blow.by, line);
+            if !self.eggs(map, to, line) {
+                self.units.all[to].life = 0.0;
+                self.killed(to, blow.by, line);
+            }
         }
         self.eaten_since(was, line);
         self.limits(false, line);

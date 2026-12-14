@@ -259,6 +259,7 @@ impl Run<'_> {
         if self.at_same(u, n) {
             self.orders.doing.remove(&u);
         }
+        self.auto_soon(u);
     }
 
     /// A spell's triggers run.

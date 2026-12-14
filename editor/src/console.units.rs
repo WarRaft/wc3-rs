@@ -228,11 +228,6 @@ impl Map {
         Healing { life: n("regenhp"), when: self.text(Kind::Unit, id, "regentype").to_ascii_lowercase(), mana: n("regenmana"), of }
     }
 
-    /// Does a type come back of an egg (the phoenix)?
-    pub(crate) fn has_egg(&self, id: &str) -> bool {
-        self.list(Kind::Unit, id, "abillist").iter().any(|a| self.code(a) == "Aphx")
-    }
-
     /// Those of a unit's abilities that heal: its type's, its items', given.
     fn healers(&self, u: &Stands, own: &Healing) -> Vec<String> {
         let placed = &u.placed;

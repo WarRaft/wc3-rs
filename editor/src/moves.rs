@@ -54,6 +54,8 @@ pub(crate) mod making;
 mod attacks;
 #[path = "moves.casts.rs"]
 mod casts;
+#[path = "moves.autos.rs"]
+mod autos;
 #[path = "moves.items.rs"]
 mod items;
 #[path = "moves.places.rs"]
@@ -585,6 +587,7 @@ struct Run<'a> {
     works: making::Works,
     attacks: attacks::Attacks,
     casts: casts::Casts,
+    autos: autos::Autos,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -1446,6 +1449,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         works: making::Works::default(),
         attacks: attacks::Attacks::default(),
         casts: casts::Casts::default(),
+        autos: autos::Autos::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

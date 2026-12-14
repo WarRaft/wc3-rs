@@ -402,13 +402,14 @@ impl<'a> Run<'a> {
                 player(1).map(|p| Val::Bool(unseen && !self.friends(owner, p)))
             }
             "UnitApplyTimedLife" => {
-                self.lives_for(u, real(2)?);
+                let buff = int(1).map_or_else(String::new, crate::console::units::id_of);
+                self.lives_for(u, &buff, real(2)?);
                 None
             }
             "UnitRemoveBuffs" | "UnitRemoveBuffsEx" => {
                 let on = |i: usize| matches!(v.get(i), Some(Some(Val::Bool(true))));
                 let (good, bad) = (on(1), on(2));
-                self.lifts(u, |b| if b.bad { bad } else { good });
+                self.lifts(u, |b| b.of != super::casts::TIMED && if b.bad { bad } else { good });
                 None
             }
             "UnitHasBuffsEx" | "UnitCountBuffsEx" => {

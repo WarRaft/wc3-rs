@@ -48,7 +48,7 @@ const BOTTOM: u8 = 7;
 const BOTTOMRIGHT: u8 = 8;
 
 /// The kinds whose objects the console shows.
-const KINDS: [Kind; 4] = [Kind::Unit, Kind::Item, Kind::Ability, Kind::Upgrade];
+const KINDS: [Kind; 5] = [Kind::Unit, Kind::Item, Kind::Ability, Kind::Upgrade, Kind::Buff];
 
 /// The profile's texts: one with commas is one text (levels apart).
 const TEXTS: [&str; 10] = ["name", "tip", "ubertip", "untip", "unubertip", "researchtip", "researchubertip", "description", "revivetip", "awakentip"];
@@ -1219,6 +1219,11 @@ impl Screen<'_> {
             let buffs = self.add(Some(panel), "CBuffBar", "", &[(BOTTOMRIGHT, panel, BOTTOMRIGHT, -0.003, 0.00569)], [0.12, 0.015], Value::Null);
             let text = map.lib.text("COLON_STATUS").to_string();
             self.text(buffs, &[(RIGHT, buffs, LEFT, -0.01, 0.0)], &text, "InfoPanelTextFont", 0.0085, [0.99, 0.827, 0.0705], None, "JUSTIFYLEFT");
+            for (i, art) in map.buff_icons(u).iter().take(8).enumerate() {
+                let at = self.add(Some(buffs), "CBuffIndicator", "", &[(TOPLEFT, buffs, TOPLEFT, 0.015 * i as f32, 0.0)], [0.015; 2], Value::Null);
+                let draw = self.texture(art);
+                self.add(Some(at), "Texture", "", &[(TOPLEFT, at, TOPLEFT, 0.0, 0.0), (BOTTOMRIGHT, at, BOTTOMRIGHT, 0.0, 0.0)], [0.0; 2], draw);
+            }
         }
         if group.len() > 1 {
             self.nodes[panel]["shown"] = json!(false);
