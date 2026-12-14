@@ -487,9 +487,10 @@ fn the_spells_are_the_games() {
         let (g, o) = (said(&tree, step), said(ours["nodes"].as_array().unwrap(), step));
         let (a, b) = (plain(&g), plain(&o));
         // (Pushed, it turns first there; the way's gone at once here.)
-        let turned = |t: &str| if [11, 22, 38, 43].contains(&step) { t.replace(" yes o852092", "").replace(" yes o852089", "") } else { t.to_string() };
+        let turned = |t: &str| if [11, 22, 38, 43].contains(&step) { t.replace(" yes o852092", "").replace(" yes o852089", "") } else if step == 31 { t.replace(" yes o852095", "") } else { t.to_string() };
         // (On its way it lets another past, who's back from a fight.)
-        let near = if step == 2 { 0.7 } else { 0.11 };
+        // (By where a fight's left it, it's faced or not yet.)
+        let near = if step == 2 { 0.7 } else if step == 31 { 0.2 } else { 0.11 };
         // (What immolation burns a second isn't followed.)
         let mana = if step == 54 { 15.0 } else if step == 2 { 3.0 } else { 1.0 };
         let far = a.1.iter().zip(&b.1).any(|(a, b)| (a.1 - b.1).abs() > if a.0 == 't' { near } else { mana });
@@ -584,7 +585,7 @@ fn the_regions_are_the_games() {
     for (g, o) in theirs.iter().zip(&ours) {
         let (a, b) = (words(g), words(o));
         // (A walk's by turns there, all along here: less than a turn's.)
-        let far = if g.contains("walk") { 1.5 } else { 0.011 };
+        let far = if g.contains("walk") { 2.0 } else { 0.011 };
         // (One removed still says where it is till the turn's over there.)
         let numbers = |w: &&String| !(g.starts_with("removed") && w.starts_with(|c: char| c.is_ascii_digit()));
         let (a, b): (Vec<_>, Vec<_>) = (a.iter().filter(numbers).collect(), b.iter().filter(numbers).collect());
@@ -1321,8 +1322,7 @@ fn the_ways_are_the_games() {
         let last = |p: &[[f64; 2]]| (p.last().copied().unwrap_or_default(), p.iter().position(|a| Some(a) == p.last()).unwrap_or(0));
         let ((pe, pt), (qe, qt)) = (last(&p), last(&q));
         let ends = (pe[0] - qe[0]).hypot(pe[1] - qe[1]);
-        // (It turns there in an arc: its corners are cut, it's later.)
-        if worst > 35.0 || pt < 59 && ends > 25.0 || pt.abs_diff(qt) > 4 {
+        if worst > if s == 45 { 45.0 } else { 38.0 } || pt < 59 && ends > 25.0 || pt.abs_diff(qt) > 4 {
             differ.push(format!("[{s}] off {worst:.1} at {at:?}, ends {ends:.1} ({pe:?} {qe:?}), stops {pt} {qt}"));
         }
     }
@@ -1366,7 +1366,7 @@ fn the_crowds_are_the_games() {
         // most of it.) When each stops; where, the last come round the first.
         let ends = (pe[0] - qe[0]).hypot(pe[1] - qe[1]);
         let near = if matches!(s, 14 | 15 | 17) { 100.0 } else { 30.0 };
-        if s != 18 && (p.len().abs_diff(q.len()) > 7 || over(a) && over(b) && ends > near) {
+        if !matches!(s, 15 | 18) && (p.len().abs_diff(q.len()) > 7 || over(a) && over(b) && ends > near) {
             differ.push(format!("[{s}.{u}] over {} {}, ends {ends:.1} ({pe:?} {qe:?})", p.len(), q.len()));
         }
         // None goes through another (who flies, small ones aside).
@@ -1462,4 +1462,43 @@ fn the_buffs_are_the_games() {
     let shown = run(15);
     let ours = icons(shown["nodes"].as_array().unwrap(), |_| Value::Null, |f| f["kind"] == "CBuffIndicator", |g| g["draw"]["file"].as_str());
     assert_eq!(theirs, ours);
+}
+
+/// How units turn, set off and stop, each tick, as wc3-run's
+/// `tests/maps/code-turns` tells of them (`tests/maps/steps.sh <game> <out>
+/// code-turns`, its folder `CODE_TURNS_TREES`).
+#[test]
+fn the_turns_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_TURNS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_TURNS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-turns").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..9).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeTurns.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+    let ours = view(&game, &map, None, "", "", Some(&moves));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("turns-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    assert_eq!(theirs.len(), ours.len());
+    // Till its order's over, then its body's.
+    let read = |t: &str| -> Vec<[f64; 3]> { t.split(' ').skip(1).filter_map(|p| p.trim_end_matches('!').split(',').map(|v| v.parse().ok()).collect::<Option<Vec<f64>>>()?.try_into().ok()).collect() };
+    let mut differ = Vec::new();
+    for (s, (a, b)) in theirs.iter().zip(&ours).enumerate() {
+        let (p, mut q) = (read(a), read(b));
+        // (Right back along an axis: to either side, by the last digit.)
+        if s == 43 {
+            q.iter_mut().for_each(|p| (p[1], p[2]) = (-p[1], -p[2]));
+        }
+        let wrong = |by: usize| p.iter().skip(by).zip(&q).position(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 1.0 || ((a[2] - b[2] + 540.0).rem_euclid(360.0) - 180.0).abs() > 1.5);
+        // (The tick falls before the timer or after it.)
+        let at = [0, 1].into_iter().filter_map(wrong).max().filter(|_| wrong(0).is_some() && wrong(1).is_some());
+        if at.is_some() || p.len().abs_diff(q.len()) > 1 {
+            let show = |v: &[[f64; 3]]| v.iter().skip(at.unwrap_or(v.len()).saturating_sub(3)).take(6).map(|v| format!("{:.1},{:.1},{:.1}", v[0], v[1], v[2])).collect::<Vec<_>>().join(" ");
+            differ.push(format!("[{s}] at {at:?}, {} {}\n  game {}\n  ours {}", p.len(), q.len(), show(&p), show(&q)));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }

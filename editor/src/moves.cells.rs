@@ -14,8 +14,6 @@ pub(super) type Cell = [i64; 2];
 /// The cells from one to another, both too.
 pub(super) type Area = [Cell; 2];
 
-/// How near a point of its way is reached.
-const REACHED: f64 = 0.49;
 /// How far along the wide way the next search goes, in squares of two.
 const AHEAD: f64 = 10.0;
 /// How many places a search looks at.
@@ -74,6 +72,13 @@ const STEPS: [(Cell, u32, [u32; 4]); 8] = [
     ([0, 1], 15, [0x20, 0x180, 0xe00, 0x7800]),
     ([1, 1], 21, [0x38, 0x1f0, 0xfe0, 0x7fc0]),
 ];
+
+/// The cells one comes to by a step (aslant: the corners beside it too).
+pub(super) fn new_cells(size: usize, from: Cell, to: Cell) -> impl Iterator<Item = Cell> {
+    let (own, new) = (area(size, from), area(size, to));
+    let both = [[0, 1].map(|i| own[0][i].min(new[0][i])), [0, 1].map(|i| own[1][i].max(new[1][i]))];
+    cells(both).filter(move |c| !(0..2).all(|i| (own[0][i]..=own[1][i]).contains(&c[i])))
+}
 
 /// The cells round one's own: the bottom row to the right, up, the top row
 /// to the left, down.
@@ -482,11 +487,14 @@ impl Cells {
     fn straight(&self, who: &Who, from: Point2, to: Point2, not: Option<Area>) -> bool {
         let long = far(from, to);
         let by = [0, 1].map(|i| (to[i] - from[i]) / long.max(1.0));
-        let mut was = None;
+        // (The game's own slip: the first step is taken as one from the map's
+        // corner, up and to the right.)
+        let mut was = [0, 0];
         (1..).map(f64::from).take_while(|n| *n < long).all(|n| {
             let c = cell([0, 1].map(|i| from[i] + by[i] * n));
-            let same = was.replace(c) == Some(c);
-            same || cells(area(who.size, c)).all(|c| !self.shut(who.by, c) && !self.taken(c, [who.own, not]))
+            let own = std::mem::replace(&mut was, c);
+            let from = [0, 1].map(|i| c[i] - (c[i] - own[i]).signum());
+            own == c || new_cells(who.size, from, c).all(|c| !self.shut(who.by, c) && !self.taken(c, [who.own, not]))
         })
     }
 
@@ -495,54 +503,141 @@ impl Cells {
         self.straight(who, from, to, not)
     }
 
-    /// The way one goes, `step` at a time: where it turns, where it stops;
-    /// does it come there, or to what it goes to?
-    pub(super) fn way(&mut self, who: &Who, from: Point2, goal: Point2, to: &To, step: f64) -> (Vec<Point2>, bool) {
+    /// The way one goes: it walks (`goes`) to a point of it, up to where it
+    /// is there by the game, then to the next one it sees; does it come
+    /// there, or to what it goes to? `kept`: one found before, which of its
+    /// corners it's gone to, how it's gone on. `goes`' second: a tick it
+    /// stands, turning to it.
+    pub(super) fn way(&mut self, who: &Who, from: Point2, goal: Point2, to: &To, kept: Option<Kept>, goes: &mut dyn FnMut(Point2, bool) -> Point2) -> (bool, Found) {
         self.squares(who.by);
-        let far_way = self.far(who, from, goal);
-        let (mut out, mut at) = (Vec::new(), from);
-        let next = |i: usize| {
-            let (mut i, mut long) = (i.saturating_sub(1), 0.0);
-            while i > 0 {
-                long += far(far_way[i], far_way[i + 1]);
-                if long >= AHEAD {
-                    break;
+        let mut at = from;
+        let mut found = Found { far: kept.map_or_else(|| self.far(who, from, goal), |k| k.found.far.clone()), ..Found::default() };
+        let mut part = None;
+        let mut i = found.far.len() - 1;
+        let mut same = false;
+        if let Some(Kept { found: was, nth, on }) = kept
+            && let Some(&(p, k)) = was.corners.get(nth.saturating_sub(1))
+        {
+            let p = &was.parts[p];
+            i = p.i;
+            match on {
+                On::To if k == STOOD => {}
+                On::To => part = Some((p.clone(), k)),
+                On::Anew => same = true,
+                On::Past if k > 0 && k != STOOD => part = Some((p.clone(), self.pulled(who, at, &p.way, k, to))),
+                On::Past if k == 0 && (i == 0 || p.whole) => return (p.whole, found),
+                // (The next search is a tick after.)
+                On::Past if k == STOOD => {}
+                On::Past => {
+                    at = goes(p.way[0], true);
+                    found.parts.push(p.clone());
+                    found.corners.push((0, STOOD));
                 }
-                i -= 1;
             }
-            i
-        };
-        let mut i = far_way.len() - 1;
+        }
         loop {
-            i = next(i);
-            let there = if i > 0 { far_way[i].map(|v| v * 2.0) } else { goal };
-            let (mut way, clear, all) = self.near(who, at, there, to);
-            // (On the way: the cell's middle.)
-            if i > 0 {
-                way[0] = cell(way[0]).map(|c| c as f64 + 0.5);
-            }
-            let whole = all && (i == 0 || cell(way[0]) != cell(there));
-            let mut k = if clear { 0 } else { way.len().saturating_sub(2) };
-            loop {
-                let long = far(at, way[k]);
-                if long > REACHED {
-                    let by = ((long - REACHED) / step).ceil() * step / long;
-                    at = [0, 1].map(|i| at[i] + (way[k][i] - at[i]) * by);
-                    out.push(at);
+            let (p, mut k) = part.take().unwrap_or_else(|| {
+                if !std::mem::take(&mut same) {
+                    i = found.next(i);
                 }
+                let there = if i > 0 { found.far[i].map(|v| v * 2.0) } else { goal };
+                let (mut way, clear, all) = self.near(who, at, there, to);
+                // (On the way: the cell's middle.)
+                if i > 0 {
+                    way[0] = cell(way[0]).map(|c| c as f64 + 0.5);
+                }
+                let whole = all && (i == 0 || cell(way[0]) != cell(there));
+                let k = if clear { 0 } else { way.len().saturating_sub(2) };
+                (Part { i, way, whole }, k)
+            });
+            let n = found.parts.len();
+            loop {
+                found.corners.push((n, k));
+                at = goes(p.way[k], false);
                 if k == 0 {
                     break;
                 }
-                k -= 1;
-                while k > 0 && self.straight(who, at, way[k - 1], to.own) {
-                    k -= 1;
-                }
+                k = self.pulled(who, at, &p.way, k, to);
             }
+            let (whole, end) = (p.whole, p.way[0]);
+            found.parts.push(p);
             // (It touches what it goes to.)
             if i == 0 || whole {
-                return (out, whole);
+                return (whole, found);
             }
+            at = goes(end, true);
+            found.corners.push((n, STOOD));
         }
+    }
+
+    /// The next of a way's points: the farthest up to one with something
+    /// between.
+    fn pulled(&self, who: &Who, at: Point2, way: &[Point2], k: usize, to: &To) -> usize {
+        let mut k = k - 1;
+        while k > 0 && self.straight(who, at, way[k - 1], to.own) {
+            k -= 1;
+        }
+        k
+    }
+}
+
+/// A way as found: the wide one, what's been looked for along it, the corners
+/// gone to (which part's, which of its points).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Found {
+    far: Vec<Point2>,
+    parts: Vec<Part>,
+    corners: Vec<(usize, usize)>,
+}
+
+/// A corner one stood a tick at: the next part's looked for from there.
+const STOOD: usize = usize::MAX;
+
+/// How a way found is gone on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum On {
+    /// To that corner.
+    To,
+    /// From it.
+    Past,
+    /// The same part looked for anew.
+    Anew,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Kept<'a> {
+    pub(super) found: &'a Found,
+    pub(super) nth: usize,
+    pub(super) on: On,
+}
+
+/// Up to which of the wide way's points, the points (the last first), does it
+/// come to what it's gone to.
+#[derive(Debug, Clone)]
+struct Part {
+    i: usize,
+    way: Vec<Point2>,
+    whole: bool,
+}
+
+impl Found {
+    /// What's gone to up to a corner: None: the goal itself.
+    pub(super) fn part_end(&self, nth: usize) -> Option<Point2> {
+        let p = &self.parts[self.corners.get(nth.checked_sub(1)?)?.0];
+        (p.i > 0).then_some(p.way[0])
+    }
+
+    /// Which of the wide way's points is looked for next.
+    fn next(&self, i: usize) -> usize {
+        let (mut i, mut long) = (i.saturating_sub(1), 0.0);
+        while i > 0 {
+            long += far(self.far[i], self.far[i + 1]);
+            if long >= AHEAD {
+                break;
+            }
+            i -= 1;
+        }
+        i
     }
 }
 

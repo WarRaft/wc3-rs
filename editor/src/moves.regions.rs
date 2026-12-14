@@ -16,7 +16,7 @@ const IN_RANGE: i64 = 61;
 
 /// A game's turn: those that walk are moved in them, the first one after
 /// they're told to.
-pub(super) const TURN: f64 = 0.03;
+const TURN: f64 = 0.03;
 const LOOK: f64 = 0.125;
 
 /// What's registered: which of the told's, its filter.

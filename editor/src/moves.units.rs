@@ -273,7 +273,7 @@ impl<'a> Run<'a> {
             }
             "GetUnitX" | "GetWidgetX" => Some(Val::Real(has.at[0])),
             "GetUnitY" | "GetWidgetY" => Some(Val::Real(has.at[1])),
-            "GetUnitFacing" => Some(Val::Real(has.facing)),
+            "GetUnitFacing" => Some(Val::Real(self.faces(u))),
             "SetUnitX" | "SetUnitY" => {
                 has.at[usize::from(name == "SetUnitY")] = real(1)?;
                 self.put_there(u);

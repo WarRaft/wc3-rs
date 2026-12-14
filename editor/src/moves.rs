@@ -74,6 +74,10 @@ mod cells;
 mod meets;
 #[path = "moves.ways.rs"]
 mod ways;
+#[path = "moves.soft.rs"]
+mod soft;
+#[path = "moves.turns.rs"]
+mod turns;
 #[path = "moves.shops.rs"]
 mod shops;
 #[path = "moves.spells.rs"]

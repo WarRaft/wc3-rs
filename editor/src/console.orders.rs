@@ -89,6 +89,19 @@ impl Map {
         0.03 + 0.03 * by.to_radians() / if rate > 0.0 { rate } else { 0.6 }
     }
 
+    /// How far a unit on its way turns in a tick, and the most it goes while
+    /// it has to turn (else it turns where it stands), in degrees.
+    pub(crate) fn steers(&self, u: &Stands) -> (f64, f64) {
+        let of = |key| f64::from(self.number(Kind::Unit, &u.placed().id, key));
+        let rate = of("turnrate");
+        (if rate > 0.0 { rate } else { 0.6 }.to_degrees(), of("propwin"))
+    }
+
+    /// How its body turns after it: which of the game's ways.
+    pub(crate) fn turns_as(&self, u: &Stands) -> usize {
+        self.number(Kind::Unit, &u.placed().id, "orientinterp") as usize
+    }
+
     /// Those of a unit that take orders, its hero's learnt.
     pub(super) fn orderable(&self, u: &Placed) -> Vec<String> {
         let learned = self.list(Kind::Unit, &u.id, "heroabillist").into_iter().filter(|a| self.learned(u, a) > 0);

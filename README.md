@@ -1671,8 +1671,8 @@ Done as planned. What's left of the Console (each part of the
 [Reference](#reference) says its own: "Not there"), in the order proposed;
 strike out what's done:
 
-1. Walking: turns that take time, in an arc; stopping some 10 short of the
-   goal as the game does (tried once: a test looped for ever, find why).
+1. ~~Walking: turns that take time, in an arc; stopping some 10 short of the
+   goal as the game does.~~
 2. A group's order: its formation, one pace for all (Game.dll's
    `CPrCluster`, 0x6F490FC0).
 3. A building made on another put aside; waygates in the search for a way.
@@ -2111,9 +2111,16 @@ laboratory's Reveal is grey with units near.
   to `FollowRange` from side to side. A destructable removed takes what it
   does dead till the time goes on. Checked: `code-ways` (`CODE_WAYS_TREES`):
   each place the same; the ways within a cell or so, the time within 0.4 s.
-  Nearly so: turning takes no time (there corners are cut, 10 to 30 off); one
-  ends just where it's told (there some 10 short). Not there: a group's
+  It looks from each corner again for how far on it sees, with those who
+  stand there then. Not there: a group's
   order keeps no formation; a building made on another isn't put aside; waygates.
+  **How they turn** (`moves.turns.rs`, `moves.soft.rs`): a tick (0.03 s, the
+  game's clock of sums truncated) at a time, in Game.dll's software floats,
+  bit for bit: the velocity kept, its way turned by `turnRate` at most,
+  standing while it has more than `propWin` to turn; there within 0.49 of a
+  cell. The body after it by `orientInterp`. Checked: `code-turns`
+  (`CODE_TURNS_TREES`, 44 scenes, tick by tick); the running game's numbers
+  taken by wc3-run's `WC3RUN_PROBE=6f494179:7`.
   **Those who meet** (`moves.meets.rs`), a tick (0.03 s) at a time while any
   two are near: each looks at the cells one cell ahead (0x6F49D8D0). One who
   goes is there (0x6F49D770): it waits 5 ticks for it; unless that one's the
@@ -2126,8 +2133,8 @@ laboratory's Reveal is grey with units near.
   it turns where it stands. Checked: `code-crowds` (`CODE_CROWDS_TREES`, 24
   scenes: head on, across, from behind, in a gap, a corridor, to one place):
   when and where each ends, none goes through another; three against three
-  only the last. Which of two equals waits, by which side one goes hangs on a
-  tick, so not compared.
+  only that they end. By the probe 12 scenes of 24 are the game's all along,
+  8 more within 3 units.
   **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
   setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
   where it's at. As 1.26a: places are asked as of the last picture, fields

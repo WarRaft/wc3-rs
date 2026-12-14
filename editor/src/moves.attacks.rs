@@ -118,8 +118,14 @@ impl Run<'_> {
         let now = self.timers.clock;
         let d = Doing { at: foe, ..Doing::told(0) };
         let turn = if map.goes(&self.units.all[u]) { map.turning(&self.units.all[u], self.turn_left(u, &d).abs()) } else { 0.0 };
-        let from = now + BEGINS + turn;
-        self.attacks.all.insert(u, Fight { foe, own, phase: Phase::Seeks(from), from, since: now + FIRST, began: now });
+        let mut f = Fight { foe, own, phase: Phase::Seeks(now), from: now + BEGINS, since: now + FIRST, began: now };
+        // (One who goes turns on its way.)
+        let (me, to) = (self.units.all[u].at, self.goal(u, &d));
+        if (to[0] - me[0]).hypot(to[1] - me[1]) <= self.reach(map, u, &f) + 1e-3 {
+            f.from += turn;
+        }
+        f.phase = Phase::Seeks(f.from);
+        self.attacks.all.insert(u, f);
     }
 
     /// When something of it comes next.
@@ -457,14 +463,14 @@ impl Run<'_> {
                 Some(h) if (h[0] - at[0]).hypot(h[1] - at[1]) > HOME && !self.orders.held.contains(&u) && self.defs.map().is_some_and(|m| m.goes(&self.units.all[u])) => {
                     self.orders.given += 1;
                     let n = self.orders.given;
-                    self.orders.doing.insert(u, Doing { at: At::Point(h), lit: "CmdStop".into(), near: HOME, stage: Stage::Going, n, from: now + super::regions::TURN, ..Doing::told(0) });
+                    self.orders.doing.insert(u, Doing { at: At::Point(h), lit: "CmdStop".into(), near: HOME, stage: Stage::Going, n, from: super::meets::sets_off(now), ..Doing::told(0) });
                 }
                 _ => _ = self.attacks.homes.remove(&u),
             }
         } else {
             match self.orders.doing.get_mut(&u) {
                 // (On its way again.)
-                Some(d) if matches!(d.at, At::Point(_)) && f.foe != d.at => d.from = now + super::regions::TURN,
+                Some(d) if matches!(d.at, At::Point(_)) && f.foe != d.at => d.from = super::meets::sets_off(now),
                 _ => _ = self.orders.doing.remove(&u),
             }
         }

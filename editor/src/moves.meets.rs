@@ -13,6 +13,15 @@ use crate::console::Map;
 
 /// How often the game moves them.
 pub(super) const TICK: f64 = 0.03;
+/// The tick a time's in.
+pub(super) fn tick_of(at: f64) -> i64 {
+    (at / TICK + 1e-4).floor() as i64
+}
+
+/// When one told to go now sets off: the next tick.
+pub(super) fn sets_off(now: f64) -> f64 {
+    (tick_of(now) + 1) as f64 * TICK
+}
 /// How long one waits for who's in its way; a slower one for who's not.
 const WAITS: u32 = 4;
 const LETS: u32 = 20;
@@ -24,8 +33,6 @@ const NEAR: f64 = 384.0;
 /// A search of so many looks: no other till so many ticks after.
 const LOOKS: usize = 64;
 const RESTS: i64 = 10;
-/// Turned further than that, it turns where it stands.
-const TURNS: f64 = 60.0;
 /// How near two can be to meet.
 const REACH: f64 = 200.0;
 
@@ -53,7 +60,18 @@ pub(super) struct Meet {
     /// Another way's to be looked for.
     again: bool,
     looked: (i64, usize),
-    turns: u32,
+    /// It turns where it stands.
+    turns: bool,
+    /// How quick it goes since its last tick, as the game has it ([`quick`]).
+    quick: f64,
+    /// Where it was when its tick came.
+    was: Option<[f64; 2]>,
+}
+
+impl Meet {
+    fn stands(&self) -> bool {
+        !self.goes || self.turns
+    }
 }
 
 impl Run<'_> {
@@ -78,7 +96,8 @@ impl Run<'_> {
         self.ways.meets.retain(|u, _| all.iter().any(|g| g.u == *u));
         let mut at = was;
         while at < then - 1e-9 {
-            let tick = (at / TICK + 1e-6).floor() as i64;
+            self.ways.now = Some(at);
+            let tick = tick_of(at);
             let end = ((tick + 1) as f64 * TICK).min(then);
             for i in 0..all.len() {
                 if let Some(w) = all[i].to {
@@ -92,28 +111,50 @@ impl Run<'_> {
                 if ground[i] {
                     self.meets(map, &all, &g, tick);
                     if !self.ways.meets.get(&g.u).is_none_or(|m| m.goes) {
+                        let face = self.units.all[g.u].facing;
+                        self.ways.turned.entry(g.u).or_default().push(((end - at) / TICK, face));
                         continue;
                     }
                 }
                 let turns = self.ways.points_of(g.u);
                 self.goes_by(g.u, g.goal, g.near, g.to, by);
-                if self.ways.points_of(g.u) != turns && let Some(m) = self.ways.meets.get_mut(&g.u) {
-                    m.tries = 0;
+                if self.ways.points_of(g.u) != turns {
+                    self.looks_on(g.u, turns, cells::On::Past);
+                    if let Some(m) = self.ways.meets.get_mut(&g.u) {
+                        m.tries = 0;
+                    }
                 }
             }
             at = end;
         }
+        self.ways.now = None;
+        self.ways.others.clear();
     }
 
-    /// Where one is.
+    /// Where one is for the others: where it was when its last tick came.
     fn takes(&self, map: &Map, u: usize) -> Option<Area> {
-        let (size, _) = self.ways.kind(map, &self.units.all[u])?;
-        Some(cells::area(size, cells::cell(self.ways.in_cells(self.units.all[u].at))))
+        let me = &self.units.all[u];
+        let (size, _) = self.ways.kind(map, me)?;
+        let at = self.ways.meets.get(&u).and_then(|m| m.was).unwrap_or(me.at);
+        Some(cells::area(size, cells::cell(self.ways.in_cells(at))))
+    }
+
+    /// Does one stand since its last tick (or hasn't set off yet)?
+    fn stands(&self, u: usize) -> bool {
+        self.ways.meets.get(&u).map_or_else(|| self.quick(u) <= 0.0, Meet::stands)
+    }
+
+    /// How quick one goes since its last tick, squared, by the game's sums: one
+    /// who goes along an axis can be a hair quicker than one as quick aslant,
+    /// and so the other lets it past.
+    fn quick(&self, u: usize) -> f64 {
+        let is = self.ways.moving.get(&u).filter(|m| m.1 == self.units.all[u].at);
+        is.map_or(0.0, |m| f64::from(soft::squared(m.0)))
     }
 
     /// Does one go this tick?
     fn meets(&mut self, map: &Map, all: &[Goes], g: &Goes, tick: i64) {
-        let mut m = self.ways.meets.get(&g.u).cloned().unwrap_or(Meet { goes: true, tick: -1, goal: g.goal, looked: (i64::MIN / 2, 0), ..Meet::default() });
+        let mut m = self.ways.meets.get(&g.u).cloned().unwrap_or_else(|| Meet { goes: true, tick: -1, goal: g.goal, quick: self.quick(g.u), looked: (i64::MIN / 2, 0), ..Meet::default() });
         if m.tick == tick {
             return;
         }
@@ -122,45 +163,44 @@ impl Run<'_> {
             (m.goal, m.again, m.tries) = (g.goal, false, if g.to.is_some() { m.tries } else { 0 });
         }
         m.goes = self.goes_tick(map, all, g, tick, &mut m);
+        m.quick = self.ways.velocity_next(g.u).filter(|_| !m.stands()).map_or(0.0, |v| f64::from(soft::squared(v)));
         self.ways.meets.insert(g.u, m);
     }
 
     fn goes_tick(&mut self, map: &Map, all: &[Goes], g: &Goes, tick: i64, m: &mut Meet) -> bool {
-        for n in [&mut m.turns, &mut m.wait] {
-            if *n > 0 {
-                *n -= 1;
-                return false;
-            }
+        m.turns = false;
+        m.was = Some(self.units.all[g.u].at);
+        if m.wait > 0 {
+            m.wait -= 1;
+            self.stands_by(map, g.u, self.part_end(g.u, g.goal));
+            return false;
         }
-        if m.again {
+        let others: Vec<Area> = all.iter().filter(|o| o.u != g.u && g.to != Some(o.u) && self.stands(o.u)).filter_map(|o| self.takes(map, o.u)).collect();
+        // (Told just now: it looks for its way now.)
+        let fresh = tick == tick_of(g.from) && self.orders.doing.contains_key(&g.u);
+        if m.again || fresh {
             if m.looked.1 >= LOOKS && tick - m.looked.0 < RESTS {
                 return false;
             }
             m.again = false;
-            let others: Vec<Area> = all.iter().filter(|o| o.u != g.u && g.to != Some(o.u) && self.ways.meets.get(&o.u).is_some_and(|m| !m.goes)).filter_map(|o| self.takes(map, o.u)).collect();
-            m.looked = (tick, self.way_round(g.u, g.goal, g.near, g.to, &others));
-            let me = &self.units.all[g.u];
-            if let Some(to) = self.ways.next_of(g.u) {
-                let way = (to[1] - me.at[1]).atan2(to[0] - me.at[0]).to_degrees();
-                let turn = ((way - me.facing + 540.0).rem_euclid(360.0) - 180.0).abs();
-                if turn > TURNS {
-                    m.turns = (map.turning(me, turn) / TICK).round() as u32;
-                    self.units.all[g.u].facing = way;
-                    return false;
-                }
-            }
+            m.looked = (tick, self.way_round(g.u, g.goal, g.near, g.to, &others, !fresh));
         }
+        // (Round those too, at a corner.)
+        self.ways.others = others;
         if self.way(g.u, g.goal, g.near, g.to).0 <= 0.0 {
             return false;
         }
+        m.turns = self.ways.turns_there(g.u);
         let at = self.units.all[g.u].at;
         let (Some(to), Some((size, _))) = (self.ways.next_of(g.u), self.ways.kind(map, &self.units.all[g.u])) else { return true };
         // The cells ahead.
         let (a, b) = (self.ways.in_cells(at), self.ways.in_cells(to));
         let long = (b[0] - a[0]).hypot(b[1] - a[1]).max(1.0);
         let next = cells::cell([0, 1].map(|i| a[i] + (b[i] - a[i]) / long));
-        let own: Vec<Cell> = cells::cells(cells::area(size, cells::cell(a))).collect();
-        let ahead: Vec<Cell> = cells::cells(cells::area(size, next)).filter(|c| !own.contains(c)).collect();
+        // (Aslant: the corners beside it too. In the same cell still: all of
+        // its own.)
+        let own = cells::cell(a);
+        let ahead: Vec<Cell> = if own == next { cells::cells(cells::area(size, own)).collect() } else { cells::new_cells(size, own, next).collect() };
         m.whom = None;
         let mut met = false;
         for o in all {
@@ -169,27 +209,29 @@ impl Run<'_> {
             }
             let Some([low, high]) = self.takes(map, o.u) else { continue };
             let there = |c: &Cell| (0..2).all(|i| (low[i]..=high[i]).contains(&c[i]));
-            // (One in another already goes out of it.)
-            if own.iter().any(there) || !ahead.iter().any(there) {
+            if !ahead.iter().any(there) {
                 continue;
             }
             met = true;
             let other = self.ways.meets.get(&o.u);
-            if other.is_some_and(|m| !m.goes || m.whom.is_some()) {
+            if other.is_some_and(|m| m.stands() || m.whom.is_some()) {
                 continue;
             }
-            if o.speed >= g.speed || self.owner(o.u) != self.owner(g.u) {
+            let his = other.map_or_else(|| self.quick(o.u), |m| m.quick);
+            if his >= m.quick || self.owner(o.u) != self.owner(g.u) {
                 (m.wait, m.whom) = (WAITS, Some(o.u));
+                self.stands_by(map, g.u, to);
                 return false;
             }
-            let other = self.ways.meets.entry(o.u).or_insert_with(|| Meet { goes: true, tick: -1, goal: o.goal, looked: (i64::MIN / 2, 0), ..Meet::default() });
+            let other = self.ways.meets.entry(o.u).or_insert_with(|| Meet { goes: true, tick: -1, goal: o.goal, quick: his, looked: (i64::MIN / 2, 0), ..Meet::default() });
             (other.wait, other.whom) = (other.wait.max(LETS), Some(g.u));
         }
         if !met {
             return true;
         }
+        let end = self.part_end(g.u, g.goal);
         match m.tries {
-            0 => m.tries = if (at[0] - g.goal[0]).hypot(at[1] - g.goal[1]) > NEAR { TRIES } else { TRIES_NEAR },
+            0 => m.tries = if (at[0] - end[0]).hypot(at[1] - end[1]) > NEAR { TRIES } else { TRIES_NEAR },
             1 => {
                 m.tries = 0;
                 self.ways.ends(g.u);
@@ -199,6 +241,7 @@ impl Run<'_> {
         }
         m.tries -= 1;
         m.again = true;
+        self.stands_by(map, g.u, self.part_end(g.u, g.goal));
         false
     }
 }

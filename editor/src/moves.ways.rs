@@ -2,12 +2,15 @@
 //! buildings, those who stand ([`super::cells`] looks for them); where one
 //! made, put where something stands comes to be. As 1.26a has them (wc3-run's
 //! `tests/maps/code-ways`). A way's kept till something stands across it.
-//! Those who meet: [`super::meets`]. Not there: a group's order keeps no formation, turning takes no time.
+//! Those who meet: [`super::meets`], how one
+//! turns, sets off, stops: [`super::turns`]. Not there: a group's order keeps no formation.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::cells::{self, Area, Cell, Cells, To, Who};
+use super::cells::{self, Area, Cell, Cells, Found, Kept, On, To, Who};
 use super::meets::{Meet, TICK};
+use super::turns::{Body, Goer, HERE, Leg};
 use super::orders::{At, Doing, Stage};
 use super::*;
 use crate::console::{Map, Stands};
@@ -21,16 +24,26 @@ type Point2 = [f64; 2];
 
 /// One on its way.
 #[derive(Debug)]
-struct Plan {
+pub(super) struct Plan {
     goal: Point2,
     near: f64,
     /// Where it's now; what's left, the last first.
-    at: Point2,
-    points: Vec<Point2>,
+    pub(super) at: Point2,
+    pub(super) legs: Vec<Leg>,
+    /// How far it'd go till there (turning takes time too).
     left: f64,
     /// What's left of it where something new stands across: another way's
     /// looked for from there.
     halts: Option<f64>,
+    /// The way as found.
+    found: Option<Rc<Found>>,
+    /// It's to be gone on: at which corner, how (past one it looks which of
+    /// the next points it sees now).
+    stale: Option<(usize, On)>,
+    /// It's not there by those who'll go on: looked for again there.
+    again: bool,
+    /// It halts just as it's at that corner.
+    halts_at: Option<usize>,
     who: Option<Who>,
     /// Does it come there?
     comes: bool,
@@ -52,11 +65,21 @@ pub(super) struct Ways {
     left: Vec<(usize, f64)>,
     builds: HashMap<usize, (Point2, String, Taken)>,
     stand: HashMap<usize, Area>,
-    plans: RefCell<HashMap<usize, Plan>>,
+    pub(super) plans: RefCell<HashMap<usize, Plan>>,
     /// Those who stood till just now, when: so others see them then.
     stood: HashMap<usize, (Area, f64)>,
     /// Those who have met others on their way.
     pub(super) meets: HashMap<usize, Meet>,
+    /// How their bodies are turned; where those on their way turned just now
+    /// (for how many ticks).
+    pub(super) bodies: HashMap<usize, Body>,
+    pub(super) turned: HashMap<usize, Vec<(f64, f64)>>,
+    /// How quick those on their way went till just now, where they were then.
+    pub(super) moving: HashMap<usize, ([f32; 2], Point2)>,
+    /// The time it is, while they go tick by tick.
+    pub(super) now: Option<f64>,
+    /// Those who stand then, though they'll go on: for whom goes now.
+    pub(super) others: Vec<Area>,
     /// What the units' types take: how big, stopped by which flags; None:
     /// nothing (it flies, it's a building).
     kinds: RefCell<HashMap<String, Option<(usize, u8)>>>,
@@ -88,19 +111,29 @@ impl Ways {
 
     /// Where one goes next.
     pub(super) fn next_of(&self, u: usize) -> Option<Point2> {
-        self.plans.borrow().get(&u)?.points.last().copied()
+        self.plans.borrow().get(&u)?.legs.last().map(|l| l.corner)
     }
 
-    /// How many more turns it has.
+    /// How quick one goes the next tick of its way.
+    pub(super) fn velocity_next(&self, u: usize) -> Option<[f32; 2]> {
+        self.plans.borrow().get(&u)?.legs.last().map(|l| l.velocity)
+    }
+
+    /// Does one turn where it stands?
+    pub(super) fn turns_there(&self, u: usize) -> bool {
+        self.plans.borrow().get(&u).is_some_and(|p| p.legs.last().is_some_and(|l| !l.goes))
+    }
+
+    /// Which of its way's corners one goes to.
     pub(super) fn points_of(&self, u: usize) -> usize {
-        self.plans.borrow().get(&u).map_or(0, |p| p.points.len())
+        self.plans.borrow().get(&u).map_or(0, |p| p.legs.last().map_or(0, |l| l.nth))
     }
 
     /// One goes no further.
     pub(super) fn ends(&mut self, u: usize) {
         if let Some(p) = self.plans.get_mut().get_mut(&u) {
-            p.points.clear();
-            (p.left, p.halts, p.comes) = (0.0, None, false);
+            p.legs.clear();
+            (p.left, p.halts, p.stale, p.comes) = (0.0, None, None, false);
         }
     }
 
@@ -115,22 +148,22 @@ impl Ways {
         for p in self.plans.get_mut().values_mut() {
             let Some(who) = p.who else { continue };
             let (mut at, mut left) = (p.at, p.left);
-            'way: for to in p.points.iter().rev() {
-                let long = far(at, *to);
+            'way: for leg in p.legs.iter().rev() {
+                let (to, long) = (&leg.to, far(at, leg.to));
                 if crosses(at, *to, low, high) {
                     let mut gone = 0.0;
                     while gone < long {
                         let next = (gone + STEP).min(long);
                         let place = [0, 1].map(|i| (at[i] + (to[i] - at[i]) * next / long - from[i]) / CELL);
                         if cells::cells(cells::area(who.size, cells::cell(place))).any(|c| of.contains(&c)) {
-                            let halts = left - gone;
+                            let halts = left - leg.cost * gone / long;
                             p.halts = Some(p.halts.map_or(halts, |h| h.max(halts)));
                             break 'way;
                         }
                         gone = next;
                     }
                 }
-                left -= long;
+                left -= leg.cost;
                 at = *to;
             }
         }
@@ -152,6 +185,15 @@ fn crosses(a: Point2, b: Point2, low: Point2, high: Point2) -> bool {
         }
     }
     from <= to
+}
+
+impl Plan {
+    fn looked_again(&mut self, again: bool) {
+        self.again = again;
+        if again && !self.comes && self.left > 1.0 {
+            self.halts = Some(1.0);
+        }
+    }
 }
 
 impl Run<'_> {
@@ -246,7 +288,7 @@ impl Run<'_> {
             return self.seeks_far(map, u);
         }
         let Some(d) = self.orders.doing.get(&u) else { return false };
-        let to = || far(self.units.all[u].at, self.goal(u, d)) > d.near + 1e-6;
+        let to = || far(self.units.all[u].at, self.goal(u, d)) > if d.near > 0.0 { d.near + 1e-6 } else { HERE };
         match d.stage {
             Stage::Going => to() && !map.stunned(&self.units.all[u]),
             Stage::There => matches!(d.at, At::Unit(_)) && to(),
@@ -310,51 +352,69 @@ impl Run<'_> {
             return (0.0, true);
         }
         let Some(map) = self.defs.map() else { return (straight, true) };
-        if let Some(p) = self.ways.plans.borrow().get(&u).filter(|p| p.goal == goal && p.near == near && p.at == me.at) {
-            return (p.left, p.comes);
+        let stale = match self.ways.plans.borrow().get(&u).filter(|p| p.goal == goal && p.near == near && p.at == me.at) {
+            Some(Plan { stale: Some((nth, on)), found: Some(f), again, .. }) => Some((f.clone(), *nth, *on, *again)),
+            Some(p) => return (p.left, p.comes),
+            None => None,
+        };
+        if let Some((found, nth, on, again)) = stale {
+            let mut plan = self.planned_by(map, u, goal, near, to, &self.ways.others, Some(Kept { found: &found, nth, on }));
+            plan.looked_again(again || plan.again);
+            let out = (plan.left, plan.comes);
+            self.ways.plans.borrow_mut().insert(u, plan);
+            return out;
         }
         // (Those told before it haven't begun yet: they stand.)
         let n = |u: usize| self.orders.doing.get(&u).map_or(0, |d| d.n);
         let now = self.timers.clock;
         let others: Vec<Area> = self.ways.stood.iter().filter(|(w, s)| **w != u && to != Some(**w) && s.1 == now && n(**w) < n(u)).map(|(_, s)| s.0).collect();
-        let plan = self.planned_by(map, u, goal, near, to, &others);
+        let mut plan = self.planned_by(map, u, goal, near, to, &others, None);
+        // (At its first corner they've gone.)
+        let first = plan.legs.last().map_or(0, |l| l.nth);
+        let after = plan.legs.iter().filter(|l| l.nth != first).map(|l| l.cost).sum::<f64>();
+        if !others.is_empty() && after > 0.0 {
+            (plan.halts, plan.halts_at) = (Some(after), Some(first));
+        }
         let out = (plan.left, plan.comes);
         self.ways.plans.borrow_mut().insert(u, plan);
         out
     }
 
     /// Another way, round those standing there: after how many looks.
-    pub(super) fn way_round(&mut self, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area]) -> usize {
+    pub(super) fn way_round(&mut self, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area], on_it: bool) -> usize {
         let Some(map) = self.defs.map() else { return 0 };
-        let plan = self.planned_by(map, u, goal, near, to, others);
+        // (The same part of it, when it's on one.)
+        let was = self.ways.plans.get_mut().remove(&u).filter(|p| on_it && p.goal == goal);
+        let nth = was.as_ref().map_or(0, |p| p.legs.last().map_or(0, |l| l.nth));
+        let found = was.and_then(|p| p.found).filter(|_| nth > 0);
+        let kept = found.as_ref().map(|found| Kept { found, nth, on: On::Anew });
+        let plan = self.planned_by(map, u, goal, near, to, others, kept);
         self.ways.plans.get_mut().insert(u, plan);
         self.ways.cells.get_mut().as_ref().map_or(0, |c| c.looks.get())
     }
 
     /// Round those too, who'll go on.
-    fn planned_by(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area]) -> Plan {
+    fn planned_by(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>, others: &[Area], kept: Option<Kept>) -> Plan {
         let put = |there| others.iter().for_each(|a| self.ways.cells.borrow_mut().iter_mut().for_each(|c| c.put(*a, there)));
         put(true);
-        let mut plan = self.planned(map, u, goal, near, to);
+        let mut plan = self.planned(map, u, goal, near, to, kept);
         put(false);
-        // (Not there by them: looked for again there.)
-        if !others.is_empty() && !plan.comes && plan.left > 1.0 {
-            plan.halts = Some(1.0);
-        }
+        plan.looked_again(!others.is_empty());
         plan
     }
 
-    fn planned(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>) -> Plan {
+    fn planned(&self, map: &Map, u: usize, goal: Point2, near: f64, to: Option<usize>, kept: Option<Kept>) -> Plan {
         let me = &self.units.all[u];
         let speed = map.walks(me);
         let mut cells = self.ways.cells.borrow_mut();
+        let mut goer = self.who_goes(map, u);
         let found = match (self.goer(map, u).filter(|_| speed > 0.0), cells.as_mut()) {
             (Some(who), Some(cells)) => {
                 let (a, b) = (self.ways.in_cells(me.at), self.ways.in_cells(goal));
                 let own = to.and_then(|t| self.ways.stand.get(&t).copied());
                 // (After one that goes: straight, if it can.)
                 let goes = to.is_some_and(|t| own.is_none() && !self.ways.builds.contains_key(&t));
-                if goes && cells.clear(&who, a, b, None) {
+                if kept.is_none() && goes && cells.clear(&who, a, b, None) {
                     None
                 } else {
                     let built = to.and_then(|t| self.ways.builds.get(&t)).map(|b| &b.2);
@@ -365,39 +425,39 @@ impl Run<'_> {
                         cells.build(shut, decks, false);
                         of.touch = shut.iter().copied().collect();
                     }
-                    let way = cells.way(&who, a, b, &of, speed * TICK / CELL);
+                    let way = cells.way(&who, a, b, &of, kept, &mut |p, stands| {
+                        // (The last step's to the place itself.)
+                        let to = self.ways.in_world(p);
+                        if stands {
+                            goer.corner += 1;
+                            goer.stands(to);
+                            return self.ways.in_cells(goer.at);
+                        }
+                        let last = far(to, goal) < 1e-6;
+                        goer.goes(if near == 0.0 && last { goal } else { to }, last);
+                        self.ways.in_cells(goer.at)
+                    });
                     if let Some((shut, decks)) = built {
                         cells.build(shut, decks, true);
                     }
-                    Some(way)
+                    Some((way.0, Some(way.1)))
                 }
             }
             _ => None,
         };
-        let (mut points, mut comes) = found.map_or_else(|| (vec![goal], true), |(p, c)| (p.into_iter().map(|p| self.ways.in_world(p)).collect(), c));
-        // (The last step's to the place itself.)
-        if comes && near == 0.0 && points.last().is_none_or(|p| far(*p, goal) <= CELL / 2.0) {
-            points.pop();
-            points.push(goal);
+        let (mut comes, found) = found.unwrap_or_else(|| {
+            goer.goes(goal, true);
+            (true, None)
+        });
+        if near > 0.0 {
+            // (As near as it has to be.)
+            comes |= goer.till(me.at, goal, near);
+        } else if comes {
+            goer.faces(goal);
         }
-        // As near as it has to be.
-        let (mut at, mut left) = (me.at, 0.0);
-        for i in 0..points.len() {
-            let to = points[i];
-            let long = far(at, to);
-            if near > 0.0
-                && let Some(part) = comes_near(at, to, goal, near)
-            {
-                points.truncate(i);
-                points.push([0, 1].map(|k| at[k] + (to[k] - at[k]) * part));
-                (left, comes) = (left + long * part, true);
-                break;
-            }
-            left += long;
-            at = to;
-        }
-        points.reverse();
-        Plan { goal, near, at: me.at, points, left, halts: None, who: self.goer(map, u), comes }
+        let mut legs = goer.legs;
+        legs.reverse();
+        Plan { goal, near, at: me.at, left: legs.iter().map(|l| l.cost).sum(), legs, halts: None, found: found.map(Rc::new), stale: None, again: false, halts_at: None, who: self.goer(map, u), comes }
     }
 
     /// One goes so far on its way.
@@ -412,41 +472,92 @@ impl Run<'_> {
             if halts <= 0.0 || now < left - halts {
                 return;
             }
-            self.ways.plans.get_mut().remove(&u);
             by -= now;
+            let plans = self.ways.plans.get_mut();
+            match plans.get_mut(&u).map(|p| (p.halts_at, p)) {
+                Some((Some(nth), p)) => p.stale = Some((nth, On::Past)),
+                _ => {
+                    plans.remove(&u);
+                }
+            }
         }
+    }
+
+    /// One's at a corner, or stood a while: its way's gone on from there.
+    pub(super) fn looks_on(&mut self, u: usize, nth: usize, on: On) {
+        if let Some(p) = self.ways.plans.get_mut().get_mut(&u).filter(|p| !p.legs.is_empty() && p.stale.is_none() && p.found.is_some()) {
+            p.stale = Some((nth, on));
+        }
+    }
+
+    /// What one goes to now: the end of its way's part.
+    pub(super) fn part_end(&self, u: usize, goal: Point2) -> Point2 {
+        let nth = self.ways.points_of(u);
+        let plans = self.ways.plans.borrow();
+        plans.get(&u).and_then(|p| p.found.as_ref()?.part_end(nth)).map_or(goal, |p| self.ways.in_world(p))
+    }
+
+    /// One stands a tick, turning to a place.
+    pub(super) fn stands_by(&mut self, map: &Map, u: usize, to: Point2) {
+        let nth = self.ways.points_of(u);
+        self.looks_on(u, nth, On::To);
+        let mut goer = self.who_goes(map, u);
+        goer.stands(to);
+        self.units.all[u].facing = goer.facing;
+        self.ways.moving.remove(&u);
+    }
+
+    fn who_goes(&self, map: &Map, u: usize) -> Goer {
+        let me = &self.units.all[u];
+        let (turn, window) = map.steers(me);
+        let velocity = self.ways.moving.get(&u).filter(|m| m.1 == me.at).map_or([0.0; 2], |m| m.0);
+        Goer { from: self.ways.from, at: me.at, facing: me.facing, velocity, step: map.walks(me) * TICK, turn, window, legs: Vec::new(), ticks: 0, tick: self.tick_now(u), corner: 0 }
+    }
+
+    /// The tick one goes from.
+    fn tick_now(&self, u: usize) -> i64 {
+        let from = self.orders.doing.get(&u).map_or(0.0, |d| d.from);
+        super::meets::tick_of(self.ways.now.unwrap_or(self.timers.clock).max(from))
     }
 
     fn walks_by(&mut self, u: usize, by: f64) {
         let mut by = by;
-        if by <= 0.0 {
+        let Some(p) = self.ways.plans.get_mut().get_mut(&u) else { return };
+        // (A tick hasn't quite come.)
+        if by <= 1e-3 && by < p.left - 1e-6 {
             return;
         }
-        let Some(p) = self.ways.plans.get_mut().get_mut(&u) else { return };
+        self.ways.bodies.entry(u).or_insert_with(|| Body::of(self.units.all[u].facing));
         // (There: just there.)
         if by >= p.left - 1e-6 {
             by = f64::INFINITY;
         }
         let me = &mut self.units.all[u];
-        while let Some(to) = p.points.last().copied() {
-            let long = far(p.at, to);
-            if long > 0.0 {
-                me.facing = (to[1] - p.at[1]).atan2(to[0] - p.at[0]).to_degrees();
-            }
-            if long > by {
-                p.at = [0, 1].map(|i| p.at[i] + (to[i] - p.at[i]) * by / long);
-                p.left -= by;
+        let turned = self.ways.turned.entry(u).or_default();
+        let mut velocity = [0.0; 2];
+        while let Some(leg) = p.legs.last_mut().filter(|_| by > 1e-3) {
+            me.facing = leg.face;
+            velocity = leg.velocity;
+            // (All but a hair: its tick's over.)
+            let whole = leg.cost <= by + 1e-3;
+            let goes = if whole { leg.cost } else { by };
+            turned.push((goes / leg.step, leg.face));
+            p.left -= goes;
+            if !whole {
+                p.at = [0, 1].map(|i| p.at[i] + (leg.to[i] - p.at[i]) * by / leg.cost);
+                leg.cost -= by;
                 break;
             }
-            by -= long;
-            p.left -= long;
-            p.at = to;
-            p.points.pop();
+            by = (by - leg.cost).max(0.0);
+            p.at = leg.to;
+            p.legs.pop();
         }
-        if p.points.is_empty() {
+        if p.legs.is_empty() {
             p.left = 0.0;
+            velocity = [0.0; 2];
         }
         me.at = p.at;
+        self.ways.moving.insert(u, (velocity, me.at));
     }
 
     /// Has one come to its way's end?
@@ -461,7 +572,7 @@ impl Run<'_> {
 }
 
 /// Where along a line one's so near a place first.
-fn comes_near(a: Point2, b: Point2, to: Point2, near: f64) -> Option<f64> {
+pub(super) fn comes_near(a: Point2, b: Point2, to: Point2, near: f64) -> Option<f64> {
     let (by, off) = ([b[0] - a[0], b[1] - a[1]], [a[0] - to[0], a[1] - to[1]]);
     let (x, y, z) = (by[0] * by[0] + by[1] * by[1], 2.0 * (off[0] * by[0] + off[1] * by[1]), off[0] * off[0] + off[1] * off[1] - near * near);
     if z <= 0.0 {

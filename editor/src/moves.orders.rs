@@ -722,7 +722,14 @@ impl Run<'_> {
         let by = to - was;
         self.work(by);
         self.heal(to);
-        let Some(map) = self.defs.map().filter(|_| by > 0.0 && !(self.orders.doing.is_empty() && !self.anyone_seeks())) else { return };
+        let Some(map) = self.defs.map().filter(|_| by > 0.0) else { return };
+        if !(self.orders.doing.is_empty() && !self.anyone_seeks()) {
+            self.all_go(map, was, then);
+        }
+        self.bodies_turn(map, by);
+    }
+
+    fn all_go(&mut self, map: &Map, was: f64, then: f64) {
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
         // (Those after one they attack too.)
         let speed = |u: usize| map.walks(&self.units.all[u]);
