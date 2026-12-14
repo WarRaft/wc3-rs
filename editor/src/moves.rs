@@ -62,6 +62,8 @@ mod items;
 pub(crate) mod places;
 #[path = "moves.regions.rs"]
 mod regions;
+#[path = "moves.shops.rs"]
+mod shops;
 #[path = "moves.spells.rs"]
 mod spells;
 #[path = "moves.players.rs"]
@@ -588,6 +590,7 @@ struct Run<'a> {
     attacks: attacks::Attacks,
     casts: casts::Casts,
     autos: autos::Autos,
+    shops: shops::Shops,
     players: players::Players,
     places: places::Places,
     regions: regions::Regions,
@@ -1107,7 +1110,7 @@ impl<'a> Run<'a> {
                 return v;
             }
             let table = args.first().and_then(|a| if let ExprKind::Var(n) | ExprKind::Member(_, n) = &a.kind { Some(n.as_str()) } else { None });
-            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
+            if let Some(v) = self.trigger(name, &v, line).or_else(|| self.timer(name, &v, line)).or_else(|| self.shops(name, &v, line)).or_else(|| self.order(name, &v, line)).or_else(|| self.told(name, &v, line)).or_else(|| self.player(name, &v, line)).or_else(|| self.thing(name, &v, line)).or_else(|| self.unit(name, &v, line)).or_else(|| self.table(name, &v, table, line)).or_else(|| self.wait(name, &v, line)).or_else(|| self.heals(name, &v)).or_else(|| self.fights(name, &v, line)) {
                 // (What asks changes nothing: a limit come to isn't told by it.)
                 if ["Set", "Kill", "Unit", "Add", "Revive", "Select", "Issue"].iter().any(|n| name.starts_with(n)) {
                     self.limits(false, line);
@@ -1450,6 +1453,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         attacks: attacks::Attacks::default(),
         casts: casts::Casts::default(),
         autos: autos::Autos::default(),
+        shops: shops::Shops::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

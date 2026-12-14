@@ -371,7 +371,7 @@ impl Run<'_> {
 
     /// Where one comes out: by its left bottom corner, or the side it's to
     /// go to.
-    fn exit(&self, u: usize, to: Option<[f64; 2]>) -> [f64; 2] {
+    pub(super) fn exit(&self, u: usize, to: Option<[f64; 2]>) -> [f64; 2] {
         let me = &self.units.all[u];
         let half = self.defs.map().map_or([0.0; 2], |m| m.ground_of(me.placed().kind_id()));
         let by = match to {

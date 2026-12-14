@@ -252,7 +252,7 @@ impl Run<'_> {
     }
 
     /// An item's no one's, told with it theirs still: there, or by them.
-    fn let_go(&mut self, i: usize, at: Option<[f64; 2]>, line: usize) {
+    pub(super) fn let_go(&mut self, i: usize, at: Option<[f64; 2]>, line: usize) {
         let Some((u, _)) = self.item(i).by else { return };
         self.tell_item(DROP, u, i, line);
         // (Let go already, where it was told.)
@@ -345,7 +345,7 @@ impl Run<'_> {
     pub(super) fn put_down(&mut self, map: &Map, u: usize, i: usize, at: At, line: usize) -> bool {
         let to = match at {
             At::Point(_) => "DropItemRange",
-            At::Unit(w) if w != u && self.there_is(w) => "GiveItemRange",
+            At::Unit(w) if w != u && self.there_is(w) => if map.takes_back(&self.units.all[w]) { "PawnItemRange" } else { "GiveItemRange" },
             _ => return false,
         };
         if !self.item(i).droppable || !self.there_is(u) || self.orders.paused.contains_key(&u) || self.locked(map, u) {
@@ -364,6 +364,7 @@ impl Run<'_> {
         self.orders.doing.insert(u, Doing { stage: Stage::There, ..d.clone() });
         match d.at {
             At::Point(p) => self.let_go(i, Some(p), line),
+            At::Unit(w) if self.pawns(map, u, i, w, line) => {}
             At::Unit(w) => {
                 let at = self.units.all[w].at;
                 self.let_go(i, Some(at), line);
@@ -428,6 +429,9 @@ impl Run<'_> {
         };
         if !fits {
             return Err("it isn't for that");
+        }
+        if !self.any_dead(map, u, &ability) {
+            return Err("there's no one dead near");
         }
         let order = IN_SLOT + slot as i64;
         let d = Doing { of: Some(ability.clone()), item: Some(i), near: map.cast_range(&ability), at, stage: Stage::Going, ..Doing::told(order) };

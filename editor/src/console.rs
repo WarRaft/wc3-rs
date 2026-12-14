@@ -29,6 +29,8 @@ use crate::types::Types;
 mod orders;
 #[path = "console.fights.rs"]
 mod fights;
+#[path = "console.shops.rs"]
+mod shops;
 #[path = "console.casts.rs"]
 pub(crate) mod casts;
 #[path = "console.making.rs"]
@@ -152,6 +154,8 @@ struct Now {
     lit: Option<String>,
     /// What's made in it.
     work: crate::moves::making::AtWork,
+    /// What it sells: how many, when there's more.
+    goods: Vec<(String, i64, f64)>,
     /// What spells have left on it.
     under: Vec<casts::Under>,
     /// Summoned; an image: the part of its damage it does.
@@ -447,7 +451,9 @@ impl Map {
                 if let Some(mut c) = self.making(&id) {
                     let kind = self.kind_of(&id).unwrap_or(k);
                     let start = self.number(kind, &id, "stockstart");
-                    let count = if start > 0.0 { 0 } else { self.number(kind, &id, "stockmax") as i64 };
+                    let now = u.now.goods.iter().find(|g| g.0 == id);
+                    let count = now.map_or_else(|| if start > 0.0 { 0 } else { self.number(kind, &id, "stockmax") as i64 }, |g| g.1);
+                    let start = now.map_or(start, |g| g.2 as f32);
                     // The unit's own shop counts no stock of what it can't
                     // sell yet.
                     c.count = (c.wants.is_empty() || key != "makeitems").then_some(count);
@@ -701,8 +707,8 @@ impl Map {
     fn life_and_mana(&self, u: &Placed) -> [[i64; 2]; 2] {
         let k = Kind::Unit;
         let stats = self.stats(u).map_or([0; 3], |s| std::array::from_fn(|i| s[i] + self.more(u, i)));
-        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64 + u.now.more_life + u.now.risen[0];
-        let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64 + u.now.risen[1];
+        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64 + u.now.more_life + u.now.risen[0] + self.bonus(u, "AIml");
+        let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64 + u.now.risen[1] + self.bonus(u, "AImm");
         if let Some(has) = u.now.has {
             return [[has[0] as i64, life], [has[1] as i64, mana]];
         }

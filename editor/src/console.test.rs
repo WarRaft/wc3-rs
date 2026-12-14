@@ -1127,6 +1127,52 @@ fn the_powers_are_the_games() {
     assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
 }
 
+/// Shops, a town portal, the dead raised by items, as wc3-run's
+/// `tests/maps/code-shops` tells of it (`CODE_SHOPS_TREES`).
+#[test]
+fn the_shops_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_SHOPS_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_SHOPS_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-shops").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..26).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let ours = view(&game, &map, None, "", "", Some(&crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeShops.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap()));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("shops-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    let told = |t: &str| -> Vec<(f64, String)> {
+        let part = |p: &str| p.split(')').next().unwrap_or("").split_once(' ').map(|(when, what)| (when.parse().unwrap_or(-1.0), what.to_string()));
+        // (A footman's shield, a shop's healer told to heal; where each
+        // comes is by who's in the way.)
+        let skips = |t: &str| t.starts_with("ORDER new 852056") || t.contains("852249");
+        t.split('(').skip(1).filter_map(part).filter(|t| !skips(&t.1)).map(|(when, what)| (when, what.split(" at ").next().unwrap_or("").to_string())).collect()
+    };
+    let mut differ = Vec::new();
+    for (s, (g, o)) in theirs.iter().zip(&ours).enumerate() {
+        let (a, b) = (told(g), told(o));
+        // (One given to a shop: he turns first there, the gold between
+        // isn't alike.)
+        let late = if s == 6 { 0.5 } else { 0.16 };
+        let (a, mut b) = if s == 6 { ([a, b].map(|all| all.into_iter().filter(|t| t.1 != "gold 1825" && t.1 != "gold 2087").collect::<Vec<_>>())).into() } else { (a, b) };
+        let mut left = Vec::new();
+        for (when, what) in a {
+            match b.iter().position(|o| o.1 == what && (o.0 - when).abs() < late) {
+                Some(i) => _ = b.remove(i),
+                None => left.push(format!("no {when} {what}")),
+            }
+        }
+        left.extend(b.iter().map(|o| format!("more {} {}", o.0, o.1)));
+        if !left.is_empty() {
+            differ.push(format!("{left:?}\n    game {g}\n    ours {o}"));
+        }
+    }
+    assert_eq!(theirs.len(), ours.len());
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
 /// Units under spells, as wc3-run's `tests/maps/code-buffs` tells of them
 /// (`tests/maps/steps.sh <game> <out> code-buffs`, its folder
 /// `CODE_BUFFS_TREES`): their orders, their types, their life, till what

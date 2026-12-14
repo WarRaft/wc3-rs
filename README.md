@@ -1669,8 +1669,7 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. Items: shops, what needs a corpse, where a town portal takes to.
-2. Visibility and fog by place, cameras' places.
+1. Visibility and fog by place, cameras' places.
 
 What a few abilities do is left out ([Casts](#reference)), noted as they're
 cast.
@@ -2047,9 +2046,27 @@ laboratory's Reveal is grey with units near.
   later; `UnitResetCooldown` resets only what's held. What's done: life,
   mana, stats, levels, experience, gold, lumber; else said. What each is
   used with no table says: `item-orders.txt`, measured (wc3-run's
-  `tests/maps/items.py`). Checked: `code-items` (`CODE_ITEMS_TREES`). Not
-  there: shops, what needs a corpse, where a portal takes to. Nearly so:
-  `EnumItemsInRect`'s order (few seen).
+  `tests/maps/items.py`). Checked: `code-items` (`CODE_ITEMS_TREES`).
+  Nearly so: `EnumItemsInRect`'s order (few seen).
+  **Shops** (`moves.shops.rs`, `console.shops.rs`): bought of by the code
+  (`IssueNeutralImmediateOrder(ById)`, one's own by `IssueImmediateOrderById`;
+  at a target it's always false) and the player, a click on the goods. As
+  1.26a, all in the native: the order told of the shop, SELL_ITEM or SELL
+  (the trigger player the shop's, the item no one's yet, the unit its
+  buyer's already), PICKUP_ITEM; not with the slots full, the gold or the
+  food short. Who buys: of those in range (`Aneu`'s first data) the most to
+  the north, not the nearest; one who's come is seen at the shops' next look
+  (each 2 s, the first at 2.05 s). Stock: full from the start, with a
+  `stockStart` one then, one more each `stockRegen`; the card shows it.
+  `AddItemToStock` and its like work only where there's `Asid` (`Asud` for
+  units): a marketplace, not a goblin merchant. An item given to a shop with
+  `Apit`: PAWN_ITEM, DROP_ITEM, half its gold (`PawnItemRate`).
+  `SetUnitOwner` to another: CHANGE_OWNER, what it did over. A town portal
+  takes him and his near to the hall's right bottom corner; scrolls raise
+  the dead (Animate Dead anyone's, Resurrection his own); with none near
+  they aren't used. Checked: `code-shops` (`CODE_SHOPS_TREES`). Nearly so:
+  where those taken or raised stand (within a cell or two). Not there:
+  `SetItemTypeSlots`, `SetUnitTypeSlots`.
   **Healing** (`moves.healing.rs`): life and mana come back as the time
   goes on ("Run timers" runs while there's some to come). As 1.26a: all the
   time, not in steps; by `regenHP` when `regenType` says (night, blight:
@@ -2064,8 +2081,7 @@ laboratory's Reveal is grey with units near.
   time, the last registered first; one that holds already isn't, EQUAL and
   NOT_EQUAL never are (said). The time of the day goes on too
   (`SetFloatGameState`, `SuspendTimeOfDay`, `SetTimeOfDayScale`), 0 at
-  first. Checked: `code-healing` (`CODE_HEALING_TREES`). Not there: a
-  phoenix's egg (it's dead here).
+  first. Checked: `code-healing` (`CODE_HEALING_TREES`).
   **Damage** (`moves.fights.rs`, `console.fights.rs`): of the attack's kind
   by the armor's (`DamageBonus...`), then, of `DAMAGE_TYPE_NORMAL` alone,
   1 / (1 + 0.06 × armor) (a hero's agility, items, upgrades in it); none
@@ -2114,7 +2130,7 @@ laboratory's Reveal is grey with units near.
   begun. The panel of a building at work has its queue. Checked:
   `code-making` (`CODE_MAKING_TREES`), `code-queue`
   (`CODE_QUEUE_TREES`). Not there: a mine haunted or entangled, a click
-  on one of the queue, what's sold at shops.
+  on one of the queue.
   Not known: the order
   of a neutral camp's units that want one place, why the goblin
   laboratory's Reveal is grey with units near.

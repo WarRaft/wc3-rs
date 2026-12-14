@@ -170,6 +170,12 @@ impl Run<'_> {
         Some(v)
     }
 
+    /// Where one put there is: in the map's last pathing cell, put past it.
+    pub(super) fn in_map(&self, p: [f64; 2]) -> [f64; 2] {
+        let Some(w) = self.defs.map().and_then(|m| m.grounds.world()) else { return p };
+        std::array::from_fn(|i| p[i].min(w[i + 2] - 32.0).max(w[i] + 32.0))
+    }
+
     /// The nearest place there one can go to: not the map's last cells.
     pub(super) fn on_map(&self, p: [f64; 2]) -> [f64; 2] {
         let Some(w) = self.defs.map().and_then(|m| m.grounds.world()) else { return p };

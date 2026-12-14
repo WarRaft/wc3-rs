@@ -214,16 +214,21 @@ impl Run<'_> {
                 }
             }
             // The dead.
-            ("AHre" | "AUan", _) => {
-                let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.corpse(map, *w) && self.away(*w, me.at) <= area && (code == "AUan" || self.units.all[*w].owner == me.owner)).collect();
-                all.sort_by(|x, y| map.unit_level(&self.units.all[*y]).cmp(&map.unit_level(&self.units.all[*x])));
+            ("AHre" | "AUan" | "AIrs" | "AIan" | "ACad", _) => {
+                let lasts = matches!(code.as_str(), "AUan" | "AIan" | "ACad");
+                let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.corpse(map, *w) && self.away(*w, me.at) <= area && (lasts || self.units.all[*w].owner == me.owner)).collect();
+                all.sort_by(|x, y| map.unit_level(&self.units.all[*y]).cmp(&map.unit_level(&self.units.all[*x])).then(self.away(*x, me.at).total_cmp(&self.away(*y, me.at))));
                 all.truncate(a as usize);
                 for w in all {
                     let was = self.eaten();
                     let t = &mut self.units.all[w];
-                    (t.life, t.owner) = (t.max[0], me.owner);
+                    t.life = t.max[0];
+                    self.given_to(w, me.owner, line);
+                    if code == "AIrs" {
+                        self.units.all[w].at = self.free_by(map, w, me.at);
+                    }
                     self.eaten_since(was, line);
-                    if code == "AUan" {
+                    if lasts {
                         map.summoned(&mut self.units.all[w], None);
                         self.lives_for(w, &map.buff(of, 0), dur);
                         if b > 0.0 {
@@ -233,6 +238,34 @@ impl Run<'_> {
                     self.crossed();
                     self.tell_summoned(u, w, line);
                 }
+            }
+            ("AIrd" | "Arai", _) => {
+                let near = (0..self.units.all.len()).filter(|w| self.corpse(map, *w) && self.away(*w, me.at) <= area).min_by(|x, y| self.away(*x, me.at).total_cmp(&self.away(*y, me.at)));
+                if let Some(w) = near {
+                    self.units.all[w].gone = true;
+                    let at = self.units.all[w].at;
+                    for (many, key) in [(a, "datac"), (b, "datad")] {
+                        for _ in 0..many as usize {
+                            self.summons(map, u, &map.said_at(&me, of, key), at, dur, false, line);
+                        }
+                    }
+                }
+            }
+            ("AItp", _) => {
+                // (Where its place is: the nearest hall of its player's.)
+                let hall = to.or_else(|| (0..self.units.all.len()).filter(|w| self.there_is(*w) && self.units.all[*w].owner == me.owner && map.is_type(&self.units.all[*w], 18)).min_by(|x, y| self.away(*x, place).total_cmp(&self.away(*y, place))));
+                let Some(hall) = hall else { return true };
+                let there = self.units.all[hall].at;
+                let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| *w != u && self.there_is(*w) && self.units.all[*w].owner == me.owner && self.away(*w, me.at) <= area && map.goes(&self.units.all[*w])).collect();
+                all.truncate((a as usize).saturating_sub(1));
+                let half = map.ground_of(self.units.all[hall].placed().kind_id());
+                for w in std::iter::once(u).chain(all) {
+                    if w != u {
+                        self.put_at(w, line);
+                    }
+                    self.units.all[w].at = self.free_by(map, w, [there[0] + half[0] + 32.0, there[1] - half[1] - 32.0]);
+                }
+                self.crossed();
             }
             ("Acan", _) => {
                 let near = (0..self.units.all.len()).filter(|w| self.corpse(map, *w) && self.away(*w, me.at) <= b).min_by(|x, y| self.away(*x, me.at).total_cmp(&self.away(*y, me.at)));
@@ -420,6 +453,17 @@ impl Run<'_> {
         }
     }
 
+    /// Is there one dead near for what needs one?
+    pub(in crate::moves) fn any_dead(&self, map: &Map, u: usize, of: &str) -> bool {
+        let code = map.code_of(of);
+        if !matches!(code, "AIrs" | "AIan" | "ACad" | "AIrd" | "AHre" | "AUan") {
+            return true;
+        }
+        let me = &self.units.all[u];
+        let own = matches!(code, "AIrs" | "AHre");
+        (0..self.units.all.len()).any(|w| self.corpse(map, w) && (!own || self.units.all[w].owner == me.owner) && self.away(w, me.at) <= map.at_level(me, of, "area"))
+    }
+
     /// One of the dead there's something left of.
     fn corpse(&self, map: &Map, w: usize) -> bool {
         let t = &self.units.all[w];
@@ -443,7 +487,7 @@ impl Run<'_> {
     fn another_s(&mut self, w: usize, owner: i64, line: usize) {
         let was = self.eaten();
         self.idle(w, line);
-        self.units.all[w].owner = owner;
+        self.given_to(w, owner, line);
         self.eaten_since(was, line);
         self.looks_at(w, 0.0);
     }

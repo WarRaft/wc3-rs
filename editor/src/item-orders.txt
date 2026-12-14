@@ -2,10 +2,13 @@
 // nothing, P a point, T a unit; then self: GetSpellTargetUnit is the one
 // that uses it. (As ability-orders.txt, which has those units cast too.)
 // Measured in 1.26a: wc3-run's tests/maps/items.py.
+ACad I self
 AEbl P
 AHds I
 AHhb T
 AHmt T
+AHre I self
+AIan I self
 AIbl P
 AIco T
 AIct I
@@ -23,8 +26,10 @@ AImr I self
 AIpm P
 AIpv I self
 AIra I self
+AIrd I self
 AIre I self
 AIrg I self
+AIrs I self
 AIrt P
 AIrv I
 AIsa I self

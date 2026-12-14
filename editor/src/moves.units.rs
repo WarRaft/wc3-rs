@@ -44,7 +44,7 @@ const SUBJECTS: [(&[i64], &str); 17] = [
 
 /// Asked in an event, of which unit it is.
 pub(super) fn subject(name: &str) -> bool {
-    matches!(name, "GetTriggerUnit" | "GetTriggerWidget" | "GetEnteringUnit" | "GetLeavingUnit" | "GetAttacker" | "GetKillingUnit" | "GetEventTargetUnit" | "GetSpellTargetUnit") || SUBJECTS.iter().any(|s| s.1 == name)
+    matches!(name, "GetTriggerUnit" | "GetTriggerWidget" | "GetEnteringUnit" | "GetLeavingUnit" | "GetAttacker" | "GetKillingUnit" | "GetEventTargetUnit" | "GetSpellTargetUnit" | "GetSellingUnit" | "GetBuyingUnit" | "GetSoldUnit" | "GetSoldItem" | "GetChangingUnitPrevOwner") || SUBJECTS.iter().any(|s| s.1 == name)
 }
 
 /// The same of a unit made to be told of.
@@ -146,7 +146,10 @@ impl<'a> Run<'a> {
     /// The units, for the console.
     pub(super) fn units_after(&self) -> Option<Vec<Placed>> {
         let mut all = self.map()?.after(&self.units.all, &self.items.all);
-        all.iter_mut().for_each(|p| Map::at_it(p, self.at_it(p.place())));
+        for p in &mut all {
+            Map::at_it(p, self.at_it(p.place()));
+            Map::stocked(p, self.goods(p.place()));
+        }
         Some(all)
     }
 
@@ -215,11 +218,16 @@ impl<'a> Run<'a> {
                     self.note(line, "where it's made isn't known without the game: in the map's middle here");
                 }
                 let (x, y, a) = (real(2).unwrap_or(0.0), real(3).unwrap_or(0.0), real(4).unwrap_or(270.0));
-                let [x, y] = map.on_grid(&crate::console::units::id_of(id), [x, y]);
+                let given = map.on_grid(&crate::console::units::id_of(id), [x, y]);
+                let [x, y] = self.in_map(given);
                 return Some(Some(match self.made_for(map, p, id, [x, y], a) {
                     Some(u) => {
                         self.units.all.push(u);
                         let made = self.units.all.len() - 1;
+                        // (Given past the edge: where there's room by it.)
+                        if given != [x, y] && !map.built(&self.units.all[made]) {
+                            self.units.all[made].at = self.free_by(map, made, [x, y]);
+                        }
                         self.spreads(made);
                         self.crossed();
                         Val::Unit(made)
@@ -255,7 +263,11 @@ impl<'a> Run<'a> {
             }
             "GetOwningPlayer" => Some(Val::Player(has.owner)),
             "SetUnitOwner" => {
-                has.owner = player(1)?;
+                let to = player(1)?;
+                if has.owner != to {
+                    self.put_at(u, line);
+                    self.given_to(u, to, line);
+                }
                 None
             }
             "GetUnitX" | "GetWidgetX" => Some(Val::Real(has.at[0])),
@@ -263,12 +275,16 @@ impl<'a> Run<'a> {
             "GetUnitFacing" => Some(Val::Real(has.facing)),
             "SetUnitX" | "SetUnitY" => {
                 has.at[usize::from(name == "SetUnitY")] = real(1)?;
+                self.put_there(u);
                 self.crossed();
                 None
             }
             "SetUnitPosition" => {
-                has.at = [real(1)?, real(2)?];
+                let at = [real(1)?, real(2)?];
+                let to = self.in_map(at);
+                self.units.all[u].at = if to == at { at } else { self.free_by(map, u, to) };
                 self.put_at(u, line);
+                self.put_there(u);
                 self.crossed();
                 None
             }

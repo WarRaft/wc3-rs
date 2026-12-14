@@ -397,6 +397,7 @@ impl Run<'_> {
             }
             (CANCEL, At::Nothing) => return self.lets_make_go(u, id, line),
             (REVIVE, At::Unit(w)) if map.altar(&me) => return self.revive(u, id, w, line),
+            _ if name.is_empty() && at == At::Nothing && self.sold_at(u, id) => return self.buys(me.owner, u, id, line).is_ok(),
             _ if name.is_empty() => return self.make(u, id, at, line),
             _ => return self.cast(&map, u, id, name, at, seen, line),
         };
@@ -833,6 +834,12 @@ impl Run<'_> {
         self.first_too();
         let me = self.defs.viewer();
         let Some(turn) = self.focused() else { return Some("no one is selected") };
+        if let Some(map) = self.now()
+            && let Some(id) = map.order_of(&self.units.all[turn], button).and_then(|o| o.parse().ok())
+            && self.sold_at(turn, id)
+        {
+            return self.buys(me.unwrap_or(0), turn, id, 0).err();
+        }
         if self.owner(turn) != me {
             return Some("it isn't the player's");
         }
