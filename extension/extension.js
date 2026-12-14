@@ -805,11 +805,11 @@ function jassString(s) {
     return m[1].replace(/\\(.)/g, (_, c) => ({n: '\n', r: '\r', t: '\t'})[c] ?? c)
 }
 
-/** The triggers' names in a map's triggers' text, in order. @param {string} text */
-function triggerNames(text) {
+/** The triggers' names in a map's triggers' lines, in order. @param {string[]} lines */
+function triggerNames(lines) {
     const out = []
     let inTrigger = false
-    for (const line of text.split(/\r\n|\r|\n/)) {
+    for (const line of lines) {
         const t = line.trim()
         if (t.startsWith('[')) {
             inTrigger = t === '[trigger]'
@@ -820,24 +820,50 @@ function triggerNames(text) {
 }
 
 /**
- * Where the piece `uri` is in its custom script `script` (a document):
- * its code's lines `[from, to)`, its marker's line, whether it stores
- * none; `null` when it isn't there (a trigger renamed or deleted).
+ * What's made of a document's text (`make` of it), made once for each of
+ * its versions: a custom script may be megabytes, asked about for every
+ * name in it.
  */
-function pieceLines(uri, script) {
-    const lines = script.getText().split(/\r\n|\r|\n/)
+function perVersion(make) {
+    const kept = new WeakMap()
+    return doc => {
+        let k = kept.get(doc)
+        if (k?.version !== doc.version) kept.set(doc, k = {version: doc.version, value: make(doc)})
+        return k.value
+    }
+}
+
+/** A document's lines: cut here alone, once a version. */
+const linesOf = perVersion(doc => doc.getText().split(/\r\n|\r|\n/))
+
+/** A map's triggers' document's `triggerNames`. */
+const namesIn = perVersion(doc => triggerNames(linesOf(doc)))
+
+/** A custom script's lines, and its markers among them (`//@wct trigger`). */
+const scriptParts = perVersion(doc => {
+    const lines = linesOf(doc)
     const markers = []
     lines.forEach((l, i) => {
         const m = /^\s*(?:\/\/|--)\s*@wct\s+(\S+)(?:\s+(\S+))?/.exec(l)
         if (m) markers.push({line: i, word: m[1], none: m[2] === 'none'})
     })
+    return {lines, markers}
+})
+
+/**
+ * Where the piece `uri` is in its custom script `script` (a document):
+ * its code's lines `[from, to)`, its marker's line, whether it stores
+ * none; `null` when it isn't there (a trigger renamed or deleted).
+ */
+function pieceLines(uri, script) {
+    const {lines, markers} = scriptParts(script)
     const end = k => (markers[k + 1] ? markers[k + 1].line : lines.length)
     let k = -1
     if (uri.query === 'header') k = markers.findIndex(m => m.word === 'header')
     else {
         const name = decodeURIComponent(uri.query.replace(/^trigger=/, ''))
         const triggers = openDoc(sibling(script.uri, 'war3map.wtg'))
-        const nth = triggers ? triggerNames(triggers.getText()).indexOf(name) : -1
+        const nth = triggers ? namesIn(triggers).indexOf(name) : -1
         if (nth < 0) return null
         k = markers.map((m, i) => (m.word === 'trigger' ? i : -1)).filter(i => i >= 0)[nth] ?? -1
     }
@@ -849,7 +875,7 @@ function pieceLines(uri, script) {
 function pieceText(uri, script) {
     const at = pieceLines(uri, script)
     if (!at) return null
-    return script.getText().split(/\r\n|\r|\n/).slice(at.from, at.to).join('\n').replace(/\n$/, '')
+    return scriptParts(script).lines.slice(at.from, at.to).join('\n').replace(/\n$/, '')
 }
 
 /** Open pieces: URI → the custom script's `wc3obj:` URI. */
@@ -889,13 +915,38 @@ function target(doc, pos) {
     return [idOf(p.script), {line: pos.line + p.at.from, character: pos.character}]
 }
 
-/** A location the server gave, in the piece `doc` when it's in its lines. */
-function backTo(doc, loc) {
+/** Waits for what was just typed in the piece `doc` to be in its custom script (what the server reads), a moment at most. */
+async function settled(doc) {
+    if (doc.uri.scheme !== PIECE_SCHEME) return
+    const script = openDoc(pieceScript(doc.uri))
+    if (!script) return
+    const there = () => pieceText(doc.uri, script) === doc.getText().replace(/\r\n/g, '\n').replace(/\n$/, '')
+    for (let k = 0; k < 50 && !there(); k++) await new Promise(done => setTimeout(done, 10))
+}
+
+/** The script's blocks (the server's list) that are in the piece `doc`, their lines its own. */
+function ownBlocks(doc, list) {
     const p = asPiece(doc)
-    if (!p || loc.uri.fsPath.toLowerCase() !== p.script.uri.fsPath.toLowerCase()) return loc
-    const {start, end} = loc.range
-    if (start.line < p.at.from || end.line >= p.at.to) return loc
-    return new Location(doc.uri, new Range(start.line - p.at.from, start.character, end.line - p.at.from, end.character))
+    if (!p) return []
+    const {from, to} = p.at
+    const move = ([a, b, c, d]) => [a - from, b, c - from, d]
+    return list.filter(l => l.range[0] >= from && l.range[2] < to).map(l => {
+        // A block left open runs on past the piece: cut at its end.
+        const block = l.block && (l.block[2] < to ? l.block : [l.block[0], l.block[1], to, 0])
+        return {...l, range: move(l.range), block: block && move(block)}
+    })
+}
+
+/** Puts a location the server gave in the piece `doc`, when it's in its lines (the piece found once for them all). */
+function mover(doc) {
+    const p = asPiece(doc)
+    if (!p) return loc => loc
+    const script = p.script.uri.fsPath.toLowerCase()
+    return loc => {
+        const {start, end} = loc.range
+        if (start.line < p.at.from || end.line >= p.at.to || loc.uri.fsPath.toLowerCase() !== script) return loc
+        return new Location(doc.uri, new Range(start.line - p.at.from, start.character, end.line - p.at.from, end.character))
+    }
 }
 
 /**
@@ -918,7 +969,7 @@ function registerPieces(context) {
         const script = await scriptOf(uri)
         const at = pieceLines(uri, script)
         if (!at) throw FileSystemError.FileNotFound(uri)
-        const now = script.getText().split(/\r\n|\r|\n/).slice(at.from, at.to).join('\n').replace(/\n$/, '')
+        const now = scriptParts(script).lines.slice(at.from, at.to).join('\n').replace(/\n$/, '')
         const body = text.replace(/\r\n/g, '\n').replace(/\n$/, '')
         if (now === body) return script
         const edit = new WorkspaceEdit()
@@ -1056,13 +1107,16 @@ const frameNames = {
         return item
     },
     provideCompletionItems: async (doc, pos) => {
-        const answer = await query(QUERY.COMPLETION, idOf(doc), pos)
+        await settled(doc)
+        const [id, at] = target(doc, pos)
+        const down = at.line - pos.line
+        const answer = await query(QUERY.COMPLETION, id, at)
         if (answer?.text === 'names') return nameItems(answer.locations)
         return (answer?.locations ?? []).map(l => {
             // An object's id (`constant`): its name and kind beside it.
             const object = l.kind === 'constant'
             const item = new CompletionItem(object ? {label: l.name, description: l.container} : l.name, object ? CompletionItemKind.Value : l.kind === 'key' ? CompletionItemKind.Constant : CompletionItemKind.Class)
-            item.range = new Range(...l.range)
+            item.range = new Range(l.range[0] - down, l.range[1], l.range[2] - down, l.range[3])
             item.detail = object ? l.container : `${l.kind} · ${l.container}`
             if (object) item.filterText = `${l.name} ${l.container}`
             return item
@@ -1079,7 +1133,7 @@ const frameNames = {
 function registerQueries(context) {
     const selector = [...LANGUAGES].map(language => ({language}))
     const ask = async (kind, doc, pos) => (await query(kind, ...target(doc, pos)))?.locations ?? []
-    const located = (doc, list) => list.map(toLocation).map(l => backTo(doc, l))
+    const located = (doc, list) => list.map(toLocation).map(mover(doc))
     context.subscriptions.push(
         languages.registerDefinitionProvider(selector, {
             provideDefinition: async (doc, pos) => located(doc, await ask(QUERY.DEFINITION, doc, pos)),
@@ -1128,21 +1182,18 @@ function registerQueries(context) {
             provideDocumentSymbols: async doc => {
                 if (doc.languageId === 'fdf') return frameTree(await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0}))
                 const found = await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0})
-                if (doc.uri.scheme !== PIECE_SCHEME) return blockTree(found)
-                const all = found.map(toSymbol)
-                // A piece's own, in its lines.
-                return all.map(s => ({s, l: backTo(doc, s.location)})).filter(x => x.l.uri.scheme === PIECE_SCHEME)
-                    .map(({s, l}) => new SymbolInformation(s.name, s.kind, s.containerName, l))
+                // A piece's: the script's blocks in its lines, the same tree.
+                return blockTree(doc.uri.scheme === PIECE_SCHEME ? ownBlocks(doc, found) : found)
             },
         }),
         languages.registerRenameProvider(selector, {
             prepareRename: async (doc, pos) => {
                 const [here] = await askRename(QUERY.PREPARE_RENAME, doc, pos)
                 if (!here) throw new Error('There\'s no symbol here to rename.')
-                return {range: backTo(doc, toLocation(here)).range, placeholder: here.name}
+                return {range: mover(doc)(toLocation(here)).range, placeholder: here.name}
             },
             provideRenameEdits: async (doc, pos, newName) => {
-                let locations = (await askRename(QUERY.RENAME, doc, pos, newName)).map(toLocation).map(l => backTo(doc, l))
+                let locations = (await askRename(QUERY.RENAME, doc, pos, newName)).map(toLocation).map(mover(doc))
                 // Changing a file inside a map rewrites the map: ask first.
                 const maps = new Set(locations.filter(l => l.uri.scheme === MAP_SCHEME).map(l => mapOf(l.uri.fsPath)))
                 if (maps.size) {
@@ -1194,9 +1245,13 @@ function registerQueries(context) {
         languages.registerFoldingRangeProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
             onDidChangeFoldingRanges: foldsChanged.event,
             provideFoldingRanges: async doc => {
-                const answer = await query(QUERY.FOLDING, idOf(doc), {line: 0, character: 0})
+                // A piece's: the script's folds in its lines.
+                const at = doc.uri.scheme === PIECE_SCHEME ? asPiece(doc)?.at : {from: 0, to: Infinity}
+                if (!at) return []
+                const answer = await query(QUERY.FOLDING, target(doc, {line: 0, character: 0})[0], {line: 0, character: 0})
                 if (!answer) setTimeout(() => foldsChanged.fire(), FOLDS_AGAIN_MS)
-                return (answer?.text ?? '').split('\n').filter(Boolean).map(l => new FoldingRange(...l.split(' ').map(Number)))
+                return (answer?.text ?? '').split('\n').filter(Boolean).map(l => l.split(' ').map(Number))
+                    .filter(([a, b]) => a >= at.from && b < at.to).map(([a, b]) => new FoldingRange(a - at.from, b - at.from))
             },
         }),
         languages.registerCompletionItemProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), frameNames, "'"),
@@ -1258,8 +1313,9 @@ function registerFormatting(context) {
         const [id, at] = target(doc, {line: first, character: 0})
         const answer = await query(QUERY.FORMAT, id, {line: at.line, character: last + (at.line - first)}, unit)
         const here = doc.uri.toString()
+        const move = mover(doc)
         return (answer?.locations ?? [])
-            .map(l => ({text: l.name, loc: backTo(doc, toLocation(l))}))
+            .map(l => ({text: l.name, loc: move(toLocation(l))}))
             .filter(e => e.loc.uri.toString() === here)
             .map(e => TextEdit.replace(e.loc.range, e.text))
     }
@@ -2688,7 +2744,7 @@ async function usesOf(document, name) {
     // The wtg's lines naming it, by trigger (its place, from 1).
     const found = []
     let nth = 0
-    for (const [i, line] of document.getText().split(/\r\n|\r|\n/).entries()) {
+    for (const [i, line] of linesOf(document).entries()) {
         if (/^\[trigger\]/.test(line)) nth++
         else if (nth && inWtg.test(line)) found.push({nth, line: i + 1, raw: line.slice(line.indexOf('=') + 1).trim()})
     }
@@ -2722,7 +2778,7 @@ async function usesOf(document, name) {
         const map = await viewOf(1)
         const code = map?.wct?.code ?? []
         const header = map?.wct?.header
-        for (const [j, line] of wct.getText().split(/\r\n|\r|\n/).entries()) {
+        for (const [j, line] of linesOf(wct).entries()) {
             if (!inCode.test(line)) continue
             const k = code.findIndex(c => c && c[0] < j && j < c[1])
             if (k >= 0) uses.push({nth: k + 1, trigger: map.triggers[k]?.name ?? '', line: j + 1, text: line.trim(), custom: true})
@@ -3882,7 +3938,8 @@ function registerMade(context) {
         }
     }
     // The title's button: on a JASS file with main or config.
-    const mergeable = doc => doc?.languageId === 'jass' && doc.uri.scheme === 'file' && /^\s*function\s+(main|config)\b/m.test(doc.getText())
+    const hasMain = perVersion(doc => linesOf(doc).some(l => /^\s*function\s+(main|config)\b/.test(l)))
+    const mergeable = doc => doc?.languageId === 'jass' && doc.uri.scheme === 'file' && hasMain(doc)
     let shownKey
     const key = () => {
         const v = mergeable(window.activeTextEditor?.document)
@@ -4059,7 +4116,8 @@ function registerCloseBlocks(context) {
         const inside = line + 1
         if (inside >= doc.lineCount || !doc.lineAt(inside).isEmptyOrWhitespace) return
         const version = doc.version
-        const answer = await query(QUERY.CONTENT, idOf(doc), {line, character: 0}, 'close')
+        await settled(doc)
+        const answer = await query(QUERY.CONTENT, ...target(doc, {line, character: 0}), 'close')
         if (!answer?.text || doc.version !== version || window.activeTextEditor !== editor) return
         const v = JSON.parse(answer.text)
         const unit = editor.options.insertSpaces ? ' '.repeat(Number(editor.options.tabSize) || 4) : '\t'

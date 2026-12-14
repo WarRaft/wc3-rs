@@ -126,8 +126,9 @@ Open, in priority order (details in the sections below):
   each once, before the answer that wanted it); the editor gives those
   it keeps, asks the site for the rest together (`POST
   /api/declarations/lookup`, 500 names a request) and sends them (kind
-  12, `server/src/declarations.rs`: jass-rs's base; every file checked
-  again); a hover that wanted one waits for it (3 s at most) and asks
+  12, `server/src/declarations.rs`: jass-rs's base; the files that name
+  one given other than before read again, every file's names checked
+  again; a post's tags alone changed: nothing is); a hover that wanted one waits for it (3 s at most) and asks
   again. In the background (the start, each hour) the site's `GET
   /api/declarations/version`; only when it changed, the `rev`s of those
   kept, the changed asked again (`WC3: Check the Game's Declarations`
@@ -1418,7 +1419,12 @@ checks names and counts against it.
   edits the custom script at once; a `none` piece loses its `none`). The
   server never gets it (its functions would be declared twice): its
   diagnostics, highlighting, navigation and rename are the custom
-  script's, lines moved.
+  script's, lines moved. A script is megabytes: its lines (`linesOf`) and markers
+  are made once a version (`perVersion`; a map's open texts are
+  cut nowhere else in `extension.js`), the piece found once for a
+  list of places (`mover`), never for each; its outline is the script's
+  blocks in its lines (`ownBlocks`), the same tree as a file's (it hung the extension's
+  host for a minute; e2e `piece-outline`).
 - **Custom script is read as World Editor builds it:** vJASS unless
   `[vjass] enable=0`; a disabled or comment trigger's code isn't code
   (lines read as empty); it sees what WE's script declares (`gg_trg_`,

@@ -310,8 +310,8 @@ impl<W: Write> Server<W> {
             }
             ClientMsg::Declarations { site, json } => {
                 let _busy = busy("Reading the game's declarations");
-                if crate::declarations::add(&site, &json) {
-                    ws.declarations_changed();
+                if let Some(changed) = crate::declarations::add(&site, &json) {
+                    ws.declarations_changed(&changed);
                 }
             }
             ClientMsg::Icons { request, name, settings, data } => {

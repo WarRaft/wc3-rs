@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['pathing-brush', 'camera-keys']
+const CURRENT = ['pathing-brush', 'camera-keys', 'piece-outline']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,39 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'piece-outline', run: async () => {
+            log('A trigger\'s code open on its own (a piece of the custom script): its outline at once, however big the script (it once looked for the piece for every name)')
+            const file = vscode.Uri.file(path.join(map, 'war3map.wct')).with({scheme: api.OBJECTS_SCHEME})
+            // Asked once the server has read all: VS Code keeps an outline, an empty one too, till the text's changed.
+            await until(() => api.loadingBadges.ready(), 'the project loaded', 120000)
+            const script = await vscode.workspace.openTextDocument(file)
+            await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(map, 'war3map.wtg')).with({scheme: api.OBJECTS_SCHEME}))
+            const uri = vscode.Uri.file(path.join(map, 'war3map.wct', 'Map Script.j')).with({scheme: api.PIECE_SCHEME, query: 'header'})
+            const piece = await vscode.workspace.openTextDocument(uri)
+            const outline = doc => vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri)
+            const all = await outline(script)
+            check(all?.length > 0, `the script's outline (${all?.length})`)
+            const from = Date.now()
+            const own = await outline(piece)
+            const took = Date.now() - from
+            check(!own?.length || own.every(s => s.children), 'a tree of blocks, as a file\'s')
+            const folds = await vscode.commands.executeCommand('vscode.executeFoldingRangeProvider', piece.uri)
+            check(!own?.length || folds?.length > 0, `its blocks fold (${folds?.length ?? 0})`)
+            // Typed in it: names, the block closed, as in a file.
+            const editor = await vscode.window.showTextDocument(piece)
+            const end = piece.lineCount
+            await editor.edit(b => b.insert(new vscode.Position(end, 0), '\nfunction PieceOutlineTest takes nothing returns nothing'))
+            const line = piece.lineCount - 1
+            const col = piece.lineAt(line).text.length
+            editor.selection = new vscode.Selection(line, col, line, col)
+            await editor.edit(b => b.insert(new vscode.Position(line, col), '\n'))
+            await until(() => /\nendfunction/.test(piece.getText().slice(piece.offsetAt(new vscode.Position(line, 0)))), 'endfunction put under the function')
+            check(true, 'a function typed in it closed')
+            const names = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', piece.uri, new vscode.Position(line + 1, 0))
+            check(names.items.some(i => (i.label.label ?? i.label) === 'PieceOutlineTest'), `names offered in it (${names.items.length})`)
+            check((await until(async () => { const l = await outline(piece); return l?.some(s => s.name === 'PieceOutlineTest') && l }, 'the function in its outline')).every(s => s.children), 'its outline has it')
+            check(took < 3000, `the piece's outline in ${took} ms (${own?.length ?? 0} of the script's ${all.length} blocks; ${script.lineCount} lines)`)
+        }},
         {name: 'camera-keys', editor: true, run: async () => {
             log('The camera by the keys: Page Up and Page Down, the arrows, Home; the camera never under the ground (the developer\'s, the game\'s, one a thing was looked at with)')
             const page = m => we.panel.webview.postMessage(m)

@@ -224,6 +224,9 @@ pub struct Workspace {
     shadowed: HashMap<String, String>,
     /// Files to analyze and report.
     dirty: HashSet<String>,
+    /// The game's declarations changed: every file's names are checked
+    /// again (what a function of another file does by them).
+    redeclared: bool,
     /// Files the editor should forget: they left the model.
     cleared: Vec<String>,
     /// The natives every file of code was last highlighted with
@@ -379,10 +382,18 @@ impl Workspace {
     /// settings apply to all files. A change to a game folder's archive or
     /// script (`game::affects`) reads its game files again. Open files keep
     /// the editor's text.
-    /// The game's declarations given again (`crate::declarations`): what
-    /// the game's natives do changed, every file checked again.
-    pub fn declarations_changed(&mut self) {
-        self.dirty.extend(self.files.keys().cloned());
+
+    /// The game's declarations `names` changed (`crate::declarations`:
+    /// what they do, their descriptions): the files with any of them are
+    /// read again. None: nothing is.
+    pub fn declarations_changed(&mut self, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let names: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let with: Vec<String> = self.files.iter().filter(|(_, e)| words(&e.doc.text).any(|w| names.contains(w))).map(|(id, _)| id.clone()).collect();
+        self.redeclared |= !with.is_empty();
+        self.dirty.extend(with);
     }
 
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
@@ -671,7 +682,7 @@ impl Workspace {
             jobs.iter().map(|(id, _, _, o)| ((*id).clone(), o.clone())).collect();
         // What any file declares for the others changed (or files left):
         // every JASS file's names are checked again, else the analyzed ones'.
-        let mut changed = !out.is_empty();
+        let mut changed = !out.is_empty() || std::mem::take(&mut self.redeclared);
         let mut analyzed = Vec::new();
         // The files whose macros' problems may have changed: said again.
         let mut macro_files: Vec<String> = Vec::new();

@@ -5,14 +5,17 @@ pub(crate) const JSON: &str = r#"[{"name":"Mine","declaration":"native Mine take
 
 #[test]
 fn the_sites_declarations_added_to_jass_rss_base() {
-    assert!(add("https://warraft.org", JSON));
+    assert!(add("https://warraft.org", JSON).is_some());
+    // Given again, or its post's tags alone changed: nothing is other.
+    assert_eq!(add("https://warraft.org", JSON), Some(vec![]));
+    assert_eq!(add("https://warraft.org", &JSON.replace("<title>Mine</title>", "<title>Mine</title>\\n<tags>jass jvm</tags>")), Some(vec![]));
     let base = jass_rs::declarations::current();
     assert_eq!(base.by_name["Mine"].text, "Mine.\n@pure");
     assert_eq!(jass_rs::declarations::post_url("Mine").as_deref(), Some("https://warraft.org/post/abc"));
-    assert!(!add("https://warraft.org", "{}"), "not an array");
+    assert!(add("https://warraft.org", "{}").is_none(), "not an array");
     // One gone: no post says it.
-    assert!(add("https://warraft.org", r#"[{"name":"Gone1","declaration":"native Gone1 takes nothing returns nothing","post":"x"}]"#));
-    assert!(add("https://warraft.org", r#"[{"name":"Gone1","declaration":null}]"#));
+    assert_eq!(add("https://warraft.org", r#"[{"name":"Gone1","declaration":"native Gone1 takes nothing returns nothing","post":"x"}]"#), Some(vec!["Gone1".to_string()]));
+    assert_eq!(add("https://warraft.org", r#"[{"name":"Gone1","declaration":null}]"#), Some(vec!["Gone1".to_string()]));
     assert!(!jass_rs::declarations::current().by_name.contains_key("Gone1"));
 }
 
