@@ -275,8 +275,21 @@ impl Run<'_> {
         }
     }
 
-    /// Where a fight takes one, how near: for the time going on.
-    pub(super) fn chased(&self, map: &Map) -> Vec<(usize, [f64; 2], f64, f64)> {
+    /// Has one to come nearer to whom it fights?
+    pub(super) fn seeks_far(&self, map: &Map, u: usize) -> bool {
+        let Some(f) = self.attacks.all.get(&u).filter(|f| matches!(f.phase, Phase::Seeks(_))) else { return false };
+        let me = &self.units.all[u];
+        let to = match f.foe {
+            At::Unit(w) => self.units.all[w].at,
+            At::Point(p) => p,
+            _ => return false,
+        };
+        let stays = f.own && self.orders.held.contains(&u) || !map.goes(me);
+        !stays && !self.way_done(u) && (to[0] - me.at[0]).hypot(to[1] - me.at[1]) > self.reach(map, u, f) + 1e-3
+    }
+
+    /// Where a fight takes one, how near, to whom: for the time going on.
+    pub(super) fn chased(&self, map: &Map) -> Vec<(usize, [f64; 2], f64, f64, Option<usize>)> {
         let far = |u: usize, f: &Fight| {
             let me = &self.units.all[u];
             let stays = f.own && self.orders.held.contains(&u) || !map.goes(me);
@@ -285,7 +298,8 @@ impl Run<'_> {
                 At::Point(p) => p,
                 _ => return None,
             };
-            (!stays && matches!(f.phase, Phase::Seeks(_))).then(|| (u, to, self.reach(map, u, f), f.from))
+            let whom = if let At::Unit(w) = f.foe { Some(w) } else { None };
+            (!stays && matches!(f.phase, Phase::Seeks(_))).then(|| (u, to, self.reach(map, u, f), f.from, whom))
         };
         self.attacks.all.iter().filter_map(|(u, f)| far(*u, f)).collect()
     }
@@ -330,6 +344,9 @@ impl Run<'_> {
         let Some(n) = n else { return self.over(u, line) };
         let way = (to[0] - me.at[0]).hypot(to[1] - me.at[1]);
         let reach = self.reach(map, u, &f);
+        let (left, comes) = self.way(u, to, reach, if let At::Unit(w) = f.foe { Some(w) } else { None });
+        // (At a building's side, it's there, however far its middle.)
+        let way = if left <= 1e-3 && comes { way.min(reach) } else { way };
         let quick = map.haste(me);
         // (Too far from where it was, for too long: a creep though it
         // fights.)
@@ -366,12 +383,13 @@ impl Run<'_> {
                     return self.over(u, line);
                 }
                 let speed = map.walks(me);
-                if speed <= 0.0 {
+                // (There's no way to it.)
+                if speed <= 0.0 || left <= 1e-3 {
                     return self.over(u, line);
                 }
                 // (Who's chased may go on, or come nearer.)
                 let moves = matches!(f.foe, At::Unit(w) if self.orders.doing.get(&w).is_some_and(|d| d.stage == Stage::Going) || self.attacks(w));
-                let left = (way - reach) / speed;
+                let left = left / speed;
                 Phase::Seeks(now.max(f.from) + if moves { (left / 2.0).clamp(0.03, 0.25) } else { left.max(1e-3) })
             }
             Phase::Swings(_) => {

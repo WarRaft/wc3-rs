@@ -31,6 +31,8 @@ mod orders;
 mod fights;
 #[path = "console.sight.rs"]
 mod sight;
+#[path = "console.ground.rs"]
+mod ground;
 #[path = "console.trees.rs"]
 pub(crate) mod trees;
 #[path = "console.shops.rs"]
@@ -105,7 +107,7 @@ pub struct Tables {
     pub(crate) lib: Library,
     /// Its terrain, regions, bounds.
     pub(crate) grounds: crate::moves::places::Grounds,
-    footprints: HashMap<String, [f64; 2]>,
+    footprints: HashMap<String, ground::Print>,
     /// Its destructables.
     trees: Vec<trees::Tree>,
     /// Whose console it is: the first player a person plays.
@@ -265,7 +267,7 @@ impl Map {
             let level = researched.entry(u.id.to_string()).or_default();
             *level = (*level).max(u.level + 1);
         }
-        let footprints = making::footprints(game, &types);
+        let footprints = ground::prints(game, &types);
         let mut tables = Tables { types, footprints, trees: Vec::new(), profile, misc, lists, upkeep, lib, viewer, players, scripts: crate::moves::Code::games(game), race, unavailable, researched, forces, grounds: crate::moves::places::Grounds::read(game, info.as_ref()) };
         // The map's strings in its object data's texts.
         if let Some(strings) = &strings {

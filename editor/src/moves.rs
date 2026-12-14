@@ -68,6 +68,10 @@ mod camera;
 mod sight;
 #[path = "moves.trees.rs"]
 mod trees;
+#[path = "moves.cells.rs"]
+mod cells;
+#[path = "moves.ways.rs"]
+mod ways;
 #[path = "moves.shops.rs"]
 mod shops;
 #[path = "moves.spells.rs"]
@@ -604,6 +608,7 @@ struct Run<'a> {
     shops: shops::Shops,
     sight: sight::Sight,
     trees: trees::Trees,
+    ways: ways::Ways,
     camera: camera::Camera,
     players: players::Players,
     places: places::Places,
@@ -1476,6 +1481,7 @@ pub fn read(text: &str, dialect: Dialect, function: &str, others: &[&Code], file
         sight: sight::Sight::asked(touching(&all, &sight::asks).iter().zip(&all).any(|(asks, f)| *asks && !f.file.as_deref().is_some_and(|f| f == "common.j" || f == BLIZZARD))),
         camera: camera::Camera::default(),
         trees: trees::Trees::default(),
+        ways: ways::Ways::default(),
         players: players::Players::default(),
         orders: orders::Orders::default(),
         places: places::Places::default(),

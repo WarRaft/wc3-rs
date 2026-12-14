@@ -8,6 +8,8 @@ use super::*;
 pub(crate) struct Tree {
     pub(crate) id: i64,
     pub(crate) at: [f64; 2],
+    /// Where it was given.
+    pub(super) put: [f64; 2],
     pub(crate) life: f64,
     pub(crate) max: f64,
     /// How high it is in sight's way.
@@ -16,6 +18,8 @@ pub(crate) struct Tree {
     pub(crate) gone: bool,
     /// How far its pathing goes from its middle, turned as it is.
     half: [f64; 2],
+    /// How it's turned, by quarters.
+    pub(super) quarters: i64,
     /// How high over the ground one walks on it, if one does.
     deck: Option<f64>,
     /// World Editor's number for it.
@@ -28,7 +32,12 @@ const LEVEL: f64 = 128.0;
 impl Tree {
     /// How high over the ground one walks on it, there; None: one doesn't.
     pub(crate) fn deck(&self, at: [f64; 2]) -> Option<f64> {
-        self.deck.filter(|_| !self.gone && (0..2).all(|i| (at[i] - self.at[i]).abs() <= self.half[i]))
+        self.deck_was(at).filter(|_| !self.gone)
+    }
+
+    /// The same, though it's removed.
+    pub(crate) fn deck_was(&self, at: [f64; 2]) -> Option<f64> {
+        self.deck.filter(|_| (0..2).all(|i| (at[i] - self.at[i]).abs() <= self.half[i]))
     }
 }
 
@@ -41,10 +50,10 @@ impl Map {
         // (Its pathing's drawn for one that looks down; some look one way.)
         let one_way = self.get(Kind::Destructable, &code, "fixedRot").and_then(|v| v.parse::<f64>().ok()).filter(|a| *a >= 0.0);
         let [w, h] = self.half(&self.text(Kind::Destructable, &code, "pathtex").to_ascii_lowercase());
-        let across = (one_way.unwrap_or(angle) / 90.0).round().rem_euclid(2.0) == 0.0;
-        let half = if across { [h, w] } else { [w, h] };
-        let at = making::on_64(half, at);
-        self.types.has(Kind::Destructable, &code).then(|| Tree { id, at, life: if dead { 0.0 } else { max }, max, high: of("occH"), safe: false, gone: false, half, deck: (of("walkable") != 0.0).then(|| of("cliffHeight") * LEVEL), number: None })
+        let quarters = (one_way.unwrap_or(angle) / 90.0 + 1.0).round().rem_euclid(4.0) as i64;
+        let half = if quarters % 2 != 0 { [h, w] } else { [w, h] };
+        let (put, at) = (at, making::on_64(half, at));
+        self.types.has(Kind::Destructable, &code).then(|| Tree { id, at, put, life: if dead { 0.0 } else { max }, max, high: of("occH"), safe: false, gone: false, half, quarters, deck: (of("walkable") != 0.0).then(|| of("cliffHeight") * LEVEL), number: None })
     }
 
     /// Those World Editor placed: at their places, with their parts of life.
@@ -54,7 +63,8 @@ impl Map {
         all.filter_map(|d| {
             let p = &d.placement;
             let t = self.tree(number_of(&p.id.to_string()), [0.0; 2], f64::from(p.angle).to_degrees(), false)?;
-            Some(Tree { at: [p.x, p.y].map(f64::from), life: t.max * f64::from(d.life.min(100)) / 100.0, number: Some(d.number), ..t })
+            let at = [p.x, p.y].map(f64::from);
+            Some(Tree { at, put: at, life: t.max * f64::from(d.life.min(100)) / 100.0, number: Some(d.number), ..t })
         })
         .collect()
     }

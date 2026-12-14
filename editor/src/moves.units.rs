@@ -224,8 +224,8 @@ impl<'a> Run<'a> {
                     Some(u) => {
                         self.units.all.push(u);
                         let made = self.units.all.len() - 1;
-                        // (Given past the edge: where there's room by it.)
-                        if given != [x, y] && !map.built(&self.units.all[made]) {
+                        // (Where there's room by it.)
+                        if !map.built(&self.units.all[made]) {
                             self.units.all[made].at = self.free_by(map, made, [x, y]);
                         }
                         self.spreads(made);
@@ -283,7 +283,7 @@ impl<'a> Run<'a> {
             "SetUnitPosition" => {
                 let at = [real(1)?, real(2)?];
                 let to = self.in_map(at);
-                self.units.all[u].at = if to == at { at } else { self.free_by(map, u, to) };
+                self.units.all[u].at = if map.built(&self.units.all[u]) { to } else { self.free_by(map, u, to) };
                 self.put_at(u, line);
                 self.put_there(u);
                 self.crossed();
@@ -373,6 +373,8 @@ impl<'a> Run<'a> {
                     _ => (konst(1), real(2)),
                 };
                 match (which, to) {
+                    // (The dead stay so.)
+                    (Some(0), Some(v)) if v > super::healing::DEAD && has.life <= 0.0 => {}
                     (Some(0), Some(v)) => {
                         let was = has.life;
                         has.life = v.clamp(0.0, has.max[0]);

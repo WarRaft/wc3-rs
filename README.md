@@ -1906,8 +1906,8 @@ laboratory's Reveal is grey with units near.
   (`SetPlayerTechResearched` too), targets (`targs`), gold. What an
   ability is ordered with no table says: `ability-orders.txt`, measured
   (wc3-run's `tests/maps/abilities.py`); the orders' numbers,
-  `orders.txt`, are Game.dll's. Units go straight, at once at their
-  speed; what a spell does, fights, work, what's built or trained (paid
+  `orders.txt`, are Game.dll's. Units go at once at their speed, by the
+  ways below; what a spell does, fights, work, what's built or trained (paid
   for, Cancel shown) aren't followed, said. Checked: `code-orders`
   (`CODE_ORDERS_TREES`, 122 steps, what's not compared is named there).
   **Spells** (`moves.spells.rs`): `..._SPELL_CHANNEL`, `CAST`, `EFFECT`,
@@ -2064,8 +2064,7 @@ laboratory's Reveal is grey with units near.
   cell for others as high there too; a bridge's middle cell stays high after
   it; at the map's edge the middle's cells are taken out of their order.
   Checked: `code-trees` (`CODE_TREES_TREES`) and `code-sight`
-  (`CODE_SIGHT_TREES`), each cell the same; not where units are put aside by
-  what stands there (here they aren't). Nearly so: one that detects does at
+  (`CODE_SIGHT_TREES`), each cell the same. Nearly so: one that detects does at
   once (there in 0.6 s); on the naga's stairs one's as high as their
   `cliffHeight` (there as their slope is). Not there: ships' height over the
   water, forces' shared vision of the map's info, the fog in what units go
@@ -2076,8 +2075,29 @@ laboratory's Reveal is grey with units near.
   killed, restored, removed, `TriggerRegisterDeathEvent` (told within the
   call, once more as one's removed), `EnumDestructablesInRect` in the game's
   order, the occluder's height; hidden they're in sight's way still. Not
-  there: units harming them or chopping, going round them, orders on them,
+  there: units harming them or chopping, orders on them,
   what they drop, their looks.
+  **Ways** (`moves.cells.rs`: the cells and the searches, Game.dll's own
+  read; `moves.ways.rs`, `console.ground.rs`): units go round `war3map.wpm`'s
+  cells, the destructables', the buildings' `pathTex`, those who stand. A
+  cell is 32; a unit takes a square of 1 to 4 a side by its collision (under
+  16, 32, 48). As 1.26a: first a wide search (0x6F49A640) over free squares of
+  64 to 512, without units, 400 looked at; then cell by cell (0x6F4A3CC0, 700
+  looked at) to a place some 640 along it; at each turn straight on as far as
+  nothing's between (0x6F49BEE0). What can't be come to: as near as it can,
+  the order's done then. Something new across the way: up to it, then another
+  way. Made, put (`SetUnitPosition`, summoned) where there's no room
+  (0x6F4A3FF0): the first cell with room in rings round it (bottom row to the
+  right, up, top row, down), at its middle, as high as the place given
+  (a bridge's deck counts); `SetUnitX`, who flies, buildings aren't moved. One
+  told to go from inside a tree is put out of it first. One follows another
+  to `FollowRange` from side to side. A destructable removed takes what it
+  does dead till the time goes on. Checked: `code-ways` (`CODE_WAYS_TREES`):
+  each place the same; the ways within a cell or so, the time within 0.4 s.
+  Nearly so: turning takes no time (there corners are cut, 10 to 30 off); one
+  ends just where it's told (there some 10 short). Not there: those who go are
+  in no one's way (there they wait, go round); a group's order keeps no
+  formation; a building made on another isn't put aside; waygates.
   **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
   setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
   where it's at. As 1.26a: places are asked as of the last picture, fields

@@ -565,23 +565,6 @@ impl Run<'_> {
         }
     }
 
-    /// A place near that no one's at.
-    pub(super) fn free_by(&self, map: &Map, u: usize, at: [f64; 2]) -> [f64; 2] {
-        let own = self.units.all.get(u).map_or(32.0, |m| map.collision(m));
-        let is = |p: [f64; 2]| (0..self.units.all.len()).all(|w| w == u || !self.there_is(w) || map.is_type(&self.units.all[w], 3) || self.away(w, p) >= own + map.collision(&self.units.all[w]));
-        let at = self.in_map(at);
-        for r in 0..12 {
-            for i in 0..if r == 0 { 1 } else { 8 * r } {
-                let turn = f64::from(i) / f64::from(8 * r.max(1)) * std::f64::consts::TAU;
-                let p = [at[0] + f64::from(r) * 32.0 * turn.cos(), at[1] + f64::from(r) * 32.0 * turn.sin()];
-                if is(p) {
-                    return p;
-                }
-            }
-        }
-        at
-    }
-
     /// One summoned, told; which it is (`just`: just there, whoever's in
     /// its way).
     #[allow(clippy::too_many_arguments)]

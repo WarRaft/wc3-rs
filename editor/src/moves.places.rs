@@ -37,6 +37,7 @@ pub(super) struct Places {
 #[derive(Debug, Default)]
 pub(crate) struct Grounds {
     pub(crate) terrain: Option<w3e_rs::Terrain>,
+    pub(crate) pathing: Option<wpm_rs::Pathing>,
     /// By the variable's name.
     pub(crate) rects: HashMap<String, [f64; 4]>,
     /// The camera's: left, bottom, right, top.
@@ -66,6 +67,7 @@ impl Grounds {
         Grounds {
             cameras: cameras.iter().flat_map(|c| &c.cameras).map(|c| (format!("gg_cam_{}", c.name.replace(' ', "_")), ([c.target_x, c.target_y].map(f64::from), fields(c)))).collect(),
             terrain: game.read("war3map.w3e").and_then(|(b, _)| w3e_rs::parse(&b).ok()),
+            pathing: game.read("war3map.wpm").and_then(|(b, _)| wpm_rs::parse(&b).ok()),
             rects: rects.iter().flat_map(|r| &r.regions).map(|r| (r.variable(), of(r))).collect(),
             camera,
             starts: info.iter().flat_map(|i| &i.players).map(|p| (i64::from(p.number), [p.start_x, p.start_y].map(f64::from))).collect(),

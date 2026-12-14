@@ -5,7 +5,7 @@
 //! it's told (`GetUnitCurrentOrder` is 0 after), another lasts till it
 //! comes to what it's for; what an ability is ordered with (nothing, a
 //! point, a unit) no table says: measured (`ability-orders.txt`, of
-//! `tests/maps/code-abilities`). Units go straight, at their speed at once;
+//! `tests/maps/code-abilities`). Units go at their speed at once ([`super::ways`]);
 //! what an ability does isn't followed, said.
 
 use super::events::Event;
@@ -41,7 +41,7 @@ pub(super) const WAKES: f64 = 0.01;
 pub(super) const DEATH: i64 = 20;
 pub(super) const OWN_DEATH: i64 = 53;
 
-/// How near a unit comes to one it follows, and to an item to take it.
+/// How near a unit comes to a building, and to an item to take it.
 pub(super) const NEAR: f64 = 100.0;
 
 /// The natives that give orders: to a unit (a group, `Group...`), by
@@ -380,6 +380,7 @@ impl Run<'_> {
                 match at {
                     // (To itself: to where it is.)
                     At::Unit(w) if w == u => return self.give(u, id, At::Point(me.at), line),
+                    At::Unit(w) if range == 0.0 => go(&lit, map.follows(&me, &self.units.all[w])),
                     At::Unit(_) => go(&lit, NEAR + range),
                     At::Item(_) => go(&lit, if id == SMART { map.near("PickupItemRange") } else { NEAR }),
                     _ => go(&lit, 0.0).map(|d| Doing { back: (id == PATROL).then_some(me.at), ..d }),
@@ -410,6 +411,9 @@ impl Run<'_> {
         let lasts = then.is_some();
         let d = then.unwrap_or_else(|| Doing::told(id));
         self.take_up(u, d, line);
+        if lasts {
+            self.steps_out(&map, u);
+        }
         self.tell_order(u, id, at, line);
         if self.current(u) == id {
             let lit = self.orders.doing.get(&u).map_or("", |d| d.lit.as_str());
@@ -539,6 +543,9 @@ impl Run<'_> {
         self.orders.held.remove(&u);
         let d = Doing { of: Some(ability.clone()), lit: ability.clone(), near: self.cast_near(map, u, &ability, at), at, stage: Stage::Going, ..Doing::told(id) };
         let n = self.take_up(u, d, line);
+        if at != At::Nothing {
+            self.steps_out(map, u);
+        }
         self.tell_order(u, id, at, line);
         if !self.at_same(u, n) {
             return true;
@@ -696,8 +703,7 @@ impl Run<'_> {
 
     /// How far it has to go.
     pub(super) fn way_left(&self, u: usize, d: &Doing) -> f64 {
-        let (a, b) = (self.units.all[u].at, self.goal(u, d));
-        ((a[0] - b[0]).hypot(a[1] - b[1]) - d.near).max(0.0)
+        self.way_of(u, d).0
     }
 
     /// The time's `to` now: those on their way are further.
@@ -718,30 +724,13 @@ impl Run<'_> {
         let Some(map) = self.defs.map().filter(|_| by > 0.0 && !(self.orders.doing.is_empty() && !self.anyone_seeks())) else { return };
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
         // (Those after one they attack.)
-        for (u, to, near, from) in self.chased(map) {
-            let at = self.units.all[u].at;
-            let way = (to[0] - at[0]).hypot(to[1] - at[1]);
-            let step = (map.walks(&self.units.all[u]) * (then - was.max(from)).max(0.0)).min(way - near);
-            if step > 0.0 {
-                let me = &mut self.units.all[u];
-                me.at = [at[0] + (to[0] - at[0]) * step / way, at[1] + (to[1] - at[1]) * step / way];
-                me.facing = (to[1] - at[1]).atan2(to[0] - at[0]).to_degrees();
-            }
+        for (u, goal, near, from, to) in self.chased(map) {
+            let by = map.walks(&self.units.all[u]) * (then - was.max(from)).max(0.0);
+            self.goes_by(u, goal, near, to, by);
         }
         for (u, d) in going {
-            let left = self.way_left(u, &d);
-            let goal = self.goal(u, &d);
-            let step = (map.walks(&self.units.all[u]) * (to - was.max(d.from)).max(0.0)).min(left);
-            let at = self.units.all[u].at;
-            let all = (goal[0] - at[0]).hypot(goal[1] - at[1]);
-            if step <= 0.0 || all <= 0.0 {
-                continue;
-            }
-            // (There: just there.)
-            let part = if step >= left - 1e-6 && d.near == 0.0 { 1.0 } else { step / all };
-            let me = &mut self.units.all[u];
-            me.at = [at[0] + (goal[0] - at[0]) * part, at[1] + (goal[1] - at[1]) * part];
-            me.facing = (goal[1] - at[1]).atan2(goal[0] - at[0]).to_degrees();
+            let by = map.walks(&self.units.all[u]) * (then - was.max(d.from)).max(0.0);
+            self.goes_by(u, self.goal(u, &d), d.near, if let At::Unit(w) = d.at { Some(w) } else { None }, by);
         }
     }
 
@@ -766,6 +755,15 @@ impl Run<'_> {
         }
         let Some(d) = self.orders.doing.get(&u).cloned() else { return };
         let Some(map) = self.now() else { return };
+        // (It had to go another way: it isn't there yet.)
+        if d.stage == Stage::Going && self.way_of(u, &d).0 > 1e-3 {
+            return;
+        }
+        // (There's no way to what it's for: it's let go.)
+        if d.stage == Stage::Going && d.near > 0.0 && !self.way_of(u, &d).1 {
+            self.orders.doing.remove(&u);
+            return self.arrived(u, line);
+        }
         let stage = match (d.stage, &d.of) {
             (Stage::Going, Some(of)) if map.code_of(of) == "Amil" => return self.called(&map, u, of, line),
             (Stage::Going, Some(of)) if map.is_ability(of) => {

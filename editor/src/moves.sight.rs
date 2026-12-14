@@ -284,7 +284,7 @@ impl Run<'_> {
     }
 
     /// The cliff level there: the nearest point's to the pathing's cell.
-    fn cliff(&self, at: [f64; 2]) -> Option<u8> {
+    pub(super) fn cliff(&self, at: [f64; 2]) -> Option<u8> {
         let t = self.defs.map()?.grounds.terrain.as_ref()?;
         let from = [t.offset_x, t.offset_y].map(f64::from);
         let cell = |i: usize, last: u32| ((((at[i] - from[i]) / 32.0).floor() * 32.0 + 16.0) / CELL).round().clamp(0.0, f64::from(last.saturating_sub(1))) as u32;
@@ -292,7 +292,7 @@ impl Run<'_> {
     }
 
     /// How high the ground is there: the nearest point's cliff, a bridge's.
-    fn level(&self, at: [f64; 2]) -> f64 {
+    pub(super) fn level(&self, at: [f64; 2]) -> f64 {
         let ground = self.cliff(at).map_or(0.0, f64::from) * LEVEL;
         ground + self.trees.all.iter().filter_map(|t| t.deck(at)).fold(0.0, f64::max)
     }
@@ -304,6 +304,7 @@ impl Run<'_> {
 
     /// A destructable that stands is in sight's way.
     pub(super) fn in_the_way(&mut self, t: usize) {
+        self.tree_changed(t);
         let t = &self.trees.all[t];
         if t.life > 0.0 {
             self.heightens(t.at, t.high);
@@ -320,6 +321,7 @@ impl Run<'_> {
     }
 
     pub(super) fn out_of_the_way(&mut self, t: usize) {
+        self.tree_changed(t);
         self.lowers(self.trees.all[t].at, self.trees.all[t].high);
     }
 

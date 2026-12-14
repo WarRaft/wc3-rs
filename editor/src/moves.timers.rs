@@ -169,6 +169,7 @@ impl Run<'_> {
     /// they're too many.
     pub(super) fn until(&mut self, to: f64, line: usize) -> bool {
         loop {
+            self.ways_now();
             let wait = self.next_wait();
             let timer = self.next().filter(|t| wait.is_none_or(|w| t.1 <= w.1));
             let first = timer.or(wait);

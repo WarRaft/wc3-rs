@@ -121,6 +121,7 @@ impl Run<'_> {
                 self.out_of_the_way(t);
                 self.tell_widget(t, DEATH, line);
                 self.trees.all[t].gone = true;
+                self.tree_changed(t);
                 None
             }
             // (`ShowDestructable`: it's in sight's way hidden too; its looks.)

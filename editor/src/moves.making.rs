@@ -652,7 +652,7 @@ impl Run<'_> {
         self.tell_job(2, u, &job, out, line);
         if let Some(w) = out.filter(|w| self.there_is(*w)) {
             if let Some(to) = rally.map(|r| r.map_or_else(At::Unit, At::Point)) {
-                let d = Doing { at: to, lit: "CmdMove".into(), near: if matches!(to, At::Unit(_)) { super::orders::NEAR } else { 0.0 }, stage: Stage::Going, ..Doing::told(GOES) };
+                let d = Doing { at: to, lit: "CmdMove".into(), near: if let At::Unit(w) = to { map.follows(&self.units.all[u], &self.units.all[w]) } else { 0.0 }, stage: Stage::Going, ..Doing::told(GOES) };
                 self.take_up(w, d, line);
                 self.tell_order(w, GOES, to, line);
             } else {
