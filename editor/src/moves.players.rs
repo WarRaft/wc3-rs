@@ -135,6 +135,7 @@ impl Run<'_> {
                         // (Set only up.)
                         let to = if name.starts_with("Add") { has + n } else { has.max(*n) };
                         self.players.techs.insert((*p, id.clone()), map.tech_most(&id, to));
+                        self.risen(map, *p);
                         None
                     }
                     _ => None,
@@ -143,6 +144,20 @@ impl Run<'_> {
             ("IsPlayerAlly" | "IsPlayerEnemy", [Some(Val::Player(a)), Some(Val::Player(b))]) => Some(Val::Bool(self.friends(*a, *b) == (name == "IsPlayerAlly"))),
             _ => None,
         })
+    }
+
+    /// An upgrade of a player's is another: its units' life, mana.
+    pub(super) fn risen(&mut self, map: &Map, player: i64) {
+        for u in self.units.all.iter_mut().filter(|u| u.owner == player && !u.gone) {
+            map.rises_by(u, &self.players.techs);
+        }
+    }
+
+    /// One made for a player, with its upgrades.
+    pub(super) fn made_for(&self, map: &Map, owner: i64, id: i64, at: [f64; 2], facing: f64) -> Option<crate::console::Stands> {
+        let mut new = map.made(owner, id, at, facing)?;
+        map.rises_by(&mut new, &self.players.techs);
+        Some(new)
     }
 
     /// A player's gold and lumber.

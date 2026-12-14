@@ -409,10 +409,21 @@ impl Run<'_> {
             At::Unit(w) if !map.bursts(me, n) => What::One(w),
             _ => What::Burst(to, n),
         };
+        let mut blow = blow;
+        if let What::One(w) = what
+            && let Some(of) = self.arrow(map, u, w)
+        {
+            blow.much += self.shoots(map, u, w, &of, flies);
+        }
         match what {
             What::One(w) if flies <= 0.0 => self.hit(w, blow, line),
             _ => self.lands(flies, what, blow),
         }
+    }
+
+    /// It's attacked otherwise: when it may again.
+    pub(super) fn swung(&mut self, u: usize, till: f64) {
+        self.attacks.ready.insert(u, till);
     }
 
     /// There's no one to attack any more.

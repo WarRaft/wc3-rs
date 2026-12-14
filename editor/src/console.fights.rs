@@ -38,12 +38,11 @@ impl Map {
     /// How much of damage done is taken: by the armor's kind, its amount.
     pub(crate) fn taken_of(&self, u: &Stands, attack: Option<i64>, damage: Option<i64>, level: i64) -> f64 {
         let attack = attack.and_then(|a| ATTACKS.get(a as usize)).copied().unwrap_or("chaos");
-        let immune = self.abilities(u.placed()).iter().any(|a| matches!(self.code(a), "Amim" | "ACmi"));
-        if immune && (attack == "magic" || damage.is_some_and(|d| MAGIC.contains(&d))) {
+        if self.immune(u) && (attack == "magic" || damage.is_some_and(|d| MAGIC.contains(&d))) {
             return 0.0;
         }
         let kind = self.text(Kind::Unit, &u.placed().id, "deftype").to_ascii_lowercase();
-        let by = ARMORS.iter().position(|k| *k == kind).and_then(|i| self.one_of(&format!("DamageBonus{attack}"), i)).unwrap_or(1.0) * self.through(u, attack);
+        let by = ARMORS.iter().position(|k| *k == kind).and_then(|i| self.one_of(&format!("DamageBonus{attack}"), i)).unwrap_or(1.0) * self.through(u, attack) * (1.0 + self.added(u, |b| b.takes));
         if damage != Some(4) {
             return by;
         }

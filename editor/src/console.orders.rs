@@ -68,6 +68,7 @@ impl Map {
             "ANlm" if key == "order" => "lavamonster",
             "AUin" if key == "order" => "dreadlordinferno",
             "AHdr" if key == "order" => "drain",
+            "Ambt" if key == "order" => "recharge",
             _ => own,
         };
         if own.is_empty() { self.text(Kind::Ability, ability, key) } else { own }
@@ -105,7 +106,8 @@ impl Map {
     /// The ability an order is of, and what it does of it.
     pub(crate) fn ordered(&self, u: &Stands, order: &str) -> Option<(String, Way)> {
         let keys = [("order", Way::Cast), ("orderon", Way::On), ("orderoff", Way::Off), ("unorder", Way::Off)];
-        self.orderable(u.placed()).into_iter().find_map(|a| {
+        // (Of two with one order, the one given last.)
+        self.orderable(u.placed()).into_iter().rev().find_map(|a| {
             let (_, way) = keys.iter().find(|(k, _)| self.order_text(&a, k).eq_ignore_ascii_case(order))?;
             Some((a, *way))
         })

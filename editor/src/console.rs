@@ -137,6 +137,8 @@ struct Now {
     raised: [i64; 3],
     /// What's lastingly added to its life.
     more_life: i64,
+    /// Life and mana its player's upgrades give it.
+    risen: [i64; 2],
     /// A hero's skill points, when they're other than its level's.
     points: Option<i64>,
     /// A hero's experience, when it's other than its level's least.
@@ -699,8 +701,8 @@ impl Map {
     fn life_and_mana(&self, u: &Placed) -> [[i64; 2]; 2] {
         let k = Kind::Unit;
         let stats = self.stats(u).map_or([0; 3], |s| std::array::from_fn(|i| s[i] + self.more(u, i)));
-        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64 + u.now.more_life;
-        let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64;
+        let life = self.number(k, &u.id, "hp") as i64 + (stats[0] as f32 * self.constant("StrHitPointBonus", 25.0)) as i64 + u.now.more_life + u.now.risen[0];
+        let mana = self.number(k, &u.id, "manan") as i64 + (stats[2] as f32 * self.constant("IntManaBonus", 15.0)) as i64 + u.now.risen[1];
         if let Some(has) = u.now.has {
             return [[has[0] as i64, life], [has[1] as i64, mana]];
         }

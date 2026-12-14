@@ -13,6 +13,11 @@ use super::*;
 use crate::console::casts::Under;
 use crate::console::{Map, Stands};
 
+#[path = "moves.powers.rs"]
+mod powers;
+pub(super) use powers::ARROWS;
+use powers::Power;
+
 /// What a timed life is here.
 pub(super) const TIMED: &str = "timed";
 
@@ -23,6 +28,9 @@ const OWN_SUMMON: i64 = 84;
 #[derive(Debug, Clone, Default)]
 pub(super) struct Does {
     hurts: f64,
+    /// Its armor counts; it's so much of its most life.
+    armored: bool,
+    part: bool,
     /// Life and mana.
     heals: [f64; 2],
     leaves: Option<Under>,
@@ -71,6 +79,7 @@ pub(super) enum What {
     Egg,
     /// Its effect told once more.
     Told,
+    Power(Power),
 }
 
 #[derive(Debug, Clone)]
@@ -90,11 +99,11 @@ pub(super) struct Casts {
 }
 
 /// By what they work those that summon, at their caster's front.
-const FRONT: [&str; 7] = ["AHwe", "AOsf", "ANsg", "ANsq", "ANsw", "ANlm", "AHpx"];
+const FRONT: [&str; 10] = ["AEsv", "AEst", "ANwm", "AHwe", "AOsf", "ANsg", "ANsq", "ANsw", "ANlm", "AHpx"];
 /// Where they're told to.
-const THERE: [&str; 6] = ["AOwd", "Aeye", "Ahwd", "Asta", "AUin", "AEfn"];
+const THERE: [&str; 8] = ["AOwd", "Aeye", "Ahwd", "Asta", "AUin", "ANin", "ANto", "AEfn"];
 /// Another shape.
-const SHAPES: [&str; 5] = ["AEme", "ANrg", "ANcr", "Abrf", "Aetf"];
+const SHAPES: [&str; 8] = ["Abur", "Astn", "Acpf", "AEme", "ANrg", "ANcr", "Abrf", "Aetf"];
 
 impl Run<'_> {
     /// When something of it comes next.
@@ -346,26 +355,26 @@ impl Run<'_> {
             ("AOmi", _) => later(self, 0.5, What::Images),
             (code, _) if FRONT.contains(&code) || THERE.contains(&code) => {
                 let id = map.said_at(&me, of, "unitid");
-                let many = if code == "AOsf" || code == "AEfn" { b } else if code == "AUin" || a <= 0.0 { 1.0 } else if THERE.contains(&code) { 1.0 } else { a };
+                let many = if code == "AOsf" || code == "AEfn" { b } else if matches!(code, "AUin" | "ANin") || a <= 0.0 { 1.0 } else if THERE.contains(&code) { 1.0 } else { a };
                 let there = if THERE.contains(&code) {
                     place
                 } else {
                     let (sin, cos) = me.facing.to_radians().sin_cos();
                     [me.at[0] + area * cos, me.at[1] + area * sin]
                 };
-                let all = if code == "AUin" { b } else { v("dur") };
+                let all = if matches!(code, "AUin" | "ANin") { b } else { v("dur") };
                 for _ in 0..(many as usize).clamp(1, 12) {
-                    let w = self.summons(map, u, &id, there, all, code == "AUin", line);
+                    let w = self.summons(map, u, &id, there, all, matches!(code, "AUin" | "ANin"), line);
                     // (It's there as it's landed.)
-                    if let Some(w) = w.filter(|w| code == "AUin" && map.always_burns(&self.units.all[*w])) {
+                    if let Some(w) = w.filter(|w| matches!(code, "AUin" | "ANin") && map.always_burns(&self.units.all[*w])) {
                         self.burns_from(w, 1.03);
                     }
                 }
-                if code == "AUin" {
+                if matches!(code, "AUin" | "ANin") {
                     later(self, 1.02, What::Round(place, area, Does { hurts: a, ..on(Under { stuns: true, buff: "BPSE".into(), ..under(0) }, OWN) }));
                 }
             }
-            _ => return false,
+            _ => return self.powers(map, u, of, at, place, line),
         }
         true
     }
@@ -379,8 +388,10 @@ impl Run<'_> {
     fn round(&self, map: &Map, u: usize, of: &str, at: [f64; 2], far: f64) -> Vec<usize> {
         // (Their data says nothing of whose: the enemy's.)
         let foes = matches!(map.code_of(of), "AHtc" | "ACtc" | "AOws" | "Awrs");
+        // (Death and Decay takes its caster too.)
+        let own = |w: usize| w == u && map.code_of(of) == "AUdd";
         let side = |w: usize| !foes || !self.friends(self.units.all[u].owner, self.units.all[w].owner);
-        let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.there_is(*w) && self.away(*w, at) <= far && side(*w) && self.may(map, of, u, *w)).collect();
+        let mut all: Vec<usize> = (0..self.units.all.len()).filter(|w| self.there_is(*w) && self.away(*w, at) <= far && side(*w) && (own(*w) || self.may(map, of, u, *w))).collect();
         self.in_place(&mut all);
         all
     }
@@ -433,7 +444,8 @@ impl Run<'_> {
             self.lays(map, u, w, is.clone(), does.each, lasts, line);
         }
         if does.hurts > 0.0 {
-            self.hurts(u, w, does.hurts, line);
+            let much = if does.part { does.hurts * self.units.all[w].max[0] } else { does.hurts };
+            self.hit(w, Blow { by: u, much, attack: Some(0), damage: Some(if does.armored { 4 } else { 14 }) }, line);
         }
     }
 
@@ -453,7 +465,7 @@ impl Run<'_> {
     /// A buff put on one: instead of the same ability's.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lays(&mut self, map: &Map, by: usize, w: usize, is: Under, each: Option<[f64; 3]>, lasts: f64, line: usize) {
-        if !self.there_is(w) || map.safe(&self.units.all[w]) && is.bad {
+        if !self.there_is(w) || is.bad && (map.safe(&self.units.all[w]) || map.immune(&self.units.all[w])) {
             return;
         }
         let now = self.timers.clock;
@@ -575,7 +587,7 @@ impl Run<'_> {
     #[allow(clippy::too_many_arguments)]
     fn summons(&mut self, map: &Map, by: usize, id: &str, at: [f64; 2], lasts: f64, just: bool, line: usize) -> Option<usize> {
         let me = self.units.all[by].clone();
-        let mut new = map.made(me.owner, crate::console::units::number_of(id), at, me.facing)?;
+        let mut new = self.made_for(map, me.owner, crate::console::units::number_of(id), at, me.facing)?;
         map.summoned(&mut new, None);
         self.comes(map, by, new, at, lasts, just, line)
     }
@@ -592,10 +604,7 @@ impl Run<'_> {
         self.eaten_since(was, line);
         self.lives_for(w, "", lasts);
         self.crossed();
-        let mut e = Event::default();
-        e.data = super::units::of_unit(Some(SUMMON), "", w);
-        e.data.extend([("GetSummonedUnit", Val::Unit(w)), ("GetSummoningUnit", Val::Unit(by)), ("GetTriggerPlayer", Val::Player(self.owner(w).unwrap_or(0)))]);
-        self.tell_of_unit(SUMMON, OWN_SUMMON, w, e, line);
+        self.tell_summoned(by, w, line);
         Some(w)
     }
 
@@ -611,7 +620,7 @@ impl Run<'_> {
         let me = self.units.all[u].clone();
         let v = |key: &str| map.at_level(&me, of, key);
         let (own, other) = (map.said_at(&me, of, "dataa"), map.said_at(&me, of, "unitid"));
-        let turns = v("dur");
+        let turns = if map.code_of(of) == "Astn" { v("datac") + v("datad") } else { v("dur") };
         let more = match map.code_of(of) {
             "AEme" => v("datae") as i64,
             // (Strength.)
@@ -654,9 +663,9 @@ impl Run<'_> {
                 return;
             }
             self.hurts(l.by, l.unit, much, line);
-            if !self.there_is(l.unit) && map.code_of(&l.is.of) == "ANdo" {
+            if !self.there_is(l.unit) && matches!(map.code_of(&l.is.of), "ANdo" | "ANpa" | "ACpa") {
                 let (id, at) = (map.said_at(&self.units.all[l.by], &l.is.of, "unitid"), self.units.all[l.unit].at);
-                let lasts = map.at_level(&self.units.all[l.by], &l.is.of, "datac");
+                let lasts = map.at_level(&self.units.all[l.by], &l.is.of, if map.code_of(&l.is.of) == "ANdo" { "datac" } else { "datad" });
                 self.summons(map, l.by, &id, at, lasts, false, line);
             }
             return;
@@ -703,7 +712,7 @@ impl Run<'_> {
                 }
                 if quake {
                     self.slows_round(map, u, place, far, &does, line);
-                } else {
+                } else if map.code_of(&l.ability) == "ANcs" {
                     does.leaves = None;
                 }
                 let next = l.at + every;
@@ -809,6 +818,7 @@ impl Run<'_> {
                 }
             }
             What::Egg => self.egg(map, u, &l.ability, line),
+            What::Power(p) => self.power(map, u, &l.ability, p, line),
             What::Told => {
                 if self.there_is(u) {
                     self.tell_spell(274, u, &l.ability, At::Nothing, line);

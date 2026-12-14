@@ -144,7 +144,14 @@ impl Run<'_> {
         let me = &self.units.all[u];
         // (Blink is as quick as its data says.)
         let point = map.casting(me)[0];
-        let after = self.timers.clock + if map.code_of(&of) == "AEbl" { point.min(map.at_level(me, &of, "dur")) } else { point };
+        let after = self.timers.clock
+            + match map.code_of(&of) {
+                "AEbl" => point.min(map.at_level(me, &of, "dur")),
+                "ANdc" | "Apos" => point + map.at_level(me, &of, "cast"),
+                // (An attack with an arrow.)
+                code if super::casts::ARROWS.contains(&code) => map.swing(me, 1)[0] / map.haste(me),
+                _ => point,
+            };
         if how.at_once {
             self.tell_spell(EFFECT, u, &of, at, line);
             self.spend(map, u, &of);
@@ -236,7 +243,11 @@ impl Run<'_> {
         }
         let me = &self.units.all[u];
         let field = |f: &str| f.parse().unwrap_or_else(|_| map.at_level(me, &of, f));
-        let ends = How::of(map, &of).ends.map_or_else(|| map.casting(me)[1], |e| e.split('*').map(field).product());
+        let ends = match How::of(map, &of).ends {
+            _ if super::casts::ARROWS.contains(&map.code_of(&of)) => (map.swing(me, 1)[2] - map.swing(me, 1)[0]) / map.haste(me),
+            Some(e) => e.split('*').map(field).product(),
+            None => map.casting(me)[1],
+        };
         if ends <= 0.0 {
             return self.finish(map, u, line);
         }

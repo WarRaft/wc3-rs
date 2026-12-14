@@ -106,8 +106,8 @@ Ablo T
 Abrf I now +1.45
 Absk I!
 Abur I now +1.45
-Acan I
-Aclf P
+Acan I +dur
+Aclf P +dur
 Acmg T
 Acor T
 Acpf I now +0.70
@@ -144,7 +144,7 @@ Amdf I! quiet
 Amfl I self +dur
 Amic I! quiet
 Amil I quiet
-Amls T
+Amls T +dur
 Aply T now
 Apos T unfinished +0.00
 Aprg T
@@ -165,7 +165,7 @@ Aslo T
 Aspl T
 Asps T
 Asta P
-Astn I now +0.50
+Astn I now +1.00
 Atau I self
 Auco T
 Auhf T

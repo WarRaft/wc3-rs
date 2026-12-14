@@ -30,6 +30,10 @@ pub(crate) struct Under {
     pub ethereal: bool,
     pub safe: bool,
     pub unseen: bool,
+    /// No magic takes it.
+    pub immune: bool,
+    /// So much more damage (a part) is done to it.
+    pub takes: f64,
     /// What it looks, and goes, as.
     pub shape: Option<String>,
     /// One that's bad for it.
@@ -65,7 +69,8 @@ impl Map {
     }
 
     pub(crate) fn unseen(&self, u: &Stands) -> bool {
-        self.under(u).iter().any(|b| b.unseen)
+        let under_ground = |a: &String| self.code(a) == "Abur" && self.said_at(u, a, "unitid") == u.placed().id;
+        self.under(u).iter().any(|b| b.unseen) || self.abilities(u.placed()).iter().any(under_ground)
     }
 
     /// How many are, of the good, of the bad.
@@ -132,6 +137,25 @@ impl Map {
         if self.ethereal(u) { f64::from(self.constant("EtherealHealBonus", 1.66)) } else { 1.0 }
     }
 
+    /// The list of one of its fields at its level.
+    pub(crate) fn said_all(&self, by: &Stands, ability: &str, key: &str) -> Vec<String> {
+        let level = self.ability_level(by, number_of(ability)).max(1);
+        self.list(Kind::Ability, ability, &format!("{key}{level}"))
+    }
+
+    pub(crate) fn number_of_unit(&self, u: &Stands, key: &str) -> f64 {
+        f64::from(self.number(Kind::Unit, &u.placed().id, key))
+    }
+
+    pub(crate) fn unit_level(&self, u: &Stands) -> i64 {
+        self.number_of_unit(u, "level") as i64
+    }
+
+    /// Does no magic take it?
+    pub(crate) fn immune(&self, u: &Stands) -> bool {
+        self.abilities(u.placed()).iter().any(|a| matches!(self.code(a), "Amim" | "ACmi")) || self.under(u).iter().any(|b| b.immune)
+    }
+
     /// An ability's buff: the first (or that) of its list.
     pub(crate) fn buff(&self, ability: &str, which: usize) -> String {
         let all = self.list(Kind::Ability, ability, "buffid1");
@@ -194,6 +218,11 @@ impl Map {
     /// What makes a worker militia, and back.
     pub(crate) fn called_up(&self, u: &Stands) -> Option<String> {
         self.abilities(u.placed()).into_iter().find(|a| self.code(a) == "Amil")
+    }
+
+    /// One of these works turned on.
+    pub(crate) fn lit(&self, u: &Stands, codes: &[&str]) -> Option<String> {
+        self.orderable(u.placed()).into_iter().find(|a| codes.contains(&self.code(a)) && self.is_on(u, a))
     }
 
     /// What it casts by itself now.

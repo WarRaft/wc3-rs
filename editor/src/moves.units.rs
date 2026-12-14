@@ -216,7 +216,7 @@ impl<'a> Run<'a> {
                 }
                 let (x, y, a) = (real(2).unwrap_or(0.0), real(3).unwrap_or(0.0), real(4).unwrap_or(270.0));
                 let [x, y] = map.on_grid(&crate::console::units::id_of(id), [x, y]);
-                return Some(Some(match map.made(p, id, [x, y], a) {
+                return Some(Some(match self.made_for(map, p, id, [x, y], a) {
                     Some(u) => {
                         self.units.all.push(u);
                         let made = self.units.all.len() - 1;

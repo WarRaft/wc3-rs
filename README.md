@@ -1669,10 +1669,11 @@ the browser.
 
 What the Console's run of the code hasn't yet, in the order it's planned:
 
-1. What the abilities not there yet do ([Casts](#reference), noted as
-   they're cast).
-2. Items: shops, what needs a corpse, where a town portal takes to.
-3. Visibility and fog by place, cameras' places.
+1. Items: shops, what needs a corpse, where a town portal takes to.
+2. Visibility and fog by place, cameras' places.
+
+What a few abilities do is left out ([Casts](#reference)), noted as they're
+cast.
 
 Known not to be as the game: a unit removed is gone at once (there it still
 answers till the turn's over); walking units don't push one another or turn
@@ -1960,6 +1961,27 @@ laboratory's Reveal is grey with units near.
     `lavamonster`, Inferno's `dreadlordinferno`, Drain Life's `drain`.
   Not done is noted as it's cast. Checked: `code-casts` (60 abilities,
   `CODE_CASTS_TREES`).
+  The rest of them (`moves.powers.rs`). As 1.26a:
+  - Purged: off with its buffs, then slow, a part less each (`DataA`);
+    one summoned is hurt by what dispels. Spell Steal: the buff goes to
+    the nearest of the other side. Voodoo takes off what's bad.
+  - Another's unit is taken (Charm, Possession, Control Magic, of one
+    summoned only): not one with a cargo hold (`Abun`). A banshee flies
+    into it, stunned, and dies. Dark Conversion makes it a zombie, whose
+    it was still, told as summoned to its caster's owner.
+  - Arrows (`AHfa`, `ANba` ...): one is an attack (its point, its cooldown),
+    turned on it's each attack while there's mana. One killed under Black
+    Arrow is a minion, told before the death.
+  - The dead: raised whole, told as summoned; a ghoul eats till it's
+    whole.
+  - Of two abilities with one order it's the one given last.
+  - An upgrade's life and mana (`rhpx`, `rhpo`, `rmnx`) is its units' at
+    once, as great a part as there was.
+  Dice, noted: where a volcano's rocks, a stampede, locusts strike. Not
+  there: a tornado's slow, a mana flare's burns, a spirit link's sharing,
+  the mana's regeneration by upgrades, devouring, sentinels, entangled
+  mines, Raise Dead. Checked: `code-powers` (64 scenes,
+  `CODE_POWERS_TREES`).
   **Under them, by themselves** (`moves.autos.rs`). As 1.26a:
   - One stunned or asleep is told 851973, as paused; what it was at (a
     spell not yet cast too) is kept, what it's ordered meanwhile is taken

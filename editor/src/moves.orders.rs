@@ -482,8 +482,10 @@ impl Run<'_> {
             self.cut(u, line);
             self.orders.doing.remove(&u);
             // (One whose spell is told of: its mana's spent then.)
-            let spell = way == Way::Cast && !How::of(map, &ability).quiet;
-            if way == Way::Cast && !spell {
+            // (An arrow's is each attack's.)
+            let arrow = super::casts::ARROWS.contains(&map.code_of(&ability));
+            let spell = way == Way::Cast && !arrow && !How::of(map, &ability).quiet;
+            if way == Way::Cast && !spell && !arrow {
                 self.spend(map, u, &ability);
             }
             map.turn(&mut self.units.all[u], &ability, way != Way::Off);
@@ -572,6 +574,10 @@ impl Run<'_> {
         if matches!(map.code_of(ability), "Arep" | "Aren" | "Arst") && (b.life >= b.max[0] && !self.works.site(w) || !self.may_mend(map, ability, w)) {
             return false;
         }
+        // (Only what's summoned is taken by it.)
+        if map.code_of(ability) == "Acmg" && !map.is_type(b, 10) || map.code_of(ability) == "ANsl" {
+            return false;
+        }
         map.may_target(ability, b, u == w, a.owner == b.owner, self.friends(a.owner, b.owner))
     }
 
@@ -624,6 +630,7 @@ impl Run<'_> {
         self.orders.held.remove(&u);
         self.work_over(u, line);
         self.burns(u, false);
+        self.rises(u, line);
         self.casts_over(u);
         self.orders.stuns.remove(&u);
         self.no_more(u);

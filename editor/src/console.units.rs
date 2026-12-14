@@ -221,6 +221,31 @@ impl Map {
         self.changed(s, true, |p| p.now.more_life += by);
     }
 
+    /// What its player's upgrades give it of life (`rhpx`, a part of its
+    /// own: `rhpo`), of mana (`rmnx`).
+    pub(crate) fn rises_by(&self, s: &mut Stands, techs: &HashMap<(i64, String), i32>) {
+        let id = s.placed.id.clone();
+        let mut by = [0.0; 2];
+        for u in self.list(Kind::Unit, &id, "upgrades") {
+            let level = self.tech(s.owner, number_of(&u), techs).1;
+            for i in 1..=4 {
+                let n = |key: &str| f64::from(self.number(Kind::Upgrade, &u, &format!("{key}{i}")));
+                let much = n("base") + n("mod") * (level - 1) as f64;
+                match self.text(Kind::Upgrade, &u, &format!("effect{i}")) {
+                    _ if level <= 0 => {}
+                    "rhpx" => by[0] += much,
+                    "rhpo" => by[0] += much * f64::from(self.number(Kind::Unit, &id, "hp")),
+                    "rmnx" if s.max[1] > 0.0 => by[1] += much,
+                    _ => {}
+                }
+            }
+        }
+        let by = by.map(|n| n.round() as i64);
+        if by != s.placed.now.risen {
+            self.changed(s, false, |p| p.now.risen = by);
+        }
+    }
+
     pub(crate) fn healing(&self, id: &str) -> Healing {
         let n = |key: &str| f64::from(self.number(Kind::Unit, id, key));
         let heals = |a: &String| HEALS.contains(&self.code(a)) || AURAS.contains(&self.code(a));

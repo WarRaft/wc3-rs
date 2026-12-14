@@ -391,7 +391,7 @@ impl Run<'_> {
             _ = self.orders.doing.remove(&u);
             return self.arrived(u, line);
         }
-        let Some(new) = map.made(me.owner, number_of(&make.id), p, 270.0) else { return };
+        let Some(new) = self.made_for(map, me.owner, number_of(&make.id), p, 270.0) else { return };
         let (how, eats) = map.builds(&me, &make.id);
         let was = self.eaten();
         let alone = how == Builds::Alone;
@@ -630,7 +630,7 @@ impl Run<'_> {
                 out = Some(h);
             }
             (_, Makes::Unit) => {
-                if let Some(new) = map.made(owner, number_of(&job.make.id), self.exit(u, to), 270.0) {
+                if let Some(new) = self.made_for(map, owner, number_of(&job.make.id), self.exit(u, to), 270.0) {
                     self.units.all.push(new);
                     out = Some(self.units.all.len() - 1);
                 }
@@ -640,6 +640,7 @@ impl Run<'_> {
                 let (name, has) = map.tech(owner, id, &self.players.techs);
                 let most = map.tech_most(&name, has + 1);
                 self.players.techs.insert((owner, name), most);
+                self.risen(map, owner);
             }
             _ => {
                 map.turned(&mut self.units.all[u]);
