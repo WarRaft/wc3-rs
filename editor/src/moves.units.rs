@@ -717,14 +717,18 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Put in a group: a hero before all, another after.
+    /// Put in a group: before the first of its type made after it (by the
+    /// game's numbers, a removed one's given to a later one again), else a
+    /// hero before all, another after.
     fn join(&mut self, g: usize, u: usize) {
         let hero = self.map().is_some_and(|m| m.is_type(&self.units.all[u], 0));
+        let id = self.units.all[u].type_id().to_string();
+        let after = self.units.groups[g].iter().flatten().position(|w| *w > u && self.units.all[*w].type_id() == id);
         let Some(all) = &mut self.units.groups[g] else { return };
         if self.units.all[u].gone || all.contains(&u) {
             return;
         }
-        if hero { all.insert(0, u) } else { all.push(u) }
+        all.insert(after.unwrap_or(if hero { 0 } else { all.len() }), u);
     }
 
     /// What a filter says of a unit.

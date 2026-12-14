@@ -275,17 +275,28 @@ pub(super) fn velocity(was: [f32; 2], long: f32, facing: f32) -> [f32; 2] {
 }
 
 /// How long a tick is by the game's clock: five thousandths added on and on,
-/// each sum cut, so ever shorter.
+/// each sum cut, so ever shorter; the ticks are due by sums of their own, 0.03
+/// added on, so once the clock's a step behind one's a step longer (each 327
+/// ticks, after 128 s each 82).
 pub(super) fn tick(nth: i64) -> f32 {
-    const STEPS: usize = 6;
-    static CLOCK: LazyLock<std::sync::Mutex<Vec<f32>>> = LazyLock::new(|| vec![0.0].into());
+    const STEP: f32 = 0.005;
+    const EVERY: f32 = 0.03;
+    /// So much before it's due it comes.
+    const EARLY: f32 = 0.00499;
+    // (When each came; when the next's due.)
+    static CLOCK: LazyLock<std::sync::Mutex<(Vec<f32>, f32)>> = LazyLock::new(|| (vec![0.0], EVERY).into());
     let nth = usize::try_from(nth).unwrap_or(0).min(1 << 20);
-    let Ok(mut clock) = CLOCK.lock() else { return 0.03 };
-    while clock.len() <= nth + 1 {
-        let is = (0..STEPS).fold(clock[clock.len() - 1], |t, _| add(t, 0.005));
-        clock.push(is);
+    let Ok(mut clock) = CLOCK.lock() else { return EVERY };
+    let (came, due) = &mut *clock;
+    while came.len() <= nth + 1 {
+        let mut is = came[came.len() - 1];
+        while is < *due - EARLY {
+            is = add(is, STEP);
+        }
+        came.push(is);
+        *due = add(*due, EVERY);
     }
-    add(clock[nth + 1], -clock[nth])
+    add(came[nth + 1], -came[nth])
 }
 
 /// Where one is a tick on (in cells).
@@ -296,6 +307,12 @@ pub(super) fn moved(at: [f32; 2], velocity: [f32; 2], time: f32) -> [f32; 2] {
 /// So far that way.
 pub(super) fn step(long: f32, facing: f32) -> [f32; 2] {
     [1, 0].map(|quarter| mul(long, sine(facing, quarter)))
+}
+
+/// A place turned by an angle.
+pub(super) fn turned_by([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
+    let (c, s) = (sine(angle, 1), sine(angle, 0));
+    [add(mul(x, c), -mul(y, s)), add(mul(x, s), mul(y, c))]
 }
 
 /// How quick it goes, squared.

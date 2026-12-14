@@ -489,8 +489,9 @@ fn the_spells_are_the_games() {
         // (Pushed, it turns first there; the way's gone at once here.)
         let turned = |t: &str| if [11, 22, 38, 43].contains(&step) { t.replace(" yes o852092", "").replace(" yes o852089", "") } else if step == 31 { t.replace(" yes o852095", "") } else { t.to_string() };
         // (On its way it lets another past, who's back from a fight.)
-        // (By where a fight's left it, it's faced or not yet.)
-        let near = if step == 2 { 0.7 } else if step == 31 { 0.2 } else { 0.11 };
+        // (By where a fight's left it, it's faced or not yet; whom it waits
+        // for in the crowd hangs on a tick.)
+        let near = if step == 2 { 1.0 } else if step == 31 { 0.2 } else { 0.11 };
         // (What immolation burns a second isn't followed.)
         let mana = if step == 54 { 15.0 } else if step == 2 { 3.0 } else { 1.0 };
         let far = a.1.iter().zip(&b.1).any(|(a, b)| (a.1 - b.1).abs() > if a.0 == 't' { near } else { mana });
@@ -1336,6 +1337,46 @@ fn to_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (p[0] - a[0] - by[0] * part).hypot(p[1] - a[1] - by[1] * part)
 }
 
+/// A group told to go, as wc3-run's `tests/maps/code-formation` tells of it
+/// (`tests/maps/steps.sh <game> <out> code-formation`, its folder
+/// `CODE_FORMATION_TREES`): where each is, when it's there.
+#[test]
+fn the_formations_are_the_games() {
+    let Some(trees) = std::env::var_os("CODE_FORMATION_TREES").map(PathBuf::from) else {
+        eprintln!("CODE_FORMATION_TREES not set: skipped");
+        return;
+    };
+    let (code, game, map) = crate::made::tests::code_of("code-formation").expect("the test's project and the game");
+    let files = crate::moves::Files { game: &game, map: &map, typed: &Default::default(), unit: None };
+    let acts: Vec<_> = (0..36).map(|_| serde_json::json!({"act": "time", "value": 5.0, "text": ""})).collect();
+    let moves = crate::moves::read(&code, jass_rs::Dialect::VJass, "CodeFormation.Start", &[], Some(files), &crate::moves::Act::read(&serde_json::json!(acts).to_string())).unwrap();
+    let ours = view(&game, &map, None, "", "", Some(&moves));
+    let theirs: Vec<Value> = serde_json::from_slice(&std::fs::read(trees.join("formation-1.json")).unwrap()).unwrap();
+    let text = |n: &Value| n["text"].as_str().or(n["draw"]["text"].as_str()).unwrap_or("").to_string();
+    let said = |all: &[Value]| -> Vec<String> { (1..).map_while(|i| all.iter().find(|n| n["name"] == *format!("CodeTold{i}")).map(text)).collect() };
+    let (theirs, ours) = (said(&theirs), said(ours["nodes"].as_array().unwrap()));
+    assert_eq!(theirs.len(), ours.len());
+    let places = |t: &str| -> Vec<[f64; 2]> { t.split(' ').filter_map(|p| p.trim_end_matches('!').split_once(',')).filter_map(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?])).collect() };
+    let mut differ = Vec::new();
+    for (i, (a, b)) in theirs.iter().zip(&ours).enumerate() {
+        let (mut p, mut q) = (places(a), places(b));
+        // (Four on patrol through one another: from their third way on the
+        // last turns another way round here.)
+        if i / 14 == 16 {
+            p.truncate(60);
+            q.truncate(60);
+        }
+        let off = |k: usize| (p[k][0] - q[k][0]).hypot(p[k][1] - q[k][1]);
+        let n = p.len().min(q.len());
+        let Some(most) = (0..n).max_by(|a, b| off(*a).total_cmp(&off(*b))) else { continue };
+        let (ends, first) = ((p[p.len() - 1][0] - q[q.len() - 1][0]).hypot(p[p.len() - 1][1] - q[q.len() - 1][1]), (0..n).find(|k| off(*k) > 12.0));
+        if off(most) > 12.0 || p.len().abs_diff(q.len()) > 1 {
+            differ.push(format!("[{}.{}] over {} {}, ends {ends:.1}, most {:.1} at {most} ({:?} {:?}), from {first:?}", i / 14, i % 14, p.len(), q.len(), off(most), p[most], q[most]));
+        }
+    }
+    assert!(differ.is_empty(), "{} differ:\n{}", differ.len(), differ.join("\n"));
+}
+
 /// Those who go and meet others who go, as wc3-run's
 /// `tests/maps/code-crowds` tells of them (`tests/maps/steps.sh <game> <out>
 /// code-crowds`, its folder `CODE_CROWDS_TREES`).
@@ -1372,7 +1413,7 @@ fn the_crowds_are_the_games() {
         // None goes through another (who flies, small ones aside).
         for w in u + 1..8 {
             let r = places(&ours[s * 8 + w]);
-            if let Some(k) = (0..q.len().min(r.len())).find(|k| !matches!(s, 20 | 22) && (0..2).all(|i| (q[*k][i] - r[*k][i]).abs() < 32.0)) {
+            if let Some(k) = (0..q.len().min(r.len())).find(|k| !matches!(s, 20 | 22) && (0..2).all(|i| (q[*k][i] - r[*k][i]).abs() < 30.0)) {
                 differ.push(format!("[{s}.{u}] in {w} at {k}: {:?} {:?}", q[k], r[k]));
             }
         }

@@ -1674,8 +1674,8 @@ strike out what's done:
 
 1. ~~Walking: turns that take time, in an arc; stopping some 10 short of the
    goal as the game does.~~
-2. A group's order: its formation, one pace for all (Game.dll's
-   `CPrCluster`, 0x6F490FC0).
+2. ~~A group's order: its formation, one pace for all (Game.dll's
+   `CPrCluster`, 0x6F490FC0).~~
 3. A building made on another put aside; waygates in the search for a way.
 4. Trees: chopped, harmed by units; orders on destructables; what they drop.
 5. Fights: missed and critical hits, bounces and lines of missiles, auras on
@@ -2113,11 +2113,13 @@ laboratory's Reveal is grey with units near.
   does dead till the time goes on. Checked: `code-ways` (`CODE_WAYS_TREES`):
   each place the same; the ways within a cell or so, the time within 0.4 s.
   It looks from each corner again for how far on it sees, with those who
-  stand there then. Not there: a group's
-  order keeps no formation; a building made on another isn't put aside; waygates.
+  stand there then. The wide way's points are cells' middles; its next
+  part's looked for within 0.98 of a cell of this one's end. Not there: a
+  building made on another isn't put aside; waygates.
   **How they turn** (`moves.turns.rs`, `moves.soft.rs`): a tick (0.03 s, the
   game's clock of sums truncated) at a time, in Game.dll's software floats,
-  bit for bit: the velocity kept, its way turned by `turnRate` at most,
+  bit for bit (now and then, some 327 ticks apart, less later, a tick lasts
+  0.035 s by those sums): the velocity kept, its way turned by `turnRate` at most,
   standing while it has more than `propWin` to turn; there within 0.49 of a
   cell. The body after it by `orientInterp`. Checked: `code-turns`
   (`CODE_TURNS_TREES`, 44 scenes, tick by tick); the running game's numbers
@@ -2135,7 +2137,20 @@ laboratory's Reveal is grey with units near.
   scenes: head on, across, from behind, in a gap, a corridor, to one place):
   when and where each ends, none goes through another; three against three
   only that they end. By the probe 12 scenes of 24 are the game's all along,
-  8 more within 3 units.
+  8 more within 3 units. A wall or a tree it would touch is as one who
+  stands. A player's searches have 1100 looks in two ticks, who's over waits
+  in line. Who waits still turns to where it's told to go.
+  **Groups** (`moves.groups.rs`, Game.dll's `CPrCluster`): the first 12 of a
+  group told to go to a place. Those within 40 cells of one another by the
+  way go together, at the slowest's pace, to places in rows by their types'
+  `formation`; those who belong behind are held till the ones before them are
+  ahead, 99 ticks at most. On a long way the whole row goes by its points.
+  They don't see one another as they set off (65 ticks), and wait for one
+  another when they meet, never go round. A patrol has no formation: each by
+  itself. `GroupAddUnit`'s order there: heroes first, by type, then as made.
+  Checked: `code-formation` (`CODE_FORMATION_TREES`, 22 scenes, 93 units,
+  each within 12 units all along). Not as there: four on patrol through one
+  another, two of them from their third way on.
   **The camera** (`moves.camera.rs`): put, panned, its fields, bounds,
   setups (`gg_cam_...` of `war3map.w3c` too), after a unit; where it looks,
   where it's at. As 1.26a: places are asked as of the last picture, fields

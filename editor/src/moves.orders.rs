@@ -260,7 +260,7 @@ impl Run<'_> {
             self.note(line, &format!("{name} isn't followed here: the units stay as they were"));
             return Some(None);
         }
-        let all = match first {
+        let mut all = match first {
             Some(Val::Unit(u)) => vec![u],
             Some(Val::Null) => return Some(Some(Val::Bool(false))),
             Some(Val::Group(g)) if group && self.group_of(g).is_some() => self.group_of(g)?,
@@ -295,9 +295,16 @@ impl Run<'_> {
                 return Some(None);
             }
         };
-        let mut any = false;
-        for u in all {
-            any |= self.give(u, id, at, line);
+        if group {
+            // (The game tells no more of it.)
+            all.truncate(super::groups::MOST);
+        }
+        let (mut any, given) = (false, self.orders.given);
+        for u in &all {
+            any |= self.give(*u, id, at, line);
+        }
+        if group {
+            self.forms(&all, given);
         }
         // (The game's own answer, though it's done.)
         Some(Some(Val::Bool(any && !(id == SMART && matches!(at, At::Point(_))))))
@@ -678,7 +685,7 @@ impl Run<'_> {
                 Stage::There => return None,
                 Stage::Turning(t) | Stage::Casting(t) | Stage::Ending(t) => t,
                 Stage::Going => {
-                    let speed = map.walks(&self.units.all[*u]);
+                    let speed = self.pace(map, *u);
                     let left = self.way_left(*u, d);
                     if left <= 0.0 { if d.of.is_none() && d.item.is_some() { now.max(d.from) } else { now } } else if speed > 0.0 { now.max(d.from) + left / speed } else { return None }
                 }
@@ -690,7 +697,7 @@ impl Run<'_> {
 
     pub(super) fn goal(&self, u: usize, d: &Doing) -> [f64; 2] {
         match d.at {
-            At::Point(p) => self.on_map(p),
+            At::Point(p) => self.slot(u).filter(|s| s.n == d.n).map_or_else(|| self.on_map(p), |s| s.at),
             At::Unit(w) => self.units.all[w].at,
             At::Item(i) => self.item(i).at,
             At::Nothing => self.units.all[u].at,
@@ -732,7 +739,7 @@ impl Run<'_> {
     fn all_go(&mut self, map: &Map, was: f64, then: f64) {
         let going: Vec<(usize, Doing)> = self.orders.doing.iter().filter(|(u, _)| !self.attacks(**u)).filter(|(_, d)| matches!(d.stage, Stage::Going) || matches!(d.stage, Stage::There) && matches!(d.at, At::Unit(_))).map(|(u, d)| (*u, d.clone())).collect();
         // (Those after one they attack too.)
-        let speed = |u: usize| map.walks(&self.units.all[u]);
+        let speed = |u: usize| self.pace(map, u);
         let mut all: Vec<Goes> = self.chased(map).into_iter().map(|(u, goal, near, from, to)| Goes { u, goal, near, to, from, speed: speed(u) }).collect();
         all.extend(going.iter().map(|(u, d)| Goes { u: *u, goal: self.goal(*u, d), near: d.near, to: if let At::Unit(w) = d.at { Some(w) } else { None }, from: d.from, speed: speed(*u) }));
         self.go_all(map, all, was, then);
@@ -789,8 +796,13 @@ impl Run<'_> {
             (Stage::Going, None) if d.item.is_some() => return self.there_with(&map, u, &d, line),
             (Stage::Going, None) => match (d.at, d.back) {
                 (At::Point(p), Some(back)) => {
+                    self.orders.given += 1;
+                    let n = self.orders.given;
                     if let Some(d) = self.orders.doing.get_mut(&u) {
-                        (d.at, d.back) = (At::Point(back), Some(p));
+                        // (Back the tick after, as if told anew; one that gave up: once
+                        // that tick's over.)
+                        (d.at, d.back, d.n) = (At::Point(back), Some(p), n);
+                        d.from = super::meets::sets_off(self.timers.clock + 0.999 * super::meets::TICK);
                     }
                     return;
                 }
@@ -862,8 +874,8 @@ impl Run<'_> {
         // The game's own are to all selected, an ability's to one kind.
         let all: Vec<usize> = self.units.selected().iter().copied().filter(|u| self.owner(*u) == me && (button.starts_with("Cmd") || self.alike(*u, turn))).collect();
         self.orders.by_hand = true;
-        let mut any = false;
-        for u in all {
+        let (mut any, given) = (false, self.orders.given);
+        for u in all.iter().copied() {
             any |= self.give(u, id, at, 0);
             // (One caster, but what's turned on and off is all theirs.)
             if any && !button.starts_with("Cmd") && !map.toggled(button) {
@@ -871,6 +883,7 @@ impl Run<'_> {
             }
         }
         self.orders.by_hand = false;
+        self.forms(&all, given);
         (!any).then_some("it can't: its mana, its cooldown, its target or its price")
     }
 }

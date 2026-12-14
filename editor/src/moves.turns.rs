@@ -53,6 +53,14 @@ pub(super) struct Goer {
     pub(super) tick: i64,
     /// How many corners it's gone to.
     pub(super) corner: usize,
+    /// The end of its way's part (in cells): near it it goes there no more.
+    pub(super) till: Option<Point2>,
+}
+
+/// So near the end of its way's part the next's looked for: 0.49 of a square
+/// of two cells.
+pub(super) fn nears(at: Point2, end: Point2) -> bool {
+    soft::near([0, 1].map(|i| ((end[i] - at[i]) / 2.0) as f32), 0.49, false)
 }
 
 fn apart(from: f64, to: f64) -> f64 {
@@ -117,7 +125,7 @@ impl Goer {
                 return;
             }
             let (by, turn) = self.sees(to);
-            if soft::near(by, 0.49, goal) {
+            if soft::near(by, 0.49, goal) || self.till.is_some_and(|t| nears(self.cells(self.at).map(f64::from), t)) {
                 return;
             }
             if self.ticks > MOST {

@@ -415,7 +415,10 @@ impl Cells {
                 s.come(next, n, node.cost + cost, about(at, b), b);
             }
         }
-        self.looks.set(looks);
+        // (The first part's are told of.)
+        if self.looks.get() == 0 {
+            self.looks.set(looks);
+        }
         let whole = found.is_some();
         let end = found.or(s.nearest.map(|n| n.1)).unwrap_or(0);
         if end == 0 && found.is_none() {
@@ -433,7 +436,7 @@ impl Cells {
 
     /// By the free squares, as big as they are: from the goal back, in
     /// squares of two.
-    fn far(&self, who: &Who, from: Point2, goal: Point2) -> Vec<Point2> {
+    fn far(&self, who: &Who, from: Point2, goal: Point2, looks: usize) -> Vec<Point2> {
         let Some(squares) = self.squares.get(&who.by) else { return vec![goal] };
         let [from, goal] = [from, goal].map(|p| p.map(|v| v / 2.0));
         let (a, b) = (cell(from), cell(goal));
@@ -450,7 +453,7 @@ impl Cells {
         w.s.nodes[start].left = wide(a, b);
         w.s.push(start);
         let mut found = None;
-        for _ in 0..WIDE_LOOKS {
+        for _ in 0..looks {
             let Some((n, turn)) = w.s.pop() else { break };
             if w.s.nodes[n].turn != turn {
                 continue;
@@ -466,7 +469,8 @@ impl Cells {
         if found.is_none() && last == start {
             return vec![from];
         }
-        let middle = if w.two { 1.0 } else { 0.5 };
+        // (A cell's middle, not the square's.)
+        let middle = if w.two { 1.25 } else { 0.75 };
         let point = |n: &Node| {
             n.at.map(|c| {
                 let ends = c == ((c >> n.level) << n.level) + (1 << n.level) - 1;
@@ -481,6 +485,34 @@ impl Cells {
             way[0] = goal;
         }
         way
+    }
+
+    /// The points those who go together go by; the goal last.
+    pub(super) fn points(&mut self, who: &Who, from: Point2, goal: Point2) -> Vec<Point2> {
+        self.squares(who.by);
+        let found = Found { far: self.far(who, from, goal, WIDE_LOOKS), ..Found::default() };
+        let mut i = found.far.len() - 1;
+        let mut out = Vec::new();
+        while i > 0 {
+            i = found.next(i);
+            out.push(if i > 0 { found.far[i].map(|v| v * 2.0) } else { goal });
+        }
+        if out.is_empty() { vec![goal] } else { out }
+    }
+
+    /// How far it is by the way from one place to another, if it's found in
+    /// so many looks; else the nearest to it come to.
+    pub(super) fn between(&mut self, who: &Who, from: Point2, goal: Point2, looks: usize) -> Result<f64, Point2> {
+        self.squares(who.by);
+        let way = self.far(who, from, goal, looks);
+        if way[0].map(|v| v * 2.0) != goal && way[0] != goal {
+            return Err(way[0].map(|v| v * 2.0));
+        }
+        // (In squares of two, each part's whole ones.)
+        if way.len() < 2 {
+            return Ok((far(from, goal) / 2.0).floor() * 2.0);
+        }
+        Ok(way.windows(2).map(|w| far(w[0], w[1]).floor()).sum::<f64>() * 2.0)
     }
 
     /// Straight from one place so far to another, by the cell.
@@ -508,10 +540,11 @@ impl Cells {
     /// there, or to what it goes to? `kept`: one found before, which of its
     /// corners it's gone to, how it's gone on. `goes`' second: a tick it
     /// stands, turning to it.
-    pub(super) fn way(&mut self, who: &Who, from: Point2, goal: Point2, to: &To, kept: Option<Kept>, goes: &mut dyn FnMut(Point2, bool) -> Point2) -> (bool, Found) {
+    pub(super) fn way(&mut self, who: &Who, from: Point2, goal: Point2, to: &To, kept: Option<Kept>, goes: &mut dyn FnMut(Point2, Option<Point2>) -> Point2) -> (bool, Found) {
         self.squares(who.by);
+        self.looks.set(0);
         let mut at = from;
-        let mut found = Found { far: kept.map_or_else(|| self.far(who, from, goal), |k| k.found.far.clone()), ..Found::default() };
+        let mut found = Found { far: kept.map_or_else(|| self.far(who, from, goal, WIDE_LOOKS), |k| k.found.far.clone()), ..Found::default() };
         let mut part = None;
         let mut i = found.far.len() - 1;
         let mut same = false;
@@ -521,18 +554,13 @@ impl Cells {
             let p = &was.parts[p];
             i = p.i;
             match on {
-                On::To if k == STOOD => {}
                 On::To => part = Some((p.clone(), k)),
                 On::Anew => same = true,
-                On::Past if k > 0 && k != STOOD => part = Some((p.clone(), self.pulled(who, at, &p.way, k, to))),
+                // (So near the part's end: the next.)
+                On::Past if i > 0 && super::turns::nears(at, found.far[i].map(|v| v * 2.0)) => {}
+                On::Past if k > 0 => part = Some((p.clone(), self.pulled(who, at, &p.way, k, to))),
                 On::Past if k == 0 && (i == 0 || p.whole) => return (p.whole, found),
-                // (The next search is a tick after.)
-                On::Past if k == STOOD => {}
-                On::Past => {
-                    at = goes(p.way[0], true);
-                    found.parts.push(p.clone());
-                    found.corners.push((0, STOOD));
-                }
+                On::Past => {}
             }
         }
         loop {
@@ -541,32 +569,27 @@ impl Cells {
                     i = found.next(i);
                 }
                 let there = if i > 0 { found.far[i].map(|v| v * 2.0) } else { goal };
-                let (mut way, clear, all) = self.near(who, at, there, to);
-                // (On the way: the cell's middle.)
-                if i > 0 {
-                    way[0] = cell(way[0]).map(|c| c as f64 + 0.5);
-                }
+                let (way, clear, all) = self.near(who, at, there, to);
                 let whole = all && (i == 0 || cell(way[0]) != cell(there));
                 let k = if clear { 0 } else { way.len().saturating_sub(2) };
                 (Part { i, way, whole }, k)
             });
             let n = found.parts.len();
+            let till = (i > 0).then(|| found.far[i].map(|v| v * 2.0));
             loop {
                 found.corners.push((n, k));
-                at = goes(p.way[k], false);
-                if k == 0 {
+                at = goes(p.way[k], till);
+                if k == 0 || till.is_some_and(|t| super::turns::nears(at, t)) {
                     break;
                 }
                 k = self.pulled(who, at, &p.way, k, to);
             }
-            let (whole, end) = (p.whole, p.way[0]);
+            let whole = p.whole;
             found.parts.push(p);
             // (It touches what it goes to.)
             if i == 0 || whole {
                 return (whole, found);
             }
-            at = goes(end, true);
-            found.corners.push((n, STOOD));
         }
     }
 
@@ -589,9 +612,6 @@ pub(super) struct Found {
     parts: Vec<Part>,
     corners: Vec<(usize, usize)>,
 }
-
-/// A corner one stood a tick at: the next part's looked for from there.
-const STOOD: usize = usize::MAX;
 
 /// How a way found is gone on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -625,6 +645,11 @@ impl Found {
     pub(super) fn part_end(&self, nth: usize) -> Option<Point2> {
         let p = &self.parts[self.corners.get(nth.checked_sub(1)?)?.0];
         (p.i > 0).then_some(p.way[0])
+    }
+
+    /// Which part a corner's in: by which of the wide way's points it ends at.
+    pub(super) fn part_of(&self, nth: usize) -> Option<usize> {
+        Some(self.parts[self.corners.get(nth.checked_sub(1)?)?.0].i)
     }
 
     /// Which of the wide way's points is looked for next.

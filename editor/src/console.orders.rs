@@ -45,6 +45,11 @@ impl Map {
         f64::from(self.number(Kind::Unit, &u.placed().id, "collision"))
     }
 
+    /// Its rank in a group that goes together: 0 goes first.
+    pub(crate) fn formation(&self, u: &Stands) -> usize {
+        (self.number(Kind::Unit, &u.placed().id, "formation") as usize).min(15)
+    }
+
     /// Has it a rally point?
     pub(crate) fn rallies(&self, u: &Stands) -> bool {
         let id = &u.placed().id;
