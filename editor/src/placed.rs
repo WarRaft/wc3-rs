@@ -512,7 +512,9 @@ impl Objects {
     }
 
     /// What the ray from `origin` along `dir` (cells, layers) meets
-    /// first, by the box of each thing's model.
+    /// first: a doodad or a destructable by its model's triangles (a
+    /// wall's arch doesn't hide what's seen through it), a unit or an
+    /// item by its model's box (easier to hit); the box first for each.
     pub fn pick(&self, origin: [f32; 3], dir: [f32; 3]) -> Option<&Thing> {
         let mut best: Option<(f32, &Thing)> = None;
         for t in &self.things {
@@ -539,12 +541,68 @@ impl Objects {
                 near = near.max(a.min(b));
                 far = far.min(a.max(b));
             }
-            if far >= near.max(0.0) && best.is_none_or(|(t0, _)| near.max(0.0) < t0) {
-                best = Some((near.max(0.0), t));
+            if far < near.max(0.0) || best.is_some_and(|(t0, _)| near.max(0.0) >= t0) {
+                continue;
+            }
+            let at = if matches!(t.kind, Kind::Doodad | Kind::Destructable) && m.geosets.iter().any(|g| !g.indices.is_empty()) {
+                // The ray's parameter is the same in the model's space.
+                match triangles_hit(m, o, d) {
+                    Some(at) => at,
+                    None => continue,
+                }
+            } else {
+                near.max(0.0)
+            };
+            if best.is_none_or(|(t0, _)| at < t0) {
+                best = Some((at, t));
             }
         }
         best.map(|(_, t)| t)
     }
+}
+
+/// Where along the ray (`o + t·d`, the model's space) it first meets a
+/// triangle of the model's geosets (either side), if it does.
+fn triangles_hit(m: &Model, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut best: Option<f32> = None;
+    for g in &m.geosets {
+        let p = |i: u16| {
+            let k = i as usize * 3;
+            [g.positions[k], g.positions[k + 1], g.positions[k + 2]]
+        };
+        for tri in g.indices.chunks_exact(3) {
+            if tri.iter().any(|&i| i as usize * 3 + 2 >= g.positions.len()) {
+                continue;
+            }
+            // Möller–Trumbore.
+            let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let h = cross(d, e2);
+            let det = dot(e1, h);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let f = 1.0 / det;
+            let s = sub(o, a);
+            let u = f * dot(s, h);
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = cross(s, e1);
+            let v = f * dot(d, q);
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let t = f * dot(e2, q);
+            if t >= 0.0 && best.is_none_or(|b| t < b) {
+                best = Some(t);
+            }
+        }
+    }
+    best
 }
 
 /// The kinds by their code in an instance.

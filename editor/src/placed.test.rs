@@ -188,3 +188,22 @@ fn a_random_object_is_world_editors_question_mark() {
     let (none, _) = Game::open(&[]);
     assert_eq!(random_art(&none), RandomArt { model: None, scales: [2.5, 5.0, 1.5] });
 }
+
+/// A doodad is picked by its triangles: through the empty part of a
+/// big model's box (an arch's opening) the one behind it is met.
+#[test]
+fn a_doodad_is_picked_by_its_triangles_not_its_box() {
+    let tri = |z: f32| Geoset { positions: vec![-1.0, -1.0, z, 1.0, -1.0, z, -1.0, 1.0, z], indices: vec![0, 1, 2], ..Default::default() };
+    // In front (higher): a box 0..10 wide, its one triangle in a corner.
+    let arch = Model { geosets: vec![Geoset { positions: vec![0.0, 0.0, 5.0, 1.0, 0.0, 5.0, 0.0, 1.0, 5.0, 10.0, 10.0, 0.0], indices: vec![0, 1, 2], ..Default::default() }], min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 5.0], instances: vec![0.0; INSTANCE], ..Default::default() };
+    let mut brick = Model { geosets: vec![tri(0.0)], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances: vec![0.0; INSTANCE], ..Default::default() };
+    brick.instances[..7].copy_from_slice(&[5.0, 5.0, -3.0, 0.0, 1.0, 1.0, 1.0]);
+    let mut arch = arch;
+    arch.instances[4..7].copy_from_slice(&[1.0, 1.0, 1.0]);
+    let thing = |model, index| Thing { kind: Kind::Doodad, id: Rawcode(*b"LTlt"), index, player: None, world: [0.0; 3], model, instance: 0 };
+    let o = Objects { models: vec![arch, brick], things: vec![thing(0, 0), thing(1, 1)], ..Default::default() };
+    // Down through the arch's box where it has nothing: the brick.
+    assert_eq!(o.pick([5.0, 5.0, 10.0], [0.0, 0.0, -1.0]).unwrap().index, 1);
+    // Down onto the arch's triangle: the arch.
+    assert_eq!(o.pick([0.2, 0.2, 10.0], [0.0, 0.0, -1.0]).unwrap().index, 0);
+}
