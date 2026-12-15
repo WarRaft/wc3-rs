@@ -153,17 +153,41 @@ impl Types {
                     fields = objects.get(&id).cloned().unwrap_or(fields);
                 }
                 for m in o.sets.iter().flat_map(|s| &s.mods) {
-                    // A doodad's per variation fields: its first's.
-                    if m.level > 1 {
+                    // (Version 1's copies, `dvr2`, have no key: the first's.)
+                    let first = |_: &&_| *kind == Kind::Doodad && m.level == 0;
+                    let Some(f) = meta
+                        .get(m.field)
+                        .filter(|f| !f.key.is_empty())
+                        .or_else(|| meta.get(parser_rs::bin::Rawcode([m.field.0[0], m.field.0[1], m.field.0[2], b'1'])).filter(first))
+                        .filter(|f| !f.key.is_empty())
+                    else {
+                        continue;
+                    };
+                    let key = f.key.to_ascii_lowercase();
+                    // A doodad's colour, one a variation: the table's
+                    // column of two digits (`vertr01`). Version 1 has no
+                    // levels: the id's last digit (`dvr2`, `dvr0` the tenth).
+                    let variation = (*kind == Kind::Doodad && f.levels && key.starts_with("vert")).then(|| {
+                        let n = match (m.level, m.field.0[3]) {
+                            (0, b'0') => 10,
+                            (0, c @ b'1'..=b'9') => (c - b'0').into(),
+                            (level, _) => level.max(1),
+                        };
+                        format!("{key}{n:02}")
+                    });
+                    // Other fields with levels: the first's.
+                    if m.level > 1 && variation.is_none() {
                         continue;
                     }
-                    let Some(f) = meta.get(m.field).filter(|f| !f.key.is_empty()) else { continue };
                     let value = match &m.value {
                         Value::Int(i) => i.to_string(),
                         Value::Real(f) | Value::Unreal(f) => f.to_string(),
                         Value::Str(s) => s.clone(),
                     };
-                    let key = f.key.to_ascii_lowercase();
+                    if let Some(key) = variation {
+                        fields.insert(key, value);
+                        continue;
+                    }
                     // A level's is its own column (`dataa1`).
                     if f.levels && fields.contains_key(&format!("{key}1")) {
                         fields.insert(format!("{key}1"), value);

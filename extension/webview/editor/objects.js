@@ -536,6 +536,10 @@ void main() {
                             gl.uniform1i(p.u_texanim, m.anim && l.texanim >= 0 && l.texanim < m.anim.texanims ? m.anim.bones * 4 + m.anim.geosets + l.texanim * 2 : -1)
                             gl.uniform1i(p.u_cutout, l.filterMode === 1 ? 1 : 0)
                             gl.uniform1i(p.u_unshaded, l.shading & 1 ? 1 : 0)
+                            // One-sided but with the layer's 0x10, as the game:
+                            // a room's walls seen through from outside.
+                            if (l.shading & 0x10) gl.disable(gl.CULL_FACE)
+                            else gl.enable(gl.CULL_FACE)
                             gl.uniform1i(p.u_hd, l.hd ? 1 : 0)
                             if (l.hd) {
                                 const own = (i, none) => (i >= 0 ? this.textures[i] : null) ?? none
@@ -553,6 +557,7 @@ void main() {
                 })
             }
             gl.bindVertexArray(null)
+            gl.disable(gl.CULL_FACE)
             gl.disable(gl.BLEND)
             gl.depthMask(true)
             gl.depthFunc(gl.LESS)

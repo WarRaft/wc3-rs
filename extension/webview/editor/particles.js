@@ -137,7 +137,9 @@ void main() {
     // Into the world as the thing stands: scaled, turned, moved.
     vec3 q = p * a_scale;
     vec3 world = placeTurn() * q + a_place.xyz;
-    float halfSize0 = size * a_scale.x;
+    // Its size by the thing's height alone, as the game (DeadSoul's fog,
+    // 2.5 wide and 0.8 high: by its width it's white all over).
+    float halfSize0 = size * a_scale.z;
     if (u_pass == 1) {
         // The tail: back along its velocity now, tail length seconds of it.
         vec3 v = vel;
@@ -154,7 +156,7 @@ void main() {
     bool flatQuad = (int(u_p[11]) & 0x100000) != 0;
     vec3 right = flatQuad ? vec3(1.0, 0.0, 0.0) : u_right;
     vec3 up = flatQuad ? vec3(0.0, 1.0, 0.0) : u_up;
-    float halfSize = size * a_scale.x;
+    float halfSize = size * a_scale.z;
     gl_Position = u_mvp * vec4(world + (corner.x * right + corner.y * up) * halfSize, 1.0);
 }`
 

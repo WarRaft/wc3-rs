@@ -12,8 +12,16 @@ use crate::protocol::{CliffsMsg, ConstantMsg, GroundMsg, IconEntry, LightMsg, Ma
 use crate::terrain::{Draw, Grounds};
 use crate::tileset::Tileset;
 
+/// The fog as the page has it: style, start, end, density, red, green,
+/// blue, alpha; `None` off.
+type Fog = Option<(i32, f32, f32, f32, [u8; 4])>;
+/// See [`Session::look`].
+type Look = ([u8; 4], char, Fog);
+
 /// A project's map, open.
 pub struct Session {
+    /// What of the info the page has ([`look`](Self::look)).
+    look_sent: Look,
     /// Where a `Save` puts the files none of the roots has (`SaveInto`):
     /// without one, it asks (`ServerMsg::Missing`).
     pub save_into: Option<PathBuf>,
@@ -171,7 +179,8 @@ impl Session {
             }
             None => None,
         };
-        Ok(Session {
+        let mut session = Session {
+            look_sent: ([255; 4], ' ', None),
             save_into: None,
             missing: Default::default(),
             saved_before: Vec::new(),
@@ -204,7 +213,9 @@ impl Session {
             clipboard: Vec::new(),
             group_drag: None,
             constants: [None, None],
-        })
+        };
+        session.look_sent = session.look();
+        Ok(session)
     }
 
     /// `text` with its `TRIGSTR_`s replaced by the map's strings.
@@ -348,10 +359,20 @@ impl Session {
         match &self.tileset.water {
             Some(w) => {
                 let (frames, error) = crate::textures::water(&self.game, &w.texture, w.count);
-                WaterMsg { rate: w.rate, colors: w.colors, frames, error }
+                // As the game (Game.dll 0x6F752AB0): the depth's colour
+                // times the map's, each channel.
+                let tint = self.water_tint();
+                let colors = w.colors.map(|c| std::array::from_fn(|k| (c[k] as u32 * tint[k] as u32 / 255) as u8));
+                WaterMsg { rate: w.rate, colors, frames, error }
             }
             None => WaterMsg { error: "No water for this tileset in TerrainArt\\Water.slk.".into(), ..Default::default() },
         }
+    }
+
+    /// The water's colour of the map's info ("use water tinting color",
+    /// the flag 0x10000); white without it.
+    fn water_tint(&self) -> [u8; 4] {
+        self.info.as_ref().filter(|i| i.flags & 0x1_0000 != 0).map_or([255; 4], |i| i.water_color)
     }
 
     /// All of the map drawn again on the page as it is (its size or
@@ -594,14 +615,23 @@ impl Session {
     /// (`war3map.shd`), the fog (when the map's options use it, the
     /// colour stored blue, green, red, alpha).
     pub fn light(&self) -> LightMsg {
-        let letter = self.info.as_ref().map(|i| i.light_tileset).filter(|l| *l != 0).unwrap_or(self.terrain.tileset) as char;
-        let (terrain, units, notes) = crate::light::load(&self.game, letter);
+        let (terrain, units, notes) = crate::light::load(&self.game, self.light_letter());
         let shadows = self.shadows.as_ref().map(|s| crate::overlays::Grid { width: s.width, height: s.height, data: s.cells.clone() }).unwrap_or_default();
-        let fog = self.info.as_ref().filter(|i| i.flags & 0x2000 != 0 && i.fog.style != 0).map(|i| {
+        LightMsg { terrain: terrain.samples, units: units.samples, shadows, fog: self.fog(), notes }
+    }
+
+    /// The tileset whose light the map is in: its info's, else its
+    /// terrain's.
+    fn light_letter(&self) -> char {
+        self.info.as_ref().map(|i| i.light_tileset).filter(|l| *l != 0).unwrap_or(self.terrain.tileset) as char
+    }
+
+    /// The map's fog, when it's on.
+    fn fog(&self) -> Fog {
+        self.info.as_ref().filter(|i| i.flags & 0x2000 != 0).map(|i| {
             let [b, g, r, a] = i.fog.color;
             (i.fog.style, i.fog.start_z, i.fog.end_z, i.fog.density, [r, g, b, a])
-        });
-        LightMsg { terrain: terrain.samples, units: units.samples, shadows, fog, notes }
+        })
     }
 
     /// What the terrain palette offers: the tileset's ground textures
@@ -714,7 +744,7 @@ impl Session {
             crate::edit::Snapshot::Info(_) => {
                 out.push(self.info_msg());
                 out.push(self.map_msg());
-                out.extend(self.data_set_changed());
+                out.extend(self.info_changed());
                 out.push(ServerMsg::Overlays(self.overlays()));
             }
             crate::edit::Snapshot::Many(all) => {
@@ -1223,7 +1253,7 @@ impl Session {
             if taken.contains(&"war3map.w3i") {
                 out.push(self.info_msg());
                 out.push(self.map_msg());
-                out.extend(self.data_set_changed());
+                out.extend(self.info_changed());
             }
             for book in crate::constants::BOOKS {
                 // (The interface's texts often the map's strings.)
@@ -1409,7 +1439,7 @@ impl Session {
             _ => self.place_objects(),
         };
         if name == "war3map.w3i" {
-            out.extend(self.data_set_changed());
+            out.extend(self.info_changed());
         }
         out.extend(self.sync_docs());
         out.push(ServerMsg::State(self.state(String::new())));
@@ -2536,8 +2566,8 @@ impl Session {
                 "fog_style" => {
                     tft_only()?;
                     let v = int(value)?;
-                    if !(0..=3).contains(&v) {
-                        return Err("a fog style is 0 to 3".into());
+                    if !(0..=2).contains(&v) {
+                        return Err("a fog style is 0 to 2".into());
                     }
                     info.fog.style = v;
                 }
@@ -2748,9 +2778,33 @@ impl Session {
         self.edits.record(crate::edit::Snapshot::Info(Box::new(before)));
         // (The overlays: the bounds' lines.)
         let mut out = vec![self.info_msg(), self.map_msg(), ServerMsg::Overlays(self.overlays())];
-        out.extend(self.data_set_changed());
+        out.extend(self.info_changed());
         out.push(ServerMsg::State(self.state(String::new())));
         out
+    }
+
+    /// What follows the map's info, once changed (an edit, an undo, its
+    /// file): the game data set, then the light and the fog, the water's
+    /// colour, each told when it's another than `look_sent`.
+    fn info_changed(&mut self) -> Vec<ServerMsg> {
+        let mut out = self.data_set_changed();
+        let look = self.look();
+        if look != self.look_sent {
+            if look.0 != self.look_sent.0 {
+                out.push(ServerMsg::Water(self.water()));
+            }
+            if (look.1, &look.2) != (self.look_sent.1, &self.look_sent.2) {
+                out.push(ServerMsg::Light(self.light()));
+            }
+            self.look_sent = look;
+        }
+        out
+    }
+
+    /// What of the map's info the view is drawn by: the water's colour,
+    /// the light's tileset, the fog.
+    fn look(&self) -> Look {
+        (self.water_tint(), self.light_letter(), self.fog())
     }
 
     /// The map's info may name another game data set now (itself, or by

@@ -52,3 +52,25 @@ fn a_skins_art_over_the_table_its_hd_when_asked() {
     t.hd = true;
     assert_eq!(t.get(Kind::Doodad, "YOgr", "file"), Some("Doodads\\GraveHD"));
 }
+
+/// A map's doodad coloured by variation: each variation its own, not the
+/// first's for all, nor only where the table's column stood.
+#[test]
+fn a_doodads_colours_by_variation() {
+    use parser_rs::bin::Rawcode;
+    use w3abdhqtu_rs::{Mod, Object, Set};
+    let dir = TestDir::new("types-variations");
+    dir.write("Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "numVar", "vertR01", "vertR02"], &["LTrc", "3", "255", "255"]]));
+    dir.write("Doodads/DoodadMetaData.slk", &testdir::slk(&[&["ID", "field", "repeat", "displayName", "type"], &["dvr1", "vertR", "10", "X", "int"]]));
+    let colour = |field: &[u8; 4], level, v| Mod { field: Rawcode(*field), level, column: 0, value: Value::Int(v), end: Rawcode::NONE };
+    let object = |id: &[u8; 4], mods| Object { base: Rawcode(*b"LTrc"), id: Rawcode(*id), sets: vec![Set { flags: 0, mods }] };
+    let mut data = w3abdhqtu_rs::ObjectData::new(Kind::Doodad);
+    data.customs.push(object(b"D000", vec![colour(b"dvr1", 1, 150), colour(b"dvr1", 3, 50)]));
+    data.customs.push(object(b"D001", vec![colour(b"dvr2", 0, 70), colour(b"dvr0", 0, 80)]));
+    let lookup = wc3_server::game::Lookup { roots: vec![dir.path().to_path_buf()], ..Default::default() };
+    let mut t = Types::load(&lookup.open().0);
+    t.apply(&HashMap::from([(Kind::Doodad, data)]));
+    let of = |id: &str, n: &str| t.number(Kind::Doodad, id, &format!("vertR{n}"));
+    assert_eq!([of("D000", "01"), of("D000", "02"), of("D000", "03")], [Some(150.0), Some(255.0), Some(50.0)]);
+    assert_eq!([of("D001", "01"), of("D001", "02"), of("D001", "10")], [Some(255.0), Some(70.0), Some(80.0)]);
+}

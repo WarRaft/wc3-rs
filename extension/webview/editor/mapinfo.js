@@ -25,7 +25,7 @@ const EditorMapInfo = (() => {
     const FORCE_FLAGS = [[0x1, 'Allied'], [0x2, 'Allied victory'], [0x8, 'Share vision'], [0x10, 'Share unit control'], [0x20, 'Share advanced unit control']]
     const KINDS = [[1, 'User'], [2, 'Computer'], [3, 'Neutral'], [4, 'Rescuable']]
     const RACES = [[0, 'Selectable'], [1, 'Human'], [2, 'Orc'], [3, 'Undead'], [4, 'Night Elf']]
-    const FOG = [[0, 'None'], [1, 'Linear'], [2, 'Exponential'], [3, 'Exponential squared']]
+    const FOG = [[0, 'Linear'], [1, 'Exponential'], [2, 'Exponential squared']]
     /** `input` with its field's name, for the tests. */
     const tag = (input, field) => {
         input.dataset.field = field

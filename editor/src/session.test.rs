@@ -599,6 +599,32 @@ fn the_light_the_shadows_and_the_fog_of_the_map() {
     assert_eq!((l.shadows.width, l.shadows.height, l.shadows.data[0], l.shadows.data[1]), (8, 4, 255, 0));
 }
 
+/// The water's colours by the map's own colour when its info has it on
+/// (0x10000); the view told at once of a change, and of its undo.
+#[test]
+fn the_water_tinted_as_the_map_says() {
+    let dir = TestDir::new("session-water");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let mut info = w3i_rs::parse(&testdir::info()).unwrap();
+    info.water_color = [10, 20, 255, 255];
+    info.flags &= !0x1_0000;
+    dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.tileset.water = Some(crate::tileset::Water { height: 0.0, texture: String::new(), count: 0, rate: 1.0, colors: [[255, 100, 50, 200]; 4], average: None });
+    s.draw();
+    assert_eq!(s.water().colors[0], [255, 100, 50, 200]);
+    let told = |msgs: &[ServerMsg]| msgs.iter().find_map(|m| if let ServerMsg::Water(w) = m { Some(w.colors[3]) } else { None });
+    let on = (info.flags | 0x1_0000).to_string();
+    assert_eq!(told(&s.info_set("flags", &on)), Some([10, 7, 50, 200]));
+    assert_eq!(told(&s.info_set("author", "Someone")), None);
+    let fogged = s.info_set("light_tileset", "N");
+    assert!(fogged.iter().any(|m| matches!(m, ServerMsg::Light(_))) && told(&fogged).is_none());
+    s.undo(false);
+    s.undo(false);
+    assert_eq!(told(&s.undo(false)), Some([255, 100, 50, 200]));
+}
+
 /// A terrain of 32 by 32 cells, Lordaeron's dirt.
 fn terrain_32() -> Vec<u8> {
     let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
@@ -1108,7 +1134,7 @@ fn the_maps_info_shown_set_its_strings_in_war3map_wts_undone_and_saved() {
     assert_eq!(said(&s.info_set("player.0.race", "2")), "");
     assert_eq!(said(&s.info_set("force.0.flags", "3")), "");
     assert_eq!(said(&s.info_set("weather", "RAhr")), "");
-    assert!(said(&s.info_set("fog_style", "7")).contains("0 to 3"));
+    assert!(said(&s.info_set("fog_style", "7")).contains("0 to 2"));
     assert!(said(&s.info_set("fog_color", "300,0,0,0")).contains("r,g,b,a"));
     assert!(said(&s.info_set("player.3.name", "X")).contains("no player 3"));
     assert!(said(&s.info_set("nothing", "X")).contains("no field nothing"));

@@ -86,7 +86,7 @@ fn the_games_words_where_it_has_them() {
     assert_eq!(
         hints(&file(text, Path::new("war3map.w3i")), Path::new("war3map.w3i"), &n, None, 0, 30),
         concat!(
-            r#"[[1,10,"The Frozen Throne"],[2,16,"melee map, use custom forces, 0x80000000"],[3,11,"linear"],"#,
+            r#"[[1,10,"The Frozen Throne"],[2,16,"melee map, use custom forces, 0x80000000"],[3,11,"exponential"],"#,
             r#"[5,8,"Игрок 1"],[6,6,"user"],[7,6,"Орк"],[8,20,"players 2, 3"],"#,
             r#"[10,16,"Союзники, allied victory, shared vision"],[13,11,"unit, Предмет"]]"#
         )

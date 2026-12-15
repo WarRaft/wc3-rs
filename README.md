@@ -2534,6 +2534,8 @@ triggers panel), 7 in step with the rest, 8a animation, 8b particles, 8c
 light, 8d size and tiles, Reforged HD a–f. Open:
 
 - Fog's exponential styles are drawn linear.
+- The lights in the models placed (`LITE`: torches, lamps) don't light
+  what's around them, as the game's and World Editor's do.
 - Research (low priority, [Status](#status) at the top): `war3map.shd`,
   the minimap picture's last error, `.mmp`'s last pixel.
 
@@ -2603,10 +2605,14 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   team colour the average of `TeamColor<nn>.blp`; units on the ground,
   doodads at their height; a type's `maxPitch`/`maxRoll` tilt it
   (`placed::tilt`, as Waric's `G_ApplyObjectTerrainTilt`): below 0 a
-  fixed turn in radians (Diablo III beta's floor bricks: a wall with
+  fixed turn in radians, after the stretch (looked at beside the game on
+  DeadSoul and Black Shield Fortress; Diablo III beta's floor bricks: a wall with
   `maxRoll=-180.64`, 3π/2), above 0 the most it leans with the ground,
   degrees; turned `Rz·Ry·Rx` (`placed::turn`, the page's `placeTurn`,
-  instance floats 16–17). Picking (`Objects::pick`): the box first, then
+  instance floats 16–17). The map's `vertR`/`G`/`B` by variation
+  (`vertr01`...; version 1 `dvr2`). A layer is one-sided but with 0x10, as
+  the game: a room's walls seen through from outside, a mirrored thing
+  (a negative scale) inside out. Picking (`Objects::pick`): the box first, then
   a doodad's or destructable's triangles (through an arch's opening what's
   behind is met), a unit's or item's box. A double click (Select): a
   window by the mouse with where it stands (X, Y, Z, facing, scale) and
@@ -2640,6 +2646,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   path and place (random from number and round; length along x, width
   along y, as Game.dll's +0x4f1a30, not HiveWE), a camera-facing
   square, the game's filter modes; one draw per emitter for all things.
+  A particle's size goes by its thing's z scale alone (checked against
+  the game on DeadSoul's fog, 2.5 × 2.5 × 0.8; by x it was white).
   Tails (`head_or_tail` 1, 2): a quad back along velocity (`tail_length`).
   Model-space emitters (0x80000): a particle follows the emitter;
   otherwise it stays where born with that time's visibility and rate.
@@ -2654,7 +2662,10 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   (direction, colour × intensity, ambient; BGR); a zero-length global
   sequence doesn't move a track (the game's reading; HiveWE's didn't).
   `LITE` of 1800 read (Reforged's day/night models). `war3map.shd` laid
-  on ground and cliffs; the map's fog (linear); time of day (noon; slider;
+  on ground and cliffs; the map's fog (the info's flag 0x2000; style 0 is
+  linear); the water's colours by depth times the map's own (flag
+  0x10000, Game.dll 0x6F752AB0), both told anew when the info changes
+  (`Session::info_changed`); time of day (noon; slider;
   Day cycle: 8 minutes a day as the game), Shadows, Fog.
 - **HD** (e): an HD layer sends normal, ORM, emissive, team colour
   textures and tangents (`TANG`); as HiveWE's `skinned_mesh_hd.frag`: team
