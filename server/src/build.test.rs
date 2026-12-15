@@ -534,6 +534,7 @@ type camerafield extends handle
 type cameramargin extends handle
 globals
     constant placement MAP_PLACEMENT_TEAMS_TOGETHER = ConvertPlacement(0)
+    constant placement MAP_PLACEMENT_USE_MAP_SETTINGS = ConvertPlacement(0)
     constant integer CAMERA_MARGIN_LEFT = 0
     constant integer CAMERA_MARGIN_RIGHT = 1
     constant integer CAMERA_MARGIN_TOP = 2
