@@ -165,6 +165,7 @@ async function steps(only) {
             await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'war3mapImported\\tile_carpet[tile].mdl'})
             const doc = await until(() => vscode.workspace.textDocuments.find(d => /tile_carpet\[tile\]\.mdl$/i.test(d.uri.path)), 'the model opened')
             check(/^\s*(\/\/.*\n\s*)*Version\s*\{/.test(doc.getText()), `its text, MDL (${doc.getText().length} characters)`)
+            await sleep(2000)
             await shot('model-by-data-name')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},

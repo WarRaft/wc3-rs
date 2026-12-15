@@ -586,5 +586,5 @@ void main() {
         }
     }
 
-    return {Objects}
+    return {Objects, INSTANCE}
 })()

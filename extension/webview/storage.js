@@ -24,7 +24,8 @@
     function drawModel(info, body) {
         if (!objects || !info || info.error) return null
         objects.set(EditorProtocol.decode(EditorProtocol.KIND.OBJECTS, body))
-        const one = new Float32Array(16)
+        // `placed::INSTANCE` floats.
+        const one = new Float32Array(EditorObjects.INSTANCE)
         one.set([1, 1, 1], 4)
         one.set([1, 1, 1], 7)
         one.set([1, 0.012, 0.012], 10)

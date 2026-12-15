@@ -339,7 +339,8 @@
     /** The one model where it is, in the player's colour. */
     function place() {
         if (!objects?.models.length) return
-        const one = new Float32Array(16)
+        // `placed::INSTANCE` floats.
+        const one = new Float32Array(EditorObjects.INSTANCE)
         one.set([1, 1, 1], 4)
         one.set([1, 1, 1], 7)
         one.set(TEAMS[state.team][1].map(v => v / 255), 10)
