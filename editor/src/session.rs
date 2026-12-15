@@ -3449,6 +3449,20 @@ impl Session {
         if let Some(name) = self.thing_script_name(file, index) {
             texts.push(("script_name", name));
         }
+        // Its type, for the object editor: the id, the list it's in
+        // (`units`, `items`, `destructables`, `doodads`); none for a
+        // start location's or a random one's.
+        let placed = self.objects.as_ref().and_then(|o| o.things.iter().find(|t| t.index == index as usize && (file == 0) == matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable)));
+        if let Some(t) = placed.filter(|t| t.id.to_string() != crate::placed::START_LOCATION && doo_rs::RandomType::parse(t.id).is_none()) {
+            let list = match t.kind {
+                w3abdhqtu_rs::Kind::Unit => "units",
+                w3abdhqtu_rs::Kind::Item => "items",
+                w3abdhqtu_rs::Kind::Destructable => "destructables",
+                _ => "doodads",
+            };
+            texts.push(("type", t.id.to_string()));
+            texts.push(("type_list", list.to_string()));
+        }
         ThingMsg { file, index, fields: fields.into_iter().map(|(n, v)| (n.to_string(), v)).collect(), texts: texts.into_iter().map(|(n, v)| (n.to_string(), v)).collect() }
     }
 

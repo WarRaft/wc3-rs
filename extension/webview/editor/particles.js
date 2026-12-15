@@ -28,6 +28,18 @@ precision highp float;
 precision highp int;
 layout(location = 3) in vec4 a_place;
 layout(location = 4) in vec3 a_scale;
+layout(location = 11) in vec2 a_tilt;
+// The thing's turn: about z by its angle, then y, then x (the game's
+// pitch and roll: placed::turn), Rz * Ry * Rx.
+mat3 placeTurn() {
+    float cz = cos(a_place.w), sz = sin(a_place.w);
+    float cy = cos(a_tilt.x), sy = sin(a_tilt.x);
+    float cx = cos(a_tilt.y), sx = sin(a_tilt.y);
+    mat3 rz = mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0);
+    mat3 ry = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
+    mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
+    return rz * ry * rx;
+}
 uniform mat4 u_mvp;
 uniform vec3 u_right;
 uniform vec3 u_up;
@@ -123,17 +135,15 @@ void main() {
     vec2 corner = C[gl_VertexID];
     v_uv = (vec2(float(c % int(cols)), float(c / int(cols))) + (corner * vec2(1.0, -1.0) + 1.0) * 0.5) / vec2(cols, rows);
     // Into the world as the thing stands: scaled, turned, moved.
-    float cs = cos(a_place.w);
-    float sn = sin(a_place.w);
     vec3 q = p * a_scale;
-    vec3 world = vec3(q.x * cs - q.y * sn, q.x * sn + q.y * cs, q.z) + a_place.xyz;
+    vec3 world = placeTurn() * q + a_place.xyz;
     float halfSize0 = size * a_scale.x;
     if (u_pass == 1) {
         // The tail: back along its velocity now, tail length seconds of it.
         vec3 v = vel;
         v.z -= u_p[3] * age;
         vec3 q2 = (p - v * u_p[15]) * a_scale;
-        vec3 tailWorld = vec3(q2.x * cs - q2.y * sn, q2.x * sn + q2.y * cs, q2.z) + a_place.xyz;
+        vec3 tailWorld = placeTurn() * q2 + a_place.xyz;
         vec3 axis = world - tailWorld;
         vec3 side = cross(axis, cross(u_right, u_up));
         side = length(side) > 1e-5 ? normalize(side) : u_right;
@@ -168,6 +178,18 @@ precision highp float;
 precision highp int;
 layout(location = 3) in vec4 a_place;
 layout(location = 4) in vec3 a_scale;
+layout(location = 11) in vec2 a_tilt;
+// The thing's turn: about z by its angle, then y, then x (the game's
+// pitch and roll: placed::turn), Rz * Ry * Rx.
+mat3 placeTurn() {
+    float cz = cos(a_place.w), sz = sin(a_place.w);
+    float cy = cos(a_tilt.x), sy = sin(a_tilt.x);
+    float cx = cos(a_tilt.y), sx = sin(a_tilt.y);
+    mat3 rz = mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0);
+    mat3 ry = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
+    mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
+    return rz * ry * rx;
+}
 uniform mat4 u_mvp;
 uniform float u_time;
 uniform float u_r[8];
@@ -220,10 +242,8 @@ void main() {
     // Along it by age, the newest at the cell's left (as Retera's Model Studio).
     v_uv = vec2((col + clamp(age / life, 0.0, 1.0)) / cols, (row + (corner.y > 0.0 ? 0.0 : 1.0)) / rows);
     v_color = vec4(look.rgb, extra.w);
-    float cs = cos(a_place.w);
-    float sn = sin(a_place.w);
     vec3 q = p * a_scale;
-    vec3 world = vec3(q.x * cs - q.y * sn, q.x * sn + q.y * cs, q.z) + a_place.xyz;
+    vec3 world = placeTurn() * q + a_place.xyz;
     gl_Position = u_mvp * vec4(world, 1.0);
 }`
 
@@ -294,9 +314,10 @@ void main() {
             const vao = gl.createVertexArray()
             gl.bindVertexArray(vao)
             gl.bindBuffer(gl.ARRAY_BUFFER, ib)
-            for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4]]) {
+            // `placed::INSTANCE` floats a thing: where, its scale, its tilt.
+            for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [11, 2, 16]]) {
                 gl.enableVertexAttribArray(location)
-                gl.vertexAttribPointer(location, size, gl.FLOAT, false, 16 * 4, offset * 4)
+                gl.vertexAttribPointer(location, size, gl.FLOAT, false, 20 * 4, offset * 4)
                 gl.vertexAttribDivisor(location, n)
             }
             gl.bindVertexArray(null)

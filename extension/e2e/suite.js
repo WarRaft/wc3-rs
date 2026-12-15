@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['extract-triggers']
+const CURRENT = ['thing-popup']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,26 @@ async function steps(only) {
             check(names.items.some(i => (i.label.label ?? i.label) === 'PieceOutlineTest'), `names offered in it (${names.items.length})`)
             check((await until(async () => { const l = await outline(piece); return l?.some(s => s.name === 'PieceOutlineTest') && l }, 'the function in its outline')).every(s => s.children), 'its outline has it')
             check(took < 3000, `the piece's outline in ${took} ms (${own?.length ?? 0} of the script's ${all.length} blocks; ${script.lineCount} lines)`)
+        }},
+        {name: 'thing-popup', editor: true, run: async () => {
+            log('A thing double-clicked: a window where it stands, its type in the object editor; a wall laid down as a floor by its type\'s maxRoll (Diablo III beta\'s D01M, maxRoll=-180.64: 3π/2 radians)')
+            const page = m => we.panel.webview.postMessage(m)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'look', world: true, x: 4420.86, y: -9621.25, z: 249.6, distance: 9, vertical: -1.5, horizontal: 0})
+            await sleep(1500)
+            await shot('floor-wall')
+            we.thingPopup = undefined
+            page({type: 'dblclick', x: 0, y: 0})
+            const popup = await until(() => we.thingPopup?.open && /: \S{4}$/.test(we.thingPopup.object) && we.thingPopup, 'the window shows the thing under the mouse')
+            const id = popup.object.slice(-4)
+            check(popup.fields.x !== undefined && popup.fields.facing !== undefined, `where it stands (x ${popup.fields.x}, y ${popup.fields.y}, facing ${popup.fields.facing})`)
+            check(!popup.disabled, `${popup.title}: ${popup.object}`)
+            await shot('thing-popup')
+            page({type: 'thingPopupObject'})
+            await until(() => we.objectShown?.open && we.objectShown.id === id, `the object editor shows ${id}`)
+            check(true, `the object editor: ${id} picked (list ${we.objectShown.kind})`)
+            check(!we.thingPopup.open, 'the window closed')
+            await shot('object-editor')
         }},
         {name: 'camera-keys', editor: true, run: async () => {
             log('The camera by the keys: Page Up and Page Down, the arrows, Home; the camera never under the ground (the developer\'s, the game\'s, one a thing was looked at with)')

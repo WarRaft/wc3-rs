@@ -217,6 +217,12 @@
             endMapPick(null)
             return
         }
+        // A thing's window: Esc closes it.
+        if (!$('thing-popup').hidden && e.code === 'Escape') {
+            e.preventDefault()
+            closeThingPopup()
+            return
+        }
         // The controls' window: F1 opens it, Esc closes it.
         if (!$('help').hidden && e.code === 'Escape') {
             e.preventDefault()
@@ -1307,6 +1313,7 @@
             f.input.value = String(v)
         }
         showThingLists(t)
+        fillThingPopup()
         usedBy(brush.tool === 'select' ? t?.texts.find(([k]) => k === 'script_name')?.[1] : undefined)
         vscode.postMessage({type: 'thing', thing: t})
     }
@@ -1326,6 +1333,86 @@
         const at = selected
         EditorThingLists.render(box, t?.texts ?? [], (field, value) => at && send(encode.thingSetText(at.file, at.index, field, value)), (kind, id) => objectsPanel.lists.get(kind)?.find(o => o.id === id)?.name)
     }
+
+    // A thing's window (a double click on it, the Select tool): where it
+    // stands (its fields set as they're typed, as the panel's) and its
+    // type in the object editor. It follows the thing picked; another
+    // picked, it shows that one; none, it closes.
+    const POPUP_FIELDS = ['x', 'y', 'z', 'facing', 'scale_x', 'scale_y', 'scale_z']
+    const popupFields = POPUP_FIELDS.map(name => {
+        const f = THING_FIELDS.find(t => t.field === name)
+        const row = Object.assign(document.createElement('label'), {className: 'camera-field', textContent: f.label + ' ', hidden: true})
+        const input = Object.assign(document.createElement('input'), {type: 'number', step: f.step})
+        let timer = 0
+        input.oninput = () => {
+            clearTimeout(timer)
+            const at = selected
+            const v = Number(input.value)
+            if (!at || input.value === '' || !Number.isFinite(v)) return
+            timer = setTimeout(() => send(encode.thingSet(at.file, at.index, name, v)), 250)
+        }
+        row.append(input)
+        $('thing-popup-fields').append(row)
+        return {name, row, input}
+    })
+    let popupWanted = null
+    const OBJECT_LISTS = {units: 0, items: 1, destructables: 2, doodads: 3}
+    function openThingPopup(x, y) {
+        const box = $('thing-popup')
+        const stage = box.parentElement.getBoundingClientRect()
+        box.hidden = false
+        const w = box.offsetWidth, h = box.offsetHeight
+        box.style.left = `${Math.max(0, Math.min(x - stage.left + 12, stage.width - w - 4))}px`
+        box.style.top = `${Math.max(0, Math.min(y - stage.top + 12, stage.height - h - 4))}px`
+        fillThingPopup()
+    }
+    function closeThingPopup() {
+        $('thing-popup').hidden = true
+        popupWanted = null
+        sayThingPopup()
+    }
+    /** The window as it is, to the extension (the tests read it). */
+    function sayThingPopup() {
+        const box = $('thing-popup')
+        const fields = Object.fromEntries(popupFields.filter(f => !f.row.hidden).map(f => [f.name, Number(f.input.value)]))
+        vscode.postMessage({type: 'thingPopup', popup: {open: !box.hidden, title: $('thing-popup-title').textContent, object: $('thing-popup-object').textContent, disabled: $('thing-popup-object').disabled, fields}})
+    }
+    function fillThingPopup() {
+        if ($('thing-popup').hidden) return
+        const t = thing && selected && thing.file === selected.file && thing.index === selected.index ? thing : null
+        if (!selected) return closeThingPopup()
+        $('thing-popup-title').textContent = $('status').textContent || 'Thing'
+        const values = new Map(t?.fields ?? [])
+        for (const f of popupFields) {
+            f.row.hidden = !values.has(f.name)
+            if (values.has(f.name) && document.activeElement !== f.input) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
+        }
+        const texts = new Map(t?.texts ?? [])
+        const type = texts.get('type')
+        const list = OBJECT_LISTS[texts.get('type_list')]
+        const button = $('thing-popup-object')
+        button.disabled = !type || list == null
+        button.textContent = type ? `Object Editor: ${type}` : 'Object Editor'
+        button.title = type ? 'Its type, picked in the object editor' : 'A start location or a random one has no type of the object editor'
+        sayThingPopup()
+        button.onclick = () => {
+            if (!type || list == null) return
+            for (const p of panels()) if (p !== objectsPanel && p.isOpen) p.close()
+            objectsPanel.showObject([list], type)
+            closeThingPopup()
+        }
+    }
+    $('thing-popup-close').onclick = closeThingPopup
+    canvas.addEventListener('dblclick', e => {
+        if (!terrain?.ready || brush.tool !== 'select') return
+        // The click before it asked what's under it: the window opens once
+        // that's answered (now, when it is already).
+        popupWanted = {x: e.clientX, y: e.clientY}
+        if (selected) {
+            openThingPopup(e.clientX, e.clientY)
+            popupWanted = null
+        }
+    })
 
     // Sounds (`war3map.w3s`, the Sounds tool): the list, New of a file,
     // the one picked's fields set as they're typed (`SoundSet`: empty is
@@ -1949,6 +2036,11 @@
                 objects.setGroup(new Set())
                 selected = msg.found ? {file: msg.file, index: msg.index} : null
                 objects.select(msg.found ? msg.model : -1, msg.found ? msg.instance : -1)
+                if (!selected) closeThingPopup()
+                else if (popupWanted) {
+                    openThingPopup(popupWanted.x, popupWanted.y)
+                    popupWanted = null
+                }
                 askThing()
             }
             $('status').textContent = group.length ? `${picks().length} picked together` : msg.found ? msg.text : ''
@@ -2253,6 +2345,17 @@
             const f = THING_FIELDS.find(f => f.field === msg.field)
             f.input.value = String(msg.value)
             f.input.oninput()
+        } else if (msg.type === 'dblclick') {
+            // A double click at a point of the view (-1 to 1, y up), as the
+            // mouse's: two clicks, then the double click. For the tests.
+            const r = canvas.getBoundingClientRect()
+            const at = {clientX: r.left + (msg.x + 1) / 2 * r.width, clientY: r.top + (1 - msg.y) / 2 * r.height, bubbles: true}
+            canvas.dispatchEvent(new MouseEvent('click', at))
+            canvas.dispatchEvent(new MouseEvent('click', at))
+            canvas.dispatchEvent(new MouseEvent('dblclick', at))
+        } else if (msg.type === 'thingPopupObject') {
+            // The thing's window's Object Editor button: for the tests.
+            $('thing-popup-object').onclick?.()
         } else if (msg.type === 'tool') {
             // A tool picked, as its button does: for the tests.
             brush.tool = msg.tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : msg.tool

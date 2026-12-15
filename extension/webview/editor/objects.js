@@ -32,6 +32,7 @@ layout(location = 8) in vec4 a_weights;
 layout(location = 9) in vec4 a_tangent;
 // 1: one of the things picked together (the instance's last float, the page's).
 layout(location = 10) in float a_picked;
+layout(location = 11) in vec2 a_tilt;
 uniform mat4 u_mvp;
 uniform int u_selected;
 // The model's animation: its bones' matrices, a row of four texels a
@@ -54,10 +55,19 @@ uniform int u_frames;
 uniform vec3 u_camRight;
 uniform vec3 u_camUp;
 uniform vec3 u_camForward;
+// The thing's turn: about z by its angle, then y, then x (the game's
+// pitch and roll: placed::turn), Rz * Ry * Rx.
+mat3 placeTurn() {
+    float cz = cos(a_place.w), sz = sin(a_place.w);
+    float cy = cos(a_tilt.x), sy = sin(a_tilt.x);
+    float cx = cos(a_tilt.y), sx = sin(a_tilt.y);
+    mat3 rz = mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0);
+    mat3 ry = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
+    mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
+    return rz * ry * rx;
+}
 vec3 unturn(vec3 v) {
-    float c = cos(-a_place.w);
-    float s = sin(-a_place.w);
-    return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+    return transpose(placeTurn()) * v;
 }
 // A billboard's turn in the model (the thing's own turn taken back):
 // its x toward the camera, y to the camera's right, z up; or about its
@@ -150,11 +160,10 @@ void main() {
         }
     }
     vec3 p = pos * a_scale;
-    float c = cos(a_place.w);
-    float s = sin(a_place.w);
-    p = vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z) + a_place.xyz;
-    v_normal = vec3(normal.x * c - normal.y * s, normal.x * s + normal.y * c, normal.z);
-    v_tangent = vec4(tangent.x * c - tangent.y * s, tangent.x * s + tangent.y * c, tangent.z, a_tangent.w);
+    mat3 turn = placeTurn();
+    p = turn * p + a_place.xyz;
+    v_normal = turn * normal;
+    v_tangent = vec4(turn * tangent.xyz, a_tangent.w);
     v_uv = uvAnimated;
     v_tint = a_tint;
     v_team = a_team;
@@ -246,7 +255,7 @@ void main() {
     /** `placed::texture`. */
     const TEAM_COLOR = -1
     /** Floats per instance (`placed::INSTANCE`). */
-    const INSTANCE = 16
+    const INSTANCE = 20
 
     function program(gl) {
         const shader = (type, src) => {
@@ -380,7 +389,7 @@ void main() {
                     }
                     gl.bindBuffer(gl.ARRAY_BUFFER, ib)
                     const stride = INSTANCE * 4
-                    for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [5, 3, 7], [6, 3, 10], [10, 1, 15]]) {
+                    for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [5, 3, 7], [6, 3, 10], [10, 1, 15], [11, 2, 16]]) {
                         gl.enableVertexAttribArray(location)
                         gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * 4)
                         gl.vertexAttribDivisor(location, 1)

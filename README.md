@@ -2481,8 +2481,17 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   extension, `texFile` its replaceable texture; a unit's or item's
   `file`); geosets hidden at `Stand`'s start left out; textures ≤256;
   team colour the average of `TeamColor<nn>.blp`; units on the ground,
-  doodads at their height. Picking: a ray against each box
-  (`Objects::pick`). Start locations: WE's own model (`[WorldEditArt]
+  doodads at their height; a type's `maxPitch`/`maxRoll` tilt it
+  (`placed::tilt`, as Waric's `G_ApplyObjectTerrainTilt`): below 0 a
+  fixed turn in radians (Diablo III beta's floor bricks: a wall with
+  `maxRoll=-180.64`, 3π/2), above 0 the most it leans with the ground,
+  degrees; turned `Rz·Ry·Rx` (`placed::turn`, the page's `placeTurn`,
+  instance floats 16–17). Picking (`Objects::pick`): the box first, then
+  a doodad's or destructable's triangles (through an arch's opening what's
+  behind is met), a unit's or item's box. A double click (Select): a
+  window by the mouse with where it stands (X, Y, Z, facing, scale) and
+  Object Editor: its type picked there (the thing's `type`, `type_list`
+  texts); e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its

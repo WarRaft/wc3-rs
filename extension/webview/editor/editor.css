@@ -1398,3 +1398,50 @@ kbd {
     text-overflow: ellipsis;
 }
 
+
+/* A thing's window (a double click on it): where it stands, its type. */
+.thing-popup {
+    position: absolute;
+    z-index: 20;
+    min-width: 220px;
+    max-width: 300px;
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-editorWidget-border, #555);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .5));
+}
+.thing-popup[hidden] {
+    display: none;
+}
+.thing-popup-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-weight: 600;
+}
+.thing-popup-head span {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.thing-popup-head button {
+    background: transparent;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font-size: 1.1em;
+}
+.thing-popup > button {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    border: none;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.thing-popup > button:disabled {
+    opacity: .5;
+    cursor: default;
+}

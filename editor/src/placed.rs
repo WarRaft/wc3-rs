@@ -503,7 +503,8 @@ impl Objects {
             let m = &mut self.models[model];
             let instance = m.instances.len() / INSTANCE;
             let s = place.scale.map(|v| v / 128.0);
-            m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0]);
+            let [about_y, about_x] = tilt(types, draw, place.kind, &place.id.to_string(), [x, y], place.angle);
+            m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0, about_y, about_x, 0.0, 0.0]);
             self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance });
         }
         if !missing.is_empty() {
@@ -521,11 +522,12 @@ impl Objects {
             let m = &self.models[t.model];
             let i = &m.instances[t.instance * INSTANCE..][..INSTANCE];
             // Into the model's space: moved, turned back, scaled back.
-            let (sin, cos) = (-i[3]).sin_cos();
+            let turn = turn(i[3], i[16], i[17]);
             let local = |v: [f32; 3], point: bool| -> [f32; 3] {
                 let v = if point { [v[0] - i[0], v[1] - i[1], v[2] - i[2]] } else { v };
-                let (x, y) = (v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos);
-                [x / i[4], y / i[5], v[2] / i[6]]
+                // The turn's transpose: its inverse.
+                let back = |k: usize| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2];
+                [back(0) / i[4], back(1) / i[5], back(2) / i[6]]
             };
             let (o, d) = (local(origin, true), local(dir, false));
             let mut near = f32::NEG_INFINITY;
@@ -559,6 +561,51 @@ impl Objects {
         }
         best.map(|(_, t)| t)
     }
+}
+
+/// A thing's turn (rows): about z by `angle` (its facing), then about y
+/// by `about_y`, then about x by `about_x`, as the game turns a model
+/// (`Rz · Ry · Rx`, Waric's `ROTATE_XYZ`); the page's `placeTurn` the same.
+pub fn turn(angle: f32, about_y: f32, about_x: f32) -> [[f32; 3]; 3] {
+    let (sz, cz) = angle.sin_cos();
+    let (sy, cy) = about_y.sin_cos();
+    let (sx, cx) = about_x.sin_cos();
+    let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
+    let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
+    let rx = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
+    let mul = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| {
+        let mut m = [[0.0; 3]; 3];
+        for (r, row) in m.iter_mut().enumerate() {
+            for (c, v) in row.iter_mut().enumerate() {
+                *v = (0..3).map(|k| a[r][k] * b[k][c]).sum();
+            }
+        }
+        m
+    };
+    mul(mul(rz, ry), rx)
+}
+
+/// A thing's tilt, `[about y, about x]` in radians, by its type's
+/// `maxPitch` and `maxRoll` (a doodad's, a destructable's, a unit's): a
+/// value below 0 is a fixed turn, in radians (maps lay a wall down as a
+/// floor with `maxRoll=-180.64`: 3π/2 more 28 turns); above 0 the most it
+/// leans with the ground, in degrees, the ground's slope 32 units before
+/// and behind it (beside it for the roll). As Waric's
+/// `G_ApplyObjectTerrainTilt`, its fixed turn in radians.
+fn tilt(types: &Types, draw: &Draw, kind: Kind, id: &str, [x, y]: [f32; 2], angle: f32) -> [f32; 2] {
+    let max_pitch = types.number(kind, id, "maxPitch").unwrap_or(0.0);
+    let max_roll = types.number(kind, id, "maxRoll").unwrap_or(0.0);
+    let (s, c) = angle.sin_cos();
+    // The ground's slope (degrees) along (dx, dy), 32 units each way.
+    let slope = |dx: f32, dy: f32| {
+        let r = 32.0 / 128.0;
+        let (h1, h2) = (terrain_at(draw, x - r * dx, y - r * dy), terrain_at(draw, x + r * dx, y + r * dy));
+        ((h2 - h1) * 128.0).atan2(64.0).to_degrees()
+    };
+    let lean = |max: f32, dx: f32, dy: f32| slope(dx, dy).clamp(-max, max).to_radians();
+    let pitch = if max_pitch < 0.0 { max_pitch } else if max_pitch > 0.0 { lean(max_pitch, c, s) } else { 0.0 };
+    let roll = if max_roll < 0.0 { -max_roll } else if max_roll > 0.0 { lean(max_roll, -s, c) } else { 0.0 };
+    [-pitch, roll]
 }
 
 /// Where along the ray (`o + t·d`, the model's space) it first meets a
