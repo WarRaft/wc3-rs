@@ -138,7 +138,6 @@ const {
     FileChangeType,
     FileDecoration,
     Disposable,
-    RelativePattern,
     CodeAction,
     CodeActionKind,
     InlayHint,
@@ -165,6 +164,7 @@ const {createServerStatus} = require('./server-status.js')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {isBni} = require('./bni-names.js')
 const bniEdit = require('./manifest-edit')
+const disk = require('./disk')
 
 /** The scheme of files inside maps. */
 const MAP_SCHEME = 'wc3map'
@@ -587,77 +587,53 @@ function forget(id) {
 const objectsChanged = new EventEmitter()
 const piecesChanged = new EventEmitter()
 
+/** `wc3obj:` texts VS Code watches (open in an editor of any kind). @type {Map<string, import('vscode').Uri>} */
+const watchedTexts = new Map()
+
 /** The file on disk the text `uri` (`wc3obj:`, a piece) is of: itself, its custom script, or the map it's in. */
 function diskFile(uri) {
     const file = uri.scheme === PIECE_SCHEME ? path.dirname(uri.fsPath) : uri.fsPath
     return mapOf(file) ?? file
 }
 
-/** Is `uri` the text of the file `file` on disk, or of one in it (a folder)? */
-function isTextOf(uri, file) {
-    if (uri.scheme !== OBJECTS_SCHEME && uri.scheme !== PIECE_SCHEME) return false
-    const [own, at] = [diskFile(uri).toLowerCase(), file.toLowerCase()]
-    return own === at || own.startsWith(at + path.sep)
-}
+const isText = uri => uri.scheme === OBJECTS_SCHEME || uri.scheme === PIECE_SCHEME
 
 /**
- * A file (or a folder) isn't on disk any more: its texts (`wc3obj:`, a
- * custom script's pieces), which VS Code keeps a while after, sometimes
- * with no tab, aren't the project's; the server forgets them, and what it
- * said of them goes. One changed and not saved stays: it's all that's left
- * of the file.
+ * Files changed on disk, for the texts made of them (`wc3obj:`, a custom
+ * script's pieces), which VS Code keeps a while after, sometimes with no
+ * tab. Changed or made again: read again. Deleted: not the project's any
+ * more, the server forgets them and what it said of them goes; one changed
+ * and not saved stays: it's all that's left of the file.
  *
- * @param {string} file
+ * @param {import('./disk').Change[]} changes
  */
-function gone(file) {
-    const texts = workspace.textDocuments.filter(d => isTextOf(d.uri, file))
-    const unsaved = new Set(texts.filter(d => d.isDirty).map(d => diskFile(d.uri).toLowerCase()))
+function textsChanged(changes) {
+    const changeOf = uri => isText(uri) ? changes.findLast(c => disk.touches(c, diskFile(uri))) : undefined
+    const docs = new Map(workspace.textDocuments.filter(d => isText(d.uri)).map(d => [d.uri.toString(), d]))
+    const unsaved = new Set([...docs.values()].filter(d => d.isDirty).map(d => diskFile(d.uri).toLowerCase()))
     const kept = uri => unsaved.has(diskFile(uri).toLowerCase())
-    for (const doc of texts) {
-        if (kept(doc.uri)) continue
-        if (tracked.has(idOf(doc))) forget(idOf(doc))
-        const changed = doc.uri.scheme === PIECE_SCHEME ? piecesChanged : objectsChanged
-        changed.fire([{type: FileChangeType.Deleted, uri: doc.uri}])
+    const uris = new Map([...watchedTexts, ...[...docs].map(([key, d]) => [key, d.uri])])
+    for (const [key, uri] of uris) {
+        const change = changeOf(uri)
+        if (!change) continue
+        const piece = uri.scheme === PIECE_SCHEME
+        const fire = type => (piece ? piecesChanged : objectsChanged).fire([{type, uri}])
+        const doc = docs.get(key)
+        if (change.kind === 'deleted') {
+            if (kept(uri)) continue
+            if (doc && tracked.has(idOf(doc))) forget(idOf(doc))
+            fire(FileChangeType.Deleted)
+            continue
+        }
+        if (change.kind === 'created') fire(FileChangeType.Created)
+        // A piece follows its custom script's text.
+        if (!piece) fire(FileChangeType.Changed)
+        // Closed for the server while the file was gone.
+        if (doc) onOpen(doc)
     }
     const stale = []
-    diagnostics.forEach(uri => { if (isTextOf(uri, file) && !kept(uri)) stale.push(uri) })
+    diagnostics.forEach(uri => { if (changeOf(uri)?.kind === 'deleted' && !kept(uri)) stale.push(uri) })
     for (const uri of stale) diagnostics.delete(uri)
-}
-
-/** The file (or folder) is on disk again: its texts still open are read again, the server's too. @param {string} file */
-function back(file) {
-    for (const doc of workspace.textDocuments.filter(d => isTextOf(d.uri, file))) {
-        const changed = doc.uri.scheme === PIECE_SCHEME ? piecesChanged : objectsChanged
-        changed.fire([{type: FileChangeType.Created, uri: doc.uri}])
-        changed.fire([{type: FileChangeType.Changed, uri: doc.uri}])
-        onOpen(doc)
-    }
-}
-
-/** Is the file `uri` is the text of on disk? If not, it's forgotten (`gone`). */
-async function stillThere(uri) {
-    const file = diskFile(uri)
-    try {
-        await workspace.fs.stat(Uri.file(file))
-        return true
-    } catch (e) {
-        if (e?.code !== 'FileNotFound') throw e
-        gone(file)
-        return false
-    }
-}
-
-/** Files deleted and made again in the workspace, for `gone` and `back`. @param {import('vscode').ExtensionContext} context */
-function registerGone(context) {
-    const watcher = workspace.createFileSystemWatcher('**/*', false, true, false)
-    context.subscriptions.push(
-        objectsChanged, piecesChanged, watcher,
-        // A save may delete the file and make it again: looked at a moment later.
-        watcher.onDidDelete(uri => setTimeout(() => {
-            workspace.fs.stat(uri).then(undefined, () => gone(uri.fsPath))
-        }, 300)),
-        watcher.onDidCreate(uri => back(uri.fsPath)),
-    )
 }
 
 /** @param {import('vscode').TextDocumentChangeEvent} e */
@@ -1044,7 +1020,7 @@ function registerPieces(context) {
     /** A piece's text, `null` when it isn't there: its trigger gone, or the custom script's file. */
     const textOf = async uri => {
         // The file itself: VS Code keeps its text a while after it's deleted.
-        if (!openDoc(pieceScript(uri))?.isDirty && !await stillThere(uri)) return null
+        if (!openDoc(pieceScript(uri))?.isDirty && !await disk.there(diskFile(uri))) return null
         return pieceText(uri, await scriptOf(uri))
     }
     /** Puts the piece's `text` into its custom script, when it differs. */
@@ -1144,7 +1120,11 @@ function showPieceDiagnostics(script) {
     const key = script.fsPath.toLowerCase()
     for (const piece of workspace.textDocuments.filter(d => d.uri.scheme === PIECE_SCHEME && pieceScript(d.uri).fsPath.toLowerCase() === key)) {
         const p = asPiece(piece)
-        if (!p) continue
+        // Not in it (the file deleted, its text closed): nothing's said of it.
+        if (!p) {
+            diagnostics.delete(piece.uri)
+            continue
+        }
         // The custom script's text (`wc3obj:`) is what the server analyzes.
         const all = diagnostics.get(Uri.file(script.fsPath).with({scheme: OBJECTS_SCHEME})) ?? []
         const own = all.filter(d => d.range.start.line >= p.at.from && d.range.end.line < p.at.to).map(d => {
@@ -1574,8 +1554,8 @@ function registerMaps(context) {
 
     const provider = {
         onDidChangeFile: changed.event,
-        // The server notices changes to maps itself; see the watcher below.
-        watch: () => new Disposable(() => {}),
+        // The map's file: `mapsChanged` below.
+        watch: uri => disk.follow(mapOf(uri.fsPath) ?? uri.fsPath),
 
         async stat(uri) {
             const {stat} = await fsRequest(FS_OP.STAT, uri)
@@ -2131,22 +2111,36 @@ vscode.postMessage({type: 'ready'})
 
     // A map changed on disk (saved by the World Editor, or by us): what's
     // shown of it is read again.
-    const mapChanged = uri => {
-        const root = mapFolderUri(uri.fsPath)
-        const inside = workspace.textDocuments
-            .map(d => d.uri)
-            .filter(u => u.scheme === MAP_SCHEME && u.fsPath.toLowerCase().startsWith(uri.fsPath.toLowerCase() + path.sep))
-        fire(FileChangeType.Changed, root, ...inside)
+    const mapsChanged = changes => {
+        const maps = new Map()
+        for (const c of changes) if (MAP_NAME.test(c.path)) maps.set(c.path.toLowerCase(), {root: mapFolderUri(c.path), change: c})
+        const inside = workspace.textDocuments.map(d => d.uri).filter(u => u.scheme === MAP_SCHEME)
+        for (const f of workspace.workspaceFolders ?? []) {
+            const c = f.uri.scheme === MAP_SCHEME && changes.find(c => disk.touches(c, f.uri.fsPath))
+            if (c) maps.set(f.uri.fsPath.toLowerCase(), {root: f.uri, change: c})
+        }
+        const type = c => (c.kind === 'deleted' ? FileChangeType.Deleted : FileChangeType.Changed)
+        const events = [...maps.values()].map(({root, change}) => ({type: type(change), uri: root}))
+        for (const uri of inside) {
+            const c = changes.find(c => disk.touches(c, uri.fsPath))
+            if (c) events.push({type: type(c), uri})
+        }
+        if (!events.length) return
+        changed.fire(events)
         decorationsChanged.fire(undefined)
     }
     const listRefresh = () => listChanged.fire(undefined)
-    const watcher = workspace.createFileSystemWatcher(MAP_GLOB)
+    // Made or gone: a map, or a folder maps may be in.
+    const listed = changes => {
+        if (changes.some(c => c.kind === 'deleted' || c.kind === 'created' && (c.folder || MAP_NAME.test(c.path)))) listRefresh()
+    }
 
     context.subscriptions.push(
         changed,
         decorationsChanged,
         listChanged,
-        watcher,
+        disk.on('maps', mapsChanged),
+        disk.on('lists', listed),
         workspace.registerFileSystemProvider(MAP_SCHEME, provider, {isCaseSensitive: false}),
         window.registerFileDecorationProvider(decorations),
         window.registerCustomEditorProvider('wc3.map', editor, {supportsMultipleEditorsPerDocument: true}),
@@ -2176,9 +2170,6 @@ vscode.postMessage({type: 'ready'})
         }),
         commands.registerCommand('wc3.maps.reveal', node => node?.map && commands.executeCommand('revealInExplorer', Uri.file(node.map))),
         window.tabGroups.onDidChangeTabs(({changed, opened}) => revive([...changed, ...opened])),
-        watcher.onDidChange(mapChanged),
-        watcher.onDidCreate(listRefresh),
-        watcher.onDidDelete(listRefresh),
         workspace.onDidChangeWorkspaceFolders(listRefresh),
     )
 }
@@ -2301,29 +2292,27 @@ function registerObjects(context) {
         const file = Uri.file(uri.fsPath)
         return inMap(uri.fsPath) ? file.with({scheme: MAP_SCHEME}) : file
     }
-    /** The file on disk that changes with it: itself, or its map. */
-    const onDisk = uri => Uri.file(mapOf(uri.fsPath) ?? uri.fsPath)
     const failed = (uri, e) => FileSystemError.Unavailable(`${path.basename(uri.fsPath)}: ${e instanceof Error ? e.message : e}`)
 
     const provider = {
         onDidChangeFile: changed.event,
         watch(uri) {
-            const file = onDisk(uri)
-            const dir = Uri.file(path.dirname(file.fsPath))
-            const watcher = workspace.createFileSystemWatcher(new RelativePattern(dir, path.basename(file.fsPath)))
-            const fire = () => changed.fire([{type: FileChangeType.Changed, uri}])
-            const subscriptions = [watcher, watcher.onDidChange(fire), watcher.onDidCreate(fire)]
-            return new Disposable(() => subscriptions.forEach(d => d.dispose()))
+            const following = disk.follow(diskFile(uri))
+            watchedTexts.set(uri.toString(), uri)
+            return new Disposable(() => {
+                watchedTexts.delete(uri.toString())
+                following.dispose()
+            })
         },
         async stat(uri) {
-            if (!await stillThere(uri)) throw FileSystemError.FileNotFound(uri)
+            if (!await disk.there(diskFile(uri))) throw FileSystemError.FileNotFound(uri)
             const stat = await workspace.fs.stat(source(uri))
             if (stat.type !== FileType.File) throw FileSystemError.FileNotFound(uri)
             return stat
         },
         readDirectory: () => [],
         async readFile(uri) {
-            if (!await stillThere(uri)) throw FileSystemError.FileNotFound(uri)
+            if (!await disk.there(diskFile(uri))) throw FileSystemError.FileNotFound(uri)
             const data = await workspace.fs.readFile(source(uri))
             try {
                 return await objectsRequest(OBJECTS_OP.TO_TEXT, uri.fsPath, data)
@@ -2339,7 +2328,6 @@ function registerObjects(context) {
                 throw failed(uri, e)
             }
             await workspace.fs.writeFile(source(uri), data)
-            changed.fire([{type: FileChangeType.Changed, uri}])
         },
         delete: uri => {
             throw FileSystemError.NoPermissions(uri)
@@ -4353,6 +4341,7 @@ module.exports = {
         context.subscriptions.push(diagnostics, tokensChanged)
         // Before the language server: it doesn't need it.
         registerMcp(context)
+        disk.registerDisk(context)
 
         const command = serverBinaryPath(context)
         if (!command) return
@@ -4370,7 +4359,7 @@ module.exports = {
         registerSlk(context)
         const triggers = registerTrigger(context)
         registerPieces(context)
-        registerGone(context)
+        context.subscriptions.push(objectsChanged, piecesChanged, disk.on('texts', textsChanged))
         registerTriggerExtract(context)
         registerTriggerJass(context)
         registerExpand(context)
@@ -4409,7 +4398,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

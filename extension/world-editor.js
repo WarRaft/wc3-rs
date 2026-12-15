@@ -24,6 +24,7 @@ const {window, workspace, commands, env, Uri, ViewColumn, EventEmitter, TreeItem
 const {kitHead} = require('./webview-kit')
 const {FrameReader} = require('./protocol.js')
 const {addRoot} = require('./roots.js')
+const disk = require('./disk')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -765,12 +766,13 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         },
     }
 
-    const watcher = workspace.createFileSystemWatcher('**/wc3.bni', false, true, false)
+    // Made or gone: a project, or a folder projects may be in.
+    const listed = changes => {
+        if (changes.some(c => c.kind === 'deleted' || c.kind === 'created' && (c.folder || path.basename(c.path).toLowerCase() === 'wc3.bni'))) refresh()
+    }
     context.subscriptions.push(
         listChanged,
-        watcher,
-        watcher.onDidCreate(refresh),
-        watcher.onDidDelete(refresh),
+        disk.on('lists', listed),
         workspace.onDidChangeWorkspaceFolders(refresh),
         window.createTreeView(VIEW, {treeDataProvider: list}),
         commands.registerCommand('wc3.editor.open', arg => open(arg).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),

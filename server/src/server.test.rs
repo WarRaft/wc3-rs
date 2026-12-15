@@ -282,3 +282,19 @@ fn the_games_names_not_known_are_wanted_before_the_answer() {
     }
     assert_eq!(seen, ["wanted", "answer 1", "answer 2"]);
 }
+
+#[test]
+fn a_change_told_twice_is_taken_in_once() {
+    let dir = TempDir::new("disk-once");
+    let map = dir.0.join("a.w3x");
+    std::fs::write(&map, b"one").unwrap();
+    let mut out = Vec::new();
+    let mut server = Server::new(&mut out, None);
+    assert_eq!(server.unknown(vec![map.clone(), map.clone()]), vec![map.clone()], "once");
+    assert!(server.unknown(vec![map.clone()]).is_empty(), "told again: the same");
+    std::fs::write(&map, b"another").unwrap();
+    assert_eq!(server.unknown(vec![map.clone()]), vec![map.clone()], "changed since");
+    std::fs::remove_file(&map).unwrap();
+    assert_eq!(server.unknown(vec![map.clone()]), vec![map.clone()], "gone");
+    assert!(server.unknown(vec![map]).is_empty(), "gone, told again");
+}

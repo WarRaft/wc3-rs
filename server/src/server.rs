@@ -182,6 +182,12 @@ pub(crate) fn read_events_routed(mut input: impl Read, events: &Sender<Event>, f
     let _ = events.send(Event::Exit);
 }
 
+/// A file as it's on disk: when it was written and its size.
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 pub struct Server<W: Write> {
     out: W,
     workspace: Workspace,
@@ -190,6 +196,8 @@ pub struct Server<W: Write> {
     watch_events: Option<Sender<Event>>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
+    /// Files whose change was taken in, as they were then (`None`: gone).
+    told: std::collections::HashMap<PathBuf, Option<(std::time::SystemTime, u64)>>,
     /// Queries waiting for the changes before them to be analyzed.
     queries: Vec<Query>,
     /// Maps as folders, for `Fs` messages.
@@ -222,6 +230,7 @@ impl<W: Write> Server<W> {
             watch_events,
             watcher: None,
             watched: HashSet::new(),
+            told: Default::default(),
             queries: Vec::new(),
             mapfs: Default::default(),
             answers: Vec::new(),
@@ -242,13 +251,22 @@ impl<W: Write> Server<W> {
         self.out.flush()?;
 
         while let Ok(event) = events.recv() {
-            if !self.handle(event) {
-                break;
-            }
-            while let Ok(event) = events.try_recv() {
+            // The disk's that came together: one change of them all.
+            let mut disk: Vec<PathBuf> = Vec::new();
+            for event in std::iter::once(event).chain(events.try_iter()) {
+                if let Event::Disk(paths) = event {
+                    disk.extend(paths);
+                    continue;
+                }
+                if !disk.is_empty() {
+                    self.handle(Event::Disk(std::mem::take(&mut disk)));
+                }
                 if !self.handle(event) {
                     return self.flush();
                 }
+            }
+            if !disk.is_empty() {
+                self.handle(Event::Disk(disk));
             }
             self.flush()?;
         }
@@ -260,6 +278,10 @@ impl<W: Write> Server<W> {
         match event {
             Event::Client(msg) => self.on_client(msg),
             Event::Disk(paths) => {
+                let paths = self.unknown(paths);
+                if paths.is_empty() {
+                    return true;
+                }
                 let _busy = busy(match paths.as_slice() {
                     [one] => format!("Reading {} (changed on disk)", status::name(one)),
                     many => format!("Reading {} files changed on disk", many.len()),
@@ -273,6 +295,19 @@ impl<W: Write> Server<W> {
         let _busy = busy("Watching the projects' folders");
         self.update_watch();
         true
+    }
+
+    /// The changes not taken in yet, each path once: the system may tell of
+    /// one write twice, and a map we've written is told right away and by
+    /// the watcher after.
+    fn unknown(&mut self, mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        paths.sort();
+        paths.dedup();
+        paths.retain(|p| {
+            let now = stamp(p);
+            self.told.insert(p.clone(), now) != Some(now)
+        });
+        paths
     }
 
     fn on_client(&mut self, msg: ClientMsg) {
@@ -300,7 +335,8 @@ impl<W: Write> Server<W> {
                 // A change to a map is a change to the model's files in it,
                 // right away rather than when the watcher notices.
                 if !archives.is_empty() {
-                    ws.disk_changed(&archives);
+                    let archives = self.unknown(archives);
+                    self.workspace.disk_changed(&archives);
                 }
                 self.answers.push(answer);
             }

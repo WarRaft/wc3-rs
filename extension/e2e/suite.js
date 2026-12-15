@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['custom-script-gone']
+const CURRENT = ['custom-script-gone', 'files-one-way']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -181,22 +181,108 @@ async function steps(only) {
             check(true, 'the import of nothing said, in the piece and in the custom script')
             const bytes = fs.readFileSync(wct)
             const anywhere = () => vscode.languages.getDiagnostics().filter(([u, d]) => u.fsPath.startsWith(wct) && d.length).map(([u]) => u.toString())
+            // The sequences run for the file, since `from`.
+            const runs = from => api.disk.ran.slice(from).filter(cs => cs.some(c => c.path === wct)).map(cs => cs.filter(c => c.path === wct).map(c => c.kind).join('+')).join(' ')
+            check(api.disk.watchers() === 1, `one watcher of the workspace: ${api.disk.watchers()}`)
+            await sleep(1000)
+            api.disk.ran.length = 0
             fs.rmSync(wct)
             await until(() => !anywhere().length, 'the problems gone with the file')
             check(true, 'the file deleted: no problems of it')
             await sleep(3000)
             check(!anywhere().length, `nor later${anywhere().join(' ')}`)
+            check(runs(0) === 'deleted', `one sequence for the deletion: ${runs(0)}`)
             await shot('custom-script-gone')
+            api.disk.ran.length = 0
             fs.writeFileSync(wct, bytes)
             await until(() => problems(script) || problems(piece), 'the file put back: its problem again')
             check(true, 'the file put back: read again')
+            await sleep(1500)
+            check(runs(0) === 'created', `one sequence for it: ${runs(0)}`)
+            api.disk.ran.length = 0
             // Deleted with no one told (the text kept, no tab): opening looks at the disk.
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             fs.rmSync(wct)
             const said = await vscode.workspace.fs.stat(piece).then(() => 'opened', e => e.code)
             check(said === 'FileNotFound', `the piece of no file: ${said}`)
             check(!anywhere().length, 'its problems gone at once')
+            await sleep(1500)
+            check(runs(0) === 'deleted', `looked at before the watcher's word, told once: ${runs(0)}`)
+            // Deleted while the server reads it: its late word changes nothing.
+            for (const wait of [0, 50, 100, 200, 400, 800]) {
+                fs.writeFileSync(wct, bytes)
+                await until(() => vscode.workspace.fs.stat(piece).then(() => true, () => false), 'the piece there again')
+                await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(piece), {preview: false})
+                await sleep(wait)
+                fs.rmSync(wct)
+                await sleep(3000)
+                check(!anywhere().length, `deleted ${wait} ms after it's opened: no problems ${anywhere().join(' ')}`)
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            }
             fs.rmSync(dir, {recursive: true, force: true})
+        }},
+        {name: 'files-one-way', run: async () => {
+            log('Each change on disk is one sequence, and what shows the file follows: a picture, the console, a map opened as a folder')
+            const runs = file => api.disk.ran.filter(cs => cs.some(c => c.path === file)).map(cs => cs.filter(c => c.path === file).map(c => c.kind).join('+')).join(' ')
+            const fresh = async () => { await sleep(1500); api.disk.ran.length = 0 }
+            await until(() => api.loadingBadges.ready(), 'the project loaded', 120000)
+            // A picture.
+            const tga = path.join(root, 'one.tga')
+            const picture = size => Buffer.concat([Buffer.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, size, 0, 32, 8]), Buffer.alloc(size * size * 4, 200)])
+            fs.writeFileSync(tga, picture(16))
+            await fresh()
+            const given = vscode.Uri.file(tga)
+            await vscode.commands.executeCommand('vscode.openWith', given, 'wc3.image')
+            const view = await until(() => api.imageViews.get(given.toString()), 'the picture open')
+            const read = view.read ??= []
+            await sleep(2000)
+            read.length = 0
+            fs.writeFileSync(tga, picture(32))
+            await until(() => read.length, 'the picture read again')
+            await sleep(1500)
+            check(read.length === 1 && read[0] === 18 + 32 * 32 * 4, `the picture read again once: ${read}`)
+            check(runs(tga) === 'changed', `one sequence: ${runs(tga)}`)
+            // The console.
+            await vscode.commands.executeCommand('wc3.console.view', manifest)
+            const console_ = await until(() => api.consoleViews.get(manifest.fsPath), 'the console')
+            await until(() => console_.data, 'the console made', 60000)
+            await fresh()
+            const asked = []
+            console_.ask = async anew => void asked.push(anew ? 'data' : 'code')
+            console_.list = async () => void asked.push('list')
+            fs.writeFileSync(tga, picture(16))
+            await sleep(2000)
+            check(asked.join(' ') === 'data', `a picture of the project: the console's data read once: ${asked}`)
+            asked.length = 0
+            const code = path.join(root, 'one.j')
+            fs.writeFileSync(code, '// one\n')
+            await sleep(2000)
+            check(asked.join(' ') === 'list', `code: its functions looked for once: ${asked}`)
+            check(runs(code) === 'created', `one sequence: ${runs(code)}`)
+            fs.rmSync(code)
+            fs.rmSync(tga)
+            // A map as a folder: changed by another program, then by us.
+            const [own, other] = ['own.w3x', 'other.w3x'].map(n => path.join(root, n))
+            const inOwn = f => vscode.Uri.file(path.join(f, 'one.txt')).with({scheme: 'wc3map'})
+            for (const f of [own, other]) fs.copyFileSync(map, f)
+            await vscode.workspace.fs.writeFile(inOwn(own), Buffer.from('first'))
+            await vscode.workspace.fs.writeFile(inOwn(other), Buffer.from('second'))
+            const doc = await vscode.workspace.openTextDocument(inOwn(own))
+            await vscode.window.showTextDocument(doc)
+            check(doc.getText() === 'first', 'a file in a map open')
+            await fresh()
+            fs.copyFileSync(other, own)
+            await until(() => doc.getText() === 'second', 'the map changed on disk: its text open read again')
+            await sleep(1500)
+            check(runs(own) === 'changed', `one sequence: ${runs(own)}`)
+            await fresh()
+            await vscode.workspace.fs.writeFile(inOwn(own), Buffer.from('third'))
+            await until(() => doc.getText() === 'third', 'written by us: read again')
+            await sleep(1500)
+            check(/^\w+$/.test(runs(own)), `one sequence for our write: ${runs(own)}`)
+            check(api.disk.watchers() === 1, `still one watcher: ${api.disk.watchers()}`)
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            for (const f of [own, other]) fs.rmSync(f)
         }},
         {name: 'model-by-data-name', run: async () => {
             log('A model field\'s eye on a name the map\'s data gives (Diablo III beta\'s war3mapImported\\tile_carpet[tile].mdl, the map has its .MDX): the model opened as the game finds it')

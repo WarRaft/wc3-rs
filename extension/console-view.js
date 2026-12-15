@@ -12,7 +12,8 @@
 
 const crypto = require('crypto')
 const path = require('path')
-const {commands, window, workspace, Position, Range, RelativePattern, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
+const disk = require('./disk')
+const {commands, window, workspace, Position, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
 const {kitHead} = require('./webview-kit')
 
 /** `viewer::CONSOLE`. */
@@ -74,39 +75,31 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 <div class="main"><div class="side"><div id="tree"></div><div id="info"></div></div>
 <div class="stage"><canvas id="screen" tabindex="0"></canvas></div></div>
 ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'console-models.js', 'fdf-view.js'].map(f => `<script nonce="${nonce}" src="${at(f)}"></script>`).join('\n')}</body></html>`
-        // The project's files changed: the map read anew.
-        let timer = null
-        const changed = uri => {
-            if (/[\\/](\.git|\.wc3|node_modules|build)[\\/]/.test(uri.fsPath)) return
-            clearTimeout(timer)
-            timer = setTimeout(() => this.ask(true), 300)
+        // The project's files changed: the map read anew. The code's: its
+        // functions looked for again, the one shown as its text is now,
+        // saved or not (another file's functions may be called).
+        const root = path.dirname(manifest)
+        const DATA = /\.(bni|doo|w3u|w3t|w3a|w3q|w3i|wts|txt|slk|fdf|toc|blp|tga|dds|mdx|mdl|w3x|w3m)$/i
+        const onDisk = changes => {
+            const own = changes.filter(c => disk.touches({path: root}, c.path) && !/[\\/](\.wc3|build)[\\/]/.test(c.path))
+            const folder = own.some(c => c.folder || c.kind === 'deleted' && !path.extname(c.path))
+            const code = folder || own.some(c => /\.j$/i.test(c.path))
+            const data = folder || own.some(c => DATA.test(c.path))
+            if (code) this.list().catch(() => {})
+            if (data) this.ask(true)
+            else if (code && this.mover) this.ask()
         }
-        // The code's: its functions looked for again, the one shown as its
-        // text is now, saved or not.
-        let listing = null
         let typing = null
-        const code = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(path.dirname(manifest)), '**/*.j'))
-        const list = uri => {
-            if (/[\\/](\.git|\.wc3|node_modules|build)[\\/]/.test(uri.fsPath)) return
-            clearTimeout(listing)
-            listing = setTimeout(() => {
-                this.list().catch(() => {})
-                // Another file's functions may be called.
-                if (this.mover) this.ask()
-            }, 300)
-        }
-        for (const on of [code.onDidChange, code.onDidCreate, code.onDidDelete]) on(list)
         const typed = workspace.onDidChangeTextDocument(e => {
             if (!this.mover || !e.contentChanges.length || !this.typedHere(e.document)) return
             clearTimeout(typing)
             typing = setTimeout(() => this.ask(), 60)
         })
-        const watcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(path.dirname(manifest)), '**/*.{bni,doo,w3u,w3t,w3a,w3q,w3i,wts,txt,slk,fdf,toc,blp,tga,dds,mdx,mdl,w3x,w3m}'))
-        for (const on of [watcher.onDidChange, watcher.onDidCreate, watcher.onDidDelete]) on(changed)
+        const following = disk.on('views', onDisk)
         panel.webview.onDidReceiveMessage(m => this.said(m).catch(e => this.post({type: 'error', message: String(e.message ?? e)})))
         panel.onDidDispose(() => {
-            for (const t of [timer, listing, typing]) clearTimeout(t)
-            for (const d of [watcher, code, typed]) d.dispose()
+            clearTimeout(typing)
+            for (const d of [following, typed]) d.dispose()
             closed()
         })
     }

@@ -507,6 +507,16 @@ them all (the Problems panel shows the whole project).
   Writing one file doesn't make others look changed.
 - **Text:** an open file's is the editor's; others are read from disk as
   UTF-8 with invalid bytes replaced; closing goes back to disk text.
+- **Files changed, one way in:** each process has one watcher and one
+  sequence. The extension's is `extension/disk.js`: events gathered for
+  150 ms, each path looked at once on disk, then the steps in order
+  (`STEPS`: texts, maps, lists, views); nothing else in the extension
+  makes a watcher, a listener joins a step (`disk.on`), a file outside the
+  workspace is followed (`disk.follow`), one about to be opened is looked
+  at (`disk.there`). Both keep what state of a file was told last: an
+  event about the same state (systems tell of one write twice) does nothing. The server's is
+  `Event::Disk` → `Workspace::disk_changed`, a burst taken as one change; the World Editor's is
+  `Session::disk_changed`.
 - **Disk:** the server watches workspace folders, projects, sources and
   `game=` folders itself. A changed source (not open) or map is re-read;
   in a game folder only its four archives and `Scripts/common.j`,
@@ -1425,7 +1435,7 @@ checks names and counts against it.
   list of places (`mover`), never for each; its outline is the script's
   blocks in its lines (`ownBlocks`), the same tree as a file's (it hung the extension's
   host for a minute; e2e `piece-outline`). A file deleted from disk (or its folder, its map) is forgotten with all its
-  texts, though VS Code keeps their documents a while (`gone` in
+  texts, though VS Code keeps their documents a while (`textsChanged` in
   `extension.js`): the server closes them, their problems go; put back, it's
   read again; opening a text looks at the disk first; one not saved stays
   (e2e `custom-script-gone`).

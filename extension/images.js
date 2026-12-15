@@ -36,8 +36,9 @@
  */
 
 const path = require('path')
-const {window, workspace, commands, Uri, RelativePattern, ProgressLocation, FileType, WorkspaceEdit, Range} = require('vscode')
+const {window, workspace, commands, Uri, ProgressLocation, FileType, WorkspaceEdit, Range} = require('vscode')
 const {kitHead} = require('./webview-kit')
+const disk = require('./disk')
 
 /**
  * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
@@ -345,23 +346,22 @@ ${kitHead(webview, context.extensionUri, nonce)}
             const load = async () => {
                 try {
                     const data = await workspace.fs.readFile(uri)
+                    ;(view.read ??= []).push(data.length)
                     webview.postMessage({type: 'texture', size: data.length, texture: await texture(uri.fsPath, data)})
                 } catch (e) {
                     webview.postMessage({type: 'error', message: e instanceof Error ? e.message : String(e)})
                 }
             }
-            const dir = uri.with({path: path.posix.dirname(uri.path)})
-            const watcher = workspace.createFileSystemWatcher(new RelativePattern(dir, path.posix.basename(uri.path)))
             const fail = e => window.showErrorMessage(`WC3: ${e instanceof Error ? e.message : e}`)
-            const settingsWatcher = workspace.createFileSystemWatcher(new RelativePattern(dir, path.posix.basename(settingsUri.path)))
+            // On disk: the files themselves, or the map they're in.
+            const [file, settingsFile] = [uri, settingsUri].map(u => mapOf(u.fsPath) ?? u.fsPath)
+            const onDisk = changes => {
+                if (changes.some(c => c.kind !== 'deleted' && disk.touches(c, file))) load()
+                if (changes.some(c => disk.touches(c, settingsFile))) preview()
+            }
             const subscriptions = [
-                watcher,
-                settingsWatcher,
-                watcher.onDidChange(load),
-                watcher.onDidCreate(load),
-                settingsWatcher.onDidChange(preview),
-                settingsWatcher.onDidCreate(preview),
-                settingsWatcher.onDidDelete(preview),
+                disk.follow(file),
+                disk.on('views', onDisk),
                 workspace.onDidChangeTextDocument(e => e.document.uri.toString() === settingsUri.toString() && preview()),
                 webview.onDidReceiveMessage(msg => onMessage(msg)),
             ]
