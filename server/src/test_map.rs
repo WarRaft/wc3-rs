@@ -117,13 +117,23 @@ pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, S
 /// `~/Library/Application Support/wc3/wc3-run` (macOS) or
 /// `~/.local/share/wc3/wc3-run`.
 pub fn find_wc3_run(home: &Path, macos: bool) -> Option<PathBuf> {
-    if let Some(w) = std::env::var_os("WC3_RUN").map(PathBuf::from).filter(|w| w.is_file()) {
+    find_tool("wc3-run", "WC3_RUN", home, macos)
+}
+
+/// wc3-we (the original World Editor with no window), where it is:
+/// `WC3_WE`, else in the same places as wc3-run.
+pub fn find_wc3_we() -> Option<PathBuf> {
+    find_tool("wc3-we", "WC3_WE", &home(), cfg!(target_os = "macos"))
+}
+
+fn find_tool(name: &str, variable: &str, home: &Path, macos: bool) -> Option<PathBuf> {
+    if let Some(w) = std::env::var_os(variable).map(PathBuf::from).filter(|w| w.is_file()) {
         return Some(w);
     }
     let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     places.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
     places.push(if macos { home.join("Library/Application Support/wc3") } else { home.join(".local/share/wc3") });
-    places.into_iter().map(|d| d.join("wc3-run")).find(|w| w.is_file())
+    places.into_iter().map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|w| w.is_file())
 }
 
 /// The version of `Game.dll` in `folder` (its `VS_FIXEDFILEINFO`'s file

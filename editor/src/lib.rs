@@ -12,6 +12,7 @@
 
 /// The animation baked, particles: mdx-rs `view`'s (WarRaft's viewer draws with them too).
 pub use mdx_rs::view::anim;
+pub mod check_we;
 pub mod cliffs;
 pub mod constants;
 pub mod edit;

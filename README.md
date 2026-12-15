@@ -123,6 +123,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
 | What the original World Editor makes of a map (the reference) | `../wc3-we`: `wc3-we save <game> <map> <to>` runs worldedit.exe itself, no window |
+| Our tools against it: files read and written, made anew, the built script | `wc3 check-we`, MCP `map_check_we`: `editor/src/check_we.rs` (scripts: wc3-build `compare.rs`) |
 
 Alike by name only, not copies: `convert`, `diagnostics`, `list`, `find`
 of each file kind's module (one shape, another format each).
@@ -2859,28 +2860,24 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
 
 ### Reference: derived files
 
-- **Pathing** (`pathing.rs`): from the terrain and solid doodads' (flag 2)
-  pathing textures, as HiveWE; **no destructable lays its pathing** (the
-  game does when they stand); green is no flying; water is deep (> 0.4
-  layers) at the nearest point or water over every corner, shallower a
-  shore (dry, no building); the edge has no water; 0x80 where nothing
-  walks on land. What a brush painted is kept over it (`pathing::Manual`,
-  against what the files made when in step). Diablo III beta: walking
-  99.86, building 99.46, water 99.45% of cells as its file; LastGuards and
-  CruiserCommand no worse; the rest hand-painted
-  (`pathing::tests::as_the_map_has_it`, `WC3_PROJECT`, `WPM_DIFF`).
+- **Pathing** (`pathing.rs`): worldedit.exe's own rules (its module doc has
+  them, by address): World Editor makes the whole file anew on every save,
+  and ours is the same byte for byte on Blizzard's maps and the projects'
+  (`wc3 check-we`). **No destructable lays its pathing** (the game does when
+  they stand), but a walkable one (a bridge) takes the terrain's flags from
+  under it; special doodads (a cliff's cave) are left out, as a map opened
+  and saved loses theirs. What a brush painted is kept over it (`pathing::Manual`, against
+  what the files made when in step): World Editor loses it.
   Destructables' own (HiveWE's "dynamic"), shown with O:
   `pathing::destructables` (`pathTex`, a dead one's `pathTexDeath`, a
   walkable one's non-red cells its deck, `DECK` 1); Diablo: 12572 cells,
   2320 bridge decks.
 - **Minimap** (`minimap.rs`): over the playable area, fitted in 256×256
-  as WE (`minimap::fit`: the larger side 256, the other rounded up,
-  centred, each side its own scale). **Icons:** gold mines (`Agld`),
-  Neutral Passive buildings marked `nbmmIcon`, then start locations in
-  their player's colour (red 255,3,3 …), in file order; x rounded down, y
-  up from the top; WE's exactly in 96 of 108 Blizzard melee maps
-  (`minimap_icons_as_world_editors_in_blizzards_maps`, ignored: `MAPS`,
-  `WC3_GAME`). **Picture:** the terrain from above (`picture::paint`),
+  (`minimap::fit`). **Icons** (`icon_at`, worldedit.exe 0x595E50): gold
+  mines (buildings with `Agld`, `Abgm`, `Aegm`), Neutral Passive buildings
+  of no player's race marked `nbmmIcon`, then start locations in their
+  player's colour (red 255,3,3 …), in file order; whole pixels from the left
+  and the bottom. **Picture:** the terrain from above (`picture::paint`),
   shape kept (black outside), darker outside the camera bounds, doodads
   and destructables with `showInMM` a dot (`useMMColor`, `MMRed` …), no
   units; water the tileset's water texture's colour tinted by

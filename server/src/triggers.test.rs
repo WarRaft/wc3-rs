@@ -843,30 +843,6 @@ fn wtg_jass_is_the_picked_triggers() {
     assert_eq!(wtg_jass("[wtg]\nversion=7\n", 0, &names), "// The map has no triggers.\n");
 }
 
-/// Every trigger of a real map's text (`WTG_TEXT`) as a JASS file of its
-/// own in the folder `WTG_OUT` (`0001.j` ...), and the triggers run at map
-/// initialization in `initialization.txt`, with the editor's files of
-/// `WC3_GAME`: for a build of them all to be tried (wc3-build's
-/// `tests/real_map.rs`, which makes the variables of the map's text).
-#[test]
-#[ignore]
-fn wtg_jass_files() {
-    let text = std::fs::read_to_string(std::env::var("WTG_TEXT").expect("WTG_TEXT")).unwrap();
-    let out = std::path::PathBuf::from(std::env::var("WTG_OUT").expect("WTG_OUT"));
-    let names = crate::names::names(&crate::game::Lookup { game: std::env::split_paths(&std::env::var_os("WC3_GAME").expect("WC3_GAME")).collect(), roots: vec![], ..Default::default() });
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(&out).unwrap();
-    let map = Map::of(&text);
-    for nth in 1..=map.triggers.len() {
-        std::fs::write(out.join(format!("{nth:04}.j")), wtg_jass(&text, nth, &names)).unwrap();
-    }
-    let vars: Vec<Declared> = wtg_variables(&text, &wtg_rs::text::parse_bni(&text)).into_iter().map(|(_, d)| d).collect();
-    // The triggers run at map initialization, a name a line.
-    let file = wtg_rs::text::from_text(&text, None).file.expect("the text reads");
-    std::fs::write(out.join("initialization.txt"), wtg_rs::jass::initialization_triggers(&file.triggers).join("\n")).unwrap();
-    println!("{} triggers, {} variables", map.triggers.len(), vars.len());
-}
-
 /// The custom script beside [`MAP`]: A's code, B's none.
 const WCT: &str = "// @wct version=1\n// @wct header\n// @wct trigger\nfunction A takes nothing returns nothing\nendfunction\n// @wct trigger none\n";
 

@@ -76,7 +76,12 @@ pub struct Water {
     /// The first frame's average colour (what `colors` tint in the game),
     /// when it's found.
     pub average: Option<[u8; 3]>,
+    /// Nothing walks or swims in it (Outland's).
+    pub impassable: bool,
 }
+
+/// The game's `DeepLevelPathing`.
+const DEEP: f32 = 52.0;
 
 /// The game's data a terrain is drawn with.
 #[derive(Debug, Default)]
@@ -84,6 +89,9 @@ pub struct Tileset {
     pub terrain: Option<Slk>,
     pub cliffs: Option<Slk>,
     pub water: Option<Water>,
+    /// The depth (the game's units) water is deep from for pathing
+    /// (`UI\\MiscData.txt`, `DeepLevelPathing`).
+    pub deep: f32,
     /// The blight texture's path, with its extension.
     pub blight: Option<String>,
     /// The tileset's ground tiles (`[TileSets]`, after its name and
@@ -121,9 +129,15 @@ impl Tileset {
                 Some(item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect())
             })
             .unwrap_or_default();
+        let deep = game.read("UI\\MiscData.txt").and_then(|(text, _)| {
+            let doc = bni_rs::parse(&String::from_utf8_lossy(&text));
+            let items = doc.section("Water")?;
+            let item = items.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case("DeepLevelPathing")))?;
+            item.value_text().trim().parse().ok()
+        });
         let blight = fields.get(1).filter(|p| !p.is_empty()).map(|p| with_extension(p));
         let tiles = fields.iter().skip(2).filter(|t| t.len() == 4).cloned().collect();
-        Tileset { terrain, cliffs, water, blight, tiles, letter: letter as u8, notes }
+        Tileset { terrain, cliffs, water, deep: deep.unwrap_or(DEEP), blight, tiles, letter: letter as u8, notes }
     }
 
     /// Ground tile `id`'s texture path (`dir\file.blp`).
@@ -155,6 +169,7 @@ fn water(slk: &Slk, letter: char) -> Option<Water> {
         rate: n("texRate"),
         colors: [color("Smin"), color("Smax"), color("Dmin"), color("Dmax")],
         average: None,
+        impassable: n("impassable") != 0.0,
     })
 }
 

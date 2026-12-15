@@ -16,8 +16,7 @@
 //! The icons ([`icons`]): a gold mine (its type's abilities have
 //! `Agld`), a neutral building (its type's `nbmmIcon`), a player's start
 //! location in its colour ([`PLAYER_COLORS`]); placed as World Editor
-//! places them (Blizzard's melee maps': over the playable area fitted
-//! as the picture is, x rounded down, y up).
+//! places them ([`icon_at`]).
 
 /// The picture's size.
 pub const SIZE: u32 = 256;
@@ -112,9 +111,8 @@ pub fn image(picture: (u32, u32, &[u8]), area: [f32; 4], dots: &[(f32, f32, [u8;
 /// How World Editor fits the playable area (`w` by `h` cells) in the
 /// picture: across each side its size in whole pixels (the larger 256,
 /// the other `ceil(h / w * 256)`), centred (half a pixel too), each
-/// side's own scale. `[size, margin, scale]` across and down. Its icons
-/// as World Editor's in 92 of Blizzard's 104 melee maps with icons, the
-/// rest a pixel off here and there on their shorter side.
+/// side's own scale. `[size, margin, scale]` across and down. (The icons'
+/// are whole: [`icon_at`].)
 fn fit(w: f32, h: f32) -> [[f32; 3]; 2] {
     let k = SIZE as f32 / w.max(h);
     [w, h].map(|v| {
@@ -124,22 +122,19 @@ fn fit(w: f32, h: f32) -> [[f32; 3]; 2] {
 }
 
 /// Where an icon goes for a thing at `(x, y)` (cells from the bottom
-/// left), the playable area `area` (cells): as World Editor's (`fit`; x
-/// rounded down, y up, from the top).
+/// left), the playable area `area` (cells): as World Editor's
+/// (worldedit.exe 0x595E50, 0x595470): the shorter side its whole pixels,
+/// centred by a whole number of them (so a pixel more on it when that
+/// doesn't halve), the thing's part of each side in whole pixels from the
+/// left and from the bottom.
 pub fn icon_at(area: [f32; 4], x: f32, y: f32) -> (i32, i32) {
-    let [l, b, r, t] = area.map(f64::from);
-    let (x, y) = (x as f64, y as f64);
-    let [[_, mx, kx], [_, my, ky]] = fit((r - l).max(1.0) as f32, (t - b).max(1.0) as f32).map(|v| v.map(f64::from));
-    // (On a pixel's edge exactly: as there, not past it by a rounding.)
-    let (kx, ky) = (kx_exact(r - l, kx), kx_exact(t - b, ky));
-    ((mx + (x - l) * kx + 1e-6).floor() as i32, (my + (t - y) * ky - 1e-6).ceil() as i32)
-}
-
-/// `scale` worked out again in `f64` (its side `v` cells): the size in
-/// whole pixels over the side.
-fn kx_exact(v: f64, scale: f64) -> f64 {
-    let size = (scale * v.max(1.0)).round();
-    size / v.max(1.0)
+    let [l, b, r, t] = area;
+    let (w, h) = ((r - l).max(1.0), (t - b).max(1.0));
+    let longer = w.max(h);
+    // The pixels before a side: none of the longer's.
+    let before = |v: f32| (SIZE as i32 - (v as f64 / longer as f64 * SIZE as f64) as i32) / 2;
+    let along = |part: f32, v: f32| ((part / v) as f64 * (SIZE as i32 - 2 * before(v)) as f64) as i32;
+    (before(w) + along(x - l, w), SIZE as i32 - before(h) - along(y - b, h))
 }
 
 /// The icons: each `(kind, x, y, colour)` (cells from the bottom left)

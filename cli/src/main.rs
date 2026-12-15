@@ -26,6 +26,9 @@
 //!   says what it would write; JSON;
 //! - `wc3 asset-plan <model or texture> <folder>`: what publishing it as
 //!   an asset uploads (the files it names that aren't the game's), JSON.
+//! - `wc3 check-we [--game <folder>] [--jobs <n>] [--json] [--keep <folder>]
+//!   <map, folder or .mpq>...`: our tools checked against the original
+//!   World Editor's save of each map (`wc3_editor::check_we`);
 //! - `wc3 as-worker`: AngelScript's compiler for `wc3 server`, started
 //!   by it, one per map, killed when a newer text comes (`as_worker`);
 //! - `wc3 rmbg`: background removal for the extension (`rmbg`), started
@@ -36,7 +39,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -49,6 +52,7 @@ fn main() {
         "editor" => editor(std::env::args().skip(2).collect()),
         "model" => std::process::exit(wc3_editor::viewer::run()),
         "rmbg" => rmbg::run(),
+        "check-we" => check_we(std::env::args().skip(2).collect()),
         "split" => split(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
@@ -76,6 +80,44 @@ fn asset_plan(args: Vec<String>) {
     let file = std::path::absolute(file).unwrap_or(file.into());
     match wc3_server::asset_upload::plan(&file, std::path::Path::new(folder)) {
         Ok(v) => println!("{v}"),
+        Err(e) => {
+            eprintln!("wc3: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `wc3 check-we`: 0 when every map is the same, 2 when something
+/// differs, 1 when it can't run.
+fn check_we(args: Vec<String>) {
+    let (mut game, mut keep, mut jobs, mut json, mut maps) = (None, None, 4usize, false, Vec::new());
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--game" => game = it.next().map(std::path::PathBuf::from),
+            "--keep" => keep = it.next().map(std::path::PathBuf::from),
+            "--jobs" => jobs = it.next().and_then(|n| n.parse().ok()).unwrap_or(jobs),
+            "--json" => json = true,
+            _ => maps.push(std::path::absolute(&a).unwrap_or(a.into())),
+        }
+    }
+    let here = std::path::absolute(".").unwrap_or_default();
+    let done = |c: &wc3_editor::check_we::Checked| {
+        if !json {
+            println!("{}", c.text(5));
+        }
+    };
+    let checked = wc3_editor::check_we::game_for(game.as_deref(), &here).and_then(|g| wc3_editor::check_we::check(&g, &maps, jobs, keep.as_deref(), &done));
+    match checked {
+        Ok(all) => {
+            let same = all.iter().filter(|c| c.same()).count();
+            if json {
+                println!("{}", serde_json::json!({"maps": all.len(), "same": same, "checked": all.iter().map(|c| c.json(20)).collect::<Vec<_>>()}));
+            } else {
+                println!("{same} of {} maps the same", all.len());
+            }
+            std::process::exit(if same == all.len() { 0 } else { 2 });
+        }
         Err(e) => {
             eprintln!("wc3: {e}");
             std::process::exit(1);

@@ -390,42 +390,7 @@ impl<W: Write> Server<W> {
             }
             ClientMsg::Objects { request, op, name, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));
-                let converted = if crate::models::is_model_file(Path::new(&name)) {
-                    crate::models::convert(op, &name, &data)
-                } else if crate::cameras::is_camera_file(Path::new(&name)) {
-                    crate::cameras::convert(op, &name, &data)
-                } else if crate::terrain::is_terrain_file(Path::new(&name)) {
-                    crate::terrain::convert(op, &name, &data)
-                } else if crate::mapinfo::is_info_file(Path::new(&name)) {
-                    crate::mapinfo::convert(op, &name, &data)
-                } else if crate::regions::is_region_file(Path::new(&name)) {
-                    crate::regions::convert(op, &name, &data)
-                } else if crate::sounds::is_sound_file(Path::new(&name)) {
-                    crate::sounds::convert(op, &name, &data)
-                } else if crate::ai::is_ai_file(Path::new(&name)) {
-                    let names = ws.names(Path::new(&name));
-                    crate::ai::convert(op, &name, &data, &names.ai_functions)
-                } else if crate::imports::is_import_file(Path::new(&name)) {
-                    crate::imports::convert(op, &name, &data)
-                } else if crate::minimap::is_minimap_file(Path::new(&name)) {
-                    crate::minimap::convert(op, &name, &data)
-                } else if crate::replays::is_replay_file(Path::new(&name)) {
-                    crate::replays::convert(op, &name, &data)
-                } else if crate::placement::is_placement_file(Path::new(&name)) {
-                    crate::placement::convert(op, &name, &data)
-                } else if crate::triggers::is_trigger_file(Path::new(&name)) {
-                    let names = ws.names(Path::new(&name));
-                    crate::triggers::convert(op, &name, &data, &names.triggers)
-                } else if crate::customtext::is_custom_text_file(Path::new(&name)) {
-                    crate::customtext::convert(op, &name, &data)
-                } else {
-                    let meta = ws.object_metadata(Path::new(&name)).unwrap_or_default();
-                    if crate::objects::is_collection_file(Path::new(&name)) {
-                        crate::objects::convert_collection(op, &name, &data, &meta)
-                    } else {
-                        crate::objects::convert(op, &name, &data, meta.single())
-                    }
-                };
+                let converted = ws.convert(op, &name, &data);
                 let (error, data) = match converted {
                     Ok(data) => (String::new(), data),
                     Err(error) => (error, Vec::new()),

@@ -514,7 +514,7 @@ impl Session {
         }
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let draw = self.drawn.as_ref().expect("drawn");
-        let made = crate::pathing::compute_with(&self.game, &self.terrain, draw, &self.tileset, types, &self.placed, Some((index as usize, forbids)));
+        let made = crate::pathing::compute_with(&self.game, &self.terrain, &self.tileset, types, &self.placed, Some((index as usize, forbids)));
         let cells = crate::tiles::cells_of(&self.terrain, draw, index as usize);
         let p = self.placed.pathing.as_mut().expect("checked");
         if p.cells.len() != made.cells.len() {
@@ -774,14 +774,10 @@ impl Session {
         None
     }
 
-    /// Writes the terrain where it came from: the root folder's file, or
-    /// into the root map; a terrain only the game has, into the top root.
-    /// Where it went, or why it didn't.
     /// The pathing the map's files make as they are now.
-    fn made_pathing(&mut self) -> wpm_rs::Pathing {
+    pub fn made_pathing(&mut self) -> wpm_rs::Pathing {
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
-        let draw = self.drawn.as_ref().expect("drawn");
-        crate::pathing::compute(&self.game, &self.terrain, draw, &self.tileset, types, &self.placed)
+        crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &self.placed)
     }
 
     /// What World Editor makes again on save, made from the map's files
@@ -1569,15 +1565,6 @@ impl Session {
     /// less its info's `camera_complements`; all of it without one.
     fn playable_cells(&self) -> [f32; 4] {
         let (cw, ch) = ((self.terrain.width.max(2) - 1) as f32, (self.terrain.height.max(2) - 1) as f32);
-        if std::env::var("AREA_FROM_BOUNDS").is_ok() && let Some(i) = &self.info {
-            let c = i.camera_bounds;
-            let (ox, oy) = (self.terrain.offset_x, self.terrain.offset_y);
-            let xs = [c[0], c[2], c[4], c[6]];
-            let ys = [c[1], c[3], c[5], c[7]];
-            let (l, r) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
-            let (b, t) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
-            return [(l - ox) / 128.0 - 4.0, (b - oy) / 128.0 - 2.0, (r - ox) / 128.0 + 4.0, (t - oy) / 128.0 + 2.0];
-        }
         match &self.info {
             Some(i) => {
                 let [l, r, b, t] = i.camera_complements.map(|c| c as f32);
@@ -1588,7 +1575,8 @@ impl Session {
     }
 
     /// The minimap's icons (`war3map.mmp`, `crate::minimap::icons`): each
-    /// gold mine and neutral building, then each start location in its
+    /// gold mine (a building with the ability, or its haunted or entangled
+    /// one's) and neutral building (`nbmmIcon`, of no player's race), then each start location in its
     /// player's colour, in their file's order, as World Editor writes them.
     pub fn minimap_icons(&mut self) -> Result<Vec<u8>, String> {
         let area = self.playable_cells();
@@ -1605,9 +1593,18 @@ impl Session {
                 continue;
             }
             let unit = w3abdhqtu_rs::Kind::Unit;
-            if types.get(unit, &id, "abilList").is_some_and(|a| a.split(',').any(|a| a.trim() == "Agld")) {
+            let is = |field: &str| types.number(unit, &id, field).is_some_and(|n| n != 0.0);
+            if !is("isbldg") {
+                continue;
+            }
+            let mines = |a: &str| {
+                let code = types.get(w3abdhqtu_rs::Kind::Ability, a, "code").unwrap_or(a);
+                ["Agld", "Abgm", "Aegm"].iter().any(|m| *m == a || *m == code)
+            };
+            let race = types.get(unit, &id, "race").unwrap_or("").to_ascii_lowercase();
+            if types.get(unit, &id, "abilList").is_some_and(|a| a.split(',').any(|a| mines(a.trim()))) {
                 things.push((crate::minimap::GOLD_MINE, at.0, at.1, [255; 3]));
-            } else if u.player == NEUTRAL_PASSIVE && types.number(unit, &id, "nbmmIcon") == Some(1.0) {
+            } else if u.player == NEUTRAL_PASSIVE && matches!(race.as_str(), "" | "_" | "other" | "unknown") && is("nbmmIcon") {
                 things.push((crate::minimap::NEUTRAL_BUILDING, at.0, at.1, [255; 3]));
             }
         }

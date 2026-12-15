@@ -2238,6 +2238,49 @@ impl Workspace {
         Some(Arc::new(Metadata(kinds.into_iter().map(|k| (k, self.objects.get(&lookup, k))).collect())))
     }
 
+    /// A binary file as text, or its text as the file's bytes
+    /// (`objects::TO_TEXT`, `TO_BYTES`), whatever its kind: by its name,
+    /// with its project's game. The error is a message to show.
+    pub fn convert(&mut self, op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+        let path = Path::new(name);
+        if crate::models::is_model_file(path) {
+            crate::models::convert(op, name, data)
+        } else if crate::cameras::is_camera_file(path) {
+            crate::cameras::convert(op, name, data)
+        } else if crate::terrain::is_terrain_file(path) {
+            crate::terrain::convert(op, name, data)
+        } else if crate::mapinfo::is_info_file(path) {
+            crate::mapinfo::convert(op, name, data)
+        } else if crate::regions::is_region_file(path) {
+            crate::regions::convert(op, name, data)
+        } else if crate::sounds::is_sound_file(path) {
+            crate::sounds::convert(op, name, data)
+        } else if crate::ai::is_ai_file(path) {
+            let names = self.names(path);
+            crate::ai::convert(op, name, data, &names.ai_functions)
+        } else if crate::imports::is_import_file(path) {
+            crate::imports::convert(op, name, data)
+        } else if crate::minimap::is_minimap_file(path) {
+            crate::minimap::convert(op, name, data)
+        } else if crate::replays::is_replay_file(path) {
+            crate::replays::convert(op, name, data)
+        } else if crate::placement::is_placement_file(path) {
+            crate::placement::convert(op, name, data)
+        } else if crate::triggers::is_trigger_file(path) {
+            let names = self.names(path);
+            crate::triggers::convert(op, name, data, &names.triggers)
+        } else if crate::customtext::is_custom_text_file(path) {
+            crate::customtext::convert(op, name, data)
+        } else {
+            let meta = self.object_metadata(path).unwrap_or_default();
+            if crate::objects::is_collection_file(path) {
+                crate::objects::convert_collection(op, name, data, &meta)
+            } else {
+                crate::objects::convert(op, name, data, meta.single())
+            }
+        }
+    }
+
     /// The names (`names::Names`) the ids in the text form at `path` show
     /// as, from its project's layers.
     pub fn names(&mut self, path: &Path) -> Arc<Names> {
