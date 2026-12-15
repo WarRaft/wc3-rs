@@ -1170,8 +1170,12 @@ async function steps(only) {
             view.panel.dispose()
         }},
         {name: 'edit-ui', run: async () => {
-            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, one by a side, a frame\'s changes undone. Run with WC3_RUN (a wc3-run with the inspector), WC3RUN_ACTIVE=1, WC3RUN_SHOT, WC3RUN_SHOT_FRAME (in the game) and WC3RUN_LAYERS_PICK (a point on the console in the layers window), WC3RUN_LAYERS_DRAG (from it to the right), WC3RUN_LAYERS_RESIZE=ResourceBarFrame,dx,dy;UpperButtonBarMenuButton,dx,0,RIGHT')
+            log('Edit UI: the game started with the layers view and the tab of its frames; changes made in the game (shown, text, textures, a model, points) from the tab\'s session and through the bridge (the MCP tools\' ui.*), the code of them, a frame picked in the layers view selected in the tab, one dragged there, one resized by a corner there, one by a side, a frame\'s changes undone.')
             const ui = api.uiEditor
+            // The game out of sight, and begun once loaded: there's nobody to press a key.
+            const env = ui.env
+            ui.env = async () => ({...await env.call(ui), WC3RUN_BACKGROUND: '1'})
+            fs.writeFileSync(manifest.fsPath, fs.readFileSync(manifest.fsPath, 'utf8').replace('[build]\n', '[build]\npress_key=0\n'))
             await vscode.commands.executeCommand('wc3.editUi', manifest)
             check(!!ui.panel, 'the tab "Edit UI" open')
             const by = name => ui.frames.find(f => f.name === name)
@@ -1252,12 +1256,13 @@ async function steps(only) {
             check(madeByMcp.content[0].text.includes('WarCraftIIILogo.mdl'), 'the code of the model')
             await shot('edit-ui-changed')
             // A pick in the layers view selects in the tab.
-            await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 120000)
+            ui.gesture(by('ConsoleUI').id)
+            await until(() => ui.byId.get(ui.selected)?.name === 'ConsoleUI', 'ConsoleUI picked in the layers view, selected in the tab', 20000)
             check(true, 'the layers view\'s pick selected in the tab')
-            // A drag in the layers view (WC3RUN_LAYERS_DRAG, from the
-            // pick's point to the right): ConsoleUI's points moved as
+            // A drag in the layers view to the right: ConsoleUI's points moved as
             // much, a change of the tab's.
             const consoleId = by('ConsoleUI').id
+            ui.gesture(consoleId, {by: [60, 0]})
             await until(() => ui.changes.get(consoleId)?.points, 'ConsoleUI dragged in the layers view', 60000)
             const was = ui.before.get(consoleId).points, now = ui.changes.get(consoleId).points
             log(`  ConsoleUI: ${JSON.stringify(was)} -> ${JSON.stringify(now)}`)
@@ -1265,12 +1270,13 @@ async function steps(only) {
             check(dx > 0.01 && now.every((p, i) => Math.abs(p.x - was[i].x - dx) < 1e-4 && Math.abs(p.y - was[i].y - (now[0].y - was[0].y)) < 1e-4 && p.to === was[i].to), `ConsoleUI dragged: each point moved by ${dx.toFixed(4)}, set to the same`)
             await until(() => Math.abs(by('ConsoleUI').rect[0] - dx) < 0.01, 'the game\'s tree showing it moved', 20000)
             check(require('../ui-editor').code(ui.byId, ui.changes).jass.includes('BlzGetFrameByName("ConsoleUI", 0)'), 'the drag in the JASS')
-            // Resized by a corner (WC3RUN_LAYERS_RESIZE=ResourceBarFrame,…:
-            // its BOTTOMRIGHT handle dragged once it's selected): the
+            // Resized by a corner (its BOTTOMRIGHT
+            // handle dragged once it's selected): the
             // corner across kept, its size its own.
             const bar2 = by('ResourceBarFrame')
             const [l0, b0, r0, t0] = bar2.rect, size0 = bar2.size
             ui.select(bar2.id)
+            ui.gesture(bar2.id, {handle: 'BOTTOMRIGHT', by: [60, 40]})
             await until(() => ui.changes.get(bar2.id)?.size, 'ResourceBarFrame resized in the layers view', 60000)
             await until(() => by('ResourceBarFrame').rect[2] !== r0, 'the game\'s tree showing it resized', 20000)
             const [l1, b1, r1, t1] = by('ResourceBarFrame').rect
@@ -1278,11 +1284,12 @@ async function steps(only) {
             check(Math.abs(l1 - l0) < 2e-3 && Math.abs(t1 - t0) < 2e-3 && r1 > r0 + 0.01 && b1 < b0 - 0.005, 'ResourceBarFrame resized by its BOTTOMRIGHT corner: its TOPLEFT kept')
             const size1 = ui.changes.get(bar2.id).size
             check(Math.abs(size1[0] - (r1 - l1)) < 2e-3 && Math.abs(size1[1] - (t1 - b1)) < 2e-3, `its size the new one's: ${size1}`)
-            // Resized by a side (…;UpperButtonBarMenuButton,120,0,RIGHT):
+            // Resized by a side (RIGHT):
             // that edge alone, the others kept.
             const menu = by('UpperButtonBarMenuButton')
             const [ml, mb, mr, mt] = menu.rect
             ui.select(menu.id)
+            ui.gesture(menu.id, {handle: 'RIGHT', by: [120, 0]})
             await until(() => ui.changes.get(menu.id)?.size, 'UpperButtonBarMenuButton resized by its right side', 60000)
             await until(() => by('UpperButtonBarMenuButton').rect[2] !== mr, 'the game\'s tree showing it', 20000)
             const [nl, nb, nr, nt] = by('UpperButtonBarMenuButton').rect

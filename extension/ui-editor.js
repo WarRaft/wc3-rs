@@ -264,6 +264,18 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
     }
 
     /**
+     * The mouse in the layers view, for the tests: a click on a frame,
+     * `by` a drag of it (the window's pixels), `handle` the selected
+     * one's corner or side dragged (wc3-run's `inspector::Gesture`).
+     *
+     * @param {number} id
+     * @param {{by?: [number, number], handle?: string}} [how]
+     */
+    gesture(id, how = {}) {
+        this.game?.write(JSON.stringify({cmd: 'gesture', id, ...how}) + '\n')
+    }
+
+    /**
      * A change made in the game; waited for till the game's tree shows it.
      *
      * @param {number} id

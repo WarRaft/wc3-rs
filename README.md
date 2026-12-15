@@ -515,7 +515,11 @@ a frame clicked in the layers view selected in the tab, one selected in
 the tab lit there, one dragged there moved, or resized by its corners'
 or sides' handles (its points and size, a change of the tab's). The MCP server's `ui_*` tools ask the same session
 through the extension's bridge (`bridge.js`: `ui.start`, `ui.frames`,
-`ui.set`, `ui.select`, `ui.code`). Checked by e2e `edit-ui`.
+`ui.set`, `ui.select`, `ui.code`). Checked by e2e
+`edit-ui` by itself (no variables to give): the game runs out of sight,
+its map built with `press_key=0` (else it waits for a key after loading,
+its frames the loading screen's), the mouse in the layers view asked for
+by frame (`UiEditor.gesture`).
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
   `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run
