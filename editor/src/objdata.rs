@@ -449,11 +449,7 @@ pub fn levels_key(kind: Kind) -> Option<&'static str> {
 
 /// The metadata of every kind through `game`.
 pub fn metadata(game: &Game) -> HashMap<Kind, Metadata> {
-    let read = |name: &str| match wc3_server::names::PATCHED.contains(&name) {
-        true => game.read_patched(name),
-        false => game.read(name).map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned()),
-    };
-    KINDS.iter().map(|k| (*k, Metadata::load(*k, read))).collect()
+    KINDS.iter().map(|k| (*k, wc3_server::objects::metadata_in(game, *k))).collect()
 }
 
 /// A field type's values (`UI\\UnitEditorData.txt`, a section per type

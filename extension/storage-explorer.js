@@ -16,9 +16,8 @@
  * says where the project is and the graphics (`?root=...&graphics=hd`).
  */
 const path = require('path')
-const crypto = require('crypto')
 const {window, workspace, commands, Uri, EventEmitter, FileType, FileSystemError, ViewColumn} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 const SCHEME = 'wc3game'
 
@@ -101,7 +100,7 @@ function registerStorageExplorer(context, storage, pickManifest) {
         }
         const panel = window.createWebviewPanel('wc3Storage', `Storage: ${path.basename(root)}`, ViewColumn.Active, {enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media]})
         const {webview} = panel
-        const nonce = crypto.randomBytes(16).toString('base64')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data: blob:; script-src 'nonce-${nonce}'">

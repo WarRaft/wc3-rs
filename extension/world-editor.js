@@ -21,10 +21,11 @@ const path = require('path')
 const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {window, workspace, commands, env, Uri, ViewColumn, EventEmitter, TreeItem, TreeItemCollapsibleState, ThemeIcon, ThemeColor, WorkspaceEdit, Range} = require('vscode')
-const {kitHead} = require('./webview-kit')
-const {FrameReader} = require('./protocol.js')
+const {kitHead, nonceOf} = require('./webview-kit')
+const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
 const disk = require('./disk')
+const {manifests} = require('./project')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -38,39 +39,10 @@ const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 
 /** The scheme text forms of binary files open under (`extension.js`). */
 const OBJECTS_SCHEME = 'wc3obj'
 
-/** A frame of `kind` with strings. */
-function frame(kind, ...strings) {
-    const parts = strings.map(s => Buffer.from(s, 'utf8'))
-    const body = Buffer.alloc(parts.reduce((n, p) => n + 4 + p.length, 0))
-    let at = 0
-    for (const p of parts) {
-        body.writeUInt32LE(p.length, at)
-        p.copy(body, at + 4)
-        at += 4 + p.length
-    }
-    const head = Buffer.alloc(5)
-    head.writeUInt32LE(body.length, 0)
-    head[4] = kind
-    return Buffer.concat([head, body])
-}
-
 /** `NewMap`'s frame: the root, the width and height in cells, the tileset's letter, the ground tile. */
 function newMapFrame(root, width, height, tileset, fill) {
-    const str = s => {
-        const b = Buffer.from(s, 'utf8')
-        const out = Buffer.alloc(4 + b.length)
-        out.writeUInt32LE(b.length, 0)
-        b.copy(out, 4)
-        return out
-    }
-    const size = Buffer.alloc(8)
-    size.writeUInt32LE(width, 0)
-    size.writeUInt32LE(height, 4)
-    const body = Buffer.concat([str(root), size, str(tileset), str(fill)])
-    const head = Buffer.alloc(5)
-    head.writeUInt32LE(body.length, 0)
-    head[4] = KIND.NEW_MAP
-    return Buffer.concat([head, body])
+    const str = s => [uint32(Buffer.byteLength(s)), Buffer.from(s, 'utf8')]
+    return frameRaw(KIND.NEW_MAP, ...str(root), uint32(width), uint32(height), ...str(tileset), ...str(fill))
 }
 
 /** The strings of a body, `n` of them, or a list of them (`list`). */
@@ -162,7 +134,7 @@ function registerWorldEditor(context, binary, pickManifest, triggers) {
      */
     const views = new Map()
     const html = (webview, view) => {
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}'">
@@ -746,7 +718,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         onDidChangeTreeData: listChanged.event,
         async getChildren(node) {
             if (node) return []
-            const found = await workspace.findFiles('**/wc3.bni', '**/node_modules/**')
+            const found = await manifests()
             return found
                 .map(uri => path.dirname(uri.fsPath))
                 .sort((a, b) => byName(path.basename(a), path.basename(b)) || byName(a, b))

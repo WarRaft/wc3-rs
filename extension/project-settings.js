@@ -17,56 +17,26 @@
 
 const fs = require('fs')
 const path = require('path')
-const {spawn} = require('child_process')
-const {window, workspace, commands, Uri, ViewColumn, WorkspaceEdit, Range, Position} = require('vscode')
+const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const edit = require('./manifest-edit')
-const {kitHead} = require('./webview-kit')
+const {runWc3, applyText, relative} = require('./project')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /**
  * What `wc3 settings` says of the project in `root` whose manifest's text
  * is `text`: `{sections, test}`.
  */
-function settingsOf(binary, root, text) {
-    return new Promise((resolve, reject) => {
-        const child = spawn(binary, ['settings', '--project', root, '-'], {cwd: root})
-        let out = ''
-        let err = ''
-        child.stdout.on('data', d => { out += d })
-        child.stderr.on('data', d => { err += d })
-        child.on('error', reject)
-        child.on('close', code => {
-            try {
-                resolve(JSON.parse(out))
-            } catch {
-                reject(new Error(`wc3 settings (${code}): ${err.trim() || out.trim()}`))
-            }
-        })
-        child.stdin.end(text)
-    })
+async function settingsOf(binary, root, text) {
+    const r = await runWc3(binary, ['settings', '--project', root, '-'], {cwd: root, input: text})
+    try {
+        return JSON.parse(r.out)
+    } catch {
+        throw new Error(`wc3 settings (${r.code}): ${r.err.trim() || r.out.trim()}`)
+    }
 }
 
 /** The document of `manifest`, opened (not shown). */
 const documentOf = manifest => workspace.openTextDocument(Uri.file(manifest))
-
-/** `doc`'s text made `after`, by the smallest edit (`edit.lineDiff`). */
-async function applyText(doc, after) {
-    const before = doc.getText()
-    if (before === after) return true
-    const nl = before.includes('\r\n') ? '\r\n' : '\n'
-    const {start, end, lines} = edit.lineDiff(before, after)
-    const count = doc.lineCount
-    const e = new WorkspaceEdit()
-    if (start >= count) e.insert(doc.uri, doc.lineAt(count - 1).range.end, nl + lines.join(nl))
-    else if (end < count) e.replace(doc.uri, new Range(new Position(start, 0), new Position(end, 0)), lines.map(l => l + nl).join(''))
-    else e.replace(doc.uri, new Range(new Position(start, 0), doc.lineAt(count - 1).range.end), lines.join(nl))
-    return workspace.applyEdit(e)
-}
-
-/** A path as `wc3.bni` writes it: relative to the project when it's inside, with `/`. */
-function relative(root, file) {
-    const rel = path.relative(root, file)
-    return !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') || '.' : file.split(path.sep).join('/')
-}
 
 /**
  * Test Map's game folder chosen: a folder asked for, checked (the status
@@ -149,7 +119,7 @@ function registerProjectSettings(context, binary) {
         panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', 'bni.svg')
         const me = {panel, manifest, root, schema: null, test: null, said: ''}
         const at = (...p) => panel.webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', ...p))
-        const nonce = Math.random().toString(36).slice(2)
+        const nonce = nonceOf()
         panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource}; font-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}';">
 ${kitHead(panel.webview, context.extensionUri, nonce)}

@@ -157,7 +157,7 @@ const {
     extensions,
     TabInputCustom,
 } = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf, esc} = require('./webview-kit')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
 const {registerWorldEditor} = require('./world-editor.js')
 const {createServerStatus} = require('./server-status.js')
@@ -165,6 +165,7 @@ const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {isBni} = require('./bni-names.js')
 const bniEdit = require('./manifest-edit')
 const disk = require('./disk')
+const {manifestOf, manifests, runWc3, saveFiles} = require('./project')
 
 /** The scheme of files inside maps. */
 const MAP_SCHEME = 'wc3map'
@@ -255,6 +256,9 @@ const fixes = new WeakMap()
 
 /** How long a query waits for its answer. */
 const QUERY_TIMEOUT_MS = 5000
+// An outline: VS Code keeps an empty one till the text changes, so one
+// asked while a big project is read again is waited for.
+const OUTLINE_TIMEOUT_MS = 120000
 // Fix proves each fix by reading the code again: a deprotected map's
 // script (1.7 MB, 27,000 fixes) takes ~10 s.
 const FIX_TIMEOUT_MS = 300000
@@ -347,14 +351,7 @@ function serverBinaryPath(context) {
  * @param {string} binary
  */
 function registerSplit(context, binary) {
-    const wc3 = args => new Promise(resolve => {
-        const child = spawn(binary, args)
-        let out = '', err = ''
-        child.stdout.on('data', d => { out += d })
-        child.stderr.on('data', d => { err += d })
-        child.on('error', e => resolve({code: -1, out, err: e.message}))
-        child.on('close', code => resolve({code, out, err}))
-    })
+    const wc3 = args => runWc3(binary, args)
     context.subscriptions.push(commands.registerCommand('wc3.jass.split', async (arg, opts) => {
         const uri = arg instanceof Uri ? arg : window.activeTextEditor?.document.uri
         if (!uri || uri.scheme !== 'file' || !/\.j$/i.test(uri.fsPath)) return window.showWarningMessage('WC3: split which .j file?')
@@ -667,6 +664,10 @@ function onFile(msg) {
     // project's all settings: none, its wc3.bni says them (the view is
     // highlighted, not checked: it repeats [build] as wc3.bni does).
     const uri = uriOf(msg.id)
+    // Said of a binary file's text before the server heard it's closed.
+    if (msg.id.startsWith(`${OBJECTS_SCHEME}:`) && !tracked.has(msg.id)) msg.diagnostics = []
+    // Of a file before the server heard it's deleted.
+    if (msg.diagnostics.length && !tracked.has(msg.id) && path.isAbsolute(msg.id) && disk.gone(diskFile(uri))) msg.diagnostics = []
     const before = shownAt.get(msg.id)
     if (before && before.toString() !== uri.toString()) diagnostics.delete(before)
     if (msg.diagnostics.length) shownAt.set(msg.id, uri)
@@ -851,12 +852,8 @@ function openDoc(uri) {
     return workspace.textDocuments.find(d => d.uri.toString().toLowerCase() === key) ?? null
 }
 
-/** A JASS string's text (`"a\"b"`), as the trigger texts write names. @param {string} s */
-function jassString(s) {
-    const m = /^"((?:[^"\\]|\\.)*)"/.exec(s.trim())
-    if (!m) return s.trim()
-    return m[1].replace(/\\(.)/g, (_, c) => ({n: '\n', r: '\r', t: '\t'})[c] ?? c)
-}
+/** A JASS string's text at the start of `s`, as the trigger texts write names. */
+const jassString = s => bniEdit.unvalue(/^"(?:[^"\\]|\\.)*"/.exec(s.trim())?.[0] ?? s)
 
 /** The triggers' names in a map's triggers' lines, in order. @param {string[]} lines */
 function triggerNames(lines) {
@@ -1198,7 +1195,7 @@ const frameNames = {
  */
 function registerQueries(context) {
     const selector = [...LANGUAGES].map(language => ({language}))
-    const ask = async (kind, doc, pos) => (await query(kind, ...target(doc, pos)))?.locations ?? []
+    const ask = async (kind, doc, pos, timeout = undefined) => (await query(kind, ...target(doc, pos), '', timeout))?.locations ?? []
     const located = (doc, list) => list.map(toLocation).map(mover(doc))
     context.subscriptions.push(
         languages.registerDefinitionProvider(selector, {
@@ -1246,8 +1243,8 @@ function registerQueries(context) {
         }),
         languages.registerDocumentSymbolProvider(selector, {
             provideDocumentSymbols: async doc => {
-                if (doc.languageId === 'fdf') return frameTree(await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0}))
-                const found = await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0})
+                if (doc.languageId === 'fdf') return frameTree(await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0}, OUTLINE_TIMEOUT_MS))
+                const found = await ask(QUERY.DOCUMENT_SYMBOLS, doc, {line: 0, character: 0}, OUTLINE_TIMEOUT_MS)
                 // A piece's: the script's blocks in its lines, the same tree.
                 return blockTree(doc.uri.scheme === PIECE_SCHEME ? ownBlocks(doc, found) : found)
             },
@@ -1644,7 +1641,6 @@ function registerMaps(context) {
                     return ''
                 }
             })()
-            const html = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' ${panel.webview.cspSource}; font-src ${panel.webview.cspSource}; script-src 'unsafe-inline' ${panel.webview.cspSource}">
 ${kitHead(panel.webview, context.extensionUri, '')}
@@ -1699,8 +1695,8 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 .notice.flash { animation: flash .6s ease-out 2; }
 @keyframes flash { 50% { background: var(--vscode-inputValidation-warningBackground); } }
 </style></head><body>
-<h1>${html(path.basename(map))}</h1>
-<p>${html(path.dirname(map))}${size ? ' · ' + size : ''}</p>
+<h1>${esc(path.basename(map))}</h1>
+<p>${esc(path.dirname(map))}${size ? ' · ' + size : ''}</p>
 <div id="dialog" class="dialog-back" hidden></div>
 <div id="project" class="notice" hidden></div>
 <p id="said" class="warn"></p>
@@ -1714,7 +1710,6 @@ td:first-child { color: var(--vscode-descriptionForeground); white-space: nowrap
 <script>
 const vscode = acquireVsCodeApi()
 const $ = id => document.getElementById(id)
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 // The game's colour codes (|cAARRGGBB ... |r) and line breaks (|n) as it draws them.
 const colored = s => esc(s).replace(/\\|n/gi, '<br>').replace(/\\|c[0-9a-f]{2}([0-9a-f]{6})(.*?)(?:\\|r|$)/gi, (_, rgb, t) => '<span style="color:#' + rgb + '">' + t + '</span>').replace(/\\|r/gi, '')
 $('open').onclick = () => vscode.postMessage({type: 'open'})
@@ -2347,11 +2342,10 @@ function registerObjects(context) {
         openCustomDocument: uri => ({uri, dispose() {}}),
         async resolveCustomEditor(document, panel) {
             const text = Uri.file(document.uri.fsPath).with({scheme: OBJECTS_SCHEME})
-            const html = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>body { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); padding: 2em; }</style>
-</head><body><p>Opening ${html(path.basename(document.uri.fsPath))} as text…</p></body></html>`
+</head><body><p>Opening ${esc(path.basename(document.uri.fsPath))} as text…</p></body></html>`
             try {
                 const doc = await workspace.openTextDocument(text)
                 // A map's triggers: as World Editor shows them (Open as Text for the text).
@@ -2628,7 +2622,7 @@ function startServer(command, context) {
 function registerSlk(context) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     const html = webview => {
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
@@ -2879,7 +2873,7 @@ function registerTrigger(context) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** The page; `wtg`: a map's triggers, with their tree beside it. */
     const html = (webview, wtg) => {
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}'">
@@ -3311,7 +3305,6 @@ function registerTriggerExtract(context) {
         if (st && (!st.isDirectory() || fs.readdirSync(plan.to).some(n => n !== '.DS_Store'))) plan.why = `${path.relative(root, plan.to)} is not empty: triggers are extracted only into an empty folder.`
         return plan
     }
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
     const page = (webview, p, nonce) => {
         const rel = f => p.manifest ? path.relative(path.dirname(p.manifest), f) : f
         const gone = [p.wtg, ...(p.wctThere ? [p.wct] : [])].map(f => `<li><code>${esc(rel(f))}</code></li>`).join('')
@@ -3350,7 +3343,7 @@ document.getElementById('cancel').onclick = () => vscode.postMessage({type: 'can
     const ask = p => new Promise(resolve => {
         const panel = window.createWebviewPanel('wc3.extractTriggers', 'Extract Triggers', ViewColumn.Active, {enableScripts: true})
         panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', 'wtg.svg')
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         panel.webview.html = page(panel.webview, p, nonce)
         let answer
         panel.webview.onDidReceiveMessage(m => {
@@ -3620,7 +3613,7 @@ function registerTxt2Preview(context) {
     const previews = new Map()
 
     const page = webview => {
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         // FontAwesome 6 for `/иконка/...`: its classes, and its fonts,
         // which its stylesheet leaves to the page.
         const fa = name => webview.asWebviewUri(Uri.joinPath(media, 'fontawesome', name))
@@ -3729,23 +3722,6 @@ function manifestBuilds(text) {
 }
 
 /**
- * The `wc3.bni` of a file or folder: the nearest in it or above it.
- *
- * @param {string} start
- * @returns {string | null}
- */
-function manifestOf(start) {
-    let dir = fs.existsSync(start) && fs.statSync(start).isDirectory() ? start : path.dirname(start)
-    for (;;) {
-        const candidate = path.join(dir, 'wc3.bni')
-        if (fs.existsSync(candidate)) return candidate
-        const up = path.dirname(dir)
-        if (up === dir) return null
-        dir = up
-    }
-}
-
-/**
  * The context key `wc3.inProject`, kept as the active editor or tab
  * changes: whether its file has a `wc3.bni` above it (the button of Test
  * Map in the title of each of a project's files).
@@ -3783,7 +3759,7 @@ async function pickManifest(arg, title) {
         const m = manifestOf(active.fsPath)
         if (m) return m
     }
-    const found = await workspace.findFiles('**/wc3.bni', '**/node_modules/**', 50)
+    const found = await manifests(50)
     if (found.length <= 1) return found[0]?.fsPath ?? null
     const picked = await window.showQuickPick(found.map(u => ({label: workspace.asRelativePath(u), uri: u})), {title})
     return picked?.uri.fsPath ?? null
@@ -3895,24 +3871,21 @@ function registerBuild(context, binary) {
             name = picked.name
         }
         // The build reads the disk: the project's files open with changes saved.
-        for (const d of workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(root + path.sep)) await d.save()
+        await saveFiles(root)
 
         running = true
         output.clear()
         let logged = ''
+        const say = text => {
+            logged += text
+            output.append(text)
+        }
         const args = ['build', '--project', root, ...(name ? [name] : [])]
         const title = name || 'the default build'
         output.appendLine(`> wc3 ${args.join(' ')}`)
         const result = await window.withProgress(
             {location: ProgressLocation.Notification, title: `WC3: building ${title} of ${path.basename(root)}…`},
-            () => new Promise(resolve => {
-                const child = spawn(binary, args, {cwd: root})
-                let out = ''
-                child.stdout.on('data', d => { out += d; logged += d; output.append(d.toString()) })
-                child.stderr.on('data', d => { logged += d; output.append(d.toString()) })
-                child.on('error', e => resolve({code: -1, out: e.message}))
-                child.on('close', code => resolve({code, out}))
-            }),
+            () => runWc3(binary, args, {cwd: root, out: say, err: say}),
         ).finally(() => { running = false })
         // Said, not waited for: the command is done when the build is.
         // 2: written, with errors in its script (the output has them).
@@ -3945,7 +3918,7 @@ function registerBuild(context, binary) {
         const manifest = await pickManifest(arg, 'Test the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
-        for (const d of workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(root + path.sep)) await d.save()
+        await saveFiles(root)
         let status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
         if (!status.game) {
             const go = await window.showInformationMessage('WC3: Test Map needs the Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged.', 'Choose Folder…')

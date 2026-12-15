@@ -24,9 +24,7 @@ const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
 const edit = require('./manifest-edit')
-
-/** A value as `wc3.bni` writes it: as it is, or quoted as a JASS string. */
-const value = v => /^[\w./:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+const {manifestOf, manifests, relative} = require('./project')
 
 /**
  * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
@@ -37,9 +35,9 @@ const value = v => /^[\w./:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').repl
 function manifest(o) {
     const template = fs.readFileSync(path.join(__dirname, 'wc3.bni.template'), 'utf8')
     return template
-        .replace('{game}', o.game ? `game=${value(o.game)}` : '// game="C:/Games/Warcraft III"')
-        .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${value(r)}`).join('\n') : '// root=root')
-        .replace('{code}', o.code ? `sources=${value(o.code)}` : '// sources=src')
+        .replace('{game}', o.game ? `game=${edit.value(o.game)}` : '// game="C:/Games/Warcraft III"')
+        .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${edit.value(r)}`).join('\n') : '// root=root')
+        .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
 }
 
@@ -65,10 +63,10 @@ const remember = (context, game) => context.globalState.update(GAMES, [game, ...
  */
 async function askGame(context) {
     const known = new Set(remembered(context))
-    for (const f of await workspace.findFiles('**/wc3.bni', '**/node_modules/**', 50)) {
+    for (const f of await manifests(50)) {
         try {
-            for (const m of fs.readFileSync(f.fsPath, 'utf8').matchAll(/^\s*game\s*=\s*"?([^"\n]+?)"?\s*$/gm)) {
-                const g = path.resolve(path.dirname(f.fsPath), m[1])
+            for (const raw of edit.get(fs.readFileSync(f.fsPath, 'utf8'), 'project', 'game')) {
+                const g = path.resolve(path.dirname(f.fsPath), edit.unvalue(raw))
                 if (isGame(g)) known.add(g)
             }
         } catch {}
@@ -114,12 +112,6 @@ function ignore(project, lines) {
 /** A map this big (90 MB: GitHub refuses files over 100 MB) stays out of version control. */
 const BIG = 90 * 1024 * 1024
 
-/** `dir`'s path as `wc3.bni` in `project` writes it. */
-const relative = (project, dir) => {
-    const rel = path.relative(project, dir)
-    return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : dir).split(path.sep).join('/')
-}
-
 /** The project's folder root: the map's files (the World Editor's, a map's taken out). */
 const ROOT = 'root'
 /** Where a map a project was made of is kept as it was. */
@@ -146,16 +138,6 @@ function backUp(project, map, ignored = true) {
     return backup
 }
 
-/** The nearest `wc3.bni` at `dir` or above it. */
-function manifestAbove(dir) {
-    for (;;) {
-        const f = path.join(dir, 'wc3.bni')
-        if (fs.existsSync(f)) return f
-        if (path.dirname(dir) === dir) return null
-        dir = path.dirname(dir)
-    }
-}
-
 /**
  * What a map has to be worked on (the World Editor, builds, checks: all
  * need a project and its game): `state` none (no project), `noGame` (its
@@ -163,7 +145,7 @@ function manifestAbove(dir) {
  * roots: it isn't one), or `ok`; `manifest` the project's.
  */
 function mapStatus(map) {
-    const manifest = manifestAbove(path.dirname(map))
+    const manifest = manifestOf(path.dirname(map))
     if (!manifest) return {state: 'none', manifest: null}
     const project = path.dirname(manifest)
     const text = fs.readFileSync(manifest, 'utf8')
@@ -275,7 +257,7 @@ function registerNewProject(context) {
      */
     const setGame = async target => {
         const at = target instanceof Uri ? target.fsPath : target
-        const manifest = at && (path.basename(at) === 'wc3.bni' ? at : manifestAbove(path.dirname(at)))
+        const manifest = at && manifestOf(at)
         if (!manifest) return false
         const game = await askGame(context)
         if (!game) return false

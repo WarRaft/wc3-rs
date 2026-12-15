@@ -589,4 +589,37 @@ class FrameReader {
     }
 }
 
-module.exports = {encode, decode, FrameReader, KIND, QUERY, FS_OP, FS_FLAG, OBJECTS_OP, HEADER}
+/**
+ * A frame of `kind` whose body is parts (strings or bytes), each after
+ * its length: what the World Editor and the viewer's process take.
+ */
+function frameOf(kind, ...parts) {
+    const bufs = parts.map(p => (typeof p === 'string' ? Buffer.from(p, 'utf8') : Buffer.from(p)))
+    return frameRaw(kind, ...bufs.flatMap(p => [uint32(p.length), p]))
+}
+
+/** A frame of `kind` whose body is `bufs` as they are. */
+function frameRaw(kind, ...bufs) {
+    const body = Buffer.concat(bufs)
+    return Buffer.concat([uint32(body.length), Buffer.from([kind]), body])
+}
+
+/** A number as four bytes. */
+function uint32(n) {
+    const b = Buffer.alloc(4)
+    b.writeUInt32LE(n, 0)
+    return b
+}
+
+/** A body's parts (each after its length), from `at` to its end. */
+function partsOf(body, at = 0) {
+    const out = []
+    while (at < body.length) {
+        const len = body.readUInt32LE(at)
+        out.push(body.subarray(at + 4, at + 4 + len))
+        at += 4 + len
+    }
+    return out
+}
+
+module.exports = {encode, decode, FrameReader, frameOf, frameRaw, uint32, partsOf, KIND, QUERY, FS_OP, FS_FLAG, OBJECTS_OP, HEADER}

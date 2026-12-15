@@ -189,6 +189,14 @@ async function there(file) {
     return !!state
 }
 
+/** Was `file` (or a folder it's in) told deleted, and is it still not there? For what's said of it late. @param {string} file */
+function gone(file) {
+    for (let at = file; path.dirname(at) !== at; at = path.dirname(at)) {
+        if (told.get(at.toLowerCase()) === '') return !fs.existsSync(file)
+    }
+    return false
+}
+
 /** @param {import('vscode').ExtensionContext} context */
 function registerDisk(context) {
     context.subscriptions.push(
@@ -201,4 +209,4 @@ function registerDisk(context) {
     )
 }
 
-module.exports = {STEPS, registerDisk, on, follow, there, touches, ran, watchers: () => watchers}
+module.exports = {STEPS, registerDisk, on, follow, there, gone, touches, ran, watchers: () => watchers}

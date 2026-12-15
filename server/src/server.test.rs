@@ -298,3 +298,36 @@ fn a_change_told_twice_is_taken_in_once() {
     assert_eq!(server.unknown(vec![map.clone()]), vec![map.clone()], "gone");
     assert!(server.unknown(vec![map]).is_empty(), "gone, told again");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_named_through_a_link_is_told_of_as_it_was_named() {
+    let dir = TempDir::new("watch-link");
+    let (real, link) = (dir.0.join("real"), dir.0.join("link"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let named = Watched::default();
+    named.add(&link);
+    let told = std::fs::canonicalize(&real).unwrap();
+    assert_eq!(named.as_given(told.join("a/b.j")), link.join("a/b.j"));
+    assert_eq!(named.as_given(told), link);
+    assert_eq!(named.as_given("/other/b.j".into()), PathBuf::from("/other/b.j"));
+}
+
+#[test]
+fn a_file_read_between_its_making_and_its_deletion_goes() {
+    let dir = TempDir::new("made-and-gone");
+    std::fs::write(dir.0.join("wc3.bni"), "[code]\nsources=src\n").unwrap();
+    std::fs::create_dir(dir.0.join("src")).unwrap();
+    let file = dir.0.join("src/a.j");
+    let mut out = Vec::new();
+    let mut server = Server::new(&mut out, None);
+    assert_eq!(server.unknown(vec![file.clone()]), vec![file.clone()], "told gone");
+    std::fs::write(&file, "globals\nendglobals\n").unwrap();
+    server.workspace.set_roots(vec![dir.0.clone()]);
+    assert!(server.workspace.holds(&file));
+    std::fs::remove_file(&file).unwrap();
+    server.handle(Event::Disk(vec![file.clone()]));
+    assert!(!server.workspace.holds(&file), "gone, though told gone before");
+    assert!(server.unknown(vec![file]).is_empty());
+}

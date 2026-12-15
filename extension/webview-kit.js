@@ -8,7 +8,14 @@
  * scripts' nonce.
  */
 
+const crypto = require('crypto')
 const {Uri} = require('vscode')
+
+/** A page's scripts' nonce. */
+const nonceOf = () => crypto.randomBytes(16).toString('hex')
+
+/** Text in a page's HTML, an attribute's too (a page's own scripts: `kit.esc`). */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 
 /**
  * @param {import('vscode').Webview} webview
@@ -22,4 +29,4 @@ function kitHead(webview, extensionUri, nonce) {
 <script nonce="${nonce}" src="${at('kit.js')}"></script>`
 }
 
-module.exports = {kitHead}
+module.exports = {kitHead, nonceOf, esc}

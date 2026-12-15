@@ -10,9 +10,8 @@
  * the project's game and map).
  */
 const path = require('path')
-const crypto = require('crypto')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -62,7 +61,7 @@ function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
         resolveCustomTextEditor(document, panel) {
             const {webview} = panel
             webview.options = {enableScripts: true, localResourceRoots: [media]}
-            const nonce = crypto.randomBytes(16).toString('base64')
+            const nonce = nonceOf()
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">

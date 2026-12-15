@@ -1961,7 +1961,6 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
     }
     for (const name of ['materials', 'textures', 'sanity']) $(`${name}-open`).addEventListener('click', () => sidePanel(name, !document.body.classList.contains(`with-${name}`)))
 
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 
     window.addEventListener('message', async ({data}) => {
         // For the tests: the camera turned as a drag would; what the

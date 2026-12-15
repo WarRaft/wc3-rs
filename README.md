@@ -72,6 +72,12 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 
 ## Rules
 
+- **What's there first.** Before writing anything: look in "What's there,
+  and what starts what" below, then search the code for it (by what it
+  does, not only by a name). One thing has one home: what falls short is
+  extended there, for all who use it, never made again beside it; an
+  event has one way in, and what follows joins its chain. A new home or
+  a chain changed: the section changes in the same commit.
 - **Text is the one truth.** Visual editors edit the text live; previews
   (JASS of triggers etc.) follow unsaved text, never only on save.
 - **A project is one map** (`wc3.bni`): `[map] root=` layers over the
@@ -95,6 +101,107 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   clicked.
 - **Patches by meaning:** a root's `X.patch.ext` changes the editor's BNI
   file `X.ext` by keys (bni-rs `patch`), never by concatenation.
+
+## What's there, and what starts what
+
+### One home each
+
+| What | Where |
+|---|---|
+| Files changed on disk | the extension's `disk.js`; the server's `Workspace::disk_changed`; the World Editor's `Session::disk_changed` |
+| A project found, its paths written, its files saved, `wc3` run once for an answer (`runWc3`), a text changed by the smallest edit (`applyText`) | `project.js` |
+| `wc3.bni`'s text (and a picture's `.bni`): read, a setting changed, a value quoted | `manifest-edit.js`; as the project reads it, `server/src/project.rs` |
+| `[map] root=` lines | `roots.js`; from Rust, `project.rs` (`add_root_after`, `listfile_root`) |
+| Which project a command is about | `pickManifest` (`extension.js`) |
+| Frames to and from `wc3 server`, `editor`, `model` | `protocol.js` (`FrameReader`, `frameOf`, `partsOf`); Rust: `server/src/protocol.rs`. `wc3 rmbg` has its own, two-part |
+| A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); `hex.js` and the previews' panel have no kit, so an `esc` of their own |
+| The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
+| Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
+| Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
+| String literals of code | `analysis::literals` |
+| A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
+| A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
+| A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
+
+Alike by name only, not copies: `convert`, `diagnostics`, `list`, `find`
+of each file kind's module (one shape, another format each).
+
+### What starts what: the extension
+
+- **VS Code starts it** (`activate`): the disk's watcher → `wc3 server`
+  started → every `register…` → `sendRoots` (Init: the workspace's
+  folders) → the documents already open told (`onOpen`).
+- **A file changes on disk** → `disk.js`: gathered 150 ms → each path's
+  state looked at, one told already dropped → one sequence, in order:
+  1. `texts` (`textsChanged`): `wc3obj:` texts and the pieces of a custom
+     script read again; deleted: the server told Close, their problems
+     gone; not saved: kept;
+  2. `maps` (`mapsChanged`): a map opened as a folder, what's open in it;
+  3. `lists`: WC3 Maps, WC3 Editors (a map, a `wc3.bni`, a folder made or
+     gone);
+  4. `views`: the picture viewer (the picture, its `.bni`), the console
+     (code: its functions; data: the map read anew).
+
+  The server and the World Editor's process hear of it themselves
+  (below); the extension doesn't pass it on.
+- **A binary text or a piece is about to be read** (`stat`, `readFile`) →
+  `disk.there`: not on disk → the same sequence at once, then
+  FileNotFound.
+- **A document opens, changes, closes** → `onOpen`, `onChange`, `onClose`
+  → Open, Edit, Close to the server → its File report → `onFile`:
+  problems, colours, a script's "generated" mark, the problems of a custom
+  script's open pieces (`showPieceDiagnostics`). A report on a binary
+  text closed meanwhile, or on a file deleted (`disk.gone`), shows nothing. Pieces never go to the server.
+- **Typed in a piece** → put into its custom script (`putBack`), whose own
+  change goes the way above; the custom script or the triggers changed →
+  their open pieces follow.
+- **A text a view shows changes** (saved or not) → that view alone: the
+  trigger, AI, SLK, frames and settings pages, the model (300 ms), txt2's
+  preview (120 ms), triggers as JASS and All Settings (300 ms), the
+  console (60 ms, the function shown), the World Editor (the text sent to
+  its process). Each listens for its own document only.
+- **A page edits** → `WorkspaceEdit` on the text → the two chains above;
+  never the file itself.
+- **Saved:** `war3map.wtg` and `.wct` together (`PAIRED`); the disk's
+  chain does the rest.
+- **Workspace folders change** → `sendRoots`; the folders `disk.js`
+  follows; the lists; the badges.
+- **Build** (`wc3.build`) → the project's files saved → `wc3 build` → the
+  output. **Test Map** (`wc3.testMap`; also the World Editor's button and
+  Edit UI) → files saved → `wc3 settings` (the game's folder) →
+  `wc3 test --no-start` → the game in a terminal; F5 the same with the
+  debugger.
+
+### What starts what: `wc3 server`
+
+- **A burst of messages and disk events** (`Server::run`): disk paths
+  together, each state once (`told`; a deletion again while the model has
+  the file) → `handle` in turn → `update_watch`
+  → `flush`: the waiting answers, the reports of what's dirty, then the
+  queries, against the model as it is after the burst.
+- **A path the system tells** (`Watched`; the World Editor's process too)
+  → as its folder was named: macOS tells real paths, so a project opened
+  through a link would hear of nothing.
+- **`Workspace::disk_changed`**, in order: terrain usage, what a build
+  made, the layers, names, object metadata dropped where the paths touch
+  them → a `wc3.bni` or a folder a project names: everything read again
+  (`sync_disk`) and stop → a game's archive or script: its game files →
+  each path: a map read again, a source read again or gone; one open in
+  the editor, or whose text is (`shadowed`), stays the editor's → a new
+  `//! import`'s files.
+- **A map written through `wc3map:`** (`Fs`) → `disk_changed` at once;
+  the watcher's later word is the same state, dropped.
+- **A binary text opens** (`wc3obj:`) → it stands for its file
+  (`shadowed`), loaded or not yet: the code is in the model once.
+- **Close** → the disk's text again, or, the file gone, the file's
+  problems cleared.
+
+### What starts what: the World Editor's process
+
+- **A frame of the page's** → `Session` → answers to the page; a change →
+  the texts open in VS Code (`TEXT_OUT`), else on Save.
+- **A disk change** (200 ms) → `Session::disk_changed`: the pieces' hashes
+  → those changed and not edited here taken in, the rest said.
 
 ## Status
 
@@ -507,17 +614,11 @@ them all (the Problems panel shows the whole project).
   Writing one file doesn't make others look changed.
 - **Text:** an open file's is the editor's; others are read from disk as
   UTF-8 with invalid bytes replaced; closing goes back to disk text.
-- **Files changed, one way in:** each process has one watcher and one
-  sequence. The extension's is `extension/disk.js`: events gathered for
-  150 ms, each path looked at once on disk, then the steps in order
-  (`STEPS`: texts, maps, lists, views); nothing else in the extension
-  makes a watcher, a listener joins a step (`disk.on`), a file outside the
-  workspace is followed (`disk.follow`), one about to be opened is looked
-  at (`disk.there`). Both keep what state of a file was told last: an
-  event about the same state (systems tell of one write twice) does nothing. E2e:
-  `files-one-way`, `lists-and-outside`. The server's is
-  `Event::Disk` → `Workspace::disk_changed`, a burst taken as one change; the World Editor's is
-  `Session::disk_changed`.
+- **Files changed, one way in:** the chains are in "What starts what".
+  Nothing in the extension but `disk.js` makes a watcher: a listener joins
+  a step (`disk.on`), a file outside the workspace is followed while shown
+  (`disk.follow`), one about to be opened is looked at (`disk.there`).
+  E2e: `files-one-way`, `lists-and-outside`, `custom-script-gone`.
 - **Disk:** the server watches workspace folders, projects, sources and
   `game=` folders itself. A changed source (not open) or map is re-read;
   in a game folder only its four archives and `Scripts/common.j`,

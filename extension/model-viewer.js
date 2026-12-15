@@ -13,10 +13,11 @@
  */
 const fs = require('fs')
 const path = require('path')
-const crypto = require('crypto')
 const {spawn} = require('child_process')
-const {window, workspace, commands, Uri, Range, WorkspaceEdit, EndOfLine, ViewColumn} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
+const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
+const {applyText, manifestOf} = require('./project')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -37,22 +38,6 @@ const STORAGE_ANSWERS = new Set([12, 14, 16, 18, 20, 22, 24])
 const OBJECTS = 134
 /** The largest texture side drawn. */
 const CAP = 1024
-
-/** A frame of `kind` with parts (strings or bytes). */
-function frame(kind, ...parts) {
-    const bufs = parts.map(p => (typeof p === 'string' ? Buffer.from(p, 'utf8') : Buffer.from(p)))
-    const body = Buffer.alloc(bufs.reduce((n, p) => n + 4 + p.length, 0))
-    let at = 0
-    for (const p of bufs) {
-        body.writeUInt32LE(p.length, at)
-        p.copy(body, at + 4)
-        at += 4 + p.length
-    }
-    const head = Buffer.alloc(5)
-    head.writeUInt32LE(body.length, 0)
-    head[4] = kind
-    return Buffer.concat([head, body])
-}
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -146,44 +131,19 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         })
         if (!answer.ok) return {ok: false, error: answer.text}
         if (document.getText() !== before) return {ok: false, error: 'the text changed meanwhile: do it again'}
-        // Only the lines between what's the same at both ends.
-        const eol = document.eol === EndOfLine.CRLF ? '\r\n' : '\n'
-        const old = before.split(/\r?\n/)
-        const now = answer.text.split('\n')
-        let top = 0
-        while (top < old.length && top < now.length && old[top] === now[top]) top++
-        let end = 0
-        while (end < old.length - top && end < now.length - top && old[old.length - 1 - end] === now[now.length - 1 - end]) end++
-        const change = new WorkspaceEdit()
-        if (end > 0) {
-            // Each line between ends with its break (the last, the same, is after).
-            change.replace(document.uri, new Range(top, 0, old.length - end, 0), now.slice(top, now.length - end).map(l => l + eol).join(''))
-        } else {
-            change.replace(document.uri, new Range(top, 0, document.lineCount, 0), now.slice(top).join(eol))
-        }
-        await workspace.applyEdit(change)
+        await applyText(document, answer.text)
         return {ok: true, said: answer.said}
     }
 
     function process() {
         if (child) return child
         child = spawn(binary, ['model'], {stdio: ['pipe', 'pipe', 'pipe']})
+        const frames = new FrameReader()
         child.stdout.on('data', chunk => {
-            pending = Buffer.concat([pending, chunk])
-            while (pending.length >= 5) {
-                const len = pending.readUInt32LE(0)
-                if (pending.length < 5 + len) break
-                const kind = pending[4]
-                const body = pending.subarray(5, 5 + len)
-                pending = pending.subarray(5 + len)
+            for (const {kind, body} of frames.push(chunk)) {
                 if (STORAGE_ANSWERS.has(kind)) {
                     // Its parts: id, then the rest.
-                    const out = []
-                    for (let at = 0; at < body.length;) {
-                        const len = body.readUInt32LE(at)
-                        out.push(Buffer.from(body.subarray(at + 4, at + 4 + len)))
-                        at += 4 + len
-                    }
+                    const out = partsOf(body).map(p => Buffer.from(p))
                     const id = out.shift().toString('utf8')
                     requests.get(id)?.(out)
                     requests.delete(id)
@@ -272,14 +232,6 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
         process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? []), view.graphics ?? ''))
     }
 
-    /** The project's folder of `file` (the nearest wc3.bni above it), or null. */
-    function projectOf(file) {
-        for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
-            if (fs.existsSync(path.join(dir, 'wc3.bni'))) return dir
-            if (path.dirname(dir) === dir) return null
-        }
-    }
-
     /**
      * A model's texture `name` opened: a file of it beside the model or in
      * its project (at its path, or its name beside the model), else the
@@ -287,7 +239,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
      */
     async function openTexture(uri, name) {
         const game = uri.scheme === 'wc3game' ? Object.fromEntries(new URLSearchParams(uri.query)) : null
-        const root = game?.root || projectOf(uri.fsPath)
+        const root = game?.root || (manifestOf(uri.fsPath) && path.dirname(manifestOf(uri.fsPath)))
         const rel = name.replace(/\\/g, '/')
         const dir = path.dirname(uri.fsPath)
         const found = [root && path.join(root, rel), game ? null : path.join(dir, rel), game ? null : path.join(dir, path.basename(rel))].find(f => f && fs.existsSync(f))
@@ -426,7 +378,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
     function previewHost(title) {
         const panel = window.createWebviewPanel('wc3Previews', title, {viewColumn: ViewColumn.Beside, preserveFocus: true}, {enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media]})
         const {webview} = panel
-        const nonce = crypto.randomBytes(16).toString('base64')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data: blob:; media-src blob: data:; frame-src 'self' about: data:; script-src 'nonce-${nonce}'`
         // A viewer's page: the editor's, its VS Code API the panel's (by
@@ -636,7 +588,7 @@ The animation from its start, inside the frame; where to write it asked" data-ho
         resolveCustomTextEditor(document, panel) {
             const {webview} = panel
             webview.options = {enableScripts: true, localResourceRoots: [media]}
-            const nonce = crypto.randomBytes(16).toString('base64')
+            const nonce = nonceOf()
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">

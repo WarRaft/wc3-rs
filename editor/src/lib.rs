@@ -137,16 +137,19 @@ fn watch(root: &Path, tx: std::sync::mpsc::Sender<Event>) -> Option<notify::Reco
     use notify::Watcher;
     let src = std::fs::read_to_string(root.join("wc3.bni")).ok()?;
     let (project, _) = wc3_server::project::load(root, &src);
+    let named = wc3_server::server::Watched::default();
+    let given = named.clone();
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
         if let Ok(e) = e
             && !matches!(e.kind, notify::EventKind::Access(_))
         {
-            let _ = tx.send(Event::Disk(e.paths));
+            let _ = tx.send(Event::Disk(e.paths.into_iter().map(|p| given.as_given(p)).collect()));
         }
     })
     .ok()?;
     for r in &project.roots {
         let (at, mode) = if r.is_dir() { (r.as_path(), notify::RecursiveMode::Recursive) } else { (r.parent()?, notify::RecursiveMode::NonRecursive) };
+        named.add(at);
         if let Err(e) = watcher.watch(at, mode) {
             eprintln!("wc3 editor: can't watch {}: {e}", at.display());
         }

@@ -187,7 +187,8 @@ async function steps(only) {
             await sleep(1000)
             api.disk.ran.length = 0
             fs.rmSync(wct)
-            await until(() => !anywhere().length, 'the problems gone with the file')
+            const state = () => JSON.stringify({there: fs.existsSync(wct), left: anywhere(), ran: api.disk.ran, docs: vscode.workspace.textDocuments.filter(d => d.uri.fsPath.startsWith(wct)).map(d => [d.uri.toString().slice(-40), d.isDirty, d.isClosed])})
+            await until(() => !anywhere().length, 'the problems gone with the file').catch(e => { throw new Error(`${e.message}: ${state()}`) })
             check(true, 'the file deleted: no problems of it')
             await sleep(3000)
             check(!anywhere().length, `nor later${anywhere().join(' ')}`)
@@ -215,7 +216,11 @@ async function steps(only) {
                 await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(piece), {preview: false})
                 await sleep(wait)
                 fs.rmSync(wct)
-                await sleep(3000)
+                // From when the extension knows of it: nothing, though the server still reads the rest.
+                await until(() => api.disk.gone(wct), 'its deletion told')
+                await sleep(500)
+                const end = Date.now() + 5000
+                while (!anywhere().length && Date.now() < end) await sleep(50)
                 check(!anywhere().length, `deleted ${wait} ms after it's opened: no problems ${anywhere().join(' ')}`)
                 await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             }

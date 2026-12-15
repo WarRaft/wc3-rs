@@ -11,8 +11,10 @@
  * - **Keys.** `data-hotkey` is a key (`E`, `Ctrl+Z`, `Shift+F2`; Ctrl is
  *   Cmd on a Mac) that clicks the element while it's shown, and it's in
  *   its tooltip; not while typing in a field.
+ * - **`esc`**: text in HTML (the extension's side: `webview-kit.js`).
  */
 ;(() => {
+    Object.assign(window, {esc: (/** @type {unknown} */ s) => String(s).replace(/[&<>"]/g, c => (/** @type {Record<string, string>} */ ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}))[c])})
     const mac = /Mac/.test(navigator.platform)
     const tip = document.createElement('div')
     tip.className = 'kit-tip'

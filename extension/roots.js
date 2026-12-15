@@ -9,57 +9,35 @@
 
 const fs = require('fs')
 const path = require('path')
+const edit = require('./manifest-edit')
+const {MANIFEST, relative} = require('./project')
 
-const value = (project, root) => {
-    const rel = path.relative(project, root).split(path.sep).join('/') || '.'
-    return /^[\w./-]+$/.test(rel) ? rel : `"${rel.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+/** `root`'s line: its path from the project's folder. */
+const rootLine = (project, root) => `root=${edit.value(relative(project, root, true))}`
+
+/** The manifest's text, '' when there's none. */
+const read = manifest => (fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8') : '')
+
+/** `text`'s lines changed by `change`, written with its own line ends. */
+function rewrite(manifest, text, change) {
+    const lines = text.split(/\r?\n/)
+    change(lines)
+    fs.writeFileSync(manifest, lines.join(text.includes('\r\n') ? '\r\n' : '\n'))
 }
 
-/** The `[map]` section's lines: its header's index and where it ends. */
-function section(lines) {
-    const header = lines.findIndex(l => /^\s*\[map\]\s*$/i.test(l))
-    if (header < 0) return null
-    let end = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l))
-    if (end < 0) end = lines.length
-    return {header, end}
-}
-
-/** A `root=` line's path, resolved against the project's folder. */
-function rootOf(project, line) {
-    const m = /^\s*root\s*=\s*(.*?)\s*$/i.exec(line)
-    if (!m) return null
-    let v = m[1]
-    if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1).replace(/\\(.)/g, '$1')
-    return path.resolve(project, v)
+/** The `[map]` roots in order: each line's index and path. */
+function rootLines(project, text) {
+    const s = edit.parse(text).find(s => s.name === 'map')
+    return (s?.items ?? []).filter(i => i.key === 'root').map(i => ({line: i.line, root: path.resolve(project, edit.unvalue(i.raw))}))
 }
 
 /** Adds `root` (a folder or a map) as the project's last root. */
 function addRoot(project, root) {
-    const manifest = path.join(project, 'wc3.bni')
-    const text = fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8') : ''
-    const lines = text.split(/\r?\n/)
-    const s = section(lines)
-    if (!s) {
-        const sep = text === '' || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
-        fs.writeFileSync(manifest, `${text}${sep}[map]\nroot=${value(project, root)}\n`)
-        return
-    }
-    let at = s.header + 1
-    for (let i = s.header + 1; i < s.end; i++) if (rootOf(project, lines[i])) at = i + 1
-    lines.splice(at, 0, `root=${value(project, root)}`)
-    fs.writeFileSync(manifest, lines.join('\n'))
-}
-
-/** The `[map]` roots in order: each line's index and path. */
-function rootLines(project, lines) {
-    const s = section(lines)
-    if (!s) return []
-    const out = []
-    for (let i = s.header + 1; i < s.end; i++) {
-        const r = rootOf(project, lines[i])
-        if (r) out.push({line: i, root: r})
-    }
-    return out
+    const manifest = path.join(project, MANIFEST)
+    const text = read(manifest)
+    const last = rootLines(project, text).at(-1)
+    if (last) return rewrite(manifest, text, lines => lines.splice(last.line + 1, 0, rootLine(project, root)))
+    fs.writeFileSync(manifest, edit.set(text, 'map', 'root', [edit.value(relative(project, root, true))]))
 }
 
 const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
@@ -71,9 +49,9 @@ const isMap = p => /\.w3[xm]$/i.test(p)
  * any.
  */
 function folderOver(project, map) {
-    const manifest = path.join(project, 'wc3.bni')
+    const manifest = path.join(project, MANIFEST)
     if (!fs.existsSync(manifest)) return null
-    const roots = rootLines(project, fs.readFileSync(manifest, 'utf8').split(/\r?\n/))
+    const roots = rootLines(project, read(manifest))
     const i = roots.findIndex(r => same(r.root, map))
     if (i < 0) return null
     const over = roots.slice(i + 1).find(r => !isMap(r.root) && !(fs.existsSync(r.root) && fs.statSync(r.root).isFile()))
@@ -92,16 +70,15 @@ function folderFor(project, map) {
         fs.mkdirSync(over, {recursive: true})
         return over
     }
-    const manifest = path.join(project, 'wc3.bni')
+    const manifest = path.join(project, MANIFEST)
     if (!fs.existsSync(manifest)) return null
-    const lines = fs.readFileSync(manifest, 'utf8').split(/\r?\n/)
-    const roots = rootLines(project, lines)
+    const text = read(manifest)
+    const roots = rootLines(project, text)
     let i = roots.findIndex(r => same(r.root, map))
     if (i < 0) return null
     while (roots[i + 1] && !isMap(roots[i + 1].root) && fs.existsSync(roots[i + 1].root) && fs.statSync(roots[i + 1].root).isFile()) i++
     const folder = path.join(project, 'root')
-    lines.splice(roots[i].line + 1, 0, `root=${value(project, folder)}`)
-    fs.writeFileSync(manifest, lines.join('\n'))
+    rewrite(manifest, text, lines => lines.splice(roots[i].line + 1, 0, rootLine(project, folder)))
     fs.mkdirSync(folder, {recursive: true})
     return folder
 }
@@ -112,31 +89,23 @@ function folderFor(project, map) {
  * the folder hasn't). False when the map isn't one of its roots.
  */
 function folderForMap(project, map, folder, keep) {
-    const manifest = path.join(project, 'wc3.bni')
-    if (!fs.existsSync(manifest)) return false
-    const lines = fs.readFileSync(manifest, 'utf8').split(/\r?\n/)
-    const s = section(lines)
-    if (!s) return false
-    const i = lines.findIndex((l, i) => i > s.header && i < s.end && rootOf(project, l) && same(rootOf(project, l), map))
-    if (i < 0) return false
+    const manifest = path.join(project, MANIFEST)
+    const text = read(manifest)
+    const roots = rootLines(project, text)
+    const own = roots.find(r => same(r.root, map))
+    if (!own) return false
     // A root already (the folder over it): the map's line kept or taken away.
-    if (lines.some((l, j) => j > s.header && j < s.end && rootOf(project, l) && same(rootOf(project, l), folder))) {
-        if (!keep) lines.splice(i, 1)
-        fs.writeFileSync(manifest, lines.join('\n'))
-        return true
-    }
-    const line = `root=${value(project, folder)}`
-    if (keep) lines.splice(i + 1, 0, line)
-    else lines[i] = line
-    fs.writeFileSync(manifest, lines.join('\n'))
+    const there = roots.some(r => same(r.root, folder))
+    if (there && keep) return true
+    rewrite(manifest, text, lines => lines.splice(keep ? own.line + 1 : own.line, keep ? 0 : 1, ...(there ? [] : [rootLine(project, folder)])))
     return true
 }
 
 /** The map's `(listfile)` root: a file root of that name right over it, before any folder root. */
 function listfileOver(project, map) {
-    const manifest = path.join(project, 'wc3.bni')
+    const manifest = path.join(project, MANIFEST)
     if (!fs.existsSync(manifest)) return null
-    const roots = rootLines(project, fs.readFileSync(manifest, 'utf8').split(/\r?\n/))
+    const roots = rootLines(project, read(manifest))
     const i = roots.findIndex(r => same(r.root, map))
     if (i < 0) return null
     for (const r of roots.slice(i + 1)) {
@@ -148,13 +117,10 @@ function listfileOver(project, map) {
 
 /** The root `root`'s line taken out of `[map]`. */
 function dropRoot(project, root) {
-    const manifest = path.join(project, 'wc3.bni')
-    if (!fs.existsSync(manifest)) return
-    const lines = fs.readFileSync(manifest, 'utf8').split(/\r?\n/)
-    const r = rootLines(project, lines).find(r => same(r.root, root))
-    if (!r) return
-    lines.splice(r.line, 1)
-    fs.writeFileSync(manifest, lines.join('\n'))
+    const manifest = path.join(project, MANIFEST)
+    const text = read(manifest)
+    const r = rootLines(project, text).find(r => same(r.root, root))
+    if (r) rewrite(manifest, text, lines => lines.splice(r.line, 1))
 }
 
-module.exports = {addRoot, dropRoot, listfileOver, folderFor, folderForMap, folderOver, rootOf}
+module.exports = {addRoot, dropRoot, listfileOver, folderFor, folderForMap, folderOver}

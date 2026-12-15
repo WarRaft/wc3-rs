@@ -67,8 +67,8 @@ fn match_parts(mask: &[String], path: &[String]) -> bool {
 }
 
 /// One name against one mask part, `*` and `?` within it. Bytes, but `?`
-/// steps over a whole UTF-8 character.
-fn match_name(mask: &[u8], name: &[u8]) -> bool {
+/// steps over a whole UTF-8 character. Case counts: both lowercase.
+pub fn match_name(mask: &[u8], name: &[u8]) -> bool {
     match mask.split_first() {
         None => name.is_empty(),
         Some((b'*', rest)) => (0..=name.len()).any(|i| match_name(rest, &name[i..])),

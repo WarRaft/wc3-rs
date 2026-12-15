@@ -11,8 +11,7 @@
 
 const vscode = require('vscode')
 const net = require('net')
-const crypto = require('crypto')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /**
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
@@ -184,7 +183,7 @@ class UiEditor {
         if (this.panel) return this.panel.reveal()
         const media = vscode.Uri.joinPath(this.context.extensionUri, 'webview')
         const panel = vscode.window.createWebviewPanel('wc3.uiEditor', 'Edit UI', vscode.ViewColumn.Active, {enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media]})
-        const nonce = crypto.randomBytes(16).toString('base64')
+        const nonce = nonceOf()
         const asset = name => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, name))
         panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource}; font-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'">

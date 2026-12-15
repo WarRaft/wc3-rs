@@ -292,11 +292,14 @@ impl Workspace {
         };
         // The text stands for a file of the model with the same path (a
         // custom script opened as text, under the editor's own id): that
-        // one leaves until the text is closed.
+        // one leaves until the text is closed, and isn't loaded meanwhile
+        // (a text open before its project is).
         if let Some(disk) = path.as_deref().map(path_id).filter(|d| *d != id)
-            && self.files.get(&disk).is_some_and(|e| !e.open)
+            && self.files.get(&disk).is_none_or(|e| !e.open)
         {
-            self.remove(&disk);
+            if self.files.contains_key(&disk) {
+                self.remove(&disk);
+            }
             self.shadowed.insert(id.clone(), disk);
         }
         let doc = Document::new(language, version, text, path);
@@ -350,7 +353,9 @@ impl Workspace {
         // A text that stood for a file of the model: the file comes back.
         if let Some(disk) = self.shadowed.remove(id) {
             self.remove(id);
-            if let Some(doc) = load(Path::new(&disk)) {
+            if self.member(Path::new(&disk)).is_some()
+                && let Some(doc) = load(Path::new(&disk))
+            {
                 self.files.insert(disk.clone(), Entry::new(doc, false));
                 self.dirty.insert(disk);
             }
@@ -2155,6 +2160,11 @@ impl Workspace {
         if !all.is_empty() {
             self.maps.insert(path.to_path_buf(), all);
         }
+    }
+
+    /// Has the model `path` as read from disk, or a file in it?
+    pub fn holds(&self, path: &Path) -> bool {
+        self.files.iter().any(|(id, e)| !e.open && Path::new(id).starts_with(path))
     }
 
     /// Does a text open in the editor stand for the file `id`?

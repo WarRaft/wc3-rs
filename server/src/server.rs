@@ -182,6 +182,33 @@ pub(crate) fn read_events_routed(mut input: impl Read, events: &Sender<Event>, f
     let _ = events.send(Event::Exit);
 }
 
+/// Folders watched, as the system names them and as we do: macOS tells of
+/// a file by its real path, whatever links the folder was named through.
+#[derive(Default, Clone)]
+pub struct Watched(std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf)>>>);
+
+impl Watched {
+    /// `given` is watched from now.
+    pub fn add(&self, given: &Path) {
+        if let Ok(real) = std::fs::canonicalize(given)
+            && real != given
+            && let Ok(mut all) = self.0.lock()
+        {
+            all.push((real, given.to_path_buf()));
+        }
+    }
+
+    /// The path the system told, through the folder as it was named.
+    pub fn as_given(&self, told: PathBuf) -> PathBuf {
+        let Ok(all) = self.0.lock() else { return told };
+        let named = all.iter().find_map(|(real, given)| match told.strip_prefix(real).ok()? {
+            rest if rest.as_os_str().is_empty() => Some(given.clone()),
+            rest => Some(given.join(rest)),
+        });
+        named.unwrap_or(told)
+    }
+}
+
 /// A file as it's on disk: when it was written and its size.
 fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
     let m = std::fs::metadata(path).ok()?;
@@ -196,6 +223,7 @@ pub struct Server<W: Write> {
     watch_events: Option<Sender<Event>>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
+    named: Watched,
     /// Files whose change was taken in, as they were then (`None`: gone).
     told: std::collections::HashMap<PathBuf, Option<(std::time::SystemTime, u64)>>,
     /// Queries waiting for the changes before them to be analyzed.
@@ -230,6 +258,7 @@ impl<W: Write> Server<W> {
             watch_events,
             watcher: None,
             watched: HashSet::new(),
+            named: Watched::default(),
             told: Default::default(),
             queries: Vec::new(),
             mapfs: Default::default(),
@@ -299,13 +328,15 @@ impl<W: Write> Server<W> {
 
     /// The changes not taken in yet, each path once: the system may tell of
     /// one write twice, and a map we've written is told right away and by
-    /// the watcher after.
+    /// the watcher after. A file gone is taken in as long as the model has
+    /// it: one made and deleted at once may have been read in between (its
+    /// text closed, a project loaded).
     fn unknown(&mut self, mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
         paths.sort();
         paths.dedup();
         paths.retain(|p| {
             let now = stamp(p);
-            self.told.insert(p.clone(), now) != Some(now)
+            self.told.insert(p.clone(), now) != Some(now) || now.is_none() && self.workspace.holds(p)
         });
         paths
     }
@@ -424,6 +455,7 @@ impl<W: Write> Server<W> {
             return;
         }
         if self.watcher.is_none() {
+            let named = self.named.clone();
             let handler = move |result: notify::Result<notify::Event>| {
                 let Ok(event) = result else { return };
                 // A folder made or removed: one a project names may be it.
@@ -431,6 +463,7 @@ impl<W: Write> Server<W> {
                 let paths: Vec<PathBuf> = event
                     .paths
                     .into_iter()
+                    .map(|p| named.as_given(p))
                     .filter(|p| {
                         folder
                             || p.is_dir()
@@ -456,6 +489,7 @@ impl<W: Write> Server<W> {
         }
         let watcher = self.watcher.as_mut().expect("created above");
         for path in wanted {
+            self.named.add(&path);
             match watcher.watch(&path, notify::RecursiveMode::Recursive) {
                 Ok(()) => {
                     self.watched.insert(path);

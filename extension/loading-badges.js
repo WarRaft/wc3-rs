@@ -11,17 +11,9 @@
  * after the changes before them are analyzed).
  */
 
-const fs = require('fs')
 const path = require('path')
 const {window, workspace, EventEmitter, FileDecoration, ThemeColor, RelativePattern} = require('vscode')
-
-/** Is there a `wc3.bni` in `dir` or a folder above it? */
-function underProject(dir) {
-    for (let at = dir; ; at = path.dirname(at)) {
-        if (fs.existsSync(path.join(at, 'wc3.bni'))) return true
-        if (path.dirname(at) === at) return false
-    }
-}
+const {manifestOf} = require('./project')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -39,8 +31,8 @@ function registerLoadingBadges(context, mapScheme) {
         for (const folder of workspace.workspaceFolders ?? []) {
             const {uri} = folder
             const has = uri.scheme === mapScheme
-                ? underProject(path.dirname(uri.fsPath))
-                : uri.scheme === 'file' && (underProject(uri.fsPath) || (await workspace.findFiles(new RelativePattern(folder, '**/wc3.bni'), null, 1)).length > 0)
+                ? manifestOf(path.dirname(uri.fsPath)) !== null
+                : uri.scheme === 'file' && (manifestOf(uri.fsPath) !== null || (await workspace.findFiles(new RelativePattern(folder, '**/wc3.bni'), null, 1)).length > 0)
             if (has) found.add(uri.toString())
         }
         projects = found

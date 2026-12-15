@@ -7,9 +7,8 @@
 // the layout and the changes are the viewer's process's (`wc3 model`,
 // `editor/src/frames.rs`, fdf-rs), textures and fonts too.
 
-const crypto = require('crypto')
 const {commands, window, workspace, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /** `viewer::FRAMES`, `viewer::SPRITE`. */
 const FRAMES = 17
@@ -38,7 +37,7 @@ class FdfView {
         const panel = this.panel = window.createWebviewPanel('wc3.fdfView', `Frames: ${document.uri.path.split('/').pop()}`, {viewColumn: ViewColumn.Beside, preserveFocus: true}, {
             enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [Uri.joinPath(context.extensionUri, 'webview')],
         })
-        const nonce = crypto.randomBytes(16).toString('base64')
+        const nonce = nonceOf()
         const at = name => panel.webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', name))
         panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource} blob: data:; script-src 'nonce-${nonce}'">

@@ -10,11 +10,10 @@
 // process's (`wc3 model`, `editor/src/console.rs`); the map's files
 // saved, it's read anew.
 
-const crypto = require('crypto')
 const path = require('path')
 const disk = require('./disk')
 const {commands, window, workspace, Position, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {kitHead, nonceOf} = require('./webview-kit')
 
 /** `viewer::CONSOLE`. */
 const CONSOLE = 19
@@ -54,7 +53,7 @@ class ConsoleView {
         const panel = this.panel = window.createWebviewPanel('wc3.consoleView', `Console: ${path.basename(path.dirname(manifest))}`, ViewColumn.Active, {
             enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [Uri.joinPath(context.extensionUri, 'webview')],
         })
-        const nonce = crypto.randomBytes(16).toString('base64')
+        const nonce = nonceOf()
         const at = name => panel.webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', name))
         panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource} blob: data:; script-src 'nonce-${nonce}'">

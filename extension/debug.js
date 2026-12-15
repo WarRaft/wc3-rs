@@ -8,7 +8,7 @@ const vscode = require('vscode')
 const net = require('net')
 const path = require('path')
 const fs = require('fs')
-const {spawn} = require('child_process')
+const {runWc3, saveFiles} = require('./project')
 
 /**
  * The map built and copied in, not started (`wc3 test --no-start`): what
@@ -22,23 +22,15 @@ const {spawn} = require('child_process')
 function prepare(binary, root, log) {
     const args = ['test', '--project', root, '--no-start']
     log(`> wc3 ${args.join(' ')}\n`)
-    return new Promise(resolve => {
-        const child = spawn(binary, args, {cwd: root})
-        let out = ''
-        let err = ''
-        child.stdout.on('data', d => { out += d })
-        child.stderr.on('data', d => { err += d; log(d.toString()) })
-        child.on('error', e => resolve({code: -1, err: e.message}))
-        child.on('close', code => {
-            if (code !== 0) return resolve({code, err})
-            try {
-                const launch = JSON.parse(out.trim().split('\n').pop())
-                log(`${launch.done}\n`)
-                resolve({code, launch, err})
-            } catch (e) {
-                resolve({code: -1, err: `wc3 test --no-start: ${e.message}: ${out}`})
-            }
-        })
+    return runWc3(binary, args, {cwd: root, err: log}).then(({code, out, err}) => {
+        if (code !== 0) return {code, err}
+        try {
+            const launch = JSON.parse(out.trim().split('\n').pop())
+            log(`${launch.done}\n`)
+            return {code, launch, err}
+        } catch (e) {
+            return {code: -1, err: `wc3 test --no-start: ${e.message}: ${out}`}
+        }
     })
 }
 
@@ -194,7 +186,7 @@ class Adapter {
         const manifest = a.project ? path.join(a.project, 'wc3.bni') : await this.pickManifest(undefined, 'Debug the map of which project?')
         if (!manifest || !fs.existsSync(manifest)) return this.respond(r, {}, 'no wc3.bni (the launch configuration\'s "project")')
         this.root = path.dirname(manifest)
-        for (const d of vscode.workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(this.root + path.sep)) await d.save()
+        await saveFiles(this.root)
         const log = text => this.event('output', {category: 'console', output: text})
         const server = net.createServer(socket => {
             if (this.game) return socket.destroy()

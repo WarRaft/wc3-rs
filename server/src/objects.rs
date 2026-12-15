@@ -149,7 +149,11 @@ pub fn metadata(lookup: &Lookup, kind: Kind) -> Metadata {
     if lookup.is_empty() {
         return Metadata::default();
     }
-    let (game, _) = lookup.open();
+    metadata_in(&lookup.open().0, kind)
+}
+
+/// [`metadata`] through layers open already.
+pub fn metadata_in(game: &crate::game::Game, kind: Kind) -> Metadata {
     Metadata::load(kind, |name| match crate::names::PATCHED.contains(&name) {
         true => game.read_patched(name),
         false => game.read(name).map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned()),

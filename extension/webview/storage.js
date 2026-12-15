@@ -12,7 +12,6 @@
 ;(() => {
     const vscode = acquireVsCodeApi()
     const $ = id => document.getElementById(id)
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
     const state = {names: [], folder: [], search: '', picked: null, thumbs: new Map(), shown: 0, drawn: 0}
     const MODELS = /\.(mdx|mdl)$/i
     const TEXTURES = /\.(blp|dds|tga)$/i

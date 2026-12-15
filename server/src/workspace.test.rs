@@ -932,6 +932,22 @@ fn a_roots_custom_script_is_code_of_the_project() {
     reports(&mut ws);
     assert_eq!(definition(&ws, 1), vec![path_id(&disk)]);
     assert!(ws.file("wc3obj:/w").is_none());
+
+    // Open before its project is loaded (VS Code started with it open):
+    // in the model once too; deleted and closed, it's gone.
+    let text = ws.file(&path_id(&disk)).unwrap().0.text.clone();
+    let mut ws = Workspace::default();
+    ws.open("wc3obj:/w".into(), Some(disk.clone()), Language::Jass, 1, text);
+    ws.set_roots(vec![tmp.0.clone()]);
+    reports(&mut ws);
+    assert!(ws.file(&path_id(&disk)).is_none(), "the text stands for it");
+    assert_eq!(definition(&ws, 1), vec!["wc3obj:/w".to_string()]);
+    std::fs::remove_file(&disk).unwrap();
+    ws.disk_changed(std::slice::from_ref(&disk));
+    ws.close("wc3obj:/w");
+    reports(&mut ws);
+    assert!(ws.file(&path_id(&disk)).is_none() && ws.file("wc3obj:/w").is_none());
+    assert!(definition(&ws, 1).is_empty());
 }
 
 #[test]

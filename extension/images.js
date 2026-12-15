@@ -36,9 +36,11 @@
  */
 
 const path = require('path')
-const {window, workspace, commands, Uri, ProgressLocation, FileType, WorkspaceEdit, Range} = require('vscode')
-const {kitHead} = require('./webview-kit')
+const {window, workspace, commands, Uri, ProgressLocation, FileType} = require('vscode')
+const {kitHead, nonceOf, esc} = require('./webview-kit')
 const disk = require('./disk')
+const edit = require('./manifest-edit')
+const {applyText} = require('./project')
 
 /**
  * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
@@ -49,29 +51,7 @@ const disk = require('./disk')
  * @param {string} key
  * @param {string} value
  */
-function withSetting(text, key, value) {
-    const lines = text.length ? text.replace(/\r?\n$/, '').split(/\r?\n/) : []
-    let head = lines.findIndex(l => /^\s*\[icon\]\s*$/i.test(l))
-    if (head < 0) {
-        if (!value) return text
-        if (lines.length && lines[lines.length - 1].trim()) lines.push('')
-        lines.push('[icon]')
-        head = lines.length - 1
-    }
-    let end = lines.findIndex((l, i) => i > head && /^\s*\[/.test(l))
-    if (end < 0) end = lines.length
-    const at = lines.findIndex((l, i) => i > head && i < end && new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`, 'i').test(l))
-    if (!value) {
-        if (at >= 0) lines.splice(at, 1)
-    } else if (at >= 0) lines[at] = `${key}=${value}`
-    else {
-        // After the section's last line that isn't empty.
-        let last = end
-        while (last - 1 > head && !lines[last - 1].trim()) last--
-        lines.splice(last, 0, `${key}=${value}`)
-    }
-    return lines.join('\n') + '\n'
-}
+const withSetting = (text, key, value) => edit.set(text, 'icon', key, value ? [value] : [])
 
 /** Grid Cut's: where the last grid the viewer saved with is kept. */
 const LAST_GRID = 'wc3.gridCut.last'
@@ -151,12 +131,11 @@ function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapO
 
     /** The page, its script and style from `webview/`. */
     const html = webview => {
-        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         const fa = name => webview.asWebviewUri(Uri.joinPath(media, 'fontawesome', name))
-        const attr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
         /** A button of an icon: its name, what it does, its key (`hotkey`: bound by the kit, else only shown). */
-        const icon = (id, fa, tip, more = '', key = '', hotkey = '') => `<button id="${id}" class="icon" data-tip="${attr(tip)}"${more ? ` data-more="${attr(more)}"` : ''}${key ? ` data-key="${key}"` : ''}${hotkey ? ` data-hotkey="${hotkey}"` : ''}><i class="fa-solid fa-${fa}"></i></button>`
+        const icon = (id, fa, tip, more = '', key = '', hotkey = '') => `<button id="${id}" class="icon" data-tip="${esc(tip)}"${more ? ` data-more="${esc(more)}"` : ''}${key ? ` data-key="${key}"` : ''}${hotkey ? ` data-hotkey="${hotkey}"` : ''}><i class="fa-solid fa-${fa}"></i></button>`
         return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
 ${kitHead(webview, context.extensionUri, nonce)}
@@ -333,13 +312,8 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 const after = withSetting(before, key, value)
                 if (after === before) return
                 const open = workspace.textDocuments.find(d => d.uri.toString() === settingsUri.toString())
-                if (open) {
-                    const edit = new WorkspaceEdit()
-                    edit.replace(settingsUri, new Range(0, 0, open.lineCount, 0), after)
-                    await workspace.applyEdit(edit)
-                } else {
-                    await workspace.fs.writeFile(settingsUri, Buffer.from(after, 'utf8'))
-                }
+                if (open) await applyText(open, after)
+                else await workspace.fs.writeFile(settingsUri, Buffer.from(after, 'utf8'))
                 await preview()
             }
 

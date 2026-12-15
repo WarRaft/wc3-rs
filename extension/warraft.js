@@ -46,7 +46,6 @@
 //      post made: the title, the files, the game's path, the text.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range, StatusBarAlignment} = require('vscode')
-const {execFile} = require('child_process')
 const crypto = require('crypto')
 const fs = require('fs')
 const http = require('http')
@@ -55,6 +54,7 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
+const {runWc3} = require('./project')
 
 
 /** The site: `wc3.warraft.url` (another for trying it locally). */
@@ -197,8 +197,10 @@ function changelog(root, version) {
 }
 
 /** The `wc3` binary run: its stdout (its stderr the error). */
-function run(binary, args) {
-    return new Promise((resolve, reject) => execFile(binary, args, (e, out, err) => (e ? reject(new Error(err.trim() || e.message)) : resolve(out))))
+async function run(binary, args) {
+    const r = await runWc3(binary, args)
+    if (r.code !== 0) throw new Error(r.err.trim() || `wc3 ${args[0]} ended (${r.code})`)
+    return r.out
 }
 
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
