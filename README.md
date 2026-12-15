@@ -122,6 +122,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
+| What the original World Editor makes of a map (the reference) | `../wc3-we`: `wc3-we save <game> <map> <to>` runs worldedit.exe itself, no window |
 
 Alike by name only, not copies: `convert`, `diagnostics`, `list`, `find`
 of each file kind's module (one shape, another format each).
