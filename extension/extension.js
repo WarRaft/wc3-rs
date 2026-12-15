@@ -2172,6 +2172,7 @@ vscode.postMessage({type: 'ready'})
         window.tabGroups.onDidChangeTabs(({changed, opened}) => revive([...changed, ...opened])),
         workspace.onDidChangeWorkspaceFolders(listRefresh),
     )
+    return list
 }
 
 /**
@@ -4350,7 +4351,7 @@ module.exports = {
         registerFormatting(context)
         registerFixes(context)
         registerManifestPaths(context)
-        registerMaps(context)
+        const mapList = registerMaps(context)
         require('./project-new').registerNewProject(context)
         require('./hex').registerHex(context)
         const rmbg = require('./rmbg').registerBackgroundRemoval(context, () => binaryPath(context, 'wc3', path.join(context.extensionPath, '..', 'cli')))
@@ -4398,7 +4399,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, mapList, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

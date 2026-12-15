@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['custom-script-gone', 'files-one-way']
+const CURRENT = ['custom-script-gone', 'files-one-way', 'lists-and-outside']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -283,6 +283,127 @@ async function steps(only) {
             check(api.disk.watchers() === 1, `still one watcher: ${api.disk.watchers()}`)
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
             for (const f of [own, other]) fs.rmSync(f)
+        }},
+        {name: 'lists-and-outside', run: async () => {
+            log('The lists of maps and projects follow the disk, each change once; files outside the workspace are followed while shown')
+            await until(() => api.loadingBadges.ready(), 'the project loaded', 120000)
+            /** A list as its view has it: asked again only when it says it changed. */
+            const shown = async (list, of) => {
+                const v = {times: 0, names: []}
+                const ask = async () => { v.names = (await list.getChildren()).map(of) }
+                v.sub = list.onDidChangeTreeData(() => { v.times++; ask() })
+                await ask()
+                return v
+            }
+            const maps = await shown(api.mapList, n => n.map)
+            const projects = await shown(api.worldEditors.list, n => n.root)
+            const follows = async (view, name, there, act, what, times = 1) => {
+                await sleep(1500)
+                view.times = 0
+                act()
+                await until(() => view.names.includes(name) === there, what)
+                await sleep(1500)
+                check(view.names.includes(name) === there && view.times === times, `${what} (asked again ${view.times})`)
+            }
+            const dir = path.join(root, 'lists')
+            const one = path.join(root, 'listed.w3x')
+            await follows(maps, one, true, () => fs.copyFileSync(map, one), 'a map copied in: listed')
+            const two = path.join(root, 'renamed.w3x')
+            await follows(maps, two, true, () => fs.renameSync(one, two), 'renamed: listed by its new name')
+            check(!maps.names.includes(one), 'and not by the old')
+            await follows(maps, two, false, () => fs.rmSync(two), 'deleted: gone')
+            await follows(projects, dir, true, () => { fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'wc3.bni'), '[project]\n') }, 'a project made: listed')
+            await follows(projects, dir, false, () => fs.rmSync(path.join(dir, 'wc3.bni')), 'its wc3.bni deleted: gone')
+            fs.rmSync(dir, {recursive: true})
+            // Whole folders, made beside and moved in and out.
+            const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-outside-'))
+            const made = path.join(outside, 'lists')
+            fs.mkdirSync(made)
+            fs.writeFileSync(path.join(made, 'wc3.bni'), '[project]\n')
+            fs.copyFileSync(map, path.join(made, 'in.w3x'))
+            await follows(projects, dir, true, () => fs.renameSync(made, dir), 'a folder moved in: its project listed')
+            check(maps.names.includes(path.join(dir, 'in.w3x')), 'and its map')
+            await follows(maps, path.join(dir, 'in.w3x'), false, () => fs.renameSync(dir, made), 'the folder moved out: its map gone')
+            check(!projects.names.includes(dir), 'and its project')
+            maps.sub.dispose()
+            projects.sub.dispose()
+
+            // Outside the workspace.
+            const runs = file => api.disk.ran.filter(cs => cs.some(c => c.path === file)).map(cs => cs.filter(c => c.path === file).map(c => c.kind).join('+')).join(' ')
+            const quiet = async () => { await sleep(1500); api.disk.ran.length = 0 }
+            const closed = async () => {
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+                await until(() => api.disk.watchers() === 1, 'closed: not watched any more', 240000)
+                check(true, 'closed: its folder not watched')
+            }
+            check(api.disk.watchers() === 1, `nothing outside shown: one watcher (${api.disk.watchers()})`)
+            const tga = path.join(outside, 'one.tga')
+            const picture = size => Buffer.concat([Buffer.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, size, 0, 32, 8]), Buffer.alloc(size * size * 4, 200)])
+            fs.writeFileSync(tga, picture(16))
+            const uri = vscode.Uri.file(tga)
+            await vscode.commands.executeCommand('vscode.openWith', uri, 'wc3.image')
+            const view = await until(() => api.imageViews.get(uri.toString()), 'the picture open')
+            const read = view.read ??= []
+            await quiet()
+            check(api.disk.watchers() === 2, `a picture outside shown: its folder watched (${api.disk.watchers()})`)
+            read.length = 0
+            fs.writeFileSync(tga, picture(32))
+            await until(() => read.length, 'the picture outside read again')
+            await sleep(1500)
+            check(read.length === 1 && runs(tga) === 'changed', `read again once: ${read}, ${runs(tga)}`)
+            await closed()
+            // A binary file as text.
+            const strings = path.join(outside, 'war3map.wct')
+            const wct = async () => vscode.workspace.fs.readFile(vscode.Uri.file(path.join(map, 'war3map.wct')).with({scheme: 'wc3map'}))
+            fs.writeFileSync(strings, await wct())
+            const text = vscode.Uri.file(strings).with({scheme: api.OBJECTS_SCHEME})
+            const doc = await vscode.workspace.openTextDocument(text)
+            await vscode.window.showTextDocument(doc, {preview: false})
+            // Another text of it, as another program would write it.
+            const before = doc.getText()
+            const edit = new vscode.WorkspaceEdit()
+            const header = doc.getText().split(/\r?\n/).findIndex(l => /TESH/.test(l))
+            edit.insert(text, new vscode.Position(header, 0), '// another\n')
+            const first = fs.readFileSync(strings)
+            await vscode.workspace.applyEdit(edit)
+            await doc.save()
+            const second = fs.readFileSync(strings)
+            check(!first.equals(second) && doc.getText() !== before, 'a custom script outside: edited and saved')
+            await quiet()
+            fs.writeFileSync(strings, first)
+            await until(() => doc.getText() === before, 'written by another program: read again')
+            await sleep(1500)
+            check(runs(strings) === 'changed', `one sequence: ${runs(strings)}`)
+            await quiet()
+            fs.rmSync(strings)
+            await until(() => runs(strings), 'its deletion told')
+            await sleep(1500)
+            check(runs(strings) === 'deleted', `deleted, one sequence: ${runs(strings)}`)
+            check(!vscode.languages.getDiagnostics(text).length, 'no problems of it')
+            await quiet()
+            fs.writeFileSync(strings, second)
+            await until(() => doc.getText() !== before, 'put back with another text: read again')
+            await sleep(1500)
+            check(runs(strings) === 'created', `one sequence: ${runs(strings)}`)
+            await closed()
+            // A map.
+            const own = path.join(outside, 'own.w3x')
+            const other = path.join(root, 'other.w3x')
+            const inMap = f => vscode.Uri.file(path.join(f, 'one.txt')).with({scheme: 'wc3map'})
+            for (const [f, t] of [[own, 'first'], [other, 'second']]) {
+                fs.copyFileSync(map, f)
+                await vscode.workspace.fs.writeFile(inMap(f), Buffer.from(t))
+            }
+            const inside = await vscode.workspace.openTextDocument(inMap(own))
+            await vscode.window.showTextDocument(inside, {preview: false})
+            await quiet()
+            fs.copyFileSync(other, own)
+            await until(() => inside.getText() === 'second', 'a map outside changed: its text read again')
+            await sleep(1500)
+            check(runs(own) === 'changed', `one sequence: ${runs(own)}`)
+            await closed()
+            fs.rmSync(other)
+            fs.rmSync(outside, {recursive: true, force: true})
         }},
         {name: 'model-by-data-name', run: async () => {
             log('A model field\'s eye on a name the map\'s data gives (Diablo III beta\'s war3mapImported\\tile_carpet[tile].mdl, the map has its .MDX): the model opened as the game finds it')

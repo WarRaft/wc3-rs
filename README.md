@@ -514,7 +514,8 @@ them all (the Problems panel shows the whole project).
   makes a watcher, a listener joins a step (`disk.on`), a file outside the
   workspace is followed (`disk.follow`), one about to be opened is looked
   at (`disk.there`). Both keep what state of a file was told last: an
-  event about the same state (systems tell of one write twice) does nothing. The server's is
+  event about the same state (systems tell of one write twice) does nothing. E2e:
+  `files-one-way`, `lists-and-outside`. The server's is
   `Event::Disk` → `Workspace::disk_changed`, a burst taken as one change; the World Editor's is
   `Session::disk_changed`.
 - **Disk:** the server watches workspace folders, projects, sources and

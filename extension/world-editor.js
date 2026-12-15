@@ -794,6 +794,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         commands.registerCommand('wc3.editors.refresh', refresh),
         {dispose: () => editors.forEach(e => e.panel.dispose())},
     )
+    // The list of projects, for the tests.
+    editors.list = list
     return editors
 }
 
