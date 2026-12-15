@@ -469,6 +469,17 @@ impl Game {
         wc3_build::resource::find(path, kind, |n| self.read(n)).map(|(n, (b, s))| (n, b, s))
     }
 
+    /// A file by the name a map's data gives it: that name, else, for a
+    /// model, a texture or a sound, the one the game finds by it (its
+    /// extension dropped, its kind's tried: `war3mapImported\X.mdl` read
+    /// as the map's `X.MDX`). Its name as found, its bytes, its source.
+    pub fn read_resource(&self, path: &str) -> Option<(String, Vec<u8>, Source)> {
+        if let Some((bytes, source)) = self.read(path) {
+            return Some((path.to_string(), bytes, source));
+        }
+        self.find_resource(path, wc3_build::resource::Kind::of(path)?)
+    }
+
     /// The text of BNI file `name` (`UI\TriggerData.txt`) changed by its
     /// patches ([`patch_name`]: `UI\TriggerData.patch.txt`), each by
     /// meaning (`bni_rs::patch`), lowest first: those in the layer `name`

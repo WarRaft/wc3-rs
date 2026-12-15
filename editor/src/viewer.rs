@@ -329,7 +329,8 @@ impl Viewer {
                 names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
                 frame(LISTED, &[id.as_bytes(), names.join("\n").as_bytes()])
             }
-            READ => match game.read(&text(3)) {
+            // As the game finds it: a model named `.mdl` is read as its `.mdx` ...
+            READ => match game.read_resource(&text(3)).map(|(_, b, s)| (b, s)) {
                 Some((bytes, _)) if text(4) == "mdl" => match mdx_rs::parse_file(&bytes).map_err(|e| e.to_string()).and_then(|m| mdx_rs::mdl::to_mdl(&m)) {
                     Ok(t) => frame(READ_ANSWER, &[id.as_bytes(), b"1", t.as_bytes()]),
                     Err(e) => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{}: {e}", text(3)).as_bytes()]),

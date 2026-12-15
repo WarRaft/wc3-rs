@@ -50,7 +50,9 @@ function registerStorageExplorer(context, storage, pickManifest) {
         readDirectory: () => [],
         async readFile(uri) {
             const {root, graphics, name} = parse(uri)
-            const asText = /\.mdx$/i.test(name)
+            // A model is the viewer's text (MDL), whatever its name ends with: one
+            // named .mdl may be the map's .mdx, as the game finds it.
+            const asText = /\.md[xl]$/i.test(name)
             const [ok, data] = await storage.request(storage.READ, path.join(root, 'wc3.bni'), graphics, name, asText ? 'mdl' : '')
             if (ok?.toString() !== '1') throw FileSystemError.FileNotFound(`${name}: ${data?.toString() ?? 'not read'}`)
             return data

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['thing-popup']
+const CURRENT = ['model-by-data-name', 'thing-popup']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,14 @@ async function steps(only) {
             check(names.items.some(i => (i.label.label ?? i.label) === 'PieceOutlineTest'), `names offered in it (${names.items.length})`)
             check((await until(async () => { const l = await outline(piece); return l?.some(s => s.name === 'PieceOutlineTest') && l }, 'the function in its outline')).every(s => s.children), 'its outline has it')
             check(took < 3000, `the piece's outline in ${took} ms (${own?.length ?? 0} of the script's ${all.length} blocks; ${script.lineCount} lines)`)
+        }},
+        {name: 'model-by-data-name', run: async () => {
+            log('A model field\'s eye on a name the map\'s data gives (Diablo III beta\'s war3mapImported\\tile_carpet[tile].mdl, the map has its .MDX): the model opened as the game finds it')
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'war3mapImported\\tile_carpet[tile].mdl'})
+            const doc = await until(() => vscode.workspace.textDocuments.find(d => /tile_carpet\[tile\]\.mdl$/i.test(d.uri.path)), 'the model opened')
+            check(/^\s*(\/\/.*\n\s*)*Version\s*\{/.test(doc.getText()), `its text, MDL (${doc.getText().length} characters)`)
+            await shot('model-by-data-name')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'thing-popup', editor: true, run: async () => {
             log('A thing double-clicked: a window where it stands, its type in the object editor; a wall laid down as a floor by its type\'s maxRoll (Diablo III beta\'s D01M, maxRoll=-180.64: 3π/2 radians)')

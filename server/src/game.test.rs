@@ -178,6 +178,22 @@ fn a_resource_the_first_of_its_kind_s_found() {
     assert_eq!(found("Sound\\Miss.wav", Kind::Sound), None);
 }
 
+/// A file by the name the map's data gives it: as is, else as the game
+/// finds a resource (an object's `.mdl` read as the map's `.MDX`).
+#[test]
+fn a_file_by_its_data_name_as_the_game_finds_it() {
+    let tmp = TempDir::new("game-read-resource");
+    let root = tmp.0.join("root");
+    std::fs::create_dir_all(root.join("war3mapImported")).unwrap();
+    std::fs::write(root.join("war3mapImported/tile_carpet[tile].MDX"), "mdx").unwrap();
+    std::fs::write(root.join("war3map.j"), "j").unwrap();
+    let (game, _) = Game::open(&[root]);
+    let read = |p: &str| game.read_resource(p).map(|(n, b, _)| (n.to_ascii_lowercase(), String::from_utf8(b).unwrap()));
+    assert_eq!(read("war3mapImported\\tile_carpet[tile].mdl"), Some(("war3mapimported\\tile_carpet[tile].mdx".into(), "mdx".into())));
+    assert_eq!(read("war3map.j"), Some(("war3map.j".into(), "j".into())));
+    assert_eq!(read("war3map.lua"), None);
+}
+
 #[test]
 fn the_maps_tileset_archive_lies_under_war3patch() {
     let tmp = TempDir::new("game-tileset");
