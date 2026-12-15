@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['model-by-data-name', 'thing-popup']
+const CURRENT = ['custom-script-gone']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -159,6 +159,44 @@ async function steps(only) {
             check(names.items.some(i => (i.label.label ?? i.label) === 'PieceOutlineTest'), `names offered in it (${names.items.length})`)
             check((await until(async () => { const l = await outline(piece); return l?.some(s => s.name === 'PieceOutlineTest') && l }, 'the function in its outline')).every(s => s.children), 'its outline has it')
             check(took < 3000, `the piece's outline in ${took} ms (${own?.length ?? 0} of the script's ${all.length} blocks; ${script.lineCount} lines)`)
+        }},
+        {name: 'custom-script-gone', run: async () => {
+            log('A map\'s custom script deleted from disk, its text and its piece open before: their problems go, the piece isn\'t opened (no file), and the file put back is read again')
+            const dir = path.join(root, 'gone')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(path.join(dir, 'root'), {recursive: true})
+            const game = /game=(.*)/.exec(fs.readFileSync(manifest.fsPath, 'utf8'))[1]
+            const wct = path.join(dir, 'root', 'war3map.wct')
+            const script = vscode.Uri.file(wct).with({scheme: api.OBJECTS_SCHEME})
+            const piece = vscode.Uri.file(path.join(wct, 'Map Script.j')).with({scheme: api.PIECE_SCHEME, query: 'header'})
+            for (const name of ['war3map.wtg', 'war3map.wct']) fs.writeFileSync(path.join(dir, 'root', name), await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(map, name)).with({scheme: 'wc3map'})))
+            fs.writeFileSync(path.join(dir, 'wc3.bni'), `[project]\ngame=${game}\n\n[map]\nroot=root\n`)
+            await until(() => api.loadingBadges.ready(), 'the project loaded', 120000)
+            const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(piece), {preview: false})
+            // An import of nothing: a problem of the map's script, as the user's.
+            await editor.edit(b => b.insert(new vscode.Position(0, 0), '//! import "scripts/init.vj"\n'))
+            await editor.document.save()
+            const problems = uri => vscode.languages.getDiagnostics(uri).filter(d => /init\.vj/.test(d.message)).length
+            await until(() => problems(piece) && problems(script), 'the problem shown in the piece and in the script')
+            check(true, 'the import of nothing said, in the piece and in the custom script')
+            const bytes = fs.readFileSync(wct)
+            const anywhere = () => vscode.languages.getDiagnostics().filter(([u, d]) => u.fsPath.startsWith(wct) && d.length).map(([u]) => u.toString())
+            fs.rmSync(wct)
+            await until(() => !anywhere().length, 'the problems gone with the file')
+            check(true, 'the file deleted: no problems of it')
+            await sleep(3000)
+            check(!anywhere().length, `nor later${anywhere().join(' ')}`)
+            await shot('custom-script-gone')
+            fs.writeFileSync(wct, bytes)
+            await until(() => problems(script) || problems(piece), 'the file put back: its problem again')
+            check(true, 'the file put back: read again')
+            // Deleted with no one told (the text kept, no tab): opening looks at the disk.
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(wct)
+            const said = await vscode.workspace.fs.stat(piece).then(() => 'opened', e => e.code)
+            check(said === 'FileNotFound', `the piece of no file: ${said}`)
+            check(!anywhere().length, 'its problems gone at once')
+            fs.rmSync(dir, {recursive: true, force: true})
         }},
         {name: 'model-by-data-name', run: async () => {
             log('A model field\'s eye on a name the map\'s data gives (Diablo III beta\'s war3mapImported\\tile_carpet[tile].mdl, the map has its .MDX): the model opened as the game finds it')

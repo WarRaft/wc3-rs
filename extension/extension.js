@@ -583,6 +583,83 @@ function forget(id) {
     send(encode.close(id))
 }
 
+/** Changes of the `wc3obj:` texts and of the custom scripts' pieces, for VS Code. */
+const objectsChanged = new EventEmitter()
+const piecesChanged = new EventEmitter()
+
+/** The file on disk the text `uri` (`wc3obj:`, a piece) is of: itself, its custom script, or the map it's in. */
+function diskFile(uri) {
+    const file = uri.scheme === PIECE_SCHEME ? path.dirname(uri.fsPath) : uri.fsPath
+    return mapOf(file) ?? file
+}
+
+/** Is `uri` the text of the file `file` on disk, or of one in it (a folder)? */
+function isTextOf(uri, file) {
+    if (uri.scheme !== OBJECTS_SCHEME && uri.scheme !== PIECE_SCHEME) return false
+    const [own, at] = [diskFile(uri).toLowerCase(), file.toLowerCase()]
+    return own === at || own.startsWith(at + path.sep)
+}
+
+/**
+ * A file (or a folder) isn't on disk any more: its texts (`wc3obj:`, a
+ * custom script's pieces), which VS Code keeps a while after, sometimes
+ * with no tab, aren't the project's; the server forgets them, and what it
+ * said of them goes. One changed and not saved stays: it's all that's left
+ * of the file.
+ *
+ * @param {string} file
+ */
+function gone(file) {
+    const texts = workspace.textDocuments.filter(d => isTextOf(d.uri, file))
+    const unsaved = new Set(texts.filter(d => d.isDirty).map(d => diskFile(d.uri).toLowerCase()))
+    const kept = uri => unsaved.has(diskFile(uri).toLowerCase())
+    for (const doc of texts) {
+        if (kept(doc.uri)) continue
+        if (tracked.has(idOf(doc))) forget(idOf(doc))
+        const changed = doc.uri.scheme === PIECE_SCHEME ? piecesChanged : objectsChanged
+        changed.fire([{type: FileChangeType.Deleted, uri: doc.uri}])
+    }
+    const stale = []
+    diagnostics.forEach(uri => { if (isTextOf(uri, file) && !kept(uri)) stale.push(uri) })
+    for (const uri of stale) diagnostics.delete(uri)
+}
+
+/** The file (or folder) is on disk again: its texts still open are read again, the server's too. @param {string} file */
+function back(file) {
+    for (const doc of workspace.textDocuments.filter(d => isTextOf(d.uri, file))) {
+        const changed = doc.uri.scheme === PIECE_SCHEME ? piecesChanged : objectsChanged
+        changed.fire([{type: FileChangeType.Created, uri: doc.uri}])
+        changed.fire([{type: FileChangeType.Changed, uri: doc.uri}])
+        onOpen(doc)
+    }
+}
+
+/** Is the file `uri` is the text of on disk? If not, it's forgotten (`gone`). */
+async function stillThere(uri) {
+    const file = diskFile(uri)
+    try {
+        await workspace.fs.stat(Uri.file(file))
+        return true
+    } catch (e) {
+        if (e?.code !== 'FileNotFound') throw e
+        gone(file)
+        return false
+    }
+}
+
+/** Files deleted and made again in the workspace, for `gone` and `back`. @param {import('vscode').ExtensionContext} context */
+function registerGone(context) {
+    const watcher = workspace.createFileSystemWatcher('**/*', false, true, false)
+    context.subscriptions.push(
+        objectsChanged, piecesChanged, watcher,
+        // A save may delete the file and make it again: looked at a moment later.
+        watcher.onDidDelete(uri => setTimeout(() => {
+            workspace.fs.stat(uri).then(undefined, () => gone(uri.fsPath))
+        }, 300)),
+        watcher.onDidCreate(uri => back(uri.fsPath)),
+    )
+}
+
 /** @param {import('vscode').TextDocumentChangeEvent} e */
 function onChange(e) {
     const id = idOf(e.document)
@@ -956,13 +1033,19 @@ function mover(doc) {
  * @param {import('vscode').ExtensionContext} context
  */
 function registerPieces(context) {
-    const changed = new EventEmitter()
+    const changed = piecesChanged
     const stamps = new Map()
     const scriptOf = async uri => {
         const script = await workspace.openTextDocument(pieceScript(uri))
         // Its triggers, for the triggers' places by their names.
         await workspace.openTextDocument(sibling(script.uri, 'war3map.wtg')).then(undefined, () => null)
         return script
+    }
+    /** A piece's text, `null` when it isn't there: its trigger gone, or the custom script's file. */
+    const textOf = async uri => {
+        // The file itself: VS Code keeps its text a while after it's deleted.
+        if (!openDoc(pieceScript(uri))?.isDirty && !await stillThere(uri)) return null
+        return pieceText(uri, await scriptOf(uri))
     }
     /** Puts the piece's `text` into its custom script, when it differs. */
     const putBack = async (uri, text) => {
@@ -986,12 +1069,12 @@ function registerPieces(context) {
         onDidChangeFile: changed.event,
         watch: () => new Disposable(() => {}),
         stat: async uri => {
-            const text = pieceText(uri, await scriptOf(uri))
+            const text = await textOf(uri)
             if (text === null) throw FileSystemError.FileNotFound(uri)
             return {type: FileType.File, ctime: 0, mtime: stamps.get(uri.toString()) ?? 0, size: Buffer.byteLength(text)}
         },
         readFile: async uri => {
-            const text = pieceText(uri, await scriptOf(uri))
+            const text = await textOf(uri)
             if (text === null) throw FileSystemError.FileNotFound(uri)
             return Buffer.from(text, 'utf8')
         },
@@ -1027,12 +1110,15 @@ function registerPieces(context) {
     }
     followPieces = () => follow()
     context.subscriptions.push(
-        changed,
         workspace.registerFileSystemProvider(PIECE_SCHEME, provider, {isCaseSensitive: process.platform === 'linux'}),
         workspace.onDidOpenTextDocument(doc => {
             if (doc.uri.scheme === PIECE_SCHEME) pieces.set(doc.uri.toString(), pieceScript(doc.uri))
         }),
-        workspace.onDidCloseTextDocument(doc => pieces.delete(doc.uri.toString())),
+        workspace.onDidCloseTextDocument(doc => {
+            // Its problems are its custom script's, shown there.
+            if (doc.uri.scheme === PIECE_SCHEME) diagnostics.delete(doc.uri)
+            pieces.delete(doc.uri.toString())
+        }),
         workspace.onDidChangeTextDocument(async e => {
             if (syncing || !e.contentChanges.length) return
             const doc = e.document
@@ -2209,7 +2295,7 @@ function objectsRequest(op, name, data) {
  * @param {import('vscode').ExtensionContext} context
  */
 function registerObjects(context) {
-    const changed = new EventEmitter()
+    const changed = objectsChanged
     /** The file a `wc3obj:` URI shows: on disk, or inside a map. */
     const source = uri => {
         const file = Uri.file(uri.fsPath)
@@ -2230,12 +2316,14 @@ function registerObjects(context) {
             return new Disposable(() => subscriptions.forEach(d => d.dispose()))
         },
         async stat(uri) {
+            if (!await stillThere(uri)) throw FileSystemError.FileNotFound(uri)
             const stat = await workspace.fs.stat(source(uri))
             if (stat.type !== FileType.File) throw FileSystemError.FileNotFound(uri)
             return stat
         },
         readDirectory: () => [],
         async readFile(uri) {
+            if (!await stillThere(uri)) throw FileSystemError.FileNotFound(uri)
             const data = await workspace.fs.readFile(source(uri))
             try {
                 return await objectsRequest(OBJECTS_OP.TO_TEXT, uri.fsPath, data)
@@ -4282,6 +4370,7 @@ module.exports = {
         registerSlk(context)
         const triggers = registerTrigger(context)
         registerPieces(context)
+        registerGone(context)
         registerTriggerExtract(context)
         registerTriggerJass(context)
         registerExpand(context)

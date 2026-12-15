@@ -1424,7 +1424,11 @@ checks names and counts against it.
   cut nowhere else in `extension.js`), the piece found once for a
   list of places (`mover`), never for each; its outline is the script's
   blocks in its lines (`ownBlocks`), the same tree as a file's (it hung the extension's
-  host for a minute; e2e `piece-outline`).
+  host for a minute; e2e `piece-outline`). A file deleted from disk (or its folder, its map) is forgotten with all its
+  texts, though VS Code keeps their documents a while (`gone` in
+  `extension.js`): the server closes them, their problems go; put back, it's
+  read again; opening a text looks at the disk first; one not saved stays
+  (e2e `custom-script-gone`).
 - **Custom script is read as World Editor builds it:** vJASS unless
   `[vjass] enable=0`; a disabled or comment trigger's code isn't code
   (lines read as empty); it sees what WE's script declares (`gg_trg_`,
