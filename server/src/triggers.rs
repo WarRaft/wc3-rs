@@ -123,8 +123,9 @@ fn script_lines(text: &str) -> Vec<usize> {
 /// project's `.j` files are), standing for its piece of `war3map.wct` in a build; a trigger
 /// that's off keeps its code commented out, as World Editor leaves it out
 /// of the map's script (it's often no code). The map's own custom script
-/// stays the map's, `war3map.wct` (a build reads it, wherever the
-/// triggers are).
+/// (the header) goes beside the variables, `_custom.j` (`_custom.lua` of
+/// a Lua map's), so `war3map.wct` can go: a build reads it as the
+/// project's code, as it does each trigger's.
 pub fn extract(doc: &crate::document::Document, wct: Option<&str>) -> String {
     let js = crate::objects::json_string;
     let p = doc.triggers();
@@ -142,6 +143,11 @@ pub fn extract(doc: &crate::document::Document, wct: Option<&str>) -> String {
     }
 }
 
+/// The map's custom script as Extract writes it, beside `_variables.trg`
+/// (`_custom.lua` of a Lua map's).
+pub const CUSTOM_JASS: &str = "_custom.j";
+pub const CUSTOM_LUA: &str = "_custom.lua";
+
 /// The files [`extract`] makes of the triggers `f` and the text form of
 /// the map's custom script beside them (`wct`).
 pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::text::Files, String> {
@@ -155,6 +161,18 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     let mut out = Vec::new();
     // The triggers' files follow the variables', in their order.
     let first = made.files.len() - f.triggers.len();
+    // The map's custom script, with its comment's marker line (the text
+    // form's) when it has one: what `war3map.wct` held besides the triggers'.
+    let all = crate::customtext::pieces(wct);
+    if let Some((marker, end)) = all.header {
+        let body = code(marker + 1, end);
+        let comment = lines[..marker].iter().find(|l| l.split_whitespace().nth(2) == Some("comment") && wct_rs::text::is_marker(l) && !l.trim_end().ends_with("\"\""));
+        if !body.trim().is_empty() || comment.is_some() {
+            let body = format!("{}{body}", comment.copied().unwrap_or_default());
+            let file = if all.comment == "--" { (CUSTOM_LUA.to_string(), body) } else { (CUSTOM_JASS.to_string(), format!("{head}{body}")) };
+            out.push(file);
+        }
+    }
     for (k, (t, piece)) in f.triggers.iter().zip(&pieces).enumerate() {
         let Some((marker, end, _)) = piece else { continue };
         if t.is_custom == 0 || t.is_comment != 0 {
@@ -171,6 +189,123 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     }
     made.files.extend(out);
     Ok(made)
+}
+
+/// The file of the map's part of the triggers when they're extracted as
+/// JASS ([`extract_jass_files`]).
+pub const TRIGGERS_JASS: &str = "_triggers.j";
+
+/// [`extract`]'s, the triggers made JASS (`ui` the editor's data, for
+/// their calls): a file of each, as a build makes it, at the place its
+/// `.trg` would have (`.j`), its `main` World Editor's `InitTrig_<name>`;
+/// a trigger of custom text its code; one that's off or a comment its
+/// text commented out (nothing lost, nothing run). [`TRIGGERS_JASS`] is
+/// the rest of World Editor's part: the variables declared, `InitGlobals`,
+/// `InitCustomTriggers` (every `InitTrig_` in the editor's order), and a
+/// `main` that calls them and then runs the triggers of map
+/// initialization (a build merges it after the map's own: the order
+/// World Editor's). The map's custom script as [`extract`]'s.
+pub fn extract_jass(doc: &crate::document::Document, wct: Option<&str>, ui: &wtg_rs::ui::Ui) -> String {
+    let js = crate::objects::json_string;
+    let p = doc.triggers();
+    let result = match &p.file {
+        Some(f) => extract_jass_files(f, wct, ui),
+        None => Err(p.errors.first().map_or("the text has errors".into(), |e| format!("line {}: {}", e.line, e.message))),
+    };
+    match result {
+        Ok(made) => {
+            let folders: Vec<String> = made.folders.iter().map(|f| js(f)).collect();
+            let files: Vec<String> = made.files.iter().map(|(p, t)| format!("[{},{}]", js(p), js(t))).collect();
+            format!("{{\"folders\":[{}],\"files\":[{}]}}", folders.join(","), files.join(","))
+        }
+        Err(e) => format!("{{\"error\":{}}}", js(&format!("Can't extract the triggers: {e}"))),
+    }
+}
+
+/// The files of [`extract_jass`].
+pub fn extract_jass_files(f: &wtg_rs::Triggers, wct: Option<&str>, ui: &wtg_rs::ui::Ui) -> Result<wtg_rs::text::Files, String> {
+    use wtg_rs::jass::{compile, ident, initialization_triggers, map_variable};
+    // The paths and the custom script's files as the .trg's extraction has them.
+    let as_trg = extract_files(f, wct)?;
+    let custom: std::collections::HashMap<String, String> = as_trg.files.iter().filter(|(p, _)| p.ends_with(".j") && p != CUSTOM_JASS).cloned().collect();
+    let first = as_trg.files.iter().position(|(p, _)| p.ends_with(".trg") && p != wtg_rs::text::VARIABLES_FILE).unwrap_or(as_trg.files.len());
+    let paths: Vec<String> = as_trg.files[first..].iter().filter(|(p, _)| p.ends_with(".trg")).map(|(p, _)| p.trim_end_matches(".trg").to_string() + ".j").collect();
+    if paths.len() != f.triggers.len() {
+        return Err(format!("{} trigger files for {} triggers", paths.len(), f.triggers.len()));
+    }
+    let visible: Vec<Declared> = f.variables.iter().map(|v| Declared { variable: v.clone(), scope: Scope::Global }).collect();
+    let commented = |text: &str| parser_rs::lines::lines(text).map(|l| if l.is_empty() { "//\n".to_string() } else { format!("// {l}\n") }).collect::<String>();
+    let mut files = Vec::new();
+    let mut declared_null = Vec::new();
+    let mut init_trig = Vec::new();
+    for (t, path) in f.triggers.iter().zip(&paths) {
+        let id = ident(&t.name);
+        let text = if t.is_comment != 0 {
+            format!("// A comment, not a trigger: nothing of it is in the map's script.\n{}", commented(&t.description))
+        } else if t.is_custom != 0 {
+            declared_null.push(format!("gg_trg_{id}"));
+            let code = custom.get(path).cloned().unwrap_or_else(|| "// Custom text with no code in war3map.wct.\n".to_string());
+            // Its `InitTrig_<name>` called when its code has one (it's
+            // often none: a trigger that's only functions).
+            let init = format!("InitTrig_{id}");
+            let has = parser_rs::lines::lines(&code).any(|l| {
+                let mut w = l.split_whitespace();
+                w.next() == Some("function") && w.next() == Some(init.as_str())
+            });
+            if t.enabled != 0 && has {
+                init_trig.push(id.clone());
+            }
+            code
+        } else if t.enabled == 0 {
+            // Off: World Editor declares its global and leaves the rest out.
+            declared_null.push(format!("gg_trg_{id}"));
+            let on = wtg_rs::Trigger { enabled: 1, ..t.clone() };
+            format!("// The trigger is off: its code is left out of the map's script.\n{}", commented(&compile(Some(&on), &t.name, &[], &visible, ui)))
+        } else {
+            init_trig.push(id.clone());
+            // Its `main` is World Editor's `InitTrig_<name>`, which
+            // `InitCustomTriggers` calls in the editor's order.
+            compile(Some(t), &t.name, &[], &visible, ui).replacen("\nfunction main\n", &format!("\nfunction InitTrig_{id}\n"), 1)
+        };
+        files.push((path.clone(), text));
+    }
+    // World Editor's part of the triggers.
+    let mut out = String::from("// The triggers' part of the map's script, as World Editor makes it: their\n// variables, InitGlobals, InitCustomTriggers and the triggers run at map\n// initialization, in the trigger editor's order.\n\n");
+    let variables: Vec<_> = visible.iter().map(|d| map_variable(d, ui)).collect();
+    for v in &variables {
+        match (v.array, v.empty) {
+            (Some(_), _) => out += &format!("{} array {}\n", v.ty, v.name),
+            (None, Some(e)) => out += &format!("{} {} = {e}\n", v.ty, v.name),
+            (None, None) => out += &format!("{} {}\n", v.ty, v.name),
+        }
+    }
+    for g in &declared_null {
+        out += &format!("trigger {g} = null\n");
+    }
+    out += "\nfunction InitGlobals takes nothing returns nothing\n";
+    if variables.iter().any(|v| v.array.is_some() && v.value.is_some()) {
+        out += "    local integer i = 0\n";
+    }
+    for v in &variables {
+        let Some(value) = &v.value else { continue };
+        match v.array {
+            Some(size) => out += &format!("    set i = 0\n    loop\n        exitwhen (i > {size})\n        set {}[i] = {value}\n        set i = i + 1\n    endloop\n", v.name),
+            None => out += &format!("    set {} = {value}\n", v.name),
+        }
+    }
+    out += "endfunction\n\nfunction InitCustomTriggers takes nothing returns nothing\n";
+    for id in &init_trig {
+        out += &format!("    call InitTrig_{id}()\n");
+    }
+    out += "endfunction\n\nfunction main takes nothing returns nothing\n    call InitGlobals()\n    call InitCustomTriggers()\n";
+    for t in initialization_triggers(&f.triggers) {
+        out += &format!("    call ConditionalTriggerExecute({t})\n");
+    }
+    out += "endfunction\n";
+    let mut all = vec![(TRIGGERS_JASS.to_string(), out)];
+    all.extend(as_trg.files.iter().filter(|(p, _)| p == CUSTOM_JASS || p == CUSTOM_LUA).cloned());
+    all.extend(files);
+    Ok(wtg_rs::text::Files { folders: as_trg.folders, files: all })
 }
 
 // ---------------------------------------------------- a trigger of its own

@@ -1484,16 +1484,34 @@ category's `parent=`), sections in tree order; a trigger's view leaves out
 (`Pieces::of_triggers`, `order`). MCP `wtg_*` likewise; a build reads them
 as classic and writes WE's classic layout.
 
-**Extract Triggers…** (the `.wtg` text's title button, Explorer menu): a
-folder per category (empty ones too, `000_Init`), a `.trg` per trigger
+**Extract Triggers…** (the trigger editor's button, the `.wtg` editor's
+title; not the Explorer menu): the map's triggers into the project's code,
+`triggers/` beside wc3.bni, a `[code] sources=triggers` of its own (added
+when no mask covers it; wc3.bni changed only then). A window
+(`wc3.extractTriggers`) says where they go and what goes away: the map's
+`war3map.wtg` and `war3map.wct` (to the trash), the project's files
+standing for them. Only into an empty folder; only from a map's folder (a
+root of files, not an archive). **Convert to JASS** (on at first,
+`triggers::extract_jass`): a `.j` per trigger as a build makes it, its
+`main` WE's `InitTrig_<name>`; a custom-text trigger its code; an off one
+or a comment its text commented out; `_triggers.j` WE's part: the
+variables, `trigger gg_trg_X = null` of the off and custom-text ones,
+`InitGlobals`, `InitCustomTriggers` (every `InitTrig_` in the editor's
+order, a custom-text one's only when its code has it) and a `main` calling
+them, then the map-init triggers' `ConditionalTriggerExecute`: the build
+merges it after the map's own `main`, so the order is WE's (Diablo III
+beta: the same state after `main` and 600 s as WE's script, `jass_state`).
+Off: a folder per category (`000_Init`), a `.trg` per trigger
 (`000_Spawn.trg`: the game builds top to bottom, so order is in names;
 the name stays in `name=`), variables in `_variables.trg`; unsafe
-characters `_`; existing files replaced after asking; from the text as in
-the editor (`wtg_rs::text::to_files`). A custom-text trigger's code goes
-in a `.j` of its name beside it, `// @vjass.enable=1` first (WE's custom
-text is JassHelper's), a disabled one commented out. The map's own custom
-script header stays in `war3map.wct`, which a build reads while the map
-has it; a custom-text trigger with neither `.j` nor piece is an error.
+characters `_` (`wtg_rs::text::to_files`); a custom-text trigger's code a
+`.j` of its name beside it, `// @vjass.enable=1` first (WE's custom text
+is JassHelper's). Both: the map's own custom script (the header, its
+`@wct comment` first) in `_custom.j` (`_custom.lua` for Lua), which a
+build reads instead of the map's wct (`custom_script_beside`, and writes
+back into a built map's wct). From the text as in the editor (unsaved
+edits count). MCP `trg_extract` (`jass=true`) the same; e2e
+`extract-triggers`.
 
 **Convert to Custom Text** (`</>`, asked): the trigger becomes custom
 text, its code the game's JASS WE's script has of it

@@ -185,18 +185,21 @@ pub fn is_unused_script(names: &[String], name: &str) -> bool {
     name.eq_ignore_ascii_case(ROOT_SCRIPT) && names.iter().any(|n| n.eq_ignore_ascii_case(SCRIPTS[0]))
 }
 
-/// The text of any file inside an archive, as UTF-8 with invalid bytes
+/// The text of a map's file (inside an archive, else on disk), as UTF-8 with invalid bytes
 /// replaced, whatever its language.
 pub fn text(path: &Path) -> Option<String> {
-    let (map, name) = split(path)?;
-    let bytes = MpqArchive::open(map).ok()?.read_file(&name).ok()?;
+    let bytes = bytes(path)?;
     Some(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
-/// The bytes of any file inside an archive.
+/// The bytes of a map's file: inside an archive, else on disk (a map's
+/// folder).
 pub fn bytes(path: &Path) -> Option<Vec<u8>> {
-    let (map, name) = split(path)?;
-    MpqArchive::open(map).ok()?.read_file(&name).ok()
+    match split(path) {
+        Some((map, name)) => MpqArchive::open(map).ok()?.read_file(&name).ok(),
+        // A map's file in a folder: the file itself.
+        None => std::fs::read(path).ok(),
+    }
 }
 
 /// The document at `path`, a path inside a map or a game `.mpq`.

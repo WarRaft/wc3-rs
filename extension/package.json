@@ -835,11 +835,6 @@
           "group": "navigation"
         },
         {
-          "command": "wc3.wtg.extract",
-          "when": "resourceExtname =~ /^\\.wtg$/i",
-          "group": "navigation"
-        },
-        {
           "command": "wc3.trg.showJass",
           "when": "resourceExtname =~ /^\\.trg$/i",
           "group": "navigation"

@@ -101,6 +101,54 @@ fn triggers_taken_out_with_their_code_build() {
     assert_eq!(back.triggers, f.triggers);
 }
 
+/// A map's triggers taken out as JASS (`EXTRACT_JASS_MAP`, a map's folder,
+/// the game in `WC3_GAME`) into a project of its own (`EXTRACT_JASS_OUT`):
+/// its root the map's files but `war3map.wtg` and `war3map.wct`, as
+/// Extract leaves them; it builds, with no error.
+#[test]
+fn triggers_taken_out_as_jass_build() {
+    let (Some(map), Some(out)) = (std::env::var_os("EXTRACT_JASS_MAP"), std::env::var_os("EXTRACT_JASS_OUT")) else { return };
+    let (map, out) = (PathBuf::from(map), PathBuf::from(out));
+    let game: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("WC3_GAME").expect("WC3_GAME")).collect();
+    let names = crate::names::names(&Lookup { game: game.clone(), roots: vec![map.clone()], ..Default::default() });
+    let wtg = crate::map::bytes(&map.join("war3map.wtg")).expect("wtg");
+    let wtg_rs::File::Classic(f) = wtg_rs::parse_any(&wtg, &names.triggers).unwrap() else { panic!("1.31's layout") };
+    let script = map.join("war3map.wct");
+    let wct = crate::customtext::document(&script, &crate::map::bytes(&script).expect("wct bytes")).expect("wct text").text;
+    let made = crate::triggers::extract_jass_files(&f, Some(&wct), &names.trigger_ui).unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+    let root = out.join("root");
+    for e in walk(&map) {
+        let rel = e.strip_prefix(&map).unwrap();
+        let name = rel.to_string_lossy().to_ascii_lowercase();
+        if name == "war3map.wtg" || name == "war3map.wct" {
+            continue;
+        }
+        std::fs::create_dir_all(root.join(rel).parent().expect("parent")).unwrap();
+        std::fs::copy(&e, root.join(rel)).unwrap();
+    }
+    for folder in &made.folders {
+        std::fs::create_dir_all(out.join("src").join(folder)).unwrap();
+    }
+    for (p, t) in &made.files {
+        let path = out.join("src").join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, t).unwrap();
+    }
+    std::fs::write(out.join("wc3.bni"), format!("[project]\ngame={:?}\n[code]\nsources=src\n[map]\nroot=root\n[build]\n", game[0])).unwrap();
+    let built = build_at(&out, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    println!("{} files, {} triggers: {built:#?}", made.files.len(), f.triggers.len());
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
+
 /// The code of an extracted project's triggers put beside them, from the
 /// map they came from (`CODE_MAP`) into the project's triggers' folder
 /// (`CODE_DIR`, its `wc3.bni` above for the game): only `.j` files beside

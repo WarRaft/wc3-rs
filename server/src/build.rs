@@ -564,13 +564,18 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
         };
         pieces.push(code);
     }
-    let wct = wct_rs::CustomText {
-        magic: false,
-        version: 1,
-        comment: map_wct.as_ref().map(|c| c.comment.clone()).unwrap_or_default(),
-        header: map_wct.as_ref().map(|c| c.header.clone()).unwrap_or_else(|| wct_rs::Code::new(b"")),
-        triggers: pieces,
+    // The map's custom script: Extract's `_custom.j` beside the variables
+    // (its comment's marker line read as the text form's), else the map's.
+    let (comment, header) = match custom_script_beside(&root) {
+        Some(text) => {
+            let (comment, code) = custom_script_parts(&text);
+            let code = parser_rs::lines::normalize(&code).into_owned();
+            let code = if crlf { code.replace('\n', "\r\n") } else { code };
+            (comment, wct_rs::Code::new(code.as_bytes()))
+        }
+        None => (map_wct.as_ref().map(|c| c.comment.clone()).unwrap_or_default(), map_wct.as_ref().map(|c| c.header.clone()).unwrap_or_else(|| wct_rs::Code::new(b""))),
     };
+    let wct = wct_rs::CustomText { magic: false, version: 1, comment, header, triggers: pieces };
     match (wtg.to_bytes(), wct.to_bytes()) {
         (Ok(a), Ok(b)) => vec![("war3map.wtg".into(), a), ("war3map.wct".into(), b)],
         (Err(e), _) | (_, Err(e)) => {
@@ -578,6 +583,30 @@ fn triggers_back(project: &Project, game: &Game, names: &crate::names::Names, no
             Vec::new()
         }
     }
+}
+
+/// The map's custom script as Extract wrote it in the triggers' folder
+/// `root` (`_custom.j`, `_custom.lua`).
+fn custom_script_beside(root: &Path) -> Option<String> {
+    [crate::triggers::CUSTOM_JASS, crate::triggers::CUSTOM_LUA].iter().find_map(|n| std::fs::read(root.join(n)).ok().map(crate::document::decode))
+}
+
+/// `_custom.j`'s comment (its marker line, as `war3map.wct`'s text form
+/// has it) and code (its `// @vjass.enable=1` line left out).
+fn custom_script_parts(text: &str) -> (Vec<u8>, String) {
+    let mut lines: Vec<&str> = parser_rs::lines::split_inclusive(text).collect();
+    if lines.first().is_some_and(|l| l.trim() == "// @vjass.enable=1") {
+        lines.remove(0);
+    }
+    let mut comment = Vec::new();
+    if let Some(first) = lines.first().filter(|l| wct_rs::text::is_marker(l) && l.split_whitespace().nth(2) == Some("comment")) {
+        let mark = if first.trim_start().starts_with("--") { "--" } else { "//" };
+        if let Ok(f) = wct_rs::text::from_text(&format!("{mark} @wct version=1\n{}{mark} @wct header\n", first.trim_end().to_string() + "\n")) {
+            comment = f.comment;
+        }
+        lines.remove(0);
+    }
+    (comment, lines.concat())
 }
 
 /// A trigger's code as Extract wrote it beside its `.trg` (`X.j`), as
@@ -849,7 +878,8 @@ fn code(project: &Project, game: &Game, names: &crate::names::Names, alone: bool
     // The map's custom script, before the triggers' code of custom text,
     // wherever the triggers are: a map's binary files work beside the
     // project's files (`war3map.wct` in the map, the triggers as `.trg`).
-    if let Some(wct) = &wct {
+    let extracted = code_files(project, &["j", "lua"]).iter().any(|p| p.file_name().is_some_and(|n| n == crate::triggers::CUSTOM_JASS || n == crate::triggers::CUSTOM_LUA));
+    if let Some(wct) = wct.as_ref().filter(|_| !extracted) {
         let header = crate::document::decode(wct.header.text().to_vec());
         if !header.trim().is_empty() {
             let at = code.iter().position(|c| c.name.ends_with("(custom text)")).unwrap_or(code.len());

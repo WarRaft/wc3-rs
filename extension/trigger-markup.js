@@ -43,7 +43,7 @@ ${wtg ? `<div class="map-side">
   </div>
   <div class="spacer"></div>
   <span id="problems" class="problems" hidden></span>
-  ${wtg ? `<button id="extract" class="text-button" title="Every trigger as a file of its own (.trg), in a folder you pick">Extract Triggers…</button>` : ''}
+  ${wtg ? `<button id="extract" class="text-button" title="The triggers into the project's code, a file each (JASS or .trg); the map's war3map.wtg and war3map.wct removed">Extract Triggers…</button>` : ''}
   <div class="langs">${langs}</div>
   <button id="open-text" class="text-button" title="Open the text of this file">Open as Text</button>
 </div>

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['pathing-brush', 'camera-keys', 'piece-outline']
+const CURRENT = ['extract-triggers']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,44 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'extract-triggers', run: async () => {
+            log('Extract Triggers: the map\'s triggers into a project\'s code as JASS (a window says where, what goes away), war3map.wtg and war3map.wct away, and the project builds')
+            const dir = path.join(root, 'extract')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(path.join(dir, 'root'), {recursive: true})
+            // The map as a folder (a root of files), as Extract wants it.
+            const copy = async rel => {
+                for (const [name, type] of await vscode.workspace.fs.readDirectory(vscode.Uri.file(path.join(map, rel)).with({scheme: 'wc3map'}))) {
+                    const r = path.join(rel, name)
+                    if (type === vscode.FileType.Directory) await copy(r)
+                    else {
+                        fs.mkdirSync(path.join(dir, 'root', rel), {recursive: true})
+                        fs.writeFileSync(path.join(dir, 'root', r), await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(map, r)).with({scheme: 'wc3map'})))
+                    }
+                }
+            }
+            await copy('')
+            const game = /game=(.*)/.exec(fs.readFileSync(manifest.fsPath, 'utf8'))[1]
+            fs.writeFileSync(path.join(dir, 'wc3.bni'), `[project]\ngame=${game}\n\n[map]\nroot=root\n\n[code]\n\n[build]\nout=build/map.w3x\n`)
+            const wtg = path.join(dir, 'root', 'war3map.wtg')
+            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(wtg).with({scheme: api.OBJECTS_SCHEME})))
+            // The window: shown, then closed (nothing done).
+            const asked = vscode.commands.executeCommand('wc3.wtg.extract')
+            await until(() => vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'Extract Triggers', 'the window shown')
+            await shot('extract-window')
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+            check(await asked === undefined && fs.existsSync(wtg), 'closed: nothing done')
+            await until(() => api.loadingBadges.ready(), 'the project loaded', 120000)
+            log('  extracting')
+            const done = await vscode.commands.executeCommand('wc3.wtg.extract', undefined, {yes: true, jass: true})
+            check(done?.to === path.join(dir, 'triggers'), `extracted to triggers/ (${done?.files.length} files)`)
+            check(done.files.includes('_triggers.j') && done.files.filter(f => f.endsWith('.j')).length > 2, 'a .j of each trigger and _triggers.j')
+            check(!fs.existsSync(wtg) && !fs.existsSync(path.join(dir, 'root', 'war3map.wct')), 'war3map.wtg and war3map.wct gone')
+            check(/^sources=triggers$/m.test(fs.readFileSync(path.join(dir, 'wc3.bni'), 'utf8')), 'sources=triggers added under [code]')
+            const built = await new Promise(resolve => require('child_process').execFile(binary(), ['build', '--project', path.join(dir, 'wc3.bni')], (e, so, se) => resolve({code: e ? e.code ?? 1 : 0, out: so + se})))
+            log(built.out.trim().split('\n').slice(-6).map(l => `    ${l}`).join('\n'))
+            check(built.code === 0 && fs.existsSync(path.join(dir, 'build', 'map.w3x')), 'the project builds')
+        }},
         {name: 'piece-outline', run: async () => {
             log('A trigger\'s code open on its own (a piece of the custom script): its outline at once, however big the script (it once looked for the piece for every name)')
             const file = vscode.Uri.file(path.join(map, 'war3map.wct')).with({scheme: api.OBJECTS_SCHEME})

@@ -3197,52 +3197,135 @@ window.addEventListener('message', e => page.receive(e.data))
 }
 
 /**
- * Extract Triggers (`wc3.wtg.extract`, on the text of a `.wtg` and on the
- * file in the Explorer): every trigger as a `.trg` of its own in a folder
- * picked for it, a folder per category, the variables in `_variables.trg`.
- * The server splits the text (`QUERY.TRIGGER_EXTRACT`, so what's edited
- * and not saved counts); the files are written here, through VS Code, so
- * a folder inside a map works as any other. Files already there are
- * replaced, after asking.
+ * Extract Triggers (`wc3.wtg.extract`, the trigger editor's button and the
+ * `.wtg` editor's title): a map's triggers taken out of it into the
+ * project's code: `triggers` beside wc3.bni, a `[code] sources=` of its
+ * own (added, the window says so, when no mask covers it). A window says where they go and what goes away:
+ * the map's `war3map.wtg` and `war3map.wct` (to the trash), the project's
+ * files standing for them; only into an empty folder (or one not there).
+ * "Convert to JASS" (on at first): each trigger a `.j` as a build makes
+ * it and `_triggers.j` World Editor's part (`QUERY.TRIGGER_EXTRACT`
+ * `jass`), else each a `.trg`; the map's custom script `_custom.j`. The
+ * server splits the text (what's edited and not saved counts). The tests
+ * pass `{yes: true, jass}` for the window; the command gives back the
+ * folder and its files.
  *
  * @param {import('vscode').ExtensionContext} context
  */
 function registerTriggerExtract(context) {
-    const run = async uri => {
-        let doc
-        if (uri instanceof Uri) doc = await workspace.openTextDocument(Uri.file(uri.fsPath).with({scheme: OBJECTS_SCHEME}))
-        else doc = window.activeTextEditor?.document
-        if (!doc || doc.languageId !== 'wtg') return window.showWarningMessage('WC3: open the triggers (war3map.wtg) first.')
-        const answer = await query(QUERY.TRIGGER_EXTRACT, idOf(doc), {line: 0, character: 0}, '')
-        if (!answer || !answer.text) return window.showErrorMessage('WC3: the language server did not answer.')
-        const result = JSON.parse(answer.text)
-        if (result.error) return window.showErrorMessage(`WC3: ${result.error}`)
-        const onDisk = doc.uri.fsPath && fs.existsSync(doc.uri.fsPath) ? Uri.file(path.dirname(doc.uri.fsPath)) : undefined
-        const picked = await window.showOpenDialog({
-            canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: onDisk,
-            openLabel: 'Extract Here', title: `Extract ${result.files.length} files of ${path.basename(doc.uri.fsPath)}`,
+    const plan = doc => {
+        const wtg = doc.uri.fsPath
+        const onDisk = !!wtg && fs.existsSync(wtg) && fs.statSync(wtg).isFile()
+        const manifest = onDisk ? manifestOf(wtg) : null
+        const plan = {wtg, wct: path.join(path.dirname(wtg), 'war3map.wct'), manifest, to: null, why: null}
+        plan.wctThere = onDisk && fs.existsSync(plan.wct)
+        if (!onDisk) return {...plan, why: `${path.basename(wtg)} is inside a map archive: triggers are taken out of a map's folder (a root of files).`}
+        if (!manifest) return {...plan, why: 'No wc3.bni above the map: the triggers go into a project\'s code.'}
+        const root = path.dirname(manifest)
+        // Their own folder, `triggers`, a `sources=` of its own (added
+        // when no mask covers it yet).
+        plan.to = path.join(root, 'triggers')
+        plan.raws = bniEdit.get(fs.readFileSync(manifest, 'utf8'), 'code', 'sources')
+        plan.add = !plan.raws.map(bniEdit.unvalue).some(f => {
+            const base = path.resolve(root, f.replace(/[\\/]?[^\\/]*[*?[].*$/, ''))
+            return plan.to === base || plan.to.startsWith(base + path.sep)
         })
-        if (!picked || !picked.length) return
-        const root = picked[0]
-        const at = rel => Uri.joinPath(root, ...rel.split('/'))
-        const exists = async u => workspace.fs.stat(u).then(() => true, () => false)
-        const taken = []
-        for (const [rel] of result.files) if (await exists(at(rel))) taken.push(rel)
-        if (taken.length) {
-            const go = await window.showWarningMessage(
-                `${taken.length} of the files are there already (${taken.slice(0, 3).join(', ')}${taken.length > 3 ? ', …' : ''}). Replace them?`,
-                {modal: true}, 'Replace')
-            if (go !== 'Replace') return
+        const st = fs.statSync(plan.to, {throwIfNoEntry: false})
+        if (st && (!st.isDirectory() || fs.readdirSync(plan.to).some(n => n !== '.DS_Store'))) plan.why = `${path.relative(root, plan.to)} is not empty: triggers are extracted only into an empty folder.`
+        return plan
+    }
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
+    const page = (webview, p, nonce) => {
+        const rel = f => p.manifest ? path.relative(path.dirname(p.manifest), f) : f
+        const gone = [p.wtg, ...(p.wctThere ? [p.wct] : [])].map(f => `<li><code>${esc(rel(f))}</code></li>`).join('')
+        return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<style>
+body { font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-foreground); padding: 16px 24px; max-width: 640px; }
+h2 { font-weight: 600; margin: 0 0 16px; }
+code { font-family: var(--vscode-editor-font-family); }
+.to { padding: 8px 10px; background: var(--vscode-textBlockQuote-background); border-left: 3px solid var(--vscode-textLink-foreground); margin: 4px 0 16px; word-break: break-all; }
+.warn { border-left: 3px solid var(--vscode-editorWarning-foreground); padding: 4px 10px; margin: 0 0 16px; }
+.warn ul { margin: 6px 0; padding-left: 20px; }
+.why { color: var(--vscode-errorForeground); margin: 0 0 16px; }
+label { display: block; margin: 0 0 4px; }
+.hint { color: var(--vscode-descriptionForeground); margin: 0 0 16px 24px; }
+button { font: inherit; padding: 5px 14px; border: none; border-radius: 2px; cursor: pointer; margin-right: 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+button:disabled { opacity: .5; cursor: default; }
+</style></head><body>
+<h2>Extract Triggers</h2>
+<div>The triggers go into the project's code, a folder of its own:</div>
+<div class="to">${p.to ? `<code>${esc(rel(p.to))}</code>` : '—'}</div>
+${p.add ? `<div class="warn"><code>sources=triggers</code> is added under <code>[code]</code> in wc3.bni: the folder is the project's code.</div>` : ''}
+<div class="warn">These map files are moved to the trash: the project's files stand for them, and a build makes the map of those.<ul>${gone}</ul></div>
+${p.why ? `<div class="why">${esc(p.why)}</div>` : ''}
+<label><input type="checkbox" id="jass" checked> Convert to JASS</label>
+<div class="hint">Each trigger a .j as a build makes it (its InitTrig_), World Editor's part (variables, InitGlobals, the map's initialization) in _triggers.j. Off: each a .trg, edited as the trigger editor's.</div>
+<button id="go"${p.why ? ' disabled' : ''}>Extract</button><button id="cancel" class="secondary">Cancel</button>
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi()
+document.getElementById('go').onclick = () => vscode.postMessage({type: 'extract', jass: document.getElementById('jass').checked})
+document.getElementById('cancel').onclick = () => vscode.postMessage({type: 'cancel'})
+</script></body></html>`
+    }
+    // The window's answer: `{jass}`, or nothing (closed, cancelled).
+    const ask = p => new Promise(resolve => {
+        const panel = window.createWebviewPanel('wc3.extractTriggers', 'Extract Triggers', ViewColumn.Active, {enableScripts: true})
+        panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', 'wtg.svg')
+        const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('')
+        panel.webview.html = page(panel.webview, p, nonce)
+        let answer
+        panel.webview.onDidReceiveMessage(m => {
+            if (m.type === 'extract') answer = {jass: !!m.jass}
+            panel.dispose()
+        })
+        panel.onDidDispose(() => resolve(answer))
+    })
+    const run = async (uri, opts) => {
+        // The .wtg by its path: the one given, the text's, the tab's (the
+        // trigger editor's too), as text of the map's (its edits counted).
+        const target = [uri instanceof Uri ? uri : undefined, window.activeTextEditor?.document.uri, window.tabGroups.activeTabGroup.activeTab?.input?.uri]
+            .find(u => u && /\.wtg$/i.test(u.path))
+        if (!target) return window.showWarningMessage('WC3: open the triggers (war3map.wtg) first.')
+        const doc = workspace.textDocuments.find(d => d.uri.scheme === OBJECTS_SCHEME && d.uri.fsPath === target.fsPath)
+            ?? await workspace.openTextDocument(Uri.file(target.fsPath).with({scheme: OBJECTS_SCHEME}))
+        const p = plan(doc)
+        const answer = opts?.yes ? {jass: opts.jass ?? true} : await ask(p)
+        if (!answer) return
+        if (p.why) return window.showWarningMessage(`WC3: ${p.why}`)
+        const reply = await query(QUERY.TRIGGER_EXTRACT, idOf(doc), {line: 0, character: 0}, answer.jass ? 'jass' : '')
+        if (!reply || !reply.text) return window.showErrorMessage('WC3: the language server did not answer.')
+        const result = JSON.parse(reply.text)
+        if (result.error) return window.showErrorMessage(`WC3: ${result.error}`)
+        if (p.add) {
+            const bni = await workspace.openTextDocument(Uri.file(p.manifest))
+            const change = new WorkspaceEdit()
+            change.replace(bni.uri, new Range(bni.positionAt(0), bni.positionAt(bni.getText().length)), bniEdit.set(bni.getText(), 'code', 'sources', [...p.raws, bniEdit.value('triggers')]))
+            if (!await workspace.applyEdit(change)) return window.showWarningMessage('WC3: wc3.bni was not changed: nothing extracted')
+            await bni.save()
         }
+        const root = Uri.file(p.to)
+        const at = rel => Uri.joinPath(root, ...rel.split('/'))
+        await workspace.fs.createDirectory(root)
         for (const folder of result.folders) await workspace.fs.createDirectory(at(folder))
         for (const [rel, text] of result.files) await workspace.fs.writeFile(at(rel), Buffer.from(text, 'utf8'))
-        const triggers = result.files.filter(([rel]) => rel.endsWith('.trg') && !rel.endsWith('_variables.trg')).length
-        const code = result.files.filter(([rel]) => rel.endsWith('.j')).length
-        const reveal = await window.showInformationMessage(
-            `WC3: ${triggers} triggers in ${result.folders.length} folders extracted to ${root.fsPath}${code ? `, with the code of ${code} of custom text beside them (.j)` : ''}.`, 'Reveal')
-        if (reveal) commands.executeCommand('revealInExplorer', root).then(undefined, () => commands.executeCommand('revealFileInOS', root))
+        // The map's files they stand for, away: their tabs closed, the files to the trash.
+        const gone = [p.wtg, ...(p.wctThere ? [p.wct] : [])]
+        for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) {
+            const u = tab.input?.uri
+            if (u && gone.includes(u.fsPath)) await window.tabGroups.close(tab, true)
+        }
+        for (const f of gone) {
+            await workspace.fs.delete(Uri.file(f), {useTrash: true}).then(undefined, () => workspace.fs.delete(Uri.file(f)))
+        }
+        const ext = answer.jass ? '.j' : '.trg'
+        const triggers = result.files.filter(([rel]) => rel.endsWith(ext) && !path.posix.basename(rel).startsWith('_')).length
+        await commands.executeCommand('revealInExplorer', root).then(undefined, () => {})
+        window.showInformationMessage(`WC3: ${triggers} triggers extracted to ${path.relative(path.dirname(p.manifest), p.to)}${answer.jass ? ' as JASS' : ''}; ${gone.map(f => path.basename(f)).join(' and ')} moved to the trash.`)
+        return {to: p.to, files: result.files.map(([rel]) => rel)}
     }
-    context.subscriptions.push(commands.registerCommand('wc3.wtg.extract', uri => run(uri).catch(e => window.showErrorMessage(`WC3: ${e.message}`))))
+    context.subscriptions.push(commands.registerCommand('wc3.wtg.extract', (uri, opts) => run(uri, opts).catch(e => window.showErrorMessage(`WC3: ${e.message}`))))
 }
 
 /**
