@@ -93,28 +93,8 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.extend([("inline-function", i), ("empty-function", d)].into_iter().filter(|(_, n)| *n > 0));
             }
         }
-        // A life against 0.405 written with UnitAlive (`life-405`).
-        if let Some((dialect, on)) = fixing(doc, ws.settings(fid))
-            && dialect != jass_rs::lexer::Dialect::Strict
-            && jass_rs::fix::kind("life-405").is_some_and(&on)
-        {
-            let (text, n) = jass_rs::alive::apply(&first.text, dialect);
-            if n > 0 {
-                first.text = text;
-                made.push(("life-405", n));
-            }
-        }
-        // A boolean against true, false or null written as itself
-        // (`boolean-compare`).
-        if let Some((dialect, on)) = fixing(doc, ws.settings(fid))
-            && jass_rs::fix::kind("boolean-compare").is_some_and(&on)
-        {
-            let (text, n) = jass_rs::boolean::apply(&first.text, dialect);
-            if n > 0 {
-                first.text = text;
-                made.push(("boolean-compare", n));
-            }
-        }
+        // `life-405` and `boolean-compare` are jass_rs::fix's, as every
+        // fix of one file is.
         let mut wrappers = outside_cached(ws, fid, &mut wrapped);
         wrappers.retain(|w| !w.mentions(&gone));
         let mut fixed = fixed(&first, ws.settings(fid), &wrappers);
