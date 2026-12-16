@@ -1055,6 +1055,19 @@ fn a_131_tree_extracted() {
 }
 
 #[test]
+fn custom_text_extracted_as_jass() {
+    // A code stored with a NUL more at its end, as some maps' are: not in
+    // the file. An InitTrig_ in a comment isn't there to call.
+    let file = wtg("[wtg]\nversion=7\ngame=2\n\n[category]\nindex=1\nname=\"Init\"\n\n[trigger]\nname=\"A\"\ncategory=1\nenabled=1\ncustom_text=1\n\n[trigger]\nname=\"B\"\ncategory=1\nenabled=1\ncustom_text=1\n\n[trigger]\nname=\"C\"\ncategory=1\nenabled=0\ncustom_text=1\n");
+    let wct = "// @wct version=1\n// @wct header\n// @wct trigger\nfunction InitTrig_A takes nothing returns nothing\nendfunction\0\n// @wct trigger\n/*\nfunction InitTrig_B takes nothing returns nothing\nendfunction\n*/\n// @wct trigger\nfunction InitTrig_C takes nothing returns nothing\nendfunction\0\n";
+    let p = file.triggers();
+    let made = extract_jass_files(p.file.as_ref().unwrap_or_else(|| panic!("{:?}", p.errors)), Some(wct), &wtg_rs::ui::Ui::default()).unwrap();
+    assert!(made.files.iter().all(|(_, t)| !t.contains('\0')), "{:?}", made.files);
+    let calls = &made.files.iter().find(|(p, _)| p == TRIGGERS_JASS).unwrap().1;
+    assert!(calls.contains("call InitTrig_A()") && !calls.contains("InitTrig_B") && !calls.contains("InitTrig_C"), "{calls}");
+}
+
+#[test]
 fn custom_script_read_as_the_triggers_code() {
     // An `if` in one action, its `endif` in another, a trigger's action
     // between: one construct, as the trigger's code reads; a local the

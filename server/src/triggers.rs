@@ -156,7 +156,9 @@ pub fn extract_files(f: &wtg_rs::Triggers, wct: Option<&str>) -> Result<wtg_rs::
     let comments: Vec<bool> = f.triggers.iter().map(|t| t.is_comment != 0).collect();
     let pieces = crate::customtext::pieces(wct).of_triggers(&comments)?;
     let lines: Vec<&str> = parser_rs::lines::split_inclusive(wct).collect();
-    let code = |from: usize, to: usize| lines[from..to].concat();
+    // (A code stored with a NUL more than its ending one, as some maps'
+    // are: not a character of a script.)
+    let code = |from: usize, to: usize| lines[from..to].concat().replace('\0', "");
     let head = "// @vjass.enable=1\n";
     let mut out = Vec::new();
     // The triggers' files follow the variables', in their order.
@@ -246,11 +248,12 @@ pub fn extract_jass_files(f: &wtg_rs::Triggers, wct: Option<&str>, ui: &wtg_rs::
             declared_null.push(format!("gg_trg_{id}"));
             let code = custom.get(path).cloned().unwrap_or_else(|| "// Custom text with no code in war3map.wct.\n".to_string());
             // Its `InitTrig_<name>` called when its code has one (it's
-            // often none: a trigger that's only functions).
+            // often none: a trigger that's only functions, or the one it
+            // had commented out).
             let init = format!("InitTrig_{id}");
-            let has = parser_rs::lines::lines(&code).any(|l| {
-                let mut w = l.split_whitespace();
-                w.next() == Some("function") && w.next() == Some(init.as_str())
+            let tokens = parser_rs::tokenize_lossy(&code, jass_rs::Dialect::detect(&code).spec()).tokens;
+            let has = tokens.windows(2).any(|w| {
+                matches!(w[0].kind, parser_rs::TokenKind::Keyword(parser_rs::Kw::Function)) && matches!(&w[1].kind, parser_rs::TokenKind::Ident(n) if *n == init)
             });
             if t.enabled != 0 && has {
                 init_trig.push(id.clone());
