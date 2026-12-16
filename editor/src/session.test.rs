@@ -1268,6 +1268,42 @@ fn the_camera_bounds_set_by_their_sides_within_the_map_and_from_the_playable_are
 }
 
 #[test]
+fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
+    let dir = TestDir::new("session-raised");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    let over = |s: &Session, i: usize| {
+        let p = s.placed.doodads.as_ref().unwrap().doodads[i].placement.clone();
+        (p.x, (p.z - s.ground_z(p.x, p.y).unwrap()).round())
+    };
+    let z = s.placed.doodads.as_ref().unwrap().doodads[0].placement.z;
+    s.thing_set(0, 0, "z", z + 64.0);
+    s.move_thing(0, 0, [1.5, 0.5, 10.0], down, true);
+    s.move_thing(0, 0, [2.0, 0.5, 10.0], down, false);
+    s.stroke_end();
+    assert_eq!(over(&s, 0), (128.0, 64.0));
+    // Under the mouse at its height: a slanting ray meets it half a cell
+    // before the ground it's over.
+    let g = s.ground_z(64.0, 0.0).unwrap() / 128.0;
+    let slant = [std::f32::consts::FRAC_1_SQRT_2, 0.0, -std::f32::consts::FRAC_1_SQRT_2];
+    s.move_thing(0, 0, [0.5, 0.5, g + 1.5], slant, true);
+    s.stroke_end();
+    assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (64.0, 64.0));
+    s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down);
+    s.group_move(false, &[(0, 0)], [1.25, 0.5, 10.0], down);
+    s.stroke_end();
+    assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (96.0, 64.0));
+    s.copy(&[(0, 0)]);
+    s.paste([1.0, 0.5, 10.0], down);
+    assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
+}
+
+#[test]
 fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     let dir = TestDir::new("session-paste");
     dir.write("wc3.bni", b"[map]\nroot=map\n");

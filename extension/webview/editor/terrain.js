@@ -32,6 +32,7 @@ out vec3 v_normal;
 out vec2 v_pos;
 out float v_boundary;
 out float v_dist;
+out vec3 v_at;
 uniform vec3 u_eye;
 const vec2 P[6] = vec2[6](vec2(1, 1), vec2(0, 1), vec2(0, 0), vec2(0, 0), vec2(1, 0), vec2(1, 1));
 void main() {
@@ -54,7 +55,8 @@ void main() {
     // (terrain::tile::has_ground).
     uint tf = texelFetch(u_tileFlags, tile, 0).r;
     bool ground = (tf & 5u) == 0u || (tf & 2u) != 0u;
-    v_dist = distance(vec3(vec2(c), z), u_eye) * 128.0;
+    v_at = vec3(vec2(c), z);
+    v_dist = distance(v_at, u_eye) * 128.0;
     gl_Position = ground ? u_mvp * vec4(vec2(c), z, 1.0) : vec4(2.0, 0.0, 0.0, 1.0);
 }`
 
@@ -139,6 +141,7 @@ in vec3 v_normal;
 in vec2 v_pos;
 in float v_boundary;
 in float v_dist;
+in vec3 v_at;
 out vec4 color;
 vec4 layer(uint e) {
     uint t = e & 0xFFFFu;
@@ -150,7 +153,7 @@ void main() {
     color = mix(layer(v_tex.b), color, color.a);
     color = mix(layer(v_tex.g), color, color.a);
     color = mix(layer(v_tex.r), color, color.a);
-    color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0));
+    color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
     color.rgb *= shadowed(v_pos);
     color.rgb *= 1.0 - 0.55 * v_boundary;
     color.rgb = overlays(color.rgb, v_pos);
@@ -179,6 +182,7 @@ out vec3 v_uv;
 out vec3 v_normal;
 out vec2 v_pos;
 out float v_dist;
+out vec3 v_at;
 uniform vec3 u_eye;
 float ground(ivec2 c) { return texelFetch(u_ground, clamp(c, ivec2(0), u_size - 1), 0).r; }
 void main() {
@@ -190,7 +194,8 @@ void main() {
     v_normal = normalize(vec3(n.xy + terrain.xy, n.z * terrain.z));
     v_uv = vec3(a_uv, a_inst.w);
     v_pos = p.xy;
-    v_dist = distance(vec3(p.xy, p.z + ground(c)), u_eye) * 128.0;
+    v_at = vec3(p.xy, p.z + ground(c));
+    v_dist = distance(v_at, u_eye) * 128.0;
     gl_Position = u_mvp * vec4(p.xy, p.z + ground(c), 1.0);
 }`
 
@@ -270,10 +275,11 @@ in vec3 v_uv;
 in vec3 v_normal;
 in vec2 v_pos;
 in float v_dist;
+in vec3 v_at;
 out vec4 color;
 void main() {
     color = texture(u_cliffs, v_uv);
-    color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0));
+    color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
     color.rgb *= shadowed(v_pos);
     color.rgb = overlays(color.rgb, v_pos);
     color.rgb = drawBrush(color.rgb, v_pos);
@@ -581,7 +587,10 @@ void main() {
             gl.uniform1i(p.uniforms.u_shadows, 8)
             gl.uniform1i(p.uniforms.u_showShadows, this.showShadows ? 1 : 0)
             if (this.light) this.light.apply(gl, p.uniforms, 'terrain', this.hours)
-            else gl.uniform1i(p.uniforms.u_daylight, 0)
+            else {
+                gl.uniform1i(p.uniforms.u_daylight, 0)
+                gl.uniform1i(p.uniforms.u_lamps, 0)
+            }
         }
 
         /** Binds the overlays' pictures (units 6, 7 and 9) for program `p`. */

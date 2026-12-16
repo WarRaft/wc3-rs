@@ -90,7 +90,7 @@ pub struct Session {
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
     /// thing (file, index) stood then.
-    group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32)>)>,
+    group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
     /// The game's tables the object editor reads, once asked.
     object_tables: crate::objdata::Tables,
 }
@@ -3288,8 +3288,8 @@ impl Session {
     }
 
     /// The things copied placed anew, their middle where the ray meets
-    /// the ground and each as far from it as it was (on the ground there:
-    /// its height), all else as it was (a unit's items, abilities, drops
+    /// the ground and each as far from it as it was (a doodad as far over
+    /// the ground there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
     /// they are.
     pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
@@ -3311,7 +3311,11 @@ impl Session {
             .map(|c| {
                 let (cx, cy) = at(&c);
                 let (nx, ny) = (x + cx - mx, y + cy - my);
-                let z = self.ground_z(nx, ny).unwrap_or(0.0);
+                let lift = match &c {
+                    Copied::Doodad(d) => self.lift(cx, cy, d.placement.z),
+                    Copied::Unit(_) => 0.0,
+                };
+                let z = self.ground_z(nx, ny).unwrap_or(0.0) + lift;
                 (c, nx, ny, z)
             })
             .collect();
@@ -3360,6 +3364,15 @@ impl Session {
         Some([x, y, self.ground_z(x, y)?])
     }
 
+    /// How far over the ground (under it: less than 0) a doodad at (x, y, z)
+    /// was put (a carpet on a step, a lamp on a wall): kept when it's moved
+    /// or pasted.
+    fn lift(&self, x: f32, y: f32, z: f32) -> f32 {
+        let lift = z - self.ground_z(x, y).unwrap_or(z);
+        // The file's rounding, not a height.
+        if lift.abs() < 0.01 { 0.0 } else { lift }
+    }
+
     /// The ground's height at `(x, y)` (the game's units).
     fn ground_z(&self, x: f32, y: f32) -> Option<f32> {
         let d = self.drawn.as_ref()?;
@@ -3390,8 +3403,9 @@ impl Session {
     }
 
     /// Things moved together by a drag: as far as the ray's point on the
-    /// ground from where the drag's first (`start`) met it; a doodad on the
-    /// ground where it comes. One undo for the drag.
+    /// ground from where the drag's first (`start`) met it; a doodad as far
+    /// over the ground as it was ([`lift`](Self::lift)). One undo for the
+    /// drag.
     pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         // With a doodad among them, over the ground.
         let file = things.iter().map(|t| t.0).min().unwrap_or(0);
@@ -3401,7 +3415,10 @@ impl Session {
             let mut was = Vec::new();
             for &(file, index) in things {
                 match placement(&mut self.placed, file, index) {
-                    Ok(p) => was.push((file, index, p.x, p.y)),
+                    Ok(p) => {
+                        let (x, y, z) = (p.x, p.y, p.z);
+                        was.push((file, index, x, y, self.lift(x, y, z)));
+                    }
                     Err(message) => return vec![ServerMsg::State(self.state(message))],
                 }
             }
@@ -3409,9 +3426,9 @@ impl Session {
         }
         let ([fx, fy], was) = self.group_drag.clone().unwrap();
         let (dx, dy) = (x - fx, y - fy);
-        let heights: Vec<Option<f32>> = was.iter().map(|&(file, _, px, py)| if file == 0 { self.ground_z(px + dx, py + dy) } else { None }).collect();
+        let heights: Vec<Option<f32>> = was.iter().map(|&(file, _, px, py, lift)| if file == 0 { self.ground_z(px + dx, py + dy).map(|z| z + lift) } else { None }).collect();
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
-            for (&(file, index, px, py), z) in was.iter().zip(&heights) {
+            for (&(file, index, px, py, _), z) in was.iter().zip(&heights) {
                 let p = placement(files, file, index)?;
                 (p.x, p.y) = (px + dx, py + dy);
                 if let Some(z) = z {
@@ -3469,16 +3486,27 @@ impl Session {
         })
     }
 
-    /// Thing `index` of `file` moved to where the ray meets the ground;
+    /// Thing `index` of `file` moved to where the ray meets the ground, a
+    /// doodad as far over it as it was ([`lift`](Self::lift));
     /// `start`: a drag's first, which is what undo goes back to (the
     /// steps after it change what the first recorded).
     pub fn move_thing(&mut self, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3], start: bool) -> Vec<ServerMsg> {
+        // Under the mouse at its own height: the ray meets the ground lifted
+        // as much.
+        let lift = match placement(&mut self.placed, file, index) {
+            Ok(p) if file == 0 => {
+                let (x, y, z) = (p.x, p.y, p.z);
+                self.lift(x, y, z)
+            }
+            _ => 0.0,
+        };
+        let origin = [origin[0], origin[1], origin[2] - lift / 128.0];
         let Some([x, y, z]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             let p = placement(files, file, index)?;
             (p.x, p.y) = (x, y);
             if file == 0 {
-                p.z = z;
+                p.z = z + lift;
             }
             Ok(())
         };

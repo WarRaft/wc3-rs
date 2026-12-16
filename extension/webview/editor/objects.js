@@ -126,6 +126,8 @@ out float v_selected;
 out float v_dist;
 out vec4 v_geoset;
 out vec3 v_view;
+out vec3 v_at;
+flat out vec2 v_home;
 uniform vec3 u_eye;
 void main() {
     vec3 pos = a_pos;
@@ -171,6 +173,8 @@ void main() {
     v_selected = gl_InstanceID == u_selected || a_picked > 0.5 ? 1.0 : 0.0;
     v_dist = distance(p, u_eye) * 128.0;
     v_view = u_eye - p;
+    v_at = p;
+    v_home = a_place.xy;
     gl_Position = u_mvp * vec4(p, 1.0);
 }`
 
@@ -196,6 +200,8 @@ uniform sampler2D u_emissive;
 uniform sampler2D u_reflections;
 uniform vec2 u_viewport;
 in vec3 v_view;
+in vec3 v_at;
+flat in vec2 v_home;
 ${EditorLight.GLSL}
 in float v_dist;
 in vec2 v_uv;
@@ -243,7 +249,7 @@ void main() {
     }
     if (!u_unshaded) {
         vec3 base = color.rgb;
-        color.rgb = lit(color.rgb, n, clamp((dot(-u_light, normalize(n)) + 1.0) * 0.5, 0.0, 1.0) * 1.2);
+        color.rgb = lit(color.rgb, n, clamp((dot(-u_light, normalize(n)) + 1.0) * 0.5, 0.0, 1.0) * 1.2, v_at, v_home);
         if (u_hd) {
             // The highlight as Retera's Model Studio draws it: about the
             // half vector, as strong as the surface is smooth (G) and
@@ -284,7 +290,7 @@ void main() {
         gl.linkProgram(p)
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
-        const light = Object.fromEntries(['u_daylight', 'u_sun', 'u_diffuse', 'u_ambient', 'u_fog', 'u_fogStart', 'u_fogEnd', 'u_fogColor', 'u_eye'].map(n => [n, u(n)]))
+        const light = Object.fromEntries([...EditorLight.UNIFORMS, 'u_eye'].map(n => [n, u(n)]))
         return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_filter: u('u_filter'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
 
@@ -356,7 +362,7 @@ void main() {
             this.models.length = msg.firstModel
             this.notes = msg.notes
             for (const m of msg.models) {
-                const model = {path: m.path, geosets: [], instances: 0, instanceBuffer: null}
+                const model = {path: m.path, geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
                 this.models.push(model)
                 if (m.error) {
                     this.notes.push(m.error)
@@ -524,7 +530,10 @@ void main() {
             gl.uniform1i(p.u_still, this.animate ? 0 : 1)
             gl.uniform1i(p.u_once, this.once ? 1 : 0)
             if (light) light.apply(gl, p, 'units', hours)
-            else gl.uniform1i(p.u_daylight, 0)
+            else {
+                gl.uniform1i(p.u_daylight, 0)
+                gl.uniform1i(p.u_lamps, 0)
+            }
             gl.activeTexture(gl.TEXTURE0)
             gl.enable(gl.DEPTH_TEST)
             // A material's layers one over another, at the same depth: each

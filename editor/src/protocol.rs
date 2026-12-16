@@ -474,7 +474,8 @@ pub struct CliffsMsg {
 /// `f32` frames a second, its frames (`particles::FRAME` each); a list
 /// of its ribbons, each `f32` arrays of its parameters (8), its colour
 /// (3), `i32` texture, `f32` frames a second, its frames
-/// (`particles::RIBBON_FRAME` each)), notes.
+/// (`particles::RIBBON_FRAME` each); a list of its lights, each `f32`
+/// frames a second, its frames (`lights::LIGHT_FRAME` each)), notes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ObjectsMsg {
     pub first_texture: u32,
@@ -1677,7 +1678,8 @@ impl ServerMsg {
                             frames: r.f32s()?,
                         })
                     })?;
-                    Ok(crate::placed::Model { path, min, max, geosets, instances, error, anim, emitters, ribbons })
+                    let lights = r.list(|r| Ok(mdx_rs::view::lights::Light { fps: r.f32()?, frames: r.f32s()? }))?;
+                    Ok(crate::placed::Model { path, min, max, geosets, instances, error, anim, emitters, ribbons, lights })
                 })?;
                 ServerMsg::Objects(ObjectsMsg { first_texture, first_model, textures, models, notes: r.list(|r| r.string())? })
             }

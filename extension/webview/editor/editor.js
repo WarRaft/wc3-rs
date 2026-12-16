@@ -32,6 +32,11 @@
         shaderError = e.message
     }
     const light = new EditorLight.Light()
+    if (gl && !shaderError) light.lamps = new EditorLight.Lamps(gl)
+    /** The models' lights anew: where they stand, or the ground, changed. */
+    function setLamps() {
+        if (objects && terrain?.terrain) light.lamps?.set(objects.models, objects.instanceData ?? [], EditorObjects.INSTANCE, terrain.terrain, (x, y) => terrain.heightAt(x, y))
+    }
     /** Where the camera was before `focusEffect`. */
     let focusedFrom = null
     let lightNotes = []
@@ -68,6 +73,8 @@
             terrain.eye = camera.eye()
             terrain.showShadows = show.shadows
             light.showFog = show.fog
+            light.showLamps = show.lamps
+            light.lamps?.update(show.animate ? now / 1000 : 0)
             terrain.draw(mvp, now / 1000)
             const {forward} = camera.axes()
             const {right, up} = camera.basis()
@@ -347,6 +354,7 @@
         {key: 'animate', label: 'Animate', icon: 'play', code: 'KeyN', title: 'What stands on the map moving'},
         {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
         {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyH'},
+        {key: 'lamps', label: 'Lights', icon: 'lightbulb', code: 'KeyL', title: 'The lights of the models placed: torches, lamps, light sources'},
         {key: 'fog', label: 'Fog', icon: 'smog', code: 'KeyF'},
         {key: 'cycle', label: 'Day cycle', icon: 'sun', code: 'KeyT', title: 'The time of day going round'},
         {key: 'gameCamera', label: 'Game camera', icon: 'mountain', code: 'KeyV', title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
@@ -359,7 +367,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, animate: true, helpers: true, shadows: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -1924,12 +1932,14 @@
                 camera.reset(msg.width - 1, msg.height - 1)
                 placed = true
             }
+            setLamps()
             showNotes()
         } else if (msg.kind === 'objects' && objects) {
             objects.set(msg)
             showNotes()
         } else if (msg.kind === 'instances' && objects) {
             objects.setInstances(msg.models)
+            setLamps()
             // What's picked, where it is now (an edit moves the instances).
             // (A thing without a model, a random unit, is still there: the
             // editor says when it isn't.)

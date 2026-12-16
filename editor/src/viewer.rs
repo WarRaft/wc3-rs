@@ -832,6 +832,7 @@ impl Viewer {
             model.anim = None;
             model.emitters.clear();
             model.ribbons.clear();
+            model.lights.clear();
             for g in &mut model.geosets {
                 g.skin.clear();
             }

@@ -2536,8 +2536,6 @@ triggers panel), 7 in step with the rest, 8a animation, 8b particles, 8c
 light, 8d size and tiles, Reforged HD a–f. Open:
 
 - Fog's exponential styles are drawn linear.
-- The lights in the models placed (`LITE`: torches, lamps) don't light
-  what's around them, as the game's and World Editor's do.
 - Research (low priority, [Status](#status) at the top): `war3map.shd`,
   the minimap picture's last error, `.mmp`'s last pixel.
 
@@ -2653,6 +2651,9 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   nothing to it. Only drawn so: the file has the ground's height, as World
   Editor writes. Put or dragged with the mouse, a unit goes where the ray
   meets the platform (`Session::place_point`).
+- **A doodad's height over the ground** (`Session::lift`: a carpet on a
+  step, a lamp on a wall) is kept when it's dragged, alone or in a group,
+  and pasted; dragged alone it stays under the mouse at that height.
 - **Animation 8a** (`anim.rs`): `Stand` (or the first sequence) baked
   into bone matrices, 20 fps, ≤120 frames (node moved, turned, scaled
   about its pivot under its parent; keys as the game interpolates,
@@ -2698,6 +2699,17 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   0x10000, Game.dll 0x6F752AB0), both told anew when the info changes
   (`Session::info_changed`); time of day (noon; slider;
   Day cycle: 8 minutes a day as the game), Shadows, Fog.
+- **The models' lights** (`mdx_rs::view::lights`, `light.js` `Lamps`;
+  Lights, L): torches, lamps and light sources (`LITE`, omnidirectional)
+  light the ground, cliffs and things by the game's rule (Game.dll 1.26a:
+  `Lights_Near` 0x6F7B5F20, `GxD3d_SettleLights` 0x6F52E830): strength /
+  (1 + 0.0005 d²), the same for every light (a model's attenuation start
+  and end are **not read**: only its intensity and colour change how far
+  it's seen, and a thing's scale changes nothing); the ground in squares
+  of 1024, each lit by the 8 strongest at its middle (the sun one of
+  them; here always). The game works the light out at triangles' corners,
+  ours at each pixel, so a lamp over a big triangle shows a round pool
+  (as wc3-run's). Not done: a placed model's directional light.
 - **HD** (e): an HD layer sends normal, ORM, emissive, team colour
   textures and tangents (`TANG`); as HiveWE's `skinned_mesh_hd.frag`: team
   colour by the ORM's alpha, the normal map's xy (z derived) about the
