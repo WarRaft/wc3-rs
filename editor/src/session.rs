@@ -3523,17 +3523,27 @@ impl Session {
         out
     }
 
-    /// Things each turned by `delta` radians where it stands; one undo.
-    pub fn group_rotate(&mut self, things: &[(u8, u32)], delta: f32) -> Vec<ServerMsg> {
+    /// Things each turned by `delta` radians where it stands; one undo, a
+    /// drag's (its first with `start`) for all of it.
+    pub fn group_rotate(&mut self, start: bool, things: &[(u8, u32)], delta: f32) -> Vec<ServerMsg> {
         let files: Vec<u8> = things.iter().map(|t| t.0).collect();
         let things = things.to_vec();
-        self.group_edit(&files, |f| {
+        let set = |f: &mut crate::placed::Files| -> Result<(), String> {
             for (file, index) in things {
                 let p = placement(f, file, index)?;
                 p.angle = (p.angle + delta).rem_euclid(std::f32::consts::TAU);
             }
             Ok(())
-        })
+        };
+        if start {
+            return self.group_edit(&files, set);
+        }
+        if let Err(message) = set(&mut self.placed) {
+            return vec![ServerMsg::State(self.state(message))];
+        }
+        let mut out = self.place_objects();
+        out.push(ServerMsg::State(self.state(String::new())));
+        out
     }
 
     /// Things taken away (those after each move up); one undo.
@@ -3846,8 +3856,11 @@ impl Session {
         if file == 0 {
             out.push(("z", p.z));
         }
-        out.push(("facing", (p.angle.to_degrees() * 100.0).round() / 100.0));
-        out.extend([("scale_x", p.scale[0]), ("scale_y", p.scale[1]), ("scale_z", p.scale[2])]);
+        out.push(("facing", (p.angle.to_degrees() * 100.0).round() / 100.0 % 360.0));
+        // A unit's and an item's file has one, but it's their type's.
+        if file == 0 {
+            out.extend([("scale_x", p.scale[0]), ("scale_y", p.scale[1]), ("scale_z", p.scale[2])]);
+        }
         let id = p.id.to_string();
         let types = self.types.as_ref();
         if file == 0 {
@@ -3881,7 +3894,8 @@ impl Session {
     /// Thing `index` of `file`'s `field` ([`thing`](Self::thing)'s) set
     /// to `value`, if it's one it has and in its range; an undo each.
     pub fn thing_set(&mut self, file: u8, index: u32, field: &str, value: f32) -> Vec<ServerMsg> {
-        let has = self.thing_fields(file, index).is_some_and(|f| f.iter().any(|(n, _)| *n == field));
+        // `scale`: all three at once.
+        let has = self.thing_fields(file, index).is_some_and(|f| f.iter().any(|(n, _)| *n == if field == "scale" { "scale_x" } else { field }));
         let variations = (|| {
             let id = self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement.id.to_string();
             let k = if self.types.as_ref()?.has(w3abdhqtu_rs::Kind::Destructable, &id) { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
@@ -3892,7 +3906,7 @@ impl Session {
         let whole = value.fract() == 0.0;
         let fine = value.is_finite()
             && match field {
-                "scale_x" | "scale_y" | "scale_z" => value > 0.0,
+                "scale" | "scale_x" | "scale_y" | "scale_z" => value > 0.0,
                 "variation" => whole && value >= 0.0 && value < variations,
                 "state" => whole && (0.0..=2.0).contains(&value),
                 "life" => whole && (0.0..=100.0).contains(&value),
@@ -3922,6 +3936,7 @@ impl Session {
                 "y" => p.y = value,
                 "z" => p.z = value,
                 "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
+                "scale" => p.scale = [value; 3],
                 "scale_x" => p.scale[0] = value,
                 "scale_y" => p.scale[1] = value,
                 "scale_z" => p.scale[2] = value,

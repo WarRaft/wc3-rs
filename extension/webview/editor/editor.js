@@ -312,7 +312,7 @@
             return
         }
         if (selected && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-            send(encode.groupRotate(picks(), (e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12))
+            send(encode.groupRotate(true, picks(), (e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12))
             return
         }
         const toggle = TOGGLES.find(t => t.code === e.code)
@@ -1211,6 +1211,13 @@
     let boxDrag = null
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || brush.tool !== 'select' || !terrain?.ready) return
+        if (selected && e.altKey) {
+            e.preventDefault()
+            startTurn(angleAt)
+            turn.last = angleAt(e)
+            canvas.style.cursor = 'grabbing'
+            return
+        }
         if (!selected || e.shiftKey) {
             boxDrag = {x: e.clientX, y: e.clientY, adds: e.shiftKey, moved: false}
             return
@@ -1218,6 +1225,73 @@
         // Dragged from where the mouse went down: the things as far as it goes.
         thingDrag = {first: true, pending: false, moved: false, x: e.clientX, y: e.clientY, things: picks()}
     })
+    /**
+     * A turn by the mouse (Alt and a drag, the window's dial; `angle`: which
+     * way a mouse event is from the middle, null: too near it): how far it's
+     * gone (radians) and how far the things were told to; asked a step at a
+     * time, all of it one undo.
+     */
+    let turn = null
+    function startTurn(angle) {
+        const facing = thing && thing.file === selected.file && thing.index === selected.index ? thing.fields.find(([f]) => f === 'facing')?.[1] : undefined
+        turn = {things: picks(), from: (facing ?? 0) * Math.PI / 180, gone: 0, told: 0, first: true, pending: false, snap: false, last: null, angle}
+    }
+    /** The thing picked, where it's drawn (cells). */
+    function pickedAt() {
+        const found = selected && objects?.find(selected.file, selected.index)
+        const data = found && objects.instanceData[found.model]
+        const at = found && found.instance * EditorObjects.INSTANCE
+        return data ? [data[at], data[at + 1], data[at + 2]] : null
+    }
+    /** Which way from the thing picked the mouse is, on the level it stands at; null too near it to say. */
+    function angleAt({clientX: x, clientY: y}) {
+        const at = pickedAt()
+        if (!at) return null
+        const r = canvas.getBoundingClientRect()
+        const m = camera.matrix(r.width / r.height)
+        const of = k => m[k] * at[0] + m[k + 4] * at[1] + m[k + 8] * at[2] + m[k + 12]
+        const px = r.left + (of(0) / of(3) + 1) / 2 * r.width
+        const py = r.top + (1 - of(1) / of(3)) / 2 * r.height
+        if (Math.hypot(px - x, py - y) < 10) return null
+        const {origin, dir} = rayAt(x, y)
+        const t = (at[2] - origin[2]) / dir[2]
+        if (!(t > 0)) return null
+        return Math.atan2(origin[1] + dir[1] * t - at[1], origin[0] + dir[0] * t - at[0])
+    }
+    /** Turned on to angle `a` (as the mouse has it; null: nowhere yet). */
+    function turnTo(a) {
+        if (a === null) {
+            turn.last = null
+            return
+        }
+        if (turn.last !== null) turn.gone += Math.atan2(Math.sin(a - turn.last), Math.cos(a - turn.last))
+        turn.last = a
+        tellTurn()
+    }
+    function tellTurn(last = false) {
+        if (turn.pending && !last) return
+        const step = Math.PI / 12
+        const want = turn.snap ? Math.round((turn.from + turn.gone) / step) * step - turn.from : turn.gone
+        // (Snapped: nothing before it's moved.)
+        if (Math.abs(want - turn.told) < 1e-4 || !turn.gone) return
+        send(encode.groupRotate(turn.first, turn.things, want - turn.told))
+        turn.told = want
+        turn.first = false
+        turn.pending = true
+    }
+    function endTurn() {
+        tellTurn(true)
+        if (!turn.first) send(encode.strokeEnd())
+        if (turn.angle === angleAt) suppressClick = true
+        canvas.style.cursor = ''
+        turn = null
+    }
+    window.addEventListener('mousemove', e => {
+        if (!turn) return
+        turn.snap = e.shiftKey
+        turnTo(turn.angle(e))
+    })
+    window.addEventListener('mouseup', e => { if (turn && e.button === 0) endTurn() })
     canvas.addEventListener('mousemove', e => {
         if (boxDrag) {
             if (Math.abs(e.clientX - boxDrag.x) + Math.abs(e.clientY - boxDrag.y) < 4 && !boxDrag.moved) return
@@ -1378,23 +1452,68 @@
     // stands (its fields set as they're typed, as the panel's) and its
     // type in the object editor. It follows the thing picked; another
     // picked, it shows that one; none, it closes.
-    const POPUP_FIELDS = ['x', 'y', 'z', 'facing', 'scale_x', 'scale_y', 'scale_z']
-    const popupFields = POPUP_FIELDS.map(name => {
-        const f = THING_FIELDS.find(t => t.field === name)
-        const row = Object.assign(document.createElement('label'), {className: 'camera-field', textContent: f.label + ' ', hidden: true})
-        const input = Object.assign(document.createElement('input'), {type: 'number', step: f.step})
+    const popupFields = []
+    /** Whether a scale typed is all three's. */
+    let scaleLinked = true
+    const el = (tag, props = {}, ...inside) => {
+        const e = Object.assign(document.createElement(tag), props)
+        e.append(...inside)
+        return e
+    }
+    function popupInput(name, mark) {
+        const input = el('input', {type: 'number', step: THING_FIELDS.find(t => t.field === name).step})
+        const box = el('label', {className: 'thing-popup-input'}, el('span', {textContent: mark}), input)
         let timer = 0
         input.oninput = () => {
             clearTimeout(timer)
             const at = selected
             const v = Number(input.value)
             if (!at || input.value === '' || !Number.isFinite(v)) return
-            timer = setTimeout(() => send(encode.thingSet(at.file, at.index, name, v)), 250)
+            const field = scaleLinked && name.startsWith('scale_') ? 'scale' : name
+            timer = setTimeout(() => send(encode.thingSet(at.file, at.index, field, v)), 250)
         }
-        row.append(input)
+        popupFields.push({name, box, input})
+        return box
+    }
+    const popupRow = (label, ...inside) => {
+        const row = el('div', {className: 'thing-popup-row'}, el('span', {className: 'thing-popup-label', textContent: label}), el('div', {className: 'thing-popup-inputs'}, ...inside))
         $('thing-popup-fields').append(row)
-        return {name, row, input}
-    })
+        return row
+    }
+    popupRow('Position', popupInput('x', 'X'), popupInput('y', 'Y'), popupInput('z', 'Z'))
+    // The dial: which way it faces on the map (north up), turned by the mouse.
+    const dial = el('div', {className: 'thing-popup-dial'}, el('i'))
+    dial.dataset.tip = 'Drag to turn (with Shift: by 15°); on the map: Alt and a drag'
+    const dialAngle = e => {
+        const r = dial.getBoundingClientRect()
+        return Math.atan2(r.top + r.height / 2 - e.clientY, e.clientX - r.left - r.width / 2)
+    }
+    dial.onmousedown = e => {
+        if (!selected || e.button !== 0) return
+        e.preventDefault()
+        startTurn(dialAngle)
+        turn.snap = e.shiftKey
+        // Faces where it's pressed.
+        turn.last = turn.from
+        turnTo(dialAngle(e))
+    }
+    const facingBox = popupInput('facing', '°')
+    facingBox.classList.add('after')
+    popupRow('Facing', facingBox, dial)
+    const scaleLink = el('button', {className: 'thing-popup-link'}, el('i'))
+    function showLink() {
+        scaleLink.classList.toggle('on', scaleLinked)
+        scaleLink.firstChild.className = `fa-solid ${scaleLinked ? 'fa-link' : 'fa-link-slash'}`
+        scaleLink.dataset.tip = scaleLinked ? 'One scale for all three' : 'Each its own scale'
+    }
+    scaleLink.onclick = () => {
+        scaleLinked = !scaleLinked
+        showLink()
+    }
+    showLink()
+    const scaleRow = popupRow('Scale', popupInput('scale_x', 'X'), popupInput('scale_y', 'Y'), popupInput('scale_z', 'Z'), scaleLink)
+    /** The thing the window showed last: another one's scales say whether they're linked. */
+    let popupOf = ''
     let popupWanted = null
     const OBJECT_LISTS = {units: 0, items: 1, destructables: 2, doodads: 3}
     function openThingPopup(x, y) {
@@ -1414,25 +1533,55 @@
     /** The window as it is, to the extension (the tests read it). */
     function sayThingPopup() {
         const box = $('thing-popup')
-        const fields = Object.fromEntries(popupFields.filter(f => !f.row.hidden).map(f => [f.name, Number(f.input.value)]))
-        vscode.postMessage({type: 'thingPopup', popup: {open: !box.hidden, title: $('thing-popup-title').textContent, object: $('thing-popup-object').textContent, disabled: $('thing-popup-object').disabled, fields}})
+        const fields = Object.fromEntries(popupFields.filter(f => !f.box.hidden).map(f => [f.name, Number(f.input.value)]))
+        vscode.postMessage({type: 'thingPopup', popup: {open: !box.hidden, title: $('thing-popup-title').textContent, about: $('thing-popup-about').textContent, where: $('thing-popup-where').textContent, object: $('thing-popup-object').dataset.type, disabled: $('thing-popup-object').disabled, fields}})
+    }
+    /** Its type's icon (the palette's), or a picture of its kind. */
+    function popupIcon(type, list) {
+        const kind = {doodads: 0, destructables: 1, units: 2, items: 3}[list]
+        const box = $('thing-popup-icon')
+        const [canvas, glyph] = box.children
+        box.dataset.key = type ? `${kind}:${type}` : ''
+        if (type) wantIcon(box.dataset.key)
+        const has = !!icons.cache.get(box.dataset.key)
+        canvas.hidden = !has
+        glyph.hidden = has
+        glyph.className = `fa-solid ${['fa-tree', 'fa-cube', 'fa-user', 'fa-gem'][kind] ?? 'fa-location-dot'}`
+        if (has) paintIcon(box)
     }
     function fillThingPopup() {
         if ($('thing-popup').hidden) return
         const t = thing && selected && thing.file === selected.file && thing.index === selected.index ? thing : null
         if (!selected) return closeThingPopup()
-        $('thing-popup-title').textContent = $('status').textContent.replace(/ · \d+ of \d+ here .*$/, '') || 'Thing'
-        const values = new Map(t?.fields ?? [])
-        for (const f of popupFields) {
-            f.row.hidden = !values.has(f.name)
-            if (values.has(f.name) && document.activeElement !== f.input) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
-        }
         const texts = new Map(t?.texts ?? [])
         const type = texts.get('type')
         const list = OBJECT_LISTS[texts.get('type_list')]
+        // What was picked as the status says it: its name (id), what it is or
+        // whose, where, its file's, the regions it's in.
+        const said = $('status').textContent.replace(/ · \d+ of \d+ here .*$/, '').split(' · ')
+        const [, name, id] = said[0].match(/^(.*) \((.{4})\)$/) ?? [null, said[0] || 'Thing', type ?? '']
+        const part = re => said.slice(1).find(p => re.test(p))
+        const [place, file, regions] = [part(/^\(-?\d/), part(/^war3map\S* #\d/), part(/^in /)]
+        $('thing-popup-title').textContent = name
+        $('thing-popup-about').textContent = [id, ...said.slice(1).filter(p => p !== place && p !== file && p !== regions)].filter(Boolean).join(' · ')
+        $('thing-popup-where').replaceChildren(...[[file, 'fa-hashtag'], [regions?.slice(3), 'fa-vector-square']].filter(([text]) => text).map(([text, icon]) => el('div', {}, el('i', {className: `fa-solid ${icon}`}), el('span', {textContent: text}))))
+        popupIcon(type, texts.get('type_list'))
+        const values = new Map(t?.fields ?? [])
+        for (const f of popupFields) {
+            f.box.hidden = !values.has(f.name)
+            if (values.has(f.name) && document.activeElement !== f.input) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
+        }
+        scaleRow.hidden = !values.has('scale_x')
+        const key = t ? `${t.file}:${t.index}` : ''
+        if (t && popupOf !== key) {
+            popupOf = key
+            scaleLinked = values.get('scale_x') === values.get('scale_y') && values.get('scale_y') === values.get('scale_z')
+            showLink()
+        }
+        dial.firstChild.style.transform = `rotate(${-(values.get('facing') ?? 0)}deg)`
         const button = $('thing-popup-object')
         button.disabled = !type || list == null
-        button.textContent = type ? `Object Editor: ${type}` : 'Object Editor'
+        button.dataset.type = type ?? ''
         button.title = type ? 'Its type, picked in the object editor' : 'A start location or a random one has no type of the object editor'
         sayThingPopup()
         button.onclick = () => {
@@ -2022,6 +2171,10 @@
                 if (stroke.queued) step()
             }
             if (thingDrag) thingDrag.pending = false
+            if (turn) {
+                turn.pending = false
+                tellTurn()
+            }
             if (regionDrag) regionDrag.pending = false
             if (cameraDrag) cameraDrag.pending = false
             showState(msg)
@@ -2053,6 +2206,7 @@
                 icons.cache.set(key, image)
                 const row = $('object-list').querySelector(`[data-key="${CSS.escape(key)}"]`)
                 if (row) paintIcon(row)
+                if (key === $('thing-popup-icon').dataset.key) fillThingPopup()
             }
             vscode.postMessage({type: 'icons', icons: [...icons.cache.values()].filter(Boolean).length})
         } else if (msg.kind === 'objectPalette') {
@@ -2218,6 +2372,14 @@
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
             send(encode.paste(origin, dir))
+        } else if (msg.type === 'mouse') {
+            // Mouse events over the view (x, y: -1 to 1, y up; or over what `on`
+            // names), with the keys held: for the tests.
+            const on = msg.on ? document.querySelector(msg.on) : canvas
+            const r = on.getBoundingClientRect()
+            for (const [event, x, y] of msg.events) {
+                on.dispatchEvent(new MouseEvent(event, {clientX: r.left + (x + 1) / 2 * r.width, clientY: r.top + (1 - y) / 2 * r.height, buttons: event === 'mouseup' ? 0 : 1, altKey: !!msg.alt, shiftKey: !!msg.shift, bubbles: true, cancelable: true}))
+            }
         } else if (msg.type === 'drag') {
             // The things picked dragged from a point of the view (`from`, else the
             // middle) to another, as the mouse would: for the tests.
@@ -2406,7 +2568,7 @@
         } else if (msg.type === 'regionRename' && selectedRegion !== null) {
             send(encode.regionRename(selectedRegion, msg.name))
         } else if (msg.type === 'rotate' && selected) {
-            send(encode.groupRotate(picks(), msg.delta))
+            send(encode.groupRotate(true, picks(), msg.delta))
         } else if (msg.type === 'delete' && selected) {
             deletePicked()
         } else if (msg.type === 'save') {

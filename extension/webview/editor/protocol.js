@@ -441,9 +441,10 @@ const EditorProtocol = (() => {
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.GROUP_MOVE)
         },
-        /** Things each turned by `delta` radians where it stands. */
-        groupRotate(things, delta) {
+        /** Things each turned by `delta` radians where it stands; `start`: a drag's first (the next ones in its undo), or alone. */
+        groupRotate(start, things, delta) {
             const w = new Writer()
+            w.u8(start ? 1 : 0)
             writeThings(w, things)
             w.f32(delta)
             return w.frame(KIND.GROUP_ROTATE)

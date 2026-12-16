@@ -144,7 +144,16 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 </head><body>
 <div class="bar title-bar"><span id="name" class="name">Opening…</span><span id="meta" class="meta"></span></div>
 <div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-gamepad"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="imports-open" class="toggle" data-tip="Imports" data-more="The import manager: the map's imported files"><i class="fa-solid fa-file-import"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
-<div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden><div class="thing-popup-head"><span id="thing-popup-title"></span><button id="thing-popup-close" title="Close (Esc)">×</button></div><div id="thing-popup-fields" class="camera-fields"></div><button id="thing-popup-object"></button></div>
+<div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden>
+  <div class="thing-popup-head">
+    <span id="thing-popup-icon" class="thing-popup-icon"><canvas class="icon" hidden></canvas><i></i></span>
+    <span class="thing-popup-name"><b id="thing-popup-title"></b><span id="thing-popup-about"></span></span>
+    <button id="thing-popup-close" class="window-close" data-tip="Close" data-key="Esc"><i class="fa-solid fa-xmark"></i></button>
+  </div>
+  <div id="thing-popup-fields" class="thing-popup-fields"></div>
+  <div id="thing-popup-where" class="thing-popup-where"></div>
+  <button id="thing-popup-object"><i class="fa-solid fa-pen-to-square"></i> Object Editor</button>
+</div>
 <div id="tools" class="tools" hidden>
   <div id="tool-buttons" class="tool-buttons"></div>
   <label id="shape-label">Shape <select id="shape"><option value="circle">Circle</option><option value="square">Square</option><option value="diamond">Diamond</option></select></label>
@@ -257,7 +266,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Click again</dt><dd>The next thing at the same place, from the inner to the outer</dd>
     <dt>Shift + click</dt><dd>Pick more</dd>
     <dt>Drag</dt><dd>A box (of nothing picked, or with Shift); the things picked: move them</dd>
-    <dt>Q / E</dt><dd>Turn the things picked</dd>
+    <dt>Alt + drag</dt><dd>Turn the things picked after the mouse (with Shift: by 15°)</dd>
+    <dt>Q / E</dt><dd>Turn them by 15°</dd>
     <dt>Delete</dt><dd>Delete them</dd>
     <dt>Ctrl + C / X / V</dt><dd>Copy, cut, paste</dd>
     <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>Undo, redo</dd>
@@ -270,7 +280,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>− / =</dt><dd>Smaller or larger brush</dd>
     <dt>G</dt><dd>The grid</dd>
     <dt>Home</dt><dd>All of the map</dd>
-    <dt>P O R C B M N H F T</dt><dd>The layers over the map (the buttons above)</dd>
+    <dt>P O R C B M N K H L F T</dt><dd>The layers over the map (the buttons above)</dd>
     <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
   </dl>
 </div></div>

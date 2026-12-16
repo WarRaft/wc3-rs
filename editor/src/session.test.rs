@@ -757,7 +757,7 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     s.place(3, "ratc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let names = |s: &Session, file, index| s.thing(file, index).fields.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(" ");
     let value = |s: &Session, file, index, name: &str| s.thing(file, index).fields.into_iter().find(|(n, _)| n == name).map(|(_, v)| v);
-    let common = "x y facing scale_x scale_y scale_z";
+    let common = "x y facing";
     assert_eq!(names(&s, 0, 0), "x y z facing scale_x scale_y scale_z variation state");
     assert_eq!(names(&s, 0, 1), "x y z facing scale_x scale_y scale_z variation state life item_table");
     assert_eq!(names(&s, 1, 0), format!("{common} player hp mana target_acquisition color item_table"));
@@ -779,6 +779,9 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert!(said(s.thing_set(0, 1, "life", 140.0)).contains("can't be 140"));
     assert_eq!(said(s.thing_set(0, 0, "scale_z", 2.5)), "");
     assert!(said(s.thing_set(0, 0, "scale_x", 0.0)).contains("can't be 0"));
+    assert_eq!(said(s.thing_set(0, 1, "scale", 1.5)), "");
+    assert_eq!(s.placed.doodads.as_ref().unwrap().doodads[1].placement.scale, [1.5; 3]);
+    assert!(said(s.thing_set(1, 0, "scale", 2.0)).contains("has no scale"));
     assert_eq!(said(s.thing_set(1, 1, "facing", 90.0)), "");
     assert_eq!(said(s.thing_set(1, 1, "level", 5.0)), "");
     assert_eq!(said(s.thing_set(1, 1, "strength", 30.0)), "");
@@ -1438,7 +1441,13 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.undo(false);
     assert_eq!((at(&s).0[0].0, at(&s).1[0].0), (0.0, 128.0));
     s.undo(true);
-    s.group_rotate(&both, std::f32::consts::FRAC_PI_2);
+    // Turned in a drag of two steps: one undo.
+    s.group_rotate(true, &both, 1.0);
+    s.group_rotate(false, &both, 1.0);
+    s.stroke_end();
+    s.undo(false);
+    assert_eq!(at(&s).0[0].1, 270f32.to_radians());
+    s.group_rotate(true, &both, std::f32::consts::FRAC_PI_2);
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);

@@ -72,7 +72,7 @@
 //! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); answered by `State` |
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray; answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray; answered as `Place` is |
-//! | 53 | `GroupRotate` | things each turned where it stands: the things, `f32` radians; answered the same |
+//! | 53 | `GroupRotate` | things each turned where it stands: `u8` a drag's first (or alone; the next ones of the drag are in its undo), the things, `f32` radians; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
 //! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells, the tileset's letter, the ground tile it's of; answered as `Reload` |
@@ -317,7 +317,7 @@ pub enum ClientMsg {
     /// Kind 52.
     GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 53.
-    GroupRotate { things: Vec<(u8, u32)>, delta: f32 },
+    GroupRotate { start: bool, things: Vec<(u8, u32)>, delta: f32 },
     /// Kind 54.
     GroupDelete { things: Vec<(u8, u32)> },
     /// Kind 57.
@@ -839,7 +839,7 @@ impl ClientMsg {
             kind::MAP_FIND => Some(ClientMsg::MapFind { name: r.string()? }),
             kind::COPY => Some(ClientMsg::Copy { things: r.things()? }),
             kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
-            kind::GROUP_ROTATE => Some(ClientMsg::GroupRotate { things: r.things()?, delta: r.f32()? }),
+            kind::GROUP_ROTATE => Some(ClientMsg::GroupRotate { start: r.u8()? != 0, things: r.things()?, delta: r.f32()? }),
             kind::GROUP_DELETE => Some(ClientMsg::GroupDelete { things: r.things()? }),
             kind::CONSTANTS_ASK => Some(ClientMsg::ConstantsAsk { book: r.u8()? }),
             kind::OBJECT_EXPORT => Some(ClientMsg::ObjectExport { kind: r.u8()?, path: r.string()? }),
@@ -960,7 +960,8 @@ impl ClientMsg {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::GROUP_MOVE
             }
-            ClientMsg::GroupRotate { things, delta } => {
+            ClientMsg::GroupRotate { start, things, delta } => {
+                w.u8(*start as u8);
                 w.things(things);
                 w.f32(*delta);
                 kind::GROUP_ROTATE

@@ -2636,7 +2636,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   thicker than 8: a carpet; its cube a quarter as wide as it, `flat`);
   scaled with its thing, never under its size at scale 1; an instance of one has `HELPER_KIND`
   added to its kind. A double click (Select): a
-  window by the mouse with where it stands (X, Y, Z, facing, scale) and
+  window by the mouse with its icon, where it stands (X, Y, Z, facing with a
+  dial to drag, a doodad's scale, linked while all three are one) and
   Object Editor: its type picked there (the thing's `type`, `type_list`
   texts); e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
@@ -2770,14 +2771,16 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `fixedRot` when ≥0, quarter turns when its pathing texture isn't square
   or uniform, `defScale`; Random Rotation / Random Scale (symmetric, Z
   only, XY only) between `minScale` and `maxScale` where
-  `canPlaceRandScale`); drag to move, Q/E turn, Delete; Ctrl+C (kept as
+  `canPlaceRandScale`); drag to move, Alt and a drag turns after the mouse (with Shift by 15°; the
+  drag one undo), Q/E turn, Delete; Ctrl+C (kept as
   then, so Ctrl+X loses nothing), Ctrl+V at the mouse with everything
   else as it was (not start locations: a player has one). Several: Shift
   click toggles, a drag of nothing or with Shift draws a box
   (`objects.inside`); move, turn each in place, delete, copy and paste
   around the mouse, each one undo across files.
 - **A thing's properties** (6e, `ThingAsk`/`ThingSet`): x, y, a doodad's
-  z, facing, scale xyz; a doodad's variation (< `numVar`) and state; a
+  z, facing, a doodad's scale xyz (`scale`: all three; a unit's and an
+  item's is their type's, the file's not shown); a doodad's variation (< `numVar`) and state; a
   destructable's life %; owner (Players 1–24, four neutrals); a unit's HP
   % and mana (−1 the type's), acquisition (−1 normal, −2 camp), colour (−1
   owner's); a hero's (capital-letter id) level and stats (0 the type's); a

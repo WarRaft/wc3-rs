@@ -428,8 +428,8 @@ async function steps(only) {
             await shot('floor-wall')
             we.thingPopup = undefined
             page({type: 'dblclick', x: 0, y: 0})
-            const popup = await until(() => we.thingPopup?.open && /: \S{4}$/.test(we.thingPopup.object) && we.thingPopup, 'the window shows the thing under the mouse')
-            const id = popup.object.slice(-4)
+            const popup = await until(() => we.thingPopup?.open && we.thingPopup.object && we.thingPopup, 'the window shows the thing under the mouse')
+            const id = popup.object
             check(popup.fields.x !== undefined && popup.fields.facing !== undefined, `where it stands (x ${popup.fields.x}, y ${popup.fields.y}, facing ${popup.fields.facing})`)
             check(!popup.disabled, `${popup.title}: ${popup.object}`)
             await shot('thing-popup')
