@@ -266,7 +266,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Click again</dt><dd>The next thing at the same place, from the inner to the outer</dd>
     <dt>Shift + click</dt><dd>Pick more</dd>
     <dt>Drag</dt><dd>A box (of nothing picked, or with Shift); the things picked: move them</dd>
-    <dt>Alt + drag</dt><dd>Turn the things picked after the mouse (with Shift: by 15°)</dd>
+    <dt>Alt + drag</dt><dd>Turn the things picked after the mouse (with Shift: by 15°); several: around their common centre, or each in place (the button by the dial, I)</dd>
     <dt>I, double click</dt><dd>What's picked, in a window: one thing, or several moved, turned, scaled together</dd>
     <dt>Q / E</dt><dd>Turn them by 15°</dd>
     <dt>Delete</dt><dd>Delete them</dd>

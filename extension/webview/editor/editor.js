@@ -313,7 +313,7 @@
             return
         }
         if (selected && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-            send(encode.groupRotate(true, picks(), (e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12))
+            turnPicked((e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12)
             return
         }
         const toggle = TOGGLES.find(t => t.code === e.code)
@@ -369,7 +369,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, turnAround: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -1240,22 +1240,25 @@
      * time, all of it one undo.
      */
     let turn = null
+    /** The things picked turned by `angle` (radians): around their common centre, or each in place (`show.turnAround`). */
+    const turnPicked = angle => send(encode.groupShift(true, picks(), [0, 0, 0], angle, show.turnAround, [1, 1, 1]))
     function startTurn(angle) {
         endShift()
         // (Several: the turn is from none.)
         const facing = !group.length && thing && thing.file === selected.file && thing.index === selected.index ? thing.fields.find(([f]) => f === 'facing')?.[1] : undefined
-        turn = {things: picks(), from: (facing ?? 0) * Math.PI / 180, gone: 0, told: 0, first: true, pending: false, snap: false, last: null, angle}
+        turn = {centre: pickedAt(), things: picks(), from: (facing ?? 0) * Math.PI / 180, gone: 0, told: 0, first: true, pending: false, snap: false, last: null, angle}
     }
-    /** The thing picked, where it's drawn (cells). */
+    /** What a turn is around, where it's drawn (cells): the thing picked, or the common centre of several. */
     function pickedAt() {
+        if (group.length && show.turnAround) return objects?.centreOf(new Set(picks().map(t => `${t.file}:${t.index}`))) ?? null
         const found = selected && objects?.find(selected.file, selected.index)
         const data = found && objects.instanceData[found.model]
         const at = found && found.instance * EditorObjects.INSTANCE
         return data ? [data[at], data[at + 1], data[at + 2]] : null
     }
-    /** Which way from the thing picked the mouse is, on the level it stands at; null too near it to say. */
+    /** Which way from the turn's centre the mouse is, on the level it's at; null too near it to say. */
     function angleAt({clientX: x, clientY: y}) {
-        const at = pickedAt()
+        const at = turn?.centre
         if (!at) return null
         const r = canvas.getBoundingClientRect()
         const m = camera.matrix(r.width / r.height)
@@ -1284,7 +1287,7 @@
         const want = turn.snap ? Math.round((turn.from + turn.gone) / step) * step - turn.from : turn.gone
         // (Snapped: nothing before it's moved.)
         if (Math.abs(want - turn.told) < 1e-4 || !turn.gone) return
-        send(encode.groupRotate(turn.first, turn.things, want - turn.told))
+        send(encode.groupShift(turn.first, turn.things, [0, 0, 0], want, show.turnAround, [1, 1, 1]))
         turn.told = want
         turn.first = false
         turn.pending = true
@@ -1517,7 +1520,7 @@
         shift.timer = 0
         const of = name => shift.to.get(name) ?? still(name)
         if (shift.first && [...shift.to.keys()].every(n => of(n) === still(n))) return
-        send(encode.groupShift(shift.first, shift.things, ['x', 'y', 'z'].map(of), of('facing') * Math.PI / 180, ['scale_x', 'scale_y', 'scale_z'].map(of)))
+        send(encode.groupShift(shift.first, shift.things, ['x', 'y', 'z'].map(of), of('facing') * Math.PI / 180, show.turnAround, ['scale_x', 'scale_y', 'scale_z'].map(of)))
         shift.first = false
     }
     function endShift() {
@@ -1554,7 +1557,20 @@
     }
     const facingBox = popupInput('facing', '°')
     facingBox.classList.add('after')
-    const facingRow = popupRow('Facing', facingBox, dial)
+    const aroundButton = el('button', {className: 'thing-popup-link'}, el('i'))
+    function showAround() {
+        aroundButton.classList.toggle('on', show.turnAround)
+        aroundButton.firstChild.className = `fa-solid ${show.turnAround ? 'fa-arrows-spin' : 'fa-rotate'}`
+        aroundButton.dataset.tip = show.turnAround ? 'Turned around their common centre' : 'Each turned where it stands'
+    }
+    aroundButton.onclick = () => {
+        endShift()
+        show.turnAround = !show.turnAround
+        showAround()
+        applyShow()
+    }
+    showAround()
+    const facingRow = popupRow('Facing', facingBox, dial, aroundButton)
     const scaleLink = el('button', {className: 'thing-popup-link'}, el('i'))
     function showLink() {
         scaleLink.classList.toggle('on', scaleLinked)
@@ -1673,6 +1689,8 @@
         // Another pick: what was typed is of the things before.
         if (shift && shift.things.map(t => `${t.file}:${t.index}`).join() !== picks().map(t => `${t.file}:${t.index}`).join()) return endShift()
         for (const [row, one, several] of [[positionRow, 'Position', 'Move by'], [facingRow, 'Facing', 'Turn by'], [scaleRow, 'Scale', 'Scale times']]) row.firstChild.textContent = group.length ? several : one
+        aroundButton.hidden = !group.length
+        showAround()
         if (group.length || !selected) fillSeveral(picks())
         else if (!fillOne()) return
         placeSelection()
@@ -2706,7 +2724,7 @@
         } else if (msg.type === 'regionRename' && selectedRegion !== null) {
             send(encode.regionRename(selectedRegion, msg.name))
         } else if (msg.type === 'rotate' && selected) {
-            send(encode.groupRotate(true, picks(), msg.delta))
+            turnPicked(msg.delta)
         } else if (msg.type === 'delete' && selected) {
             deletePicked()
         } else if (msg.type === 'save') {

@@ -3527,34 +3527,12 @@ impl Session {
         out
     }
 
-    /// Things each turned by `delta` radians where it stands; one undo, a
-    /// drag's (its first with `start`) for all of it.
-    pub fn group_rotate(&mut self, start: bool, things: &[(u8, u32)], delta: f32) -> Vec<ServerMsg> {
-        let files: Vec<u8> = things.iter().map(|t| t.0).collect();
-        let things = things.to_vec();
-        let set = |f: &mut crate::placed::Files| -> Result<(), String> {
-            for (file, index) in things {
-                let p = placement(f, file, index)?;
-                p.angle = (p.angle + delta).rem_euclid(std::f32::consts::TAU);
-            }
-            Ok(())
-        };
-        if start {
-            return self.group_edit(&files, set);
-        }
-        if let Err(message) = set(&mut self.placed) {
-            return vec![ServerMsg::State(self.state(message))];
-        }
-        let mut out = self.place_objects();
-        out.push(ServerMsg::State(self.state(String::new())));
-        out
-    }
-
     /// Things shifted by numbers: each moved `by` (z a doodad's only: a
-    /// unit stands where its ground is), turned by `turn` radians in place,
-    /// a doodad's scale times `scale`; all from where they were at the
+    /// unit stands where its ground is), turned by `turn` radians,
+    /// `around` their common centre (the mean of where they stand: a turn
+    /// leaves it there) or each in place, a doodad's scale times `scale`; all from where they were at the
     /// first (`start`), the next ones in its undo.
-    pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, scale: [f32; 3]) -> Vec<ServerMsg> {
+    pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3]) -> Vec<ServerMsg> {
         if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
             return vec![ServerMsg::State(self.state("Things can't be shifted by that.".into()))];
         }
@@ -3571,10 +3549,19 @@ impl Session {
         }
         let was = self.group_shifted.clone().unwrap();
         let files: Vec<u8> = was.iter().map(|t| t.0).collect();
+        let mean = |v: fn(&doo_rs::Placement) -> f32| was.iter().map(|t| v(&t.2) as f64).sum::<f64>() / was.len().max(1) as f64;
+        let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
+        let (sin, cos) = (turn as f64).sin_cos();
         let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
             for (file, index, was) in was {
                 let p = placement(f, file, index)?;
-                (p.x, p.y) = (was.x + by[0], was.y + by[1]);
+                let (x, y) = if around && turn != 0.0 {
+                    let (dx, dy) = (was.x as f64 - cx, was.y as f64 - cy);
+                    ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
+                } else {
+                    (was.x, was.y)
+                };
+                (p.x, p.y) = (x + by[0], y + by[1]);
                 p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
                 if file == 0 {
                     p.z = was.z + by[2];

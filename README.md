@@ -2641,10 +2641,12 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   icon, words (`Thing`'s text `said`), X, Y, Z, facing with a dial to
   drag, a doodad's scale (linked while all three are one) and Object
   Editor: its type picked there (`type`, `type_list`); several, zeros:
-  what's typed is added to where each is (`GroupShift`, each turned in
-  place, a doodad's scale times it), live, from where they were when the
+  what's typed is added to where each is (`GroupShift`, a doodad's scale times it), live, from where they were when the
   typing began, zeros again on Enter or leaving the field, one undo;
-  none, it says so. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
+  none, it says so. Several are turned (Alt and a drag, the dial, a number,
+  Q/E) around their common centre, the mean of where they stand (a
+  doodad's z stays), or each in place: the button by the dial
+  (`show.turnAround`). e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its

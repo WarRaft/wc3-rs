@@ -68,7 +68,6 @@ const EditorProtocol = (() => {
         COPY: 50,
         PASTE: 51,
         GROUP_MOVE: 52,
-        GROUP_ROTATE: 53,
         GROUP_DELETE: 54,
         GROUP_SHIFT: 63,
         CONSTANTS_ASK: 55,
@@ -442,23 +441,17 @@ const EditorProtocol = (() => {
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.GROUP_MOVE)
         },
-        /** Things each turned by `delta` radians where it stands; `start`: a drag's first (the next ones in its undo), or alone. */
-        groupRotate(start, things, delta) {
-            const w = new Writer()
-            w.u8(start ? 1 : 0)
-            writeThings(w, things)
-            w.f32(delta)
-            return w.frame(KIND.GROUP_ROTATE)
-        },
         /**
-         * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians in place, a
+         * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians `around` their common centre or in place, a
          * doodad's scale times `scale`; from where they were at the `start`.
          */
-        groupShift(start, things, by, turn, scale) {
+        groupShift(start, things, by, turn, around, scale) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             writeThings(w, things)
-            for (const v of [...by, turn, ...scale]) w.f32(v)
+            for (const v of [...by, turn]) w.f32(v)
+            w.u8(around ? 1 : 0)
+            for (const v of scale) w.f32(v)
             return w.frame(KIND.GROUP_SHIFT)
         },
         /** Things taken away. */

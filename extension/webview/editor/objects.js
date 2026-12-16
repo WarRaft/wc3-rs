@@ -495,6 +495,22 @@ void main() {
             return changed
         }
 
+        /** The middle of the things `keys` (file:index each), where they're drawn (cells): the mean; null: none is. */
+        centreOf(keys) {
+            const sum = [0, 0, 0]
+            const seen = new Set()
+            for (const data of this.instanceData ?? []) {
+                if (data.length && isHelper(data, 0)) continue
+                for (let at = 0; at < data.length; at += INSTANCE) {
+                    const key = keyOf(data, at)
+                    if (!keys.has(key) || seen.has(key)) continue
+                    seen.add(key)
+                    for (let i = 0; i < 3; i++) sum[i] += data[at + i]
+                }
+            }
+            return seen.size ? sum.map(v => v / seen.size) : null
+        }
+
         /** How many of the things `keys` (file:index each) are doodads, destructables, units, items. */
         kindsOf(keys) {
             const counts = [0, 0, 0, 0]

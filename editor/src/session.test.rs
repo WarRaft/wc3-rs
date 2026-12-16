@@ -1446,26 +1446,37 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     let was = at(&s);
     let full = |s: &Session| (s.placed.doodads.as_ref().unwrap().doodads[0].placement.clone(), s.placed.units.as_ref().unwrap().units[0].placement.clone());
     let (d0, u0) = full(&s);
-    s.group_shift(true, &both, [1.0, 0.0, 0.0], 0.0, [1.0; 3]);
-    s.group_shift(false, &both, [12.0, 0.0, 0.0], 0.0, [1.0; 3]);
-    s.group_shift(false, &both, [128.0, -64.0, 32.0], 1.0, [2.0, 2.0, 0.5]);
+    s.group_shift(true, &both, [1.0, 0.0, 0.0], 0.0, false, [1.0; 3]);
+    s.group_shift(false, &both, [12.0, 0.0, 0.0], 0.0, false, [1.0; 3]);
+    s.group_shift(false, &both, [128.0, -64.0, 32.0], 1.0, false, [2.0, 2.0, 0.5]);
     s.stroke_end();
     let (d1, u1) = full(&s);
     assert_eq!((d1.x - d0.x, d1.y - d0.y, d1.z - d0.z), (128.0, -64.0, 32.0));
     assert_eq!((u1.x - u0.x, u1.y - u0.y, u1.z - u0.z), (128.0, -64.0, 0.0));
     assert_eq!((d1.scale, u1.scale), ([2.0, 2.0, 0.5], u0.scale));
     assert!((d1.angle - (d0.angle + 1.0)).abs() < 1e-5);
-    s.group_shift(true, &both, [0.0; 3], 0.0, [0.0; 3]);
+    s.group_shift(true, &both, [0.0; 3], 0.0, false, [0.0; 3]);
     assert_eq!(full(&s).0.scale, d1.scale);
     s.undo(false);
     assert_eq!(at(&s), was);
+    // Turned around their common centre, (64, 0) of the two: a quarter, then a half, of one drag.
+    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, true, [1.0; 3]);
+    let (d, u) = full(&s);
+    let (mx, my) = ((d0.x + u0.x) / 2.0, (d0.y + u0.y) / 2.0);
+    assert!((d.x - mx).abs() < 1e-3 && (d.y - (my + d0.x - mx)).abs() < 1e-3 && (u.y - (my + u0.x - mx)).abs() < 1e-3, "{d:?} {u:?}");
+    s.group_shift(false, &both, [0.0; 3], std::f32::consts::PI, true, [1.0; 3]);
+    let (d, u) = full(&s);
+    assert!((d.x - u0.x).abs() < 1e-3 && (u.x - d0.x).abs() < 1e-3 && d.z == d0.z && (d.angle - (d0.angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)).abs() < 1e-5);
+    s.stroke_end();
+    s.undo(false);
+    assert_eq!(at(&s), was);
     // Turned in a drag of two steps: one undo.
-    s.group_rotate(true, &both, 1.0);
-    s.group_rotate(false, &both, 1.0);
+    s.group_shift(true, &both, [0.0; 3], 1.0, false, [1.0; 3]);
+    s.group_shift(false, &both, [0.0; 3], 1.0, false, [1.0; 3]);
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s).0[0].1, 270f32.to_radians());
-    s.group_rotate(true, &both, std::f32::consts::FRAC_PI_2);
+    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, false, [1.0; 3]);
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);
