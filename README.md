@@ -52,9 +52,11 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   wc3-mcp, storm-rs, wc3-run …); parser design in
   [parser-rs](../parser-rs/README.md#principles).
 - **Asset store** (website-rs README "Asset store"): Publish Asset to
-  WarRaft (`wc3.publishAsset`, warraft.js; a model or a texture, and the
-  files a model names that aren't the game's, found through the
-  project's layers else beside it, uploaded first; e2e `publishAsset`).
+  WarRaft (`wc3.publishAsset`, warraft.js; a model or a texture, and every
+  file a model names, the game's too, found through the project's layers
+  (in no project the game known), else beside it, uploaded first
+  (`asset_upload.rs`): which the site has and which are the game's it
+  says itself, by their pixels).
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make

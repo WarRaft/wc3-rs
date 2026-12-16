@@ -4229,7 +4229,7 @@ module.exports = {
         registerExpand(context)
         const {settingsPages, uiEditor} = registerBuild(context, command, games)
         registerSplit(context, command)
-        const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
+        const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context), games)
         registerTxt2Preview(context)
         registerGenerated(context)
         registerMade(context)

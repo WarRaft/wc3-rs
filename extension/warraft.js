@@ -35,10 +35,11 @@
 // Publishing an asset (`wc3.publishAsset`, a model or a texture; the
 // site's asset store, website-rs README "Asset store"):
 //   1. signed in;
-//   2. what's uploaded (`wc3 asset-plan`): the file, and of a model the
-//      files it names that aren't the game's (found through the
-//      project's layers, else beside it; theirs in turn), what's named
-//      first; the game's left as written; any found nowhere said;
+//   2. what's uploaded (`wc3 asset-plan`): the file, and of a model
+//      every file it names (found through the project's layers, in no
+//      project through the game known, else beside it; theirs in turn),
+//      what's named first; any found nowhere said. Which are the game's
+//      and which the site has already it says itself, by their pixels;
 //   3. the title (the file's name) and, optional, the game's path it
 //      replaces (`<gamepath>`) and a text: none needed;
 //   4. shown and asked; then each uploaded as an asset (`X-As: asset`, a
@@ -54,7 +55,7 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
-const {runWc3} = require('./project')
+const {manifestOf, runWc3} = require('./project')
 const {modelUri, pathOf} = require('./uris')
 
 
@@ -213,8 +214,9 @@ class Stop extends Error {}
  * @param {import('vscode').ExtensionContext} context
  * @param {(arg: unknown, title: string) => Promise<string | null>} pickManifest
  * @param {() => string | null} binary the `wc3` binary
+ * @param {import('./game-folder').Games} games
  */
-function registerWarRaft(context, pickManifest, binary) {
+function registerWarRaft(context, pickManifest, binary, games) {
     /** The sign-ins asked for, by their state (the answer's must match). */
     const pending = new Map()
     const out = window.createOutputChannel('WC3 Publish')
@@ -709,6 +711,9 @@ function registerWarRaft(context, pickManifest, binary) {
         return {made: st.made, failed: st.failed, n: st.n, rate: st.rate}
     }
 
+    /** The most files a post lists (files.rs `for_post`); a model's others are known by the model. */
+    const POST_FILES = 10
+
     /** The file a command is about: given (the explorer's), else the active one's. */
     const fileOf = arg => {
         if (arg instanceof Uri) return arg
@@ -735,10 +740,17 @@ function registerWarRaft(context, pickManifest, binary) {
         const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-asset-'))
         try {
             log('2. What it needs')
-            /** @type {{items: {file: string, name: string, named: Record<string, number>}[], game: string[], missing: string[]}} */
-            const plan = JSON.parse(await run(exe, ['asset-plan', file, folder]))
-            for (const i of plan.items) log(`   ${i.file}`)
-            if (plan.game.length) log(`   the game's: ${plan.game.join(', ')}`)
+            // A model in no project: the game its textures are looked up in.
+            let game = null
+            if (/\.(mdx|mdl)$/i.test(file) && !manifestOf(file)) {
+                game = (await games.known())[0] ?? (given ? null : await games.pick({title: `The game whose files ${path.basename(file)} names`, later: true}))
+                if (game === undefined) throw new Stop('cancelled')
+                log(`   the game: ${game ?? 'not chosen'}`)
+            }
+            /** @type {{items: {file: string, name: string, named: Record<string, number>}[], left: string[], missing: string[]}} */
+            const plan = JSON.parse(await run(exe, ['asset-plan', file, folder, ...(game ? [game] : [])]))
+            for (const i of plan.items) log(`   ${i.name}: ${i.file}`)
+            if (plan.left.length) log(`   Reforged's, left as written: ${plan.left.join(', ')}`)
             if (plan.missing.length) log(`   found nowhere: ${plan.missing.join(', ')}`)
 
             log('3. The post')
@@ -755,7 +767,8 @@ function registerWarRaft(context, pickManifest, binary) {
             const size = plan.items.reduce((n, i) => n + fs.statSync(i.file).size, 0)
             const detail = [
                 `${plan.items.length} file${plan.items.length > 1 ? 's' : ''}, ${mb(size)}: ${plan.items.map(i => i.name).join(', ')}`,
-                plan.game.length ? `The game's, left as they are: ${plan.game.length}` : null,
+                plan.items.length > 1 ? 'What the site has already (the game\'s files too) is kept once.' : null,
+                plan.left.length ? `Reforged's, left as written: ${plan.left.length}` : null,
                 plan.missing.length ? `Found nowhere (left as written): ${plan.missing.join(', ')}` : null,
                 gamepath.trim() ? `Replaces: ${gamepath.trim()}` : null,
             ].filter(Boolean).join('\n')
@@ -764,18 +777,22 @@ function registerWarRaft(context, pickManifest, binary) {
             if (go !== 'Publish') throw new Stop('cancelled')
             const id = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${title.trim()}…`}, async p => {
                 const ids = []
+                // The post's: the file itself, then what's not the game's.
+                const mine = []
                 for (const [n, i] of plan.items.entries()) {
                     p.report({message: `${n + 1}/${plan.items.length} ${i.name}`})
                     const named = Object.fromEntries(Object.entries(i.named).map(([at, k]) => [at, ids[k]]))
                     const name = i.name
                     const headers = {'X-Name': encodeURIComponent(name), 'X-As': 'asset', ...(Object.keys(named).length ? {'X-Asset-Files': encodeURIComponent(JSON.stringify(named))} : {})}
                     const f = await request('POST', 'files', {token: t, file: i.file, headers})
-                    log(`   ${name}: ${f.id}`)
+                    log(`   ${name}: ${f.game ? `the game's ${f.name}` : f.id}`)
                     ids.push(f.id)
+                    if (!f.game && !mine.includes(f.id)) mine.push(f.id)
+                    else if (f.game && n === plan.items.length - 1) throw new Stop(`it's the game's own ${f.name}: the site has it`)
                 }
                 // A model's post, a texture's (its kind: the site's Models, Textures).
                 const kind = /\.(mdx|mdl)$/i.test(file) ? 'model' : 'texture'
-                const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${[...ids].reverse().join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
+                const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${mine.reverse().slice(0, POST_FILES).join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
                 return (await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})).id
             })
             log(`   the post ${site()}/post/${id}`)
