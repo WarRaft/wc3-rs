@@ -1391,6 +1391,9 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((16.0, 73.0), (-56.0, 0.0)));
     s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.4; 3]);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((36.0, 14.0), (-76.0, 0.0)), "off the step, onto the ground");
+    // Half a turn: they change places, each on the floor there.
+    s.group_shift(false, &two, [0.0; 3], std::f32::consts::PI, true, [1.0; 3]);
+    assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((-60.0, 10.0), (20.0, 64.0)));
     s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.0; 3]);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
 }

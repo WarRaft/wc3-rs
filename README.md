@@ -2645,11 +2645,11 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   typing began, zeros again on Enter or leaving the field, one undo;
   none, it says so. Several are turned (Alt and a drag, the dial, a number,
   Q/E) and scaled around their common centre, the mean of where they stand,
-  or each in place (`show.around`, the window's choice). Around it: a turn
-  leaves a doodad's z; scaled, each stands on the floor of its new place
-  (as dragged: ground, steps, not the others scaled), its height over it
-  scaled; x and y are the map's axes (taken into each doodad's own); units
-  only move. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
+  or each in place (`show.around`, the window's choice). Around it, each
+  stands on the floor of its new place (as dragged: ground, steps, not the
+  others picked; up to 96 over its floor, `STEP_UP`: under a bridge it stays
+  under it), its height over it kept, or scaled; a scale's x and y are
+  the map's axes (taken into each doodad's own); units only move. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its

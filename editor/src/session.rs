@@ -103,6 +103,11 @@ pub struct Session {
 /// game's units.
 const SUNK: f32 = 32.0;
 
+/// How far over its floor a thing turned or scaled with others still gets
+/// up onto what's there (steps, a platform); what's higher is over it: a
+/// bridge, a cliff's layer (128) up.
+const STEP_UP: f32 = 96.0;
+
 /// The doodads (`war3map.doo`) among `things` (file, index).
 fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
     things.iter().filter(|t| t.0 == 0).map(|t| t.1).collect()
@@ -3531,9 +3536,9 @@ impl Session {
     /// unit stands where its ground is), turned by `turn` radians,
     /// a doodad's scale times `scale`; `around` their common centre (the
     /// mean of where they stand: a turn leaves it there) or each in
-    /// place. Around it, `scale` is along the map's axes, and a doodad
-    /// stands on the floor of its new place, its height over it times the
-    /// scale (none of them is the others' floor: they're scaled as one); all from where they were at the
+    /// place. Around it, a doodad stands on the floor of its new place,
+    /// its height over it times the scale (none of them is the others'
+    /// floor: they go as one), and `scale` is along the map's axes; all from where they were at the
     /// first (`start`), the next ones in its undo.
     pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3]) -> Vec<ServerMsg> {
         if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
@@ -3560,21 +3565,20 @@ impl Session {
         let mean = |v: fn(&doo_rs::Placement) -> f32| was.iter().map(|t| v(&t.2) as f64).sum::<f64>() / was.len().max(1) as f64;
         let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
         let (sin, cos) = (turn as f64).sin_cos();
-        let scaled = around && scale != [1.0; 3];
+        let moved = around && (turn != 0.0 || scale != [1.0; 3]);
         // Where each goes, and a doodad's height there.
         let places: Vec<(f32, f32, f32)> = was
             .iter()
             .map(|(file, _, was, lift)| {
-                let (x, y) = if around && (turn != 0.0 || scaled) {
+                let (x, y) = if moved {
                     let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
                     ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
                 } else {
                     (was.x, was.y)
                 };
-                let z = if *file == 0 && scaled {
-                    // (Not up onto what's over it: a bridge.)
+                let z = if *file == 0 && moved {
                     let floor = was.z - lift;
-                    let new = if self.walked(was) { self.ground_z(x, y) } else { self.surface_z(x, y, Some(floor), &without) };
+                    let new = if self.walked(was) { self.ground_z(x, y) } else { self.surface_z(x, y, Some(floor + STEP_UP - SUNK), &without) };
                     new.unwrap_or(floor) + lift * scale[2]
                 } else {
                     was.z
