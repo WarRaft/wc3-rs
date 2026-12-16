@@ -234,7 +234,7 @@
         "command": "wc3.jass.split",
         "title": "Split into Files…",
         "category": "WC3",
-        "icon": "$(split-horizontal)"
+        "icon": "$(files)"
       },
       {
         "command": "wc3.build",
