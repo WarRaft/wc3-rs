@@ -170,7 +170,7 @@ const {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript,
     sourceOfView, builtUri, expandedUri, mergeUri, madeUri, allSettingsUri, manifestOfSettings,
-    sibling, withExtension, hasPath, idOf, uriOf,
+    sibling, withExtension, pathOf, hasPath, idOf, uriOf,
 } = require('./uris')
 
 /**
@@ -337,10 +337,10 @@ function registerSplit(context, binary) {
     const wc3 = args => runWc3(binary, args)
     context.subscriptions.push(commands.registerCommand('wc3.jass.split', async (arg, opts) => {
         const uri = arg instanceof Uri ? arg : window.activeTextEditor?.document.uri
-        if (!uri || uri.scheme !== 'file' || !/\.j$/i.test(uri.fsPath)) return window.showWarningMessage('WC3: split which .j file?')
-        const doc = workspace.textDocuments.find(d => d.uri.fsPath === uri.fsPath)
+        if (!uri || uri.scheme !== 'file' || !/\.j$/i.test(pathOf(uri))) return window.showWarningMessage('WC3: split which .j file?')
+        const doc = workspace.textDocuments.find(d => pathOf(d.uri) === pathOf(uri))
         if (doc?.isDirty) await doc.save()
-        const file = uri.fsPath
+        const file = pathOf(uri)
         const to = file.replace(/\.j$/i, '')
         const plan = await wc3(['split', file, '--to', to, '--dry'])
         if (plan.code !== 0) return window.showErrorMessage(`WC3: ${plan.err.trim() || 'the split failed'}`)
@@ -361,7 +361,7 @@ function registerSplit(context, binary) {
         const done = await wc3(['split', file, '--to', to])
         if (done.code !== 0) return window.showErrorMessage(`WC3: ${done.err.trim() || 'the split failed'}`)
         for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) {
-            if (tab.input?.uri?.fsPath === file) await window.tabGroups.close(tab)
+            if (pathOf(tab.input?.uri) === file) await window.tabGroups.close(tab)
         }
         await commands.executeCommand('revealInExplorer', Uri.file(to))
         window.showInformationMessage(`WC3: ${path.basename(file)} split into ${files.length} files in ${path.basename(to)}/`)
@@ -400,7 +400,7 @@ function registerMcp(context) {
                     ['mcp'],
                     // Background removal's networks: the extension's (`rmbg.js`).
                     // The game's declarations: the editor's kept copy (`declarations.js`).
-                    {WC3_RMBG_HOME: path.join(context.globalStorageUri.fsPath, 'rmbg'), WC3_BRIDGE: require('./bridge').bridgeAddress(), WC3_DECLARATIONS: require('./declarations').declarationsFile(context)},
+                    {WC3_RMBG_HOME: path.join(pathOf(context.globalStorageUri), 'rmbg'), WC3_BRIDGE: require('./bridge').bridgeAddress(), WC3_DECLARATIONS: require('./declarations').declarationsFile(context)},
                     // A new version of the extension restarts it.
                     context.extension.packageJSON.version,
                 )
@@ -443,7 +443,7 @@ let declarations = null
 function sendRoots() {
     const roots = (workspace.workspaceFolders || [])
         .filter(f => f.uri.scheme === 'file')
-        .map(f => f.uri.fsPath)
+        .map(f => pathOf(f.uri))
     send(encode.init(roots))
     if (!server || !loadingBadges) return
     loadingBadges.loading()
@@ -477,7 +477,7 @@ function onOpen(doc) {
     tracked.set(id, doc.languageId)
     // The text form of object data names the file it shows, so the server
     // finds its project: its settings and its game's metadata.
-    const file = hasPath(doc.uri) || doc.uri.scheme === OBJECTS_SCHEME ? doc.uri.fsPath : ''
+    const file = hasPath(doc.uri) || doc.uri.scheme === OBJECTS_SCHEME ? pathOf(doc.uri) : ''
     send(encode.open(id, file, doc.languageId, doc.version, doc.getText()))
 }
 
@@ -512,7 +512,7 @@ const watchedTexts = new Map()
 
 /** The file on disk the text `uri` (`wc3obj:`, a piece) is of: itself, its custom script, or the map it's in. */
 function diskFile(uri) {
-    const file = uri.scheme === PIECE_SCHEME ? path.dirname(uri.fsPath) : uri.fsPath
+    const file = uri.scheme === PIECE_SCHEME ? path.dirname(pathOf(uri)) : pathOf(uri)
     return mapOf(file) ?? file
 }
 
@@ -903,10 +903,10 @@ function ownBlocks(doc, list) {
 function mover(doc) {
     const p = asPiece(doc)
     if (!p) return loc => loc
-    const script = p.script.uri.fsPath.toLowerCase()
+    const script = pathOf(p.script.uri).toLowerCase()
     return loc => {
         const {start, end} = loc.range
-        if (start.line < p.at.from || end.line >= p.at.to || loc.uri.fsPath.toLowerCase() !== script) return loc
+        if (start.line < p.at.from || end.line >= p.at.to || pathOf(loc.uri).toLowerCase() !== script) return loc
         return new Location(doc.uri, new Range(start.line - p.at.from, start.character, end.line - p.at.from, end.character))
     }
 }
@@ -1026,8 +1026,8 @@ function registerPieces(context) {
 
 /** The diagnostics of the custom script `script` (a URI) in its open pieces, their lines moved. */
 function showPieceDiagnostics(script) {
-    const key = script.fsPath.toLowerCase()
-    for (const piece of workspace.textDocuments.filter(d => d.uri.scheme === PIECE_SCHEME && pieceScript(d.uri).fsPath.toLowerCase() === key)) {
+    const key = pathOf(script).toLowerCase()
+    for (const piece of workspace.textDocuments.filter(d => d.uri.scheme === PIECE_SCHEME && pathOf(pieceScript(d.uri)).toLowerCase() === key)) {
         const p = asPiece(piece)
         // Not in it (the file deleted, its text closed): nothing's said of it.
         if (!p) {
@@ -1035,7 +1035,7 @@ function showPieceDiagnostics(script) {
             continue
         }
         // The custom script's text (`wc3obj:`) is what the server analyzes.
-        const all = diagnostics.get(textUri(script.fsPath)) ?? []
+        const all = diagnostics.get(textUri(pathOf(script))) ?? []
         const own = all.filter(d => d.range.start.line >= p.at.from && d.range.end.line < p.at.to).map(d => {
             const moved = new Diagnostic(new Range(d.range.start.line - p.at.from, d.range.start.character, d.range.end.line - p.at.from, d.range.end.character), d.message, d.severity)
             moved.source = d.source
@@ -1170,7 +1170,7 @@ function registerQueries(context) {
             provideRenameEdits: async (doc, pos, newName) => {
                 let locations = (await askRename(QUERY.RENAME, doc, pos, newName)).map(toLocation).map(mover(doc))
                 // Changing a file inside a map rewrites the map: ask first.
-                const maps = new Set(locations.filter(l => l.uri.scheme === MAP_SCHEME).map(l => mapOf(l.uri.fsPath)))
+                const maps = new Set(locations.filter(l => l.uri.scheme === MAP_SCHEME).map(l => mapOf(pathOf(l.uri))))
                 if (maps.size) {
                     const inside = locations.filter(l => l.uri.scheme === MAP_SCHEME).length
                     const names = [...maps].map(m => path.basename(m)).join(', ')
@@ -1236,7 +1236,7 @@ function registerQueries(context) {
         languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'wct', 'zinc', 'lua', 'angelscript', 'bni'].map(language => ({language})), {
             provideDocumentLinks: async doc => {
                 // A manifest's are its folders (`registerManifest`).
-                if (path.basename(doc.uri.fsPath) === 'wc3.bni') return []
+                if (path.basename(pathOf(doc.uri)) === 'wc3.bni') return []
                 const answer = await query(QUERY.PATH_LINKS, idOf(doc), {line: 0, character: 0})
                 return (answer?.locations ?? []).map(l => {
                     // A link in a text (`http://...`).
@@ -1248,7 +1248,7 @@ function registerQueries(context) {
                     // An object's id: to it in the World Editor's object editor.
                     if (l.container.startsWith('object:')) {
                         const kinds = l.container.slice('object:'.length).split(',').filter(Boolean)
-                        const args = encodeURIComponent(JSON.stringify([{file: doc.uri.fsPath, kinds, id: l.name}]))
+                        const args = encodeURIComponent(JSON.stringify([{file: pathOf(doc.uri), kinds, id: l.name}]))
                         const link = new DocumentLink(new Range(...l.range), Uri.parse(`command:wc3.showObject?${args}`))
                         link.tooltip = `Show '${l.name}' in the object editor`
                         return link
@@ -1438,9 +1438,9 @@ function fsRequest(op, uri, more = {}) {
             clearTimeout(timer)
             if (!answer.error) return resolve(answer)
             const make = FileSystemError[answer.error] ?? FileSystemError.Unavailable
-            reject(answer.message ? make(`${uri.fsPath}: ${answer.message}`) : make(uri))
+            reject(answer.message ? make(`${pathOf(uri)}: ${answer.message}`) : make(uri))
         })
-        send(encode.fs(request, op, uri.fsPath, more.to?.fsPath ?? '', more.flags ?? 0, more.data ?? new Uint8Array()))
+        send(encode.fs(request, op, pathOf(uri), pathOf(more.to) ?? '', more.flags ?? 0, more.data ?? new Uint8Array()))
     })
 }
 
@@ -1458,7 +1458,7 @@ function registerMaps(context) {
     const provider = {
         onDidChangeFile: changed.event,
         // The map's file: `mapsChanged` below.
-        watch: uri => disk.follow(mapOf(uri.fsPath) ?? uri.fsPath),
+        watch: uri => disk.follow(mapOf(pathOf(uri)) ?? pathOf(uri)),
 
         async stat(uri) {
             const {stat} = await fsRequest(FS_OP.STAT, uri)
@@ -1516,7 +1516,7 @@ function registerMaps(context) {
 
     /** Adds the map to the workspace, or shows it if it's there. */
     const openMap = target => {
-        const map = target instanceof Uri ? target.fsPath : target?.map ?? window.activeTextEditor?.document.uri.fsPath
+        const map = target instanceof Uri ? pathOf(target) : target?.map ?? pathOf(window.activeTextEditor?.document.uri)
         if (!map || !MAP_NAME.test(map)) return
         const uri = mapUri(map)
         const folders = workspace.workspaceFolders ?? []
@@ -1535,7 +1535,7 @@ function registerMaps(context) {
     const editor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         resolveCustomEditor(document, panel) {
-            const map = document.uri.fsPath
+            const map = pathOf(document.uri)
             const root = mapUri(map)
             const isOpen = () => (workspace.workspaceFolders ?? []).some(f => f.uri.toString() === root.toString())
             panel.webview.options = {enableScripts: true}
@@ -1832,7 +1832,7 @@ vscode.postMessage({type: 'ready'})
      * or null when cancelled.
      */
     const toFolder = async (target, options = {}) => {
-        const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+        const map = target instanceof Uri ? pathOf(target) : target?.map ?? target
         if (!map || !MAP_NAME.test(map)) return null
         const roots = require('./roots.js')
         // Only in a project, its game and roots right (the page's checks).
@@ -1964,12 +1964,12 @@ vscode.postMessage({type: 'ready'})
         for (const tab of tabs) {
             const input = tab.input
             if (!tab.isActive || !(input instanceof TabInputCustom) || input.viewType !== 'wc3.map') continue
-            const map = input.uri.fsPath
+            const map = pathOf(input.uri)
             if (mapPages.has(map) || reviving.has(map)) continue
             reviving.add(map)
             setTimeout(async () => {
                 try {
-                    const now = window.tabGroups.all.flatMap(g => g.tabs).find(t => t.isActive && t.input instanceof TabInputCustom && t.input.viewType === 'wc3.map' && t.input.uri.fsPath === map)
+                    const now = window.tabGroups.all.flatMap(g => g.tabs).find(t => t.isActive && t.input instanceof TabInputCustom && t.input.viewType === 'wc3.map' && pathOf(t.input.uri) === map)
                     if (!now || mapPages.has(map)) return
                     const column = now.group.viewColumn
                     await window.tabGroups.close(now, true)
@@ -1993,7 +1993,7 @@ vscode.postMessage({type: 'ready'})
             if (node) return []
             const found = await workspace.findFiles(MAP_GLOB)
             return found
-                .map(uri => uri.fsPath)
+                .map(uri => pathOf(uri))
                 .sort((a, b) => byName(path.basename(a), path.basename(b)) || byName(a, b))
                 .map(map => ({map}))
         },
@@ -2017,13 +2017,13 @@ vscode.postMessage({type: 'ready'})
         for (const c of changes) if (MAP_NAME.test(c.path)) maps.set(c.path.toLowerCase(), {root: mapUri(c.path), change: c})
         const inside = workspace.textDocuments.map(d => d.uri).filter(u => u.scheme === MAP_SCHEME)
         for (const f of workspace.workspaceFolders ?? []) {
-            const c = f.uri.scheme === MAP_SCHEME && changes.find(c => disk.touches(c, f.uri.fsPath))
-            if (c) maps.set(f.uri.fsPath.toLowerCase(), {root: f.uri, change: c})
+            const c = f.uri.scheme === MAP_SCHEME && changes.find(c => disk.touches(c, pathOf(f.uri)))
+            if (c) maps.set(pathOf(f.uri).toLowerCase(), {root: f.uri, change: c})
         }
         const type = c => (c.kind === 'deleted' ? FileChangeType.Deleted : FileChangeType.Changed)
         const events = [...maps.values()].map(({root, change}) => ({type: type(change), uri: root}))
         for (const uri of inside) {
-            const c = changes.find(c => disk.touches(c, uri.fsPath))
+            const c = changes.find(c => disk.touches(c, pathOf(uri)))
             if (c) events.push({type: type(c), uri})
         }
         if (!events.length) return
@@ -2051,7 +2051,7 @@ vscode.postMessage({type: 'ready'})
         // A map turned into a folder (see `toFolder`).
         commands.registerCommand(TO_FOLDER, async (target, options) => {
             const result = await toFolder(target, options)
-            const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+            const map = target instanceof Uri ? pathOf(target) : target?.map ?? target
             const page = mapPages.get(map)
             if (result && page) page.post({type: 'converted', result})
             else if (result?.error) window.showErrorMessage(`WC3: ${path.basename(map)} ${result.error}`)
@@ -2059,7 +2059,7 @@ vscode.postMessage({type: 'ready'})
         }),
         // A map's names found again: its page opened, and asked there.
         commands.registerCommand(RESTORE_NAMES, async (target, deep = false) => {
-            const map = target instanceof Uri ? target.fsPath : target?.map ?? target
+            const map = target instanceof Uri ? pathOf(target) : target?.map ?? target
             if (!map || !MAP_NAME.test(map)) return null
             await commands.executeCommand('vscode.openWith', Uri.file(map), 'wc3.map')
             const page = await new Promise(resolve => {
@@ -2190,8 +2190,8 @@ function objectsRequest(op, name, data) {
 function registerObjects(context) {
     const changed = objectsChanged
     /** The file a `wc3obj:` URI shows: on disk, or inside a map. */
-    const source = uri => fileUri(uri.fsPath)
-    const failed = (uri, e) => FileSystemError.Unavailable(`${path.basename(uri.fsPath)}: ${e instanceof Error ? e.message : e}`)
+    const source = uri => fileUri(pathOf(uri))
+    const failed = (uri, e) => FileSystemError.Unavailable(`${path.basename(pathOf(uri))}: ${e instanceof Error ? e.message : e}`)
 
     const provider = {
         onDidChangeFile: changed.event,
@@ -2214,7 +2214,7 @@ function registerObjects(context) {
             if (!await disk.there(diskFile(uri))) throw FileSystemError.FileNotFound(uri)
             const data = await workspace.fs.readFile(source(uri))
             try {
-                return await objectsRequest(OBJECTS_OP.TO_TEXT, uri.fsPath, data)
+                return await objectsRequest(OBJECTS_OP.TO_TEXT, pathOf(uri), data)
             } catch (e) {
                 throw failed(uri, e)
             }
@@ -2222,7 +2222,7 @@ function registerObjects(context) {
         async writeFile(uri, content) {
             let data
             try {
-                data = await objectsRequest(OBJECTS_OP.TO_BYTES, uri.fsPath, content)
+                data = await objectsRequest(OBJECTS_OP.TO_BYTES, pathOf(uri), content)
             } catch (e) {
                 throw failed(uri, e)
             }
@@ -2244,17 +2244,17 @@ function registerObjects(context) {
     const editor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         async resolveCustomEditor(document, panel) {
-            const text = textUri(document.uri.fsPath)
+            const text = textUri(pathOf(document.uri))
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>body { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); padding: 2em; }</style>
-</head><body><p>Opening ${esc(path.basename(document.uri.fsPath))} as text…</p></body></html>`
+</head><body><p>Opening ${esc(path.basename(pathOf(document.uri)))} as text…</p></body></html>`
             try {
                 const doc = await workspace.openTextDocument(text)
                 // A map's triggers: as World Editor shows them (Open as Text for the text).
                 // Its custom script too, with its triggers beside it: the code of
                 // custom text is theirs (Map Script in the tree opens the text).
-                const triggers = /^war3map\.wct$/i.test(path.basename(document.uri.fsPath))
+                const triggers = /^war3map\.wct$/i.test(path.basename(pathOf(document.uri)))
                     ? await workspace.openTextDocument(sibling(text, 'war3map.wtg')).then(d => d, () => null)
                     : null
                 if (doc.languageId === 'wtg') await commands.executeCommand('vscode.openWith', text, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
@@ -2282,7 +2282,7 @@ function registerObjects(context) {
     const objectEditor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         async resolveCustomEditor(document, panel) {
-            const file = document.uri.fsPath
+            const file = pathOf(document.uri)
             const kind = KINDS[path.extname(file).slice(1).toLowerCase()]
             if (mapOf(file) !== null) {
                 panel.dispose()
@@ -2368,20 +2368,20 @@ function registerObjects(context) {
         commands.registerCommand('wc3.model.convert', async arg => {
             const given = arg instanceof Uri ? arg : arg?.uri ? Uri.parse(arg.uri) : window.activeTextEditor?.document.uri
             if (!given) return null
-            const file = given.fsPath
+            const file = pathOf(given)
             const toMdl = /\.mdx$/i.test(file)
             const target = arg?.to ? Uri.file(arg.to) : Uri.file(file.replace(/\.(mdx|mdl)$/i, toMdl ? '.mdl' : '.mdx'))
             try {
                 let data
                 if (toMdl) data = await objectsRequest(OBJECTS_OP.TO_TEXT, file, await workspace.fs.readFile(source(Uri.file(file))))
                 else {
-                    const open = workspace.textDocuments.find(d => d.uri.scheme !== OBJECTS_SCHEME && d.uri.fsPath === file)
+                    const open = workspace.textDocuments.find(d => d.uri.scheme !== OBJECTS_SCHEME && pathOf(d.uri) === file)
                     const text = open ? Buffer.from(open.getText(), 'utf8') : await workspace.fs.readFile(source(Uri.file(file)))
-                    data = await objectsRequest(OBJECTS_OP.TO_BYTES, target.fsPath, text)
+                    data = await objectsRequest(OBJECTS_OP.TO_BYTES, pathOf(target), text)
                 }
-                await workspace.fs.writeFile(fileUri(target.fsPath), data)
-                window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(target.fsPath)}`, 5000)
-                return target.fsPath
+                await workspace.fs.writeFile(fileUri(pathOf(target)), data)
+                window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(pathOf(target))}`, 5000)
+                return pathOf(target)
             } catch (e) {
                 window.showErrorMessage(`WC3: can't convert ${path.basename(file)}: ${e instanceof Error ? e.message : e}`)
                 return null
@@ -2796,7 +2796,7 @@ window.addEventListener('message', e => page.receive(e.data))
             const wtg = /\.wtg$/i.test(document.uri.path)
             if (wtg && document.uri.scheme !== OBJECTS_SCHEME) {
                 // The file itself: its text is what opens.
-                await commands.executeCommand('vscode.openWith', textUri(document.uri.fsPath), 'wc3.wtgTriggers', panel.viewColumn)
+                await commands.executeCommand('vscode.openWith', textUri(pathOf(document.uri)), 'wc3.wtgTriggers', panel.viewColumn)
                 return panel.dispose()
             }
             webview.options = {enableScripts: true, localResourceRoots: [media]}
@@ -2978,7 +2978,7 @@ window.addEventListener('message', e => page.receive(e.data))
                 if (await window.showWarningMessage(`WC3: ${places.length} place${places.length === 1 ? '' : 's'} to fix.`, show) !== show) return
                 // A file of `''`: this text's line (a map's triggers).
                 const name = file => path.basename(file || document.uri.path)
-                const items = places.map(([file, l, why]) => ({label: `${name(file)}:${l}`, description: why, detail: file || document.uri.fsPath, file, line: l}))
+                const items = places.map(([file, l, why]) => ({label: `${name(file)}:${l}`, description: why, detail: file || pathOf(document.uri), file, line: l}))
                 for (;;) {
                     const item = await window.showQuickPick(items, {title: 'Places to fix', matchOnDescription: true, ignoreFocusOut: true})
                     if (!item) return
@@ -3145,7 +3145,7 @@ window.addEventListener('message', e => page.receive(e.data))
             if (!file) return
             // From the custom script: the triggers beside it.
             if (/\.wct$/i.test(file.path)) file = sibling(file, 'war3map.wtg')
-            commands.executeCommand('vscode.openWith', textUri(file.fsPath), 'wc3.wtgTriggers')
+            commands.executeCommand('vscode.openWith', textUri(pathOf(file)), 'wc3.wtgTriggers')
         }),
         commands.registerCommand('wc3.trg.openVisual', uri => {
             const file = target(uri)
@@ -3155,7 +3155,7 @@ window.addEventListener('message', e => page.receive(e.data))
             const file = target(uri)
             if (!file) return
             // A map's triggers: their text, which `default` would open as triggers again.
-            if (/\.wtg$/i.test(file.path)) return window.showTextDocument(await workspace.openTextDocument(textUri(file.fsPath)), {preview: false})
+            if (/\.wtg$/i.test(file.path)) return window.showTextDocument(await workspace.openTextDocument(textUri(pathOf(file))), {preview: false})
             commands.executeCommand('vscode.openWith', file, 'default')
         }),
     )
@@ -3183,7 +3183,7 @@ window.addEventListener('message', e => page.receive(e.data))
  */
 function registerTriggerExtract(context) {
     const plan = doc => {
-        const wtg = doc.uri.fsPath
+        const wtg = pathOf(doc.uri)
         const onDisk = !!wtg && fs.existsSync(wtg) && fs.statSync(wtg).isFile()
         const manifest = onDisk ? manifestOf(wtg) : null
         const plan = {wtg, wct: path.join(path.dirname(wtg), 'war3map.wct'), manifest, to: null, why: null}
@@ -3256,8 +3256,8 @@ document.getElementById('cancel').onclick = () => vscode.postMessage({type: 'can
         const target = [uri instanceof Uri ? uri : undefined, window.activeTextEditor?.document.uri, window.tabGroups.activeTabGroup.activeTab?.input?.uri]
             .find(u => u && /\.wtg$/i.test(u.path))
         if (!target) return window.showWarningMessage('WC3: open the triggers (war3map.wtg) first.')
-        const doc = workspace.textDocuments.find(d => d.uri.scheme === OBJECTS_SCHEME && d.uri.fsPath === target.fsPath)
-            ?? await workspace.openTextDocument(textUri(target.fsPath))
+        const doc = workspace.textDocuments.find(d => d.uri.scheme === OBJECTS_SCHEME && pathOf(d.uri) === pathOf(target))
+            ?? await workspace.openTextDocument(textUri(pathOf(target)))
         const p = plan(doc)
         const answer = opts?.yes ? {jass: opts.jass ?? true} : await ask(p)
         if (!answer) return
@@ -3282,7 +3282,7 @@ document.getElementById('cancel').onclick = () => vscode.postMessage({type: 'can
         const gone = [p.wtg, ...(p.wctThere ? [p.wct] : [])]
         for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) {
             const u = tab.input?.uri
-            if (u && gone.includes(u.fsPath)) await window.tabGroups.close(tab, true)
+            if (u && gone.includes(pathOf(u))) await window.tabGroups.close(tab, true)
         }
         for (const f of gone) {
             await workspace.fs.delete(Uri.file(f), {useTrash: true}).then(undefined, () => workspace.fs.delete(Uri.file(f)))
@@ -3375,7 +3375,7 @@ function registerExpand(context) {
             for (const l of answer.locations) {
                 const uri = uriOf(l.id)
                 if (open.has(uri.toString()) || uri.scheme !== 'file') edit.replace(uri, toLocation(l).range, l.name)
-                else (onDisk.get(uri.fsPath) ?? onDisk.set(uri.fsPath, []).get(uri.fsPath)).push(l)
+                else (onDisk.get(pathOf(uri)) ?? onDisk.set(pathOf(uri), []).get(pathOf(uri))).push(l)
             }
             if (edit.size) await workspace.applyEdit(edit)
             for (const [file, ls] of onDisk) {
@@ -3471,7 +3471,7 @@ function registerTriggerJass(context) {
                 let trg = target(uri)
                 if (!trg || !/\.(trg|wtg)$/i.test(trg.path)) return window.showWarningMessage('WC3: open a trigger (.trg) or a map\'s triggers (war3map.wtg) first.')
                 // A map's triggers: their text's.
-                if (/\.wtg$/i.test(trg.path)) trg = textUri(trg.fsPath)
+                if (/\.wtg$/i.test(trg.path)) trg = textUri(pathOf(trg))
                 const doc = await workspace.openTextDocument(shownUri(shown, trg))
                 await window.showTextDocument(doc, {viewColumn: ViewColumn.Beside, preview: true, preserveFocus: true})
                 return doc
@@ -3628,7 +3628,7 @@ function inProjectContext() {
     const update = () => {
         const input = window.tabGroups.activeTabGroup.activeTab?.input
         const uri = window.activeTextEditor?.document.uri ?? input?.uri ?? input?.modified
-        const inside = uri instanceof Uri && uri.scheme === 'file' && manifestOf(uri.fsPath) !== null
+        const inside = uri instanceof Uri && uri.scheme === 'file' && manifestOf(pathOf(uri)) !== null
         inProject.value = inside
         commands.executeCommand('setContext', 'wc3.inProject', inside)
     }
@@ -3646,16 +3646,16 @@ function inProjectContext() {
  * @returns {Promise<string | null>}
  */
 async function pickManifest(arg, title) {
-    if (arg instanceof Uri && arg.scheme === 'file') return manifestOf(arg.fsPath)
+    if (arg instanceof Uri && arg.scheme === 'file') return manifestOf(pathOf(arg))
     const active = window.activeTextEditor?.document.uri
     if (active?.scheme === 'file') {
-        const m = manifestOf(active.fsPath)
+        const m = manifestOf(pathOf(active))
         if (m) return m
     }
     const found = await manifests(50)
     if (found.length <= 1) return found[0]?.fsPath ?? null
     const picked = await window.showQuickPick(found.map(u => ({label: workspace.asRelativePath(u), uri: u})), {title})
-    return picked?.uri.fsPath ?? null
+    return pathOf(picked?.uri) ?? null
 }
 
 /**
@@ -3685,10 +3685,10 @@ function allSettings(binary) {
                 const open = workspace.textDocuments.find(d => d.uri.toString() === manifest.toString())
                 let text = open?.getText()
                 if (text === undefined) {
-                    try { text = fs.readFileSync(manifest.fsPath, 'utf8') } catch { text = '' }
+                    try { text = fs.readFileSync(pathOf(manifest), 'utf8') } catch { text = '' }
                 }
                 try {
-                    const {full} = await settingsOf(binary, path.dirname(manifest.fsPath), text)
+                    const {full} = await settingsOf(binary, path.dirname(pathOf(manifest)), text)
                     hints.set(uri.toString(), full.hints)
                     return full.text
                 } catch (e) {
@@ -3709,7 +3709,7 @@ function allSettings(binary) {
         }),
         // A wc3.bni typed in: its view made again (once typing pauses).
         workspace.onDidChangeTextDocument(e => {
-            if (path.basename(e.document.uri.fsPath) !== 'wc3.bni') return
+            if (path.basename(pathOf(e.document.uri)) !== 'wc3.bni') return
             const view = allSettingsUri(e.document.uri)
             if (!workspace.textDocuments.some(d => d.uri.toString() === view.toString())) return
             clearTimeout(timer)
@@ -3752,7 +3752,7 @@ function registerBuild(context, binary) {
         const manifest = await pickManifest(arg, 'Build the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
-        const open = workspace.textDocuments.find(d => d.uri.scheme === 'file' && d.uri.fsPath === manifest)
+        const open = workspace.textDocuments.find(d => d.uri.scheme === 'file' && pathOf(d.uri) === manifest)
         const builds = manifestBuilds(open ? open.getText() : fs.readFileSync(manifest, 'utf8'))
         // No name: the default build ([build] without one); with none and
         // several, which.
@@ -3869,7 +3869,7 @@ function registerBuild(context, binary) {
         commands.registerCommand('wc3.build', (arg, name) => run(arg, typeof name === 'string' ? name : undefined).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
-        workspace.onDidChangeTextDocument(e => { if (path.basename(e.document.uri.fsPath) === 'wc3.bni') lenses.fire() }),
+        workspace.onDidChangeTextDocument(e => { if (path.basename(pathOf(e.document.uri)) === 'wc3.bni') lenses.fire() }),
         languages.registerCodeLensProvider({language: 'bni', pattern: '**/wc3.bni'}, {
             onDidChangeCodeLenses: lenses.event,
             provideCodeLenses(doc) {
@@ -3925,10 +3925,10 @@ function registerMade(context) {
         }
         const folder = raws.map(bniEdit.unvalue).find(isFolder)
         const dir = folder ?? 'src'
-        const name = path.basename(src.fsPath)
+        const name = path.basename(pathOf(src))
         const to = Uri.file(path.resolve(root, dir, name))
-        const rel = path.relative(root, to.fsPath).split(path.sep).join('/')
-        if (fs.existsSync(to.fsPath)) return void window.showWarningMessage(`Merge: ${rel} is there already: move ${name} into the project's code yourself`), null
+        const rel = path.relative(root, pathOf(to)).split(path.sep).join('/')
+        if (fs.existsSync(pathOf(to))) return void window.showWarningMessage(`Merge: ${rel} is there already: move ${name} into the project's code yourself`), null
         const what = folder ? `Move it to ${rel}?` : `Move it to ${rel} and add sources=${dir} under [code] in wc3.bni?`
         const pick = yes ? 'Move and Merge' : await window.showInformationMessage(`${name} is the map's own script: a build keeps it as it is, so there's nothing to merge it with. As the project's code, the build makes main and config of the map's files and Merge takes out what it makes again. ${what}`, {modal: true}, 'Move and Merge')
         if (pick !== 'Move and Merge') return null
@@ -4087,7 +4087,7 @@ function registerMade(context) {
             await window.showTextDocument(l, {preview: false})
             await window.showTextDocument(madeUri(src), {viewColumn: ViewColumn.Beside, preview: false, preserveFocus: true})
             mark()
-            return {file: src.fsPath, left: v.left, right: v.right}
+            return {file: pathOf(src), left: v.left, right: v.right}
         }),
         // From its lens (the left's URI) or the title's button (the
         // diff's right): the merge of the file both are of.
@@ -4184,7 +4184,7 @@ function registerGenerated(context) {
         window.registerFileDecorationProvider({
             onDidChangeFileDecorations: marks.event,
             provideFileDecoration(uri) {
-                const id = hasPath(uri) ? uri.fsPath : uri.toString()
+                const id = hasPath(uri) ? pathOf(uri) : uri.toString()
                 if (!generated.has(id)) return undefined
                 const mark = new FileDecoration('⚙', GENERATED_TITLE)
                 mark.color = new ThemeColor('disabledForeground')

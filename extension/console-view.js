@@ -14,6 +14,7 @@ const path = require('path')
 const disk = require('./disk')
 const {commands, window, workspace, Position, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {pathOf} = require('./uris')
 
 /** `viewer::CONSOLE`. */
 const CONSOLE = 19
@@ -145,7 +146,7 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
     /** A file of the project the function's frames are of: its code, the
      * FDF files and TOCs. */
     typedHere(document) {
-        const file = document.uri.fsPath
+        const file = pathOf(document.uri)
         return document.uri.scheme === 'file' && /\.(j|fdf|toc)$/i.test(file) && !path.relative(path.dirname(this.manifest), file).startsWith('..')
     }
 
@@ -160,7 +161,7 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
             throw new Error(`${gone} is gone`)
         }
         // The others as they're typed, saved or not.
-        const typed = this.mover ? JSON.stringify(workspace.textDocuments.filter(d => d.isDirty && d.uri.fsPath !== this.mover?.file && this.typedHere(d)).map(d => [d.uri.fsPath, d.getText()])) : ''
+        const typed = this.mover ? JSON.stringify(workspace.textDocuments.filter(d => d.isDirty && pathOf(d.uri) !== this.mover?.file && this.typedHere(d)).map(d => [pathOf(d.uri), d.getText()])) : ''
         const [ok, data] = await this.storage.request(CONSOLE, this.manifest, this.unit, this.card, this.race, anew ? '1' : '', this.mover?.file ?? '', text, this.mover?.name ?? '', change, typed, JSON.stringify(this.played))
         if (String(ok) !== '1') throw new Error(String(data))
         return JSON.parse(data.toString('utf8'))

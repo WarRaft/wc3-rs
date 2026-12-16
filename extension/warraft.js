@@ -55,6 +55,7 @@ const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
 const {runWc3} = require('./project')
+const {pathOf} = require('./uris')
 
 
 /** The site: `wc3.warraft.url` (another for trying it locally). */
@@ -711,8 +712,8 @@ function registerWarRaft(context, pickManifest, binary) {
     const publishAsset = async arg => {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) && typeof arg.file === 'string' ? arg : null
         const uri = given ? Uri.file(given.file) : fileOf(arg)
-        if (!uri || uri.scheme !== 'file' || !/\.(mdx|mdl|blp|tga|dds)$/i.test(uri.fsPath)) throw new Stop('a model (.mdx .mdl) or a texture (.blp .tga .dds) on disk')
-        const file = uri.fsPath
+        if (!uri || uri.scheme !== 'file' || !/\.(mdx|mdl|blp|tga|dds)$/i.test(pathOf(uri))) throw new Stop('a model (.mdx .mdl) or a texture (.blp .tga .dds) on disk')
+        const file = pathOf(uri)
         out.show(true)
         log(`Publishing ${file} as an asset`)
         log('1. Signed in')

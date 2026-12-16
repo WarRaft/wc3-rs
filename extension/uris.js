@@ -6,7 +6,7 @@
  * and never puts one together itself: a path isn't a URI's path (on
  * Windows `d:\a` is `/d:/a`; VS Code finds no file system for a URI
  * without that leading slash), so a path on disk always goes through
- * `Uri.file`, and comes back by `fsPath`.
+ * `Uri.file`, and comes back by `pathOf`.
  *
  * | Scheme | What | Made by |
  * |---|---|---|
@@ -89,12 +89,12 @@ function textUri(file) {
 /** The piece of the custom script `script` (a `wc3obj:` URI) of the trigger `name`, or (`null`) the map's. */
 function pieceUri(script, name) {
     const file = (name === null ? 'Map Script' : name).replace(/[\\/:*?"<>|]/g, '_') + '.j'
-    return Uri.file(path.join(script.fsPath, file)).with({scheme: PIECE_SCHEME, query: name === null ? 'header' : `trigger=${encodeURIComponent(name)}`})
+    return Uri.file(path.join(pathOf(script), file)).with({scheme: PIECE_SCHEME, query: name === null ? 'header' : `trigger=${encodeURIComponent(name)}`})
 }
 
 /** The custom script a piece is of (its `wc3obj:` URI). @param {import('vscode').Uri} uri */
 function pieceScript(uri) {
-    return textUri(path.dirname(uri.fsPath))
+    return textUri(path.dirname(pathOf(uri)))
 }
 
 /**
@@ -139,6 +139,17 @@ const madeUri = src => viewUri(MADE_SCHEME, src, `/${path.posix.basename(src.pat
 const allSettingsUri = manifest => sibling(manifest, 'wc3 (all settings).bni').with({scheme: ALL_SETTINGS_SCHEME})
 const manifestOfSettings = uri => sibling(uri, 'wc3.bni').with({scheme: 'file'})
 
+/**
+ * The path a URI names, of whatever scheme: `fsPath`, which in a scheme
+ * that isn't `file` drops the server of a network folder
+ * (`\\server\share`), so nobody else asks for it.
+ *
+ * @param {import('vscode').Uri} [uri]
+ */
+function pathOf(uri) {
+    return uri?.authority && uri.scheme !== 'file' ? uri.with({scheme: 'file', query: '', fragment: ''}).fsPath : uri?.fsPath
+}
+
 /** The file named `name` beside `uri`, in its scheme. @param {import('vscode').Uri} uri @param {string} name */
 function sibling(uri, name) {
     return uri.with({path: path.posix.join(path.posix.dirname(uri.path), name)})
@@ -162,7 +173,7 @@ function hasPath(uri) {
  * @param {import('vscode').TextDocument} doc
  */
 function idOf(doc) {
-    return hasPath(doc.uri) ? doc.uri.fsPath : doc.uri.toString()
+    return hasPath(doc.uri) ? pathOf(doc.uri) : doc.uri.toString()
 }
 
 /**
@@ -179,5 +190,5 @@ module.exports = {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript, gameUri, gameFileOf,
     sourceOfView, builtUri, expandedUri, mergeUri, madeUri, allSettingsUri, manifestOfSettings,
-    sibling, withExtension, hasPath, idOf, uriOf,
+    sibling, withExtension, pathOf, hasPath, idOf, uriOf,
 }

@@ -41,7 +41,7 @@ const {kitHead, nonceOf, esc} = require('./webview-kit')
 const disk = require('./disk')
 const edit = require('./manifest-edit')
 const {applyText} = require('./project')
-const {MAP_SCHEME, mapOf, sibling, withExtension} = require('./uris')
+const {MAP_SCHEME, mapOf, sibling, withExtension, pathOf} = require('./uris')
 
 /**
  * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
@@ -198,7 +198,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
     const saveMip = async (uri, mip, png) => {
         const base = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
         const name = mip ? `${base}_mip${mip}.png` : `${base}.png`
-        const file = uri.scheme === MAP_SCHEME ? mapOf(uri.fsPath) : uri.scheme === 'file' ? uri.fsPath : null
+        const file = uri.scheme === MAP_SCHEME ? mapOf(pathOf(uri)) : uri.scheme === 'file' ? pathOf(uri) : null
         const target = await window.showSaveDialog({
             defaultUri: file ? Uri.file(path.join(path.dirname(file), name)) : undefined,
             filters: {'PNG image': ['png']},
@@ -299,7 +299,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             const preview = async () => {
                 try {
                     const data = await workspace.fs.readFile(uri)
-                    view.preview = await icons(uri.fsPath, await settingsText(), data)
+                    view.preview = await icons(pathOf(uri), await settingsText(), data)
                     webview.postMessage({type: 'icons', preview: view.preview})
                 } catch (e) {
                     webview.postMessage({type: 'icons', preview: {error: e instanceof Error ? e.message : String(e)}})
@@ -320,14 +320,14 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 try {
                     const data = await workspace.fs.readFile(uri)
                     ;(view.read ??= []).push(data.length)
-                    webview.postMessage({type: 'texture', size: data.length, texture: await texture(uri.fsPath, data)})
+                    webview.postMessage({type: 'texture', size: data.length, texture: await texture(pathOf(uri), data)})
                 } catch (e) {
                     webview.postMessage({type: 'error', message: e instanceof Error ? e.message : String(e)})
                 }
             }
             const fail = e => window.showErrorMessage(`WC3: ${e instanceof Error ? e.message : e}`)
             // On disk: the files themselves, or the map they're in.
-            const [file, settingsFile] = [uri, settingsUri].map(u => mapOf(u.fsPath) ?? u.fsPath)
+            const [file, settingsFile] = [uri, settingsUri].map(u => mapOf(pathOf(u)) ?? pathOf(u))
             const onDisk = changes => {
                 if (changes.some(c => c.kind !== 'deleted' && disk.touches(c, file))) load()
                 if (changes.some(c => disk.touches(c, settingsFile))) preview()
@@ -448,7 +448,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
         const todo = files
             .filter(f => path.posix.extname(f.path).slice(1).toLowerCase().replace('jpeg', 'jpg') !== target.ext)
             .map(from => ({from, to: withExtension(from, `.${target.ext}`)}))
-        const result = {converted: [], skipped: files.filter(f => !todo.some(t => t.from === f)).map(f => f.fsPath), failed: []}
+        const result = {converted: [], skipped: files.filter(f => !todo.some(t => t.from === f)).map(f => pathOf(f)), failed: []}
         const taken = []
         for (const t of todo) if (await exists(t.to)) taken.push(t)
         let existing = given.existing
@@ -464,13 +464,13 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 if (token.isCancellationRequested) break
                 progress.report({message: `${i + 1}/${todo.length} ${path.posix.basename(from.path)}`, increment: 100 / todo.length})
                 if (existing === 'skip' && taken.some(t => t.to.toString() === to.toString())) {
-                    result.skipped.push(from.fsPath)
+                    result.skipped.push(pathOf(from))
                     continue
                 }
                 try {
                     const data = await workspace.fs.readFile(from)
-                    await workspace.fs.writeFile(to, await convert(from.fsPath, target.ext, quality, mips, data))
-                    result.converted.push(to.fsPath)
+                    await workspace.fs.writeFile(to, await convert(pathOf(from), target.ext, quality, mips, data))
+                    result.converted.push(pathOf(to))
                 } catch (e) {
                     result.failed.push(`${workspace.asRelativePath(from)}: ${e instanceof Error ? e.message : e}`)
                 }
@@ -524,7 +524,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 if (token.isCancellationRequested) break
                 progress.report({message: `${i + 1}/${files.length} ${path.posix.basename(file.path)}`, increment: 100 / files.length})
                 try {
-                    const t = await texture(file.fsPath, await workspace.fs.readFile(file))
+                    const t = await texture(pathOf(file), await workspace.fs.readFile(file))
                     const mip = t.mips?.find(m => m.rgba?.length)
                     if (t.error || !mip) throw new Error(t.error || 'no picture in it')
                     const p = {width: mip.width, height: mip.height, rgba: mip.rgba}
@@ -534,7 +534,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                     const n = await writeCells(file, format, cells, !!given.overwrite)
                     if (n === null) continue
                     result.written += n
-                    result.sheets.push(file.fsPath)
+                    result.sheets.push(pathOf(file))
                 } catch (e) {
                     result.failed.push(`${workspace.asRelativePath(file)}: ${e instanceof Error ? e.message : e}`)
                 }

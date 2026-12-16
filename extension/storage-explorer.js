@@ -18,7 +18,7 @@
 const path = require('path')
 const {window, workspace, commands, Uri, EventEmitter, FileType, FileSystemError, ViewColumn} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {GAME_SCHEME, gameUri, gameFileOf} = require('./uris')
+const {GAME_SCHEME, gameUri, gameFileOf, pathOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -78,7 +78,7 @@ function registerStorageExplorer(context, storage, pickManifest) {
         if (!target) return null
         await workspace.fs.writeFile(target, data)
         window.setStatusBarMessage(`WC3: ${name} copied to ${workspace.asRelativePath(target)}`, 5000)
-        return target.fsPath
+        return pathOf(target)
     }
 
     async function open(manifest) {

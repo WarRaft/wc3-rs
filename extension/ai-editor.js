@@ -12,7 +12,7 @@
 const path = require('path')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {idOf, textUri} = require('./uris')
+const {idOf, textUri, pathOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -44,7 +44,7 @@ function registerAiEditor(context, query, QUERY) {
             window.showErrorMessage(`WC3: can't export the AI script: ${parsed.error ?? 'no answer from the server'}`)
             return null
         }
-        const file = document.uri.fsPath
+        const file = pathOf(document.uri)
         const target = to ? Uri.file(to) : await window.showSaveDialog({
             defaultUri: Uri.file(path.join(path.dirname(file), path.basename(file).replace(/\.wai$/i, '') + '.ai')),
             filters: {'AI script': ['ai']},
@@ -52,9 +52,9 @@ function registerAiEditor(context, query, QUERY) {
         })
         if (!target) return null
         await workspace.fs.writeFile(target, Buffer.from(parsed.script, 'utf8'))
-        state.exported = target.fsPath
-        window.setStatusBarMessage(`WC3: AI script exported to ${path.basename(target.fsPath)}`, 5000)
-        return target.fsPath
+        state.exported = pathOf(target)
+        window.setStatusBarMessage(`WC3: AI script exported to ${path.basename(pathOf(target))}`, 5000)
+        return pathOf(target)
     }
     const editor = {
         resolveCustomTextEditor(document, panel) {
@@ -72,7 +72,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             editors.set(document.uri.toString(), state)
             const send = () => {
                 state.shown = document.getText()
-                webview.postMessage({type: 'text', text: state.shown, file: path.basename(document.uri.fsPath)})
+                webview.postMessage({type: 'text', text: state.shown, file: path.basename(pathOf(document.uri))})
             }
             const changed = workspace.onDidChangeTextDocument(e => {
                 if (e.document === document && document.getText() !== state.shown) send()
@@ -127,7 +127,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
         }),
         commands.registerCommand('wc3.ai.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
-            if (file) commands.executeCommand('vscode.openWith', textUri(file.fsPath), 'wc3.ai')
+            if (file) commands.executeCommand('vscode.openWith', textUri(pathOf(file)), 'wc3.ai')
         }),
     )
     return editors

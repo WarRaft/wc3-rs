@@ -40,7 +40,7 @@ const {spawn} = require('child_process')
 const {window, workspace, commands, Uri, ProgressLocation, FileType} = require('vscode')
 
 const CATALOG = require('./rmbg-models.json')
-const {withExtension} = require('./uris')
+const {withExtension, pathOf} = require('./uris')
 
 /** This system's key in the catalog's runtimes. */
 const PLATFORM = `${process.platform}-${process.arch}`
@@ -151,7 +151,7 @@ const RUNTIME_LIBRARY = /^onnxruntime\/capi\/(lib)?onnxruntime(\.[\d.]+)?\.(dyli
  * @param {() => string | null} binary  the `wc3` binary
  */
 function registerBackgroundRemoval(context, binary) {
-    const home = path.join(context.globalStorageUri.fsPath, 'rmbg')
+    const home = path.join(pathOf(context.globalStorageUri), 'rmbg')
     const installedFile = path.join(home, 'installed.json')
     /** What's downloaded: file name → hash. */
     const installed = () => {
@@ -405,7 +405,7 @@ function registerBackgroundRemoval(context, binary) {
             const {m, pre, runtime, model} = await ready(cut.model)
             w ??= worker()
             const k = await key()
-            const request = {runtime, model, name: uri.fsPath, ...pre, ...cutRequest(cut), key: k, raw}
+            const request = {runtime, model, name: pathOf(uri), ...pre, ...cutRequest(cut), key: k, raw}
             // The bytes only when the mask isn't kept: the first time, and
             // after another network or a change to the file.
             let {head, data} = await w.ask(request, new Uint8Array())
@@ -494,16 +494,16 @@ function registerBackgroundRemoval(context, binary) {
                     if (token.isCancellationRequested) break
                     progress.report({message: `${i + 1}/${todo.length} ${path.posix.basename(from.path)}`, increment: 100 / todo.length})
                     if (existing === 'skip' && taken.some(t => t.to.toString() === to.toString())) {
-                        result.skipped.push(from.fsPath)
+                        result.skipped.push(pathOf(from))
                         continue
                     }
                     try {
                         const bytes = await workspace.fs.readFile(from)
-                        const request = {runtime, model, name: from.fsPath, ...pre, ...cutRequest(cutSettings())}
+                        const request = {runtime, model, name: pathOf(from), ...pre, ...cutRequest(cutSettings())}
                         const {head, data} = await w.ask(request, bytes)
                         if (head.error) throw new Error(head.error)
                         await workspace.fs.writeFile(to, data)
-                        result.written.push(to.fsPath)
+                        result.written.push(pathOf(to))
                     } catch (e) {
                         if (token.isCancellationRequested) break
                         result.failed.push(`${workspace.asRelativePath(from)}: ${e instanceof Error ? e.message : e}`)

@@ -15,6 +15,7 @@
 const fs = require('fs')
 const path = require('path')
 const {workspace, Disposable, RelativePattern, Uri} = require('vscode')
+const {pathOf} = require('./uris')
 
 /**
  * The sequence: the texts made of files (`wc3obj:`, a custom script's
@@ -112,8 +113,8 @@ async function flush() {
 }
 
 function came(uri, made) {
-    if (uri.scheme !== 'file' || IGNORED.test(uri.fsPath)) return
-    waiting.set(uri.fsPath, (waiting.get(uri.fsPath) ?? false) || made)
+    if (uri.scheme !== 'file' || IGNORED.test(pathOf(uri))) return
+    waiting.set(pathOf(uri), (waiting.get(pathOf(uri)) ?? false) || made)
     timer ??= setTimeout(() => {
         timer = null
         flush()

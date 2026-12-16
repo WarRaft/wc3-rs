@@ -15,6 +15,7 @@ const path = require('path')
 const {spawn} = require('child_process')
 const {workspace, Position, Range, WorkspaceEdit} = require('vscode')
 const {lineDiff} = require('./manifest-edit')
+const {pathOf} = require('./uris')
 
 const MANIFEST = 'wc3.bni'
 
@@ -44,7 +45,7 @@ function relative(project, file, up = false) {
 
 /** The project's files open with changes saved: what's run next reads the disk. @param {string} root */
 async function saveFiles(root) {
-    for (const d of workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(root + path.sep)) await d.save()
+    for (const d of workspace.textDocuments) if (d.isDirty && d.uri.scheme === 'file' && pathOf(d.uri).startsWith(root + path.sep)) await d.save()
 }
 
 /** `doc`'s text made `after`, by the smallest edit (`lineDiff`): a cursor elsewhere stays. */

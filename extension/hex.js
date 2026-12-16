@@ -13,6 +13,7 @@
 
 const path = require('path')
 const {Uri, window, workspace, commands, EventEmitter} = require('vscode')
+const {pathOf} = require('./uris')
 
 const VIEW = 'wc3.hex'
 
@@ -361,7 +362,7 @@ function registerHex(context) {
                         readonly = !!((await workspace.fs.stat(document.uri)).permissions & 1)
                     } catch {}
                     shown.set(key, {failure, document, panel})
-                    panel.webview.postMessage({type: 'bytes', data: new Uint8Array(document.data), readonly, failure, failedTitle: `Can't open ${path.basename(document.uri.fsPath)}: its bytes`})
+                    panel.webview.postMessage({type: 'bytes', data: new Uint8Array(document.data), readonly, failure, failedTitle: `Can't open ${path.basename(pathOf(document.uri))}: its bytes`})
                 } else if (m.type === 'pageError') {
                     shown.set(key, {...(shown.get(key) ?? {}), pageError: m.message})
                 } else if (m.type === 'side') {

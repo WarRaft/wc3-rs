@@ -14,7 +14,7 @@
 const path = require('path')
 const {window, workspace, EventEmitter, FileDecoration, ThemeColor, RelativePattern} = require('vscode')
 const {manifestOf} = require('./project')
-const {MAP_SCHEME} = require('./uris')
+const {MAP_SCHEME, pathOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -31,8 +31,8 @@ function registerLoadingBadges(context) {
         for (const folder of workspace.workspaceFolders ?? []) {
             const {uri} = folder
             const has = uri.scheme === MAP_SCHEME
-                ? manifestOf(path.dirname(uri.fsPath)) !== null
-                : uri.scheme === 'file' && (manifestOf(uri.fsPath) !== null || (await workspace.findFiles(new RelativePattern(folder, '**/wc3.bni'), null, 1)).length > 0)
+                ? manifestOf(path.dirname(pathOf(uri))) !== null
+                : uri.scheme === 'file' && (manifestOf(pathOf(uri)) !== null || (await workspace.findFiles(new RelativePattern(folder, '**/wc3.bni'), null, 1)).length > 0)
             if (has) found.add(uri.toString())
         }
         projects = found

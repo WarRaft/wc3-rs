@@ -25,7 +25,7 @@ const net = require('net')
 const os = require('os')
 const path = require('path')
 const {window, commands, Uri, ViewColumn} = require('vscode')
-const {textUri} = require('./uris')
+const {textUri, pathOf} = require('./uris')
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -176,15 +176,15 @@ function registerBridge(context, {modelViews, uiEditor}) {
     server.on('error', e => console.error(`wc3 bridge: ${e.message}`))
     // Where it is, for an MCP server VS Code didn't start.
     try {
-        fs.mkdirSync(context.globalStorageUri.fsPath, {recursive: true})
-        fs.writeFileSync(path.join(context.globalStorageUri.fsPath, 'bridge.json'), JSON.stringify({address, pid: process.pid}))
+        fs.mkdirSync(pathOf(context.globalStorageUri), {recursive: true})
+        fs.writeFileSync(path.join(pathOf(context.globalStorageUri), 'bridge.json'), JSON.stringify({address, pid: process.pid}))
     } catch {}
     context.subscriptions.push({
         dispose() {
             server.close()
             if (process.platform !== 'win32') fs.rmSync(address, {force: true})
             try {
-                const f = path.join(context.globalStorageUri.fsPath, 'bridge.json')
+                const f = path.join(pathOf(context.globalStorageUri), 'bridge.json')
                 if (JSON.parse(fs.readFileSync(f, 'utf8')).address === address) fs.rmSync(f)
             } catch {}
         },

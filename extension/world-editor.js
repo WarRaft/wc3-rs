@@ -26,7 +26,7 @@ const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
 const disk = require('./disk')
 const {manifests} = require('./project')
-const {OBJECTS_SCHEME, sibling, textUri} = require('./uris')
+const {OBJECTS_SCHEME, sibling, textUri, pathOf} = require('./uris')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -406,8 +406,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
             } else if (picked.create) {
                 const uri = editor.test?.create ? Uri.file(editor.test.create) : await window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, 'map')), saveLabel: 'Create root', title: 'A new folder to be a root of the map'})
                 if (uri) {
-                    fs.mkdirSync(uri.fsPath, {recursive: true})
-                    root = uri.fsPath
+                    fs.mkdirSync(pathOf(uri), {recursive: true})
+                    root = pathOf(uri)
                 }
             }
             if (!root) return
@@ -475,11 +475,11 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     // A text form (war3map.doo as text ...), or the map's strings, text
     // themselves (on disk, or inside the map).
     const followed = d => d.uri.scheme === OBJECTS_SCHEME || /\.wts$/i.test(d.uri.path)
-    const docOf = path => workspace.textDocuments.find(d => followed(d) && key(d.uri.fsPath) === key(path))
-    const editorOf = doc => followed(doc) && [...editors.values()].find(e => e.follow?.has(key(doc.uri.fsPath)))
+    const docOf = path => workspace.textDocuments.find(d => followed(d) && key(pathOf(d.uri)) === key(path))
+    const editorOf = doc => followed(doc) && [...editors.values()].find(e => e.follow?.has(key(pathOf(doc.uri))))
     const sendText = doc => {
         const e = editorOf(doc)
-        if (e?.child) e.child.stdin.write(frame(KIND.TEXT, doc.uri.fsPath, doc.getText()))
+        if (e?.child) e.child.stdin.write(frame(KIND.TEXT, pathOf(doc.uri), doc.getText()))
     }
     function follow(editor, pieces) {
         editor.follow = new Map(pieces.map(([, p]) => [key(p), p]))
@@ -506,7 +506,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         }),
         workspace.onDidCloseTextDocument(doc => {
             const e = editorOf(doc)
-            if (e?.child) e.child.stdin.write(frame(KIND.TEXT_CLOSED, doc.uri.fsPath))
+            if (e?.child) e.child.stdin.write(frame(KIND.TEXT_CLOSED, pathOf(doc.uri)))
         }),
     )
 
@@ -650,7 +650,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
             } else if (msg.type === 'importPick') {
                 // Files to import, from VS Code's dialog: each at war3mapImported\ and its name.
                 window.showOpenDialog({canSelectMany: true, openLabel: 'Import', title: 'Files to import into the map'}).then(uris => {
-                    for (const uri of uris ?? []) editor.child?.stdin.write(frame(KIND.IMPORT_ADD, uri.fsPath, ''))
+                    for (const uri of uris ?? []) editor.child?.stdin.write(frame(KIND.IMPORT_ADD, pathOf(uri), ''))
                 })
             } else if (msg.type === 'info') {
                 editor.info = msg.info
@@ -684,13 +684,13 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 const asked = msg.action === 'export'
                     ? window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, `war3map.${ext}`)), filters, saveLabel: 'Export', title: 'Export the object data'})
                     : window.showOpenDialog({canSelectMany: false, filters, openLabel: 'Import', title: "Import object data in place of the map's"}).then(u => u?.[0])
-                asked.then(uri => uri && panel.webview.postMessage({type: 'objectFile', action: msg.action, kind: msg.kind, path: uri.fsPath}))
+                asked.then(uri => uri && panel.webview.postMessage({type: 'objectFile', action: msg.action, kind: msg.kind, path: pathOf(uri)}))
             } else if (msg.type === 'pathingFile') {
                 // HiveWE's Export Pathing and Import Pathing: a PNG picture (or war3map.wpm).
                 const asked = msg.action === 'export'
                     ? window.showSaveDialog({defaultUri: Uri.file(path.join(editor.root, 'pathing_map.png')), filters: {'PNG image': ['png'], 'Pathing map': ['wpm']}, saveLabel: 'Export', title: 'Export the pathing map'})
                     : window.showOpenDialog({canSelectMany: false, defaultUri: Uri.file(editor.root), filters: {'Pathing image or WPM': ['png', 'tga', 'bmp', 'jpg', 'jpeg', 'gif', 'webp', 'wpm']}, openLabel: 'Import', title: 'Import pathing onto the map'}).then(u => u?.[0])
-                asked.then(uri => uri && panel.webview.postMessage({type: 'pathingFile', action: msg.action, path: uri.fsPath}))
+                asked.then(uri => uri && panel.webview.postMessage({type: 'pathingFile', action: msg.action, path: pathOf(uri)}))
             } else if (msg.type === 'openModel') {
                 // A model field's eye: the model (the project's game files, its roots over them) in the model viewer.
                 editor.openedModel = msg.name
@@ -719,7 +719,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     }
 
     const close = node => {
-        const root = node?.root ?? (node instanceof Uri ? path.dirname(node.fsPath) : null)
+        const root = node?.root ?? (node instanceof Uri ? path.dirname(pathOf(node)) : null)
         editors.get(root)?.panel.dispose()
     }
 
@@ -731,7 +731,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
             if (node) return []
             const found = await manifests()
             return found
-                .map(uri => path.dirname(uri.fsPath))
+                .map(uri => path.dirname(pathOf(uri)))
                 .sort((a, b) => byName(path.basename(a), path.basename(b)) || byName(a, b))
                 .map(root => ({root}))
         },

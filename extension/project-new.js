@@ -25,6 +25,7 @@ const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
 const edit = require('./manifest-edit')
 const {manifestOf, manifests, relative} = require('./project')
+const {pathOf} = require('./uris')
 
 /**
  * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
@@ -65,8 +66,8 @@ async function askGame(context) {
     const known = new Set(remembered(context))
     for (const f of await manifests(50)) {
         try {
-            for (const raw of edit.get(fs.readFileSync(f.fsPath, 'utf8'), 'project', 'game')) {
-                const g = path.resolve(path.dirname(f.fsPath), edit.unvalue(raw))
+            for (const raw of edit.get(fs.readFileSync(pathOf(f), 'utf8'), 'project', 'game')) {
+                const g = path.resolve(path.dirname(pathOf(f)), edit.unvalue(raw))
                 if (isGame(g)) known.add(g)
             }
         } catch {}
@@ -166,7 +167,7 @@ function mapStatus(map) {
 async function open(project) {
     const file = Uri.file(path.join(project, 'wc3.bni'))
     await window.showTextDocument(file)
-    const inside = (workspace.workspaceFolders ?? []).some(f => f.uri.scheme === 'file' && (project + path.sep).startsWith(f.uri.fsPath + path.sep))
+    const inside = (workspace.workspaceFolders ?? []).some(f => f.uri.scheme === 'file' && (project + path.sep).startsWith(pathOf(f.uri) + path.sep))
     if (!inside) {
         const choice = await window.showInformationMessage(`The project is in ${project}, not in this window's folders.`, 'Add to Workspace', 'Open Folder')
         if (choice === 'Add to Workspace') workspace.updateWorkspaceFolders(workspace.workspaceFolders?.length ?? 0, 0, {uri: Uri.file(project)})
@@ -214,7 +215,7 @@ function registerNewProject(context) {
      * @param {{game?: string | null}} [given]
      */
     const fromMap = async (uri, given = {}) => {
-        let map = uri instanceof Uri ? uri.fsPath : undefined
+        let map = uri instanceof Uri ? pathOf(uri) : undefined
         if (!map) {
             const picked = await window.showOpenDialog({canSelectMany: false, filters: {'Warcraft III map': ['w3x', 'w3m']}, title: 'The map to make a project of'})
             map = picked?.[0]?.fsPath
@@ -256,13 +257,13 @@ function registerNewProject(context) {
      * @param {import('vscode').Uri | string} target its wc3.bni, or a file in it
      */
     const setGame = async target => {
-        const at = target instanceof Uri ? target.fsPath : target
+        const at = target instanceof Uri ? pathOf(target) : target
         const manifest = at && manifestOf(at)
         if (!manifest) return false
         const game = await askGame(context)
         if (!game) return false
         const project = path.dirname(manifest)
-        const open = workspace.textDocuments.find(d => d.uri.fsPath === manifest)
+        const open = workspace.textDocuments.find(d => pathOf(d.uri) === manifest)
         if (open?.isDirty) await open.save()
         fs.writeFileSync(manifest, edit.set(fs.readFileSync(manifest, 'utf8'), 'project', 'game', [edit.value(relative(project, game))]))
         window.showInformationMessage(`WC3: the project's game is ${game}.`)
@@ -272,7 +273,7 @@ function registerNewProject(context) {
     context.subscriptions.push(
         commands.registerCommand('wc3.project.setGame', target => setGame(target).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         // From the Explorer: the folder right-clicked.
-        commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: given.fsPath} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
+        commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: pathOf(given)} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.project.fromMap', (uri, given) => fromMap(uri, given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
     )
 }

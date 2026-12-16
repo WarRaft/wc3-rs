@@ -18,7 +18,7 @@ const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {GAME_SCHEME, gameUri, gameFileOf, textUri} = require('./uris')
+const {GAME_SCHEME, gameUri, gameFileOf, textUri, pathOf} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -86,7 +86,7 @@ function registerModelViewer(context, binary) {
      * it went and what was left out, or why not.
      */
     async function exportModel(view, format, to) {
-        const file = view.document.uri.fsPath
+        const file = pathOf(view.document.uri)
         const base = file.replace(/\.(mdx|mdl)$/i, '')
         const target = to ? Uri.file(to) : await window.showSaveDialog({
             defaultUri: Uri.file(format === 'gltf' ? `${base}.glb` : `${base}_${format}.mdx`),
@@ -97,7 +97,7 @@ function registerModelViewer(context, binary) {
         const id = String(++next)
         const answer = await new Promise(resolve => {
             exports.set(id, resolve)
-            process().stdin.write(frame(EXPORT, id, file, format, Buffer.from(view.document.getText(), 'utf8'), target.fsPath))
+            process().stdin.write(frame(EXPORT, id, file, format, Buffer.from(view.document.getText(), 'utf8'), pathOf(target)))
         })
         if (!answer.ok) {
             window.showErrorMessage(`WC3: can't export ${path.basename(file)}: ${answer.data.toString('utf8')}`)
@@ -107,13 +107,13 @@ function registerModelViewer(context, binary) {
         // Its textures beside it (their paths in the model from the map's root).
         const written = []
         for (const t of answer.textures) {
-            const at = Uri.file(path.join(path.dirname(target.fsPath), t.path.split('\\').pop()))
+            const at = Uri.file(path.join(path.dirname(pathOf(target)), t.path.split('\\').pop()))
             await workspace.fs.writeFile(at, t.data)
-            written.push(at.fsPath)
+            written.push(pathOf(at))
         }
         const said = answer.notes.length ? `; ${answer.notes.join('; ')}` : ''
-        window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(target.fsPath)}${said}`, 8000)
-        return {ok: true, to: target.fsPath, bytes: answer.data.length, notes: answer.notes, textures: written}
+        window.setStatusBarMessage(`WC3: ${path.basename(file)} written as ${path.basename(pathOf(target))}${said}`, 8000)
+        return {ok: true, to: pathOf(target), bytes: answer.data.length, notes: answer.notes, textures: written}
     }
     let next = 0
 
@@ -127,7 +127,7 @@ function registerModelViewer(context, binary) {
         const before = document.getText()
         const answer = await new Promise(resolve => {
             edits.set(id, resolve)
-            process().stdin.write(frame(EDIT, id, document.uri.fsPath, JSON.stringify(ops), Buffer.from(before, 'utf8')))
+            process().stdin.write(frame(EDIT, id, pathOf(document.uri), JSON.stringify(ops), Buffer.from(before, 'utf8')))
         })
         if (!answer.ok) return {ok: false, error: answer.text}
         if (document.getText() !== before) return {ok: false, error: 'the text changed meanwhile: do it again'}
@@ -229,7 +229,7 @@ function registerModelViewer(context, binary) {
     function ask(view) {
         const id = String(++next)
         byId.set(id, view)
-        process().stdin.write(frame(VIEW, id, view.document.uri.fsPath, String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? []), view.graphics ?? ''))
+        process().stdin.write(frame(VIEW, id, pathOf(view.document.uri), String(view.sequence), String(CAP), Buffer.from(view.document.getText(), 'utf8'), view.at === null || view.at === undefined ? '' : String(view.at), view.tileset ?? '', JSON.stringify(view.layers ?? []), view.graphics ?? ''))
     }
 
     /**
@@ -239,9 +239,9 @@ function registerModelViewer(context, binary) {
      */
     async function openTexture(uri, name) {
         const game = uri.scheme === GAME_SCHEME ? gameFileOf(uri) : null
-        const root = game?.root || (manifestOf(uri.fsPath) && path.dirname(manifestOf(uri.fsPath)))
+        const root = game?.root || (manifestOf(pathOf(uri)) && path.dirname(manifestOf(pathOf(uri))))
         const rel = name.replace(/\\/g, '/')
-        const dir = path.dirname(uri.fsPath)
+        const dir = path.dirname(pathOf(uri))
         const found = [root && path.join(root, rel), game ? null : path.join(dir, rel), game ? null : path.join(dir, path.basename(rel))].find(f => f && fs.existsSync(f))
         if (found) return commands.executeCommand('vscode.open', Uri.file(found), {preview: false})
         if (!root) throw new Error("not beside the model, and the model isn't in a project (wc3.bni) to look in the game's files")
@@ -263,14 +263,14 @@ function registerModelViewer(context, binary) {
             const id = String(++next)
             const r = await new Promise(resolve => {
                 sounds.set(id, resolve)
-                process().stdin.write(frame(SOUND, id, view.document.uri.fsPath, msg.path))
+                process().stdin.write(frame(SOUND, id, pathOf(view.document.uri), msg.path))
             })
             panel.webview.postMessage(r.ok ? {type: 'soundData', path: msg.path, ok: true, bytes: new Uint8Array(r.data)} : {type: 'soundData', path: msg.path, ok: false, error: r.data.toString('utf8')})
         } else if (msg.type === 'framesStart') {
             // Where the frames go: a folder (or the tests' own).
             let dir = msg.to
             if (!dir) {
-                const picked = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, defaultUri: Uri.file(path.dirname(document.uri.fsPath)), openLabel: 'Write the frames here'})
+                const picked = await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, defaultUri: Uri.file(path.dirname(pathOf(document.uri))), openLabel: 'Write the frames here'})
                 dir = picked?.[0]?.fsPath
             }
             if (!dir) return
@@ -352,7 +352,7 @@ function registerModelViewer(context, binary) {
             const id = String(++next)
             const answer = await new Promise(resolve => {
                 exports.set(id, resolve)
-                process().stdin.write(frame(EXPORT, id, document.uri.fsPath, 'mdx', Buffer.from(document.getText(), 'utf8'), ''))
+                process().stdin.write(frame(EXPORT, id, pathOf(document.uri), 'mdx', Buffer.from(document.getText(), 'utf8'), ''))
             })
             panel.webview.postMessage(answer.ok ? {type: 'sanityModel', bytes: new Uint8Array(answer.data)} : {type: 'sanityModel', text: document.getText()})
         } else if (msg.type === 'openTexture') {
@@ -384,7 +384,7 @@ function registerModelViewer(context, binary) {
         // A viewer's page: the editor's, its VS Code API the panel's (by
         // its id), its scripts and styles in it (a frame of the page's own
         // isn't served the webview's files); no sanity test.
-        const inline = file => fs.readFileSync(path.join(media.fsPath, file), 'utf8').replace(/<\/(script|style)/gi, '<\\/$1')
+        const inline = file => fs.readFileSync(path.join(pathOf(media), file), 'utf8').replace(/<\/(script|style)/gi, '<\\/$1')
         const scripts = ['kit.js', 'editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'model.js']
         const page = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
@@ -624,7 +624,7 @@ ${viewerBody(asset, nonce)}</body></html>`
         commands.registerCommand('wc3.model.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
             if (!file) return
-            const target = /\.mdx$/i.test(file.fsPath) ? textUri(file.fsPath) : Uri.file(file.fsPath)
+            const target = /\.mdx$/i.test(pathOf(file)) ? textUri(pathOf(file)) : Uri.file(pathOf(file))
             return commands.executeCommand('vscode.openWith', target, 'wc3.model')
         }),
         // For the tests: what the page's mouse and panel do (`webview/model.js`'s `test`).

@@ -9,6 +9,7 @@
 
 const {commands, window, workspace, Range, Selection, TextEditorRevealType, Uri, ViewColumn, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {pathOf} = require('./uris')
 
 /** `viewer::FRAMES`, `viewer::SPRITE`. */
 const FRAMES = 17
@@ -83,7 +84,7 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
     }
 
     async request(shown, change = '') {
-        const [ok, data] = await this.storage.request(FRAMES, this.document.uri.fsPath, this.document.getText(), shown, this.race, change)
+        const [ok, data] = await this.storage.request(FRAMES, pathOf(this.document.uri), this.document.getText(), shown, this.race, change)
         if (String(ok) !== '1') throw new Error(String(data))
         return JSON.parse(data.toString('utf8'))
     }
@@ -114,18 +115,18 @@ ${['editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particle
                 this.race = m.race
                 return this.ask()
             case 'texture': {
-                const [ok, data] = await this.storage.request(this.storage.THUMB, this.document.uri.fsPath, '', m.file, '1024')
+                const [ok, data] = await this.storage.request(this.storage.THUMB, pathOf(this.document.uri), '', m.file, '1024')
                 return this.post({type: 'texture', file: m.file, data: String(ok) === '1' ? new Uint8Array(data) : null})
             }
             case 'sprite': {
-                const [ok, said, model] = await this.storage.request(SPRITE, this.document.uri.fsPath, m.sprite, m.file, '0', m.props.join(), String(m.variant), String(m.hour), '1024')
+                const [ok, said, model] = await this.storage.request(SPRITE, pathOf(this.document.uri), m.sprite, m.file, '0', m.props.join(), String(m.variant), String(m.hour), '1024')
                 const found = String(ok) === '1'
                 const info = found ? JSON.parse(said.toString('utf8')) : {error: String(said)}
                 this.sprites[m.file] = {...info, camera: !!info.camera}
                 return this.post({type: 'sprite', key: m.key, info, model: found ? new Uint8Array(model) : null})
             }
             case 'font': {
-                const [ok, data] = await this.storage.request(this.storage.READ, this.document.uri.fsPath, '', m.file, '')
+                const [ok, data] = await this.storage.request(this.storage.READ, pathOf(this.document.uri), '', m.file, '')
                 return this.post({type: 'font', file: m.file, data: String(ok) === '1' ? new Uint8Array(data) : null})
             }
             case 'reveal':

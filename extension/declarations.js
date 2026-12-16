@@ -27,13 +27,14 @@ const fs = require('fs')
 const path = require('path')
 const {commands, window, workspace} = require('vscode')
 const {encode} = require('./protocol')
+const {pathOf} = require('./uris')
 
 const BATCH = 500
 const HOUR = 60 * 60 * 1000
 
 /** @param {import('vscode').ExtensionContext} context */
 function declarationsFile(context) {
-    return path.join(context.globalStorageUri.fsPath, 'declarations.json')
+    return path.join(pathOf(context.globalStorageUri), 'declarations.json')
 }
 
 function site() {
