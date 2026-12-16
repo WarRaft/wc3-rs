@@ -180,6 +180,7 @@ const EditorCamera = (() => {
             this.vertical = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.vertical - dy * 0.0025))
         }
 
+        /** Farther by `delta` (a wheel's `deltaY`: turned away from you, up, is below 0: nearer, as in World Editor). */
         zoom(delta) {
             this.distance = Math.max(0.5, Math.min(1000, this.distance * Math.pow(0.999, -delta)))
         }

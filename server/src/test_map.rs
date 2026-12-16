@@ -115,7 +115,8 @@ pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, S
 /// wc3-run, where it is: `WC3_RUN`, else `wc3-run` on the `PATH`, in
 /// `/usr/local/bin` or `/opt/homebrew/bin`, else our own place for it,
 /// `~/Library/Application Support/wc3/wc3-run` (macOS) or
-/// `~/.local/share/wc3/wc3-run`.
+/// `~/.local/share/wc3/wc3-run`: where wc3-launcher leaves a script that
+/// runs its own with its settings (its `tools.rs`).
 pub fn find_wc3_run(home: &Path, macos: bool) -> Option<PathBuf> {
     find_tool("wc3-run", "WC3_RUN", home, macos)
 }
@@ -191,7 +192,7 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
             let version = game_dll_version(game).map_or("no Game.dll".into(), |v| format!("Game.dll {}.{}.{}.{}", v[0], v[1], v[2], v[3]));
             return Err(format!("{}: {version}; Test Map runs Warcraft III 1.26a (wc3-run)", game.display()));
         }
-        let run = find_wc3_run(home, macos).ok_or("wc3-run isn't found: WC3_RUN, the PATH, or ~/Library/Application Support/wc3/wc3-run")?;
+        let run = find_wc3_run(home, macos).ok_or("wc3-run isn't found. It comes with WarRaft's launcher: start the launcher once (github.com/WarRaft/wc3-launcher/releases) and it's found here; or put wc3-run on the PATH, or its path in WC3_RUN")?;
         vec![run.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
     };
     if project.test.window.unwrap_or(!windows) {

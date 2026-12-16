@@ -243,7 +243,7 @@
     })
     canvas.addEventListener('wheel', e => {
         e.preventDefault()
-        camera.zoom(-e.deltaY)
+        camera.zoom(e.deltaY)
     }, {passive: false})
     window.addEventListener('keydown', e => {
         // A pick on the map for a trigger's parameter: Esc gives it up.

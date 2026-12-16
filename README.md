@@ -575,7 +575,9 @@ by frame (`UiEditor.gesture`).
   game=` when none, else `[test] game=`.
 - **wc3-run is found** as `WC3_RUN`, on `PATH`, `/usr/local/bin`,
   `/opt/homebrew/bin`, else `~/Library/Application Support/wc3/wc3-run` or
-  `~/.local/share/wc3/wc3-run` (`find_wc3_run`).
+  `~/.local/share/wc3/wc3-run` (`find_wc3_run`): there wc3-launcher, once
+  started, leaves a script that runs its own wc3-run with its settings
+  (the game's options, its graphics).
 - **A game configuration** (`.wgc`, `wgc.rs`; ChiefOfGxBxL's
   WC3MapSpecification `GameConfiguration/1.md`, XGM's "wgc file format"):
   with any of `player<N>`, `speed`, `fog`, `victory`, Test Map writes
