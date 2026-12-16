@@ -57,12 +57,8 @@ const GAMES = 'wc3.games'
 const remembered = context => (context.globalState.get(GAMES) ?? []).filter(isGame)
 const remember = (context, game) => context.globalState.update(GAMES, [game, ...remembered(context).filter(g => g !== game)].slice(0, 20))
 
-/**
- * The game's folder: one remembered or another project of the workspace
- * names, another (picked, and checked that it is one), or none for now.
- * @returns {Promise<string | null | undefined>} undefined: cancelled
- */
-async function askGame(context) {
+/** The games known: those remembered, and those the workspace's projects name. @returns {Promise<string[]>} */
+async function knownGames(context) {
     const known = new Set(remembered(context))
     for (const f of await manifests(50)) {
         try {
@@ -72,13 +68,22 @@ async function askGame(context) {
             }
         } catch {}
     }
+    return [...known]
+}
+
+/**
+ * The game's folder: one known, another (picked, and checked that it is
+ * one), or none for now.
+ * @returns {Promise<string | null | undefined>} undefined: cancelled
+ */
+async function askGame(context, title = 'The game the project is for') {
     const items = [
-        ...[...known].map(g => ({label: `$(folder) ${path.basename(g)}`, description: g, game: g})),
+        ...(await knownGames(context)).map(g => ({label: `$(folder) ${path.basename(g)}`, description: g, game: g})),
         {label: '$(folder-opened) Choose the Game\'s Folder…', description: 'Warcraft III 1.26, a Reforged install, UjAPI …', pick: true},
         {label: '$(circle-slash) Later', description: 'game= in wc3.bni, when you have it', game: null},
     ]
     for (;;) {
-        const picked = await window.showQuickPick(items, {title: 'The game the project is for', placeHolder: 'Its files are under the map\'s'})
+        const picked = await window.showQuickPick(items, {title, placeHolder: 'Its files are under the map\'s'})
         if (!picked) return undefined
         if (!picked.pick) {
             if (picked.game) await remember(context, picked.game)
@@ -278,4 +283,4 @@ function registerNewProject(context) {
     )
 }
 
-module.exports = {registerNewProject, manifest, mapStatus, isGame, backUp}
+module.exports = {registerNewProject, manifest, mapStatus, isGame, knownGames, askGame, backUp}

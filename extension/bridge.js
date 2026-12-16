@@ -25,7 +25,7 @@ const net = require('net')
 const os = require('os')
 const path = require('path')
 const {window, commands, Uri, ViewColumn} = require('vscode')
-const {textUri, pathOf} = require('./uris')
+const {modelUri, pathOf} = require('./uris')
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -59,7 +59,7 @@ function registerBridge(context, {modelViews, uiEditor}) {
         if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
         const out = path.resolve(req.out ?? path.dirname(file))
         fs.mkdirSync(out, {recursive: true})
-        const uri = /\.mdx$/i.test(file) ? textUri(file) : Uri.file(file)
+        const uri = modelUri(file)
         const key = uri.toString()
         const opened = !modelViews.has(key)
         await commands.executeCommand('vscode.openWith', uri, 'wc3.model', {viewColumn: ViewColumn.Beside, preserveFocus: true, preview: false})

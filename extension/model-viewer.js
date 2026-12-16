@@ -18,7 +18,7 @@ const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {GAME_SCHEME, gameUri, gameFileOf, textUri, pathOf} = require('./uris')
+const {GAME_SCHEME, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -624,8 +624,7 @@ ${viewerBody(asset, nonce)}</body></html>`
         commands.registerCommand('wc3.model.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
             if (!file) return
-            const target = /\.mdx$/i.test(pathOf(file)) ? textUri(pathOf(file)) : Uri.file(pathOf(file))
-            return commands.executeCommand('vscode.openWith', target, 'wc3.model')
+            return commands.executeCommand('vscode.openWith', modelUri(pathOf(file)), 'wc3.model')
         }),
         // For the tests: what the page's mouse and panel do (`webview/model.js`'s `test`).
         commands.registerCommand('wc3.model.test', ({uri, ...what}) => {

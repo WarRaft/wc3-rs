@@ -86,6 +86,11 @@ function textUri(file) {
     return Uri.file(file).with({scheme: OBJECTS_SCHEME})
 }
 
+/** What the model viewer opens of a model's file: a `.mdx`'s text (the file itself is binary), a `.mdl` as it is. @param {string} file */
+function modelUri(file) {
+    return /\.mdx$/i.test(file) ? textUri(file) : fileUri(file)
+}
+
 /** The piece of the custom script `script` (a `wc3obj:` URI) of the trigger `name`, or (`null`) the map's. */
 function pieceUri(script, name) {
     const file = (name === null ? 'Map Script' : name).replace(/[\\/:*?"<>|]/g, '_') + '.j'
@@ -188,7 +193,7 @@ function uriOf(id) {
 
 module.exports = {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
-    MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript, gameUri, gameFileOf,
+    MAP_NAME, mapOf, fileUri, mapUri, textUri, modelUri, pieceUri, pieceScript, gameUri, gameFileOf,
     sourceOfView, builtUri, expandedUri, mergeUri, madeUri, allSettingsUri, manifestOfSettings,
     sibling, withExtension, pathOf, hasPath, idOf, uriOf,
 }

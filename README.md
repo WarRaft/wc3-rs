@@ -111,7 +111,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 |---|---|
 | Files changed on disk | the extension's `disk.js`; the server's `Workspace::disk_changed`; the World Editor's `Session::disk_changed` |
 | A project found, its paths written, its files saved, `wc3` run once for an answer (`runWc3`), a text changed by the smallest edit (`applyText`) | `project.js` |
-| Addresses in VS Code (`Uri`s): our schemes' names, every URI of them made and taken apart, a path's URI and back, the server's ids, the map a path is in | `uris.js`; nobody else writes a scheme's name, `.with({scheme})` `Uri.from`, or asks a URI for its `fsPath` (`pathOf`): a path isn't a URI's path (Windows: `d:\a` is `/d:/a`), and `fsPath` drops a network folder's server outside `file` |
+| Addresses in VS Code (`Uri`s): our schemes' names, every URI of them made and taken apart, a path's URI and back, the server's ids, the map a path is in | `uris.js` (what the model viewer opens of a model's file: `modelUri`, a `.mdx` its text); nobody else writes a scheme's name, `.with({scheme})` `Uri.from`, or asks a URI for its `fsPath` (`pathOf`): a path isn't a URI's path (Windows: `d:\a` is `/d:/a`), and `fsPath` drops a network folder's server outside `file` |
 | `wc3.bni`'s text (and a picture's `.bni`): read, a setting changed, a value quoted | `manifest-edit.js`; as the project reads it, `server/src/project.rs` |
 | `[map] root=` lines | `roots.js`; from Rust, `project.rs` (`add_root_after`, `listfile_root`) |
 | Which project a command is about | `pickManifest` (`extension.js`) |
@@ -1117,7 +1117,7 @@ Status: 1 plain JASS done (2026-12-05, `[build] vm=1`); 2 vJASS and Zinc
 from the IR done (2026-12-06; `ExecuteFunc` the game's, by name); a map of
 its program alone (`[build] script=jvm`, no `war3map.j`: wc3-run gives the
 game the program's declarations) done 2026-12-08;
-3 debugging from the editor: next.
+3 debugging from the editor done ("Debug the Map", [Test Map](#reference-test-map)).
 
 - **jvm's natives declared by none** (`server/src/jvm.rs`): a project
   with a build for jvm (`[build] script=jvm`) has jvm's declarations

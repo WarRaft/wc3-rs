@@ -55,7 +55,8 @@ const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
 const {runWc3} = require('./project')
-const {pathOf} = require('./uris')
+const {knownGames, askGame} = require('./project-new')
+const {modelUri, pathOf} = require('./uris')
 
 
 /** The site: `wc3.warraft.url` (another for trying it locally). */
@@ -451,7 +452,10 @@ function registerWarRaft(context, pickManifest, binary) {
      * the game of a project picked (as its storage explorer opens it, a
      * model with the game's textures); one uploaded downloaded into a
      * folder of its own, a model with the textures uploaded with it
-     * (named `<key>.<ext>`, as it names them), and opened. Only the site
+     * (named `<key>.<ext>`, as it names them) and the post's other models
+     * and textures (files attached, not assets: by their names), and
+     * opened. The game's textures a model names come from the game known
+     * (asked when there are several), written as that folder's `wc3.bni`. Only the site
      * set (`wc3.warraft.url`): a link to another isn't followed.
      * `{post, manifest}`: a script's (its project).
      */
@@ -462,7 +466,10 @@ function registerWarRaft(context, pickManifest, binary) {
         const p = got.post ?? got
         const kind = p.tags?.some(t => t.id === 'model') ? 'model' : p.tags?.some(t => t.id === 'texture') ? 'texture' : null
         if (!kind) throw new Stop(`${p.title ?? post}: not a model's or a texture's post`)
-        const file = (p.files ?? []).find(f => f.asset) ?? p.files?.[0]
+        const files = (p.files ?? []).filter(f => !f.gone && !f.replaced_by)
+        const ofKind = files.filter(f => (kind === 'model' ? /\.(mdx|mdl)$/i : /\.(blp|tga|dds)$/i).test(f.name))
+        // The model itself before its portrait.
+        const file = ofKind.find(f => f.asset) ?? ofKind.find(f => !/_portrait\.\w+$/i.test(f.name)) ?? ofKind[0] ?? files.find(f => f.game)
         // The game's: from the user's own game.
         if (file?.game || (!file && p.gamepaths?.length)) {
             const gamepath = (p.text.match(/<gamepath>([^<]+)<\/gamepath>/) ?? [])[1]
@@ -472,7 +479,7 @@ function registerWarRaft(context, pickManifest, binary) {
             await commands.executeCommand('wc3.storage.openFile', {root: path.dirname(m), graphics: '', name: gamepath.trim()})
             return {opened: gamepath.trim(), from: 'game'}
         }
-        if (!file) throw new Stop(`${p.title ?? post}: no file`)
+        if (!file) throw new Stop(`${p.title ?? post}: no ${kind}'s file in it`)
         const dir = path.join(os.tmpdir(), 'wc3-warraft', post)
         fs.mkdirSync(dir, {recursive: true})
         const bytes = async url => {
@@ -480,16 +487,28 @@ function registerWarRaft(context, pickManifest, binary) {
             if (!r.ok) throw new Error(`${url}: ${r.status}`)
             return Buffer.from(await r.arrayBuffer())
         }
-        const at = path.join(dir, file.name)
+        // A name is the site's word: never a path out of the folder.
+        const place = f => path.join(dir, path.win32.basename(f.name))
+        const at = place(file)
         fs.writeFileSync(at, await bytes(file.url))
+        if (kind === 'model') {
+            for (const f of files) {
+                if (f !== file && !f.asset && !f.game && /\.(mdx|mdl|blp|tga|dds)$/i.test(f.name)) fs.writeFileSync(place(f), await bytes(f.url))
+            }
+        }
         for (const t of p.textures ?? []) {
             if (!t.file || !t.key) continue
             const ext = path.extname(t.file.name) || '.blp'
             fs.writeFileSync(path.join(dir, `${t.key}${ext.toLowerCase()}`), await bytes(t.file.url))
         }
-        const uri = Uri.file(at)
-        if (kind === 'model') await commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false})
-        else await commands.executeCommand('vscode.open', uri, {preview: false})
+        const own = path.join(dir, 'wc3.bni')
+        if (kind === 'model' && !fs.existsSync(own)) {
+            const known = await knownGames(context)
+            const game = known.length === 1 ? known[0] : await askGame(context, `The game whose textures ${file.name} uses`)
+            if (game) fs.writeFileSync(own, `[project]\ngame=${edit.value(game)}\n`)
+        }
+        if (kind === 'model') await commands.executeCommand('vscode.openWith', modelUri(at), 'wc3.model', {preview: false})
+        else await commands.executeCommand('vscode.open', Uri.file(at), {preview: false})
         return {opened: at, from: 'site'}
     }
 
