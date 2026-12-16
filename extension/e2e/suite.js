@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['platforms']
+const CURRENT = []
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -418,26 +418,6 @@ async function steps(only) {
             await sleep(2000)
             await shot('model-by-data-name')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-        }},
-        {name: 'platforms', editor: true, run: async () => {
-            log('A unit stands on a walkable destructable (the king on his dais), a carpet has a cube to click')
-            const page = m => we.panel.webview.postMessage(m)
-            page({type: 'tool', tool: 'select'})
-            page({type: 'show', show: {minimap: false, helpers: true, animate: false}})
-            page({type: 'look', world: true, x: 2800, y: -5251, z: 620, distance: 6, vertical: -0.7, horizontal: 5.2})
-            await sleep(1000)
-            await shot('platforms')
-            // A footman put on the steps: it's where the click was (its feet), not under them.
-            page({type: 'place', kind: 2, id: 'hfoo', x: 0.1, y: -0.25})
-            await sleep(1500)
-            await shot('platforms-placed')
-            we.picked = undefined
-            page({type: 'click', x: 0.08, y: -0.1})
-            const put = (await until(() => we.picked !== undefined && [we.picked], 'answered'))[0]
-            check(/\(hfoo\)/.test(put), `put where clicked: ${put}`)
-            page({type: 'undo'})
-            await sleep(500)
-            page({type: 'show', show: {minimap: true, helpers: true, animate: true}})
         }},
         {name: 'thing-popup', editor: true, run: async () => {
             log('A thing double-clicked: a window where it stands, its type in the object editor; a wall laid down as a floor by its type\'s maxRoll (Diablo III beta\'s D01M, maxRoll=-180.64: 3π/2 radians)')

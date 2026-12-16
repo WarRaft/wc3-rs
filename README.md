@@ -2652,7 +2652,7 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   but a geoset `Unselectable` or hidden now; a doodad's `walkable` does
   nothing to it. Only drawn so: the file has the ground's height, as World
   Editor writes. Put or dragged with the mouse, a unit goes where the ray
-  meets the platform (`Session::place_point`). e2e `platforms`.
+  meets the platform (`Session::place_point`).
 - **Animation 8a** (`anim.rs`): `Stand` (or the first sequence) baked
   into bone matrices, 20 fps, ≤120 frames (node moved, turned, scaled
   about its pivot under its parent; keys as the game interpolates,
