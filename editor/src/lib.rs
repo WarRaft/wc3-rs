@@ -256,8 +256,8 @@ impl Editor {
                     }
                 }
             }
-            ClientMsg::Pick { origin, dir, helpers, after } => {
-                let picked = session.as_ref().map(|s| s.pick(origin, dir, helpers, after)).unwrap_or_default();
+            ClientMsg::Pick { origin, dir, helpers, after, pose } => {
+                let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
             edit => {
@@ -305,7 +305,7 @@ impl Editor {
                     ClientMsg::ConstantsAsk { book } => crate::constants::Book::of(book).map(|b| vec![s.constants_msg(b)]).unwrap_or_default(),
                     ClientMsg::ConstantSet { book, id, value } => crate::constants::Book::of(book).map(|b| s.constant_set(b, &id, &value)).unwrap_or_default(),
                     ClientMsg::Paste { origin, dir } => s.paste(origin, dir),
-                    ClientMsg::MapName { kind, index, origin, dir } => vec![s.map_name(&kind, index, origin, dir)],
+                    ClientMsg::MapName { kind, index, origin, dir, pose } => vec![s.map_name(&kind, index, origin, dir, &pose)],
                     ClientMsg::SoundFiles => vec![ServerMsg::SoundFiles(s.sound_files())],
                     ClientMsg::InfoAsk => vec![s.info_msg()],
                     ClientMsg::InfoSet { field, value } => s.info_set(&field, &value),

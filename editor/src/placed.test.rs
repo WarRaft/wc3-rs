@@ -240,9 +240,74 @@ fn click_helpers_pick_what_has_no_mesh_the_inner_first() {
     let layer = &cubes.geosets[0].layers[0];
     assert_eq!((layer.filter_mode, layer.alpha), (2, 96.0 / 255.0));
     let down = [0.0, 0.0, -1.0];
-    let at = |x: f32, y: f32, helpers| o.hits([x, y, 30.0], down, helpers).iter().map(|t| t.index).collect::<Vec<_>>();
+    let at = |x: f32, y: f32, helpers| o.hits([x, y, 30.0], down, &Pose::default(), helpers).iter().map(|t| t.index).collect::<Vec<_>>();
     assert_eq!(at(1.0, 1.0, true), [0, 1], "the small one within the huge one");
     assert_eq!(at(3.0, 1.0, true), [2, 1], "one whose model isn't there");
     assert_eq!(at(1.6, 1.6, true), [1], "the huge one alone");
     assert!(at(1.0, 1.0, false).is_empty(), "the cubes not shown");
+}
+
+/// What's animated is clicked where it's drawn now, not where its model has
+/// it at rest: a bone that moves it, one turned to the camera, a geoset
+/// hidden at the moment, each at its own place in the loop.
+#[test]
+fn an_animated_thing_is_picked_as_its_drawn_now() {
+    let bone = |x: f32, kind: f32| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, kind, 0.0, 0.0, 0.0];
+    let quad = |skin: u8| Geoset {
+        positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        skin: [skin, 0, 0, 0, 255, 0, 0, 0].repeat(4),
+        ..Default::default()
+    };
+    // Two frames, one a second: at 0, then 10 to the right; its alpha 1 at
+    // both.
+    let anim = |frames: [[f32; 16]; 2], alpha: [f32; 2]| {
+        let row = |k: usize| frames[k].into_iter().chain([1.0, 1.0, 1.0, alpha[k]]);
+        Some(crate::anim::Baked { bones: 1, geosets: 1, texanims: 0, frames: 2, fps: 1.0, matrices: row(0).chain(row(1)).collect() })
+    };
+    let objects = |anim, loop_at: f32| {
+        let mut instances = vec![0.0; INSTANCE];
+        instances[4..7].copy_from_slice(&[1.0; 3]);
+        instances[18] = loop_at;
+        let m = Model { geosets: vec![quad(0)], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances, anim, ..Default::default() };
+        let reach = vec![Reach::of(&m)];
+        Objects { models: vec![m], reach, things: vec![Thing { kind: Kind::Doodad, id: Rawcode(*b"LTlt"), index: 0, player: None, world: [0.0; 3], model: 0, instance: 0, helper: None }], ..Default::default() }
+    };
+    let pose = |time: f32| Pose { time, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0], ..Default::default() };
+    let down = |o: &Objects, x: f32, pose: Pose| !o.hits([x, 0.5, 9.0], [0.0, 0.0, -1.0], &pose, true).is_empty();
+    let o = objects(anim([bone(0.0, 0.0), bone(10.0, 0.0)], [1.0; 2]), 0.0);
+    assert!(down(&o, 0.0, pose(0.0)) && !down(&o, 10.0, pose(0.0)));
+    assert!(!down(&o, 0.0, pose(1.0)) && down(&o, 10.0, pose(1.0)));
+    assert!(down(&o, 5.0, pose(0.5)), "between two frames");
+    assert!(down(&o, 10.0, pose(7.0)), "round the loop");
+    assert!(down(&o, 0.0, Pose { still: true, ..pose(1.0) }), "not animated: the first frame");
+    let o = objects(anim([bone(0.0, 0.0), bone(10.0, 0.0)], [1.0; 2]), 0.5);
+    assert!(down(&o, 10.0, pose(0.0)), "half a loop on");
+    let o = objects(anim([bone(0.0, 0.0), bone(0.0, 0.0)], [1.0, 0.0]), 0.0);
+    assert!(down(&o, 0.0, pose(0.0)) && !down(&o, 0.0, pose(1.0)), "hidden now");
+    // A billboard: flat on the ground in its model (its z its up), its x to
+    // the camera and its y to the camera's right.
+    let o = objects(anim([bone(0.0, 1.0), bone(0.0, 1.0)], [1.0; 2]), 0.0);
+    let up = Pose { right: [1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0], forward: [0.0, 0.0, -1.0], ..pose(0.0) };
+    let from_front = |p| !o.hits([0.5, -9.0, 0.5], [0.0, 1.0, 0.0], &p, true).is_empty();
+    assert!(from_front(up) && !down(&o, 0.0, up), "its x up to a camera over it: on its edge from there");
+}
+
+/// A unit's box hides nothing in it, but a wall seen in that box does: what's
+/// behind the wall comes after it.
+#[test]
+fn nothing_behind_a_surface_before_it() {
+    let model = |scale: f32, z: f32, size: [f32; 3], at: f32| {
+        let mut instances = vec![0.0; INSTANCE];
+        instances[..7].copy_from_slice(&[0.0, 0.0, z, 0.0, scale, scale, scale]);
+        let [x, y, h] = size;
+        Model { geosets: vec![Geoset { positions: vec![-x, -y, at, x, -y, at, 0.0, y, at], indices: vec![0, 1, 2], ..Default::default() }], min: [-x, -y, 0.0], max: [x, y, h], instances, ..Default::default() }
+    };
+    let thing = |kind, model| Thing { kind, id: Rawcode(*b"LTlt"), index: model, player: None, world: [0.0; 3], model, instance: 0, helper: None };
+    // A unit's box to 10 high, a wall's top at 5 in it, an item's small box under that.
+    let models = vec![model(1.0, 0.0, [3.0, 3.0, 10.0], 0.0), model(1.0, 0.0, [20.0, 20.0, 5.0], 5.0), model(1.0, 1.0, [1.0, 1.0, 1.0], 0.0)];
+    let o = |things| Objects { models: models.clone(), things, ..Default::default() };
+    let order = |o: &Objects| o.hits([0.0, 0.0, 30.0], [0.0, 0.0, -1.0], &Pose::default(), true).iter().map(|t| t.index).collect::<Vec<_>>();
+    assert_eq!(order(&o(vec![thing(Kind::Unit, 0), thing(Kind::Doodad, 1), thing(Kind::Item, 2)])), [0, 1, 2]);
+    assert_eq!(order(&o(vec![thing(Kind::Unit, 0), thing(Kind::Item, 2)])), [2, 0], "no wall: the one in the box");
 }

@@ -2617,7 +2617,14 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   (a negative scale) inside out. Picking (`Objects::hits`): the box first, then
   a doodad's or destructable's triangles (through an arch's opening what's
   behind is met), a unit's or item's box, a click helper's cube; nearest
-  first, but the smaller ones within it before it. A click again at the
+  first, but the smaller ones within it before it (never one behind a
+  surface met). What's animated is met **as it's drawn** (`placed::Posed`,
+  the shader's `skinned` and `facing` in Rust: keep the two the same): the
+  click brings a `Pose` (the last picture's time, still or not, the
+  camera's axes), a thing's place in its loop is its instance's float 18,
+  a geoset hidden now isn't met; the box first tried is of the whole
+  animation (`Reach`, made once a model). e2e `click-poses` (a grid of
+  clicks with the animations held, `freeze`). A click again at the
   same place (the camera not moved) picks the next there, inner to outer,
   then the first again (`Pick`'s `after`; the bar says `2 of 5 here`); a
   double click doesn't go on to the next.

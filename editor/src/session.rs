@@ -3908,7 +3908,7 @@ impl Session {
     /// names it), the region over the point it meets (`gg_rct_` and its
     /// name as an identifier), camera `index` (`gg_cam_`). None, said, for
     /// something of another kind or nothing.
-    pub fn map_name(&self, kind: &str, index: i32, origin: [f32; 3], dir: [f32; 3]) -> ServerMsg {
+    pub fn map_name(&self, kind: &str, index: i32, origin: [f32; 3], dir: [f32; 3], pose: &crate::placed::Pose) -> ServerMsg {
         let answer = |name: String, said: String| ServerMsg::MapName { kind: kind.to_string(), name, said };
         let ident = wtg_rs::jass::ident;
         match kind {
@@ -3926,7 +3926,7 @@ impl Session {
             }
             "unit" | "item" | "destructable" => {
                 // One of the kind wanted, though it's behind another.
-                let met = self.objects.as_ref().map(|o| o.hits(origin, dir, true)).unwrap_or_default();
+                let met = self.objects.as_ref().map(|o| o.hits(origin, dir, pose, true)).unwrap_or_default();
                 let wanted = |t: &&&crate::placed::Thing| match t.kind {
                     w3abdhqtu_rs::Kind::Unit => kind == "unit" && t.id.to_string() != crate::placed::START_LOCATION,
                     w3abdhqtu_rs::Kind::Item => kind == "item",
@@ -3963,7 +3963,7 @@ impl Session {
     /// [`hits`](crate::placed::Objects::hits) (with the click `helpers` if
     /// they're shown), or the one after thing `after` (its file, index)
     /// when that's there, the first again after the last.
-    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)>) -> PickedMsg {
+    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], pose: &crate::placed::Pose, helpers: bool, after: Option<(u8, u32)>) -> PickedMsg {
         let ground = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir));
         // ` · in Region A, Region B`, the regions over a point.
         let in_regions = |x: f32, y: f32| {
@@ -3971,7 +3971,7 @@ impl Session {
             if regions.is_empty() { String::new() } else { format!(" · in {}", regions.join(", ")) }
         };
         let file_of = |t: &crate::placed::Thing| !matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) as u8;
-        let met = self.objects.as_ref().map(|o| o.hits(origin, dir, helpers)).unwrap_or_default();
+        let met = self.objects.as_ref().map(|o| o.hits(origin, dir, pose, helpers)).unwrap_or_default();
         let nth = after.and_then(|a| met.iter().position(|t| (file_of(t), t.index as u32) == a)).map_or(0, |i| (i + 1) % met.len());
         let Some(t) = met.get(nth) else {
             // The ground: its point in the game's units, its regions.

@@ -23,7 +23,7 @@
 //! | kind | message | body |
 //! |------|---------|------|
 //! | 1 | `Hello` | nothing: the page (re)loaded; answered by `Map` or `Error` |
-//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index; answered by `Picked` |
+//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index, a pose ([`Pose`](crate::placed::Pose): `f32` time, `u8` still, `f32` the camera's right, up, forward x, y, z each); answered by `Picked` |
 //! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` shape (0 circle, 1 square, 2 diamond); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
 //! | 4 | `StrokeEnd` | the mouse let go; answered by `State` |
 //! | 5 | `Undo` | answered by what changed and `State` |
@@ -67,7 +67,7 @@
 //! | 45 | `InfoAsk` | nothing; answered by `Info` |
 //! | 46 | `InfoSet` | a field of the map's info set: its name (`Session::info_fields`'), its value as text; answered by `Info`, `Map`, `State` |
 //! | 47 | `SoundFiles` | nothing; answered by `SoundFiles`: the game's and the map's sound files |
-//! | 48 | `MapName` | the script's name of what's on the map, for a trigger's parameter: its kind (`unit`, `item`, `destructable`, `rect`, `camerasetup`), `i32` a camera's index (-1: by the ray), the ray; answered by `MapName` |
+//! | 48 | `MapName` | the script's name of what's on the map, for a trigger's parameter: its kind (`unit`, `item`, `destructable`, `rect`, `camerasetup`), `i32` a camera's index (-1: by the ray), the ray, a pose (as `Pick`'s); answered by `MapName` |
 //! | 49 | `MapFind` | what a name of the map's script is (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): the name; answered by `MapFound` |
 //! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); answered by `State` |
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray; answered as `Place` is, then `Pasted` |
@@ -242,7 +242,7 @@ pub enum ClientMsg {
     /// Kind 1.
     Hello,
     /// Kind 2.
-    Pick { origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)> },
+    Pick { origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)>, pose: crate::placed::Pose },
     /// Kind 3.
     Brush { start: bool, origin: [f32; 3], dir: [f32; 3], brush: crate::edit::Brush },
     /// Kind 4.
@@ -329,7 +329,7 @@ pub enum ClientMsg {
     /// Kind 56.
     ConstantSet { book: u8, id: String, value: String },
     /// Kind 48.
-    MapName { kind: String, index: i32, origin: [f32; 3], dir: [f32; 3] },
+    MapName { kind: String, index: i32, origin: [f32; 3], dir: [f32; 3], pose: crate::placed::Pose },
     /// Kind 45.
     InfoAsk,
     /// Kind 46.
@@ -736,6 +736,19 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
     wc3_server::protocol::read_frame(input)
 }
 
+/// A [`Pose`](crate::placed::Pose) read and written, as `Pick` has it.
+fn pose(r: &mut Reader) -> Result<crate::placed::Pose, DecodeError> {
+    let (time, still) = (r.f32()?, r.u8()? != 0);
+    let mut v = || Ok::<_, DecodeError>([r.f32()?, r.f32()?, r.f32()?]);
+    Ok(crate::placed::Pose { time, still, right: v()?, up: v()?, forward: v()? })
+}
+
+fn write_pose(w: &mut Writer, p: &crate::placed::Pose) {
+    w.f32(p.time);
+    w.u8(p.still as u8);
+    p.right.iter().chain(&p.up).chain(&p.forward).for_each(|v| w.f32(*v));
+}
+
 impl ClientMsg {
     /// Decodes a frame. `Ok(None)` for a kind this side doesn't know.
     pub fn decode(kind: u8, body: &[u8]) -> Result<Option<ClientMsg>, DecodeError> {
@@ -745,7 +758,7 @@ impl ClientMsg {
             kind::PICK => {
                 let (origin, dir) = ([r.f32()?, r.f32()?, r.f32()?], [r.f32()?, r.f32()?, r.f32()?]);
                 let (flags, file, index) = (r.u8()?, r.u8()?, r.u32()?);
-                Some(ClientMsg::Pick { origin, dir, helpers: flags & 1 != 0, after: (flags & 2 != 0).then_some((file, index)) })
+                Some(ClientMsg::Pick { origin, dir, helpers: flags & 1 != 0, after: (flags & 2 != 0).then_some((file, index)), pose: pose(&mut r)? })
             }
             kind::BRUSH => {
                 let start = r.u8()? != 0;
@@ -832,7 +845,7 @@ impl ClientMsg {
             kind::OBJECT_IMPORT => Some(ClientMsg::ObjectImport { kind: r.u8()?, path: r.string()? }),
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
-            kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
             kind::INFO_SET => Some(ClientMsg::InfoSet { field: r.string()?, value: r.string()? }),
             kind::IMPORT_LIST => Some(ClientMsg::ImportList),
@@ -865,12 +878,13 @@ impl ClientMsg {
         let mut w = Writer::default();
         let kind = match self {
             ClientMsg::Hello => kind::HELLO,
-            ClientMsg::Pick { origin, dir, helpers, after } => {
+            ClientMsg::Pick { origin, dir, helpers, after, pose } => {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 w.u8(*helpers as u8 | (after.is_some() as u8) << 1);
                 let (file, index) = after.unwrap_or_default();
                 w.u8(file);
                 w.u32(index);
+                write_pose(&mut w, pose);
                 kind::PICK
             }
             ClientMsg::Brush { start, origin, dir, brush } => {
@@ -1044,10 +1058,11 @@ impl ClientMsg {
                 w.string(name);
                 kind::MAP_FIND
             }
-            ClientMsg::MapName { kind, index, origin, dir } => {
+            ClientMsg::MapName { kind, index, origin, dir, pose } => {
                 w.string(kind);
                 w.u32(*index as u32);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
+                write_pose(&mut w, pose);
                 kind::MAP_NAME_ASK
             }
             ClientMsg::InfoAsk => kind::INFO_ASK,

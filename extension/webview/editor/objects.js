@@ -32,7 +32,7 @@ layout(location = 8) in vec4 a_weights;
 layout(location = 9) in vec4 a_tangent;
 // 1: one of the things picked together (the instance's last float, the page's).
 layout(location = 10) in float a_picked;
-layout(location = 11) in vec2 a_tilt;
+layout(location = 11) in vec3 a_tilt;
 uniform mat4 u_mvp;
 uniform int u_selected;
 // The model's animation: its bones' matrices, a row of four texels a
@@ -134,8 +134,9 @@ void main() {
     v_geoset = vec4(1.0);
     vec2 uvAnimated = a_uv;
     if (u_animated) {
-        // Each one at its own place in the loop, by where it stands.
-        float phase = fract(sin(dot(a_place.xy, vec2(12.9898, 78.233))) * 43758.5453) * float(u_frames);
+        // Each one at its own place in the loop (its instance's: the editor
+        // works the same pose out when it's clicked, placed::Posed).
+        float phase = a_tilt.z * float(u_frames);
         // Between two frames baked, as far on as the time is: smooth
         // whatever the frames a second.
         float at = u_time * u_fps + phase;
@@ -397,7 +398,7 @@ void main() {
                     }
                     gl.bindBuffer(gl.ARRAY_BUFFER, ib)
                     const stride = INSTANCE * 4
-                    for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [5, 3, 7], [6, 3, 10], [10, 1, 15], [11, 2, 16]]) {
+                    for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [5, 3, 7], [6, 3, 10], [10, 1, 15], [11, 3, 16]]) {
                         gl.enableVertexAttribArray(location)
                         gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * 4)
                         gl.vertexAttribDivisor(location, 1)

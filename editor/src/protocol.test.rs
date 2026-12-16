@@ -49,7 +49,7 @@ fn edits_round_trip() {
         ClientMsg::InfoAsk,
         ClientMsg::SoundFiles,
         ClientMsg::MapFind { name: "gg_rct_Spawn".into() },
-        ClientMsg::MapName { kind: "unit".into(), index: -1, origin: [1.0, 2.0, 3.0], dir: [0.0, 0.0, -1.0] },
+        ClientMsg::MapName { kind: "unit".into(), index: -1, origin: [1.0, 2.0, 3.0], dir: [0.0, 0.0, -1.0], pose: crate::placed::Pose { time: 1.5, still: true, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0] } },
         ClientMsg::InfoSet { field: "player.0.name".into(), value: "Red".into() },
         ClientMsg::ImportAdd { source: "/a/b.blp".into(), path: "".into() },
         ClientMsg::ImportSet { index: 2, path: "Textures\\b.blp".into() },

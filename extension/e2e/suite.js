@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['click-helpers']
+const CURRENT = ['click-helpers', 'click-poses']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -447,8 +447,43 @@ async function steps(only) {
             page({type: 'show', show: {minimap: false, helpers: true}})
             page({type: 'look', world: true, x: 2784, y: -5408, z: 540, distance: 4, vertical: -1.3, horizontal: 0})
             await sleep(500)
+            // The beam over the blockers is animated: where it's seen, not where its model has it at rest.
+            const beam = await click()
+            check(!/\(YT/.test(beam), `what's seen there: ${beam}`)
+            await shot('click-animated')
             check(/\(YT/.test(await click(-0.185, -0.32)), 'a blocker by its cube')
             await shot('click-helpers-picked')
+            page({type: 'show', show: {minimap: true, helpers: true}})
+        }},
+        {name: 'click-poses', editor: true, run: async () => {
+            log('What moves is clicked where it\'s drawn: at a moment held, a grid of clicks on a thing, its points written beside its picture (poses.json)')
+            const page = m => we.panel.webview.postMessage(m)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {minimap: false, helpers: false, animate: true}})
+            page({type: 'freeze', time: 13.37})
+            const all = []
+            for (const [name, index, x, y, z, distance] of [['lamp', 10309, 3864.97, -9559.38, 260, 4], ['glow', 3866, 6522.75, -4144.67, 60, 5], ['fish', 25, -4443.8, -10104.3, 646, 1.5]]) {
+                page({type: 'look', world: true, x, y, z, distance, vertical: -0.7, horizontal: 0.4})
+                await sleep(800)
+                const points = []
+                for (let gy = -0.9; gy <= 0.91; gy += 0.1) {
+                    for (let gx = -0.9; gx <= 0.91; gx += 0.075) {
+                        we.picked = undefined
+                        page({type: 'click', x: gx, y: gy})
+                        const hit = await until(() => we.picked !== undefined && [we.picked], 'answered')
+                        if (hit[0].includes(`war3map.doo #${index} `)) points.push([gx, gy])
+                    }
+                }
+                if (points.length) {
+                    page({type: 'click', x: points[0][0], y: points[0][1]})
+                    await sleep(300)
+                }
+                await shot(`pose-${name}`)
+                all.push({name, points})
+                check(points.length > 0, `${name}: ${points.length} points`)
+            }
+            fs.writeFileSync(path.join(out, 'poses.json'), JSON.stringify(all))
+            page({type: 'freeze', time: null})
             page({type: 'show', show: {minimap: true, helpers: true}})
         }},
         {name: 'thing-popup', editor: true, run: async () => {

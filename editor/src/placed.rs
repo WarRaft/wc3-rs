@@ -73,6 +73,8 @@ pub struct Objects {
     helper_scale: f32,
     /// The model of things whose own isn't there: nothing.
     nothing: Option<usize>,
+    /// How far each model's animation moves it, a model each.
+    reach: Vec<Reach>,
 }
 
 /// World Editor's click helper (`UI\WorldEditData.txt`): the cube by which
@@ -540,9 +542,12 @@ impl Objects {
             let kind = PLACED_CODES.iter().position(|k| *k == place.kind).unwrap_or(0) as f32;
             let m = &mut self.models[model];
             let instance = m.instances.len() / INSTANCE;
+            // Its own place in its animation's loop: those beside each other
+            // far apart in it (the golden ratio's).
+            let phase = (place.index as f64 * 0.618_033_988_75).fract() as f32;
             let s = place.scale.map(|v| v / 128.0);
             let [about_y, about_x] = tilt(types, draw, place.kind, &place.id.to_string(), [x, y], place.angle);
-            m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0, about_y, about_x, 0.0, 0.0]);
+            m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0, about_y, about_x, phase, 0.0]);
             // World Editor's for the types that say so; here for all with no
             // mesh too (a light, an effect).
             let wants = !has_mesh(m) || types.number(place.kind, &place.id.to_string(), "useClickHelper").is_some_and(|v| v != 0.0);
@@ -556,6 +561,9 @@ impl Objects {
                 m.instances.len() / INSTANCE - 1
             });
             self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance, helper });
+        }
+        for m in &self.models[self.reach.len()..] {
+            self.reach.push(Reach::of(m));
         }
         if !missing.is_empty() {
             self.notes.push(format!("Models not in the game's files or the roots: {}", missing.join(", ")));
@@ -586,21 +594,24 @@ impl Objects {
     /// What the ray from `origin` along `dir` (cells, layers) picks first:
     /// [`hits`](Self::hits)' first.
     pub fn pick(&self, origin: [f32; 3], dir: [f32; 3]) -> Option<&Thing> {
-        self.hits(origin, dir, true).into_iter().next()
+        self.hits(origin, dir, &Pose::default(), true).into_iter().next()
     }
 
     /// All the ray meets, in the order clicks pick them: the nearest, but
     /// before it the smaller ones within it (a big thing's helper or a
-    /// unit's box hides nothing inside it). A doodad or a destructable is
+    /// unit's box hides nothing inside it) that no surface hides. A doodad or a destructable is
     /// met by its model's triangles (a wall's arch doesn't hide what's seen
     /// through it), a unit or an item by its model's box (easier to hit);
-    /// with `helpers` (shown) by its click helper too.
-    pub fn hits(&self, origin: [f32; 3], dir: [f32; 3], helpers: bool) -> Vec<&Thing> {
+    /// with `helpers` (shown) by its click helper too. What moves is met as
+    /// it's drawn at `pose`.
+    pub fn hits(&self, origin: [f32; 3], dir: [f32; 3], pose: &Pose, helpers: bool) -> Vec<&Thing> {
         struct Hit<'a> {
             near: f32,
             far: f32,
             /// Its box's, in cells.
             volume: f32,
+            /// Met by its triangles, not a box.
+            surface: bool,
             thing: &'a Thing,
         }
         let mut met: Vec<Hit> = Vec::new();
@@ -608,30 +619,35 @@ impl Objects {
             let m = &self.models[thing.model];
             if has_mesh(m) || (thing.helper.is_none() && m.min != m.max) {
                 let met_at = Ray::into(origin, dir, m, thing.instance);
-                if let Some((near, far)) = met_at.within(m) {
-                    let at = if matches!(thing.kind, Kind::Doodad | Kind::Destructable) && has_mesh(m) {
+                let reach = self.reach.get(thing.model);
+                if met_at.within(reach.map_or([m.min, m.max], |r| r.all)).is_some() {
+                    let posed = reach.and_then(|r| Posed::at(m, r, thing.instance, pose));
+                    let surface = matches!(thing.kind, Kind::Doodad | Kind::Destructable) && has_mesh(m);
+                    let at = if surface {
                         // The ray's parameter is the same in the model's space.
-                        triangles_hit(m, met_at.origin, met_at.dir).map(|at| (at, at))
+                        triangles_hit(m, posed.as_ref(), met_at.origin, met_at.dir).map(|at| (at, at))
                     } else {
-                        Some((near, far))
+                        met_at.within(posed.as_ref().map_or([m.min, m.max], |p| p.bounds))
                     };
                     if let Some((near, far)) = at {
-                        met.push(Hit { near, far, volume: met_at.volume(m), thing });
+                        met.push(Hit { near, far, volume: met_at.volume(m), surface, thing });
                     }
                 }
             }
             if let (true, Some(i), Some(Some(cube))) = (helpers, thing.helper, self.helper) {
                 let m = &self.models[cube];
                 let ray = Ray::into(origin, dir, m, i);
-                if let Some((near, far)) = ray.within(m) {
-                    met.push(Hit { near, far, volume: ray.volume(m), thing });
+                if let Some((near, far)) = ray.within([m.min, m.max]) {
+                    met.push(Hit { near, far, volume: ray.volume(m), surface: false, thing });
                 }
             }
         }
         met.sort_by(|a, b| a.near.total_cmp(&b.near));
         let mut out: Vec<&Thing> = Vec::new();
         while let Some(first) = met.first() {
-            let far = first.far;
+            // Nothing behind a surface before it.
+            let seen = met.iter().filter(|h| h.surface).map(|h| h.near).next().unwrap_or(f32::INFINITY);
+            let far = first.far.min(seen);
             let next = (0..met.len()).filter(|&i| met[i].near <= far).min_by(|&a, &b| met[a].volume.total_cmp(&met[b].volume)).unwrap_or(0);
             let thing = met.remove(next).thing;
             if !out.iter().any(|t| std::ptr::eq(*t, thing)) {
@@ -639,6 +655,218 @@ impl Objects {
             }
         }
         out
+    }
+}
+
+/// How the page draws what's animated: the time (seconds), or still at the
+/// first frame; the camera's right, up and forward, for billboards.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pose {
+    pub time: f32,
+    pub still: bool,
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub forward: [f32; 3],
+}
+
+type Bounds = [[f32; 3]; 2];
+const NOWHERE: Bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+
+fn widen(b: &mut Bounds, p: [f32; 3]) {
+    for k in 0..3 {
+        b[0][k] = b[0][k].min(p[k]);
+        b[1][k] = b[1][k].max(p[k]);
+    }
+}
+
+fn corners(b: Bounds) -> impl Iterator<Item = [f32; 3]> {
+    (0..8).map(move |c| [b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]])
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Three rows of four, a point taken by them.
+type Rows = [[f32; 4]; 3];
+
+fn moved(m: &Rows, p: [f32; 3]) -> [f32; 3] {
+    m.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+}
+
+/// A bone at a frame (`mdx_rs::view::anim::BONE`): its matrix, how it's
+/// turned to the camera (0 it isn't) and where it's anchored.
+fn bone(a: &crate::anim::Baked, frame: usize, b: usize) -> (Rows, usize, [f32; 3]) {
+    let v = &a.matrices[frame * row(a) + b * crate::anim::BONE..][..crate::anim::BONE];
+    ([[v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]], [v[8], v[9], v[10], v[11]]], v[12].round() as usize, [v[13], v[14], v[15]])
+}
+
+/// Floats a frame.
+fn row(a: &crate::anim::Baked) -> usize {
+    a.bones as usize * crate::anim::BONE + a.geosets as usize * 4 + a.texanims as usize * 8
+}
+
+/// Where a model is through its whole animation, and the box of each
+/// bone's vertices before it moves them.
+#[derive(Debug, Clone)]
+struct Reach {
+    all: Bounds,
+    bones: Vec<Bounds>,
+}
+
+impl Reach {
+    fn of(m: &Model) -> Reach {
+        let Some(a) = m.anim.as_ref().filter(|a| a.bones > 0) else { return Reach { all: [m.min, m.max], bones: Vec::new() } };
+        let mut bones = vec![NOWHERE; a.bones as usize];
+        for g in &m.geosets {
+            for (p, s) in g.positions.chunks_exact(3).zip(g.skin.chunks_exact(8)) {
+                for k in 0..4 {
+                    if s[4 + k] > 0
+                        && let Some(b) = bones.get_mut(s[k] as usize)
+                    {
+                        widen(b, [p[0], p[1], p[2]]);
+                    }
+                }
+            }
+        }
+        let mut all = NOWHERE;
+        for (b, bounds) in bones.iter().enumerate().filter(|(_, b)| b[0][0] <= b[1][0]) {
+            for frame in 0..a.frames as usize {
+                let (matrix, facing, anchor) = bone(a, frame, b);
+                for p in corners(*bounds) {
+                    let p = moved(&matrix, p);
+                    if facing == 0 {
+                        widen(&mut all, p);
+                    } else {
+                        // Turned any way about its anchor.
+                        let r = dot(p, p).sqrt();
+                        widen(&mut all, anchor.map(|v| v - r));
+                        widen(&mut all, anchor.map(|v| v + r));
+                    }
+                }
+            }
+        }
+        Reach { all: if all[0][0] <= all[1][0] { all } else { [m.min, m.max] }, bones }
+    }
+}
+
+/// An animated model as the page's shader (`objects.js`) draws an instance
+/// of it at a moment: each bone's matrix, between its two frames.
+struct Posed<'a> {
+    anim: &'a crate::anim::Baked,
+    frame: usize,
+    next: usize,
+    t: f32,
+    bones: Vec<Rows>,
+    /// The box of it all now.
+    bounds: Bounds,
+}
+
+impl<'a> Posed<'a> {
+    fn at(m: &'a Model, reach: &Reach, instance: usize, pose: &Pose) -> Option<Posed<'a>> {
+        let anim = m.anim.as_ref()?;
+        let i = &m.instances[instance * INSTANCE..][..INSTANCE];
+        let n = (anim.frames as i64).max(1);
+        let at = pose.time * anim.fps + i[18] * n as f32;
+        let (frame, next, t) = if pose.still {
+            (0, 0, 0.0)
+        } else {
+            let f = (at.floor() as i64).rem_euclid(n);
+            (f as usize, ((f + 1) % n) as usize, at - at.floor())
+        };
+        let turn = turn(i[3], i[16], i[17]);
+        // Into the thing's own space: the turn's transpose.
+        let unturn = |v: [f32; 3]| [0, 1, 2].map(|k| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2]);
+        let (toward, right, up) = (unturn(pose.forward.map(|v| -v)), unturn(pose.right), unturn(pose.up));
+        let one = |frame: usize, b: usize| -> Rows {
+            let (matrix, kind, anchor) = bone(anim, frame, b);
+            if kind == 0 {
+                return matrix;
+            }
+            let axes = facing(kind, toward, right, up);
+            let mut out = [[0.0; 4]; 3];
+            for (r, out) in out.iter_mut().enumerate() {
+                for (c, v) in out.iter_mut().enumerate() {
+                    *v = (0..3).map(|k| axes[k][r] * matrix[k][c]).sum();
+                }
+                out[3] += anchor[r];
+            }
+            out
+        };
+        let mut bounds = NOWHERE;
+        let bones = (0..anim.bones as usize)
+            .map(|b| {
+                let (from, to) = (one(frame, b), one(next, b));
+                let mut rows = from;
+                for r in 0..3 {
+                    for c in 0..4 {
+                        rows[r][c] += (to[r][c] - from[r][c]) * t;
+                    }
+                }
+                if let Some(b) = reach.bones.get(b).filter(|b| b[0][0] <= b[1][0]) {
+                    corners(*b).for_each(|p| widen(&mut bounds, moved(&rows, p)));
+                }
+                rows
+            })
+            .collect();
+        let bounds = if bounds[0][0] <= bounds[1][0] { bounds } else { [m.min, m.max] };
+        Some(Posed { anim, frame, next, t, bones, bounds })
+    }
+
+    /// The geoset isn't drawn now (its alpha).
+    fn hidden(&self, g: &Geoset) -> bool {
+        let alpha = |frame: usize| {
+            let at = frame * row(self.anim) + self.anim.bones as usize * crate::anim::BONE + g.index as usize * 4 + 3;
+            if g.index < self.anim.geosets { self.anim.matrices[at] } else { 1.0 }
+        };
+        alpha(self.frame) + (alpha(self.next) - alpha(self.frame)) * self.t <= 0.001
+    }
+
+    /// The geoset's vertices now; none when no bone moves them.
+    fn positions(&self, g: &Geoset) -> Option<Vec<f32>> {
+        if self.bones.is_empty() || g.skin.len() < g.positions.len() / 3 * 8 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(g.positions.len());
+        for (p, s) in g.positions.chunks_exact(3).zip(g.skin.chunks_exact(8)) {
+            let mut sum = [0.0; 3];
+            for k in 0..4 {
+                if s[4 + k] > 0
+                    && let Some(b) = self.bones.get(s[k] as usize)
+                {
+                    let at = moved(b, [p[0], p[1], p[2]]);
+                    (0..3).for_each(|c| sum[c] += at[c] * s[4 + k] as f32 / 255.0);
+                }
+            }
+            out.extend(sum);
+        }
+        Some(out)
+    }
+}
+
+/// A billboard's axes in its thing's space, as the shader's `facing`: its x
+/// to the camera, y to its right, z up; or about its x, y or z alone (2, 3,
+/// 4).
+fn facing(kind: usize, toward: [f32; 3], right: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
+    let norm = |v: [f32; 3]| {
+        let l = dot(v, v).sqrt();
+        if l > 0.0 { v.map(|c| c / l) } else { v }
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    match kind {
+        2 => {
+            let y = norm([0.0, right[1], right[2]]);
+            [[1.0, 0.0, 0.0], y, cross([1.0, 0.0, 0.0], y)]
+        }
+        3 => {
+            let x = norm([toward[0] + 1e-5, 0.0, toward[2]]);
+            [x, [0.0, 1.0, 0.0], cross(x, [0.0, 1.0, 0.0])]
+        }
+        4 => {
+            let x = norm([toward[0] + 1e-5, toward[1], 0.0]);
+            [x, cross([0.0, 0.0, 1.0], x), [0.0, 0.0, 1.0]]
+        }
+        _ => [toward, right, up],
     }
 }
 
@@ -667,18 +895,18 @@ impl Ray {
         Ray { origin: back([origin[0] - i[0], origin[1] - i[1], origin[2] - i[2]]), dir: back(dir), scale: [i[4], i[5], i[6]] }
     }
 
-    /// Where along the ray it's in the model's box, from 0 on.
-    fn within(&self, m: &Model) -> Option<(f32, f32)> {
+    /// Where along the ray it's in the box (least, most), from 0 on.
+    fn within(&self, [min, max]: [[f32; 3]; 2]) -> Option<(f32, f32)> {
         let (mut near, mut far) = (0f32, f32::INFINITY);
         for k in 0..3 {
             let (o, d) = (self.origin[k], self.dir[k]);
             if d.abs() < 1e-9 {
-                if o < m.min[k] || o > m.max[k] {
+                if o < min[k] || o > max[k] {
                     return None;
                 }
                 continue;
             }
-            let (a, b) = ((m.min[k] - o) / d, (m.max[k] - o) / d);
+            let (a, b) = ((min[k] - o) / d, (max[k] - o) / d);
             near = near.max(a.min(b));
             far = far.min(a.max(b));
         }
@@ -736,16 +964,22 @@ fn tilt(types: &Types, draw: &Draw, kind: Kind, id: &str, [x, y]: [f32; 2], angl
 }
 
 /// Where along the ray (`o + t·d`, the model's space) it first meets a
-/// triangle of the model's geosets (either side), if it does.
-fn triangles_hit(m: &Model, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+/// triangle of the model's geosets (either side; as `posed`, if it moves),
+/// if it does.
+fn triangles_hit(m: &Model, posed: Option<&Posed>, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut best: Option<f32> = None;
     for g in &m.geosets {
+        if posed.is_some_and(|p| p.hidden(g)) {
+            continue;
+        }
+        let moved = posed.and_then(|p| p.positions(g));
+        let positions = moved.as_ref().unwrap_or(&g.positions);
         let p = |i: u16| {
             let k = i as usize * 3;
-            [g.positions[k], g.positions[k + 1], g.positions[k + 2]]
+            [positions[k], positions[k + 1], positions[k + 2]]
         };
         for tri in g.indices.chunks_exact(3) {
             if tri.iter().any(|&i| i as usize * 3 + 2 >= g.positions.len()) {

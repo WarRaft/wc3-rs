@@ -28,7 +28,7 @@ precision highp float;
 precision highp int;
 layout(location = 3) in vec4 a_place;
 layout(location = 4) in vec3 a_scale;
-layout(location = 11) in vec2 a_tilt;
+layout(location = 11) in vec3 a_tilt;
 // The thing's turn: about z by its angle, then y, then x (the game's
 // pitch and roll: placed::turn), Rz * Ry * Rx.
 mat3 placeTurn() {
@@ -81,7 +81,7 @@ void main() {
     int thing = gl_InstanceID / alive;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     // Each thing at its own place in the loop, as its model's bones.
-    float phase = fract(sin(dot(a_place.xy, vec2(12.9898, 78.233))) * 43758.5453) * float(u_frameCount);
+    float phase = a_tilt.z * float(u_frameCount);
     float life = u_p[4];
     // Made one after another at the emitter's most a second (alive over
     // life); fewer kept when it makes fewer then (its rate at the time).
@@ -180,7 +180,7 @@ precision highp float;
 precision highp int;
 layout(location = 3) in vec4 a_place;
 layout(location = 4) in vec3 a_scale;
-layout(location = 11) in vec2 a_tilt;
+layout(location = 11) in vec3 a_tilt;
 // The thing's turn: about z by its angle, then y, then x (the game's
 // pitch and roll: placed::turn), Rz * Ry * Rx.
 mat3 placeTurn() {
@@ -218,7 +218,7 @@ void main() {
     int j = k + (corner.x > 0.0 ? 1 : 0);
     float rate = u_r[1];
     float life = u_r[0];
-    float phase = fract(sin(dot(a_place.xy, vec2(12.9898, 78.233))) * 43758.5453) * float(u_frameCount);
+    float phase = a_tilt.z * float(u_frameCount);
     float now = u_time;
     // Point 0 is the emitter now; point j made at the j-th tick back.
     float made = j == 0 ? now : (floor(now * rate) - float(j - 1)) / rate;
@@ -316,8 +316,8 @@ void main() {
             const vao = gl.createVertexArray()
             gl.bindVertexArray(vao)
             gl.bindBuffer(gl.ARRAY_BUFFER, ib)
-            // `placed::INSTANCE` floats a thing: where, its scale, its tilt.
-            for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [11, 2, 16]]) {
+            // `placed::INSTANCE` floats a thing: where, its scale, its tilt and place in its loop.
+            for (const [location, size, offset] of [[3, 4, 0], [4, 3, 4], [11, 3, 16]]) {
                 gl.enableVertexAttribArray(location)
                 gl.vertexAttribPointer(location, size, gl.FLOAT, false, 20 * 4, offset * 4)
                 gl.vertexAttribDivisor(location, n)

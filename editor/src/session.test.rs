@@ -305,7 +305,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     s.region_rename(0, "Spawn");
     assert!(matches!(s.region_rename(0, " ").last(), Some(ServerMsg::State(st)) if st.message.contains("needs a name")));
     // A click on the ground in it says it.
-    let picked = s.pick([1.0, 0.5, 9.0], down, true, None);
+    let picked = s.pick([1.0, 0.5, 9.0], down, &Default::default(), true, None);
     assert_eq!(picked.region, Some(0));
     assert!(picked.text.contains("in Spawn"), "{}", picked.text);
     // Pathing: no building painted where the brush is.
@@ -1213,12 +1213,12 @@ fn the_scripts_names_of_what_a_click_on_the_map_picks_for_a_triggers_parameter()
         m => panic!("{m:?}"),
     };
     // (1, 0.5) cells: (0, 0), inside the region.
-    assert_eq!(name(s.map_name("rect", -1, [1.0, 0.5, 10.0], down)), ("gg_rct_My_Spawn_1".into(), "My Spawn 1".into()));
-    assert!(name(s.map_name("rect", -1, [2.0, 0.5, 10.0], down)).1.contains("No region there"));
-    assert_eq!(name(s.map_name("camerasetup", 0, [0.0; 3], down)).0, "gg_cam_Intro_Cam_u", "World Editor's: a name ending in _ gets a u");
-    assert!(name(s.map_name("camerasetup", 3, [0.0; 3], down)).1.contains("No camera"));
-    assert!(name(s.map_name("unit", -1, [1.0, 0.5, 10.0], down)).1.contains("No unit there"));
-    assert!(name(s.map_name("integer", -1, [1.0, 0.5, 10.0], down)).1.contains("Nothing of type integer"));
+    assert_eq!(name(s.map_name("rect", -1, [1.0, 0.5, 10.0], down, &Default::default())), ("gg_rct_My_Spawn_1".into(), "My Spawn 1".into()));
+    assert!(name(s.map_name("rect", -1, [2.0, 0.5, 10.0], down, &Default::default())).1.contains("No region there"));
+    assert_eq!(name(s.map_name("camerasetup", 0, [0.0; 3], down, &Default::default())).0, "gg_cam_Intro_Cam_u", "World Editor's: a name ending in _ gets a u");
+    assert!(name(s.map_name("camerasetup", 3, [0.0; 3], down, &Default::default())).1.contains("No camera"));
+    assert!(name(s.map_name("unit", -1, [1.0, 0.5, 10.0], down, &Default::default())).1.contains("No unit there"));
+    assert!(name(s.map_name("integer", -1, [1.0, 0.5, 10.0], down, &Default::default())).1.contains("Nothing of type integer"));
     // And back: what a name is, and where.
     let find = |s: &Session, n: &str| match s.map_find(n) {
         ServerMsg::MapFound { what, index, at, said, .. } => (what, index, at, said),

@@ -41,6 +41,12 @@
     let placed = false
     let mapNotes = []
     let drawnSaid = false
+    /** The time (seconds) the last picture's animations were at. */
+    let drawnTime = 0
+    /** The time the animations are held at, or null (for the tests). */
+    let frozen = null
+    /** How things are drawn (at `time`), for what's clicked to be met as it's seen. */
+    const poseNow = (time = drawnTime) => ({time, still: !show.animate, ...camera.basis(), forward: camera.direction})
     let overlayNotes = []
 
     function draw(now) {
@@ -67,7 +73,8 @@
             terrain.draw(mvp, now / 1000)
             const {forward} = camera.axes()
             const {right, up} = camera.basis()
-            objects?.draw(mvp, now / 1000, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
+            drawnTime = frozen ?? now / 1000
+            objects?.draw(mvp, drawnTime, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
             lines?.draw(mvp, {...show, cameraPicked: show.cameras})
         }
     }
@@ -206,9 +213,10 @@
         const r = canvas.getBoundingClientRect()
         const {origin, dir} = camera.ray(nx, ny, r.width / r.height)
         const after = !adds && samePick(nx, ny) ? selected : null
-        if (!after) lastPick = {nx, ny, camera: cameraNow()}
+        // Clicked again: as it was at the first click, though all moves.
+        if (!after) lastPick = {nx, ny, camera: cameraNow(), time: drawnTime}
         pickAdds = adds
-        send(encode.pick(origin, dir, show.helpers, after))
+        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after))
     }
     canvas.addEventListener('mousedown', e => {
         if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
@@ -807,7 +815,7 @@
         const r = canvas.getBoundingClientRect()
         const index = mapPick.type === 'camerasetup' ? cameraAt(x - r.left, y - r.top) ?? -1 : -1
         const {origin, dir} = rayAt(x, y)
-        send(encode.mapName(mapPick.type, index, origin, dir))
+        send(encode.mapName(mapPick.type, index, origin, dir, poseNow()))
     }
     /**
      * What a name of the map's script is, found (`MapFound`): the view over
@@ -1654,7 +1662,7 @@
         regionDrag = null
         if (!d.moved) {
             // A click: what's there (Picked says the region).
-            send(encode.pick(d.from.origin, d.from.dir))
+            send(encode.pick(d.from.origin, d.from.dir, poseNow(), false))
             return
         }
         send(encode.strokeEnd())
@@ -2526,6 +2534,9 @@
             // Layers turned on or off, as the buttons do: for the tests.
             Object.assign(show, msg.show)
             applyShow()
+        } else if (msg.type === 'freeze') {
+            // The animations held at a time (seconds; null: let go): for the tests.
+            frozen = msg.time
         } else if (msg.type === 'click') {
             // A click at a point of the view (-1 to 1, y up), as the mouse
             // would: for the tests.

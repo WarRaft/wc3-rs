@@ -223,15 +223,23 @@ const EditorProtocol = (() => {
         }
     }
 
+    /** How animated things are drawn, for a click to meet them so: {time (seconds), still, right, up, forward (the camera's)}. */
+    function writePose(w, pose) {
+        w.f32(pose.time)
+        w.u8(pose.still ? 1 : 0)
+        for (const v of [...pose.right, ...pose.up, ...pose.forward]) w.f32(v)
+    }
+
     const encode = {
         hello: () => new Writer().frame(KIND.HELLO),
-        /** A ray from the camera: origin and direction (cells, layers); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first. */
-        pick(origin, dir, helpers, after = null) {
+        /** A ray from the camera: origin and direction (cells, layers); `pose`: how things are drawn (`writePose`); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first. */
+        pick(origin, dir, pose, helpers, after = null) {
             const w = new Writer()
             for (const v of [...origin, ...dir]) w.f32(v)
             w.u8((helpers ? 1 : 0) | (after ? 2 : 0))
             w.u8(after?.file ?? 0)
             w.u32(after?.index ?? 0)
+            writePose(w, pose)
             return w.frame(KIND.PICK)
         },
         /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), shape ('circle' | 'square' | 'diamond')}. */
@@ -453,11 +461,12 @@ const EditorProtocol = (() => {
             return w.frame(KIND.PASTE)
         },
         /** The script's name of what a ray meets (or camera `index`), for a trigger's parameter of `type`. */
-        mapName(type, index, origin, dir) {
+        mapName(type, index, origin, dir, pose) {
             const w = new Writer()
             w.string(type)
             w.u32(index >>> 0)
             for (const v of [...origin, ...dir]) w.f32(v)
+            writePose(w, pose)
             return w.frame(KIND.MAP_NAME_ASK)
         },
         /** A field of the map's info (`name`, `player.0.race` ...) set from its text. */
