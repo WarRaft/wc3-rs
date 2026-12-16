@@ -224,6 +224,10 @@ pub struct Workspace {
     shadowed: HashMap<String, String>,
     /// Files to analyze and report.
     dirty: HashSet<String>,
+    /// Files opened with the text they were last analyzed with: nothing of
+    /// them or of what depends on them changed, only their highlighting is
+    /// wanted (`take_reports`).
+    opened: HashSet<String>,
     /// The game's declarations changed: every file's names are checked
     /// again (what a function of another file does by them).
     redeclared: bool,
@@ -302,6 +306,16 @@ impl Workspace {
             }
             self.shadowed.insert(id.clone(), disk);
         }
+        // The text the model has: what it knows of the file stays.
+        if let Some(entry) = self.files.get_mut(&id).filter(|e| e.doc.language == language && e.doc.text == text && e.doc.path == path) {
+            entry.open = true;
+            entry.doc.version = version;
+            self.opened.insert(id);
+            if new_project {
+                self.sync_disk();
+            }
+            return;
+        }
         let doc = Document::new(language, version, text, path);
         let entry = if self.is_game(&id) { Entry::game(doc, true) } else { Entry::new(doc, true) };
         self.files.insert(id.clone(), entry);
@@ -365,7 +379,22 @@ impl Workspace {
             return;
         };
         let path = entry.doc.path.clone();
-        if self.is_game(id)
+        let game = self.is_game(id);
+        // As it is on disk (not edited, or saved): what the model knows of
+        // it stays.
+        if let Some(path) = path.as_deref().filter(|p| game || self.member(p).is_some())
+            && let Some(doc) = load(path)
+            && self.same(id, &doc)
+        {
+            let entry = self.files.get_mut(id).expect("looked at");
+            entry.open = false;
+            entry.doc.version = doc.version;
+            entry.tokens = Vec::new();
+            self.opened.remove(id);
+            self.republish.insert(id.to_string());
+            return;
+        }
+        if game
             && let Some(doc) = path.as_deref().and_then(load)
         {
             self.files.insert(id.to_string(), Entry::game(doc, false));
@@ -380,6 +409,11 @@ impl Workspace {
             }
             None => self.remove(id),
         }
+    }
+
+    /// Is `doc` what the model has of file `id`, its text and language?
+    fn same(&self, id: &str, doc: &Document) -> bool {
+        self.files.get(id).is_some_and(|e| e.doc.language == doc.language && e.doc.text == doc.text)
     }
 
     /// Files changed on disk (created, modified or deleted). A manifest
@@ -475,6 +509,8 @@ impl Workspace {
                 continue;
             }
             match self.member(path).and_then(|_| load(path)) {
+                // (Written again as it was: nothing changed.)
+                Some(doc) if self.same(&id, &doc) => {}
                 Some(doc) => {
                     self.files.insert(id.clone(), Entry::new(doc, false));
                     self.dirty.insert(id);
@@ -494,7 +530,7 @@ impl Workspace {
 
     /// Is the model empty of work?
     pub fn is_idle(&self) -> bool {
-        self.dirty.is_empty() && self.cleared.is_empty() && self.republish.is_empty()
+        self.dirty.is_empty() && self.opened.is_empty() && self.cleared.is_empty() && self.republish.is_empty()
     }
 
     /// AngelScript's compiler run as a process (`program as-worker`), not
@@ -598,6 +634,10 @@ impl Workspace {
         ids.extend(units);
         ids.sort();
         ids.dedup();
+        // Opened as they were: read for their highlighting alone, what
+        // else is known of them and of the others stays.
+        let opened: HashSet<String> = std::mem::take(&mut self.opened).into_iter().filter(|id| ids.binary_search(id).is_err() && self.files.contains_key(id)).collect();
+        ids.extend(opened.iter().cloned());
         let busy = crate::status::busy("Reading the projects' settings and the game's data");
         let settings: Vec<Settings> = ids
             .iter()
@@ -693,6 +733,11 @@ impl Workspace {
         let mut macro_files: Vec<String> = Vec::new();
         for (id, _, (mut a, blocks)) in results {
             if let Some(entry) = self.files.get_mut(&id) {
+                if opened.contains(&id) {
+                    entry.tokens = a.tokens;
+                    self.republish.insert(id);
+                    continue;
+                }
                 entry.blocks = Arc::new(blocks);
                 entry.own_symbols = a.symbols.len();
                 entry.symbols = a.symbols;

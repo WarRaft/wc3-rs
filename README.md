@@ -195,8 +195,12 @@ of each file kind's module (one shape, another format each).
   the watcher's later word is the same state, dropped.
 - **A binary text opens** (`wc3obj:`) → it stands for its file
   (`shadowed`), loaded or not yet: the code is in the model once.
-- **Close** → the disk's text again, or, the file gone, the file's
-  problems cleared.
+- **A file opened** with the text the model has (a script clicked in the
+  Explorer) → its highlighting alone (`Workspace::opened`): nothing else is
+  read or checked again; another text → as an edit.
+- **Close** → as it is on disk: nothing is read again; else the disk's text
+  again, or, the file gone, the file's problems cleared. A file written
+  again as it was changes nothing either.
 
 ### What starts what: the World Editor's process
 

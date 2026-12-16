@@ -115,6 +115,32 @@ fn opening_a_file_from_an_unknown_project_loads_that_project() {
 }
 
 #[test]
+fn a_file_opened_and_closed_as_it_is_reads_nothing_else_again() {
+    let calls = "function G takes nothing returns nothing\n    call F()\n    call Gone()\nendfunction";
+    let tmp = project("ws-open-same", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", OK), ("b.j", calls)]);
+    let (a, b) = (tmp.0.join("a.j"), tmp.0.join("b.j"));
+    let mut ws = init(&tmp.0);
+    while !reports(&mut ws).is_empty() {}
+    let known = |ws: &Workspace, p: &Path| (ws.files[&path_id(p)].program.clone().unwrap(), ws.files[&path_id(p)].named.len());
+    let (pa, pb) = (known(&ws, &a), known(&ws, &b));
+    ws.open(path_id(&b), Some(b.clone()), Language::Jass, 7, calls.into());
+    assert!(!ws.is_idle());
+    let r = reports(&mut ws);
+    assert_eq!((names(&tmp.0, &r), r[0].1, r[0].3 > 0), (vec!["b.j".to_string()], 7, true), "its highlighting alone");
+    assert!(Arc::ptr_eq(&known(&ws, &a).0, &pa.0) && Arc::ptr_eq(&known(&ws, &b).0, &pb.0) && known(&ws, &b).1 == pb.1);
+    // Closed as it is, written again as it is: the same.
+    ws.close(&path_id(&b));
+    let r = reports(&mut ws);
+    assert_eq!((names(&tmp.0, &r), r[0].1, r[0].3), (vec!["b.j".to_string()], 0, 0));
+    ws.disk_changed(std::slice::from_ref(&a));
+    assert!(ws.is_idle() && Arc::ptr_eq(&known(&ws, &a).0, &pa.0) && Arc::ptr_eq(&known(&ws, &b).0, &pb.0));
+    // Opened with another text: read again.
+    ws.open(path_id(&a), Some(a.clone()), Language::Jass, 1, OK.replace('F', "H"));
+    reports(&mut ws);
+    assert!(!Arc::ptr_eq(&known(&ws, &a).0, &pa.0));
+}
+
+#[test]
 fn closing_a_project_file_reverts_it_to_disk() {
     let tmp = project("ws-close", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", OK)]);
     let mut ws = init(&tmp.0);
