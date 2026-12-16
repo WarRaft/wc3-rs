@@ -3442,7 +3442,7 @@ impl Session {
         let d = self.drawn.as_ref()?;
         let (cx, cy) = ((x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0);
         let inside = cx >= 0.0 && cy >= 0.0 && cx <= d.width as f32 - 1.0 && cy <= d.height as f32 - 1.0;
-        inside.then(|| crate::overlays::ground_at(d, cx, cy) * 128.0)
+        inside.then(|| crate::placed::ground_at(d, cx, cy) * 128.0)
     }
 
     /// An edit of things in `files` (each 0 `war3map.doo` or 1
