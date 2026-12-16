@@ -57,6 +57,8 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   (in no project the game known), else beside it, uploaded first
   (`asset_upload.rs`): which the site has and which are the game's it
   says itself, by their pixels).
+  Next: bundles (website-rs README "Bundles"): a model's files chosen in
+  the viewer and saved as one.
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
