@@ -12,15 +12,14 @@
 const path = require('path')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {idOf, textUri} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
  * @param {(kind: number, id: string, pos: {line: number, character: number}, text?: string) => Promise<any>} query
  * @param {Record<string, number>} QUERY
- * @param {(doc: import('vscode').TextDocument) => string} idOf
- * @param {string} OBJECTS_SCHEME
  */
-function registerAiEditor(context, query, QUERY, idOf, OBJECTS_SCHEME) {
+function registerAiEditor(context, query, QUERY) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open editors, by their document's URI, for the tests. */
     const editors = new Map()
@@ -128,7 +127,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
         }),
         commands.registerCommand('wc3.ai.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
-            if (file) commands.executeCommand('vscode.openWith', Uri.file(file.fsPath).with({scheme: OBJECTS_SCHEME}), 'wc3.ai')
+            if (file) commands.executeCommand('vscode.openWith', textUri(file.fsPath), 'wc3.ai')
         }),
     )
     return editors

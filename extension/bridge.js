@@ -25,6 +25,7 @@ const net = require('net')
 const os = require('os')
 const path = require('path')
 const {window, commands, Uri, ViewColumn} = require('vscode')
+const {textUri} = require('./uris')
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -46,10 +47,10 @@ function bridgeAddress() {
 
 /**
  * @param {import('vscode').ExtensionContext} context
- * @param {{modelViews: Map<string, any>, objectsScheme: string, uiEditor: import('./ui-editor').UiEditor}} deps
+ * @param {{modelViews: Map<string, any>, uiEditor: import('./ui-editor').UiEditor}} deps
  * @returns {string} the socket's address
  */
-function registerBridge(context, {modelViews, objectsScheme, uiEditor}) {
+function registerBridge(context, {modelViews, uiEditor}) {
     const address = bridgeAddress()
 
     /** `frames` (see the header). */
@@ -58,7 +59,7 @@ function registerBridge(context, {modelViews, objectsScheme, uiEditor}) {
         if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
         const out = path.resolve(req.out ?? path.dirname(file))
         fs.mkdirSync(out, {recursive: true})
-        const uri = (/\.mdx$/i.test(file) ? Uri.file(file).with({scheme: objectsScheme}) : Uri.file(file))
+        const uri = /\.mdx$/i.test(file) ? textUri(file) : Uri.file(file)
         const key = uri.toString()
         const opened = !modelViews.has(key)
         await commands.executeCommand('vscode.openWith', uri, 'wc3.model', {viewColumn: ViewColumn.Beside, preserveFocus: true, preview: false})

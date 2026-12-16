@@ -26,6 +26,7 @@ const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
 const disk = require('./disk')
 const {manifests} = require('./project')
+const {OBJECTS_SCHEME, sibling, textUri} = require('./uris')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -36,8 +37,6 @@ const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
  * the map's pieces, kept in step with the editor (`editor/src/protocol.rs`).
  */
 const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 59, NEW_MAP: 60, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
-/** The scheme text forms of binary files open under (`extension.js`). */
-const OBJECTS_SCHEME = 'wc3obj'
 
 /** `NewMap`'s frame: the root, the width and height in cells, the tileset's letter, the ground tile. */
 function newMapFrame(root, width, height, tileset, fill) {
@@ -579,7 +578,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                     window.showWarningMessage('WC3: the map isn\'t read yet.')
                     return
                 }
-                const wtg = Uri.file(path.join(path.dirname(terrain), 'war3map.wtg')).with({scheme: OBJECTS_SCHEME})
+                const wtg = textUri(path.join(path.dirname(terrain), 'war3map.wtg'))
                 // What the page says before the logic listens (its `ready`) waits.
                 const t = {listeners: new Set(), waiting: [], disposed: new EventEmitter(), uri: wtg}
                 editor.triggers = t
@@ -611,7 +610,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 // war3map.wtg's text naming it, by its trigger.
                 const terrain = [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
                 if (!terrain) return
-                const wtg = Uri.file(path.join(path.dirname(terrain), 'war3map.wtg')).with({scheme: OBJECTS_SCHEME})
+                const wtg = textUri(path.join(path.dirname(terrain), 'war3map.wtg'))
                 workspace.openTextDocument(wtg).then(doc => triggers.usesOf(doc, msg.name)).then(uses => {
                     panel.webview.postMessage({type: 'usedBy', name: msg.name, uses})
                     editor.usedBy = {name: msg.name, uses}
@@ -621,7 +620,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 // (war3map.wtg and the custom script beside it), VS Code's.
                 const wtg = editor.triggers?.uri
                 if (!wtg) return
-                const wct = wtg.with({path: wtg.path.replace(/war3map\.wtg$/i, 'war3map.wct')})
+                const wct = sibling(wtg, 'war3map.wct')
                 for (const d of workspace.textDocuments) {
                     if (d.isDirty && [wtg, wct].some(u => u.toString().toLowerCase() === d.uri.toString().toLowerCase())) d.save()
                 }

@@ -40,6 +40,7 @@ const {spawn} = require('child_process')
 const {window, workspace, commands, Uri, ProgressLocation, FileType} = require('vscode')
 
 const CATALOG = require('./rmbg-models.json')
+const {withExtension} = require('./uris')
 
 /** This system's key in the catalog's runtimes. */
 const PLATFORM = `${process.platform}-${process.arch}`
@@ -427,7 +428,7 @@ function registerBackgroundRemoval(context, binary) {
                 return next
             },
             async save(cut) {
-                const out = uri.with({path: uri.path.replace(/\.[^./]+$/, '.nobg.png')})
+                const out = withExtension(uri, '.nobg.png')
                 try {
                     await workspace.fs.stat(out)
                     const answer = await window.showWarningMessage(`${path.posix.basename(out.path)} already there.`, {modal: true}, 'Overwrite')
@@ -470,7 +471,7 @@ function registerBackgroundRemoval(context, binary) {
         const model = await ensureModel(m)
         const pre = CATALOG.preprocess[m.preprocess]
         if (!pre) throw new Error(`${m.title ?? m.id}: no preprocess '${m.preprocess}' (${Object.keys(CATALOG.preprocess).join(', ')})`)
-        const todo = files.map(from => ({from, to: from.with({path: from.path.replace(/\.[^./]+$/, '.nobg.png')})}))
+        const todo = files.map(from => ({from, to: withExtension(from, '.nobg.png')}))
         const result = {written: [], skipped: [], failed: []}
         let existing = given.existing
         const taken = []

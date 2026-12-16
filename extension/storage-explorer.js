@@ -18,8 +18,7 @@
 const path = require('path')
 const {window, workspace, commands, Uri, EventEmitter, FileType, FileSystemError, ViewColumn} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
-
-const SCHEME = 'wc3game'
+const {GAME_SCHEME, gameUri, gameFileOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -30,15 +29,6 @@ function registerStorageExplorer(context, storage, pickManifest) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open explorers, by their project's folder, for the tests. */
     const explorers = new Map()
-    const query = uri => Object.fromEntries(new URLSearchParams(uri.query))
-    /** A `wc3game:` URI's project folder, graphics and name in the game. */
-    const parse = uri => {
-        const q = query(uri)
-        const root = q.root ?? ''
-        const name = uri.path.slice(root.length).replace(/^\/+/, '').replace(/\//g, '\\')
-        return {root, graphics: q.graphics ?? '', name}
-    }
-    const uriOf = (root, graphics, name) => Uri.from({scheme: SCHEME, path: `${root}/${name.replace(/\\/g, '/')}`, query: new URLSearchParams({root, graphics}).toString()})
 
     const fs = {
         onDidChangeFile: new EventEmitter().event,
@@ -48,7 +38,7 @@ function registerStorageExplorer(context, storage, pickManifest) {
         },
         readDirectory: () => [],
         async readFile(uri) {
-            const {root, graphics, name} = parse(uri)
+            const {root, graphics, name} = gameFileOf(uri)
             // A model is the viewer's text (MDL), whatever its name ends with: one
             // named .mdl may be the map's .mdx, as the game finds it.
             const asText = /\.md[xl]$/i.test(name)
@@ -72,7 +62,7 @@ function registerStorageExplorer(context, storage, pickManifest) {
 
     /** Opens `name` of the game's files: a model in the model viewer, the rest as VS Code does. */
     async function openFile(root, graphics, name) {
-        const uri = uriOf(root, graphics, name)
+        const uri = gameUri(root, graphics, name)
         if (/\.(mdx|mdl)$/i.test(name)) return commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false})
         return commands.executeCommand('vscode.open', uri, {preview: false})
     }
@@ -158,7 +148,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
     }
 
     context.subscriptions.push(
-        workspace.registerFileSystemProvider(SCHEME, fs, {isCaseSensitive: false, isReadonly: true}),
+        workspace.registerFileSystemProvider(GAME_SCHEME, fs, {isCaseSensitive: false, isReadonly: true}),
         commands.registerCommand('wc3.storage.open', async arg => {
             const manifest = typeof arg === 'string' ? arg : await pickManifest(arg, "Explore which project's game files?")
             if (manifest) return open(manifest)
@@ -177,4 +167,4 @@ ${kitHead(webview, context.extensionUri, nonce)}
     return explorers
 }
 
-module.exports = {registerStorageExplorer, SCHEME}
+module.exports = {registerStorageExplorer}

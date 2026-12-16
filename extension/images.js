@@ -41,6 +41,7 @@ const {kitHead, nonceOf, esc} = require('./webview-kit')
 const disk = require('./disk')
 const edit = require('./manifest-edit')
 const {applyText} = require('./project')
+const {MAP_SCHEME, mapOf, sibling, withExtension} = require('./uris')
 
 /**
  * `text` (an icon's `.bni`) with `key=value` in its `[icon]` section: the
@@ -96,13 +97,11 @@ const TARGETS = [
  * @param {(name: string, to: string, quality: number, mips: number, data: Uint8Array) => Promise<Uint8Array>} deps.convert  the server's conversion
  * @param {(name: string, settings: string, data: Uint8Array) => Promise<any>} deps.icons  the server's icons of a picture
  * @param {{previewer: (uri: import('vscode').Uri) => any}} deps.rmbg  Remove Background (`rmbg.js`)
- * @param {string} deps.mapScheme  maps opened as folders
- * @param {(file: string) => string | null} deps.mapOf  the map a path inside one is in
  */
-function registerImages(context, {texture, convert, icons, rmbg, mapScheme, mapOf}) {
+function registerImages(context, {texture, convert, icons, rmbg}) {
     writeCells = async (uri, format, cells, overwrite) => {
         const stem = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
-        const dir = uri.with({path: `${path.posix.dirname(uri.path)}/${stem}_cells`})
+        const dir = sibling(uri, `${stem}_cells`)
         let there = []
         try {
             there = await workspace.fs.readDirectory(dir)
@@ -199,7 +198,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
     const saveMip = async (uri, mip, png) => {
         const base = path.posix.basename(uri.path).replace(/\.[^.]+$/, '')
         const name = mip ? `${base}_mip${mip}.png` : `${base}.png`
-        const file = uri.scheme === mapScheme ? mapOf(uri.fsPath) : uri.scheme === 'file' ? uri.fsPath : null
+        const file = uri.scheme === MAP_SCHEME ? mapOf(uri.fsPath) : uri.scheme === 'file' ? uri.fsPath : null
         const target = await window.showSaveDialog({
             defaultUri: file ? Uri.file(path.join(path.dirname(file), name)) : undefined,
             filters: {'PNG image': ['png']},
@@ -235,7 +234,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 let target = uri
                 if (as || !writable.includes(ext)) {
                     const picked = await window.showSaveDialog({
-                        defaultUri: uri.with({path: uri.path.replace(/\.[^./]+$/, writable.includes(ext) ? `.${ext}` : '.png')}),
+                        defaultUri: withExtension(uri, writable.includes(ext) ? `.${ext}` : '.png'),
                         filters: {'BLP texture': ['blp'], 'PNG image': ['png'], 'TGA image': ['tga'], 'JPEG image': ['jpg', 'jpeg']},
                         title: writable.includes(ext) ? 'Save as' : `Save as (a .${ext} isn't written here)`,
                     })
@@ -286,7 +285,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             }
             views.set(uri.toString(), view)
 
-            const settingsUri = uri.with({path: uri.path.replace(/\.[^./]+$/, '.bni')})
+            const settingsUri = withExtension(uri, '.bni')
             /** The `.bni`'s text as edited: its open editor's, else the disk's, else none. */
             const settingsText = async () => {
                 const open = workspace.textDocuments.find(d => d.uri.toString() === settingsUri.toString())
@@ -448,7 +447,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
 
         const todo = files
             .filter(f => path.posix.extname(f.path).slice(1).toLowerCase().replace('jpeg', 'jpg') !== target.ext)
-            .map(from => ({from, to: from.with({path: from.path.replace(/\.[^./]+$/, `.${target.ext}`)})}))
+            .map(from => ({from, to: withExtension(from, `.${target.ext}`)}))
         const result = {converted: [], skipped: files.filter(f => !todo.some(t => t.from === f)).map(f => f.fsPath), failed: []}
         const taken = []
         for (const t of todo) if (await exists(t.to)) taken.push(t)

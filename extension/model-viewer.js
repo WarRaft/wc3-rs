@@ -18,6 +18,7 @@ const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {GAME_SCHEME, gameUri, gameFileOf, textUri} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -42,9 +43,8 @@ const CAP = 1024
 /**
  * @param {import('vscode').ExtensionContext} context
  * @param {string} binary  the `wc3` binary
- * @param {string} OBJECTS_SCHEME
  */
-function registerModelViewer(context, binary, OBJECTS_SCHEME) {
+function registerModelViewer(context, binary) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open views, by their document's URI, for the tests. */
     const views = new Map()
@@ -238,7 +238,7 @@ function registerModelViewer(context, binary, OBJECTS_SCHEME) {
      * project's game files' (a `wc3game:` model's: its project, graphics).
      */
     async function openTexture(uri, name) {
-        const game = uri.scheme === 'wc3game' ? Object.fromEntries(new URLSearchParams(uri.query)) : null
+        const game = uri.scheme === GAME_SCHEME ? gameFileOf(uri) : null
         const root = game?.root || (manifestOf(uri.fsPath) && path.dirname(manifestOf(uri.fsPath)))
         const rel = name.replace(/\\/g, '/')
         const dir = path.dirname(uri.fsPath)
@@ -480,7 +480,7 @@ button { margin-right: 6px; }
                 const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
                 if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
                 const text = data.toString('utf8')
-                const uri = Uri.from({scheme: 'wc3game', path: `${root}/${name.replace(/\\/g, '/')}`, query: new URLSearchParams({root, graphics: ''}).toString()})
+                const uri = gameUri(root, '', name)
                 const id = ++next
                 const view = {
                     hostId: id,
@@ -624,7 +624,7 @@ ${viewerBody(asset, nonce)}</body></html>`
         commands.registerCommand('wc3.model.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
             if (!file) return
-            const target = /\.mdx$/i.test(file.fsPath) ? Uri.file(file.fsPath).with({scheme: OBJECTS_SCHEME}) : Uri.file(file.fsPath)
+            const target = /\.mdx$/i.test(file.fsPath) ? textUri(file.fsPath) : Uri.file(file.fsPath)
             return commands.executeCommand('vscode.openWith', target, 'wc3.model')
         }),
         // For the tests: what the page's mouse and panel do (`webview/model.js`'s `test`).

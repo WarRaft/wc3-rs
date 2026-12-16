@@ -36,7 +36,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     (viewer backend), `asset-plan` (`server/src/asset_upload.rs`),
     `as-worker`, `rmbg`.
   - `extension/` — `extension.js`, `world-editor.js`, `model-viewer.js`,
-    `ai-editor.js`, `storage-explorer.js`, `webview/`, `syntaxes/`,
+    `ai-editor.js`, `storage-explorer.js`, `uris.js`, `webview/`, `syntaxes/`,
     `e2e/` (`run.js`, `suite.js`), `bin/` (the built `wc3-*`).
 - **Build:** `server/build-mac.sh` (this Mac only, quick),
   `server/build.sh` (macOS universal, Linux, Windows into
@@ -111,6 +111,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 |---|---|
 | Files changed on disk | the extension's `disk.js`; the server's `Workspace::disk_changed`; the World Editor's `Session::disk_changed` |
 | A project found, its paths written, its files saved, `wc3` run once for an answer (`runWc3`), a text changed by the smallest edit (`applyText`) | `project.js` |
+| Addresses in VS Code (`Uri`s): our schemes' names, every URI of them made and taken apart, a path's URI and back, the server's ids, the map a path is in | `uris.js`; nobody else writes a scheme's name, `.with({scheme})` or `Uri.from`: a path isn't a URI's path (Windows: `d:\a` is `/d:/a`) |
 | `wc3.bni`'s text (and a picture's `.bni`): read, a setting changed, a value quoted | `manifest-edit.js`; as the project reads it, `server/src/project.rs` |
 | `[map] root=` lines | `roots.js`; from Rust, `project.rs` (`add_root_after`, `listfile_root`) |
 | Which project a command is about | `pickManifest` (`extension.js`) |
