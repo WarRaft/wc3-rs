@@ -902,6 +902,40 @@ fn a_map_in_the_roots_goes_through_the_whole_chain_any_other_stands_alone() {
     assert_eq!((lookup.game, lookup.roots), (game, vec![other]));
 }
 
+/// A map no project takes in (a copy in `.backup`), opened to look at: its
+/// code and the project's see nothing of each other, and opening or
+/// closing it checks none of the project's files again.
+#[test]
+fn a_map_kept_aside_and_the_project_see_nothing_of_each_other() {
+    let tmp = project("ws-apart", &[
+        ("game/Scripts/common.j", "native N takes nothing returns nothing\n"),
+        ("game/Scripts/Blizzard.j", ""),
+        ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=src\n"),
+        ("p/src/main.j", "function Mine takes nothing returns nothing\n    call Theirs()\nendfunction\nfunction Same takes integer i returns nothing\n    call Same(1)\nendfunction\n"),
+    ]);
+    std::fs::create_dir_all(tmp.0.join("p/.backup")).unwrap();
+    let map = tmp.0.join("p/.backup/Old.w3x");
+    let theirs = "function Theirs takes nothing returns nothing\n    call Mine()\nendfunction\nfunction Same takes nothing returns nothing\n    call Same()\nendfunction\n";
+    crate::map::tests::make_map(&map, &[("old.j", theirs)]);
+    let mut ws = init(&tmp.0.join("p"));
+    let said = |out: &[ServerMsg], end: &str| -> Option<Vec<String>> {
+        out.iter().find_map(|m| match m {
+            ServerMsg::File { id, diagnostics, .. } if id.ends_with(end) => Some(diagnostics.iter().filter(|d| d.level == parser_rs::Level::Error).map(|d| d.message.clone()).collect()),
+            _ => None,
+        })
+    };
+    let first = said(&ws.take_reports(), "main.j").expect("read");
+    assert!(first.len() == 1 && first[0].contains("'Theirs' is declared nowhere"), "{first:?}");
+    let file = map.join("old.j");
+    ws.open(path_id(&file), Some(file.clone()), Language::Jass, 1, theirs.into());
+    let out = ws.take_reports();
+    let its = said(&out, "old.j").expect("opened");
+    assert!(its.len() == 1 && its[0].contains("'Mine' is declared nowhere"), "{its:?}");
+    assert_eq!(said(&out, "main.j"), None);
+    ws.close(&path_id(&file));
+    assert_eq!(said(&ws.take_reports(), "main.j"), None);
+}
+
 #[test]
 fn terrain_text_counts_its_files_points_until_the_file_changes() {
     use w3e_rs::{Point, Rawcode, Terrain, Version, ZERO_HEIGHT};

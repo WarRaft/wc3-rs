@@ -124,11 +124,14 @@ struct Entry {
     /// An AngelScript file's types (`as_rs::declared_types`), when it was
     /// last read: its map's other files read again when they change.
     declared_types: Vec<String>,
+    /// The map (an archive) it's inside.
+    map: Option<PathBuf>,
 }
 
 impl Entry {
     fn new(doc: Document, open: bool) -> Entry {
         Entry {
+            map: doc.path.as_deref().and_then(map::split).map(|(m, _)| m.to_path_buf()),
             doc,
             open,
             symbols: Vec::new(),
@@ -616,7 +619,10 @@ impl Workspace {
     /// editor get diagnostics only: tokens are for highlighting what's on
     /// screen.
     pub fn take_reports(&mut self) -> Vec<ServerMsg> {
-        let mut out: Vec<ServerMsg> = std::mem::take(&mut self.cleared)
+        let cleared = std::mem::take(&mut self.cleared);
+        // A map's that is apart: nothing else saw it.
+        let left = cleared.iter().any(|id| map::split(Path::new(id)).is_none_or(|(m, _)| self.maps.contains_key(m)));
+        let mut out: Vec<ServerMsg> = cleared
             .into_iter()
             .map(|id| ServerMsg::File { id, version: 0, diagnostics: Vec::new(), tokens: Vec::new(), generated: false })
             .collect();
@@ -690,7 +696,7 @@ impl Workspace {
         let read: HashMap<String, Document> = jobs.iter().filter_map(|(id, _, _, _)| Some(((*id).clone(), self.custom_script_read(id)?))).collect();
         // vJASS files that run textmacros: read through them, with the
         // textmacros of their project's files (the build's engine).
-        let mut macro_files: HashMap<Option<PathBuf>, Vec<(String, String)>> = HashMap::new();
+        let mut macro_files: HashMap<(Option<PathBuf>, Option<PathBuf>), Vec<(String, String)>> = HashMap::new();
         let mut expansions: HashMap<String, Arc<analysis::Expanded>> = HashMap::new();
         for (id, entry, project, _) in &jobs {
             let doc = read.get(*id).unwrap_or(&entry.doc);
@@ -706,9 +712,11 @@ impl Workspace {
                 continue;
             }
             let root = project.as_ref().map(|p| p.root.clone());
-            let files = macro_files.entry(root.clone()).or_insert_with(|| {
+            let map = self.apart_of(entry).map(Path::to_path_buf);
+            let files = macro_files.entry((root.clone(), map.clone())).or_insert_with(|| {
                 self.files
                     .iter()
+                    .filter(|(_, e)| self.apart_of(e) == map.as_deref())
                     .filter(|(_, e)| !e.game && e.doc.language == Language::Jass && e.doc.text.contains("//! textmacro"))
                     // Of the same project: the nearest manifest above it, or
                     // the project that imports it.
@@ -743,7 +751,9 @@ impl Workspace {
             jobs.iter().map(|(id, _, _, o)| ((*id).clone(), o.clone())).collect();
         // What any file declares for the others changed (or files left):
         // every JASS file's names are checked again, else the analyzed ones'.
-        let mut changed = !out.is_empty() || std::mem::take(&mut self.redeclared);
+        let mut changed = left || std::mem::take(&mut self.redeclared);
+        // The maps that are apart whose files were: their own files alone see it.
+        let mut maps_changed: HashSet<PathBuf> = HashSet::new();
         // The names declared otherwise than before (functions, globals):
         // the files that name one are checked again, no other.
         let mut redeclared: HashSet<String> = HashSet::new();
@@ -751,6 +761,7 @@ impl Workspace {
         // The files whose macros' problems may have changed: said again.
         let mut macro_files: Vec<String> = Vec::new();
         for (id, _, (mut a, blocks)) in results {
+            let apart = self.apart(&id).map(Path::to_path_buf);
             if let Some(entry) = self.files.get_mut(&id) {
                 if opened.contains(&id) {
                     entry.tokens = a.tokens;
@@ -797,6 +808,7 @@ impl Workspace {
                 }
                 let declares = if self.included.contains(&id) { None } else { declares };
                 match (&entry.declarations, &declares) {
+                    _ if apart.is_some() => maps_changed.extend(apart),
                     (Some(was), Some(now)) => match was.changed(now) {
                         Some(names) => redeclared.extend(names),
                         None => changed = true,
@@ -875,7 +887,8 @@ impl Workspace {
         let recheck: Vec<String> = if changed {
             self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id)).map(|(id, _)| id.clone()).collect()
         } else {
-            let done: HashSet<&String> = analyzed.iter().collect();
+            let same_map: Vec<&String> = if maps_changed.is_empty() { Vec::new() } else { self.files.iter().filter(|(_, e)| e.map.as_ref().is_some_and(|m| maps_changed.contains(m))).map(|(id, _)| id).collect() };
+            let done: HashSet<&String> = analyzed.iter().chain(same_map).collect();
             let code: Vec<(&String, &Entry)> = self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id) && (done.contains(id) || !redeclared.is_empty())).collect();
             // (What its textmacros and macros make names them too.)
             let names_one = |e: &Entry| words(&e.doc.text).chain(e.expansion.iter().flat_map(|x| words(&x.map.text))).any(|w| redeclared.contains(w));
@@ -948,7 +961,14 @@ impl Workspace {
         // `unused-global`): every file of code again when some code was
         // analyzed (a use in one is another's).
         if !analyzed.is_empty() {
-            let code: Vec<String> = self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id)).map(|(id, _)| id.clone()).collect();
+            // Only maps that are apart analyzed: a use in them is theirs.
+            let maps: Option<HashSet<&Path>> = analyzed.iter().map(|id| self.apart(id)).collect();
+            let code: Vec<String> = self
+                .files
+                .iter()
+                .filter(|(id, e)| e.program.is_some() && !is_view(id) && maps.as_ref().is_none_or(|m| e.map.as_deref().is_some_and(|x| m.contains(x))))
+                .map(|(id, _)| id.clone())
+                .collect();
             let _busy = crate::status::busy(format!("Finding what's unused in {} files", code.len()));
             for (id, found) in self.check_unused(&code) {
                 let entry = self.files.get_mut(&id).expect("checked");
@@ -1474,7 +1494,7 @@ impl Workspace {
     pub fn made_here(&self, id: &str) -> Vec<(String, usize)> {
         let Some(e) = self.files.get(id) else { return Vec::new() };
         let Some(program) = e.program.as_deref() else { return Vec::new() };
-        if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) {
+        if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) || self.apart(id).is_some() {
             return Vec::new();
         }
         let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { return Vec::new() };
@@ -1894,7 +1914,9 @@ impl Workspace {
     /// the game files it's run with (`game::Script::sees`: an AI script
     /// gets `common.ai`, any other `Blizzard.j`, both `common.j`); for a
     /// game file, the game files it comes with; for a file with no
-    /// project, every file. An AI script runs on its own, so among the
+    /// project, every file; a file of a map no project takes in
+    /// ([`Workspace::apart`]), that map's alone, and no other file sees it.
+    /// An AI script runs on its own, so among the
     /// project's files it sees only itself, and the other files don't see
     /// it.
     pub fn scope<'a>(&'a self, id: &str) -> impl Iterator<Item = (&'a str, &'a Document, &'a [Occurrence])> + 'a {
@@ -1920,7 +1942,12 @@ impl Workspace {
         let me_id = id.to_string();
         let me_strict = me.is_some_and(|e| e.strict);
         let me_rank = self.strict_rank(id);
+        let my_map = me.and_then(|e| self.apart_of(e));
         let shares = move |fid: &str| {
+            // A map apart: its files, itself alone.
+            if self.files.get(fid).and_then(|e| self.apart_of(e)) != my_map {
+                return false;
+            }
             let strict = self.files.get(fid).is_some_and(|e| e.strict);
             if me_strict || strict {
                 return fid == me_id
@@ -1993,6 +2020,17 @@ impl Workspace {
     /// The map `id` is inside, if any.
     fn map_of(&self, id: &str) -> Option<&Path> {
         self.maps.keys().find(|m| Path::new(id).starts_with(m)).map(PathBuf::as_path)
+    }
+
+    /// The map `id` is inside, when no project takes it in (a copy in
+    /// `.backup`, another map just looked at): its files and the rest see
+    /// nothing of each other.
+    fn apart(&self, id: &str) -> Option<&Path> {
+        self.files.get(id).and_then(|e| self.apart_of(e))
+    }
+
+    fn apart_of<'a>(&self, e: &'a Entry) -> Option<&'a Path> {
+        e.map.as_deref().filter(|m| !e.game && !self.maps.contains_key(*m))
     }
 
     /// The own copies of the game's scripts (`Scripts\common.j`,
@@ -2087,7 +2125,7 @@ impl Workspace {
     /// the structs they extend), by what every file declares.
     fn module_around(&self) -> jass_rs::Around {
         let mut all = jass_rs::names::Declarations::default();
-        for e in self.files.values() {
+        for e in self.files.values().filter(|e| self.apart_of(e).is_none()) {
             if let Some(d) = e.declarations.as_deref() {
                 all.extend(d);
             }

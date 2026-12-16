@@ -18,6 +18,7 @@ html:has(> body > .trg-root), body:has(> .trg-root) {
 }
 
 :scope {
+    position: relative;
     height: 100%;
     overflow: hidden;
     display: flex;
@@ -249,6 +250,78 @@ html:has(> body > .trg-root), body:has(> .trg-root) {
 .message {
     padding: 12px;
     color: var(--vscode-descriptionForeground);
+}
+
+/* In place of the trigger: in the middle, alone; what will be made listed. */
+:scope > :not(#loading, .overlay, .kit-busy):has(~ #loading:not([hidden])),
+.main > :not(#loading):has(~ #loading:not([hidden])) {
+    display: none;
+}
+
+#loading {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    overflow: auto;
+}
+
+.page > #loading-text {
+    font-size: 1.3em;
+    color: var(--vscode-foreground);
+}
+
+.page > #loading-more {
+    max-width: 560px;
+    line-height: 1.5;
+}
+
+#loading-more p {
+    margin: 0 0 10px;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+#loading-more dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--vscode-panel-border, transparent);
+    border-radius: 4px;
+}
+
+#loading-more dt {
+    font-family: var(--vscode-editor-font-family);
+    color: var(--vscode-foreground);
+}
+
+#loading-more dd {
+    margin: 0;
+}
+
+.message-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+.message-actions:empty {
+    display: none;
+}
+
+.message-actions .first {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+
+.message-actions .first:hover {
+    background: var(--vscode-button-hoverBackground);
 }
 
 .row {
@@ -618,6 +691,12 @@ img.icon.art {
 
 /* No trigger: only the message on the right. */
 :scope.wtg.empty .main > :not(#loading) {
+    display: none;
+}
+
+/* No triggers file: nothing to make them in yet, the message alone. */
+:scope.wtg.missing .map-side,
+:scope.wtg.missing .map-splitter {
     display: none;
 }
 

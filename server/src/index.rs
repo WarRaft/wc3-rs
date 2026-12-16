@@ -1196,23 +1196,51 @@ pub fn parameters(written: &str, name: &str) -> Option<(String, Vec<(usize, usiz
 /// comment.
 type Callee = Option<(Vec<String>, jass_rs::doc::Doc)>;
 
-fn callee(ws: &Workspace, id: &str, function: &str) -> Callee {
-    let (_, decl_doc, decl) = ws
-        .scope(id)
-        .flat_map(|(fid, d, symbols)| symbols.iter().map(move |o| (fid, d, o)))
-        .find(|(_, _, o)| o.declaration && o.name == function && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native))?;
-    let decl_line = decl_doc.lines().line(&decl_doc.text, decl.line - 1).to_string();
+/// The functions file `id` sees, found once for many lookups: where each
+/// is declared, its file's lines, what its doc comment says.
+struct Callees<'a> {
+    declared: HashMap<&'a str, (&'a crate::document::Document, usize)>,
+    lines: HashMap<*const crate::document::Document, Vec<&'a str>>,
+    known: HashMap<String, Callee>,
+}
+
+impl<'a> Callees<'a> {
+    fn of(ws: &'a Workspace, id: &str) -> Callees<'a> {
+        let mut declared = HashMap::new();
+        for (_, d, symbols) in ws.scope(id) {
+            for o in symbols.iter().filter(|o| o.declaration && matches!(o.kind, parser_rs::SymbolKind::Function | parser_rs::SymbolKind::Native)) {
+                declared.entry(o.name.as_str()).or_insert((d, o.line));
+            }
+        }
+        Callees { declared, lines: HashMap::new(), known: HashMap::new() }
+    }
+
+    fn get(&mut self, function: &str) -> Option<&(Vec<String>, jass_rs::doc::Doc)> {
+        if !self.known.contains_key(function) {
+            let found = self.declared.get(function).and_then(|&(d, line)| {
+                let lines = self.lines.entry(d as *const _).or_insert_with(|| parser_rs::lines::lines(&d.text).collect());
+                declared_callee(lines, line)
+            });
+            self.known.insert(function.to_string(), found);
+        }
+        self.known.get(function)?.as_ref()
+    }
+}
+
+/// The function declared on `line` (from 1) of a file's lines.
+fn declared_callee(lines: &[&str], line: usize) -> Callee {
+    let decl_line = lines.get(line.checked_sub(1)?)?;
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
-    let doc = jass_rs::doc::comment_above(&decl_doc.text, decl.line).map(|c| jass_rs::doc::parse(&c)).filter(|d| !d.is_empty())?;
+    let doc = jass_rs::doc::comment_above_in(lines, line).map(|c| jass_rs::doc::parse(&c)).filter(|d| !d.is_empty())?;
     Some((params, doc))
 }
 
 /// The literal at `start` of `line`, when it's an argument the callee's
-/// doc says is an object's id; `memo` keeps each callee looked up.
-fn argument_at(ws: &Workspace, id: &str, line: &[char], start: usize, memo: &mut HashMap<String, Callee>) -> Option<RawcodeArgument> {
+/// doc says is an object's id.
+fn argument_at(line: &[char], start: usize, callees: &mut Callees) -> Option<RawcodeArgument> {
     let (function, index) = call_of(line, start)?;
-    let (params, doc) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref()?;
+    let (params, doc) = callees.get(&function)?;
     let param = params.get(index)?;
     let Some(jass_rs::doc::Meaning::Rawcode(kinds)) = doc.meaning(param) else { return None };
     Some(RawcodeArgument { code: line[start + 1..start + 5].iter().collect(), kinds: kinds.clone(), param: param.clone(), function })
@@ -1230,7 +1258,7 @@ pub fn rawcode_argument(ws: &Workspace, id: &str, pos: Position) -> Option<Rawco
     let line: Vec<char> = lines.line(&doc.text, pos.line as usize).chars().collect();
     let at = pos.character as usize;
     let start = rawcode_literals(&line).into_iter().find(|&s| s <= at && at <= s + 5)?;
-    argument_at(ws, id, &line, start, &mut HashMap::new())
+    argument_at(&line, start, &mut Callees::of(ws, id))
 }
 
 /// The rawcode being typed at `pos` of JASS file `id` (`'h`, `'hf|oo'`:
@@ -1253,7 +1281,8 @@ pub fn rawcode_typed(ws: &Workspace, id: &str, pos: Position) -> Option<(Rawcode
     }
     let end = (at..(quote + 6).min(line.len())).find(|&i| line[i] == '\'').unwrap_or(at);
     let (function, index) = call_of(&line, quote)?;
-    let (params, d) = callee(ws, id, &function)?;
+    let mut callees = Callees::of(ws, id);
+    let (params, d) = callees.get(&function)?;
     let param = params.get(index)?;
     let Some(jass_rs::doc::Meaning::Rawcode(kinds)) = d.meaning(param) else { return None };
     let typed: String = line[quote + 1..at].iter().collect();
@@ -1346,7 +1375,7 @@ fn calls(line: &[char]) -> Vec<(String, Vec<(usize, usize)>)> {
 /// group has none.
 pub fn code_colors(ws: &Workspace, id: &str) -> String {
     let Some((doc, _)) = ws.file(id) else { return "[]".into() };
-    let mut memo: HashMap<String, Callee> = HashMap::new();
+    let mut callees = Callees::of(ws, id);
     let mut out = Vec::new();
     let number = |t: &str| -> Option<u32> {
         let t = t.trim();
@@ -1359,7 +1388,7 @@ pub fn code_colors(ws: &Workspace, id: &str) -> String {
         }
         let line: Vec<char> = text.chars().collect();
         for (function, args) in calls(&line) {
-            let Some((params, d)) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref() else { continue };
+            let Some((params, d)) = callees.get(&function) else { continue };
             for group in &d.colors {
                 let at: Option<Vec<usize>> = group.iter().map(|g| params.iter().position(|p| p == g)).collect();
                 let Some(at) = at.filter(|a| a.len() >= 3 && a.windows(2).all(|w| w[1] == w[0] + 1)) else { continue };
@@ -1392,7 +1421,7 @@ pub struct StringArgument {
 pub fn string_arguments(ws: &Workspace, id: &str) -> Vec<StringArgument> {
     let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return Vec::new() };
     let lines: Vec<&str> = parser_rs::lines::lines(&doc.text).collect();
-    let mut memo: HashMap<String, Callee> = HashMap::new();
+    let mut callees = Callees::of(ws, id);
     let mut out = Vec::new();
     let mut line_chars: Option<(usize, Vec<char>)> = None;
     for l in ws.literals(id) {
@@ -1406,7 +1435,7 @@ pub fn string_arguments(ws: &Workspace, id: &str) -> Vec<StringArgument> {
             continue;
         }
         let Some((function, index)) = call_of(chars, quote) else { continue };
-        let Some((params, d)) = memo.entry(function.clone()).or_insert_with(|| callee(ws, id, &function)).as_ref() else { continue };
+        let Some((params, d)) = callees.get(&function) else { continue };
         let Some(param) = params.get(index) else { continue };
         let Some(meaning) = d.meaning(param).filter(|m| matches!(m, jass_rs::doc::Meaning::File | jass_rs::doc::Meaning::Frame)) else { continue };
         let text = l.text.clone();
@@ -1419,7 +1448,7 @@ pub fn string_arguments(ws: &Workspace, id: &str) -> Vec<StringArgument> {
 /// (from 1, at the opening quote) and what it is.
 pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, RawcodeArgument)> {
     let Some((doc, _)) = ws.file(id).filter(|(d, _)| d.language == Language::Jass) else { return Vec::new() };
-    let mut memo = HashMap::new();
+    let mut callees = Callees::of(ws, id);
     let mut out = Vec::new();
     for (n, line) in parser_rs::lines::lines(&doc.text).enumerate() {
         if !line.contains('\'') {
@@ -1427,7 +1456,7 @@ pub fn rawcode_arguments(ws: &Workspace, id: &str) -> Vec<(usize, usize, Rawcode
         }
         let chars: Vec<char> = line.chars().collect();
         for start in rawcode_literals(&chars) {
-            if let Some(arg) = argument_at(ws, id, &chars, start, &mut memo) {
+            if let Some(arg) = argument_at(&chars, start, &mut callees) {
                 out.push((n + 1, start + 1, arg));
             }
         }

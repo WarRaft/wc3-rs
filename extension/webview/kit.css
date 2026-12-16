@@ -35,6 +35,30 @@
     white-space: pre-line;
 }
 
+/* What a page waits for (`saidWhileBusy`): over its bottom, taking no room. */
+.kit-busy {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--vscode-foreground);
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    border-top: 1px solid var(--vscode-progressBar-background, #0e70c0);
+    pointer-events: none;
+}
+
+.kit-busy[hidden] {
+    display: none;
+}
+
 kbd {
     padding: 0 4px;
     border: 1px solid var(--vscode-keybindingLabel-border, #555);

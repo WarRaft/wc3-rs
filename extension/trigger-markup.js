@@ -50,8 +50,9 @@ ${wtg ? `<div class="map-side">
 <textarea id="description" class="description" rows="2" spellcheck="false" placeholder="Comment"></textarea>
 <div id="notice" class="notice" hidden></div>
 <div id="tree" class="tree" tabindex="0" role="tree"></div>
-<div id="loading" class="message">Reading the trigger…</div>
+<div id="loading" class="message"><i id="loading-icon" class="fa-solid fa-spinner fa-spin"></i><span id="loading-text">Reading the trigger${wtg ? 's' : ''}…</span><div id="loading-more"></div><div id="loading-actions" class="message-actions"></div></div>
 ${wtg ? '</div>' : ''}
+<div id="busy" class="kit-busy" hidden><i class="fa-solid fa-spinner fa-spin"></i><span id="busy-text"></span></div>
 <div id="dialog" class="overlay" hidden><form id="dialog-box" class="dialog"></form></div>`
 }
 

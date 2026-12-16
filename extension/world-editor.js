@@ -22,6 +22,7 @@ const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {window, workspace, commands, env, Uri, ViewColumn, EventEmitter, TreeItem, TreeItemCollapsibleState, ThemeIcon, ThemeColor, WorkspaceEdit, Range} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {triggersOf} = require('./no-triggers')
 const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
 const disk = require('./disk')
@@ -573,14 +574,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 // trigger editor's own code on this page, served by its own
                 // logic (`triggers.host`) through a stand-in of its tab.
                 if (editor.triggers) return
-                const terrain = [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
-                if (!terrain) {
-                    window.showWarningMessage('WC3: the map isn\'t read yet.')
-                    return
-                }
-                const wtg = textUri(path.join(path.dirname(terrain), 'war3map.wtg'))
+                // (The map being read yet: waited for.)
+                const terrain = () => [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
                 // What the page says before the logic listens (its `ready`) waits.
-                const t = {listeners: new Set(), waiting: [], disposed: new EventEmitter(), uri: wtg}
+                const t = {listeners: new Set(), waiting: [], disposed: new EventEmitter(), uri: null}
                 editor.triggers = t
                 const stand = {
                     webview: {
@@ -603,15 +600,21 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                     onDidDispose: t.disposed.event,
                     dispose: () => t.disposed.fire(),
                 }
-                workspace.openTextDocument(wtg).then(doc => triggers.host(doc, stand), e => window.showErrorMessage(`WC3: can't open the map's triggers: ${e.message ?? e}`))
+                void (async () => {
+                    let closed = false
+                    panel.onDidDispose(() => (closed = true))
+                    while (!terrain() && !closed) await new Promise(r => setTimeout(r, 200))
+                    if (closed) return
+                    t.uri = textUri(await triggersOf(path.dirname(terrain())))
+                    await triggers.host(t.uri, stand)
+                })().catch(e => window.showErrorMessage(`WC3: can't open the map's triggers: ${e.message ?? e}`))
             } else if (msg.type === 'usedBy') {
                 // The triggers that use a name of the map's script
                 // (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): each line of
                 // war3map.wtg's text naming it, by its trigger.
                 const terrain = [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
                 if (!terrain) return
-                const wtg = textUri(path.join(path.dirname(terrain), 'war3map.wtg'))
-                workspace.openTextDocument(wtg).then(doc => triggers.usesOf(doc, msg.name)).then(uses => {
+                triggersOf(path.dirname(terrain)).then(wtg => workspace.openTextDocument(textUri(wtg))).then(doc => triggers.usesOf(doc, msg.name)).then(uses => {
                     panel.webview.postMessage({type: 'usedBy', name: msg.name, uses})
                     editor.usedBy = {name: msg.name, uses}
                 }, () => panel.webview.postMessage({type: 'usedBy', name: msg.name, uses: []}))

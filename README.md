@@ -122,6 +122,8 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | Which project a command is about | `pickManifest` (`extension.js`) |
 | Frames to and from `wc3 server`, `editor`, `model` | `protocol.js` (`FrameReader`, `frameOf`, `partsOf`); Rust: `server/src/protocol.rs`. `wc3 rmbg` has its own, two-part |
 | A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); `hex.js` and the previews' panel have no kit, so an `esc` of their own |
+| What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
+| A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
 | Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
@@ -1006,6 +1008,10 @@ JassHelper's manual (wc3-build README). Zinc goes into the same IR.
   kept taken; encrypted with a key of their place → re-encrypted for the
   new one; a note says how many). Written beside `out` first: a failed
   build leaves the last map.
+- **An archive no project takes in** (a backup, another map opened) and the
+  project see nothing of each other: no names shared, no problems of one
+  said for the other, none of the project's files checked again
+  (`Workspace::apart`).
 - **A map with no triggers and no project code keeps its own script**
   (a protected one's `Scripts\war3map.j` only: made from files alone it
   would lose its code); with code, the made script replaces it, with a
@@ -2911,6 +2917,15 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   typed path moves it on save; Add… (to `war3mapImported\`), Delete;
   preview (texture ≤256 px, a sound played, else kind and size). Save
   writes files, removes gone ones, then the list (folders made).
+- **A map with no `war3map.wtg`** (`no-triggers.js`; the panel and the tab
+  alike): in a project the editor opens empty, and nothing is on disk
+  until it's saved (`wc3obj:` gives the begun text meanwhile); a `.w3x`
+  in no project: Create Triggers in it, or Create Project; a folder in
+  none: Create Project beside it. A backup: nothing offered. A
+  `war3map.wct` with code and no triggers: opened, or its triggers' code
+  taken out (undoable). Each page lists the files it will make.
+- **Opened in this order:** the tree, then `war3map.wct` as a document (a
+  big one keeps the server busy for seconds; edits wait for it).
 - **Triggers panel:** the trigger editor's one code (`triggers.js`,
   `TriggerEditor.mount(root, host)`, `@scope (.trg-root)`) mounted in the
   panel, served by the extension through a stand-in of its tab

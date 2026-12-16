@@ -47,9 +47,11 @@
  *
  * Messages in: `{type: 'view', view, select}` (select: a line to select,
  * 0 for none), `{type: 'select', line}`, `{type: 'choices', line, path,
- * choices}`, `{type: 'catalog', kind, place, line, items}` (line: the
+ * choices}`, `{type: 'busy', text}` (what's waited for; empty: nothing),
+ * `{type: 'missing', page}` (a map without triggers), `{type: 'again'}`
+ * (they're there now), `{type: 'catalog', kind, place, line, items}` (line: the
  * line edited, 0 for a new one), `{type: 'types', line, items}`.
- * Messages out: `{type: 'ready'}`, `{type: 'convert'}`, `{type: 'toggle' | 'delete' | 'copy' |
+ * Messages out: `{type: 'ready'}`, `{type: 'missing', action}`, `{type: 'convert'}`, `{type: 'toggle' | 'delete' | 'copy' |
  * 'cut', line, lines}`, `{type: 'move', line, lines, place}`, `{type: 'paste', place}`,
  * `{type: 'field', key, value}`, `{type: 'reveal', line}`,
  * `{type: 'choices', line, path}`, `{type: 'set', line, path, kind,
@@ -110,7 +112,7 @@ const TriggerEditor = (() => {
  * end).
  */
 
-function TriggerEditorMap(/** @type {any} */ {vscode: mapApi, h, openDialog, root, $, setMapVariables}) {
+function TriggerEditorMap(/** @type {any} */ {vscode: mapApi, h, openDialog, root, $, setMapVariables, say}) {
 
 /** @typedef {{line: number, index: number, name: string, comment: number}} MapCategory */
 /** @typedef {{line: number, name: string, category: number, enabled: number, comment: number, custom: number}} MapTrigger */
@@ -507,11 +509,16 @@ const receive = (/** @type {any} */ msg) => {
         // No trigger: nothing to show on the right but how to make one.
         const none = !mapData.triggers.length
         root.classList.toggle('empty', none)
-        const loading = $('loading')
-        if (loading) {
-            if (none) loading.hidden = false
-            loading.textContent = none ? 'The map has no triggers: New Trigger (above the tree) makes one.' : 'Reading the trigger…'
-        }
+        if (none) say(msg.none ?? {title: 'No triggers', text: [], files: [], actions: [{id: 'new', label: 'New Trigger'}]})
+    } else if (msg.type === 'missing') {
+        // No war3map.wtg (`no-triggers.js`): why, and what can be done.
+        root.classList.add('empty', 'missing')
+        say(msg.page)
+    } else if (msg.type === 'again') {
+        // The triggers are there now: asked for as at the start.
+        root.classList.remove('empty', 'missing')
+        say(null)
+        mapApi.postMessage({type: 'ready'})
     } else if (msg.type === 'icons') {
         mapIcons = msg.icons || {}
         drawTree()
@@ -1629,10 +1636,41 @@ function variableDialog(types, line = 0) {
 
 // ---------------------------------------------------------------- messages
 
+/**
+ * In place of the trigger: a page (`no-triggers.js`' `Page`): what's so,
+ * the files that will be made, each with what it is, and what can be done,
+ * each a button (`{type: 'missing', action}`; New Trigger the tree's own);
+ * null: it's being read.
+ */
+const say = (/** @type {any} */ page) => {
+    const loading = $('loading')
+    loading.hidden = false
+    loading.classList.toggle('page', !!page)
+    $('loading-icon').hidden = !!page
+    $('loading-text').textContent = page ? page.title : 'Reading the triggers…'
+    const el = (/** @type {string} */ tag, /** @type {string} */ text) => Object.assign(document.createElement(tag), {textContent: text})
+    const files = document.createElement('dl')
+    for (const f of page?.files ?? []) files.append(el('dt', f.name), el('dd', f.what))
+    const [first, ...rest] = page?.text ?? []
+    $('loading-more').replaceChildren(...first ? [el('p', first)] : [], ...page?.files.length ? [files] : [], ...rest.map((/** @type {string} */ t) => el('p', t)))
+    $('loading-actions').replaceChildren(...(page?.actions ?? []).map((/** @type {any} */ a, /** @type {number} */ i) => {
+        const b = document.createElement('button')
+        b.className = `text-button${i ? '' : ' first'}`
+        b.textContent = a.label
+        b.onclick = () => a.id === 'new' ? $('map-new-trigger').click() : vscode.postMessage({type: 'missing', action: a.id})
+        return b
+    }))
+}
+
 // What the extension posts: this, and a map's tree's (`wtg`).
-const receiveMap = root.classList.contains('wtg') ? TriggerEditorMap({vscode, h, openDialog, root, $, setMapVariables: v => (mapVariables = v)}) : null
+const receiveMap = root.classList.contains('wtg') ? TriggerEditorMap({vscode, h, openDialog, root, $, setMapVariables: v => (mapVariables = v), say}) : null
 const receive = (/** @type {any} */ msg) => {
     receiveMap?.(msg)
+    if (msg.type === 'busy') {
+        $('busy').hidden = !msg.text
+        $('busy-text').textContent = msg.text
+        return
+    }
     if (msg.type === 'view') {
         // No name: the file's (a build names it so).
         if (msg.file) nameInput.placeholder = msg.file

@@ -13,7 +13,10 @@
  *   `map.w3x` (`map.w3m`) the lowest root, `root/` over it (the
  *   map's files taken out go there: Convert Map to Folder).
  *
- * Both: `.gitignore` made or the lines it lacks added (`.DS_Store`,
+ * - **Create Project** of a map kept as a folder (`wc3.project.fromFolder`,
+ *   offered where a thing needs a project): beside the folder, its root.
+ *
+ * All: `.gitignore` made or the lines it lacks added (`.DS_Store`,
  * `build/`, `.wc3/`; `.backup/`, and `map.w3x` itself over 90 MB:
  * GitHub's limit); the game's folder asked (one remembered between runs,
  * one another project of the workspace names, another checked to be one,
@@ -83,7 +86,7 @@ function backUp(project, map, ignored = true) {
     const name = path.basename(map)
     let backup = path.join(backups, `${stamp}_${name}`)
     for (let n = 2; fs.existsSync(backup); n++) backup = path.join(backups, `${stamp}_${path.basename(name, path.extname(name))} (${n})${path.extname(name)}`)
-    fs.copyFileSync(map, backup)
+    fs.cpSync(map, backup, {recursive: true})
     if (ignored) ignore(project, [`${BACKUP}/`])
     return backup
 }
@@ -206,6 +209,31 @@ function registerNewProject(context, games) {
     }
 
     /**
+     * A project of a map kept as a folder (its files as they are, no map
+     * around them): made beside the folder, which is its root and stays
+     * where it is; a copy of it in `.backup/`, as of a map's.
+     * @param {import('vscode').Uri} uri
+     * @param {{game?: string | null}} [given]
+     */
+    const fromFolder = async (uri, given = {}) => {
+        const folder = pathOf(uri)
+        const there = manifestOf(folder)
+        if (there) {
+            window.showWarningMessage(`${folder} is in a project already: its wc3.bni opened; add the folder as a root in [map] if it isn't one.`)
+            await window.showTextDocument(Uri.file(there))
+            return null
+        }
+        const project = path.dirname(folder)
+        const game = 'game' in given ? given.game : await askGame()
+        if (game === undefined) return null
+        backUp(project, folder, false)
+        fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [path.basename(folder)]}))
+        ignore(project, [...IGNORED, `${BACKUP}/`])
+        if (!('game' in given)) await open(project)
+        return project
+    }
+
+    /**
      * The project's game: asked (one remembered ..., or a folder checked to
      * be one) and written as its `[project] game=`. Whether one was.
      * @param {import('vscode').Uri | string} target its wc3.bni, or a file in it
@@ -228,6 +256,7 @@ function registerNewProject(context, games) {
         commands.registerCommand('wc3.project.setGame', target => setGame(target).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         // From the Explorer: the folder right-clicked.
         commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: pathOf(given)} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
+        commands.registerCommand('wc3.project.fromFolder', (uri, given) => fromFolder(uri, given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.project.fromMap', (uri, given) => fromMap(uri, given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
     )
 }

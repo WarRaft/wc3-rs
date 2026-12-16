@@ -116,6 +116,7 @@ const {
     ParameterInformation,
     Uri,
     Range,
+    RelativePattern,
     Location,
     TextEdit,
     Hover,
@@ -157,7 +158,8 @@ const {
     extensions,
     TabInputCustom,
 } = require('vscode')
-const {kitHead, nonceOf, esc} = require('./webview-kit')
+const {kitHead, nonceOf, esc, saidWhileBusy, waitingPage} = require('./webview-kit')
+const noTriggers = require('./no-triggers')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
 const {registerWorldEditor} = require('./world-editor.js')
 const {createServerStatus} = require('./server-status.js')
@@ -239,6 +241,8 @@ const fixes = new WeakMap()
 
 /** How long a query waits for its answer. */
 const QUERY_TIMEOUT_MS = 5000
+// The trigger editor's: it says what it waits for, so it waits a project's reading out.
+const TRIGGER_TIMEOUT_MS = 120000
 // An outline: VS Code keeps an empty one till the text changes, so one
 // asked while a big project is read again is waited for.
 const OUTLINE_TIMEOUT_MS = 120000
@@ -554,6 +558,24 @@ function textsChanged(changes) {
     const stale = []
     diagnostics.forEach(uri => { if (changeOf(uri)?.kind === 'deleted' && !kept(uri)) stale.push(uri) })
     for (const uri of stale) diagnostics.delete(uri)
+}
+
+/**
+ * A map's triggers that aren't there begun (`no-triggers.js`), for an
+ * editor on them. A text of files deleted since, which VS Code keeps a
+ * while, is the begun one's from here, and the server's again.
+ * @param {string} wtg
+ */
+async function beginTriggers(wtg) {
+    for (const file of await noTriggers.begin(wtg)) {
+        const uri = textUri(file)
+        const doc = workspace.textDocuments.find(d => d.uri.toString().toLowerCase() === uri.toString().toLowerCase())
+        if (!doc || doc.isDirty) continue
+        objectsChanged.fire([{type: FileChangeType.Created, uri}, {type: FileChangeType.Changed, uri}])
+        const end = Date.now() + 2000
+        while (doc.getText() !== noTriggers.textOf(file) && !doc.isClosed && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+        if (!doc.isClosed) onOpen(doc)
+    }
 }
 
 /** @param {import('vscode').TextDocumentChangeEvent} e */
@@ -2204,14 +2226,23 @@ function registerObjects(context) {
             })
         },
         async stat(uri) {
-            if (!await disk.there(diskFile(uri))) throw FileSystemError.FileNotFound(uri)
-            const stat = await workspace.fs.stat(source(uri))
-            if (stat.type !== FileType.File) throw FileSystemError.FileNotFound(uri)
-            return stat
+            const stat = await disk.there(diskFile(uri)) ? await workspace.fs.stat(source(uri)).then(s => s, () => null) : null
+            if (stat) {
+                noTriggers.made(pathOf(uri))
+                // (A folder too: making a file, VS Code asks if its folder is
+                // there; a map is the folder of what's in it.)
+                return stat.type === FileType.File && MAP_NAME.test(uri.path) ? {...stat, type: FileType.Directory} : stat
+            }
+            const text = noTriggers.textOf(pathOf(uri))
+            if (text === undefined) throw FileSystemError.FileNotFound(uri)
+            return {type: FileType.File, ctime: 0, mtime: 0, size: Buffer.byteLength(text)}
         },
         readDirectory: () => [],
         async readFile(uri) {
-            if (!await disk.there(diskFile(uri))) throw FileSystemError.FileNotFound(uri)
+            const text = noTriggers.textOf(pathOf(uri))
+            const there = await disk.there(diskFile(uri))
+            if (text !== undefined && !(there && await workspace.fs.stat(source(uri)).then(() => true, () => false))) return Buffer.from(text, 'utf8')
+            if (!there) throw FileSystemError.FileNotFound(uri)
             const data = await workspace.fs.readFile(source(uri))
             try {
                 return await objectsRequest(OBJECTS_OP.TO_TEXT, pathOf(uri), data)
@@ -2243,36 +2274,34 @@ function registerObjects(context) {
     // one; when it can't, this one says why.
     const editor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
-        async resolveCustomEditor(document, panel) {
-            const text = textUri(pathOf(document.uri))
-            panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>body { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); padding: 2em; }</style>
-</head><body><p>Opening ${esc(path.basename(pathOf(document.uri)))} as text…</p></body></html>`
-            try {
-                const doc = await workspace.openTextDocument(text)
-                // A map's triggers: as World Editor shows them (Open as Text for the text).
-                // Its custom script too, with its triggers beside it: the code of
-                // custom text is theirs (Map Script in the tree opens the text).
-                const triggers = /^war3map\.wct$/i.test(path.basename(pathOf(document.uri)))
-                    ? await workspace.openTextDocument(sibling(text, 'war3map.wtg')).then(d => d, () => null)
-                    : null
-                if (doc.languageId === 'wtg') await commands.executeCommand('vscode.openWith', text, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
-                // An AI file: as World Editor's AI Editor shows it (Open as Text for the text).
-                else if (doc.languageId === 'wai') await commands.executeCommand('vscode.openWith', text, 'wc3.ai', {viewColumn: panel.viewColumn, preview: false})
-                // A model: drawn, in the model viewer (Open as Text for the text).
-                else if (doc.languageId === 'mdx') await commands.executeCommand('vscode.openWith', text, 'wc3.model', {viewColumn: panel.viewColumn, preview: false})
-                else if (triggers) await commands.executeCommand('vscode.openWith', triggers.uri, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
-                else await window.showTextDocument(doc, {viewColumn: panel.viewColumn, preview: false})
-                panel.dispose()
-            } catch (e) {
-                // Not read: its bytes in the hex editor, the error over
-                // them, what was read before it stopped marked.
-                const message = (e instanceof Error ? e.message : String(e)).replace(/^cannot open \S+\. Detail: /, '').replace(/^[^:]+: (?=Can't)/, '')
-                await require('./hex').showFailed(document.uri, message, panel.viewColumn)
-                panel.dispose()
-            }
-        },
+        // Not waited for: VS Code shows the page once this returns.
+        resolveCustomEditor: (document, panel) => void open(document, panel),
+    }
+    const open = async (document, panel) => {
+        const text = textUri(pathOf(document.uri))
+        try {
+            const doc = await waitingPage(panel, context.extensionUri, workspace.openTextDocument(text), `Opening ${path.basename(pathOf(document.uri))}`, () => serverStatus?.steps() ?? [])
+            // A map's triggers: as World Editor shows them (Open as Text for the text).
+            // Its custom script too, with its triggers beside it: the code of
+            // custom text is theirs (Map Script in the tree opens the text).
+            const triggers = /^war3map\.wct$/i.test(path.basename(pathOf(document.uri)))
+                ? await workspace.openTextDocument(sibling(text, 'war3map.wtg')).then(d => d, () => null)
+                : null
+            if (doc.languageId === 'wtg') await commands.executeCommand('vscode.openWith', text, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
+            // An AI file: as World Editor's AI Editor shows it (Open as Text for the text).
+            else if (doc.languageId === 'wai') await commands.executeCommand('vscode.openWith', text, 'wc3.ai', {viewColumn: panel.viewColumn, preview: false})
+            // A model: drawn, in the model viewer (Open as Text for the text).
+            else if (doc.languageId === 'mdx') await commands.executeCommand('vscode.openWith', text, 'wc3.model', {viewColumn: panel.viewColumn, preview: false})
+            else if (triggers) await commands.executeCommand('vscode.openWith', triggers.uri, 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
+            else await window.showTextDocument(doc, {viewColumn: panel.viewColumn, preview: false})
+            panel.dispose()
+        } catch (e) {
+            // Not read: its bytes in the hex editor, the error over
+            // them, what was read before it stopped marked.
+            const message = (e instanceof Error ? e.message : String(e)).replace(/^cannot open \S+\. Detail: /, '').replace(/^[^:]+: (?=Can't)/, '')
+            await require('./hex').showFailed(document.uri, message, panel.viewColumn)
+            panel.dispose()
+        }
     }
 
     // A map's `.w3u` ... in the object editor (World Editor's: the
@@ -2767,6 +2796,8 @@ function registerTrigger(context) {
         const twin = sibling(doc.uri, other).toString().toLowerCase()
         const open = workspace.textDocuments.find(d => d.isDirty && d.uri.toString().toLowerCase() === twin)
         if (open) open.save()
+        // Of triggers begun with no file: the other made with the first.
+        else noTriggers.make(pathOf(sibling(doc.uri, other))).catch(e => window.showErrorMessage(`WC3: can't make ${other}: ${e.message ?? e}`))
     }))
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** The page; `wtg`: a map's triggers, with their tree beside it. */
@@ -2801,327 +2832,407 @@ window.addEventListener('message', e => page.receive(e.data))
             }
             webview.options = {enableScripts: true, localResourceRoots: [media]}
             webview.html = html(webview, wtg)
-            const id = idOf(document)
-            // A map's custom script beside its triggers (`war3map.wct`): the
-            // code of its triggers of custom text, by their places. Open as
-            // a text document, so what's edited and not saved counts.
-            const wct = wtg ? await workspace.openTextDocument(sibling(document.uri, 'war3map.wct')).then(d => d, () => null) : null
-            /** The last tree, for the code of its triggers. */
-            let last = null
-            /** The last view of a trigger (for the tests in the editor). */
-            let lastView = null
-            let warned = false
-            /** A map's triggers: which is picked (from 1; 0: the first), and the text's line of each of its lines. */
-            let picked = 0
-            /** The last parameter's dialog's choices (for the tests in the editor). */
-            let lastChoices = null
-            /** What the page said of the line beside the tree it was asked to drag (the tests). */
-            let lastSplitter = null
-            /** @type {number[]} */
-            let at = []
-            /** A query's text: in a map's triggers, after which is picked. */
-            const of = text => wtg ? `${picked}\n${text}` : text
-
-            const post = async (select, tries = 0) => {
-                const answer = await query(QUERY.TRIGGER_VIEW, id, {line: picked, character: 0})
-                // A file just made (Extract, a new trigger) the server doesn't
-                // have yet: asked again till it has, for a minute.
-                if (!answer || !answer.text) {
-                    if (tries < 120) setTimeout(() => post(select, tries + 1), 500)
-                    return
-                }
-                if (!wtg) {
-                    lastView = JSON.parse(answer.text)
-                    return webview.postMessage({type: 'view', view: lastView, select, file: path.basename(document.uri.path).replace(/\.trg$/i, '')})
-                }
-                const map = JSON.parse(answer.text)
-                lastView = map.view
-                last = map
-                picked = map.picked
-                at = map.at
-                if (map.wct?.problem && !warned) {
-                    warned = true
-                    window.showWarningMessage(`WC3: ${map.wct.problem}.`)
-                }
-                if (wtgPicked.get(document.uri.toString()) !== picked) {
-                    wtgPicked.set(document.uri.toString(), picked)
-                    onWtgPicked(document.uri)
-                }
-                webview.postMessage({type: 'tree', tree: map})
-                if (map.view) webview.postMessage({type: 'view', view: map.view, select, file: ''})
-            }
-            let timer
-            let select = 0
-            const refresh = () => {
-                clearTimeout(timer)
-                timer = setTimeout(() => {
-                    post(select)
-                    select = 0
-                }, 50)
-            }
-            /** One operation of `triggers::op` on the ECA at `line`. */
-            const run = async (op, line, arg = '') => {
-                const answer = await query(QUERY.TRIGGER_EDIT, id, {line, character: op}, of(arg))
-                if (!answer || !answer.text) {
-                    window.showErrorMessage('WC3: the language server did not answer; the trigger is unchanged.')
-                    return null
-                }
-                const result = JSON.parse(answer.text)
-                if (result.error) {
-                    window.showWarningMessage(`WC3: ${result.error}`)
-                    return null
-                }
-                if (result.edits) {
-                    // A map's: the trigger to pick after it.
-                    if (wtg && result.pick !== undefined) picked = result.pick
-                    if (!result.edits.length && !result.files?.length && !result.wct?.length) {
-                        if (result.line) webview.postMessage({type: 'select', line: result.line})
-                        return result
-                    }
-                    const edit = new WorkspaceEdit()
-                    for (const [l, c, el, ec, t] of result.edits) edit.replace(document.uri, new Range(l, c, el, ec), t)
-                    // The custom script's pieces, moved with the triggers: one edit of both.
-                    if (wct) for (const [l, c, el, ec, t] of result.wct ?? []) edit.replace(wct.uri, new Range(l, c, el, ec), t)
-                    if (result.warning) window.showWarningMessage(`WC3: ${result.warning}`)
-                    // A variable renamed: its uses in other files too.
-                    for (const [file, l, c, el, ec, t] of result.files ?? []) edit.replace(uriOf(file), new Range(l, c, el, ec), t)
-                    // A file made with it (a trigger's code beside it): one edit, one undo.
-                    if (result.create) edit.createFile(Uri.file(result.create[0]), {contents: Buffer.from(result.create[1], 'utf8'), overwrite: false})
-                    select = result.line || 0
-                    if (!(await (result.wct ? applyPaired(edit) : workspace.applyEdit(edit)))) refresh()
-                }
-                return result
-            }
-            const OP = {TOGGLE: 0, DELETE: 1, MOVE: 2, PASTE: 3, COPY: 4, FIELD: 5, SET_PARAM: 6, NEW: 7, NEW_VARIABLE: 8, REPLACE: 9, SET_VARIABLE: 10, CHECK_VARIABLE: 11, RENAMED: 12,
-                // A map's tree (`triggers::map_op`).
-                NEW_TRIGGER: 20, NEW_CATEGORY: 21, DELETE_TRIGGER: 22, DELETE_CATEGORY: 23, RENAME_CATEGORY: 24, DELETE_VARIABLE: 25, MOVE_TRIGGER: 26,
-                // Convert to Custom Text (`triggers::convert_trg`, `convert_wtg`).
-                CONVERT: 27}
-            /**
-             * Shows the code of the `nth` trigger (from 1; 0: the map's
-             * custom script) in `war3map.wct`, beside: its text editor, so
-             * the code is edited as the JASS it is.
-             */
-            const openCode = async (nth, preserveFocus = false) => {
-                // A trigger file's: the `.j` of its name beside it.
-                if (!wtg) {
-                    const code = withExtension(document.uri, '.j')
-                    const there = await workspace.fs.stat(code).then(() => true, () => false)
-                    if (!there) return window.showWarningMessage(`WC3: no ${path.basename(code.path)} beside the trigger: its code is still the map's (war3map.wct); Extract Triggers again to have it beside.`)
-                    return window.showTextDocument(code, {viewColumn: ViewColumn.Beside, preserveFocus, preview: true})
-                }
-                if (!wct) return window.showWarningMessage('WC3: the map has no custom script (war3map.wct) beside its triggers.')
-                const piece = nth === 0 ? last?.wct?.header : last?.wct?.code[nth - 1]
-                if (!piece) return window.showWarningMessage(`WC3: war3map.wct has no code of ${nth === 0 ? 'the map' : 'this trigger'}.`)
-                // Its code alone, as a document of its own: the others' out of reach.
-                const name = nth === 0 ? null : last.triggers[nth - 1].name
-                const doc = await workspace.openTextDocument(pieceUri(wct.uri, name))
-                const shown = window.visibleTextEditors.find(e => e.document.uri.scheme === PIECE_SCHEME && pieceScript(e.document.uri).toString() === wct.uri.toString())
-                await window.showTextDocument(doc, {viewColumn: shown?.viewColumn ?? ViewColumn.Beside, preserveFocus, preview: true})
-            }
-            /** A piece of the trigger named `old` open: reopened as its new name's. */
-            const followRename = async old => {
-                const was = pieceUri(wct.uri, old).toString()
-                const tab = window.tabGroups.all.flatMap(g => g.tabs).find(t => t.input?.uri?.toString() === was)
-                if (!tab) return
-                await post(0)
-                const name = last?.triggers[picked - 1]?.name
-                if (name === undefined || name === old) return
-                const doc = await workspace.openTextDocument(pieceUri(wct.uri, name))
-                await window.showTextDocument(doc, {viewColumn: tab.group.viewColumn, preserveFocus: true, preview: false})
-                const open = workspace.textDocuments.find(d => d.uri.toString() === was)
-                if (open?.isDirty) await open.save()
-                await window.tabGroups.close(tab, true)
-            }
-            /** Shows the text at `line`: of the picked trigger's section, or (`own`) the text's. */
-            const reveal = async (line, own = false) => {
-                if (wtg && !own) line = at[line - 1] ?? at[0] ?? 1
-                const where = new Position(Math.max(0, line - 1), 0)
-                const shown = window.visibleTextEditors.find(e => e.document === document)
-                const ed = shown ?? await window.showTextDocument(document, {viewColumn: ViewColumn.Beside, preserveFocus: false})
-                ed.selection = new Selection(where, where)
-                ed.revealRange(new Range(where, where), TextEditorRevealType.InCenterIfOutsideViewport)
-                if (shown) window.showTextDocument(document, shown.viewColumn)
-            }
-            /**
-             * Changes or deletes (`arg` empty) the variable at `line`: what's
-             * safe (its uses renamed with it) at once; what breaks uses
-             * (deleting a used one, a narrower scope, another type, array or
-             * not, its name in custom script) only once the places are shown
-             * and it's confirmed, and they're offered to go to after.
-             */
-            const changeVariable = async (line, arg) => {
-                const answer = await query(QUERY.TRIGGER_EDIT, id, {line, character: OP.CHECK_VARIABLE}, arg)
-                if (!answer || !answer.text) return window.showErrorMessage('WC3: the language server did not answer; the trigger is unchanged.')
-                const check = JSON.parse(answer.text)
-                if (check.error) return window.showWarningMessage(`WC3: ${check.error}`)
-                const places = check.places ?? []
-                const deleting = !arg
-                if (places.length) {
-                    const what = deleting ? 'Deleting the variable' : 'This change'
-                    const shown = places.slice(0, 12).map(([file, l, why]) => `${path.basename(file || document.uri.path)}:${l}: ${why}`)
-                    if (places.length > shown.length) shown.push(`… and ${places.length - shown.length} more`)
-                    const go = deleting ? 'Delete Anyway' : 'Change Anyway'
-                    const picked = await window.showWarningMessage(
-                        `${what} breaks ${places.length} place${places.length === 1 ? '' : 's'} that will need fixing by hand.`,
-                        {modal: true, detail: shown.join('\n')}, go)
-                    if (picked !== go) return
-                }
-                const done = deleting ? await run(wtg ? OP.DELETE_VARIABLE : OP.DELETE, line) : await run(OP.SET_VARIABLE, line, arg)
-                if (!done) return
-                if (check.renamed) window.setStatusBarMessage(`WC3: ${check.renamed} use${check.renamed === 1 ? '' : 's'} of the variable renamed`, 5000)
-                if (places.length) showPlaces(places)
-            }
-            /** The places a change broke, to go to one by one. */
-            const showPlaces = async places => {
-                const show = 'Show Places'
-                if (await window.showWarningMessage(`WC3: ${places.length} place${places.length === 1 ? '' : 's'} to fix.`, show) !== show) return
-                // A file of `''`: this text's line (a map's triggers).
-                const name = file => path.basename(file || document.uri.path)
-                const items = places.map(([file, l, why]) => ({label: `${name(file)}:${l}`, description: why, detail: file || pathOf(document.uri), file, line: l}))
-                for (;;) {
-                    const item = await window.showQuickPick(items, {title: 'Places to fix', matchOnDescription: true, ignoreFocusOut: true})
-                    if (!item) return
-                    const where = new Position(Math.max(0, item.line - 1), 0)
-                    if (item.file) await window.showTextDocument(uriOf(item.file), {selection: new Range(where, where), preview: false})
-                    else await reveal(item.line, true)
-                    item.label = `$(check) ${name(item.file)}:${item.line}`
-                }
-            }
-            const handle = async msg => {
-                switch (msg.type) {
-                // What the page answered the tests in the editor.
-                case 'e2eSplitter': lastSplitter = msg; return
-                case 'ready': {
-                    // The theme's colors of tokens, the editor's icons once (the project's), then the view.
-                    webview.postMessage({type: 'tokenColors', css: themeTokenCss()})
-                    const icons = await query(QUERY.TRIGGER_ICONS, id, {line: 0, character: 0}, '')
-                    if (icons && icons.text) webview.postMessage({type: 'icons', icons: JSON.parse(icons.text)})
-                    return post(0)
-                }
-                case 'toggle': return run(OP.TOGGLE, msg.line, msg.lines || '')
-                case 'delete': return run(OP.DELETE, msg.line, msg.lines || '')
-                case 'move': return run(OP.MOVE, msg.line, msg.lines ? `${msg.place}\n${msg.lines}` : msg.place)
-                case 'field': return run(OP.FIELD, 0, `${msg.key}\n${msg.value}`)
-                case 'renamed': {
-                    const done = await run(OP.RENAMED, 0, msg.from)
-                    // Its code open: under its new name, where it was.
-                    if (done && wct) await followRename(msg.from)
-                    return done
-                }
-                case 'copy':
-                case 'cut': {
-                    const copied = await run(OP.COPY, msg.line, msg.lines || '')
-                    if (!copied || copied.text === undefined) return
-                    await env.clipboard.writeText(copied.text)
-                    if (msg.type === 'cut') await run(OP.DELETE, msg.line, msg.lines || '')
-                    return
-                }
-                case 'paste': {
-                    const text = await env.clipboard.readText()
-                    if (!text.trim()) return window.showWarningMessage('WC3: the clipboard is empty.')
-                    return run(OP.PASTE, 0, `${msg.place}\n${text}`)
-                }
-                case 'choices': {
-                    const answer = await query(QUERY.TRIGGER_CHOICES, id, {line: msg.line, character: 0}, of(msg.path))
-                    if (!answer || !answer.text) return
-                    const choices = JSON.parse(answer.text)
-                    if (choices.error) return window.showWarningMessage(`WC3: ${choices.error}`)
-                    lastChoices = choices
-                    return webview.postMessage({type: 'choices', line: msg.line, path: msg.path, choices})
-                }
-                case 'set': return run(OP.SET_PARAM, msg.line, `${msg.path}\n${msg.kind}\n${msg.value}`)
-                case 'catalog': {
-                    const answer = await query(QUERY.TRIGGER_CATALOG, id, {line: 0, character: msg.kind}, '')
-                    if (answer && answer.text) webview.postMessage({type: 'catalog', kind: msg.kind, place: msg.place, line: msg.line || 0, items: JSON.parse(answer.text)})
-                    return
-                }
-                case 'new': return run(OP.NEW, 0, `${msg.place}\n${msg.kind} ${msg.name}`)
-                case 'types': {
-                    const answer = await query(QUERY.TRIGGER_CATALOG, id, {line: 0, character: 3}, '')
-                    if (answer && answer.text) webview.postMessage({type: 'types', line: msg.line || 0, items: JSON.parse(answer.text)})
-                    return
-                }
-                case 'newVariable':
-                case 'setVariable': {
-                    const arg = [msg.name, msg.vtype, msg.array ? '1' : '0', msg.size, msg.scope, msg.initial].join('\n')
-                    return msg.type === 'setVariable' ? changeVariable(msg.line, arg) : run(OP.NEW_VARIABLE, 0, arg)
-                }
-                case 'deleteVariable': return changeVariable(msg.line, '')
-                case 'replace': return run(OP.REPLACE, msg.line, msg.name)
-                case 'reveal': return reveal(msg.line)
-                case 'revealText': return reveal(msg.line, true)
-                case 'pick':
-                    picked = msg.nth
-                    await post(0)
-                    // Custom text: its code, beside.
-                    if (last?.triggers[picked - 1]?.custom) await openCode(picked, true)
-                    return
-                case 'openCode': return openCode(msg.picked ? picked : msg.nth)
-                case 'convert': {
-                    const name = wtg ? last?.triggers[picked - 1]?.name : path.basename(document.uri.path, '.trg')
-                    const go = msg.confirmed ? 'Convert' : await window.showWarningMessage(
-                        `Convert ${name ?? 'the trigger'} to custom text? Its events, conditions and actions become its JASS, ${wtg ? "in the map's custom script (war3map.wct)" : 'in the .j file beside it'}.`, {modal: true}, 'Convert')
-                    if (go !== 'Convert') return
-                    const result = await run(OP.CONVERT, 0)
-                    // Its code shown, as World Editor shows it after converting.
-                    if (result && !result.error) {
-                        await post(0)
-                        return openCode(wtg ? picked : 0, true)
-                    }
-                    return
-                }
-                case 'extract': return commands.executeCommand('wc3.wtg.extract', document.uri)
-                case 'newCategory': return run(OP.NEW_CATEGORY, 0, msg.name)
-                case 'newTrigger': return run(OP.NEW_TRIGGER, 0, `${msg.category}\n${msg.name}`)
-                case 'renameCategory': return run(OP.RENAME_CATEGORY, 0, `${msg.index}\n${msg.name}`)
-                case 'moveTrigger': return run(OP.MOVE_TRIGGER, 0, `${msg.moved}\n${msg.category}\n${msg.before}`)
-                case 'deleteTrigger': {
-                    const go = await window.showWarningMessage(`Delete the trigger ${msg.name}?`, {modal: true}, 'Delete')
-                    return go === 'Delete' ? run(OP.DELETE_TRIGGER, 0) : undefined
-                }
-                case 'deleteCategory': {
-                    const what = msg.count ? ` and its ${msg.count} trigger${msg.count === 1 ? '' : 's'}` : ''
-                    const go = await window.showWarningMessage(`Delete the category ${msg.name}${what}?`, {modal: true}, 'Delete')
-                    return go === 'Delete' ? run(OP.DELETE_CATEGORY, 0, String(msg.index)) : undefined
-                }
-                case 'openText':
-                    // A map's: its text, which `default` would open here again.
-                    if (wtg) return window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
-                    return commands.executeCommand('vscode.openWith', document.uri, 'default', panel.viewColumn)
-                case 'show': {
-                    const shown = SHOWN.find(s => s.id === msg.language)
-                    return shown && commands.executeCommand(shown.command, document.uri)
-                }
-                }
-            }
-            let queue = Promise.resolve()
-            /** A message as the page sends it, in its turn. */
-            const receive = msg => (queue = queue.then(() => handle(msg)).catch(e => window.showErrorMessage(`WC3: ${e.message}`)))
-            const subscriptions = [
-                workspace.onDidChangeTextDocument(e => {
-                    if (e.document.uri.toString() === document.uri.toString() || (wct && e.document === wct)) refresh()
-                }),
-                // One at a time: each edit is worked out on the text the one
-                // before left (typing a name sends one after another).
-                webview.onDidReceiveMessage(receive),
-                // Another theme, or the user's colors changed: the page's tokens too.
-                window.onDidChangeActiveColorTheme(() => webview.postMessage({type: 'tokenColors', css: themeTokenCss()})),
-                workspace.onDidChangeConfiguration(e => {
-                    if (['workbench.colorTheme', 'editor.semanticTokenColorCustomizations', 'editor.tokenColorCustomizations', 'editor.semanticHighlighting.enabled'].some(k => e.affectsConfiguration(k))) {
-                        webview.postMessage({type: 'tokenColors', css: themeTokenCss()})
-                    }
-                }),
-            ]
-            // For the tests in the editor (`e2e/`): what the page would send, and what it was last sent.
-            const key = document.uri.toString()
-            triggerEditors.set(key, {receive, state: () => ({picked, tree: last, view: lastView, choices: lastChoices, splitter: lastSplitter}), wct: () => wct, refresh: () => post(0), page: m => webview.postMessage(m)})
-            panel.onDidDispose(() => {
-                clearTimeout(timer)
-                subscriptions.forEach(d => d.dispose())
-                triggerEditors.delete(key)
-            })
+            if (!wtg) return serve(document, panel)
+            // Not waited for: VS Code shows the page once this returns.
+            void begin(document, panel).catch(e => window.showErrorMessage(`WC3: ${e.message ?? e}`))
         },
+    }
+
+    /**
+     * What's said in place of the triggers, and which of its actions was
+     * clicked; null: the panel closed, or (`file`) the file is there.
+     */
+    const answered = (panel, page, file) => new Promise(resolve => {
+        const ends = []
+        const end = action => {
+            ends.forEach(d => d.dispose())
+            resolve(action)
+        }
+        ends.push(
+            panel.webview.onDidReceiveMessage(m => {
+                // (Its page is new: it asks.)
+                if (m.type === 'ready') panel.webview.postMessage({type: 'missing', page})
+                else if (m.type === 'missing') end(m.action)
+            }),
+            panel.onDidDispose(() => end(null)),
+        )
+        if (file && !mapOf(file)) {
+            const watcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(path.dirname(file)), path.basename(file)))
+            ends.push(watcher, watcher.onDidCreate(() => end(null)))
+        }
+        panel.webview.postMessage({type: 'missing', page})
+    })
+
+    /**
+     * A map's triggers opened: the editor; with none and no project to
+     * make them in (`no-triggers.js`), asked first what to do, till there
+     * is one to open.
+     */
+    const begin = async (document, panel) => {
+        let gone = false
+        panel.onDidDispose(() => (gone = true))
+        let ready = false
+        const heard = panel.webview.onDidReceiveMessage(m => m.type === 'ready' && (ready = true))
+        const file = pathOf(document.uri)
+        let none = await noTriggers.plan(file)
+        while (!gone && none && !none.empty) {
+            const action = await answered(panel, none.page, file)
+            if (gone) return
+            const at = action && await none.run(action).catch(e => void window.showErrorMessage(`WC3: ${e.message ?? e}`))
+            if (gone) return
+            if (at && at !== file) {
+                // The map is a project's now, at a path of its own.
+                await beginTriggers(at)
+                await commands.executeCommand('vscode.openWith', textUri(at), 'wc3.wtgTriggers', {viewColumn: panel.viewColumn, preview: false})
+                return panel.dispose()
+            }
+            none = await noTriggers.plan(file)
+        }
+        heard.dispose()
+        if (gone) return
+        serve(document, panel, none?.page)
+        // Its `ready` came before this: asked to say it again.
+        if (ready) panel.webview.postMessage({type: 'again'})
+    }
+
+    /** The editor of `document` in `panel`; `none`: what it says while there are no triggers (`no-triggers.js`). */
+    const serve = (document, panel, none) => {
+        const {webview} = panel
+        const wtg = /\.wtg$/i.test(document.uri.path)
+        const id = idOf(document)
+        const busy = saidWhileBusy(m => webview.postMessage(m), () => serverStatus?.steps() ?? [])
+        /** A query, the page told while it's answered (the server may be reading a project: waited for). */
+        const ask = (...args) => busy(query(...args.concat(args.length < 4 ? [''] : []), TRIGGER_TIMEOUT_MS), 'Waiting for the language server')
+        // A map's custom script beside its triggers (`war3map.wct`): the
+        // code of its triggers of custom text, by their places. Open as
+        // a text document, so what's edited and not saved counts. Opened
+        // once the tree is shown: a big one (megabytes) keeps the server
+        // busy for seconds, and the tree doesn't need it.
+        /** @type {import('vscode').TextDocument | null} */
+        let wct = null
+        let opening = null
+        const openWct = () => opening ??= !wtg ? Promise.resolve() : busy(workspace.openTextDocument(sibling(document.uri, 'war3map.wct')).then(d => void (wct = d), () => undefined), 'Reading the map\'s custom script (war3map.wct)')
+        /** The last tree, for the code of its triggers. */
+        let last = null
+        /** The last view of a trigger (for the tests in the editor). */
+        let lastView = null
+        let warned = false
+        /** A map's triggers: which is picked (from 1; 0: the first), and the text's line of each of its lines. */
+        let picked = 0
+        /** The last parameter's dialog's choices (for the tests in the editor). */
+        let lastChoices = null
+        /** What the page said of the line beside the tree it was asked to drag (the tests). */
+        let lastSplitter = null
+        /** @type {number[]} */
+        let at = []
+        /** A query's text: in a map's triggers, after which is picked. */
+        const of = text => wtg ? `${picked}\n${text}` : text
+
+        const post = async (select, tries = 0) => {
+            const answer = await ask(QUERY.TRIGGER_VIEW, id, {line: picked, character: 0})
+            // A file just made (Extract, a new trigger) the server doesn't
+            // have yet: asked again till it has, for a minute.
+            if (!answer || !answer.text) {
+                if (tries < 120) await new Promise(r => setTimeout(r, 500)).then(() => gone || post(select, tries + 1))
+                else window.showErrorMessage('WC3: the language server doesn\'t answer: WC3: Show Server Log says what it\'s on.')
+                return
+            }
+            if (!wtg) {
+                lastView = JSON.parse(answer.text)
+                return webview.postMessage({type: 'view', view: lastView, select, file: path.basename(document.uri.path).replace(/\.trg$/i, '')})
+            }
+            const map = JSON.parse(answer.text)
+            lastView = map.view
+            last = map
+            picked = map.picked
+            at = map.at
+            if (map.wct?.problem && !warned) {
+                warned = true
+                window.showWarningMessage(`WC3: ${map.wct.problem}.`)
+            }
+            if (wtgPicked.get(document.uri.toString()) !== picked) {
+                wtgPicked.set(document.uri.toString(), picked)
+                onWtgPicked(document.uri)
+            }
+            webview.postMessage({type: 'tree', tree: map, none: noTriggers.textOf(pathOf(document.uri)) === undefined ? undefined : none})
+            if (map.view) webview.postMessage({type: 'view', view: map.view, select, file: ''})
+            openWct()
+        }
+        let timer
+        let gone = false
+        let select = 0
+        const refresh = () => {
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                post(select)
+                select = 0
+            }, 50)
+        }
+        /** One operation of `triggers::op` on the ECA at `line`. */
+        const run = async (op, line, arg = '') => {
+            await openWct()
+            const answer = await ask(QUERY.TRIGGER_EDIT, id, {line, character: op}, of(arg))
+            if (!answer || !answer.text) {
+                window.showErrorMessage('WC3: the language server did not answer; the trigger is unchanged.')
+                return null
+            }
+            const result = JSON.parse(answer.text)
+            if (result.error) {
+                window.showWarningMessage(`WC3: ${result.error}`)
+                return null
+            }
+            if (result.edits) {
+                // A map's: the trigger to pick after it.
+                if (wtg && result.pick !== undefined) picked = result.pick
+                if (!result.edits.length && !result.files?.length && !result.wct?.length) {
+                    if (result.line) webview.postMessage({type: 'select', line: result.line})
+                    return result
+                }
+                const edit = new WorkspaceEdit()
+                for (const [l, c, el, ec, t] of result.edits) edit.replace(document.uri, new Range(l, c, el, ec), t)
+                // The custom script's pieces, moved with the triggers: one edit of both.
+                if (wct) for (const [l, c, el, ec, t] of result.wct ?? []) edit.replace(wct.uri, new Range(l, c, el, ec), t)
+                if (result.warning) window.showWarningMessage(`WC3: ${result.warning}`)
+                // A variable renamed: its uses in other files too.
+                for (const [file, l, c, el, ec, t] of result.files ?? []) edit.replace(uriOf(file), new Range(l, c, el, ec), t)
+                // A file made with it (a trigger's code beside it): one edit, one undo.
+                if (result.create) edit.createFile(Uri.file(result.create[0]), {contents: Buffer.from(result.create[1], 'utf8'), overwrite: false})
+                select = result.line || 0
+                if (!(await (result.wct ? applyPaired(edit) : workspace.applyEdit(edit)))) refresh()
+            }
+            return result
+        }
+        const OP = {TOGGLE: 0, DELETE: 1, MOVE: 2, PASTE: 3, COPY: 4, FIELD: 5, SET_PARAM: 6, NEW: 7, NEW_VARIABLE: 8, REPLACE: 9, SET_VARIABLE: 10, CHECK_VARIABLE: 11, RENAMED: 12,
+            // A map's tree (`triggers::map_op`).
+            NEW_TRIGGER: 20, NEW_CATEGORY: 21, DELETE_TRIGGER: 22, DELETE_CATEGORY: 23, RENAME_CATEGORY: 24, DELETE_VARIABLE: 25, MOVE_TRIGGER: 26,
+            // Convert to Custom Text (`triggers::convert_trg`, `convert_wtg`).
+            CONVERT: 27}
+        /**
+         * Shows the code of the `nth` trigger (from 1; 0: the map's
+         * custom script) in `war3map.wct`, beside: its text editor, so
+         * the code is edited as the JASS it is.
+         */
+        const openCode = async (nth, preserveFocus = false) => {
+            await openWct()
+            // A trigger file's: the `.j` of its name beside it.
+            if (!wtg) {
+                const code = withExtension(document.uri, '.j')
+                const there = await workspace.fs.stat(code).then(() => true, () => false)
+                if (!there) return window.showWarningMessage(`WC3: no ${path.basename(code.path)} beside the trigger: its code is still the map's (war3map.wct); Extract Triggers again to have it beside.`)
+                return window.showTextDocument(code, {viewColumn: ViewColumn.Beside, preserveFocus, preview: true})
+            }
+            if (!wct) return window.showWarningMessage('WC3: the map has no custom script (war3map.wct) beside its triggers.')
+            const piece = nth === 0 ? last?.wct?.header : last?.wct?.code[nth - 1]
+            if (!piece) return window.showWarningMessage(`WC3: war3map.wct has no code of ${nth === 0 ? 'the map' : 'this trigger'}.`)
+            // Its code alone, as a document of its own: the others' out of reach.
+            const name = nth === 0 ? null : last.triggers[nth - 1].name
+            const doc = await workspace.openTextDocument(pieceUri(wct.uri, name))
+            const shown = window.visibleTextEditors.find(e => e.document.uri.scheme === PIECE_SCHEME && pieceScript(e.document.uri).toString() === wct.uri.toString())
+            await window.showTextDocument(doc, {viewColumn: shown?.viewColumn ?? ViewColumn.Beside, preserveFocus, preview: true})
+        }
+        /** A piece of the trigger named `old` open: reopened as its new name's. */
+        const followRename = async old => {
+            const was = pieceUri(wct.uri, old).toString()
+            const tab = window.tabGroups.all.flatMap(g => g.tabs).find(t => t.input?.uri?.toString() === was)
+            if (!tab) return
+            await post(0)
+            const name = last?.triggers[picked - 1]?.name
+            if (name === undefined || name === old) return
+            const doc = await workspace.openTextDocument(pieceUri(wct.uri, name))
+            await window.showTextDocument(doc, {viewColumn: tab.group.viewColumn, preserveFocus: true, preview: false})
+            const open = workspace.textDocuments.find(d => d.uri.toString() === was)
+            if (open?.isDirty) await open.save()
+            await window.tabGroups.close(tab, true)
+        }
+        /** Shows the text at `line`: of the picked trigger's section, or (`own`) the text's. */
+        const reveal = async (line, own = false) => {
+            if (wtg && !own) line = at[line - 1] ?? at[0] ?? 1
+            const where = new Position(Math.max(0, line - 1), 0)
+            const shown = window.visibleTextEditors.find(e => e.document === document)
+            const ed = shown ?? await window.showTextDocument(document, {viewColumn: ViewColumn.Beside, preserveFocus: false})
+            ed.selection = new Selection(where, where)
+            ed.revealRange(new Range(where, where), TextEditorRevealType.InCenterIfOutsideViewport)
+            if (shown) window.showTextDocument(document, shown.viewColumn)
+        }
+        /**
+         * Changes or deletes (`arg` empty) the variable at `line`: what's
+         * safe (its uses renamed with it) at once; what breaks uses
+         * (deleting a used one, a narrower scope, another type, array or
+         * not, its name in custom script) only once the places are shown
+         * and it's confirmed, and they're offered to go to after.
+         */
+        const changeVariable = async (line, arg) => {
+            const answer = await ask(QUERY.TRIGGER_EDIT, id, {line, character: OP.CHECK_VARIABLE}, arg)
+            if (!answer || !answer.text) return window.showErrorMessage('WC3: the language server did not answer; the trigger is unchanged.')
+            const check = JSON.parse(answer.text)
+            if (check.error) return window.showWarningMessage(`WC3: ${check.error}`)
+            const places = check.places ?? []
+            const deleting = !arg
+            if (places.length) {
+                const what = deleting ? 'Deleting the variable' : 'This change'
+                const shown = places.slice(0, 12).map(([file, l, why]) => `${path.basename(file || document.uri.path)}:${l}: ${why}`)
+                if (places.length > shown.length) shown.push(`… and ${places.length - shown.length} more`)
+                const go = deleting ? 'Delete Anyway' : 'Change Anyway'
+                const picked = await window.showWarningMessage(
+                    `${what} breaks ${places.length} place${places.length === 1 ? '' : 's'} that will need fixing by hand.`,
+                    {modal: true, detail: shown.join('\n')}, go)
+                if (picked !== go) return
+            }
+            const done = deleting ? await run(wtg ? OP.DELETE_VARIABLE : OP.DELETE, line) : await run(OP.SET_VARIABLE, line, arg)
+            if (!done) return
+            if (check.renamed) window.setStatusBarMessage(`WC3: ${check.renamed} use${check.renamed === 1 ? '' : 's'} of the variable renamed`, 5000)
+            if (places.length) showPlaces(places)
+        }
+        /** The places a change broke, to go to one by one. */
+        const showPlaces = async places => {
+            const show = 'Show Places'
+            if (await window.showWarningMessage(`WC3: ${places.length} place${places.length === 1 ? '' : 's'} to fix.`, show) !== show) return
+            // A file of `''`: this text's line (a map's triggers).
+            const name = file => path.basename(file || document.uri.path)
+            const items = places.map(([file, l, why]) => ({label: `${name(file)}:${l}`, description: why, detail: file || pathOf(document.uri), file, line: l}))
+            for (;;) {
+                const item = await window.showQuickPick(items, {title: 'Places to fix', matchOnDescription: true, ignoreFocusOut: true})
+                if (!item) return
+                const where = new Position(Math.max(0, item.line - 1), 0)
+                if (item.file) await window.showTextDocument(uriOf(item.file), {selection: new Range(where, where), preview: false})
+                else await reveal(item.line, true)
+                item.label = `$(check) ${name(item.file)}:${item.line}`
+            }
+        }
+        const handle = async msg => {
+            switch (msg.type) {
+            // What the page answered the tests in the editor.
+            case 'e2eSplitter': lastSplitter = msg; return
+            case 'ready': {
+                // The theme's colors of tokens, the editor's icons once (the project's), then the view.
+                webview.postMessage({type: 'tokenColors', css: themeTokenCss()})
+                const icons = await ask(QUERY.TRIGGER_ICONS, id, {line: 0, character: 0}, '')
+                if (icons && icons.text) webview.postMessage({type: 'icons', icons: JSON.parse(icons.text)})
+                return post(0)
+            }
+            case 'toggle': return run(OP.TOGGLE, msg.line, msg.lines || '')
+            case 'delete': return run(OP.DELETE, msg.line, msg.lines || '')
+            case 'move': return run(OP.MOVE, msg.line, msg.lines ? `${msg.place}\n${msg.lines}` : msg.place)
+            case 'field': return run(OP.FIELD, 0, `${msg.key}\n${msg.value}`)
+            case 'renamed': {
+                const done = await run(OP.RENAMED, 0, msg.from)
+                // Its code open: under its new name, where it was.
+                if (done && wct) await followRename(msg.from)
+                return done
+            }
+            case 'copy':
+            case 'cut': {
+                const copied = await run(OP.COPY, msg.line, msg.lines || '')
+                if (!copied || copied.text === undefined) return
+                await env.clipboard.writeText(copied.text)
+                if (msg.type === 'cut') await run(OP.DELETE, msg.line, msg.lines || '')
+                return
+            }
+            case 'paste': {
+                const text = await env.clipboard.readText()
+                if (!text.trim()) return window.showWarningMessage('WC3: the clipboard is empty.')
+                return run(OP.PASTE, 0, `${msg.place}\n${text}`)
+            }
+            case 'choices': {
+                const answer = await ask(QUERY.TRIGGER_CHOICES, id, {line: msg.line, character: 0}, of(msg.path))
+                if (!answer || !answer.text) return
+                const choices = JSON.parse(answer.text)
+                if (choices.error) return window.showWarningMessage(`WC3: ${choices.error}`)
+                lastChoices = choices
+                return webview.postMessage({type: 'choices', line: msg.line, path: msg.path, choices})
+            }
+            case 'set': return run(OP.SET_PARAM, msg.line, `${msg.path}\n${msg.kind}\n${msg.value}`)
+            case 'catalog': {
+                const answer = await ask(QUERY.TRIGGER_CATALOG, id, {line: 0, character: msg.kind}, '')
+                if (answer && answer.text) webview.postMessage({type: 'catalog', kind: msg.kind, place: msg.place, line: msg.line || 0, items: JSON.parse(answer.text)})
+                return
+            }
+            case 'new': return run(OP.NEW, 0, `${msg.place}\n${msg.kind} ${msg.name}`)
+            case 'types': {
+                const answer = await ask(QUERY.TRIGGER_CATALOG, id, {line: 0, character: 3}, '')
+                if (answer && answer.text) webview.postMessage({type: 'types', line: msg.line || 0, items: JSON.parse(answer.text)})
+                return
+            }
+            case 'newVariable':
+            case 'setVariable': {
+                const arg = [msg.name, msg.vtype, msg.array ? '1' : '0', msg.size, msg.scope, msg.initial].join('\n')
+                return msg.type === 'setVariable' ? changeVariable(msg.line, arg) : run(OP.NEW_VARIABLE, 0, arg)
+            }
+            case 'deleteVariable': return changeVariable(msg.line, '')
+            case 'replace': return run(OP.REPLACE, msg.line, msg.name)
+            case 'reveal': return reveal(msg.line)
+            case 'revealText': return reveal(msg.line, true)
+            case 'pick':
+                picked = msg.nth
+                await post(0)
+                // Custom text: its code, beside.
+                if (last?.triggers[picked - 1]?.custom) await openCode(picked, true)
+                return
+            case 'openCode': return openCode(msg.picked ? picked : msg.nth)
+            case 'convert': {
+                const name = wtg ? last?.triggers[picked - 1]?.name : path.basename(document.uri.path, '.trg')
+                const go = msg.confirmed ? 'Convert' : await window.showWarningMessage(
+                    `Convert ${name ?? 'the trigger'} to custom text? Its events, conditions and actions become its JASS, ${wtg ? "in the map's custom script (war3map.wct)" : 'in the .j file beside it'}.`, {modal: true}, 'Convert')
+                if (go !== 'Convert') return
+                const result = await run(OP.CONVERT, 0)
+                // Its code shown, as World Editor shows it after converting.
+                if (result && !result.error) {
+                    await post(0)
+                    return openCode(wtg ? picked : 0, true)
+                }
+                return
+            }
+            case 'extract': return commands.executeCommand('wc3.wtg.extract', document.uri)
+            case 'newCategory': return run(OP.NEW_CATEGORY, 0, msg.name)
+            case 'newTrigger': return run(OP.NEW_TRIGGER, 0, `${msg.category}\n${msg.name}`)
+            case 'renameCategory': return run(OP.RENAME_CATEGORY, 0, `${msg.index}\n${msg.name}`)
+            case 'moveTrigger': return run(OP.MOVE_TRIGGER, 0, `${msg.moved}\n${msg.category}\n${msg.before}`)
+            case 'deleteTrigger': {
+                const go = await window.showWarningMessage(`Delete the trigger ${msg.name}?`, {modal: true}, 'Delete')
+                return go === 'Delete' ? run(OP.DELETE_TRIGGER, 0) : undefined
+            }
+            case 'deleteCategory': {
+                const what = msg.count ? ` and its ${msg.count} trigger${msg.count === 1 ? '' : 's'}` : ''
+                const go = await window.showWarningMessage(`Delete the category ${msg.name}${what}?`, {modal: true}, 'Delete')
+                return go === 'Delete' ? run(OP.DELETE_CATEGORY, 0, String(msg.index)) : undefined
+            }
+            case 'openText':
+                // A map's: its text, which `default` would open here again.
+                if (wtg) return window.showTextDocument(document, {viewColumn: panel.viewColumn, preview: false})
+                return commands.executeCommand('vscode.openWith', document.uri, 'default', panel.viewColumn)
+            case 'show': {
+                const shown = SHOWN.find(s => s.id === msg.language)
+                return shown && commands.executeCommand(shown.command, document.uri)
+            }
+            }
+        }
+        let queue = Promise.resolve()
+        /** A message as the page sends it, in its turn. */
+        const receive = msg => (queue = queue.then(() => handle(msg)).catch(e => window.showErrorMessage(`WC3: ${e.message}`)))
+        const subscriptions = [
+            workspace.onDidChangeTextDocument(e => {
+                if (e.document.uri.toString() === document.uri.toString() || (wct && e.document === wct)) refresh()
+            }),
+            // One at a time: each edit is worked out on the text the one
+            // before left (typing a name sends one after another).
+            webview.onDidReceiveMessage(receive),
+            // Another theme, or the user's colors changed: the page's tokens too.
+            window.onDidChangeActiveColorTheme(() => webview.postMessage({type: 'tokenColors', css: themeTokenCss()})),
+            workspace.onDidChangeConfiguration(e => {
+                if (['workbench.colorTheme', 'editor.semanticTokenColorCustomizations', 'editor.tokenColorCustomizations', 'editor.semanticHighlighting.enabled'].some(k => e.affectsConfiguration(k))) {
+                    webview.postMessage({type: 'tokenColors', css: themeTokenCss()})
+                }
+            }),
+        ]
+        // For the tests in the editor (`e2e/`): what the page would send, and what it was last sent.
+        const key = document.uri.toString()
+        triggerEditors.set(key, {receive, state: () => ({picked, tree: last, view: lastView, choices: lastChoices, splitter: lastSplitter}), wct: () => wct, refresh: () => post(0), page: m => webview.postMessage(m)})
+        panel.onDidDispose(() => {
+            gone = true
+            clearTimeout(timer)
+            subscriptions.forEach(d => d.dispose())
+            triggerEditors.delete(key)
+        })
     }
 
     /** The `.trg` a command is about: the one it was run on, or the active one. */
@@ -3140,12 +3251,14 @@ window.addEventListener('message', e => page.receive(e.data))
             supportsMultipleEditorsPerDocument: true,
             webviewOptions: {retainContextWhenHidden: true},
         }),
-        commands.registerCommand('wc3.wtg.openVisual', uri => {
+        commands.registerCommand('wc3.wtg.openVisual', async uri => {
             let file = target(uri)
             if (!file) return
             // From the custom script: the triggers beside it.
             if (/\.wct$/i.test(file.path)) file = sibling(file, 'war3map.wtg')
-            commands.executeCommand('vscode.openWith', textUri(pathOf(file)), 'wc3.wtgTriggers')
+            // None there: the editor says what can be done (`no-triggers.js`).
+            await beginTriggers(pathOf(file))
+            await commands.executeCommand('vscode.openWith', textUri(pathOf(file)), 'wc3.wtgTriggers')
         }),
         commands.registerCommand('wc3.trg.openVisual', uri => {
             const file = target(uri)
@@ -3160,9 +3273,25 @@ window.addEventListener('message', e => page.receive(e.data))
         }),
     )
     // Another page's place for the same trigger editor (the World
-    // Editor's Triggers panel): `panel` its webview's stand-in
+    // Editor's Triggers panel), of the triggers whose text is `uri`: `panel` its webview's stand-in
     // (`postMessage`, `onDidReceiveMessage` ...), the page has the markup.
-    return {host: (document, panel) => editor.resolveCustomTextEditor(document, panel), langs: triggerLangs, usesOf}
+    const host = async (uri, panel) => {
+        for (;;) {
+            try {
+                await beginTriggers(pathOf(uri))
+                return await editor.resolveCustomTextEditor(await workspace.openTextDocument(uri), panel)
+            } catch (e) {
+                // Not read: said in the page, not left waiting.
+                const again = await answered(panel, {
+                    title: 'The triggers can\'t be read',
+                    text: [`${pathOf(uri)}: ${(e.message ?? String(e)).replace(/^cannot open \S+\. Detail: /, '')}`], files: [], actions: [{id: 'again', label: 'Try Again'}],
+                })
+                if (!again) return
+                panel.webview.postMessage({type: 'again'})
+            }
+        }
+    }
+    return {host, langs: triggerLangs, usesOf}
 }
 
 /**
