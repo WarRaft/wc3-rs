@@ -495,6 +495,21 @@ void main() {
             return changed
         }
 
+        /** How many of the things `keys` (file:index each) are doodads, destructables, units, items. */
+        kindsOf(keys) {
+            const counts = [0, 0, 0, 0]
+            const seen = new Set()
+            for (const data of this.instanceData ?? []) {
+                for (let at = 0; at < data.length; at += INSTANCE) {
+                    const key = keyOf(data, at)
+                    if (!keys.has(key) || seen.has(key)) continue
+                    seen.add(key)
+                    counts[data[at + 13] % 4]++
+                }
+            }
+            return counts
+        }
+
         /** The things whose place `mvp` puts inside the box of clip space [x0, y0, x1, y1]: (file, index) each. */
         inside(mvp, [x0, y0, x1, y1]) {
             const out = []

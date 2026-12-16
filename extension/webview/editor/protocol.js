@@ -70,6 +70,7 @@ const EditorProtocol = (() => {
         GROUP_MOVE: 52,
         GROUP_ROTATE: 53,
         GROUP_DELETE: 54,
+        GROUP_SHIFT: 63,
         CONSTANTS_ASK: 55,
         CONSTANT_SET: 56,
         CONSTANTS: 160,
@@ -448,6 +449,17 @@ const EditorProtocol = (() => {
             writeThings(w, things)
             w.f32(delta)
             return w.frame(KIND.GROUP_ROTATE)
+        },
+        /**
+         * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians in place, a
+         * doodad's scale times `scale`; from where they were at the `start`.
+         */
+        groupShift(start, things, by, turn, scale) {
+            const w = new Writer()
+            w.u8(start ? 1 : 0)
+            writeThings(w, things)
+            for (const v of [...by, turn, ...scale]) w.f32(v)
+            return w.frame(KIND.GROUP_SHIFT)
         },
         /** Things taken away. */
         groupDelete(things) {

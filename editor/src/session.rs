@@ -90,6 +90,8 @@ pub struct Session {
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
     /// thing (file, index) stood then.
+    /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first.
+    group_shifted: Option<Vec<(u8, u32, doo_rs::Placement)>>,
     group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
@@ -237,6 +239,7 @@ impl Session {
             object_tables: Default::default(),
             enums_sent: false,
             clipboard: Vec::new(),
+            group_shifted: None,
             group_drag: None,
             thing_drag: None,
             constants: [None, None],
@@ -731,6 +734,7 @@ impl Session {
     pub fn stroke_end(&mut self) -> Vec<ServerMsg> {
         self.edits.end();
         self.group_drag = None;
+        self.group_shifted = None;
         self.thing_drag = None;
         let mut out = Vec::new();
         if std::mem::take(&mut self.terrain_stroke) {
@@ -3546,6 +3550,50 @@ impl Session {
         out
     }
 
+    /// Things shifted by numbers: each moved `by` (z a doodad's only: a
+    /// unit stands where its ground is), turned by `turn` radians in place,
+    /// a doodad's scale times `scale`; all from where they were at the
+    /// first (`start`), the next ones in its undo.
+    pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, scale: [f32; 3]) -> Vec<ServerMsg> {
+        if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
+            return vec![ServerMsg::State(self.state("Things can't be shifted by that.".into()))];
+        }
+        let start = start || self.group_shifted.is_none();
+        if start {
+            let mut was = Vec::new();
+            for &(file, index) in things {
+                match placement(&mut self.placed, file, index) {
+                    Ok(p) => was.push((file, index, p.clone())),
+                    Err(message) => return vec![ServerMsg::State(self.state(message))],
+                }
+            }
+            self.group_shifted = Some(was);
+        }
+        let was = self.group_shifted.clone().unwrap();
+        let files: Vec<u8> = was.iter().map(|t| t.0).collect();
+        let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
+            for (file, index, was) in was {
+                let p = placement(f, file, index)?;
+                (p.x, p.y) = (was.x + by[0], was.y + by[1]);
+                p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
+                if file == 0 {
+                    p.z = was.z + by[2];
+                    p.scale = std::array::from_fn(|i| was.scale[i] * scale[i]);
+                }
+            }
+            Ok(())
+        };
+        if start {
+            return self.group_edit(&files, set);
+        }
+        if let Err(message) = set(&mut self.placed) {
+            return vec![ServerMsg::State(self.state(message))];
+        }
+        let mut out = self.place_objects();
+        out.push(ServerMsg::State(self.state(String::new())));
+        out
+    }
+
     /// Things taken away (those after each move up); one undo.
     pub fn group_delete(&mut self, things: &[(u8, u32)]) -> Vec<ServerMsg> {
         let files: Vec<u8> = things.iter().map(|t| t.0).collect();
@@ -3652,6 +3700,10 @@ impl Session {
             };
             texts.push(("type", t.id.to_string()));
             texts.push(("type_list", list.to_string()));
+        }
+        // What it is in words, as a click says it.
+        if let Some(t) = placed {
+            texts.push(("said", self.said(t)));
         }
         ThingMsg { file, index, fields: fields.into_iter().map(|(n, v)| (n.to_string(), v)).collect(), texts: texts.into_iter().map(|(n, v)| (n.to_string(), v)).collect() }
     }
@@ -4109,11 +4161,6 @@ impl Session {
     /// when that's there, the first again after the last.
     pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], pose: &crate::placed::Pose, helpers: bool, after: Option<(u8, u32)>) -> PickedMsg {
         let ground = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir));
-        // ` · in Region A, Region B`, the regions over a point.
-        let in_regions = |x: f32, y: f32| {
-            let regions = self.overlays.as_ref().map(|o| o.regions_at(x, y)).unwrap_or_default();
-            if regions.is_empty() { String::new() } else { format!(" · in {}", regions.join(", ")) }
-        };
         let file_of = |t: &crate::placed::Thing| !matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) as u8;
         let met = self.objects.as_ref().map(|o| o.hits(origin, dir, pose, helpers)).unwrap_or_default();
         let nth = after.and_then(|a| met.iter().position(|t| (file_of(t), t.index as u32) == a)).map_or(0, |i| (i + 1) % met.len());
@@ -4122,8 +4169,31 @@ impl Session {
             let Some(([x, y, z], d)) = ground.zip(self.drawn.as_ref()) else { return PickedMsg::default() };
             let (wx, wy, wz) = (d.offset[0] + x * 128.0, d.offset[1] + y * 128.0, z * 128.0);
             let region = self.region_at(wx, wy);
-            return PickedMsg { text: format!("({wx:.0}, {wy:.0}, {wz:.0}){}", in_regions(wx, wy)), ground, region, ..Default::default() };
+            return PickedMsg { text: format!("({wx:.0}, {wy:.0}, {wz:.0}){}", self.in_regions(wx, wy)), ground, region, ..Default::default() };
         };
+        PickedMsg {
+            found: true,
+            model: t.model as u32,
+            instance: t.instance as u32,
+            file: file_of(t),
+            index: t.index as u32,
+            region: ground.and_then(|_| self.region_at(t.world[0], t.world[1])),
+            text: self.said(t),
+            ground,
+            nth: nth as u32 + 1,
+            count: met.len() as u32,
+        }
+    }
+
+    /// ` · in Region A, Region B`: the regions over a point.
+    fn in_regions(&self, x: f32, y: f32) -> String {
+        let regions = self.overlays.as_ref().map(|o| o.regions_at(x, y)).unwrap_or_default();
+        if regions.is_empty() { String::new() } else { format!(" · in {}", regions.join(", ")) }
+    }
+
+    /// A thing in words: its name (id), what it is or whose, where, its
+    /// number in its file, the regions over it.
+    fn said(&self, t: &crate::placed::Thing) -> String {
         let id = t.id.to_string();
         let name = if id == crate::placed::START_LOCATION {
             // World Editor's name for it.
@@ -4138,26 +4208,9 @@ impl Session {
             w3abdhqtu_rs::Kind::Item => "item".to_string(),
             _ => t.player.map_or("unit".to_string(), |p| format!("Player {}", p + 1)),
         };
-        let file = if file_of(t) == 0 { "war3map.doo" } else { "war3mapUnits.doo" };
-        PickedMsg {
-            found: true,
-            model: t.model as u32,
-            instance: t.instance as u32,
-            file: file_of(t),
-            index: t.index as u32,
-            region: ground.and_then(|_| self.region_at(t.world[0], t.world[1])),
-            text: format!(
-                "{name} ({id}) · {what} · ({:.0}, {:.0}, {:.0}) · {file} #{}{}",
-                t.world[0],
-                t.world[1],
-                t.world[2],
-                t.index,
-                in_regions(t.world[0], t.world[1])
-            ),
-            ground,
-            nth: nth as u32 + 1,
-            count: met.len() as u32,
-        }
+        let file = if matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) { "war3map.doo" } else { "war3mapUnits.doo" };
+        let [x, y, z] = t.world;
+        format!("{name} ({id}) · {what} · ({x:.0}, {y:.0}, {z:.0}) · {file} #{}{}", t.index, self.in_regions(x, y))
     }
 
     /// What the page is told of the map.

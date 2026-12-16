@@ -2635,11 +2635,16 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   whatever has no mesh or whose model isn't found, and what lies flat (not
   thicker than 8: a carpet; its cube a quarter as wide as it, `flat`);
   scaled with its thing, never under its size at scale 1; an instance of one has `HELPER_KIND`
-  added to its kind. A double click (Select): a
-  window by the mouse with its icon, where it stands (X, Y, Z, facing with a
-  dial to drag, a doodad's scale, linked while all three are one) and
-  Object Editor: its type picked there (the thing's `type`, `type_list`
-  texts); e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
+  added to its kind. The selection's window,
+  one (button, I, a double click; `show.selection`, its place
+  `selectionAt` kept with the view, moved by its head): one thing, its
+  icon, words (`Thing`'s text `said`), X, Y, Z, facing with a dial to
+  drag, a doodad's scale (linked while all three are one) and Object
+  Editor: its type picked there (`type`, `type_list`); several, zeros:
+  what's typed is added to where each is (`GroupShift`, each turned in
+  place, a doodad's scale times it), live, from where they were when the
+  typing began, zeros again on Enter or leaving the field, one undo;
+  none, it says so. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its

@@ -1399,7 +1399,7 @@ kbd {
 }
 
 
-/* A thing's window (a double click on it): what it is, where it stands, its type. */
+/* The selection's window: what's picked, where it stands, its type. */
 .thing-popup {
     position: absolute;
     z-index: 20;
@@ -1415,10 +1415,11 @@ kbd {
     border-radius: 8px;
     box-shadow: 0 6px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, .5));
 }
-.thing-popup[hidden], .thing-popup [hidden] {
+.thing-popup[hidden], .thing-popup [hidden], .thing-popup-where:empty {
     display: none;
 }
 .thing-popup-head {
+    cursor: move;
     display: flex;
     align-items: center;
     gap: 10px;

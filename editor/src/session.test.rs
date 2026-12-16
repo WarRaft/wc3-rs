@@ -805,8 +805,9 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert_eq!((back.units[1].level, back.units[0].hp, back.units[0].player), (5, 50, 3));
     // Its lists as text: a hero's inventory, abilities, drops; a
     // destructable's drops; read back, or said.
-    let texts = |s: &Session, file, index| s.thing(file, index).texts.into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ");
+    let texts = |s: &Session, file, index| s.thing(file, index).texts.into_iter().filter(|(n, _)| n != "said").map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ");
     assert_eq!(texts(&s, 1, 1), "items=,,,,, abilities= drops= script_name=gg_unit_Hpal_0001 type=Hpal type_list=units");
+    assert_eq!(s.thing(1, 1).texts.last().unwrap().1, "Hpal (Hpal) · Player 4 · (0, 0, 0) · war3mapUnits.doo #1");
     assert_eq!(texts(&s, 1, 0), "abilities= drops= script_name=gg_unit_hfoo_0000 type=hfoo type_list=units");
     assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     assert_eq!(texts(&s, 0, 0), "type=LTrc type_list=doodads", "a doodad: its type alone");
@@ -1441,6 +1442,23 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.undo(false);
     assert_eq!((at(&s).0[0].0, at(&s).1[0].0), (0.0, 128.0));
     s.undo(true);
+    // Shifted by numbers, typed in three steps: from where they were, one undo; the z and the scale a doodad's.
+    let was = at(&s);
+    let full = |s: &Session| (s.placed.doodads.as_ref().unwrap().doodads[0].placement.clone(), s.placed.units.as_ref().unwrap().units[0].placement.clone());
+    let (d0, u0) = full(&s);
+    s.group_shift(true, &both, [1.0, 0.0, 0.0], 0.0, [1.0; 3]);
+    s.group_shift(false, &both, [12.0, 0.0, 0.0], 0.0, [1.0; 3]);
+    s.group_shift(false, &both, [128.0, -64.0, 32.0], 1.0, [2.0, 2.0, 0.5]);
+    s.stroke_end();
+    let (d1, u1) = full(&s);
+    assert_eq!((d1.x - d0.x, d1.y - d0.y, d1.z - d0.z), (128.0, -64.0, 32.0));
+    assert_eq!((u1.x - u0.x, u1.y - u0.y, u1.z - u0.z), (128.0, -64.0, 0.0));
+    assert_eq!((d1.scale, u1.scale), ([2.0, 2.0, 0.5], u0.scale));
+    assert!((d1.angle - (d0.angle + 1.0)).abs() < 1e-5);
+    s.group_shift(true, &both, [0.0; 3], 0.0, [0.0; 3]);
+    assert_eq!(full(&s).0.scale, d1.scale);
+    s.undo(false);
+    assert_eq!(at(&s), was);
     // Turned in a drag of two steps: one undo.
     s.group_rotate(true, &both, 1.0);
     s.group_rotate(false, &both, 1.0);
