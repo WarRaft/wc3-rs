@@ -44,6 +44,12 @@ use crate::glob::{self, Glob};
 /// The manifest's file name.
 pub const MANIFEST: &str = "wc3.bni";
 
+/// What one person has their own of the project's settings: a file beside
+/// the manifest, kept out of the repository. One rule: a section it has
+/// replaces the manifest's whole; nothing is merged key by key. Alone it
+/// makes no project.
+pub const LOCAL: &str = "wc3.local.bni";
+
 /// A project's settings, read from its manifest.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Project {
@@ -395,6 +401,15 @@ pub struct Issue {
     pub line: usize,
     pub col: usize,
     pub end_col: usize,
+    /// In [`LOCAL`], not in the manifest.
+    pub local: bool,
+}
+
+impl std::fmt::Display for Issue {
+    /// Its file, its line, what's wrong.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}: {}", if self.local { LOCAL } else { MANIFEST }, self.line, self.message)
+    }
 }
 
 impl Project {
@@ -427,7 +442,7 @@ impl Project {
     /// inside a hidden (`.name`) folder below it, and not excluded.
     /// Doesn't check which project is nearest; see [`find_manifest`].
     pub fn contains(&self, path: &Path) -> bool {
-        if path == self.manifest() || self.strict_files.iter().any(|f| f == path) {
+        if path == self.manifest() || path == self.root.join(LOCAL) || self.strict_files.iter().any(|f| f == path) {
             return true;
         }
         // No hidden folder below the mask's base; `matches` has checked
@@ -476,17 +491,71 @@ pub fn resolve(root: &Path, text: &str) -> PathBuf {
     normalize(&root.join(text))
 }
 
-/// Is `path` a project manifest?
+/// Is `path` a project's settings: its manifest, or [`LOCAL`] beside it?
 pub fn is_manifest(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| n == MANIFEST)
+    path.file_name().is_some_and(|n| n == MANIFEST || n == LOCAL)
 }
 
-/// Reads the manifest text `src` of the project rooted at `root`. Never
+/// Is `path` a [`LOCAL`]?
+pub fn is_local(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == LOCAL)
+}
+
+/// The text of the [`LOCAL`] of the project rooted at `root` as saved, empty
+/// when there's none.
+pub fn local_text(root: &Path) -> String {
+    std::fs::read(root.join(LOCAL)).map(crate::document::decode).unwrap_or_default()
+}
+
+/// The file a setting of `section` is written in: [`LOCAL`] when it has the
+/// section, else the manifest.
+fn file_of(root: &Path, section: &str) -> PathBuf {
+    let local = bni_rs::parse_text(&local_text(root));
+    root.join(if local.section(section).is_some() { LOCAL } else { MANIFEST })
+}
+
+/// The settings in force as one text: `main` (the manifest's) with the
+/// sections `local` ([`LOCAL`]'s) has taken out and `local` put after it.
+/// `manifest-edit.js`'s `inForce` is the extension's.
+pub fn in_force(main: &str, local: &str) -> String {
+    let replaced = bni_rs::parse_text(local);
+    let mut out = String::new();
+    let mut skip = false;
+    for line in main.lines() {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix('[') {
+            skip = rest.split_once(']').is_some_and(|(name, _)| replaced.section(name).is_some());
+        }
+        if !skip || t.is_empty() || t.starts_with("//") {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.push_str(local);
+    out
+}
+
+/// Reads the project rooted at `root`: its manifest's text `src`, and
+/// [`LOCAL`] beside it as saved ([`load_with`]).
+pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
+    load_with(root, src, &local_text(root))
+}
+
+/// Reads the manifest text `src` of the project rooted at `root`, and the
+/// text `local` of its [`LOCAL`]: a section `local` has is the project's,
+/// whole; the manifest's of that name (every `[build]`) aren't read. Never
 /// fails: settings that can't be used are skipped and reported as issues,
 /// and the rest still apply. BNI syntax errors and BNI lint aren't
 /// repeated here; those come from `bni-rs` itself.
-pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
-    let doc = bni_rs::parse_text(src);
+pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
+    let (doc, local) = (bni_rs::parse_text(src), bni_rs::parse_text(local));
+    let sections: Vec<(bool, &bni_rs::ast::Section)> = doc
+        .sections
+        .iter()
+        .filter(|s| local.section(&s.name.text).is_none())
+        .map(|s| (false, s))
+        .chain(local.sections.iter().map(|s| (true, s)))
+        .collect();
     let mut build_places: Vec<(usize, usize, usize)> = Vec::new();
     let mut project = Project {
         root: root.to_path_buf(),
@@ -495,10 +564,11 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
     };
     let mut issues = Vec::new();
     // Where each language's `enable` was written, for a contradiction.
-    let mut enables: Vec<(&str, Name)> = Vec::new();
+    let mut enables: Vec<(&str, Name, bool)> = Vec::new();
     let mut map_line: Option<usize> = None;
 
-    for section in &doc.sections {
+    for &(in_local, section) in &sections {
+        let before = issues.len();
         let items = &section.items;
         match section.name.text.as_str() {
             "project" => {
@@ -601,7 +671,7 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                         let level = if parser_rs::settings::Settings::scope(language, key).is_none() { Level::Warning } else { Level::Error };
                         issues.push(at_name(name, level, message));
                     } else if key == "enable" {
-                        enables.push((language, section.name.clone()));
+                        enables.push((language, section.name.clone(), in_local));
                     }
                 }
             }
@@ -742,22 +812,24 @@ pub fn load(root: &Path, src: &str) -> (Project, Vec<Issue>) {
                 format!("unknown section [{other}] (expected [project], [reforged], [code], [map], [build], [jass], [vjass], [zinc], [cjass], [lua], [as], [lint], [fix], [external], [test], [icons] or [publish])"),
             )),
         }
+        issues[before..].iter_mut().for_each(|i| i.local = in_local);
     }
     // The language sections together: what none says alone.
     for message in project.settings.conflicts() {
         let language = message.trim_start_matches('\'').split('.').next().unwrap_or("");
-        if let Some((_, name)) = enables.iter().rev().find(|(l, _)| *l == language) {
-            issues.push(at_name(name, Level::Error, message));
+        if let Some((_, name, local)) = enables.iter().rev().find(|(l, ..)| *l == language) {
+            issues.push(Issue { local: *local, ..at_name(name, Level::Error, message) });
         }
     }
     if project.settings.strict && project.strict_files.is_empty()
-        && let Some(name) = doc.sections.iter().find(|s| s.name.text == "jass").map(|s| &s.name) {
-            issues.push(at_name(name, Level::Error, "'strict=1' needs the program's files: 'file=' lines, in the order the game reads them".into()));
+        && let Some((local, section)) = sections.iter().find(|(_, s)| s.name.text == "jass") {
+            issues.push(Issue { local: *local, ..at_name(&section.name, Level::Error, "'strict=1' needs the program's files: 'file=' lines, in the order the game reads them".into()) });
         }
     // Where each build writes its map, once the roots and the code are known.
+    let local_builds = local.section("build").is_some();
     for (b, (line, col, end_col)) in project.builds.iter().zip(&build_places) {
         if let Some(message) = project.out_problem(b) {
-            issues.push(Issue { level: Level::Error, message, line: *line, col: *col, end_col: *end_col });
+            issues.push(Issue { level: Level::Error, message, line: *line, col: *col, end_col: *end_col, local: local_builds });
         }
     }
     (project, issues)
@@ -774,6 +846,7 @@ fn key_of<'a>(item: &'a Item, issues: &mut Vec<Issue>) -> Option<&'a str> {
                 line: item.line,
                 col: item.eq.start_col,
                 end_col: item.eq.end_col,
+                local: false,
             });
             None
         }
@@ -908,7 +981,7 @@ fn read_game(root: &Path, item: &Item, project: &mut Project, issues: &mut Vec<I
 /// one of its roots.
 pub fn add_root_after(project: &Project, after: &Path, new: &Path) -> Result<(), String> {
     let after = normalize(after);
-    let manifest = project.manifest();
+    let manifest = file_of(&project.root, "map");
     let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     let mut section = String::new();
@@ -1241,6 +1314,7 @@ fn at_name(name: &Name, level: Level, message: String) -> Issue {
         line: name.span.start_line,
         col: name.span.start_col,
         end_col: name.span.end_col,
+        local: false,
     }
 }
 
@@ -1253,6 +1327,7 @@ fn at_field(field: &Field, level: Level, message: String) -> Issue {
         line: field.span.start_line,
         col: field.span.start_col,
         end_col,
+        local: false,
     }
 }
 
@@ -1273,12 +1348,12 @@ struct Stamp {
 }
 
 /// Loaded projects, keyed by manifest path. A manifest is read again
-/// only when its modification time or size changes, so a lookup per
+/// (and the [`LOCAL`] beside it) only when its modification time or size changes, so a lookup per
 /// request costs a few `stat` calls. Settings come from the manifest as
 /// saved on disk, not from unsaved edits in the editor.
 #[derive(Default)]
 pub struct Projects {
-    cache: HashMap<PathBuf, (Stamp, Arc<Project>)>,
+    cache: HashMap<PathBuf, ([Option<Stamp>; 2], Arc<Project>)>,
 }
 
 impl Projects {
@@ -1286,11 +1361,8 @@ impl Projects {
     /// `wc3.bni` above it (or it can't be read).
     pub fn for_file(&mut self, file: &Path) -> Option<Arc<Project>> {
         let manifest = find_manifest(file)?;
-        let meta = std::fs::metadata(&manifest).ok()?;
-        let stamp = Stamp {
-            modified: meta.modified().ok(),
-            len: meta.len(),
-        };
+        let stamp = [manifest.clone(), manifest.with_file_name(LOCAL)]
+            .map(|p| std::fs::metadata(p).ok().map(|meta| Stamp { modified: meta.modified().ok(), len: meta.len() }));
         if let Some((cached, project)) = self.cache.get(&manifest)
             && *cached == stamp
         {

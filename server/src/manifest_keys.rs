@@ -354,7 +354,7 @@ pub fn full(text: &str) -> Full {
     let roots = value_of("map", "root").is_some();
     let cjass = value_of("cjass", "enable").unwrap_or_else(|| "0".into());
     let (before, after) = SECTIONS.split_at(SECTIONS.iter().position(|s| s.name == "code").map_or(0, |i| i + 1));
-    let mut out = Full { text: "// wc3.bni with every setting: as wc3.bni sets it, else its default.\n// Read only: settings are set in wc3.bni; this follows it.\n".into(), hints: Vec::new() };
+    let mut out = Full { text: "// wc3.bni with every setting: as wc3.bni (or wc3.local.bni) sets it, else its default.\n// Read only: settings are set there; this follows them.\n".into(), hints: Vec::new() };
     let default_of = |s: &Section, k: &Key, items: &[(String, String)]| -> Option<String> {
         Some(match (s.name, k.name) {
             ("build", "out") => {

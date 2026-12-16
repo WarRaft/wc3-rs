@@ -171,7 +171,7 @@ impl Session {
         let mut notes: Vec<String> = issues
             .iter()
             .filter(|i| i.level == parser_rs::Level::Error)
-            .map(|i| format!("wc3.bni:{}: {}", i.line + 1, i.message))
+            .map(ToString::to_string)
             .collect();
         if project.roots.is_empty() {
             return Err(NO_ROOT.into());

@@ -774,27 +774,27 @@
         },
         {
           "command": "wc3.build",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.projectSettings",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.editor.open",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.storage.open",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.console.view",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
@@ -854,7 +854,7 @@
         },
         {
           "command": "wc3.publish",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
@@ -881,17 +881,17 @@
         },
         {
           "command": "wc3.build",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.projectSettings",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.allSettings",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
@@ -906,12 +906,12 @@
         },
         {
           "command": "wc3.editor.open",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
           "command": "wc3.storage.open",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
@@ -996,7 +996,7 @@
         },
         {
           "command": "wc3.publish",
-          "when": "resourceFilename == wc3.bni",
+          "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
           "group": "navigation"
         },
         {
@@ -1083,7 +1083,8 @@
           ".bni"
         ],
         "filenames": [
-          "wc3.bni"
+          "wc3.bni",
+          "wc3.local.bni"
         ],
         "icon": {
           "light": "./icons/bni.svg",

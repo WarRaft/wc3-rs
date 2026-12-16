@@ -55,7 +55,7 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
-const {manifestOf, runWc3} = require('./project')
+const {manifestOf, settingsText, fileFor, textOf, writeSettings, runWc3} = require('./project')
 const {modelUri, pathOf} = require('./uris')
 
 
@@ -271,20 +271,17 @@ function registerWarRaft(context, pickManifest, binary, games) {
 
     /** What the project's [publish] says (its document's text). */
     const readPublish = async manifest => {
-        const text = (await workspace.openTextDocument(Uri.file(manifest))).getText()
+        const text = settingsText(manifest)
         const one = key => edit.get(text, 'publish', key).map(edit.unvalue).pop() || null
         return {version: one('version'), post: one('post')}
     }
 
     /** `[publish]`'s keys set (manifest-edit.js), through the document, saved. */
     const writePublish = async (manifest, values) => {
-        const doc = await workspace.openTextDocument(Uri.file(manifest))
-        let text = doc.getText()
+        const file = fileFor(manifest, 'publish')
+        let text = textOf(file)
         for (const [key, v] of Object.entries(values)) text = edit.set(text, 'publish', key, [edit.value(v)])
-        const change = new WorkspaceEdit()
-        change.replace(doc.uri, new Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), text)
-        await workspace.applyEdit(change)
-        await doc.save()
+        await writeSettings(file, text)
     }
 
     /** The version: given, or picked (a step on from the last, or typed). */

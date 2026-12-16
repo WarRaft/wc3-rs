@@ -20,7 +20,7 @@ const fs = require('fs')
 const path = require('path')
 const {window, EventEmitter} = require('vscode')
 const edit = require('./manifest-edit')
-const {manifests, runWc3} = require('./project')
+const {LOCAL_HEAD, localOf, textOf, settingsText, fileFor, relative, manifests, runWc3} = require('./project')
 const {pathOf} = require('./uris')
 
 /** Is `dir` a game's folder, at a glance (as `game_folder::is_game`): a Warcraft III install (its archives) or a Reforged one (CASC storage)? */
@@ -31,6 +31,29 @@ function isGame(dir) {
     } catch {
         return false
     }
+}
+
+/** The games the project names, as written: those there, all. @param {string} manifest */
+function gamesOf(manifest) {
+    const raws = edit.get(settingsText(manifest), 'project', 'game')
+    return {raws, here: raws.filter(r => isGame(path.resolve(path.dirname(manifest), edit.unvalue(r))))}
+}
+
+/**
+ * The project's game made `game`: the file it's written in and its text
+ * then. The project names games and none is on this computer: they're
+ * another's, so this one goes into `wc3.local.bni` (over its folders that
+ * are here); else where `[project]` is.
+ * @param {string} manifest @param {string} game
+ */
+function projectGame(manifest, game) {
+    const {raws, here} = gamesOf(manifest)
+    const root = path.dirname(manifest)
+    const another = raws.length > 0 && !here.length
+    const file = another ? localOf(manifest) : fileFor(manifest, 'project')
+    const rest = another ? raws.filter(r => fs.existsSync(path.resolve(root, edit.unvalue(r)))) : []
+    const text = textOf(file) || (file === manifest ? '' : LOCAL_HEAD)
+    return {file, text: edit.set(text, 'project', 'game', [edit.value(relative(root, game)), ...rest])}
 }
 
 const KEY = 'wc3.games'
@@ -58,7 +81,7 @@ function gameFolders(context, binary) {
         const all = new Set(kept().filter(isGame))
         for (const f of await manifests(50)) {
             try {
-                for (const raw of edit.get(fs.readFileSync(pathOf(f), 'utf8'), 'project', 'game')) {
+                for (const raw of edit.get(settingsText(pathOf(f)), 'project', 'game')) {
                     const g = path.resolve(path.dirname(pathOf(f)), edit.unvalue(raw))
                     if (isGame(g)) all.add(g)
                 }
@@ -143,4 +166,4 @@ function gameFolders(context, binary) {
     return {known, check, remember, browse, pick, onChange: changed.event}
 }
 
-module.exports = {gameFolders, isGame, versionOf}
+module.exports = {gameFolders, isGame, versionOf, gamesOf, projectGame}

@@ -637,7 +637,7 @@ pub fn build_at(path: &Path, name: Option<&str>) -> Result<Built, Vec<String>> {
     let root = manifest.parent().unwrap_or(Path::new(".")).to_path_buf();
     let text = std::fs::read(&manifest).map(crate::document::decode).map_err(|e| vec![format!("{}: {e}", manifest.display())])?;
     let (project, issues) = crate::project::load(&root, &text);
-    let errors: Vec<String> = issues.iter().filter(|i| i.level == parser_rs::Level::Error).map(|i| format!("{}:{}: {}", manifest.display(), i.line + 1, i.message)).collect();
+    let errors: Vec<String> = issues.iter().filter(|i| i.level == parser_rs::Level::Error).map(|i| root.join(i.to_string()).display().to_string()).collect();
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -667,6 +667,7 @@ fn left_out(name: &str) -> bool {
     matches!(lower.as_str(), "(listfile)" | "(attributes)" | "(signature)")
         || code
         || file == crate::project::MANIFEST
+        || file == crate::project::LOCAL
         || file.ends_with(".trg")
         || file.contains(".patch.")
 }

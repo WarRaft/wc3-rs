@@ -166,8 +166,10 @@ const {createServerStatus} = require('./server-status.js')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {isBni} = require('./bni-names.js')
 const bniEdit = require('./manifest-edit')
+/** A project's settings: `wc3.bni`, `wc3.local.bni`. */
+const SETTINGS_PATTERN = '**/{wc3,wc3.local}.bni'
 const disk = require('./disk')
-const {manifestOf, manifests, runWc3, saveFiles} = require('./project')
+const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor} = require('./project')
 const {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript,
@@ -1258,7 +1260,7 @@ function registerQueries(context) {
         languages.registerDocumentLinkProvider(['fdf', 'wc3-toc', 'jass', 'wct', 'zinc', 'lua', 'angelscript', 'bni'].map(language => ({language})), {
             provideDocumentLinks: async doc => {
                 // A manifest's are its folders (`registerManifest`).
-                if (path.basename(pathOf(doc.uri)) === 'wc3.bni') return []
+                if (isSettings(pathOf(doc.uri))) return []
                 const answer = await query(QUERY.PATH_LINKS, idOf(doc), {line: 0, character: 0})
                 return (answer?.locations ?? []).map(l => {
                     // A link in a text (`http://...`).
@@ -1385,7 +1387,7 @@ const REVEAL_FOLDER = 'wc3.revealFolder'
  * @param {import('vscode').ExtensionContext} context
  */
 function registerManifestPaths(context) {
-    const manifest = {language: 'bni', pattern: '**/wc3.bni'}
+    const manifest = {language: 'bni', pattern: SETTINGS_PATTERN}
     const zero = {line: 0, character: 0}
     const toRange = l => new Range(...l.range)
     context.subscriptions.push(
@@ -3323,7 +3325,7 @@ function registerTriggerExtract(context) {
         // Their own folder, `triggers`, a `sources=` of its own (added
         // when no mask covers it yet).
         plan.to = path.join(root, 'triggers')
-        plan.raws = bniEdit.get(fs.readFileSync(manifest, 'utf8'), 'code', 'sources')
+        plan.raws = bniEdit.get(settingsText(manifest), 'code', 'sources')
         plan.add = !plan.raws.map(bniEdit.unvalue).some(f => {
             const base = path.resolve(root, f.replace(/[\\/]?[^\\/]*[*?[].*$/, ''))
             return plan.to === base || plan.to.startsWith(base + path.sep)
@@ -3396,7 +3398,7 @@ document.getElementById('cancel').onclick = () => vscode.postMessage({type: 'can
         const result = JSON.parse(reply.text)
         if (result.error) return window.showErrorMessage(`WC3: ${result.error}`)
         if (p.add) {
-            const bni = await workspace.openTextDocument(Uri.file(p.manifest))
+            const bni = await workspace.openTextDocument(Uri.file(fileFor(p.manifest, 'code')))
             const change = new WorkspaceEdit()
             change.replace(bni.uri, new Range(bni.positionAt(0), bni.positionAt(bni.getText().length)), bniEdit.set(bni.getText(), 'code', 'sources', [...p.raws, bniEdit.value('triggers')]))
             if (!await workspace.applyEdit(change)) return window.showWarningMessage('WC3: wc3.bni was not changed: nothing extracted')
@@ -3810,14 +3812,9 @@ function allSettings(binary) {
         workspace.registerTextDocumentContentProvider(scheme, {
             onDidChange: changed.event,
             async provideTextDocumentContent(uri) {
-                const manifest = manifestOfSettings(uri)
-                const open = workspace.textDocuments.find(d => d.uri.toString() === manifest.toString())
-                let text = open?.getText()
-                if (text === undefined) {
-                    try { text = fs.readFileSync(pathOf(manifest), 'utf8') } catch { text = '' }
-                }
+                const manifest = pathOf(manifestOfSettings(uri))
                 try {
-                    const {full} = await settingsOf(binary, path.dirname(pathOf(manifest)), text)
+                    const {full} = await settingsOf(binary, path.dirname(manifest), settingsText(manifest))
                     hints.set(uri.toString(), full.hints)
                     return full.text
                 } catch (e) {
@@ -3838,7 +3835,7 @@ function allSettings(binary) {
         }),
         // A wc3.bni typed in: its view made again (once typing pauses).
         workspace.onDidChangeTextDocument(e => {
-            if (path.basename(pathOf(e.document.uri)) !== 'wc3.bni') return
+            if (!isSettings(pathOf(e.document.uri))) return
             const view = allSettingsUri(e.document.uri)
             if (!workspace.textDocuments.some(d => d.uri.toString() === view.toString())) return
             clearTimeout(timer)
@@ -3881,8 +3878,7 @@ function registerBuild(context, binary, games) {
         const manifest = await pickManifest(arg, 'Build the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
-        const open = workspace.textDocuments.find(d => d.uri.scheme === 'file' && pathOf(d.uri) === manifest)
-        const builds = manifestBuilds(open ? open.getText() : fs.readFileSync(manifest, 'utf8'))
+        const builds = manifestBuilds(settingsText(manifest))
         // No name: the default build ([build] without one); with none and
         // several, which.
         if (name === undefined && builds.length > 1 && !builds.some(b => b.name === '')) {
@@ -3939,11 +3935,11 @@ function registerBuild(context, binary, games) {
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
         await saveFiles(root)
-        let status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
+        let status = (await settings.settingsOf(binary, root, settingsText(manifest))).test
         if (!status.game) {
             const go = await window.showInformationMessage('WC3: Test Map needs the Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged.', 'Choose Folder…')
             if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest, games)) return {code: -1, output: 'no game folder'}
-            status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
+            status = (await settings.settingsOf(binary, root, settingsText(manifest))).test
         }
         if (status.error) {
             window.showErrorMessage(`WC3: Test Map: ${status.error}`, 'Choose Another Folder…', 'Settings').then(go => {
@@ -3998,8 +3994,8 @@ function registerBuild(context, binary, games) {
         commands.registerCommand('wc3.build', (arg, name) => run(arg, typeof name === 'string' ? name : undefined).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
-        workspace.onDidChangeTextDocument(e => { if (path.basename(pathOf(e.document.uri)) === 'wc3.bni') lenses.fire() }),
-        languages.registerCodeLensProvider({language: 'bni', pattern: '**/wc3.bni'}, {
+        workspace.onDidChangeTextDocument(e => { if (isSettings(pathOf(e.document.uri))) lenses.fire() }),
+        languages.registerCodeLensProvider({language: 'bni', pattern: SETTINGS_PATTERN}, {
             onDidChangeCodeLenses: lenses.event,
             provideCodeLenses(doc) {
                 return manifestBuilds(doc.getText()).map(b => new CodeLens(new Range(b.line, 0, b.line, 0), {
@@ -4042,7 +4038,7 @@ function registerMade(context) {
      * `yes`: not asked.
      */
     const moveIntoCode = async (src, manifest, yes = false) => {
-        const bni = await workspace.openTextDocument(Uri.file(manifest))
+        const bni = await workspace.openTextDocument(Uri.file(fileFor(manifest, 'code')))
         const root = path.dirname(manifest)
         const raws = bniEdit.get(bni.getText(), 'code', 'sources')
         // A folder: a plain path that is one, or isn't there and has no

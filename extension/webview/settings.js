@@ -133,12 +133,14 @@
         const active = /** @type {HTMLInputElement|null} */ (document.activeElement)
         const keep = active?.dataset?.id ? {id: active.dataset.id, value: active.value, start: active.selectionStart, end: active.selectionEnd} : null
         const cards = []
+        /** Said of a section wc3.local.bni has: shown and changed there. */
+        const mine = (/** @type {any} */ s) => state.local?.includes(s.name) ? button('wc3.local.bni', () => send({type: 'openText', local: true}), ['user', 'Your own, from wc3.local.bni: it replaces this section of wc3.bni, and changes here go there']) : null
         for (const s of state.sections) {
             const v = state.values.find((/** @type {any} */ x) => x.name === s.name)
             const places = v?.places ?? []
             if (s.many) {
                 places.forEach((/** @type {any} */ values, /** @type {number} */ i) => cards.push(h('section', {class: 'card'},
-                    h('h2', {}, `${s.title}: ${values.name?.[0] || 'the default'}`, h('span', {class: 'section'}, ` [${s.name}]`),
+                    h('h2', {}, `${s.title}: ${values.name?.[0] || 'the default'}`, h('span', {class: 'section'}, ` [${s.name}]`), mine(s),
                         button('', () => send({type: 'removeBuild', index: i}), ['trash', 'Remove this build', 'icon right'])),
                     i === 0 ? h('p', {class: 'help'}, md(s.help)) : null,
                     ...s.keys.map((/** @type {any} */ k) => setting(s, i, k, values[k.name] ?? [])))))
@@ -146,7 +148,7 @@
             } else {
                 const values = places[0] ?? {}
                 cards.push(h('section', {class: 'card'},
-                    h('h2', {}, s.title, h('span', {class: 'section'}, ` [${s.name}]`)),
+                    h('h2', {}, s.title, h('span', {class: 'section'}, ` [${s.name}]`), mine(s)),
                     h('p', {class: 'help'}, md(s.help)),
                     ...s.keys.map((/** @type {any} */ k) => setting(s, 0, k, values[k.name] ?? []))))
             }

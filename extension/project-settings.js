@@ -6,8 +6,9 @@
  * each with what it does, edited there. The page is another way to edit
  * `wc3.bni`'s text: a change goes into the document as it's made (the
  * file dirty, the rest of it as it was: `manifest-edit`), and the page
- * follows the text, saved or not. What each setting is, and what Test
- * Map would run, the binary says (`wc3 settings`: `manifest_keys`,
+ * follows the text, saved or not. A section `wc3.local.bni` has is shown
+ * from there, marked so, and changed there. What each setting is, and
+ * what Test Map would run, the binary says (`wc3 settings`: `manifest_keys`,
  * `test_map::status`), from the unsaved text.
  *
  * Test Map's game folder is chosen here too (`chooseGame`): a folder
@@ -19,12 +20,15 @@ const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const edit = require('./manifest-edit')
-const {runWc3, applyText, relative} = require('./project')
+const {LOCAL, localOf, textOf, settingsText, fileFor, writeSettings, runWc3, applyText, relative} = require('./project')
+const {gamesOf, projectGame} = require('./game-folder')
+const disk = require('./disk')
+const {pathOf} = require('./uris')
 const {kitHead, nonceOf} = require('./webview-kit')
 
 /**
- * What `wc3 settings` says of the project in `root` whose manifest's text
- * is `text`: `{sections, test}`.
+ * What `wc3 settings` says of the project in `root` whose settings in
+ * force (`project.js` `settingsText`) are `text`: `{sections, test}`.
  */
 async function settingsOf(binary, root, text) {
     const r = await runWc3(binary, ['settings', '--project', root, '-'], {cwd: root, input: text})
@@ -41,17 +45,21 @@ const documentOf = manifest => workspace.openTextDocument(Uri.file(manifest))
 /**
  * Test Map's game folder chosen (`game-folder.js`), taken when Test Map
  * runs the project with it (the status of the text with it), and written:
- * `[project] game=` when the project has none, else `[test] game=`. Saved,
- * as Test Map reads the disk. Whether one was written.
+ * `[project] game=` when the project has none here (`projectGame`), else
+ * `[test] game=`. Saved, as Test Map reads the disk. Whether one was
+ * written.
  * @param {import('./game-folder').Games} games
  */
 async function chooseGame(binary, manifest, games) {
     const root = path.dirname(manifest)
-    const doc = await documentOf(manifest)
+    const plan = game => {
+        if (!gamesOf(manifest).here.length && !edit.get(settingsText(manifest), 'test', 'game').length) return projectGame(manifest, game)
+        const file = fileFor(manifest, 'test')
+        return {file, text: edit.set(textOf(file), 'test', 'game', [edit.value(relative(root, game))])}
+    }
     const withGame = game => {
-        const text = doc.getText()
-        const v = edit.value(relative(root, game))
-        return edit.get(text, 'project', 'game').length ? edit.set(text, 'test', 'game', [v]) : edit.set(text, 'project', 'game', [v])
+        const {file, text} = plan(game)
+        return file === manifest ? edit.inForce(text, textOf(localOf(manifest))) : edit.inForce(textOf(manifest), text)
     }
     const game = await games.pick({
         title: 'The game Test Map runs: Warcraft III 1.26a or Reforged',
@@ -61,8 +69,9 @@ async function chooseGame(binary, manifest, games) {
         },
     })
     if (!game) return false
-    await applyText(doc, withGame(game))
-    await doc.save()
+    const {file, text} = plan(game)
+    await writeSettings(file, text)
+    if (file !== manifest) window.showInformationMessage(`WC3: the game's folder is written in ${LOCAL}, your own settings.`)
     return true
 }
 
@@ -124,12 +133,12 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 </head><body><main id="page"></main><script nonce="${nonce}" src="${at('settings.js')}"></script></body></html>`
 
         /** What the page shows: the settings as the text has them, Test Map's state. */
-        me.state = () => ({root, sections: me.schema ?? [], values: me.schema ? valuesOf(me.schema, doc.getText()) : [], test: me.test, said: me.said})
+        me.state = () => ({root, sections: me.schema ?? [], values: me.schema ? valuesOf(me.schema, settingsText(manifest)) : [], local: (me.schema ?? []).map(s => s.name).filter(n => fileFor(manifest, n) !== manifest), test: me.test, said: me.said})
         const post = () => panel.webview.postMessage({type: 'state', ...me.state()})
         let asking = null
         /** The binary asked again (the text changed): the schema once, Test Map's state each time. */
         me.refresh = async () => {
-            const text = doc.getText()
+            const text = settingsText(manifest)
             const ask = asking = settingsOf(binary, root, text).catch(e => ({error: e.message}))
             const r = await ask
             if (ask !== asking) return me.state()
@@ -141,25 +150,31 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
             post()
             return me.state()
         }
-        const write = after => applyText(doc, after)
+        /** The section's file (`wc3.local.bni` when it's there) changed by `change`. */
+        const write = async (section, change) => {
+            const into = await documentOf(fileFor(manifest, section))
+            await applyText(into, change(into.getText()))
+        }
         const keyOf = (section, key) => me.schema?.find(s => s.name === section)?.keys.find(k => k.name === key)
 
         /** What the page asks (also the tests' way in). */
         me.receive = async m => {
-            const text = doc.getText()
+            const text = settingsText(manifest)
             if (m.type === 'set') {
                 const k = keyOf(m.section, m.key)
                 if (!k) return
                 if (k.kind === 'player') {
                     // Each `player<N>=...` as written: the old ones out, these in.
-                    let t = text
-                    for (const p of edit.parse(t).filter(p => p.name === m.section)[m.index]?.items.filter(i => /^player\d+$/.test(i.key)) ?? []) t = edit.set(t, m.section, p.key, [], m.index)
-                    for (const line of m.values.filter(v => v.trim())) {
-                        const [key, ...rest] = line.split('=')
-                        t = edit.set(t, m.section, key.trim(), [rest.join('=').trim()], m.index)
-                    }
-                    await write(t)
-                } else await write(edit.set(text, m.section, m.key, m.values.filter(v => v.trim() !== '').map(v => encode(k.kind, v)), m.index))
+                    await write(m.section, text => {
+                        let t = text
+                        for (const p of edit.parse(t).filter(p => p.name === m.section)[m.index]?.items.filter(i => /^player\d+$/.test(i.key)) ?? []) t = edit.set(t, m.section, p.key, [], m.index)
+                        for (const line of m.values.filter(v => v.trim())) {
+                            const [key, ...rest] = line.split('=')
+                            t = edit.set(t, m.section, key.trim(), [rest.join('=').trim()], m.index)
+                        }
+                        return t
+                    })
+                } else await write(m.section, text => edit.set(text, m.section, m.key, m.values.filter(v => v.trim() !== '').map(v => encode(k.kind, v)), m.index))
             } else if (m.type === 'browse') {
                 const k = keyOf(m.section, m.key)
                 const files = k?.kind === 'file' || k?.kind === 'folderOrMap'
@@ -173,13 +188,13 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
                 const next = [...values]
                 if (m.slot >= 0 && m.slot < next.length) next[m.slot] = relative(root, picked[0].fsPath)
                 else next.push(relative(root, picked[0].fsPath))
-                await write(edit.set(text, m.section, m.key, next.map(v => encode(k.kind, v)), m.index))
+                await write(m.section, text => edit.set(text, m.section, m.key, next.map(v => encode(k.kind, v)), m.index))
             } else if (m.type === 'addBuild') {
                 const name = m.name ?? await window.showInputBox({title: 'A new build', prompt: 'Its name (debug, release ...)', validateInput: v => /^[\w-]+$/.test(v) ? null : 'Letters, digits, _ and -'})
                 if (!name) return
-                await write(edit.addSection(text, 'build', [['name', name]]))
+                await write('build', text => edit.addSection(text, 'build', [['name', name]]))
             } else if (m.type === 'removeBuild') {
-                await write(edit.removeSection(text, 'build', m.index))
+                await write('build', text => edit.removeSection(text, 'build', m.index))
             } else if (m.type === 'chooseGame') {
                 await chooseGame(binary, manifest, games)
             } else if (m.type === 'test') {
@@ -189,19 +204,24 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
                 me.said = r?.code === 0 ? 'The game started with the map.' : r ? `Test Map: ${(r.output ?? '').trim().split('\n').pop()}` : ''
                 post()
             } else if (m.type === 'openText') {
-                await window.showTextDocument(doc, ViewColumn.Beside)
+                await window.showTextDocument(m.local ? await documentOf(localOf(manifest)) : doc, ViewColumn.Beside)
             } else if (m.type === 'ready') post()
         }
         panel.webview.onDidReceiveMessage(m => me.receive(m).catch(e => window.showErrorMessage(`WC3: ${e.message}`)))
         let timer
-        const changed = workspace.onDidChangeTextDocument(e => {
-            if (e.document !== doc) return
+        const again = () => {
             post()
             clearTimeout(timer)
             timer = setTimeout(() => me.refresh(), 300)
+        }
+        const changed = workspace.onDidChangeTextDocument(e => {
+            if (e.document === doc || pathOf(e.document.uri) === localOf(manifest)) again()
         })
+        // wc3.local.bni made, changed or gone while it isn't open.
+        const onDisk = disk.on('views', changes => { if (changes.some(c => disk.touches(c, localOf(manifest)))) again() })
         panel.onDidDispose(() => {
             changed.dispose()
+            onDisk.dispose()
             clearTimeout(timer)
             pages.delete(manifest)
         })

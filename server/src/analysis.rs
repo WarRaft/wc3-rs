@@ -760,8 +760,15 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     diags.extend(lint.into_iter().map(|d| out.lint(d)));
     if let Some(path) = doc.path.as_deref().filter(|p| project::is_manifest(p)) {
         let root = path.parent().unwrap_or(Path::new(""));
-        let (_, issues) = project::load(root, out.text);
-        diags.extend(issues.into_iter().map(|i| {
+        // Each of the two files with the other as saved, its own problems.
+        let local = project::is_local(path);
+        let (_, issues) = if local {
+            let main = std::fs::read(root.join(project::MANIFEST)).map(crate::document::decode).unwrap_or_default();
+            project::load_with(root, &main, out.text)
+        } else {
+            project::load(root, out.text)
+        };
+        diags.extend(issues.into_iter().filter(|i| i.local == local).map(|i| {
             out.make(out.lines.range(out.text, i.line, i.col, i.end_col), i.level, i.message, "")
         }));
     }

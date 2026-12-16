@@ -115,6 +115,24 @@ function removeSection(text, section, index = 0) {
 }
 
 /**
+ * The settings in force (`project.rs`'s `in_force`): `main` (`wc3.bni`'s
+ * text) with the sections `local` (`wc3.local.bni`'s) has taken out, each
+ * whole, and `local` after it. To read, not to write.
+ */
+function inForce(main, local) {
+    const replaced = new Set(parse(local).filter(s => s.line >= 0).map(s => s.name))
+    if (!replaced.size) return main
+    let skip = false
+    const kept = main.split(/\r?\n/).filter(l => {
+        const t = l.trim()
+        const head = /^\[([^\]]*)\]/.exec(t)
+        if (head) skip = replaced.has(head[1].trim())
+        return !skip || !t || t.startsWith('//')
+    })
+    return [...kept, ...local.split(/\r?\n/)].join('\n')
+}
+
+/**
  * The smallest edit from `before` to `after`: the first line that
  * differs, the line after the last that differs (in `before`), and the
  * lines in their place: so a cursor elsewhere stays where it is.
@@ -133,4 +151,4 @@ function lineDiff(before, after) {
     return {start, end: ea, lines: b.slice(start, eb)}
 }
 
-module.exports = {value, unvalue, parse, get, set, addSection, removeSection, lineDiff}
+module.exports = {value, unvalue, parse, get, set, addSection, removeSection, inForce, lineDiff}

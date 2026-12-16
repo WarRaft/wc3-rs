@@ -1,5 +1,7 @@
 // The project: a map and the code that makes it. Its sections, each
 // optional (an empty file is a project too). Hover a key for its help.
+// What's yours alone (your game's folder) goes into wc3.local.bni beside it,
+// kept out of the repository: a section there replaces the same one here whole.
 
 // The game it's for: its folder (Warcraft III 1.26, a Reforged install,
 // UjAPI ...). Its files are under the map's: the map can replace any.

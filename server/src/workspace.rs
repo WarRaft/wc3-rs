@@ -2547,7 +2547,7 @@ impl Workspace {
         for root in &self.roots {
             let _busy = crate::status::busy(format!("Looking for projects in {}", root.display()));
             walk(root, &mut |p| {
-                if project::is_manifest(p) {
+                if project::is_manifest(p) && !project::is_local(p) {
                     manifests.insert(p.to_path_buf());
                 }
             });
@@ -2567,6 +2567,10 @@ impl Workspace {
             };
             let before: HashSet<String> = wanted.keys().cloned().collect();
             wanted.insert(path_id(manifest), manifest.clone());
+            let local = manifest.with_file_name(project::LOCAL);
+            if local.is_file() {
+                wanted.insert(path_id(&local), local);
+            }
             for scope in project.scopes() {
                 let _busy = crate::status::busy(format!("Listing {}", scope.display()));
                 walk(&scope, &mut |p| {

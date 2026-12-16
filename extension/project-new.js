@@ -17,7 +17,7 @@
  *   offered where a thing needs a project): beside the folder, its root.
  *
  * All: `.gitignore` made or the lines it lacks added (`.DS_Store`,
- * `build/`, `.wc3/`; `.backup/`, and `map.w3x` itself over 90 MB:
+ * `build/`, `.wc3/`, `wc3.local.bni`; `.backup/`, and `map.w3x` itself over 90 MB:
  * GitHub's limit); the game's folder asked (one remembered between runs,
  * one another project of the workspace names, another checked to be one,
  * or later); `wc3.bni` opened.
@@ -27,8 +27,8 @@ const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
 const edit = require('./manifest-edit')
-const {manifestOf, relative} = require('./project')
-const {isGame} = require('./game-folder')
+const {LOCAL, manifestOf, relative, settingsText, writeSettings, ignore} = require('./project')
+const {isGame, projectGame} = require('./game-folder')
 const {pathOf} = require('./uris')
 
 /**
@@ -47,20 +47,7 @@ function manifest(o) {
 }
 
 /** The folders and files of ours that stay out of version control. */
-const IGNORED = ['.DS_Store', 'build/', '.wc3/']
-
-/**
- * `.gitignore` made, or the lines it lacks added to it (one it has, by
- * its text, left as it is).
- */
-function ignore(project, lines) {
-    const file = path.join(project, '.gitignore')
-    const was = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-    const has = new Set(was.split(/\r?\n/).map(l => l.trim()))
-    const add = lines.filter(l => !has.has(l))
-    if (!add.length && fs.existsSync(file)) return
-    fs.writeFileSync(file, was + (was && !was.endsWith('\n') ? '\n' : '') + add.map(l => l + '\n').join(''))
-}
+const IGNORED = ['.DS_Store', 'build/', '.wc3/', LOCAL]
 
 /** A map this big (90 MB: GitHub refuses files over 100 MB) stays out of version control. */
 const BIG = 90 * 1024 * 1024
@@ -101,7 +88,7 @@ function mapStatus(map) {
     const manifest = manifestOf(path.dirname(map))
     if (!manifest) return {state: 'none', manifest: null}
     const project = path.dirname(manifest)
-    const text = fs.readFileSync(manifest, 'utf8')
+    const text = settingsText(manifest)
     const games = edit.get(text, 'project', 'game').map(edit.unvalue).filter(Boolean).map(g => path.resolve(project, g))
     const roots = edit.get(text, 'map', 'root').map(edit.unvalue).map(r => path.resolve(project, r).toLowerCase())
     if (!roots.includes(path.resolve(map).toLowerCase())) return {state: 'notRoot', manifest}
@@ -244,11 +231,9 @@ function registerNewProject(context, games) {
         if (!manifest) return false
         const game = await games.pick({title: 'The project\'s game'})
         if (!game) return false
-        const project = path.dirname(manifest)
-        const open = workspace.textDocuments.find(d => pathOf(d.uri) === manifest)
-        if (open?.isDirty) await open.save()
-        fs.writeFileSync(manifest, edit.set(fs.readFileSync(manifest, 'utf8'), 'project', 'game', [edit.value(relative(project, game))]))
-        window.showInformationMessage(`WC3: the project's game is ${game}.`)
+        const {file, text} = projectGame(manifest, game)
+        await writeSettings(file, text)
+        window.showInformationMessage(`WC3: the project's game is ${game} (in ${path.basename(file)}).`)
         return true
     }
 

@@ -202,10 +202,11 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
 }
 
 /// What Test Map would do for the project in `root` (its manifest's text
-/// `text`), for the settings page: the game's folder and version, what
-/// runs it, or what's wrong.
+/// `text`: the settings in force, [`crate::project::in_force`]), for the
+/// settings page: the game's folder and version, what runs it, or what's
+/// wrong.
 pub fn status(root: &Path, text: &str) -> serde_json::Value {
-    let (project, _) = crate::project::load(root, text);
+    let (project, _) = crate::project::load_with(root, text, "");
     let (home, macos) = (home(), cfg!(target_os = "macos"));
     let path = |p: Option<PathBuf>| p.map(|p| p.to_string_lossy().into_owned());
     let game = game_folder(&project);

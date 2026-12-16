@@ -569,3 +569,57 @@ fn icons_section() {
     assert_eq!(p.icons, Icons::new(root));
     assert_eq!(issues.len(), 2);
 }
+
+/// The rule: a section of `wc3.local.bni` is the project's whole, the
+/// manifest's of that name aren't read (nor checked); the rest stay.
+#[test]
+fn a_local_section_replaces_the_manifest_s_whole() {
+    let tmp = TempDir::new("local");
+    std::fs::create_dir_all(tmp.0.join("game")).unwrap();
+    let main = "[project]\ngame=gone\ngame=gone2\n\n// Kept.\n[build]\nname=a\nuglify=1\n[build]\nname=b\n[cjass]\nenable=1\n[fix]\nwhat=1\n";
+    let (p, issues) = load(&tmp.0, main);
+    assert_eq!((p.game.len(), p.builds.len()), (2, 2));
+    assert!(issues.iter().all(|i| !i.local));
+
+    let local = "[project]\ngame=game\n[build]\nname=mine\nwhat=1\n";
+    std::fs::write(tmp.0.join(LOCAL), local).unwrap();
+    let (p, issues) = load(&tmp.0, main);
+    assert_eq!(p.game, [tmp.0.join("game")]);
+    assert_eq!(p.builds.iter().map(|b| (b.name.as_str(), b.uglify)).collect::<Vec<_>>(), [("mine", false)]);
+    assert!(p.settings.cjass_on());
+    let at: Vec<_> = issues.iter().map(|i| (i.local, i.line)).collect();
+    assert_eq!(at, [(false, 14), (true, 5)]);
+    assert!(issues[1].to_string().starts_with("wc3.local.bni:5: "));
+
+    // As one text, the same project.
+    let (one, _) = load_with(&tmp.0, &in_force(main, local), "");
+    assert_eq!((one.game, one.builds.len(), one.settings.cjass_on()), (p.game, 1, true));
+    assert!(in_force(main, local).contains("// Kept."));
+
+    // An empty section replaces too; the file alone is no project.
+    assert_eq!(load_with(&tmp.0, main, "[project]\n").0.game, Vec::<PathBuf>::new());
+    assert_eq!(find_manifest(&tmp.0.join("a.j")).filter(|m| m.starts_with(&tmp.0)), None);
+
+    // Read again when it's made, changed, gone.
+    std::fs::remove_file(tmp.0.join(LOCAL)).unwrap();
+    std::fs::write(tmp.0.join(MANIFEST), main).unwrap();
+    let mut projects = Projects::default();
+    let mut builds = || projects.for_file(&tmp.0.join("a.j")).unwrap().builds.len();
+    assert_eq!(builds(), 2);
+    std::fs::write(tmp.0.join(LOCAL), local).unwrap();
+    assert_eq!(builds(), 1);
+    std::fs::remove_file(tmp.0.join(LOCAL)).unwrap();
+    assert_eq!(builds(), 2);
+}
+
+#[test]
+fn a_root_is_added_where_the_map_s_roots_are() {
+    let tmp = TempDir::new("local-root");
+    std::fs::create_dir_all(tmp.0.join("mine")).unwrap();
+    std::fs::write(tmp.0.join(MANIFEST), "[map]\nroot=root\n").unwrap();
+    std::fs::write(tmp.0.join(LOCAL), "[map]\nroot=mine\n").unwrap();
+    let (p, _) = load(&tmp.0, "[map]\nroot=root\n");
+    add_root_after(&p, &tmp.0.join("mine"), &tmp.0.join("over")).unwrap();
+    assert_eq!(local_text(&tmp.0), "[map]\nroot=mine\nroot=over\n");
+    assert_eq!(std::fs::read_to_string(tmp.0.join(MANIFEST)).unwrap(), "[map]\nroot=root\n");
+}

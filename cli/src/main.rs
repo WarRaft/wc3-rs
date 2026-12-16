@@ -218,7 +218,8 @@ fn settings(args: Vec<String>) {
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s);
         s
     } else {
-        std::fs::read(root.join(wc3_server::project::MANIFEST)).map(wc3_server::document::decode).unwrap_or_default()
+        let main = std::fs::read(root.join(wc3_server::project::MANIFEST)).map(wc3_server::document::decode).unwrap_or_default();
+        wc3_server::project::in_force(&main, &wc3_server::project::local_text(&root))
     };
     let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "test": wc3_server::test_map::status(&root, &text), "full": wc3_server::manifest_keys::full(&text).json()});
     println!("{out}");

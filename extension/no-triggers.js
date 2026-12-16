@@ -23,7 +23,7 @@
 const fs = require('fs')
 const path = require('path')
 const {workspace, window, commands, Range, WorkspaceEdit} = require('vscode')
-const {manifestOf} = require('./project')
+const {manifestOf, settingsText} = require('./project')
 const edit = require('./manifest-edit')
 const {fileUri, textUri, sibling, pathOf, mapOf} = require('./uris')
 
@@ -91,7 +91,7 @@ async function make(file) {
 // ---------------------------------------------------------------- where
 
 /** The project's roots, lowest first. @param {string | null} manifest */
-const rootsOf = manifest => (manifest ? edit.get(fs.readFileSync(manifest, 'utf8'), 'map', 'root').map(r => path.resolve(path.dirname(manifest), edit.unvalue(r))) : [])
+const rootsOf = manifest => (manifest ? edit.get(settingsText(manifest), 'map', 'root').map(r => path.resolve(path.dirname(manifest), edit.unvalue(r))) : [])
 
 /**
  * The triggers file of a project's map whose terrain is in `folder`: the

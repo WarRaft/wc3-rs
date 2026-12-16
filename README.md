@@ -117,6 +117,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | A project found, its paths written, its files saved, `wc3` run once for an answer (`runWc3`), a text changed by the smallest edit (`applyText`) | `project.js` |
 | Addresses in VS Code (`Uri`s): our schemes' names, every URI of them made and taken apart, a path's URI and back, the server's ids, the map a path is in | `uris.js` (what the model viewer opens of a model's file: `modelUri`, a `.mdx` its text); nobody else writes a scheme's name, `.with({scheme})` `Uri.from`, or asks a URI for its `fsPath` (`pathOf`): a path isn't a URI's path (Windows: `d:\a` is `/d:/a`), and `fsPath` drops a network folder's server outside `file` |
 | `wc3.bni`'s text (and a picture's `.bni`): read, a setting changed, a value quoted | `manifest-edit.js`; as the project reads it, `server/src/project.rs` |
+| The settings in force (`wc3.bni` with `wc3.local.bni`'s sections), the file a section is changed in | `project.js` (`settingsText`, `fileFor`, `writeSettings`); `project.rs` (`load`, `in_force`, `file_of`). Nobody reads `wc3.bni` alone for a setting |
 | `[map] root=` lines | `roots.js`; from Rust, `project.rs` (`add_root_after`, `listfile_root`) |
 | The game's folder: asked for, checked, its version, remembered (`wc3.games`, the last chosen first) | `game-folder.js` (`pick`, `browse`, `known`); the check itself `server/src/game_folder.rs` (`wc3 game <folder>...`; MCP `project_new`, `project_info`'s `games`). Nobody else opens a dialog for it: what a place needs besides (Test Map: that it runs) is its `accept` |
 | Which project a command is about | `pickManifest` (`extension.js`) |
@@ -307,6 +308,15 @@ is one map. Code: `server/src/project.rs` (the manifest), `game.rs`
   nested one starts its own project; a file with none uses the defaults.
   Settings apply to any file opened from under the project, in `sources`
   or not.
+- **`wc3.local.bni` beside it is one person's own** (their game's folder),
+  out of the repository. One rule: a section it has replaces `wc3.bni`'s
+  of that name whole (every `[build]`; an empty section too); nothing is
+  merged key by key, the replaced one isn't checked. Alone it makes no
+  project. Read by `project::load` itself, so everything has it. What
+  changes a setting writes into the file its section is in force from
+  (`fileFor`, `file_of`). Choosing the game's folder when the project
+  names games and none is on this computer writes `[project] game=` there
+  (made, with its `.gitignore` line).
 - **Every setting is optional:** an empty `wc3.bni` only marks the root.
   The format is BNI ([bni-rs](../bni-rs/README.md)); section and key
   names are case-sensitive; quote a value with a comma.
@@ -490,7 +500,8 @@ the system's file manager); typing completes from the disk (folders for
   (local time; `HH-MM-SS` on Windows); the project's copy `map.w3x`
   (`.w3m`) the lowest root, `root/` over it. A map in `.backup/` or in a
   project makes none.
-- Both write `.gitignore` lines it lacks (`.DS_Store`, `build/`, `.wc3/`;
+- Both write `.gitignore` lines it lacks (`.DS_Store`, `build/`, `.wc3/`,
+  `wc3.local.bni`;
   from a map `.backup/`, and `map.w3x` when over 90 MB) and ask for the
   game's folder (one remembered, one another project names, another —
   checked: `War3.mpq`, `War3x.mpq`, `War3Patch.mpq` or `.build.info` — or
@@ -609,8 +620,9 @@ a note. Code alone (no `[map]`) makes no map: an error.
   edit the text: each change goes into `wc3.bni` as made (comments and
   order kept: `manifest-edit.js`); the page follows the text. Help and
   `wc3.bni` hovers come from `manifest_keys.rs`; `wc3 settings [--project
-  <path>] [-]` gives it with `test_map::status` as JSON (`-`: text on
-  stdin). Languages, `[lint]`, `[external]` stay in the text.
+  <path>] [-]` gives it with `test_map::status` as JSON (`-`: the settings
+  in force on stdin). A section of `wc3.local.bni` is marked so and
+  changed there. Languages, `[lint]`, `[external]` stay in the text.
 
 ### Reference: the project model
 
