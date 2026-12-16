@@ -54,6 +54,8 @@ const EditorCamera = (() => {
             return out
         },
     }
+    /** Nothing nearer to the camera is drawn (cells). */
+    const NEAR = 0.05
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -191,20 +193,22 @@ const EditorCamera = (() => {
         /**
          * The ray from the camera through the point `(nx, ny)` of the view
          * (-1 to 1, y up), for a picture `aspect` wide: its origin and
-         * direction.
+         * direction. It starts where the picture does (`NEAR`): what's
+         * nearer isn't drawn, nor met.
          */
         ray(nx, ny, aspect) {
             const d = this.direction
             const {right: x, up: y} = this.basis()
             const t = Math.tan(this.verticalFov() * Math.PI / 360)
-            const dir = norm([0, 1, 2].map(k => d[k] + x[k] * nx * t * aspect + y[k] * ny * t))
-            return {origin: this.eye(), dir}
+            const to = [0, 1, 2].map(k => d[k] + x[k] * nx * t * aspect + y[k] * ny * t)
+            const eye = this.eye()
+            return {origin: to.map((v, k) => eye[k] + v * NEAR), dir: norm(to)}
         }
 
         /** The projection times the view, for a picture `aspect` wide. */
         matrix(aspect) {
             const eye = this.eye()
-            const projection = mat4.perspective(this.verticalFov() * Math.PI / 180, aspect, 0.05, 2000)
+            const projection = mat4.perspective(this.verticalFov() * Math.PI / 180, aspect, NEAR, 2000)
             return mat4.multiply(projection, mat4.lookAt(eye, this.position, this.basis().up))
         }
     }

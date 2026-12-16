@@ -548,9 +548,9 @@ impl Objects {
             let s = place.scale.map(|v| v / 128.0);
             let [about_y, about_x] = tilt(types, draw, place.kind, &place.id.to_string(), [x, y], place.angle);
             m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0, about_y, about_x, phase, 0.0]);
-            // World Editor's for the types that say so; here for all with no
-            // mesh too (a light, an effect).
-            let wants = !has_mesh(m) || types.number(place.kind, &place.id.to_string(), "useClickHelper").is_some_and(|v| v != 0.0);
+            // World Editor's for the types that say so; here for all with
+            // nothing seen too (a light, an effect, a clear texture).
+            let wants = !shows(m, &self.textures) || types.number(place.kind, &place.id.to_string(), "useClickHelper").is_some_and(|v| v != 0.0);
             let cube = if wants { self.helper_model(game) } else { None };
             let helper = cube.map(|cube| {
                 // As big as its thing, never smaller than World Editor's
@@ -598,12 +598,14 @@ impl Objects {
     }
 
     /// All the ray meets, in the order clicks pick them: the nearest, but
-    /// before it the smaller ones within it (a big thing's helper or a
-    /// unit's box hides nothing inside it) that no surface hides. A doodad or a destructable is
-    /// met by its model's triangles (a wall's arch doesn't hide what's seen
-    /// through it), a unit or an item by its model's box (easier to hit);
-    /// with `helpers` (shown) by its click helper too. What moves is met as
-    /// it's drawn at `pose`.
+    /// before it the smaller ones within it (a big thing's helper hides
+    /// nothing inside it) that no surface hides. A thing is met by its
+    /// model's triangles (a wall's arch doesn't hide what's seen through
+    /// it, nor a unit what's beside it), by its box when it has none and no
+    /// helper; only where something is seen (the side drawn, the texture not
+    /// clear there: a glow's square isn't all of it); with `helpers`
+    /// (shown) by its click helper too. What moves is met as it's drawn at
+    /// `pose`.
     pub fn hits(&self, origin: [f32; 3], dir: [f32; 3], pose: &Pose, helpers: bool) -> Vec<&Thing> {
         struct Hit<'a> {
             near: f32,
@@ -622,10 +624,10 @@ impl Objects {
                 let reach = self.reach.get(thing.model);
                 if met_at.within(reach.map_or([m.min, m.max], |r| r.all)).is_some() {
                     let posed = reach.and_then(|r| Posed::at(m, r, thing.instance, pose));
-                    let surface = matches!(thing.kind, Kind::Doodad | Kind::Destructable) && has_mesh(m);
+                    let surface = has_mesh(m);
                     let at = if surface {
                         // The ray's parameter is the same in the model's space.
-                        triangles_hit(m, posed.as_ref(), met_at.origin, met_at.dir).map(|at| (at, at))
+                        triangles_hit(m, &self.textures, posed.as_ref(), &met_at).map(|at| (at, at))
                     } else {
                         met_at.within(posed.as_ref().map_or([m.min, m.max], |p| p.bounds))
                     };
@@ -815,11 +817,24 @@ impl<'a> Posed<'a> {
 
     /// The geoset isn't drawn now (its alpha).
     fn hidden(&self, g: &Geoset) -> bool {
+        self.alpha(g) <= 0.001
+    }
+
+    /// A texture animation's two texels now: its move, turn; its scale, how
+    /// faded the layer is.
+    fn texture(&self, index: i32) -> Option<[f32; 8]> {
+        let index = u32::try_from(index).ok().filter(|i| *i < self.anim.texanims)?;
+        let at = |frame: usize, k: usize| self.anim.matrices[frame * row(self.anim) + self.anim.bones as usize * crate::anim::BONE + (self.anim.geosets as usize + index as usize * 2) * 4 + k];
+        Some([0, 1, 2, 3, 4, 5, 6, 7].map(|k| at(self.frame, k) + (at(self.next, k) - at(self.frame, k)) * self.t))
+    }
+
+    /// The geoset's alpha now.
+    fn alpha(&self, g: &Geoset) -> f32 {
         let alpha = |frame: usize| {
             let at = frame * row(self.anim) + self.anim.bones as usize * crate::anim::BONE + g.index as usize * 4 + 3;
             if g.index < self.anim.geosets { self.anim.matrices[at] } else { 1.0 }
         };
-        alpha(self.frame) + (alpha(self.next) - alpha(self.frame)) * self.t <= 0.001
+        alpha(self.frame) + (alpha(self.next) - alpha(self.frame)) * self.t
     }
 
     /// The geoset's vertices now; none when no bone moves them.
@@ -873,6 +888,34 @@ fn facing(kind: usize, toward: [f32; 3], right: [f32; 3], up: [f32; 3]) -> [[f32
 /// Does the model have a triangle to draw (and click)?
 fn has_mesh(m: &Model) -> bool {
     m.geosets.iter().any(|g| !g.indices.is_empty())
+}
+
+/// Is anything of its mesh seen: a texel of a layer at least?
+fn shows(m: &Model, textures: &[Texture]) -> bool {
+    m.geosets.iter().filter(|g| !g.indices.is_empty()).any(|g| {
+        g.layers.is_empty()
+            || g.layers.iter().any(|l| match usize::try_from(l.texture).ok().and_then(|i| textures.get(i)) {
+                Some(t) if !t.rgba.is_empty() => t.rgba.chunks_exact(4).any(|p| texel_seen(l, p, l.alpha)),
+                _ => l.texture != texture::NONE,
+            })
+    })
+}
+
+/// Is a texel seen as the layer blends it (the page's `blend`, its cutout)
+/// at `alpha` of its own?
+fn texel_seen(l: &Layer, p: &[u8], alpha: f32) -> bool {
+    /// The least that's seen.
+    const LEAST: f32 = 0.1;
+    let [r, g, b, a] = [p[0], p[1], p[2], p[3]].map(|v| v as f32 / 255.0);
+    let a = a * alpha;
+    match l.filter_mode {
+        0 => true,
+        1 => a >= 0.75,
+        2 => a >= LEAST,
+        3 | 4 => a * r.max(g).max(b) >= LEAST,
+        5 => r.min(g).min(b) <= 1.0 - LEAST,
+        _ => [r, g, b].iter().any(|v| (v * 2.0 - 1.0).abs() >= LEAST),
+    }
 }
 
 /// A ray in a model's space: moved, turned back and scaled back as its
@@ -963,10 +1006,35 @@ fn tilt(types: &Types, draw: &Draw, kind: Kind, id: &str, [x, y]: [f32; 2], angl
     [-pitch, roll]
 }
 
+/// Is the layer seen at `uv` of the geoset now: its texture moved and faded as
+/// the shader does.
+fn layer_seen(l: &Layer, textures: &[Texture], posed: Option<&Posed>, g: &Geoset, uv: [f32; 2]) -> bool {
+    let Ok(i) = usize::try_from(l.texture) else { return l.texture != texture::NONE };
+    let Some(t) = textures.get(i).filter(|t| t.width > 0 && t.rgba.len() >= (t.width * t.height * 4) as usize) else { return true };
+    let (mut uv, mut alpha) = (uv, l.alpha);
+    if let Some(p) = posed {
+        alpha *= p.alpha(g);
+        if let Some([tx, ty, turn, _, sx, sy, fade, _]) = p.texture(l.texture_animation) {
+            let q = [uv[0] * sx, uv[1] * sy];
+            let (s, c) = turn.sin_cos();
+            uv = [q[0] * c - q[1] * s + tx, q[0] * s + q[1] * c + ty];
+            alpha *= 1.0 - fade;
+        }
+    }
+    let at = |v: f32, n: u32| ((v.rem_euclid(1.0) * n as f32) as usize).min(n as usize - 1);
+    let k = (at(uv[1], t.height) * t.width as usize + at(uv[0], t.width)) * 4;
+    texel_seen(l, &t.rgba[k..k + 4], alpha)
+}
+
 /// Where along the ray (`o + t·d`, the model's space) it first meets a
-/// triangle of the model's geosets (either side; as `posed`, if it moves),
-/// if it does.
-fn triangles_hit(m: &Model, posed: Option<&Posed>, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+/// triangle of the model's geosets (as `posed`, if it moves), if it does:
+/// where a layer's seen: from the side it's drawn on (one-sided but with
+/// 0x10), so what's seen from inside a pillar is picked, not its walls that
+/// aren't there; where its texture isn't clear.
+fn triangles_hit(m: &Model, textures: &[Texture], posed: Option<&Posed>, ray: &Ray) -> Option<f32> {
+    let (o, d) = (ray.origin, ray.dir);
+    // A mirrored thing's front is its triangles' other side.
+    let front = ray.scale.iter().map(|s| s.signum()).product::<f32>();
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1005,7 +1073,12 @@ fn triangles_hit(m: &Model, posed: Option<&Posed>, o: [f32; 3], d: [f32; 3]) -> 
                 continue;
             }
             let t = f * dot(e2, q);
-            if t >= 0.0 && best.is_none_or(|b| t < b) {
+            let uv = || {
+                let at = |i: u16, k: usize| g.uvs.get(i as usize * 2 + k).copied().unwrap_or(0.0);
+                [0, 1].map(|k| at(tri[0], k) * (1.0 - u - v) + at(tri[1], k) * u + at(tri[2], k) * v)
+            };
+            let seen = || g.layers.is_empty() || g.layers.iter().any(|l| (l.shading & 0x10 != 0 || det * front > 0.0) && layer_seen(l, textures, posed, g, uv()));
+            if t >= 0.0 && best.is_none_or(|b| t < b) && seen() {
                 best = Some(t);
             }
         }

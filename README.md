@@ -2615,8 +2615,11 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   (`vertr01`...; version 1 `dvr2`). A layer is one-sided but with 0x10, as
   the game: a room's walls seen through from outside, a mirrored thing
   (a negative scale) inside out. Picking (`Objects::hits`): the box first, then
-  a doodad's or destructable's triangles (through an arch's opening what's
-  behind is met), a unit's or item's box, a click helper's cube; nearest
+  the model's triangles (through an arch's opening what's behind is met;
+  units and items too), only by the side drawn (one-sided layers, mirrored
+  things: a pillar the camera is in hides nothing) and where the texture isn't clear (a glow's
+  square, a leaf's corners: `layer_seen`; a model clear all over gets a
+  cube), a click helper's cube; nearest
   first, but the smaller ones within it before it (never one behind a
   surface met). What's animated is met **as it's drawn** (`placed::Posed`,
   the shader's `skinned` and `facing` in Rust: keep the two the same): the

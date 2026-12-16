@@ -25,7 +25,7 @@ fn cube(texture: mdx_rs::Texture) -> Vec<u8> {
         uv_sets: vec![vec![[0.0; 2]; 3]],
         ..Default::default()
     };
-    let layer = mdx_rs::Layer { filter_mode: 1, shading: 0, texture_id: 0, texture_animation_id: u32::MAX, coord_id: 0, alpha: 1.0, rest: vec![] };
+    let layer = mdx_rs::Layer { filter_mode: 1, shading: 0x10, texture_id: 0, texture_animation_id: u32::MAX, coord_id: 0, alpha: 1.0, rest: vec![] };
     let stand = Sequence { name: Fixed::new("Stand", 80), start: 0, end: 100, move_speed: 0.0, flags: 0, rarity: 0.0, sync_point: 0, extent: Extent::default() };
     Mdx {
         chunks: vec![
@@ -99,8 +99,8 @@ fn doodads_and_units_with_their_models_and_what_a_ray_meets() {
     let hit = o.pick([1.0, 1.0, 10.0], [0.0, 0.0, -1.0]).unwrap();
     assert_eq!((hit.kind, hit.player, hit.index), (Kind::Unit, Some(1), 0));
     assert!(o.pick([5.0, 5.0, 10.0], [0.0, 0.0, -1.0]).is_none());
-    // Along the ground from the left: the footman first, then the rock.
-    assert_eq!(o.pick([-5.0, 1.0, 0.6], [1.0, 0.0, 0.0]).unwrap().kind, Kind::Unit);
+    // Along the ground: the footman's triangle.
+    assert_eq!(o.pick([1.2, -5.0, 0.6], [0.0, 1.0, 0.0]).unwrap().kind, Kind::Unit);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn an_animated_thing_is_picked_as_its_drawn_now() {
     assert!(from_front(up) && !down(&o, 0.0, up), "its x up to a camera over it: on its edge from there");
 }
 
-/// A unit's box hides nothing in it, but a wall seen in that box does: what's
+/// A box (of what has no mesh) hides nothing in it, but a wall seen in that box does: what's
 /// behind the wall comes after it.
 #[test]
 fn nothing_behind_a_surface_before_it() {
@@ -304,10 +304,74 @@ fn nothing_behind_a_surface_before_it() {
         Model { geosets: vec![Geoset { positions: vec![-x, -y, at, x, -y, at, 0.0, y, at], indices: vec![0, 1, 2], ..Default::default() }], min: [-x, -y, 0.0], max: [x, y, h], instances, ..Default::default() }
     };
     let thing = |kind, model| Thing { kind, id: Rawcode(*b"LTlt"), index: model, player: None, world: [0.0; 3], model, instance: 0, helper: None };
-    // A unit's box to 10 high, a wall's top at 5 in it, an item's small box under that.
-    let models = vec![model(1.0, 0.0, [3.0, 3.0, 10.0], 0.0), model(1.0, 0.0, [20.0, 20.0, 5.0], 5.0), model(1.0, 1.0, [1.0, 1.0, 1.0], 0.0)];
+    // A box to 10 high, a wall's top at 5 in it, an item's small box under that.
+    let mut models = vec![model(1.0, 0.0, [3.0, 3.0, 10.0], 0.0), model(1.0, 0.0, [20.0, 20.0, 5.0], 5.0), model(1.0, 1.0, [1.0, 1.0, 1.0], 0.0)];
+    models[0].geosets.clear();
     let o = |things| Objects { models: models.clone(), things, ..Default::default() };
     let order = |o: &Objects| o.hits([0.0, 0.0, 30.0], [0.0, 0.0, -1.0], &Pose::default(), true).iter().map(|t| t.index).collect::<Vec<_>>();
     assert_eq!(order(&o(vec![thing(Kind::Unit, 0), thing(Kind::Doodad, 1), thing(Kind::Item, 2)])), [0, 1, 2]);
     assert_eq!(order(&o(vec![thing(Kind::Unit, 0), thing(Kind::Item, 2)])), [2, 0], "no wall: the one in the box");
+}
+
+/// Units and items too are met by their triangles: what's seen past one, in
+/// its box, isn't hidden by it.
+#[test]
+fn a_unit_and_an_item_are_picked_by_their_triangles() {
+    let mut instances = vec![0.0; INSTANCE];
+    instances[4..7].copy_from_slice(&[1.0; 3]);
+    // Half of its box's bottom.
+    let m = Model { geosets: vec![Geoset { positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, -1.0, 1.0, 0.0], indices: vec![0, 1, 2], ..Default::default() }], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 2.0], instances, ..Default::default() };
+    for kind in [Kind::Unit, Kind::Item] {
+        let o = Objects { models: vec![m.clone()], things: vec![Thing { kind, id: Rawcode(*b"hfoo"), index: 0, player: None, world: [0.0; 3], model: 0, instance: 0, helper: None }], ..Default::default() };
+        assert!(o.pick([-0.5, -0.5, 9.0], [0.0, 0.0, -1.0]).is_some(), "{kind:?}");
+        assert!(o.pick([0.5, 0.5, 9.0], [0.0, 0.0, -1.0]).is_none(), "{kind:?}: in its box, beside it");
+    }
+}
+
+/// A one-sided layer's triangle is picked from the side it's drawn on alone,
+/// a mirrored thing's from the other, a two-sided one's from both.
+#[test]
+fn only_the_sides_drawn_are_picked() {
+    let picked = |shading: u32, mirrored: bool, from: f32| {
+        let mut instances = vec![0.0; INSTANCE];
+        instances[4..7].copy_from_slice(&[if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0]);
+        let layers = vec![Layer { texture: -1, filter_mode: 0, shading, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false }];
+        // Counter-clockwise from above.
+        let g = Geoset { positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0], indices: vec![0, 1, 2], layers, ..Default::default() };
+        let m = Model { geosets: vec![g], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances, ..Default::default() };
+        let things = vec![Thing { kind: Kind::Unit, id: Rawcode(*b"hfoo"), index: 0, player: None, world: [0.0; 3], model: 0, instance: 0, helper: None }];
+        Objects { models: vec![m], things, ..Default::default() }.pick([0.0, 0.0, from], [0.0, 0.0, -from.signum()]).is_some()
+    };
+    assert_eq!((picked(0, false, 9.0), picked(0, false, -9.0)), (true, false));
+    assert_eq!((picked(0, true, 9.0), picked(0, true, -9.0)), (false, true));
+    assert_eq!((picked(0x10, false, 9.0), picked(0x10, false, -9.0)), (true, true));
+}
+
+/// Where a thing's texture is clear nothing is met (a glow's square, a
+/// leaf's corners); one clear all over has nothing to click.
+#[test]
+fn what_a_texture_doesnt_show_isnt_picked() {
+    // Two texels: clear (and black), then solid.
+    let texture = Texture { width: 2, height: 1, rgba: vec![0, 0, 0, 0, 255, 255, 255, 255], ..Default::default() };
+    let clear = Texture { width: 1, height: 1, rgba: vec![0, 0, 0, 0], ..Default::default() };
+    let model = |filter_mode: u32, texture_animation: i32, anim| {
+        let mut instances = vec![0.0; INSTANCE];
+        instances[4..7].copy_from_slice(&[1.0; 3]);
+        let layers = vec![Layer { texture: 0, filter_mode, shading: 0, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation, glow: false }];
+        let g = Geoset { positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0], uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], indices: vec![0, 1, 2, 0, 2, 3], layers, ..Default::default() };
+        Model { geosets: vec![g], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances, anim, ..Default::default() }
+    };
+    let met = |m: Model| {
+        let things = vec![Thing { kind: Kind::Unit, id: Rawcode(*b"hfoo"), index: 0, player: None, world: [0.0; 3], model: 0, instance: 0, helper: None }];
+        let o = Objects { reach: vec![Reach::of(&m)], models: vec![m], textures: vec![texture.clone()], things, ..Default::default() };
+        [-0.5, 0.5].map(|x| o.pick([x, 0.2, 9.0], [0.0, 0.0, -1.0]).is_some())
+    };
+    for (mode, want) in [(0, [true, true]), (1, [false, true]), (2, [false, true]), (3, [false, true])] {
+        assert_eq!(met(model(mode, -1, None)), want, "filter mode {mode}");
+    }
+    // Its texture moved half its width.
+    let anim = crate::anim::Baked { bones: 0, geosets: 1, texanims: 1, frames: 1, fps: 1.0, matrices: vec![1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] };
+    assert_eq!(met(model(2, 0, Some(anim))), [true, false]);
+    assert!(shows(&model(2, -1, None), &[texture.clone()]) && !shows(&model(2, -1, None), &[clear.clone()]));
+    assert!(shows(&model(0, -1, None), &[clear]), "opaque: its alpha says nothing");
 }

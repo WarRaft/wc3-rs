@@ -462,8 +462,8 @@ async function steps(only) {
             page({type: 'show', show: {minimap: false, helpers: false, animate: true}})
             page({type: 'freeze', time: 13.37})
             const all = []
-            for (const [name, index, x, y, z, distance] of [['lamp', 10309, 3864.97, -9559.38, 260, 4], ['glow', 3866, 6522.75, -4144.67, 60, 5], ['fish', 25, -4443.8, -10104.3, 646, 1.5]]) {
-                page({type: 'look', world: true, x, y, z, distance, vertical: -0.7, horizontal: 0.4})
+            for (const [name, index, x, y, z, distance, file = 'war3map.doo', horizontal = 0.4] of [['lamp', 10309, 3864.97, -9559.38, 260, 4], ['glow', 3866, 6522.75, -4144.67, 60, 5], ['fish', 25, -4443.8, -10104.3, 646, 1.5], ['king', 122, 2663, -5251, 600, 3, 'war3mapUnits.doo', 5.2]]) {
+                page({type: 'look', world: true, x, y, z, distance, vertical: -0.7, horizontal})
                 await sleep(800)
                 const points = []
                 for (let gy = -0.9; gy <= 0.91; gy += 0.1) {
@@ -471,7 +471,7 @@ async function steps(only) {
                         we.picked = undefined
                         page({type: 'click', x: gx, y: gy})
                         const hit = await until(() => we.picked !== undefined && [we.picked], 'answered')
-                        if (hit[0].includes(`war3map.doo #${index} `)) points.push([gx, gy])
+                        if (hit[0].includes(`${file} #${index} `)) points.push([gx, gy])
                     }
                 }
                 if (points.length) {
