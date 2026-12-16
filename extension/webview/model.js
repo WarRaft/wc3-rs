@@ -206,6 +206,8 @@
     $('play').addEventListener('click', () => setPlaying(!state.playing))
     $('text').addEventListener('click', () => vscode.postMessage({type: 'openText'}))
     $('frame').addEventListener('click', frame)
+    $('game').addEventListener('change', () => vscode.postMessage({type: 'game', folder: $('game').value}))
+    $('game-browse').addEventListener('click', () => vscode.postMessage({type: 'game'}))
     $('edit').addEventListener('click', () => setMode(state.mode === 'edit' ? 'view' : 'edit'))
     $('animate').addEventListener('click', () => setMode(state.mode === 'animate' ? 'view' : 'animate'))
     for (const tool of ['select', 'move', 'rotate', 'scale']) $(`tool-${tool}`).addEventListener('click', () => setTool(tool))
@@ -1329,7 +1331,7 @@ void main() { color = v_color; }`
     function say() {
         const i = state.info
         vscode.postMessage({
-            type: 'rendered', error: i?.error ?? '', name: i?.name ?? '', sequence: i?.sequence ?? -1, sequences: (i?.sequences ?? []).map(s => s.name),
+            type: 'rendered', game: $('game-line').hidden ? null : $('game').value, error: i?.error ?? '', name: i?.name ?? '', sequence: i?.sequence ?? -1, sequences: (i?.sequences ?? []).map(s => s.name),
             geosets: objects?.models[0]?.geosets.length ?? 0, textures: (objects?.textures ?? []).length, missing: (i?.textures ?? []).filter(t => t.error).map(t => t.path),
             playing: state.playing, team: state.team, webgl: !!gl, mode: state.mode, editing: state.mode === 'edit', tool: state.tool, picked: pickedCount(), pickedBones: [...state.pickedBones],
             vertices: [...state.mesh.values()].reduce((n, p) => n + p.length / 3, 0), bones: (i?.bones ?? []).length, frame: timeline() ? now().frame : null, said: state.said, busy: state.busy,
@@ -1972,6 +1974,10 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
         }
         if (data.type === 'test') {
             if (data.click) $(data.click).click()
+            if (data.choose) {
+                $(data.choose).value = data.value
+                $(data.choose).dispatchEvent(new Event('change'))
+            }
             if (data.editing !== undefined) setMode(data.editing ? 'edit' : 'view')
             if (data.mode !== undefined) setMode(data.mode)
             if (data.pickBones !== undefined) setPickBones(data.pickBones)
@@ -2136,8 +2142,19 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             showPicked()
             return
         }
+        if (data.type === 'games') {
+            // In no project: the game its files come from, chosen here.
+            const none = data.current ? '' : '<option value="" disabled selected>not chosen</option>'
+            $('game').innerHTML = none + data.list.map(g => `<option value="${esc(g.folder)}" title="${esc(g.folder)}">${esc(g.name)} — ${esc(g.version)}</option>`).join('')
+            if (data.current) $('game').value = data.current
+            $('game').disabled = !data.list.length
+            $('game-line').hidden = false
+            return
+        }
         if (data.type !== 'view') return
         const info = data.info
+        // A project made around it since: the project's game.
+        if (info.project) $('game-line').hidden = true
         state.info = info
         $('error').textContent = info.error || ''
         $('error').hidden = !info.error

@@ -64,6 +64,7 @@ pub mod fix;
 pub mod format;
 pub mod casc;
 pub mod game;
+pub mod game_folder;
 pub mod glob;
 pub mod index;
 pub mod merge;

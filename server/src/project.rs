@@ -116,6 +116,11 @@ pub struct Project {
 }
 
 impl Project {
+    /// A game's files alone, in no project (a model opened from anywhere).
+    pub fn of_game(game: Option<&Path>) -> Project {
+        Project { game: game.map(Path::to_path_buf).into_iter().collect(), ..Default::default() }
+    }
+
     /// `war3map.bni`'s text: what the map built by `build` must run with
     /// for every player alike, or they desync (its `vm`); none when it
     /// says nothing. Technical only: wc3-run's drawing is the player's

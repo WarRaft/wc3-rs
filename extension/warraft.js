@@ -55,7 +55,6 @@ const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
 const {runWc3} = require('./project')
-const {knownGames, askGame} = require('./project-new')
 const {modelUri, pathOf} = require('./uris')
 
 
@@ -454,8 +453,7 @@ function registerWarRaft(context, pickManifest, binary) {
      * folder of its own, a model with the textures uploaded with it
      * (named `<key>.<ext>`, as it names them) and the post's other models
      * and textures (files attached, not assets: by their names), and
-     * opened. The game's textures a model names come from the game known
-     * (asked when there are several), written as that folder's `wc3.bni`. Only the site
+     * opened. The game's textures a model names: the viewer's Game line. Only the site
      * set (`wc3.warraft.url`): a link to another isn't followed.
      * `{post, manifest}`: a script's (its project).
      */
@@ -500,12 +498,6 @@ function registerWarRaft(context, pickManifest, binary) {
             if (!t.file || !t.key) continue
             const ext = path.extname(t.file.name) || '.blp'
             fs.writeFileSync(path.join(dir, `${t.key}${ext.toLowerCase()}`), await bytes(t.file.url))
-        }
-        const own = path.join(dir, 'wc3.bni')
-        if (kind === 'model' && !fs.existsSync(own)) {
-            const known = await knownGames(context)
-            const game = known.length === 1 ? known[0] : await askGame(context, `The game whose textures ${file.name} uses`)
-            if (game) fs.writeFileSync(own, `[project]\ngame=${edit.value(game)}\n`)
         }
         if (kind === 'model') await commands.executeCommand('vscode.openWith', modelUri(at), 'wc3.model', {preview: false})
         else await commands.executeCommand('vscode.open', Uri.file(at), {preview: false})

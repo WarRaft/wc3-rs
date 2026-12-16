@@ -15,6 +15,9 @@
 //!   (`wc3_server::manifest_keys`) and what Test Map would run
 //!   (`wc3_server::test_map::status`), the manifest's text read from
 //!   stdin when it's given (`-`: unsaved), else from the disk;
+//! - `wc3 game <folder>...`: each folder as the game's: whether it is
+//!   one, which, its version, whether Test Map runs it
+//!   (`wc3_server::game_folder::check`), a JSON list;
 //! - `wc3 editor --project <path>`: the World Editor's backend of a
 //!   project, one per project, speaking the editor protocol over stdio
 //!   (`wc3_editor::run`);
@@ -39,7 +42,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder>\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -56,6 +59,7 @@ fn main() {
         "split" => split(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
+        "game" => println!("{}", serde_json::Value::from(std::env::args().skip(2).map(|f| wc3_server::game_folder::check(std::path::Path::new(&f))).collect::<Vec<_>>())),
         "settings" => settings(std::env::args().skip(2).collect()),
         "version" | "--version" | "-V" => println!("wc3 {}", env!("CARGO_PKG_VERSION")),
         "help" | "--help" | "-h" => print!("{USAGE}"),

@@ -112,6 +112,9 @@ pub const SPRITED: u8 = 22;
 /// JSON, or `0` and why not.
 pub const MOVERS: u8 = 23;
 pub const MOVERED: u8 = 24;
+/// The game whose files a model in no project is read with (the viewer's
+/// Game line): its folder, empty none. From then on; no answer.
+pub const OUTSIDE: u8 = 25;
 /// The animation that's none: the model as its file has it, every
 /// geoset shown, nothing moving (where it's edited).
 pub const BIND_POSE: i64 = -2;
@@ -147,6 +150,7 @@ pub fn run() -> i32 {
                     return 1;
                 }
             }
+            Ok(Some((OUTSIDE, body))) => viewer.outside(&body),
             Ok(Some(_)) => {}
             Ok(None) => return 0,
             Err(e) => {
@@ -273,11 +277,18 @@ pub struct Viewer {
     /// While a view is made: the game's SD (`false`) or HD files (`true`)
     /// over the project's `hd=` (View's Graphics).
     hd: Option<bool>,
+    /// The game whose files those in no project are read with ([`OUTSIDE`]).
+    outside: Option<PathBuf>,
     /// Each file's model in the game's files (its name there), once found.
     game_names: HashMap<(std::path::PathBuf, Lookup), Option<String>>,
 }
 
 impl Viewer {
+    /// An [`OUTSIDE`] body.
+    pub fn outside(&mut self, body: &[u8]) {
+        self.outside = parts(body).first().filter(|f| !f.is_empty()).map(|f| PathBuf::from(String::from_utf8_lossy(f).into_owned()));
+    }
+
     /// The answer to a [`VIEW`] body: its two frames.
     pub fn answer(&mut self, body: &[u8]) -> Vec<Vec<u8>> {
         let p = parts(body);
@@ -719,7 +730,11 @@ impl Viewer {
                 let root = m.parent()?.to_path_buf();
                 Some((Lookup::for_file(&wc3_server::project::load(&root, &src).0, file), root.display().to_string()))
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                // In no project: the game chosen for such files.
+                let lookup = Lookup::for_file(&wc3_server::project::Project::of_game(self.outside.as_deref()), file);
+                (Lookup { icons: None, ..lookup }, String::new())
+            });
         if let Some(hd) = self.hd {
             lookup.hd = hd;
         }

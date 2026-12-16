@@ -24,7 +24,8 @@ const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
 const edit = require('./manifest-edit')
-const {manifestOf, manifests, relative} = require('./project')
+const {manifestOf, relative} = require('./project')
+const {isGame} = require('./game-folder')
 const {pathOf} = require('./uris')
 
 /**
@@ -40,63 +41,6 @@ function manifest(o) {
         .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${edit.value(r)}`).join('\n') : '// root=root')
         .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
-}
-
-/** Is `dir` a game's folder: a Warcraft III install (its archives) or a Reforged one (CASC storage)? */
-function isGame(dir) {
-    try {
-        const names = new Set(fs.readdirSync(dir).map(n => n.toLowerCase()))
-        return ['war3.mpq', 'war3x.mpq', 'war3patch.mpq', '.build.info'].some(n => names.has(n))
-    } catch {
-        return false
-    }
-}
-
-/** The games remembered between runs (each one a project was made with), still there. */
-const GAMES = 'wc3.games'
-const remembered = context => (context.globalState.get(GAMES) ?? []).filter(isGame)
-const remember = (context, game) => context.globalState.update(GAMES, [game, ...remembered(context).filter(g => g !== game)].slice(0, 20))
-
-/** The games known: those remembered, and those the workspace's projects name. @returns {Promise<string[]>} */
-async function knownGames(context) {
-    const known = new Set(remembered(context))
-    for (const f of await manifests(50)) {
-        try {
-            for (const raw of edit.get(fs.readFileSync(pathOf(f), 'utf8'), 'project', 'game')) {
-                const g = path.resolve(path.dirname(pathOf(f)), edit.unvalue(raw))
-                if (isGame(g)) known.add(g)
-            }
-        } catch {}
-    }
-    return [...known]
-}
-
-/**
- * The game's folder: one known, another (picked, and checked that it is
- * one), or none for now.
- * @returns {Promise<string | null | undefined>} undefined: cancelled
- */
-async function askGame(context, title = 'The game the project is for') {
-    const items = [
-        ...(await knownGames(context)).map(g => ({label: `$(folder) ${path.basename(g)}`, description: g, game: g})),
-        {label: '$(folder-opened) Choose the Game\'s Folder…', description: 'Warcraft III 1.26, a Reforged install, UjAPI …', pick: true},
-        {label: '$(circle-slash) Later', description: 'game= in wc3.bni, when you have it', game: null},
-    ]
-    for (;;) {
-        const picked = await window.showQuickPick(items, {title, placeHolder: 'Its files are under the map\'s'})
-        if (!picked) return undefined
-        if (!picked.pick) {
-            if (picked.game) await remember(context, picked.game)
-            return picked.game
-        }
-        const folder = (await window.showOpenDialog({canSelectFolders: true, canSelectFiles: false, title: 'The game\'s folder', openLabel: 'This Game'}))?.[0]?.fsPath
-        if (!folder) continue
-        if (isGame(folder)) {
-            await remember(context, folder)
-            return folder
-        }
-        window.showWarningMessage(`${folder} isn't a game's folder: no War3.mpq, War3x.mpq, War3Patch.mpq (Warcraft III) nor .build.info (Reforged) in it.`)
-    }
 }
 
 /** The folders and files of ours that stay out of version control. */
@@ -183,7 +127,12 @@ async function open(project) {
 /**
  * @param {import('vscode').ExtensionContext} context
  */
-function registerNewProject(context) {
+/**
+ * @param {import('vscode').ExtensionContext} context
+ * @param {import('./game-folder').Games} games
+ */
+function registerNewProject(context, games) {
+    const askGame = () => games.pick({title: 'The game the project is for', later: true})
     /**
      * New Project… (see the header): in `given.folder`, the folder
      * right-clicked, or one picked. `given.game` instead of asking: the tests.
@@ -201,7 +150,7 @@ function registerNewProject(context) {
             await window.showTextDocument(Uri.file(path.join(folder, 'wc3.bni')))
             return null
         }
-        const game = 'game' in given ? given.game : await askGame(context)
+        const game = 'game' in given ? given.game : await askGame()
         if (game === undefined) return null
         fs.mkdirSync(path.join(folder, ROOT), {recursive: true})
         fs.writeFileSync(path.join(folder, 'wc3.bni'), manifest({game: game ? relative(folder, game) : undefined, roots: [ROOT]}))
@@ -242,7 +191,7 @@ function registerNewProject(context) {
             window.showWarningMessage(`${path.join(project, base)} is there already: the project's map would be it. Move it away first.`)
             return null
         }
-        const game = 'game' in given ? given.game : await askGame(context)
+        const game = 'game' in given ? given.game : await askGame()
         if (game === undefined) return null
         // The original kept as it was, out of version control; the
         // project's own copy the lowest root.
@@ -265,7 +214,7 @@ function registerNewProject(context) {
         const at = target instanceof Uri ? pathOf(target) : target
         const manifest = at && manifestOf(at)
         if (!manifest) return false
-        const game = await askGame(context)
+        const game = await games.pick({title: 'The project\'s game'})
         if (!game) return false
         const project = path.dirname(manifest)
         const open = workspace.textDocuments.find(d => pathOf(d.uri) === manifest)
@@ -283,4 +232,4 @@ function registerNewProject(context) {
     )
 }
 
-module.exports = {registerNewProject, manifest, mapStatus, isGame, knownGames, askGame, backUp}
+module.exports = {registerNewProject, manifest, mapStatus, backUp}

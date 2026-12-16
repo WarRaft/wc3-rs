@@ -769,3 +769,7 @@ body.with-sanity #sanity {
 #sequences .dim {
     color: var(--vscode-descriptionForeground);
 }
+
+#game-line[hidden] {
+    display: none;
+}

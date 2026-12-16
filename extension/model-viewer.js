@@ -7,7 +7,8 @@
  * that isn't a model is said over the last one drawn. The work is the
  * viewer's process's (`wc3 model`, `editor/src/viewer.rs`): one for the
  * window, started at the first view, its textures looked up through the
- * file's project. Editing in the view (`webview/model.js`) is operations
+ * file's project; a file in none, through the game of its first line
+ * (Game: `game-folder.js`'s, the last chosen, shared by all such views). Editing in the view (`webview/model.js`) is operations
  * of `mdx-rs`'s done by the process on the text: their text replaces the
  * lines that changed, so VS Code's undo takes an edit back.
  */
@@ -17,6 +18,7 @@ const {spawn} = require('child_process')
 const {window, workspace, commands, Uri, ViewColumn} = require('vscode')
 const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
+const {versionOf} = require('./game-folder')
 const {kitHead, nonceOf} = require('./webview-kit')
 const {GAME_SCHEME, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
@@ -35,6 +37,8 @@ const PACKED = 10
 const LIST = 11
 const READ = 13
 const THUMB = 15
+/** `viewer::OUTSIDE`: the game of the files in no project. */
+const OUTSIDE = 25
 const STORAGE_ANSWERS = new Set([12, 14, 16, 18, 20, 22, 24])
 const OBJECTS = 134
 /** The largest texture side drawn. */
@@ -43,8 +47,9 @@ const CAP = 1024
 /**
  * @param {import('vscode').ExtensionContext} context
  * @param {string} binary  the `wc3` binary
+ * @param {import('./game-folder').Games} games
  */
-function registerModelViewer(context, binary) {
+function registerModelViewer(context, binary, games) {
     const media = Uri.joinPath(context.extensionUri, 'webview')
     /** Open views, by their document's URI, for the tests. */
     const views = new Map()
@@ -212,6 +217,7 @@ function registerModelViewer(context, binary) {
                 }
             }
         })
+        if (outside) tellOutside()
         child.stderr.on('data', d => console.error(`wc3 model: ${d}`))
         const gone = () => {
             child = null
@@ -223,6 +229,29 @@ function registerModelViewer(context, binary) {
             window.showErrorMessage(`WC3: can't start the model viewer (${binary}): ${e.message}`)
         })
         return child
+    }
+
+    /** The game the files in no project are read with (the Game line): undefined till the first such view. @type {string | null | undefined} */
+    let outside
+    const tellOutside = () => child?.stdin.write(frame(OUTSIDE, outside ?? ''))
+    const inNoProject = view => manifestOf(pathOf(view.document.uri)) === null
+
+    /** The Game line of `to`'s pages: the games known, each with its version, the one now. */
+    async function showGames(to) {
+        const known = await games.known()
+        if (outside && !known.includes(outside)) known.unshift(outside)
+        const list = (await games.check(known)).map(c => ({folder: c.folder, name: path.basename(c.folder), version: versionOf(c)}))
+        for (const view of to) if (!view.disposed) view.panel.webview.postMessage({type: 'games', list, current: outside})
+    }
+
+    /** `game` from here on for the files in no project: their views drawn again. */
+    function setOutside(game) {
+        if (game === outside) return
+        outside = game
+        tellOutside()
+        const mine = [...views.values()].filter(inNoProject)
+        mine.forEach(ask)
+        showGames(mine).catch(e => console.error(`wc3 game: ${e.message}`))
     }
 
     /** Asks for `view`'s model as its text is now. */
@@ -244,15 +273,28 @@ function registerModelViewer(context, binary) {
         const dir = path.dirname(pathOf(uri))
         const found = [root && path.join(root, rel), game ? null : path.join(dir, rel), game ? null : path.join(dir, path.basename(rel))].find(f => f && fs.existsSync(f))
         if (found) return commands.executeCommand('vscode.open', Uri.file(found), {preview: false})
-        if (!root) throw new Error("not beside the model, and the model isn't in a project (wc3.bni) to look in the game's files")
-        return commands.executeCommand('wc3.storage.openFile', {root, graphics: game?.graphics ?? '', name})
+        if (!root && !outside) throw new Error('not beside the model, and no game chosen to look in (the Game line over it)')
+        // In no project: as if in the model's folder, the process reads the line's game.
+        return commands.executeCommand('wc3.storage.openFile', {root: root || dir, graphics: game?.graphics ?? '', name})
     }
 
     /** A view's page's message (an editor's, or a page of the previews' host). */
     async function handle(view, msg) {
         const {panel, document} = view
-        if (msg.type === 'ready') ask(view)
-        else if (msg.type === 'sequence') {
+        if (msg.type === 'ready') {
+            if (inNoProject(view)) {
+                // The last chosen, else the first known.
+                if (outside === undefined) outside = (await games.known())[0] ?? null
+                tellOutside()
+                showGames([view]).catch(e => console.error(`wc3 game: ${e.message}`))
+            }
+            ask(view)
+        } else if (msg.type === 'game') {
+            // Chosen in the Game line: from its list, or a folder browsed to.
+            const game = msg.folder ?? await games.browse()
+            if (msg.folder) await games.remember(msg.folder)
+            if (game) setOutside(game)
+        } else if (msg.type === 'sequence') {
             view.sequence = msg.index
             view.at = null
             ask(view)
@@ -503,7 +545,9 @@ button { margin-right: 6px; }
 
     /** The viewer page's body: its bars, panels, view and scripts (`asset`: a file of `webview/` as the page reaches it). */
     function viewerBody(asset, nonce) {
-        return `<div class="bar title"><span id="name"></span><span id="about"></span></div>
+        return `<div class="bar" id="game-line" hidden><label title="The game's folder
+The model is in no project (wc3.bni): the game's textures and sounds it names are read from here. Remembered, for every such model">Game <select id="game"></select></label><button id="game-browse" title="Another folder: Warcraft III or Reforged"><i class="fa-solid fa-folder-open"></i> Choose Folder…</button></div>
+<div class="bar title"><span id="name"></span><span id="about"></span></div>
 <div class="bar">
 <select id="sequence" title="The animation"></select>
 <button id="play" title="Play or pause"><i class="fa-solid fa-pause"></i></button>
@@ -619,6 +663,8 @@ ${viewerBody(asset, nonce)}</body></html>`
         },
     }
     context.subscriptions.push(
+        // One chosen elsewhere (Test Map, a new project) is the last chosen here too.
+        games.onChange(game => outside !== undefined && setOutside(game)),
         window.registerCustomEditorProvider('wc3.model', provider, {supportsMultipleEditorsPerDocument: true, webviewOptions: {retainContextWhenHidden: true}}),
         // A model's text (or a .mdl) in the viewer.
         commands.registerCommand('wc3.model.open', uri => {

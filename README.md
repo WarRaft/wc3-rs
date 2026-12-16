@@ -36,7 +36,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     (viewer backend), `asset-plan` (`server/src/asset_upload.rs`),
     `as-worker`, `rmbg`.
   - `extension/` — `extension.js`, `world-editor.js`, `model-viewer.js`,
-    `ai-editor.js`, `storage-explorer.js`, `uris.js`, `webview/`, `syntaxes/`,
+    `ai-editor.js`, `storage-explorer.js`, `uris.js`, `game-folder.js`, `webview/`, `syntaxes/`,
     `e2e/` (`run.js`, `suite.js`), `bin/` (the built `wc3-*`).
 - **Build:** `server/build-mac.sh` (this Mac only, quick),
   `server/build.sh` (macOS universal, Linux, Windows into
@@ -114,6 +114,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | Addresses in VS Code (`Uri`s): our schemes' names, every URI of them made and taken apart, a path's URI and back, the server's ids, the map a path is in | `uris.js` (what the model viewer opens of a model's file: `modelUri`, a `.mdx` its text); nobody else writes a scheme's name, `.with({scheme})` `Uri.from`, or asks a URI for its `fsPath` (`pathOf`): a path isn't a URI's path (Windows: `d:\a` is `/d:/a`), and `fsPath` drops a network folder's server outside `file` |
 | `wc3.bni`'s text (and a picture's `.bni`): read, a setting changed, a value quoted | `manifest-edit.js`; as the project reads it, `server/src/project.rs` |
 | `[map] root=` lines | `roots.js`; from Rust, `project.rs` (`add_root_after`, `listfile_root`) |
+| The game's folder: asked for, checked, its version, remembered (`wc3.games`, the last chosen first) | `game-folder.js` (`pick`, `browse`, `known`); the check itself `server/src/game_folder.rs` (`wc3 game <folder>...`; MCP `project_new`, `project_info`'s `games`). Nobody else opens a dialog for it: what a place needs besides (Test Map: that it runs) is its `accept` |
 | Which project a command is about | `pickManifest` (`extension.js`) |
 | Frames to and from `wc3 server`, `editor`, `model` | `protocol.js` (`FrameReader`, `frameOf`, `partsOf`); Rust: `server/src/protocol.rs`. `wc3 rmbg` has its own, two-part |
 | A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); `hex.js` and the previews' panel have no kit, so an `esc` of their own |
@@ -233,6 +234,10 @@ Open, in priority order (details in the sections below):
   the viewer (`wc3 model`) have what Retera's Model Studio and
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
   renderer lighting (IBL, shadows, bloom, depth of field).
+  A model in no project (`wc3.bni`) has a line over all the rest, Game:
+  the folder its textures and sounds of the game come from, the last one
+  chosen (else the first known), another picked there; one for all such
+  views (`viewer::OUTSIDE`).
   The viewer's side panels (`webview/model.js`, `.side-panel`): Materials
   (geosets, layers with their texture's picture, texture animations),
   Textures (each its picture as drawn, file or replaceable, wraps, the

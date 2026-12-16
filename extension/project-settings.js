@@ -11,8 +11,8 @@
  * `test_map::status`), from the unsaved text.
  *
  * Test Map's game folder is chosen here too (`chooseGame`): a folder
- * asked for, checked by the same status (Warcraft III 1.26a, or
- * Reforged), and written into `wc3.bni` only when it is one.
+ * asked for by `game-folder.js`, checked by the same status (Warcraft III
+ * 1.26a, or Reforged), and written into `wc3.bni` only when it is one.
  */
 
 const fs = require('fs')
@@ -39,34 +39,31 @@ async function settingsOf(binary, root, text) {
 const documentOf = manifest => workspace.openTextDocument(Uri.file(manifest))
 
 /**
- * Test Map's game folder chosen: a folder asked for, checked (the status
- * of the text with it), and written: `[project] game=` when the project
- * has none, else `[test] game=`. Saved, as Test Map reads the disk.
- * Whether one was written.
+ * Test Map's game folder chosen (`game-folder.js`), taken when Test Map
+ * runs the project with it (the status of the text with it), and written:
+ * `[project] game=` when the project has none, else `[test] game=`. Saved,
+ * as Test Map reads the disk. Whether one was written.
+ * @param {import('./game-folder').Games} games
  */
-async function chooseGame(binary, manifest) {
+async function chooseGame(binary, manifest, games) {
     const root = path.dirname(manifest)
-    for (;;) {
-        const picked = await window.showOpenDialog({
-            canSelectFolders: true, canSelectFiles: false, canSelectMany: false,
-            title: 'The Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged',
-            openLabel: 'Use This Folder',
-        })
-        if (!picked?.length) return false
-        const doc = await documentOf(manifest)
+    const doc = await documentOf(manifest)
+    const withGame = game => {
         const text = doc.getText()
-        const v = edit.value(relative(root, picked[0].fsPath))
-        const after = edit.get(text, 'project', 'game').length ? edit.set(text, 'test', 'game', [v]) : edit.set(text, 'project', 'game', [v])
-        const st = (await settingsOf(binary, root, after)).test
-        if (st.error || !st.game) {
-            const again = await window.showErrorMessage(`WC3: ${st.error || 'not a Warcraft III folder'}`, 'Choose Another…')
-            if (again) continue
-            return false
-        }
-        await applyText(doc, after)
-        await doc.save()
-        return true
+        const v = edit.value(relative(root, game))
+        return edit.get(text, 'project', 'game').length ? edit.set(text, 'test', 'game', [v]) : edit.set(text, 'project', 'game', [v])
     }
+    const game = await games.pick({
+        title: 'The game Test Map runs: Warcraft III 1.26a or Reforged',
+        accept: async folder => {
+            const st = (await settingsOf(binary, root, withGame(folder))).test
+            return st.error || (st.game ? null : 'not a Warcraft III folder')
+        },
+    })
+    if (!game) return false
+    await applyText(doc, withGame(game))
+    await doc.save()
+    return true
 }
 
 /**
@@ -102,7 +99,7 @@ function encode(kind, v) {
  * @param {string} binary  `wc3`
  * @returns {{open: (manifest: string) => Promise<object>, pages: Map<string, object>}}
  */
-function registerProjectSettings(context, binary) {
+function registerProjectSettings(context, binary, games) {
     const pages = new Map()
     const open = async manifest => {
         const known = pages.get(manifest)
@@ -184,7 +181,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
             } else if (m.type === 'removeBuild') {
                 await write(edit.removeSection(text, 'build', m.index))
             } else if (m.type === 'chooseGame') {
-                await chooseGame(binary, manifest)
+                await chooseGame(binary, manifest, games)
             } else if (m.type === 'test') {
                 me.said = 'Test Map…'
                 post()

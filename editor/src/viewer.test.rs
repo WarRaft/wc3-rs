@@ -208,6 +208,17 @@ fn trees_and_cliffs_of_the_tileset() {
     assert_eq!(v.replaceables(&file, 'N', &[31, 11]), [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronSnowTree".to_string()), (11, "ReplaceableTextures\\Cliff\\Cliff2".to_string())]);
     // A tileset without a tree of it: another's.
     assert_eq!(v.replaceables(&file, 'L', &[32]), [(32, "ReplaceableTextures\\AshenvaleTree\\AshenTree".to_string())]);
+    // In no project: nothing, till a game is chosen for such files; a
+    // project's own game stays its.
+    std::fs::remove_file(dir.join("wc3.bni")).unwrap();
+    let summer = [(31, "ReplaceableTextures\\LordaeronTree\\LordaeronSummerTree".to_string())];
+    assert_eq!(v.replaceables(&file, 'L', &[31]), []);
+    let chosen = game.display().to_string();
+    v.outside(&[&(chosen.len() as u32).to_le_bytes()[..], chosen.as_bytes()].concat());
+    assert_eq!(v.replaceables(&file, 'L', &[31]), summer);
+    assert_eq!(v.game(&file).1, "");
+    std::fs::write(dir.join("wc3.bni"), "[project]\n").unwrap();
+    assert_eq!(v.replaceables(&file, 'L', &[31]), []);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

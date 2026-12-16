@@ -3740,11 +3740,11 @@ function allSettings(binary) {
  * @param {import('vscode').ExtensionContext} context
  * @param {string} binary
  */
-function registerBuild(context, binary) {
+function registerBuild(context, binary, games) {
     const output = window.createOutputChannel('WC3 Build')
     const settings = require('./project-settings')
     const debug = require('./debug')
-    const pages = settings.registerProjectSettings(context, binary)
+    const pages = settings.registerProjectSettings(context, binary, games)
     let running = false
 
     const run = async (arg, name) => {
@@ -3813,13 +3813,13 @@ function registerBuild(context, binary) {
         let status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
         if (!status.game) {
             const go = await window.showInformationMessage('WC3: Test Map needs the Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged.', 'Choose Folder…')
-            if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest)) return {code: -1, output: 'no game folder'}
+            if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest, games)) return {code: -1, output: 'no game folder'}
             status = (await settings.settingsOf(binary, root, fs.readFileSync(manifest, 'utf8'))).test
         }
         if (status.error) {
             window.showErrorMessage(`WC3: Test Map: ${status.error}`, 'Choose Another Folder…', 'Settings').then(go => {
                 if (go === 'Settings') pages.open(manifest)
-                else if (go) settings.chooseGame(binary, manifest)
+                else if (go) settings.chooseGame(binary, manifest, games)
             })
             return {code: 1, output: status.error}
         }
@@ -4214,7 +4214,8 @@ module.exports = {
         registerFixes(context)
         registerManifestPaths(context)
         const mapList = registerMaps(context)
-        require('./project-new').registerNewProject(context)
+        const games = require('./game-folder').gameFolders(context, command)
+        require('./project-new').registerNewProject(context, games)
         require('./hex').registerHex(context)
         const rmbg = require('./rmbg').registerBackgroundRemoval(context, () => binaryPath(context, 'wc3', path.join(context.extensionPath, '..', 'cli')))
         const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, rmbg})
@@ -4226,7 +4227,7 @@ module.exports = {
         registerTriggerExtract(context)
         registerTriggerJass(context)
         registerExpand(context)
-        const {settingsPages, uiEditor} = registerBuild(context, command)
+        const {settingsPages, uiEditor} = registerBuild(context, command, games)
         registerSplit(context, command)
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context))
         registerTxt2Preview(context)
@@ -4235,7 +4236,7 @@ module.exports = {
         registerCloseBlocks(context)
         const worldEditors = registerWorldEditor(context, command, pickManifest, triggers)
         const aiEditors = require('./ai-editor').registerAiEditor(context, query, QUERY)
-        const modelViews = require('./model-viewer').registerModelViewer(context, command)
+        const modelViews = require('./model-viewer').registerModelViewer(context, command, games)
         const bridge = require('./bridge').registerBridge(context, {modelViews, uiEditor})
         const fdfViews = require('./fdf-view').registerFdfView(context, modelViews.storage)
         const consoleViews = require('./console-view').registerConsoleView(context, modelViews.storage, pickManifest)
