@@ -255,7 +255,7 @@
         "command": "wc3.editUi",
         "title": "Edit UI",
         "category": "WC3",
-        "icon": "$(layout)"
+        "icon": "$(inspect)"
       },
       {
         "command": "wc3.publish",
