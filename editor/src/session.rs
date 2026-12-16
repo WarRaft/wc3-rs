@@ -90,8 +90,8 @@ pub struct Session {
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
     /// thing (file, index) stood then.
-    /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first.
-    group_shifted: Option<Vec<(u8, u32, doo_rs::Placement)>>,
+    /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first, each a doodad's [`lift`](Session::lift).
+    group_shifted: Option<Vec<(u8, u32, doo_rs::Placement, f32)>>,
     group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
@@ -3530,21 +3530,26 @@ impl Session {
     /// Things shifted by numbers: each moved `by` (z a doodad's only: a
     /// unit stands where its ground is), turned by `turn` radians,
     /// a doodad's scale times `scale`; `around` their common centre (the
-    /// mean of where they stand: a turn leaves it there; the height from
-    /// the ground there, or the lowest doodad if it's over it: what stands
-    /// on the ground stays on it, whatever is buried) or each in
-    /// place. Around it, `scale` is along the map's axes; all from where they were at the
+    /// mean of where they stand: a turn leaves it there) or each in
+    /// place. Around it, `scale` is along the map's axes, and a doodad
+    /// stands on the floor of its new place, its height over it times the
+    /// scale (none of them is the others' floor: they're scaled as one); all from where they were at the
     /// first (`start`), the next ones in its undo.
     pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3]) -> Vec<ServerMsg> {
         if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
             return vec![ServerMsg::State(self.state("Things can't be shifted by that.".into()))];
         }
         let start = start || self.group_shifted.is_none();
+        let without = doodads_of(things);
         if start {
             let mut was = Vec::new();
             for &(file, index) in things {
                 match placement(&mut self.placed, file, index) {
-                    Ok(p) => was.push((file, index, p.clone())),
+                    Ok(p) => {
+                        let p = p.clone();
+                        let lift = if file == 0 { self.lift(&p, &without) } else { 0.0 };
+                        was.push((file, index, p, lift));
+                    }
                     Err(message) => return vec![ServerMsg::State(self.state(message))],
                 }
             }
@@ -3554,22 +3559,36 @@ impl Session {
         let files: Vec<u8> = was.iter().map(|t| t.0).collect();
         let mean = |v: fn(&doo_rs::Placement) -> f32| was.iter().map(|t| v(&t.2) as f64).sum::<f64>() / was.len().max(1) as f64;
         let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
-        let bottom = was.iter().filter(|t| t.0 == 0).map(|t| t.2.z).fold(f32::INFINITY, f32::min);
-        let bottom = self.ground_z(cx as f32, cy as f32).map_or(bottom, |z| z.max(bottom));
         let (sin, cos) = (turn as f64).sin_cos();
-        let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
-            for (file, index, was) in was {
-                let p = placement(f, file, index)?;
-                let (x, y) = if around && (turn != 0.0 || scale != [1.0; 3]) {
+        let scaled = around && scale != [1.0; 3];
+        // Where each goes, and a doodad's height there.
+        let places: Vec<(f32, f32, f32)> = was
+            .iter()
+            .map(|(file, _, was, lift)| {
+                let (x, y) = if around && (turn != 0.0 || scaled) {
                     let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
                     ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
                 } else {
                     (was.x, was.y)
                 };
-                (p.x, p.y) = (x + by[0], y + by[1]);
+                let z = if *file == 0 && scaled {
+                    // (Not up onto what's over it: a bridge.)
+                    let floor = was.z - lift;
+                    let new = if self.walked(was) { self.ground_z(x, y) } else { self.surface_z(x, y, Some(floor), &without) };
+                    new.unwrap_or(floor) + lift * scale[2]
+                } else {
+                    was.z
+                };
+                (x + by[0], y + by[1], z + by[2])
+            })
+            .collect();
+        let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
+            for ((file, index, was, _), (x, y, z)) in was.into_iter().zip(places) {
+                let p = placement(f, file, index)?;
+                (p.x, p.y) = (x, y);
                 p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
                 if file == 0 {
-                    p.z = by[2] + if around { bottom + (was.z - bottom) * scale[2] } else { was.z };
+                    p.z = z;
                     // The map's axes in the doodad's own, as it's turned.
                     let own = if around && scale[0] != scale[1] {
                         let (s, c) = was.angle.sin_cos();

@@ -1376,6 +1376,23 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     s.place(0, "LTst", 0, Default::default(), [0.5, 0.5, 10.0], down);
     s.move_thing(0, 5, [1.5, 0.5, 10.0], down, true);
     assert_eq!(over(&s, 5), (64.0, 0.0));
+    s.thing_set(0, 0, "x", 0.0);
+    s.thing_set(0, 5, "x", 0.0);
+    // Two carpets scaled around their centre (-20), one 10 over the step, the other on the ground: each over the floor it comes to.
+    let n = s.placed.doodads.as_ref().unwrap().doodads.len() as u32;
+    s.place(0, "LTrc", 0, Default::default(), [1.15625, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Default::default(), [0.25, 0.5, 10.0], down);
+    s.thing_set(0, n + 1, "x", -60.0);
+    let z = s.placed.doodads.as_ref().unwrap().doodads[n as usize].placement.z;
+    s.thing_set(0, n, "z", z + 10.0);
+    assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
+    let two = [(0, n), (0, n + 1)];
+    s.group_shift(true, &two, [0.0; 3], 0.0, true, [0.9; 3]);
+    assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((16.0, 73.0), (-56.0, 0.0)));
+    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.4; 3]);
+    assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((36.0, 14.0), (-76.0, 0.0)), "off the step, onto the ground");
+    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.0; 3]);
+    assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
 }
 
 #[test]
