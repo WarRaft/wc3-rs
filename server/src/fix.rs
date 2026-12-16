@@ -175,60 +175,19 @@ pub fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<
     let Some(first) = ids.first() else { return Default::default() };
     let made = ws.made_words(first);
     // Each function's key: its signature's types and its body's tokens.
-    let mut groups: BTreeMap<String, Vec<(String, usize, String)>> = BTreeMap::new();
+    let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut sorted: Vec<&String> = ids.iter().collect();
     sorted.sort();
     for fid in sorted {
-        let (Some(p), Some((doc, _))) = (ws.program(fid), ws.file(fid)) else { continue };
-        let dialect = analysis::jass_dialect(doc, ws.settings(fid));
-        let lines: Vec<&str> = parser_rs::lines::lines(&doc.text).collect();
-        for item in &p.items {
-            let jass_rs::ast::TopLevel::Function(f) = item else { continue };
-            let name = &f.sig.name;
-            if name == "main" || name == "config" || made.contains(name) {
-                continue;
-            }
-            // Its lines after the header, up to `endfunction` (the
-            // program's lines the text's: not an expansion's, cJass's).
-            if !lines.get(f.sig.line.wrapping_sub(1)).is_some_and(|l| l.contains("function") && l.contains(name.as_str())) {
-                continue;
-            }
-            let Some(end) = (f.sig.line + 1..=lines.len()).find(|&l| lines[l - 1].trim_start().starts_with("endfunction")) else { continue };
-            let body = lines[f.sig.line..end - 1].join("\n");
-            let toks = parser_rs::tokenize_lossy(&body, dialect.spec()).tokens;
-            let params: Vec<&str> = f.sig.params.iter().map(|p| p.name.as_str()).collect();
-            let mut key = format!("{:?} {:?}\n", f.sig.params.iter().map(|p| &p.type_name).collect::<Vec<_>>(), f.sig.returns);
-            let mut any = false;
-            let mut own = false;
-            for t in &toks {
-                let k = match &t.kind {
-                    parser_rs::TokenKind::Eof => continue,
-                    parser_rs::TokenKind::Ident(n) if n == name => {
-                        own = true;
-                        break;
-                    }
-                    parser_rs::TokenKind::Ident(n) => match params.iter().position(|p| p == n) {
-                        Some(i) => format!("${i}"),
-                        None => format!("{:?}", t.kind),
-                    },
-                    other => format!("{other:?}"),
-                };
-                any = true;
-                key.push_str(&k);
-                key.push(' ');
-            }
-            if any && !own {
-                groups.entry(key).or_default().push((fid.clone(), f.sig.line, name.clone()));
-            }
+        for (key, _, name) in ws.facts(fid).map_or(&[][..], |f| &f.bodies).iter().filter(|b| !made.contains(b.2.as_str())) {
+            groups.entry(key).or_default().push(name);
         }
     }
     let mut same: HashMap<String, String> = HashMap::new();
     for g in groups.into_values().filter(|g| g.len() > 1) {
-        let kept = &g[0].2;
-        for (_, _, n) in &g[1..] {
-            if n != kept {
-                same.insert(n.clone(), kept.clone());
-            }
+        let kept = g[0];
+        for n in g[1..].iter().filter(|n| **n != kept) {
+            same.insert(n.to_string(), kept.to_string());
         }
     }
     if same.is_empty() {
@@ -237,9 +196,10 @@ pub fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<
     // Their uses, file by file.
     let mut found: Vec<(String, parser_rs::Span, String)> = Vec::new();
     let mut outside: HashSet<String> = HashSet::new();
+    let among: HashSet<&str> = ids.iter().map(String::as_str).collect();
     for (fid, _, occ) in ws.scope(first) {
         for o in occ.iter().filter(|o| !o.declaration && o.kind == SymbolKind::Function && same.contains_key(&o.name)) {
-            if ids.iter().any(|i| i == fid) {
+            if among.contains(fid) {
                 found.push((fid.to_string(), parser_rs::Span::new(o.line, o.col, o.line, o.end_col), o.name.clone()));
             } else {
                 outside.insert(o.name.clone());
@@ -313,7 +273,7 @@ pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix:
 /// game's scripts (Blizzard.j's `SetDestructableInvulnerableBJ` ...),
 /// found by their bodies.
 pub fn outside(ws: &Workspace, id: &str) -> Vec<jass_rs::fix::Wrapper> {
-    wrappers_seen(ws, id, false)
+    ws.scope(id).filter(|(fid, doc, _)| *fid != id && doc.language == Language::Jass).filter_map(|(fid, _, _)| ws.facts(fid)).flat_map(|f| f.wrappers.iter().cloned()).collect()
 }
 
 /// [`outside`], each file's wrappers found once (`cache`).
@@ -328,20 +288,6 @@ fn outside_cached(ws: &Workspace, id: &str, cache: &mut std::collections::HashMa
             cache.insert(fid.to_string(), found);
         }
         out.extend(cache[fid].iter().cloned());
-    }
-    out
-}
-
-/// The wrappers of the files file `id` sees, itself too when `all`.
-pub fn wrappers_seen(ws: &Workspace, id: &str, all: bool) -> Vec<jass_rs::fix::Wrapper> {
-    let mut out = Vec::new();
-    for (fid, doc, _) in ws.scope(id) {
-        if (fid == id && !all) || doc.language != Language::Jass {
-            continue;
-        }
-        if let Some(p) = ws.program(fid) {
-            out.extend(jass_rs::fix::wrappers_of(&p.items, &doc.text));
-        }
     }
     out
 }

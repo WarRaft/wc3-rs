@@ -16,7 +16,8 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 - **Code:**
   - `server/src/` — the language server and project model (crate
     `wc3_server`, also a library for wc3-mcp): `workspace.rs` (files,
-    checks, reports), `index.rs` (symbols, hover, rawcodes),
+    checks, reports), `facts.rs` (each file's part of the checks of the
+    whole project), `index.rs` (symbols, hover, rawcodes),
     `analysis.rs`, `rename.rs`, `format.rs`, `fix.rs`, `hints.rs`, `project.rs`
     (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
     `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
@@ -201,6 +202,14 @@ of each file kind's module (one shape, another format each).
 - **Close** → as it is on disk: nothing is read again; else the disk's text
   again, or, the file gone, the file's problems cleared. A file written
   again as it was changes nothing either.
+
+- **An edit** → the file read again → names checked in it and in the files
+  that name what it now declares otherwise (`Declarations::changed`); all
+  files only when types, structs, modules or libraries changed. While it
+  doesn't parse, what it declared when it last did stands. → what's unused
+  or the same as another's over the whole project, from each file's
+  `facts.rs` (found once, until that file is analyzed again). A check of
+  the whole project goes in `Facts`, not in a walk of every file's text.
 
 ### What starts what: the World Editor's process
 

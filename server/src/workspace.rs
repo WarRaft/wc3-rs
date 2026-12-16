@@ -43,6 +43,7 @@ use std::sync::Arc;
 use parser_rs::Occurrence;
 
 use crate::analysis;
+use crate::facts::words;
 use crate::document::{Document, Language};
 use crate::map;
 use crate::names::Names;
@@ -83,8 +84,17 @@ struct Entry {
     /// A vJASS file that runs textmacros: the text they make, and where
     /// each piece of it is said back in the file (`analysis::Expanded`).
     expansion: Option<Arc<analysis::Expanded>>,
-    /// What a file of code declares for the rest of its project.
+    /// What a file of code declares for the rest of its project (while it
+    /// doesn't parse, what it did when it last did, and the names new).
     declarations: Option<Arc<jass_rs::names::Declarations>>,
+    /// What it declared when it last parsed.
+    parsed: Option<Arc<jass_rs::names::Declarations>>,
+    /// What it gives the checks of the whole project, once asked
+    /// (`Workspace::facts`).
+    facts: std::sync::OnceLock<crate::facts::Facts>,
+    /// Its calls of functions that only pass their parameters on, by what
+    /// functions those were (`jass_rs::fix::wrappers_key`).
+    wrapper_calls: std::sync::Mutex<Option<(u64, Arc<Vec<(parser_rs::Span, String)>>)>>,
     /// Its own diagnostics (parse errors, lint), from its last analysis.
     own: Vec<analysis::Diagnostic>,
     /// The problems its textmacros' bodies alone cause, said at the macros
@@ -135,6 +145,9 @@ impl Entry {
             compiler: Vec::new(),
             declared_types: Vec::new(),
             declarations: None,
+            parsed: None,
+            facts: Default::default(),
+            wrapper_calls: Default::default(),
             own: Vec::new(),
             macro_own: Vec::new(),
             macro_named: Vec::new(),
@@ -240,6 +253,9 @@ pub struct Workspace {
     /// The names each map's files declare (`map_names`), by the map's
     /// folder (or archive) and when its files last changed.
     placed: std::sync::Mutex<HashMap<PathBuf, (MapState, Placed)>>,
+    /// Those of each project's roots as declarations (`placed_declarations`),
+    /// by the project's root and the names they're of.
+    placed_declared: std::sync::Mutex<HashMap<PathBuf, (Vec<Placed>, Arc<jass_rs::names::Declarations>)>>,
     /// The names of the functions a build makes of each project's map
     /// (`build::map_part`), by the project's folder and when what makes
     /// them last changed ([`Workspace::made_names`]).
@@ -728,6 +744,9 @@ impl Workspace {
         // What any file declares for the others changed (or files left):
         // every JASS file's names are checked again, else the analyzed ones'.
         let mut changed = !out.is_empty() || std::mem::take(&mut self.redeclared);
+        // The names declared otherwise than before (functions, globals):
+        // the files that name one are checked again, no other.
+        let mut redeclared: HashSet<String> = HashSet::new();
         let mut analyzed = Vec::new();
         // The files whose macros' problems may have changed: said again.
         let mut macro_files: Vec<String> = Vec::new();
@@ -759,10 +778,34 @@ impl Workspace {
                 if built.contains(&id) {
                     a.diagnostics.retain(|d| !matches!(d.rule, parser_rs::rule::EMPTY_BRANCH | parser_rs::rule::UNUSED_LOCAL));
                 }
-                changed |= entry.declarations != a.declarations;
+                entry.facts = Default::default();
+                entry.wrapper_calls = Default::default();
+                // While it's being typed in it may not parse: what it
+                // declared stays (else each such moment all that use it
+                // would be checked, and say it's gone).
+                let mut declares = a.declarations;
+                if a.program.is_some() {
+                    entry.parsed = declares.clone();
+                } else if entry.doc.language == Language::Jass
+                    && let (Some(was), Some(now)) = (&entry.parsed, &declares)
+                {
+                    let mut d = (**was).clone();
+                    for n in now.others.iter().filter(|n| !was.functions.contains_key(*n) && !was.globals.contains_key(*n) && !was.types.contains_key(*n)) {
+                        d.name(n.clone());
+                    }
+                    declares = Some(Arc::new(d));
+                }
+                let declares = if self.included.contains(&id) { None } else { declares };
+                match (&entry.declarations, &declares) {
+                    (Some(was), Some(now)) => match was.changed(now) {
+                        Some(names) => redeclared.extend(names),
+                        None => changed = true,
+                    },
+                    (was, now) => changed |= was.is_some() != now.is_some(),
+                }
                 entry.program = a.program;
                 entry.expansion = expansions.remove(&id);
-                entry.declarations = if self.included.contains(&id) { None } else { a.declarations };
+                entry.declarations = declares;
                 entry.own = a.diagnostics;
                 macro_files.extend(entry.macro_own.iter().chain(&a.macro_found).map(|m| m.file.clone()));
                 entry.macro_own = a.macro_found;
@@ -832,7 +875,12 @@ impl Workspace {
         let recheck: Vec<String> = if changed {
             self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id)).map(|(id, _)| id.clone()).collect()
         } else {
-            analyzed.iter().filter(|id| !is_view(id) && self.files.get(*id).is_some_and(|e| e.program.is_some())).cloned().collect()
+            let done: HashSet<&String> = analyzed.iter().collect();
+            let code: Vec<(&String, &Entry)> = self.files.iter().filter(|(id, e)| e.program.is_some() && !is_view(id) && (done.contains(id) || !redeclared.is_empty())).collect();
+            // (What its textmacros and macros make names them too.)
+            let names_one = |e: &Entry| words(&e.doc.text).chain(e.expansion.iter().flat_map(|x| words(&x.map.text))).any(|w| redeclared.contains(w));
+            let named = parallel_map(&code, |(id, e)| done.contains(id) || names_one(e));
+            code.into_iter().zip(named).filter(|(_, n)| *n).map(|((id, _), _)| id.clone()).collect()
         };
         drop(_busy);
         let _busy = crate::status::busy(format!("Checking names in {} files", recheck.len()));
@@ -1123,6 +1171,13 @@ impl Workspace {
     /// whose problems aren't reported. Each id with its diagnostics.
     fn check_names(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>, Vec<analysis::MacroFound>)> {
         let jobs: Vec<(&String, &Entry)> = ids.iter().filter_map(|id| self.files.get(id).map(|e| (id, e))).collect();
+        // What each project's map places and names: the same for its files.
+        let mut placed: HashMap<&Path, Option<Arc<jass_rs::names::Declarations>>> = HashMap::new();
+        for (_, e) in jobs.iter().filter(|(_, e)| !e.game && !e.strict && e.program.is_some()) {
+            if let Some(p) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) {
+                placed.entry(&p.root).or_insert_with(|| self.placed_declarations(p));
+            }
+        }
         parallel_map(&jobs, |(id, e)| {
             let _busy = crate::status::busy(id.as_str());
             let Some(program) = e.program.as_deref().filter(|_| !e.game && !self.is_map_script(id) && !self.included.contains(*id)) else {
@@ -1141,7 +1196,7 @@ impl Workspace {
             }
             // A map's custom script: what World Editor's script declares
             // for it too.
-            let map = self.map_declarations(id).or_else(|| self.placed_declarations(id));
+            let map = self.map_declarations(id).map(Arc::new).or_else(|| placed.get(e.settings.as_deref().filter(|_| !e.game && !e.strict)?.root.as_path())?.clone());
             if let Some(d) = &map {
                 env.push(d);
             }
@@ -1210,141 +1265,128 @@ impl Workspace {
     /// aren't said. A warning each, at its name.
     fn check_unused(&self, ids: &[String]) -> Vec<(String, Vec<analysis::Diagnostic>)> {
         use parser_rs::{Scope, SymbolKind};
-        let mut out = Vec::new();
-        // The names used, per set of files seen (one project's files see the same).
-        // The names used (as code), and the words of strings (a global's
-        // name in `TriggerRegisterVariableEvent`); the functions declared.
-        // And each name's references: how many, the file of the last.
-        // And the project's: each name's files of references, its functions
-        // the same as another's (`duplicate-function`), its wrappers
-        // (`wrapper-call`).
-        type Used = (HashSet<String>, HashSet<String>, HashSet<String>, HashMap<String, (usize, String)>, HashMap<String, HashSet<String>>, HashMap<String, String>, Vec<jass_rs::fix::Wrapper>);
-        let mut used_of: HashMap<Vec<String>, Arc<Used>> = HashMap::new();
-        for id in ids {
-            let Some(e) = self.files.get(id) else { continue };
-            if e.game || e.strict || e.settings.is_none() || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(id) || is_view(id) {
-                continue;
-            }
-            let declared: Vec<&Occurrence> = e
+        let asked: Vec<(&String, &Entry)> = ids
+            .iter()
+            .filter_map(|id| Some((id, self.files.get(id)?)))
+            .filter(|(id, e)| !(e.game || e.strict || e.settings.is_none() || e.doc.language != Language::Jass || self.is_map_script(id) || self.included.contains(*id) || is_view(id)))
+            .collect();
+        // What the files seen use, per set of them (one project's files
+        // see the same): each file's facts found once, in parallel.
+        let scopes = parallel_map(&asked, |(id, _)| {
+            let mut seen: Vec<&str> = self.scope(id).map(|(fid, _, _)| fid).collect();
+            seen.sort_unstable();
+            seen
+        });
+        let all: Vec<&str> = scopes.iter().flatten().copied().collect::<HashSet<_>>().into_iter().collect();
+        let all: Vec<&str> = all.into_iter().filter(|f| self.files.get(*f).is_some_and(|e| e.facts.get().is_none())).collect();
+        parallel_map(&all, |f| self.facts(f).is_some());
+        let mut sets: HashMap<&[&str], Used> = HashMap::new();
+        for ((id, e), seen) in asked.iter().zip(&scopes) {
+            sets.entry(seen.as_slice()).or_insert_with(|| self.used(id, e, seen));
+        }
+        let jobs: Vec<(&String, &Entry, &Used)> = asked.iter().zip(&scopes).map(|((id, e), seen)| (*id, *e, &sets[seen.as_slice()])).collect();
+        parallel_map(&jobs, |(id, e, used)| {
+            let facts = self.facts(id).expect("asked");
+            let mut found = Vec::new();
+            let declared = e
                 .symbols
                 .iter()
                 .take(e.own_symbols)
                 .filter(|o| o.declaration && o.scope == Scope::Project && matches!(o.kind, SymbolKind::Function | SymbolKind::Global | SymbolKind::Constant))
-                .filter(|o| o.name != "main" && o.name != "config")
-                .collect();
-            if declared.is_empty() && !e.doc.text.contains("ExecuteFunc") {
-                out.push((id.clone(), Vec::new()));
-                continue;
-            }
-            let mut seen: Vec<String> = self.scope(id).map(|(fid, _, _)| fid.to_string()).collect();
-            seen.sort();
-            let made = e.settings.as_deref().filter(|p| !p.roots.is_empty()).map(|p| self.made(p));
-            let used = used_of
-                .entry(seen)
-                .or_insert_with(|| {
-                    let (mut used, mut strings, mut functions, mut refs) = (HashSet::new(), HashSet::new(), HashSet::new(), HashMap::<String, (usize, String)>::new());
-                    let mut files: HashMap<String, HashSet<String>> = HashMap::new();
-                    for (fid, _, symbols) in self.scope(id) {
-                        for o in symbols {
-                            if o.declaration {
-                                if matches!(o.kind, SymbolKind::Function | SymbolKind::Native) {
-                                    functions.insert(o.symbol_name().to_string());
-                                }
-                                continue;
-                            }
-                            used.insert(o.symbol_name().to_string());
-                            used.insert(o.name.clone());
-                            let r = refs.entry(o.symbol_name().to_string()).or_insert((0, String::new()));
-                            r.0 += 1;
-                            r.1 = fid.to_string();
-                            files.entry(o.symbol_name().to_string()).or_default().insert(fid.to_string());
-                        }
-                        if let Some(f) = self.files.get(fid) {
-                            for l in &f.literals {
-                                strings.extend(words(&l.text).map(String::from));
-                            }
-                        }
-                        // What `ExecuteFunc` calls, told as the map is built ("A" + "B" too).
-                        if let Some(p) = self.files.get(fid).and_then(|f| f.program.as_deref()) {
-                            used.extend(jass_rs::execute::calls(p).into_iter().filter_map(|c| c.name));
-                        }
-                    }
-                    if let Some(m) = &made {
-                        let w: Vec<String> = words(&m.text).map(String::from).collect();
-                        strings.extend(w.iter().cloned());
-                        used.extend(w);
-                    }
-                    let own: Vec<String> = self.scope(id).filter(|(fid, d, _)| d.language == Language::Jass && !self.is_game(fid) && !self.is_strict(fid)).map(|(fid, _, _)| fid.to_string()).collect();
-                    let (same, _) = crate::fix::duplicates(self, &own);
-                    let wrappers = crate::fix::wrappers_seen(self, id, true);
-                    Arc::new((used, strings, functions, refs, files, same, wrappers))
-                })
-                .clone();
-            let (used, strings, functions, refs, files, same, wrappers) = &*used;
-            let made_names: HashSet<String> = made.as_ref().map(|m| m.names.clone()).unwrap_or_default();
-            let mut found = Vec::new();
+                .filter(|o| o.name != "main" && o.name != "config");
+            let mut any = false;
             for o in declared {
+                any = true;
                 let global = o.kind != SymbolKind::Function;
-                if used.contains(o.symbol_name()) || used.contains(&o.name) || made_names.contains(&o.name) || (global && strings.contains(&o.name)) {
+                if used.uses(o.symbol_name()) || used.uses(&o.name) || used.made.names.contains(&o.name) || (global && used.says(&o.name)) {
                     continue;
                 }
                 let (rule, what) = if o.kind == SymbolKind::Function { (parser_rs::rule::UNUSED_FUNCTION, "function") } else { (parser_rs::rule::UNUSED_GLOBAL, "global") };
-                let d = parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col));
-                found.push(d);
+                found.push(parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col)));
+            }
+            if !any && !e.doc.text.contains("ExecuteFunc") {
+                return ((*id).clone(), Vec::new());
             }
             // A function of no parameters doing one thing, called once, in
             // this file, by name alone (not in a string, nor by what a
             // build makes): its call can be what it does.
-            if let Some(p) = e.program.as_deref() {
-                let called = jass_rs::inline::called(p);
-                for name in jass_rs::inline::inlinable(p) {
-                    // Its one reference a call (`function F` given as code is one too).
-                    if refs.get(&name).is_some_and(|(n, f)| *n == 1 && f == id) && called.contains(&name) && !strings.contains(&name) {
-                        let line = p.items.iter().find_map(|i| match i {
-                            jass_rs::ast::TopLevel::Function(f) if f.sig.name == name => Some(f.sig.line),
-                            _ => None,
-                        });
-                        if let Some(line) = line {
-                            found.push(parser_rs::Diagnostic::warning(parser_rs::rule::INLINE_FUNCTION, format!("function '{name}' does one thing and is called once: its call can be what it does"), line));
-                        }
-                    }
+            for (name, line) in &facts.inline {
+                // Its one reference a call (`function F` given as code is one too).
+                if used.refs.get(name.as_str()).is_some_and(|(n, _)| *n == 1) && facts.refs.contains_key(name) && !used.says(name) {
+                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::INLINE_FUNCTION, format!("function '{name}' does one thing and is called once: its call can be what it does"), *line));
                 }
             }
             // `ExecuteFunc` of a name told as the map is built that no
             // function has: it calls nothing (where the game's scripts are
             // seen: their functions are names too).
-            if let Some(p) = e.program.as_deref().filter(|_| functions.contains("ExecuteFunc")) {
-                for c in jass_rs::execute::calls(p) {
-                    let Some(name) = c.name.filter(|n| !functions.contains(n)) else { continue };
+            if used.functions.contains("ExecuteFunc") {
+                for c in &facts.executes {
+                    let Some(name) = c.name.as_ref().filter(|n| !used.functions.contains(n.as_str())) else { continue };
                     found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc(\"{name}\"): no function '{name}' is declared: it calls nothing"), c.line).at(c.literal.unwrap_or(c.arg)));
                 }
             }
             // The project's (`duplicate-function`, `shared-function`, `wrapper-call`).
-            if let Some(p) = e.program.as_deref() {
+            if e.program.is_some() {
                 let root = crate::fix::shared_root(id);
-                for item in &p.items {
-                    let jass_rs::ast::TopLevel::Function(f) = item else { continue };
-                    let name = &f.sig.name;
-                    let Some(range) = name_range(&e.doc.text, f.sig.line, name) else { continue };
-                    let span = parser_rs::Span::new(f.sig.line, range.start.character as usize + 1, f.sig.line, range.end.character as usize + 1);
-                    if let Some(kept) = same.get(name) {
-                        found.push(parser_rs::Diagnostic::warning(parser_rs::rule::DUPLICATE_FUNCTION, format!("function '{name}' is the same as '{kept}': its uses can be that one's"), f.sig.line).at(span));
+                for (name, span) in &facts.top {
+                    if let Some(kept) = used.same.get(name) {
+                        found.push(parser_rs::Diagnostic::warning(parser_rs::rule::DUPLICATE_FUNCTION, format!("function '{name}' is the same as '{kept}': its uses can be that one's"), span.start_line).at(*span));
                     }
                     if let Some(root) = &root {
-                        let others = files.get(name).map_or(0, |fs| fs.iter().filter(|f| f.as_str() != id && !crate::fix::is_map_of(f, root)).count());
+                        let others = used.refs.get(name.as_str()).map_or(0, |(_, fs)| fs.iter().filter(|f| **f != id.as_str() && !crate::fix::is_map_of(f, root)).count());
                         if others > 0 && name != "main" && name != "config" {
-                            found.push(parser_rs::Diagnostic::warning(parser_rs::rule::SHARED_FUNCTION, format!("function '{name}' of this trigger is used by {others} other {}: its place is functions/{name}.j", if others == 1 { "file" } else { "files" }), f.sig.line).at(span));
+                            found.push(parser_rs::Diagnostic::warning(parser_rs::rule::SHARED_FUNCTION, format!("function '{name}' of this trigger is used by {others} other {}: its place is functions/{name}.j", if others == 1 { "file" } else { "files" }), span.start_line).at(*span));
                         }
                     }
                 }
-                let dialect = analysis::jass_dialect(&e.doc, e.settings.as_deref());
-                for (span, name) in jass_rs::fix::wrapper_calls(&e.doc.text, dialect, wrappers) {
-                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::WRAPPER_CALL, format!("'{name}' only passes its parameters on: what it passes on can be written here"), span.start_line).at(span));
+                let calls = {
+                    let mut kept = e.wrapper_calls.lock().unwrap_or_else(|e| e.into_inner());
+                    match &*kept {
+                        Some((key, calls)) if *key == used.wrappers_key => calls.clone(),
+                        _ => {
+                            let dialect = analysis::jass_dialect(&e.doc, e.settings.as_deref());
+                            let calls = Arc::new(jass_rs::fix::wrapper_calls(&e.doc.text, dialect, &used.wrappers));
+                            *kept = Some((used.wrappers_key, calls.clone()));
+                            calls
+                        }
+                    }
+                };
+                for (span, name) in calls.iter() {
+                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::WRAPPER_CALL, format!("'{name}' only passes its parameters on: what it passes on can be written here"), span.start_line).at(*span));
                 }
             }
-            out.push((id.clone(), analysis::project_lint(&e.doc, e.settings.as_deref(), found)));
+            ((*id).clone(), analysis::project_lint(&e.doc, e.settings.as_deref(), found))
+        })
+    }
+
+    /// What the files `seen` (those `id` sees) use, for [`Self::check_unused`].
+    fn used<'a>(&'a self, id: &str, e: &Entry, seen: &[&'a str]) -> Used<'a> {
+        let mut u = Used { made: e.settings.as_deref().filter(|p| !p.roots.is_empty()).map(|p| self.made(p)).unwrap_or_default(), ..Default::default() };
+        for fid in seen.iter().copied() {
+            let Some(f) = self.facts(fid) else { continue };
+            for (name, n) in &f.refs {
+                let r = u.refs.entry(name).or_default();
+                r.0 += n;
+                r.1.push(fid);
+            }
+            u.names.extend(f.names.iter().map(String::as_str));
+            // What `ExecuteFunc` calls, told as the map is built ("A" + "B" too).
+            u.names.extend(f.executes.iter().filter_map(|c| c.name.as_deref()));
+            u.functions.extend(f.functions.iter().map(String::as_str));
+            u.words.extend(f.words.iter().map(String::as_str));
+            u.wrappers.extend(f.wrappers.iter().cloned());
         }
-        out
+        u.wrappers_key = jass_rs::fix::wrappers_key(&u.wrappers);
+        let own: Vec<String> = seen.iter().filter(|fid| self.files[**fid].doc.language == Language::Jass && !self.is_game(fid) && !self.is_strict(fid)).map(|fid| fid.to_string()).collect();
+        debug_assert!(seen.contains(&id));
+        u.same = crate::fix::duplicates(self, &own).0;
+        u
+    }
+
+    /// What file `id` gives the checks of the whole project, found once.
+    pub fn facts(&self, id: &str) -> Option<&crate::facts::Facts> {
+        let e = self.files.get(id)?;
+        Some(e.facts.get_or_init(|| crate::facts::Facts::of(&e.doc, e.settings.as_deref(), &e.symbols, &e.literals, e.program.as_deref())))
     }
 
     /// File `id`'s program, when it parses.
@@ -1356,7 +1398,7 @@ impl Workspace {
     /// (World Editor's triggers' calls and names).
     pub fn made_words(&self, id: &str) -> HashSet<String> {
         let Some(p) = self.files.get(id).and_then(|e| e.settings.as_deref()).filter(|p| !p.roots.is_empty()) else { return HashSet::new() };
-        words(&self.made(p).text).map(String::from).collect()
+        self.made(p).words.clone()
     }
 
     /// The globals and functions of file `id` found unused, and those to
@@ -1581,8 +1623,12 @@ impl Workspace {
         }
         for (id, found) in links {
             let entry = self.files.get_mut(&id).expect("listed");
+            if entry.symbols[entry.own_symbols..] == found[..] {
+                continue;
+            }
             entry.symbols.truncate(entry.own_symbols);
             entry.symbols.extend(found);
+            entry.facts = Default::default();
         }
     }
 
@@ -1734,15 +1780,22 @@ impl Workspace {
     /// every root's (a later root's file replaces an earlier one's: the
     /// names of each root that has it, the build's being the last's).
     /// `None` without roots.
-    fn placed_declarations(&self, id: &str) -> Option<jass_rs::names::Declarations> {
-        let e = self.files.get(id).filter(|e| !e.game && !e.strict)?;
-        let project = e.settings.as_deref().filter(|p| !p.roots.is_empty())?;
+    /// The same for every file of the project: kept while the names are
+    /// the same.
+    fn placed_declarations(&self, project: &Project) -> Option<Arc<jass_rs::names::Declarations>> {
         let names = self.names.peek(&crate::game::Lookup::of(project));
         let types = names.as_ref().and_then(|n| n.types.as_ref());
+        let named: Vec<Placed> = project.roots.iter().rev().map(|root| self.map_names(root, types)).collect();
+        if let Some((of, d)) = self.placed_declared.lock().ok().and_then(|c| c.get(&project.root).cloned())
+            && of.len() == named.len()
+            && of.iter().zip(&named).all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return Some(d);
+        }
         let mut seen = HashSet::new();
         let mut text = String::from("globals\n");
-        for root in project.roots.iter().rev() {
-            for (name, ty) in self.map_names(root, types).iter() {
+        for names in &named {
+            for (name, ty) in names.iter() {
                 if seen.insert(name.clone()) {
                     text += &format!("{ty} {name}\n");
                 }
@@ -1752,13 +1805,17 @@ impl Workspace {
             return None;
         }
         text += "endglobals\n";
-        Some(jass_rs::names::Declarations::of(&jass_rs::parse(&text).ok()?))
+        let d = Arc::new(jass_rs::names::Declarations::of(&jass_rs::parse(&text).ok()?));
+        if let Ok(mut c) = self.placed_declared.lock() {
+            c.insert(project.root.clone(), (named, d.clone()));
+        }
+        Some(d)
     }
 
     /// What the files of the map `dir` (a folder, or a map's archive) name
     /// in World Editor's script ([`wc3_build::map::declared_names`]): read
     /// again only when they've changed.
-    fn map_names(&self, dir: &Path, types: Option<&wc3_build::objects::Objects>) -> Arc<Vec<(String, &'static str)>> {
+    fn map_names(&self, dir: &Path, types: Option<&wc3_build::objects::Objects>) -> Placed {
         let folder = dir.is_dir();
         let stamp = if folder {
             NAMING.iter().filter_map(|n| std::fs::metadata(dir.join(n)).and_then(|m| m.modified()).ok()).max()
@@ -1766,12 +1823,10 @@ impl Workspace {
             crate::map::split(&dir.join("x")).and_then(|(map, _)| std::fs::metadata(map).and_then(|m| m.modified()).ok())
         };
         // Read again when the files change, or what the types are.
-        let stamp = (stamp, types.cloned());
-        if let Some((s, names)) = self.placed.lock().ok().and_then(|c| c.get(dir).cloned())
-            && s == stamp
-        {
+        if let Some(names) = self.placed.lock().ok().and_then(|c| c.get(dir).filter(|((s, t), _)| *s == stamp && t.as_ref() == types).map(|(_, n)| n.clone())) {
             return names;
         }
+        let stamp = (stamp, types.cloned());
         let read = |n: &str| if folder { std::fs::read(dir.join(n)).ok() } else { crate::map::bytes(&dir.join(n)) };
         let info = read("war3map.w3i").and_then(|b| w3i_rs::parse(&b).ok());
         let regions = read("war3map.w3r").and_then(|b| w3r_rs::parse(&b).ok());
@@ -2710,21 +2765,53 @@ pub struct Made {
     /// Its functions in the game's JASS (`main` twice: its parts before
     /// and after the code's).
     text: String,
+    /// The words of `text`.
+    words: HashSet<String>,
+}
+
+/// What the files one of a project's sees use ([`Workspace::used`]), of
+/// their [`Facts`](crate::facts::Facts).
+#[derive(Default)]
+struct Used<'a> {
+    /// Each name's references: how many, the files they're in.
+    refs: HashMap<&'a str, (usize, Vec<&'a str>)>,
+    /// The names as they're written, and what `ExecuteFunc` calls.
+    names: HashSet<&'a str>,
+    /// The functions declared.
+    functions: HashSet<&'a str>,
+    /// The words of strings (a global's name in
+    /// `TriggerRegisterVariableEvent`).
+    words: HashSet<&'a str>,
+    /// What a build makes of the map's files.
+    made: Arc<Made>,
+    /// The project's functions the same as another's (`duplicate-function`).
+    same: HashMap<String, String>,
+    /// The functions that only pass their parameters on (`wrapper-call`).
+    wrappers: Vec<jass_rs::fix::Wrapper>,
+    wrappers_key: u64,
+}
+
+impl Used<'_> {
+    /// Is `name` used by code, the build's too?
+    fn uses(&self, name: &str) -> bool {
+        self.refs.contains_key(name) || self.names.contains(name) || self.made.words.contains(name)
+    }
+
+    /// Is `name` in a string, or in what a build makes?
+    fn says(&self, name: &str) -> bool {
+        self.words.contains(name) || self.made.words.contains(name)
+    }
 }
 
 impl Made {
     fn of(m: &wc3_build::ir::Module) -> Made {
-        Made { names: m.functions.iter().map(|f| f.sig.name.clone()).collect(), text: wc3_build::jass::print_code(m) }
+        let text = wc3_build::jass::print_code(m);
+        Made { names: m.functions.iter().map(|f| f.sig.name.clone()).collect(), words: words(&text).map(String::from).collect(), text }
     }
 }
 
 /// A view of code the editor shows (what a build makes, a file without
 /// it, what its textmacros make): highlighted, its problems its file's.
-/// The names in JASS text (its identifiers, its strings' words).
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic()))
-}
-
 fn is_view(id: &str) -> bool {
     id.starts_with("wc3made:") || id.starts_with("wc3merge:") || id.starts_with("wc3expanded:")
 }
@@ -2750,7 +2837,11 @@ fn top_functions(program: &jass_rs::Program) -> Vec<(String, usize)> {
 
 /// Where `name` is on line `line` (1-based) of `text`, after `function`.
 fn name_range(text: &str, line: usize, name: &str) -> Option<crate::document::Range> {
-    let at = text.lines().nth(line.checked_sub(1)?)?;
+    name_in_line(text.lines().nth(line.checked_sub(1)?)?, line, name)
+}
+
+/// [`name_range`] in the text's line `line` (1-based), `at`.
+pub(crate) fn name_in_line(at: &str, line: usize, name: &str) -> Option<crate::document::Range> {
     let from = at.find("function").map_or(0, |k| k + "function".len());
     let start = from + at[from..].find(name)?;
     let col = at[..start].encode_utf16().count() as u32;

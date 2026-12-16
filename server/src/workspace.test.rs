@@ -141,6 +141,47 @@ fn a_file_opened_and_closed_as_it_is_reads_nothing_else_again() {
 }
 
 #[test]
+fn an_edit_checks_again_only_what_names_what_it_declares() {
+    let calls = "function G takes nothing returns nothing\n    call F()\nendfunction";
+    let alone = "function H takes nothing returns nothing\n    call G()\nendfunction";
+    let tmp = project("ws-edit-names", &[("game/README", ""), ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"), ("p/a.j", OK), ("p/b.j", calls), ("p/c.j", alone)]);
+    crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", "type unit extends handle\n")]);
+    let [a, b, c] = ["a.j", "b.j", "c.j"].map(|n| tmp.0.join("p").join(n));
+    let mut ws = init(&tmp.0);
+    while !reports(&mut ws).is_empty() {}
+    let of = |ws: &Workspace, p: &Path, what: &str| {
+        let e = &ws.files[&path_id(p)];
+        e.named.iter().chain(&e.unused).filter(|d| d.message.contains(what)).count()
+    };
+    let facts = |ws: &Workspace, p: &Path| ws.files[&path_id(p)].facts.get().map(|f| f as *const _ as usize);
+    assert_eq!((of(&ws, &b, "'F'"), of(&ws, &c, "'H' is never used")), (0, 1));
+    ws.open(path_id(&a), Some(a.clone()), Language::Jass, 1, OK.into());
+    reports(&mut ws);
+    let (fb, fc) = (facts(&ws, &b), facts(&ws, &c));
+    let mut v = 1;
+    let mut put = |ws: &mut Workspace, text: &str| {
+        v += 1;
+        ws.close(&path_id(&a));
+        ws.open(path_id(&a), Some(a.clone()), Language::Jass, v, text.into());
+        while !reports(ws).is_empty() {}
+    };
+    // Its function renamed: the file that calls it says so.
+    put(&mut ws, &OK.replace('F', "F2"));
+    assert_eq!((of(&ws, &b, "'F'"), of(&ws, &a, "'F2' is never used")), (1, 1));
+    put(&mut ws, OK);
+    assert_eq!(of(&ws, &b, "'F'"), 0);
+    // Not parsing as it's typed: what it declared isn't said gone.
+    put(&mut ws, &format!("{OK}\nfunction ("));
+    assert!(ws.files[&path_id(&a)].program.is_none());
+    assert_eq!(of(&ws, &b, "'F'"), 0);
+    // Parsing again without it: gone.
+    put(&mut ws, "function Other takes nothing returns nothing\ncall H()\nendfunction");
+    assert_eq!((of(&ws, &b, "'F'"), of(&ws, &c, "'H' is never used")), (1, 0));
+    // What the others give the whole project's checks was found once.
+    assert!(fb.is_some() && (fb, fc) == (facts(&ws, &b), facts(&ws, &c)));
+}
+
+#[test]
 fn closing_a_project_file_reverts_it_to_disk() {
     let tmp = project("ws-close", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", OK)]);
     let mut ws = init(&tmp.0);
