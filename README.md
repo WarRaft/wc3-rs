@@ -2627,16 +2627,16 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   click brings a `Pose` (the last picture's time, still or not, the
   camera's axes), a thing's place in its loop is its instance's float 18,
   a geoset hidden now isn't met; the box first tried is of the whole
-  animation (`Reach`, made once a model). e2e `click-poses` (a grid of
-  clicks with the animations held, `freeze`). A click again at the
+  animation (`Reach`, made once a model). A click again at the
   same place (the camera not moved) picks the next there, inner to outer,
   then the first again (`Pick`'s `after`; the bar says `2 of 5 here`); a
   double click doesn't go on to the next.
   **Click helpers** (layer K, on as World Editor has them): WE's cube
   (`UI\WorldEditData.txt` `ClickHelper`, `ClickHelperScale` 0.4,
   `ClickHelperColor`'s alpha) for the types with `useClickHelper` and, ours,
-  whatever has no mesh or whose model isn't found; scaled with its thing,
-  never under its size at scale 1; an instance of one has `HELPER_KIND`
+  whatever has no mesh or whose model isn't found, and what lies flat (not
+  thicker than 8: a carpet; its cube a quarter as wide as it, `flat`);
+  scaled with its thing, never under its size at scale 1; an instance of one has `HELPER_KIND`
   added to its kind. A double click (Select): a
   window by the mouse with where it stands (X, Y, Z, facing, scale) and
   Object Editor: its type picked there (the thing's `type`, `type_list`
@@ -2645,6 +2645,14 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its
   name (Castle Revival's imports).
+- **What units and items stand on** (`Objects::standing_at`): the ground or,
+  over it, the highest triangle of a walkable **destructable** (`walkable`: a
+  bridge, a dais), as the game (`Ground_HeightOver` 0x6F0126F0: a vertical
+  segment, ±2560): from either side, seen or not (an invisible platform),
+  but a geoset `Unselectable` or hidden now; a doodad's `walkable` does
+  nothing to it. Only drawn so: the file has the ground's height, as World
+  Editor writes. Put or dragged with the mouse, a unit goes where the ray
+  meets the platform (`Session::place_point`). e2e `platforms`.
 - **Animation 8a** (`anim.rs`): `Stand` (or the first sequence) baked
   into bone matrices, 20 fps, ≤120 frames (node moved, turned, scaled
   about its pivot under its parent; keys as the game interpolates,

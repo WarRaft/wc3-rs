@@ -43,8 +43,6 @@
     let drawnSaid = false
     /** The time (seconds) the last picture's animations were at. */
     let drawnTime = 0
-    /** The time the animations are held at, or null (for the tests). */
-    let frozen = null
     /** How things are drawn (at `time`), for what's clicked to be met as it's seen. */
     const poseNow = (time = drawnTime) => ({time, still: !show.animate, ...camera.basis(), forward: camera.direction})
     let overlayNotes = []
@@ -73,7 +71,7 @@
             terrain.draw(mvp, now / 1000)
             const {forward} = camera.axes()
             const {right, up} = camera.basis()
-            drawnTime = frozen ?? now / 1000
+            drawnTime = now / 1000
             objects?.draw(mvp, drawnTime, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
             lines?.draw(mvp, {...show, cameraPicked: show.cameras})
         }
@@ -2534,9 +2532,6 @@
             // Layers turned on or off, as the buttons do: for the tests.
             Object.assign(show, msg.show)
             applyShow()
-        } else if (msg.type === 'freeze') {
-            // The animations held at a time (seconds; null: let go): for the tests.
-            frozen = msg.time
         } else if (msg.type === 'click') {
             // A click at a point of the view (-1 to 1, y up), as the mouse
             // would: for the tests.

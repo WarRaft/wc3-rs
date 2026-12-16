@@ -3219,9 +3219,9 @@ impl Session {
     /// `canPlaceRandScale` isn't 0; else, and without the buttons, its
     /// `defScale`); its `fixedRot` kept all the same.
     pub fn place(&mut self, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
-        let Some([x, y, z]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
-        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
         let file = if kind < 2 { 0 } else { 1 };
+        let Some([x, y, z]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
         let variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
@@ -3296,7 +3296,8 @@ impl Session {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
-        let Some([x, y, _]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let file = if self.clipboard.iter().all(|c| matches!(c, Copied::Unit(_))) { 1 } else { 0 };
+        let Some([x, y, _]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let at = |c: &Copied| match c {
             Copied::Doodad(d) => (d.placement.x, d.placement.y),
             Copied::Unit(u) => (u.placement.x, u.placement.y),
@@ -3341,6 +3342,24 @@ impl Session {
         out
     }
 
+    /// Where the ray meets what a thing of `file` is put on, in the game's
+    /// units: the ground; for a unit or an item a bridge or a platform
+    /// before it too. Its height is the ground's there all the same, which
+    /// World Editor writes for what stands on a bridge.
+    fn place_point(&self, file: u8, origin: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
+        let ground = self.ground_point(origin, dir);
+        let d = self.drawn.as_ref()?;
+        let Some(t) = self.objects.as_ref().filter(|_| file != 0).and_then(|o| o.platform_hit(origin, dir)) else { return ground };
+        let at = |k: usize| origin[k] + dir[k] * t;
+        // Farther than the ground: under it.
+        let far = |p: [f32; 3]| (0..3).map(|k| (p[k] - origin[k]) * dir[k]).sum::<f32>();
+        if crate::overlays::ground_hit(d, origin, dir).is_some_and(|g| far(g) <= far([at(0), at(1), at(2)])) {
+            return ground;
+        }
+        let (x, y) = (d.offset[0] + at(0) * 128.0, d.offset[1] + at(1) * 128.0);
+        Some([x, y, self.ground_z(x, y)?])
+    }
+
     /// The ground's height at `(x, y)` (the game's units).
     fn ground_z(&self, x: f32, y: f32) -> Option<f32> {
         let d = self.drawn.as_ref()?;
@@ -3374,7 +3393,9 @@ impl Session {
     /// ground from where the drag's first (`start`) met it; a doodad on the
     /// ground where it comes. One undo for the drag.
     pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
-        let Some([x, y, _]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        // With a doodad among them, over the ground.
+        let file = things.iter().map(|t| t.0).min().unwrap_or(0);
+        let Some([x, y, _]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let start = start || self.group_drag.is_none();
         if start {
             let mut was = Vec::new();
@@ -3452,7 +3473,7 @@ impl Session {
     /// `start`: a drag's first, which is what undo goes back to (the
     /// steps after it change what the first recorded).
     pub fn move_thing(&mut self, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3], start: bool) -> Vec<ServerMsg> {
-        let Some([x, y, z]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let Some([x, y, z]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             let p = placement(files, file, index)?;
             (p.x, p.y) = (x, y);

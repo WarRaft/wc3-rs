@@ -75,6 +75,10 @@ pub struct Objects {
     nothing: Option<usize>,
     /// How far each model's animation moves it, a model each.
     reach: Vec<Reach>,
+    /// What's walked on (the destructables with `walkable`: bridges,
+    /// platforms): a model
+    /// and its instance each.
+    platforms: Vec<(usize, usize)>,
 }
 
 /// World Editor's click helper (`UI\WorldEditData.txt`): the cube by which
@@ -380,6 +384,7 @@ impl Objects {
     /// kept, so a change costs what it changes).
     pub fn place(&mut self, game: &Game, types: &Types, draw: &Draw, files: &Files) {
         self.things.clear();
+        self.platforms.clear();
         self.notes.clear();
         for m in &mut self.models {
             m.instances.clear();
@@ -531,7 +536,7 @@ impl Objects {
                 })
             });
             let [x, y] = [(place.world[0] - draw.offset[0]) / 128.0, (place.world[1] - draw.offset[1]) / 128.0];
-            let z = if place.on_ground { ground_at(draw, x, y) } else { place.world[2] / 128.0 };
+            let z = if place.on_ground { self.standing_at(draw, x, y) } else { place.world[2] / 128.0 };
             let team = match place.player {
                 Some(player) => *self.colors.entry(player).or_insert_with(|| {
                     crate::textures::average(game, &format!("ReplaceableTextures\\TeamColor\\TeamColor{player:02}.blp"))
@@ -551,20 +556,29 @@ impl Objects {
             // World Editor's for the types that say so; here for all with
             // nothing seen too (a light, an effect, a clear texture).
             let wants = !shows(m, &self.textures) || types.number(place.kind, &place.id.to_string(), "useClickHelper").is_some_and(|v| v != 0.0);
-            let cube = if wants { self.helper_model(game) } else { None };
+            // Ours too: what lies flat (a carpet), lost on the floor.
+            let flat = (!wants).then(|| flat(m, place.scale)).flatten();
+            // (The game's list has no doodads, whatever their `walkable`:
+            // Diablo III beta's 164 are its destructables alone.)
+            if place.kind == Kind::Destructable && types.number(place.kind, &place.id.to_string(), "walkable").is_some_and(|v| v != 0.0) {
+                self.platforms.push((model, instance));
+            }
+            let cube = if wants || flat.is_some() { self.helper_model(game) } else { None };
             let helper = cube.map(|cube| {
-                // As big as its thing, never smaller than World Editor's
-                // of one not scaled.
-                let size = place.scale.map(|v| self.helper_scale * v.abs().max(1.0) / 128.0);
                 let m = &mut self.models[cube];
+                // As big as its thing, never smaller than World Editor's
+                // of one not scaled; a flat one's a quarter as wide as it.
+                let own = (m.max[0] - m.min[0]) * self.helper_scale;
+                let size = match flat {
+                    Some(width) if own > 0.0 => [self.helper_scale * (width / 4.0 / own).max(1.0) / 128.0; 3],
+                    _ => place.scale.map(|v| self.helper_scale * v.abs().max(1.0) / 128.0),
+                };
                 m.instances.extend([x, y, z, place.angle, size[0], size[1], size[2], 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, kind + HELPER_KIND, place.index as f32, 0.0, about_y, about_x, 0.0, 0.0]);
                 m.instances.len() / INSTANCE - 1
             });
             self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance, helper });
         }
-        for m in &self.models[self.reach.len()..] {
-            self.reach.push(Reach::of(m));
-        }
+        self.reaches();
         if !missing.is_empty() {
             self.notes.push(format!("Models not in the game's files or the roots: {}", missing.join(", ")));
         }
@@ -589,6 +603,41 @@ impl Objects {
         });
         self.helper = Some(found);
         found
+    }
+
+    /// The reach of the models that haven't it yet.
+    fn reaches(&mut self) {
+        for m in &self.models[self.reach.len()..] {
+            self.reach.push(Reach::of(m));
+        }
+    }
+
+    /// How high a unit or an item stands at `(x, y)` (cells, layers): on the
+    /// ground, or on what's walked on over it. As the game has it
+    /// (`Ground_HeightOver`, +0x0126f0): down a vertical segment from 2560 to
+    /// -2560 the highest of every walkable model, whichever the side and
+    /// though nothing of it is seen (an invisible platform), when it's over
+    /// the ground.
+    pub fn standing_at(&mut self, draw: &Draw, x: f32, y: f32) -> f32 {
+        self.reaches();
+        let top = 2560.0 / 128.0;
+        let ground = ground_at(draw, x, y);
+        match self.platform_hit([x, y, top], [0.0, 0.0, -1.0]) {
+            Some(t) if t <= 2.0 * top => ground.max(top - t),
+            _ => ground,
+        }
+    }
+
+    /// Where along the ray it first meets what's walked on.
+    pub fn platform_hit(&self, origin: [f32; 3], dir: [f32; 3]) -> Option<f32> {
+        let pose = Pose { still: true, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0], ..Default::default() };
+        let met = self.platforms.iter().filter_map(|&(model, instance)| {
+            let (m, reach) = (&self.models[model], self.reach.get(model)?);
+            let ray = Ray::into(origin, dir, m, instance);
+            ray.within(reach.all)?;
+            triangles_hit(m, None, Posed::at(m, reach, instance, &pose).as_ref(), &ray)
+        });
+        met.min_by(f32::total_cmp)
     }
 
     /// What the ray from `origin` along `dir` (cells, layers) picks first:
@@ -627,7 +676,7 @@ impl Objects {
                     let surface = has_mesh(m);
                     let at = if surface {
                         // The ray's parameter is the same in the model's space.
-                        triangles_hit(m, &self.textures, posed.as_ref(), &met_at).map(|at| (at, at))
+                        triangles_hit(m, Some(&self.textures), posed.as_ref(), &met_at).map(|at| (at, at))
                     } else {
                         met_at.within(posed.as_ref().map_or([m.min, m.max], |p| p.bounds))
                     };
@@ -890,6 +939,13 @@ fn has_mesh(m: &Model) -> bool {
     m.geosets.iter().any(|g| !g.indices.is_empty())
 }
 
+/// How wide (its smaller side, the game's units) a thing that lies flat is:
+/// one not thicker than 8.
+fn flat(m: &Model, scale: [f32; 3]) -> Option<f32> {
+    let size: [f32; 3] = std::array::from_fn(|k| (m.max[k] - m.min[k]) * scale[k].abs());
+    (has_mesh(m) && size[2] <= 8.0).then(|| size[0].min(size[1]))
+}
+
 /// Is anything of its mesh seen: a texel of a layer at least?
 fn shows(m: &Model, textures: &[Texture]) -> bool {
     m.geosets.iter().filter(|g| !g.indices.is_empty()).any(|g| {
@@ -1030,8 +1086,10 @@ fn layer_seen(l: &Layer, textures: &[Texture], posed: Option<&Posed>, g: &Geoset
 /// triangle of the model's geosets (as `posed`, if it moves), if it does:
 /// where a layer's seen: from the side it's drawn on (one-sided but with
 /// 0x10), so what's seen from inside a pillar is picked, not its walls that
-/// aren't there; where its texture isn't clear.
-fn triangles_hit(m: &Model, textures: &[Texture], posed: Option<&Posed>, ray: &Ray) -> Option<f32> {
+/// aren't there; where its texture isn't clear. Without `textures`: any
+/// triangle that isn't `unselectable`, from either side, as the game's own
+/// rays (+0x50b790, +0x7b75a0).
+fn triangles_hit(m: &Model, textures: Option<&[Texture]>, posed: Option<&Posed>, ray: &Ray) -> Option<f32> {
     let (o, d) = (ray.origin, ray.dir);
     // A mirrored thing's front is its triangles' other side.
     let front = ray.scale.iter().map(|s| s.signum()).product::<f32>();
@@ -1040,7 +1098,7 @@ fn triangles_hit(m: &Model, textures: &[Texture], posed: Option<&Posed>, ray: &R
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut best: Option<f32> = None;
     for g in &m.geosets {
-        if posed.is_some_and(|p| p.hidden(g)) {
+        if posed.is_some_and(|p| p.hidden(g)) || (textures.is_none() && g.unselectable) {
             continue;
         }
         let moved = posed.and_then(|p| p.positions(g));
@@ -1077,7 +1135,7 @@ fn triangles_hit(m: &Model, textures: &[Texture], posed: Option<&Posed>, ray: &R
                 let at = |i: u16, k: usize| g.uvs.get(i as usize * 2 + k).copied().unwrap_or(0.0);
                 [0, 1].map(|k| at(tri[0], k) * (1.0 - u - v) + at(tri[1], k) * u + at(tri[2], k) * v)
             };
-            let seen = || g.layers.is_empty() || g.layers.iter().any(|l| (l.shading & 0x10 != 0 || det * front > 0.0) && layer_seen(l, textures, posed, g, uv()));
+            let seen = || textures.is_none_or(|textures| g.layers.is_empty() || g.layers.iter().any(|l| (l.shading & 0x10 != 0 || det * front > 0.0) && layer_seen(l, textures, posed, g, uv())));
             if t >= 0.0 && best.is_none_or(|b| t < b) && seen() {
                 best = Some(t);
             }

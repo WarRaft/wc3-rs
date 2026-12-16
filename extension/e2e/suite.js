@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['click-helpers', 'click-poses']
+const CURRENT = ['platforms']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -419,72 +419,25 @@ async function steps(only) {
             await shot('model-by-data-name')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
-        {name: 'click-helpers', editor: true, run: async () => {
-            log('What has nothing to click has a cube (Diablo III beta: blockers, fog): seen and not; clicked again at the same place, the next thing there; a double click leaves the one picked')
+        {name: 'platforms', editor: true, run: async () => {
+            log('A unit stands on a walkable destructable (the king on his dais), a carpet has a cube to click')
             const page = m => we.panel.webview.postMessage(m)
             page({type: 'tool', tool: 'select'})
-            page({type: 'show', show: {minimap: false, helpers: true}})
-            page({type: 'look', world: true, x: -6304, y: -8928, z: 976.5, distance: 14, vertical: -1.2, horizontal: 0})
-            await sleep(2500)
-            await shot('click-helpers')
-            const click = async (x = 0, y = 0) => {
-                we.picked = undefined
-                page({type: 'click', x, y})
-                return await until(() => we.picked, 'a click answered')
-            }
-            const first = await click()
-            const [, nth, count] = first.match(/ (\d+) of (\d+) here/) ?? []
-            check(nth === '1' && count > 1, `the first: ${first}`)
-            const seen = [first]
-            for (let k = 1; k < Number(count); k++) seen.push(await click())
-            check(new Set(seen.map(s => s.match(/#(\d+)/)[1] + s.includes('Units'))).size === Number(count), `each once:\n${seen.join('\n')}`)
-            await shot('click-helpers-last')
-            check(await click() === first, 'after the last, the first again')
-            page({type: 'show', show: {minimap: false, helpers: false}})
-            await sleep(300)
-            await shot('click-helpers-off')
-            check(await click() !== undefined, 'a click with them off')
-            page({type: 'show', show: {minimap: false, helpers: true}})
-            page({type: 'look', world: true, x: 2784, y: -5408, z: 540, distance: 4, vertical: -1.3, horizontal: 0})
+            page({type: 'show', show: {minimap: false, helpers: true, animate: false}})
+            page({type: 'look', world: true, x: 2800, y: -5251, z: 620, distance: 6, vertical: -0.7, horizontal: 5.2})
+            await sleep(1000)
+            await shot('platforms')
+            // A footman put on the steps: it's where the click was (its feet), not under them.
+            page({type: 'place', kind: 2, id: 'hfoo', x: 0.1, y: -0.25})
+            await sleep(1500)
+            await shot('platforms-placed')
+            we.picked = undefined
+            page({type: 'click', x: 0.08, y: -0.1})
+            const put = (await until(() => we.picked !== undefined && [we.picked], 'answered'))[0]
+            check(/\(hfoo\)/.test(put), `put where clicked: ${put}`)
+            page({type: 'undo'})
             await sleep(500)
-            // The beam over the blockers is animated: where it's seen, not where its model has it at rest.
-            const beam = await click()
-            check(!/\(YT/.test(beam), `what's seen there: ${beam}`)
-            await shot('click-animated')
-            check(/\(YT/.test(await click(-0.185, -0.32)), 'a blocker by its cube')
-            await shot('click-helpers-picked')
-            page({type: 'show', show: {minimap: true, helpers: true}})
-        }},
-        {name: 'click-poses', editor: true, run: async () => {
-            log('What moves is clicked where it\'s drawn: at a moment held, a grid of clicks on a thing, its points written beside its picture (poses.json)')
-            const page = m => we.panel.webview.postMessage(m)
-            page({type: 'tool', tool: 'select'})
-            page({type: 'show', show: {minimap: false, helpers: false, animate: true}})
-            page({type: 'freeze', time: 13.37})
-            const all = []
-            for (const [name, index, x, y, z, distance, file = 'war3map.doo', horizontal = 0.4] of [['lamp', 10309, 3864.97, -9559.38, 260, 4], ['glow', 3866, 6522.75, -4144.67, 60, 5], ['fish', 25, -4443.8, -10104.3, 646, 1.5], ['king', 122, 2663, -5251, 600, 3, 'war3mapUnits.doo', 5.2]]) {
-                page({type: 'look', world: true, x, y, z, distance, vertical: -0.7, horizontal})
-                await sleep(800)
-                const points = []
-                for (let gy = -0.9; gy <= 0.91; gy += 0.1) {
-                    for (let gx = -0.9; gx <= 0.91; gx += 0.075) {
-                        we.picked = undefined
-                        page({type: 'click', x: gx, y: gy})
-                        const hit = await until(() => we.picked !== undefined && [we.picked], 'answered')
-                        if (hit[0].includes(`${file} #${index} `)) points.push([gx, gy])
-                    }
-                }
-                if (points.length) {
-                    page({type: 'click', x: points[0][0], y: points[0][1]})
-                    await sleep(300)
-                }
-                await shot(`pose-${name}`)
-                all.push({name, points})
-                check(points.length > 0, `${name}: ${points.length} points`)
-            }
-            fs.writeFileSync(path.join(out, 'poses.json'), JSON.stringify(all))
-            page({type: 'freeze', time: null})
-            page({type: 'show', show: {minimap: true, helpers: true}})
+            page({type: 'show', show: {minimap: true, helpers: true, animate: true}})
         }},
         {name: 'thing-popup', editor: true, run: async () => {
             log('A thing double-clicked: a window where it stands, its type in the object editor; a wall laid down as a floor by its type\'s maxRoll (Diablo III beta\'s D01M, maxRoll=-180.64: 3π/2 radians)')

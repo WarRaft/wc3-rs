@@ -375,3 +375,35 @@ fn what_a_texture_doesnt_show_isnt_picked() {
     assert!(shows(&model(2, -1, None), &[texture.clone()]) && !shows(&model(2, -1, None), &[clear.clone()]));
     assert!(shows(&model(0, -1, None), &[clear]), "opaque: its alpha says nothing");
 }
+
+/// A unit stands on what's walked on over the ground (a walkable
+/// destructable's triangles, from either side, though clear; not an
+/// unselectable geoset's, nor a doodad's), and what lies flat has a cube.
+#[test]
+fn a_unit_stands_on_a_platform() {
+    let square = |z: f32, unselectable: bool| Geoset {
+        positions: vec![-64.0, -64.0, z, 64.0, -64.0, z, 64.0, 64.0, z, -64.0, 64.0, z],
+        // Its front below.
+        indices: vec![0, 2, 1, 0, 3, 2],
+        unselectable,
+        layers: vec![Layer { texture: texture::NONE, filter_mode: 2, shading: 0, alpha: 0.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false }],
+        ..Default::default()
+    };
+    let mut instances = vec![0.0; INSTANCE];
+    instances[..7].copy_from_slice(&[2.0, 1.0, 0.0, 0.0, 1.0 / 128.0, 1.0 / 128.0, 1.0 / 128.0]);
+    let m = Model { geosets: vec![square(64.0, false), square(128.0, true)], min: [-64.0, -64.0, 64.0], max: [64.0, 64.0, 128.0], instances, ..Default::default() };
+    let t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let draw = crate::terrain::Draw::new(&t, &crate::terrain::Grounds { ids: vec![], blight: 0, cliff_ground: vec![] }, crate::terrain::tile_flags(&t), &|_| false, 0.0);
+    let mut o = Objects { models: vec![m.clone()], platforms: vec![(0, 0)], ..Default::default() };
+    let ground = ground_at(&draw, 2.0, 1.0);
+    assert!(ground < 0.5);
+    assert_eq!(o.standing_at(&draw, 2.0, 1.0), 0.5);
+    assert_eq!(o.standing_at(&draw, 2.6, 1.0), ground_at(&draw, 2.6, 1.0), "beside it");
+    o.models[0].instances[2] = -5.0;
+    assert_eq!(o.standing_at(&draw, 2.0, 1.0), ground, "under the ground");
+    assert_eq!(o.platform_hit([2.0, 1.0, 9.0], [0.0, 0.0, -1.0]), Some(13.5));
+    // Flat: a carpet, however wide; not what's as thick.
+    let carpet = Model { geosets: vec![square(0.0, false)], min: [-10.0, -12.0, 0.8], max: [10.0, 12.0, 0.8], ..Default::default() };
+    assert_eq!(flat(&carpet, [20.0; 3]), Some(400.0));
+    assert_eq!(flat(&m, [1.0; 3]), None);
+}

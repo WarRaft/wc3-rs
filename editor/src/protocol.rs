@@ -1626,6 +1626,7 @@ impl ServerMsg {
                     let max = [r.f32()?, r.f32()?, r.f32()?];
                     let geosets = r.list(|r| {
                         Ok(crate::placed::Geoset {
+                            unselectable: false,
                             positions: r.f32s()?,
                             normals: r.f32s()?,
                             uvs: r.f32s()?,
