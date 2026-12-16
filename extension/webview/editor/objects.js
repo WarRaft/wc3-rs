@@ -181,6 +181,8 @@ uniform int u_source;
 uniform float u_alpha;
 uniform vec3 u_colour;
 uniform bool u_cutout;
+// The layer's filter mode.
+uniform int u_filter;
 uniform bool u_unshaded;
 uniform bool u_helper;
 uniform vec3 u_light;
@@ -213,6 +215,13 @@ void main() {
     color.rgb *= v_tint * v_geoset.rgb * u_colour;
     color.a *= u_alpha * v_geoset.a;
     if (u_cutout && color.a < 0.75) discard;
+    // How much of what's behind this changes (placed::texel_seen): a glow's
+    // black corners are there but not seen, so not highlighted.
+    float seen = 1.0;
+    if (u_filter == 3 || u_filter == 4) seen = max(color.r, max(color.g, color.b)) * color.a;
+    else if (u_filter == 5) seen = 1.0 - min(color.r, min(color.g, color.b));
+    else if (u_filter > 5) seen = max(abs(color.r - 0.5), max(abs(color.g - 0.5), abs(color.b - 0.5))) * 2.0;
+    if (u_filter > 2) seen = smoothstep(0.05, 0.3, seen);
     vec3 n = v_normal;
     vec3 glow = vec3(0.0);
     vec4 orm = vec4(1.0, 1.0, 0.0, 0.0);
@@ -251,7 +260,7 @@ void main() {
     color.rgb += glow;
     color.rgb = fogged(color.rgb, v_dist);
     // A click helper is seen through: the one picked much less.
-    color.rgb = mix(color.rgb, vec3(0.3, 1.0, 0.3), v_selected * (u_helper ? 0.6 : 0.35));
+    color.rgb = mix(color.rgb, vec3(0.3, 1.0, 0.3), v_selected * seen * (u_helper ? 0.6 : 0.35));
     if (u_helper && v_selected > 0.5) color.a = 0.8;
 }`
 
@@ -276,7 +285,7 @@ void main() {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
         const light = Object.fromEntries(['u_daylight', 'u_sun', 'u_diffuse', 'u_ambient', 'u_fog', 'u_fogStart', 'u_fogEnd', 'u_fogColor', 'u_eye'].map(n => [n, u(n)]))
-        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
+        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_filter: u('u_filter'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
 
     /** Is the instance at `at` a click helper (`placed::HELPER_KIND`), not a thing itself? */
@@ -552,6 +561,7 @@ void main() {
                             gl.uniform3fv(p.u_colour, camera?.colour ?? [1, 1, 1])
                             gl.uniform1i(p.u_texanim, m.anim && l.texanim >= 0 && l.texanim < m.anim.texanims ? m.anim.bones * 4 + m.anim.geosets + l.texanim * 2 : -1)
                             gl.uniform1i(p.u_cutout, l.filterMode === 1 ? 1 : 0)
+                            gl.uniform1i(p.u_filter, l.filterMode)
                             gl.uniform1i(p.u_unshaded, l.shading & 1 ? 1 : 0)
                             // One-sided but with the layer's 0x10, as the game:
                             // a room's walls seen through from outside.

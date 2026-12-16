@@ -2619,7 +2619,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   units and items too), only by the side drawn (one-sided layers, mirrored
   things: a pillar the camera is in hides nothing) and where the texture isn't clear (a glow's
   square, a leaf's corners: `layer_seen`; a model clear all over gets a
-  cube), a click helper's cube; nearest
+  cube; the page's green of what's picked is weighed the same, `seen` in
+  `objects.js`), a click helper's cube; nearest
   first, but the smaller ones within it before it (never one behind a
   surface met). What's animated is met **as it's drawn** (`placed::Posed`,
   the shader's `skinned` and `facing` in Rust: keep the two the same): the
