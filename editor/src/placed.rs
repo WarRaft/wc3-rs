@@ -79,6 +79,9 @@ pub struct Objects {
     /// platforms): a model
     /// and its instance each.
     platforms: Vec<(usize, usize)>,
+    /// What a doodad is laid on ([`surface_hit`](Self::surface_hit)): a
+    /// model, its instance, its index in `war3map.doo`.
+    surfaces: Vec<(usize, usize, u32)>,
 }
 
 /// World Editor's click helper (`UI\WorldEditData.txt`): the cube by which
@@ -385,6 +388,7 @@ impl Objects {
     pub fn place(&mut self, game: &Game, types: &Types, draw: &Draw, files: &Files) {
         self.things.clear();
         self.platforms.clear();
+        self.surfaces.clear();
         self.notes.clear();
         for m in &mut self.models {
             m.instances.clear();
@@ -560,8 +564,11 @@ impl Objects {
             let flat = (!wants).then(|| flat(m, place.scale)).flatten();
             // (The game's list has no doodads, whatever their `walkable`:
             // Diablo III beta's 164 are its destructables alone.)
-            if place.kind == Kind::Destructable && types.number(place.kind, &place.id.to_string(), "walkable").is_some_and(|v| v != 0.0) {
-                self.platforms.push((model, instance));
+            if matches!(place.kind, Kind::Destructable | Kind::Doodad) && types.number(place.kind, &place.id.to_string(), "walkable").is_some_and(|v| v != 0.0) {
+                if place.kind == Kind::Destructable {
+                    self.platforms.push((model, instance));
+                }
+                self.surfaces.push((model, instance, place.index as u32));
             }
             let cube = if wants || flat.is_some() { self.helper_model(game) } else { None };
             let helper = cube.map(|cube| {
@@ -636,6 +643,21 @@ impl Objects {
             let ray = Ray::into(origin, dir, m, instance);
             ray.within(reach.all)?;
             triangles_hit(m, None, Posed::at(m, reach, instance, &pose).as_ref(), &ray)
+        });
+        met.min_by(f32::total_cmp)
+    }
+
+    /// Where along the ray it first meets what a doodad is laid on: what's
+    /// walked on (`walkable`: stairs, a bridge, a dais; a destructable or a
+    /// doodad, the map maker's word for it: no rule of the game's), where
+    /// it's seen; not those of `without` (indices in `war3map.doo`).
+    pub fn surface_hit(&self, origin: [f32; 3], dir: [f32; 3], without: &[u32]) -> Option<f32> {
+        let pose = Pose { still: true, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0], ..Default::default() };
+        let met = self.surfaces.iter().filter(|s| !without.contains(&s.2)).filter_map(|&(model, instance, _)| {
+            let (m, reach) = (&self.models[model], self.reach.get(model)?);
+            let ray = Ray::into(origin, dir, m, instance);
+            ray.within(reach.all)?;
+            triangles_hit(m, Some(&self.textures), Posed::at(m, reach, instance, &pose).as_ref(), &ray)
         });
         met.min_by(f32::total_cmp)
     }

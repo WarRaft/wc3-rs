@@ -1303,6 +1303,77 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
 }
 
+/// Dragged onto a step a carpet lies on it, and back on the ground beside
+/// it; stairs themselves go along the ground; what's moved with its step
+/// goes with it.
+#[test]
+fn a_doodad_lies_on_the_steps_its_dragged_to() {
+    let dir = TestDir::new("session-steps");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "walkable"], &["LTrc", "Doodads\\Carpet", "1", "0"], &["LTst", "Doodads\\Step", "1", "1"]]));
+    // A tread 64 up, 64 wide (across its y: things are placed turned by 270°).
+    let g = mdx_rs::Geoset {
+        vertices: vec![[-64.0, -32.0, 64.0], [64.0, -32.0, 64.0], [64.0, 32.0, 64.0], [-64.0, 32.0, 64.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        face_types: vec![4],
+        face_groups: vec![6],
+        faces: vec![0, 1, 2, 0, 2, 3],
+        vertex_groups: vec![0; 4],
+        matrix_groups: vec![1],
+        matrix_indices: vec![0],
+        uv_sets: vec![vec![[0.0; 2]; 4]],
+        ..Default::default()
+    };
+    let layer = mdx_rs::Layer { filter_mode: 0, shading: 0, texture_id: 0, texture_animation_id: u32::MAX, coord_id: 0, alpha: 1.0, rest: vec![] };
+    let step = mdx_rs::Model {
+        chunks: vec![
+            mdx_rs::Chunk::Version(800),
+            mdx_rs::Chunk::Textures(vec![mdx_rs::Texture { replaceable_id: 1, path: mdx_rs::Fixed::new("", 260), flags: 0 }]),
+            mdx_rs::Chunk::Materials(vec![mdx_rs::Material { priority_plane: 0, flags: 0, shader: None, layers: vec![layer] }]),
+            mdx_rs::Chunk::Geosets(vec![g]),
+        ],
+    };
+    dir.write("map/Doodads/Step.mdx", &step.to_bytes().unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let over = |s: &Session, i: usize| {
+        let p = s.placed.doodads.as_ref().unwrap().doodads[i].placement.clone();
+        (p.x.round(), (p.z - s.ground_z(p.x, p.y).unwrap()).round())
+    };
+    s.place(0, "LTst", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place(0, "LTrc", 0, Default::default(), [1.75, 0.5, 10.0], down);
+    assert_eq!((over(&s, 0), over(&s, 1)), ((0.0, 0.0), (96.0, 0.0)));
+    // Along the ground, onto the step, off it: one drag.
+    s.move_thing(0, 1, [1.5, 0.5, 10.0], down, true);
+    assert_eq!(over(&s, 1), (64.0, 0.0));
+    s.move_thing(0, 1, [1.1, 0.5, 10.0], down, false);
+    assert_eq!(over(&s, 1), (13.0, 64.0));
+    s.move_thing(0, 1, [0.5, 0.5, 10.0], down, false);
+    assert_eq!(over(&s, 1), (-64.0, 0.0));
+    s.move_thing(0, 1, [1.0, 0.5, 10.0], down, false);
+    s.stroke_end();
+    assert_eq!(over(&s, 1), (0.0, 64.0));
+    // Another placed, and one pasted, there: on it too.
+    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.copy(&[(0, 1)]);
+    s.paste([1.1, 0.5, 10.0], down);
+    assert_eq!((over(&s, 2), over(&s, 3)), ((0.0, 64.0), (13.0, 64.0)));
+    s.copy(&[(0, 1)]);
+    s.paste([1.75, 0.5, 10.0], down);
+    assert_eq!(over(&s, 4), (96.0, 0.0));
+    // The step and the carpet on it, together: as they were.
+    s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down);
+    s.group_move(false, &[(0, 0), (0, 1)], [1.5, 0.5, 10.0], down);
+    s.stroke_end();
+    assert_eq!((over(&s, 0), over(&s, 1)), ((64.0, 0.0), (64.0, 64.0)));
+    // A step onto a step: along the ground.
+    s.place(0, "LTst", 0, Default::default(), [0.5, 0.5, 10.0], down);
+    s.move_thing(0, 5, [1.5, 0.5, 10.0], down, true);
+    assert_eq!(over(&s, 5), (64.0, 0.0));
+}
+
 #[test]
 fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     let dir = TestDir::new("session-paste");

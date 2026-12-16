@@ -2651,9 +2651,15 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   nothing to it. Only drawn so: the file has the ground's height, as World
   Editor writes. Put or dragged with the mouse, a unit goes where the ray
   meets the platform (`Session::place_point`).
-- **A doodad's height over the ground** (`Session::lift`: a carpet on a
-  step, a lamp on a wall) is kept when it's dragged, alone or in a group,
-  and pasted; dragged alone it stays under the mouse at that height.
+- **What doodads lie on** (`Session::On::Surface`, `Objects::surface_hit`):
+  put, dragged (alone or in a group) or pasted, a doodad goes on what's
+  walked on under the mouse (`walkable` destructables **and** doodads:
+  stairs, bridges), where it's seen (not an invisible platform), else on
+  the ground; ours, not the game's rule: the file just has its z. Its
+  height over that (`Session::lift`: a lamp on a wall; up to 32 sunk is on
+  it still) is kept. Not so: what's walkable itself (stairs go along the
+  ground, not onto those beside them), what's moved together (a step and
+  the carpet on it stay as they were). Flat always: no tilt.
 - **Animation 8a** (`anim.rs`): `Stand` (or the first sequence) baked
   into bone matrices, 20 fps, ≤120 frames (node moved, turned, scaled
   about its pivot under its parent; keys as the game interpolates,

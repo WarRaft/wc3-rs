@@ -91,15 +91,41 @@ pub struct Session {
     /// A group's drag: where it started on the ground and where each
     /// thing (file, index) stood then.
     group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
+    /// A doodad's drag: which, how far over what it lay on it was.
+    thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
     object_tables: crate::objdata::Tables,
 }
 
-/// A thing copied: a doodad or destructable (`war3map.doo`), a unit or
-/// item (`war3mapUnits.doo`).
+/// How far into what it lies on a doodad can be sunk and still be on it, the
+/// game's units.
+const SUNK: f32 = 32.0;
+
+/// The doodads (`war3map.doo`) among `things` (file, index).
+fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
+    things.iter().filter(|t| t.0 == 0).map(|t| t.1).collect()
+}
+
+/// What a thing is put on by the mouse.
+#[derive(Clone, Copy)]
+enum On<'a> {
+    /// The ground: what's walked on itself (stairs beside stairs).
+    Ground,
+    /// What a unit stands on: the ground or a platform, its height the
+    /// ground's all the same, which World Editor writes for what stands on a
+    /// bridge.
+    Platform,
+    /// What a doodad lies on (`Objects::surface_hit`): the ground, stairs, a
+    /// bridge, but for these of `war3map.doo` (moved with it).
+    Surface(&'a [u32]),
+}
+
+/// A thing copied: a doodad or destructable (`war3map.doo`) and
+/// how far over what it lay on it was, a unit or item
+/// (`war3mapUnits.doo`).
 #[derive(Debug, Clone)]
 enum Copied {
-    Doodad(doo_rs::Doodad),
+    Doodad(doo_rs::Doodad, f32),
     Unit(doo_rs::Unit),
 }
 
@@ -212,6 +238,7 @@ impl Session {
             enums_sent: false,
             clipboard: Vec::new(),
             group_drag: None,
+            thing_drag: None,
             constants: [None, None],
         };
         session.look_sent = session.look();
@@ -704,6 +731,7 @@ impl Session {
     pub fn stroke_end(&mut self) -> Vec<ServerMsg> {
         self.edits.end();
         self.group_drag = None;
+        self.thing_drag = None;
         let mut out = Vec::new();
         if std::mem::take(&mut self.terrain_stroke) {
             out.push(ServerMsg::Overlays(self.overlays()));
@@ -3211,7 +3239,8 @@ impl Session {
     }
 
     /// A thing of type `id` (`kind`: 0 doodad, 1 destructable, 2 unit, 3
-    /// item) placed where the ray meets the ground, facing 270° as World
+    /// item) placed where the ray meets the ground (or what it stands or lies on,
+    /// `On`), facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
     /// of its type's, by chance. A doodad or destructable as the doodad
     /// palette's `random` buttons say (`Random`): facing anywhere, scaled
@@ -3220,9 +3249,11 @@ impl Session {
     /// `defScale`); its `fixedRot` kept all the same.
     pub fn place(&mut self, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         let file = if kind < 2 { 0 } else { 1 };
-        let Some([x, y, z]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
-        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
+        let walked = self.types.as_ref().and_then(|t| t.number(k, id, "walkable")).is_some_and(|v| v != 0.0);
+        let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&[]) };
+        let Some([x, y, z]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
         let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
         let variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
         let mut angle = 270f32.to_radians();
@@ -3268,9 +3299,13 @@ impl Session {
     /// player has one.
     pub fn copy(&mut self, things: &[(u8, u32)]) -> Vec<ServerMsg> {
         let mut copied = Vec::new();
+        let without = doodads_of(things);
         for &(file, index) in things {
             let c = match file {
-                0 => self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)).cloned().map(Copied::Doodad),
+                0 => self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)).cloned().map(|d| {
+                    let lift = self.lift(&d.placement, &without);
+                    Copied::Doodad(d, lift)
+                }),
                 _ => self.placed.units.as_ref().and_then(|u| u.units.get(index as usize)).cloned().map(Copied::Unit),
             };
             match c {
@@ -3289,17 +3324,17 @@ impl Session {
 
     /// The things copied placed anew, their middle where the ray meets
     /// the ground and each as far from it as it was (a doodad as far over
-    /// the ground there too), all else as it was (a unit's items, abilities, drops
+    /// what it lies on there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
     /// they are.
     pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
-        let file = if self.clipboard.iter().all(|c| matches!(c, Copied::Unit(_))) { 1 } else { 0 };
-        let Some([x, y, _]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let on = if self.clipboard.iter().all(|c| matches!(c, Copied::Unit(_))) { On::Platform } else { On::Surface(&[]) };
+        let Some([x, y, _]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let at = |c: &Copied| match c {
-            Copied::Doodad(d) => (d.placement.x, d.placement.y),
+            Copied::Doodad(d, _) => (d.placement.x, d.placement.y),
             Copied::Unit(u) => (u.placement.x, u.placement.y),
         };
         let n = self.clipboard.len() as f32;
@@ -3311,20 +3346,19 @@ impl Session {
             .map(|c| {
                 let (cx, cy) = at(&c);
                 let (nx, ny) = (x + cx - mx, y + cy - my);
-                let lift = match &c {
-                    Copied::Doodad(d) => self.lift(cx, cy, d.placement.z),
-                    Copied::Unit(_) => 0.0,
+                let z = match &c {
+                    Copied::Doodad(d, lift) => lift + if self.walked(&d.placement) { self.ground_z(nx, ny) } else { self.surface_z(nx, ny, None, &[]) }.unwrap_or(0.0),
+                    Copied::Unit(_) => self.ground_z(nx, ny).unwrap_or(0.0),
                 };
-                let z = self.ground_z(nx, ny).unwrap_or(0.0) + lift;
                 (c, nx, ny, z)
             })
             .collect();
-        let files: Vec<u8> = placed.iter().map(|(c, ..)| if matches!(c, Copied::Doodad(_)) { 0 } else { 1 }).collect();
+        let files: Vec<u8> = placed.iter().map(|(c, ..)| if matches!(c, Copied::Doodad(..)) { 0 } else { 1 }).collect();
         let mut made = Vec::new();
         let mut out = self.group_edit(&files, |f| {
             for (c, x, y, z) in placed {
                 match c {
-                    Copied::Doodad(mut d) => {
+                    Copied::Doodad(mut d, _) => {
                         let list = &mut f.doodads.as_mut().unwrap().doodads;
                         (d.placement.x, d.placement.y, d.placement.z) = (x, y, z);
                         d.number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
@@ -3346,14 +3380,17 @@ impl Session {
         out
     }
 
-    /// Where the ray meets what a thing of `file` is put on, in the game's
-    /// units: the ground; for a unit or an item a bridge or a platform
-    /// before it too. Its height is the ground's there all the same, which
-    /// World Editor writes for what stands on a bridge.
-    fn place_point(&self, file: u8, origin: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
+    /// Where the ray meets what a thing is put on (`On`), in the game's
+    /// units.
+    fn place_point(&self, on: On, origin: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
         let ground = self.ground_point(origin, dir);
         let d = self.drawn.as_ref()?;
-        let Some(t) = self.objects.as_ref().filter(|_| file != 0).and_then(|o| o.platform_hit(origin, dir)) else { return ground };
+        let met = self.objects.as_ref().and_then(|o| match on {
+            On::Ground => None,
+            On::Platform => o.platform_hit(origin, dir),
+            On::Surface(without) => o.surface_hit(origin, dir, without),
+        });
+        let Some(t) = met else { return ground };
         let at = |k: usize| origin[k] + dir[k] * t;
         // Farther than the ground: under it.
         let far = |p: [f32; 3]| (0..3).map(|k| (p[k] - origin[k]) * dir[k]).sum::<f32>();
@@ -3361,14 +3398,41 @@ impl Session {
             return ground;
         }
         let (x, y) = (d.offset[0] + at(0) * 128.0, d.offset[1] + at(1) * 128.0);
-        Some([x, y, self.ground_z(x, y)?])
+        let z = match on {
+            // On the tread, though the ray met a step's side.
+            On::Surface(without) => self.surface_z(x, y, Some(at(2) * 128.0), without),
+            _ => self.ground_z(x, y),
+        };
+        Some([x, y, z?])
     }
 
-    /// How far over the ground (under it: less than 0) a doodad at (x, y, z)
-    /// was put (a carpet on a step, a lamp on a wall): kept when it's moved
-    /// or pasted.
-    fn lift(&self, x: f32, y: f32, z: f32) -> f32 {
-        let lift = z - self.ground_z(x, y).unwrap_or(z);
+    /// The height of what a doodad lies on at `(x, y)`: of the surfaces
+    /// (`Objects::surface_hit`) over the ground the highest, or with `z` the
+    /// highest not over it (a little sunk is on it still: [`SUNK`]); else
+    /// the ground's.
+    fn surface_z(&self, x: f32, y: f32, z: Option<f32>, without: &[u32]) -> Option<f32> {
+        let ground = self.ground_z(x, y)?;
+        let d = self.drawn.as_ref()?;
+        let top = z.map_or(1000.0, |z| (z + SUNK) / 128.0);
+        let from = [(x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0, top];
+        let met = self.objects.as_ref().and_then(|o| o.surface_hit(from, [0.0, 0.0, -1.0], without));
+        Some(met.map_or(ground, |t| ground.max((top - t) * 128.0)))
+    }
+
+    /// Is what's placed there walked on itself (a piece of stairs)? It's
+    /// moved along the ground: not onto the piece beside it.
+    fn walked(&self, p: &doo_rs::Placement) -> bool {
+        use w3abdhqtu_rs::Kind;
+        let id = p.id.to_string();
+        self.types.as_ref().is_some_and(|t| [Kind::Destructable, Kind::Doodad].iter().any(|k| t.has(*k, &id) && t.number(*k, &id, "walkable").is_some_and(|v| v != 0.0)))
+    }
+
+    /// How far over what it lies on (under it: less than 0) a doodad was
+    /// put (a lamp on a wall): kept when it's moved or pasted. `without`:
+    /// what's moved with it, not what it lies on.
+    fn lift(&self, p: &doo_rs::Placement, without: &[u32]) -> f32 {
+        let on = if self.walked(p) { self.ground_z(p.x, p.y) } else { self.surface_z(p.x, p.y, Some(p.z), without) };
+        let lift = p.z - on.unwrap_or(p.z);
         // The file's rounding, not a height.
         if lift.abs() < 0.01 { 0.0 } else { lift }
     }
@@ -3377,7 +3441,8 @@ impl Session {
     fn ground_z(&self, x: f32, y: f32) -> Option<f32> {
         let d = self.drawn.as_ref()?;
         let (cx, cy) = ((x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0);
-        self.ground_point([cx, cy, 1000.0], [0.0, 0.0, -1.0]).map(|p| p[2])
+        let inside = cx >= 0.0 && cy >= 0.0 && cx <= d.width as f32 - 1.0 && cy <= d.height as f32 - 1.0;
+        inside.then(|| crate::overlays::ground_at(d, cx, cy) * 128.0)
     }
 
     /// An edit of things in `files` (each 0 `war3map.doo` or 1
@@ -3404,20 +3469,21 @@ impl Session {
 
     /// Things moved together by a drag: as far as the ray's point on the
     /// ground from where the drag's first (`start`) met it; a doodad as far
-    /// over the ground as it was ([`lift`](Self::lift)). One undo for the
-    /// drag.
+    /// over what it lies on as it was ([`lift`](Self::lift)). One undo for
+    /// the drag.
     pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
-        // With a doodad among them, over the ground.
-        let file = things.iter().map(|t| t.0).min().unwrap_or(0);
-        let Some([x, y, _]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        // With a doodad among them, over what doodads lie on.
+        let without = doodads_of(things);
+        let on = if without.is_empty() { On::Platform } else { On::Surface(&without) };
+        let Some([x, y, _]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let start = start || self.group_drag.is_none();
         if start {
             let mut was = Vec::new();
             for &(file, index) in things {
                 match placement(&mut self.placed, file, index) {
                     Ok(p) => {
-                        let (x, y, z) = (p.x, p.y, p.z);
-                        was.push((file, index, x, y, self.lift(x, y, z)));
+                        let p = p.clone();
+                        was.push((file, index, p.x, p.y, if file == 0 { self.lift(&p, &without) } else { 0.0 }));
                     }
                     Err(message) => return vec![ServerMsg::State(self.state(message))],
                 }
@@ -3426,7 +3492,15 @@ impl Session {
         }
         let ([fx, fy], was) = self.group_drag.clone().unwrap();
         let (dx, dy) = (x - fx, y - fy);
-        let heights: Vec<Option<f32>> = was.iter().map(|&(file, _, px, py, lift)| if file == 0 { self.ground_z(px + dx, py + dy).map(|z| z + lift) } else { None }).collect();
+        let mut heights: Vec<Option<f32>> = Vec::new();
+        for &(file, index, px, py, lift) in &was {
+            let (x, y) = (px + dx, py + dy);
+            let on = match self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)) {
+                Some(d) if file == 0 => if self.walked(&d.placement) { self.ground_z(x, y) } else { self.surface_z(x, y, None, &without) },
+                _ => None,
+            };
+            heights.push(on.map(|z| z + lift));
+        }
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             for (&(file, index, px, py, _), z) in was.iter().zip(&heights) {
                 let p = placement(files, file, index)?;
@@ -3487,21 +3561,27 @@ impl Session {
     }
 
     /// Thing `index` of `file` moved to where the ray meets the ground, a
-    /// doodad as far over it as it was ([`lift`](Self::lift));
+    /// doodad what it lies on (`On`), as far over it as it was
+    /// ([`lift`](Self::lift));
     /// `start`: a drag's first, which is what undo goes back to (the
     /// steps after it change what the first recorded).
     pub fn move_thing(&mut self, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3], start: bool) -> Vec<ServerMsg> {
-        // Under the mouse at its own height: the ray meets the ground lifted
-        // as much.
-        let lift = match placement(&mut self.placed, file, index) {
-            Ok(p) if file == 0 => {
-                let (x, y, z) = (p.x, p.y, p.z);
-                self.lift(x, y, z)
-            }
-            _ => 0.0,
+        let doodad = self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)).filter(|_| file == 0).map(|d| d.placement.clone());
+        // Under the mouse at its own height: the ray meets what it lies on
+        // lifted as much.
+        let lift = match (&doodad, self.thing_drag) {
+            (Some(_), Some((of, lift))) if of == index && !start => lift,
+            (Some(p), _) => self.lift(p, &[]),
+            (None, _) => 0.0,
+        };
+        self.thing_drag = doodad.is_some().then_some((index, lift));
+        let on = match &doodad {
+            None => On::Platform,
+            Some(p) if self.walked(p) => On::Ground,
+            Some(_) => On::Surface(&[]),
         };
         let origin = [origin[0], origin[1], origin[2] - lift / 128.0];
-        let Some([x, y, z]) = self.place_point(file, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let Some([x, y, z]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             let p = placement(files, file, index)?;
             (p.x, p.y) = (x, y);
