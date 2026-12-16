@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['custom-script-gone', 'files-one-way', 'lists-and-outside']
+const CURRENT = ['click-helpers']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -418,6 +418,38 @@ async function steps(only) {
             await sleep(2000)
             await shot('model-by-data-name')
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
+        {name: 'click-helpers', editor: true, run: async () => {
+            log('What has nothing to click has a cube (Diablo III beta: blockers, fog): seen and not; clicked again at the same place, the next thing there; a double click leaves the one picked')
+            const page = m => we.panel.webview.postMessage(m)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {minimap: false, helpers: true}})
+            page({type: 'look', world: true, x: -6304, y: -8928, z: 976.5, distance: 14, vertical: -1.2, horizontal: 0})
+            await sleep(2500)
+            await shot('click-helpers')
+            const click = async (x = 0, y = 0) => {
+                we.picked = undefined
+                page({type: 'click', x, y})
+                return await until(() => we.picked, 'a click answered')
+            }
+            const first = await click()
+            const [, nth, count] = first.match(/ (\d+) of (\d+) here/) ?? []
+            check(nth === '1' && count > 1, `the first: ${first}`)
+            const seen = [first]
+            for (let k = 1; k < Number(count); k++) seen.push(await click())
+            check(new Set(seen.map(s => s.match(/#(\d+)/)[1] + s.includes('Units'))).size === Number(count), `each once:\n${seen.join('\n')}`)
+            await shot('click-helpers-last')
+            check(await click() === first, 'after the last, the first again')
+            page({type: 'show', show: {minimap: false, helpers: false}})
+            await sleep(300)
+            await shot('click-helpers-off')
+            check(await click() !== undefined, 'a click with them off')
+            page({type: 'show', show: {minimap: false, helpers: true}})
+            page({type: 'look', world: true, x: 2784, y: -5408, z: 540, distance: 4, vertical: -1.3, horizontal: 0})
+            await sleep(500)
+            check(/\(YT/.test(await click(-0.185, -0.32)), 'a blocker by its cube')
+            await shot('click-helpers-picked')
+            page({type: 'show', show: {minimap: true, helpers: true}})
         }},
         {name: 'thing-popup', editor: true, run: async () => {
             log('A thing double-clicked: a window where it stands, its type in the object editor; a wall laid down as a floor by its type\'s maxRoll (Diablo III beta\'s D01M, maxRoll=-180.64: 3π/2 radians)')

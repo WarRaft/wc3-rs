@@ -181,6 +181,7 @@ uniform float u_alpha;
 uniform vec3 u_colour;
 uniform bool u_cutout;
 uniform bool u_unshaded;
+uniform bool u_helper;
 uniform vec3 u_light;
 // Reforged's HD layer: its normal map (x, y), ORM (occlusion, roughness,
 // metalness; its alpha where team colour goes), emissive, reflections
@@ -248,7 +249,9 @@ void main() {
     }
     color.rgb += glow;
     color.rgb = fogged(color.rgb, v_dist);
-    color.rgb = mix(color.rgb, vec3(0.3, 1.0, 0.3), v_selected * 0.35);
+    // A click helper is seen through: the one picked much less.
+    color.rgb = mix(color.rgb, vec3(0.3, 1.0, 0.3), v_selected * (u_helper ? 0.6 : 0.35));
+    if (u_helper && v_selected > 0.5) color.a = 0.8;
 }`
 
     const LIGHT = [-0.3, -0.3, -0.25].map(v => v / Math.hypot(0.3, 0.3, 0.25))
@@ -272,8 +275,13 @@ void main() {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
         const light = Object.fromEntries(['u_daylight', 'u_sun', 'u_diffuse', 'u_ambient', 'u_fog', 'u_fogStart', 'u_fogEnd', 'u_fogColor', 'u_eye'].map(n => [n, u(n)]))
-        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
+        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
+
+    /** Is the instance at `at` a click helper (`placed::HELPER_KIND`), not a thing itself? */
+    const isHelper = (data, at) => data[at + 13] >= 4
+    /** The `file:index` of the thing the instance at `at` is (or helps). */
+    const keyOf = (data, at) => `${data[at + 13] % 4 < 2 ? 0 : 1}:${data[at + 14]}`
 
     class Objects {
         /** @param {WebGL2RenderingContext} gl */
@@ -413,6 +421,7 @@ void main() {
             this.count = 0
             list.forEach((data, i) => {
                 const m = this.models[i]
+                if (m) m.helper = data.length > 0 && isHelper(data, 0)
                 if (!m?.instanceBuffer) return
                 gl.bindBuffer(gl.ARRAY_BUFFER, m.instanceBuffer)
                 gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
@@ -424,6 +433,7 @@ void main() {
         /** The model and instance of thing `index` of `file` (0 `war3map.doo`, 1 `war3mapUnits.doo`), if it's drawn. */
         find(file, index) {
             for (const [mi, data] of (this.instanceData ?? []).entries()) {
+                if (data.length && isHelper(data, 0)) continue
                 for (let i = 0; i < data.length / INSTANCE; i++) {
                     const kind = data[i * INSTANCE + 13]
                     if ((kind < 2 ? 0 : 1) === file && data[i * INSTANCE + 14] === index) return {model: mi, instance: i}
@@ -434,6 +444,9 @@ void main() {
 
         select(model, instance) {
             this.selected = {model, instance}
+            const data = model >= 0 ? this.instanceData?.[model] : null
+            this.selectedKey = data && instance * INSTANCE < data.length ? keyOf(data, instance * INSTANCE) : ''
+            this.setGroup(this.group)
         }
 
         /** The things picked together (`file:index` keys), shown as the one picked is. */
@@ -454,8 +467,9 @@ void main() {
             list.forEach(data => {
                 for (let i = 0; i < data.length / INSTANCE; i++) {
                     const at = i * INSTANCE
-                    const key = `${data[at + 13] < 2 ? 0 : 1}:${data[at + 14]}`
-                    const flag = this.group?.has(key) ? 1 : 0
+                    const key = keyOf(data, at)
+                    // A click helper is lit with the thing it's of.
+                    const flag = this.group?.has(key) || (key === this.selectedKey && isHelper(data, at)) ? 1 : 0
                     if (data[at + 15] !== flag) {
                         data[at + 15] = flag
                         changed = true
@@ -469,6 +483,7 @@ void main() {
         inside(mvp, [x0, y0, x1, y1]) {
             const out = []
             for (const data of this.instanceData ?? []) {
+                if (data.length && isHelper(data, 0)) continue
                 for (let i = 0; i < data.length / INSTANCE; i++) {
                     const at = i * INSTANCE
                     const [x, y, z] = [data[at], data[at + 1], data[at + 2]]
@@ -508,8 +523,9 @@ void main() {
             gl.depthFunc(gl.LEQUAL)
             for (const pass of [0, 1]) {
                 this.models.forEach((m, mi) => {
-                    if (!m.instances) return
+                    if (!m.instances || (m.helper && !this.helpers)) return
                     gl.uniform1i(p.u_selected, this.selected.model === mi ? this.selected.instance : -1)
+                    gl.uniform1i(p.u_helper, m.helper ? 1 : 0)
                     gl.uniform1i(p.u_animated, m.anim ? 1 : 0)
                     gl.uniform1i(p.u_skinned, m.anim?.bones ? 1 : 0)
                     if (m.anim) {

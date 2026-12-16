@@ -138,8 +138,9 @@ fn a_dummys_missing_model_said_and_text_models_read() {
     let o = Objects::load(&game, &types, &draw);
     assert_eq!(o.notes, ["Models not in the game's files or the roots: 1.mdx"]);
     let paths: Vec<_> = o.models.iter().map(|m| (m.path.as_str(), m.error.as_str())).collect();
-    assert_eq!(paths, [("war3mapImported\\Cliff.mdl", ""), ("war3mapImported\\Broken.mdl", "war3mapImported\\Broken.mdl: MDL: line 3: a number expected, `}` found")]);
-    assert_eq!(o.models[0].geosets.len(), 1);
+    // The dummies there all the same, nothing drawn.
+    assert_eq!(paths, [("", ""), ("war3mapImported\\Cliff.mdl", ""), ("war3mapImported\\Broken.mdl", "war3mapImported\\Broken.mdl: MDL: line 3: a number expected, `}` found")]);
+    assert_eq!((o.models[1].geosets.len(), o.models[0].instances.len() / INSTANCE, o.things.len()), (1, 2, 4));
 }
 
 #[test]
@@ -200,10 +201,48 @@ fn a_doodad_is_picked_by_its_triangles_not_its_box() {
     brick.instances[..7].copy_from_slice(&[5.0, 5.0, -3.0, 0.0, 1.0, 1.0, 1.0]);
     let mut arch = arch;
     arch.instances[4..7].copy_from_slice(&[1.0, 1.0, 1.0]);
-    let thing = |model, index| Thing { kind: Kind::Doodad, id: Rawcode(*b"LTlt"), index, player: None, world: [0.0; 3], model, instance: 0 };
+    let thing = |model, index| Thing { kind: Kind::Doodad, id: Rawcode(*b"LTlt"), index, player: None, world: [0.0; 3], model, instance: 0, helper: None };
     let o = Objects { models: vec![arch, brick], things: vec![thing(0, 0), thing(1, 1)], ..Default::default() };
     // Down through the arch's box where it has nothing: the brick.
     assert_eq!(o.pick([5.0, 5.0, 10.0], [0.0, 0.0, -1.0]).unwrap().index, 1);
     // Down onto the arch's triangle: the arch.
     assert_eq!(o.pick([0.2, 0.2, 10.0], [0.0, 0.0, -1.0]).unwrap().index, 0);
+}
+
+/// A thing with no mesh (a light) and one whose model isn't there get World
+/// Editor's cube, never smaller than one of a thing not scaled; a huge one's
+/// cube hides nothing in it: clicked, the inner first, then the outer.
+#[test]
+fn click_helpers_pick_what_has_no_mesh_the_inner_first() {
+    let dir = TestDir::new("placed-helper");
+    let mdl = |geosets: &str| format!("Version {{ FormatVersion 800, }}\nModel \"m\" {{ MinimumExtent {{ -64, -64, 0 }}, MaximumExtent {{ 64, 64, 128 }}, }}\nSequences 1 {{ Anim \"Stand\" {{ Interval {{ 0, 1000 }}, }} }}\n{geosets}");
+    let cube = "Geoset {\n Vertices 3 { { -64, -64, 0 }, { 64, -64, 128 }, { -64, 64, 0 }, }\n Normals 3 { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 }, }\n TVertices 3 { { 0, 0 }, { 1, 0 }, { 0, 1 }, }\n VertexGroup { 0, 0, 0, }\n Faces 1 3 { Triangles { { 0, 1, 2 }, } }\n Groups 1 1 { Matrices { 0 }, }\n MaterialID 0,\n SelectionGroup 0,\n}\nMaterials 1 { Material { Layer { FilterMode None, static TextureID 0, } } }\nTextures 1 { Bitmap { Image \"\", ReplaceableId 1, } }\nBone \"b\" { ObjectId 0, GeosetId 0, GeosetAnimId None, }\nPivotPoints 1 { { 0, 0, 0 }, }\n";
+    dir.write("Objects/Cube.mdl", mdl(cube).as_bytes());
+    dir.write("Light.mdl", mdl("").as_bytes());
+    dir.write("UI/WorldEditData.txt", b"[WorldEditMisc]\nClickHelperColor=96,255,255,255\nClickHelperScale=0.4\n[WorldEditArt]\nClickHelper=Objects\\Cube.mdl\n");
+    dir.write("Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LLit", "Light", "1"], &["LGon", "Gone", "1"]]));
+    let mut doodads = doo_rs::Doodads { version: 8, subversion: 11, layout: doo_rs::Layout::Classic, doodads: vec![], special_version: 0, specials: vec![] };
+    for (id, x, scale) in [(b"LLit", 128.0, 0.01), (b"LLit", 128.0, 20.0), (b"LGon", 384.0, 1.0)] {
+        let mut placement = doo_rs::Placement::new(Rawcode(*id), x, 128.0);
+        placement.scale = [scale; 3];
+        doodads.doodads.push(doo_rs::Doodad { placement, flags: 2, life: 100, item_table: -1, item_sets: vec![], number: 0, reforged: Default::default() });
+    }
+    dir.write("war3map.doo", &doodads.to_bytes().unwrap());
+    let game = wc3_server::game::Lookup { roots: vec![dir.path().to_path_buf()], ..Default::default() }.open().0;
+    assert_eq!(helper_art(&game), Some(Helper { model: "Objects\\Cube.mdx".into(), scale: 0.4, alpha: 96.0 / 255.0 }));
+    let types = Types::load(&game);
+    let t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let draw = Draw { offset: [0.0, 0.0], ..crate::terrain::Draw::new(&t, &crate::terrain::Grounds { ids: vec![], blight: 0, cliff_ground: vec![] }, crate::terrain::tile_flags(&t), &|_| false, 0.0) };
+    let o = Objects::load(&game, &types, &draw);
+    let cubes = o.models.iter().find(|m| m.instances.get(13).is_some_and(|k| *k >= HELPER_KIND)).expect("the cubes");
+    let sizes: Vec<f32> = cubes.instances.chunks(INSTANCE).map(|i| i[4] * 128.0).collect();
+    assert_eq!(sizes, [0.4, 8.0, 0.4]);
+    let layer = &cubes.geosets[0].layers[0];
+    assert_eq!((layer.filter_mode, layer.alpha), (2, 96.0 / 255.0));
+    let down = [0.0, 0.0, -1.0];
+    let at = |x: f32, y: f32, helpers| o.hits([x, y, 30.0], down, helpers).iter().map(|t| t.index).collect::<Vec<_>>();
+    assert_eq!(at(1.0, 1.0, true), [0, 1], "the small one within the huge one");
+    assert_eq!(at(3.0, 1.0, true), [2, 1], "one whose model isn't there");
+    assert_eq!(at(1.6, 1.6, true), [1], "the huge one alone");
+    assert!(at(1.0, 1.0, false).is_empty(), "the cubes not shown");
 }

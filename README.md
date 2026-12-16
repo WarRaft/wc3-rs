@@ -2614,9 +2614,19 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   instance floats 16–17). The map's `vertR`/`G`/`B` by variation
   (`vertr01`...; version 1 `dvr2`). A layer is one-sided but with 0x10, as
   the game: a room's walls seen through from outside, a mirrored thing
-  (a negative scale) inside out. Picking (`Objects::pick`): the box first, then
+  (a negative scale) inside out. Picking (`Objects::hits`): the box first, then
   a doodad's or destructable's triangles (through an arch's opening what's
-  behind is met), a unit's or item's box. A double click (Select): a
+  behind is met), a unit's or item's box, a click helper's cube; nearest
+  first, but the smaller ones within it before it. A click again at the
+  same place (the camera not moved) picks the next there, inner to outer,
+  then the first again (`Pick`'s `after`; the bar says `2 of 5 here`); a
+  double click doesn't go on to the next.
+  **Click helpers** (layer K, on as World Editor has them): WE's cube
+  (`UI\WorldEditData.txt` `ClickHelper`, `ClickHelperScale` 0.4,
+  `ClickHelperColor`'s alpha) for the types with `useClickHelper` and, ours,
+  whatever has no mesh or whose model isn't found; scaled with its thing,
+  never under its size at scale 1; an instance of one has `HELPER_KIND`
+  added to its kind. A double click (Select): a
   window by the mouse with where it stands (X, Y, Z, facing, scale) and
   Object Editor: its type picked there (the thing's `type`, `type_list`
   texts); e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]

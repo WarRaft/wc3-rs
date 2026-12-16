@@ -225,10 +225,13 @@ const EditorProtocol = (() => {
 
     const encode = {
         hello: () => new Writer().frame(KIND.HELLO),
-        /** A ray from the camera: origin and direction (cells, layers). */
-        pick(origin, dir) {
+        /** A ray from the camera: origin and direction (cells, layers); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first. */
+        pick(origin, dir, helpers, after = null) {
             const w = new Writer()
             for (const v of [...origin, ...dir]) w.f32(v)
+            w.u8((helpers ? 1 : 0) | (after ? 2 : 0))
+            w.u8(after?.file ?? 0)
+            w.u32(after?.index ?? 0)
             return w.frame(KIND.PICK)
         },
         /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), shape ('circle' | 'square' | 'diamond')}. */
@@ -680,7 +683,7 @@ const EditorProtocol = (() => {
                 m.text = r.string()
                 const on = r.u8() !== 0
                 const p = [r.f32(), r.f32(), r.f32()]
-                return {...m, ground: on ? p : null}
+                return {...m, ground: on ? p : null, nth: r.u32(), count: r.u32()}
             }
             case KIND.OBJECT_LIST_ANSWER:
                 return {kind: 'objectList', objectKind: r.u8(), objects: r.list(r => ({id: r.string(), name: r.string(), group: r.string(), state: r.u8(), icon: r.string(), race: r.string()}))}

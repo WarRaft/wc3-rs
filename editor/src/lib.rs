@@ -256,8 +256,8 @@ impl Editor {
                     }
                 }
             }
-            ClientMsg::Pick { origin, dir } => {
-                let picked = session.as_ref().map(|s| s.pick(origin, dir)).unwrap_or_default();
+            ClientMsg::Pick { origin, dir, helpers, after } => {
+                let picked = session.as_ref().map(|s| s.pick(origin, dir, helpers, after)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
             edit => {

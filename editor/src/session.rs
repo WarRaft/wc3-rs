@@ -3925,7 +3925,15 @@ impl Session {
                 }
             }
             "unit" | "item" | "destructable" => {
-                let Some(t) = self.objects.as_ref().and_then(|o| o.pick(origin, dir)) else { return answer(String::new(), format!("No {kind} there: click one.")) };
+                // One of the kind wanted, though it's behind another.
+                let met = self.objects.as_ref().map(|o| o.hits(origin, dir, true)).unwrap_or_default();
+                let wanted = |t: &&&crate::placed::Thing| match t.kind {
+                    w3abdhqtu_rs::Kind::Unit => kind == "unit" && t.id.to_string() != crate::placed::START_LOCATION,
+                    w3abdhqtu_rs::Kind::Item => kind == "item",
+                    w3abdhqtu_rs::Kind::Destructable => kind == "destructable",
+                    _ => false,
+                };
+                let Some(t) = met.iter().find(wanted).or(met.first()) else { return answer(String::new(), format!("No {kind} there: click one.")) };
                 let is = match t.kind {
                     w3abdhqtu_rs::Kind::Unit => "unit",
                     w3abdhqtu_rs::Kind::Item => "item",
@@ -3951,15 +3959,21 @@ impl Session {
         }
     }
 
-    /// What a ray from the camera meets first, said.
-    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3]) -> PickedMsg {
+    /// What a ray from the camera picks, said: the first of
+    /// [`hits`](crate::placed::Objects::hits) (with the click `helpers` if
+    /// they're shown), or the one after thing `after` (its file, index)
+    /// when that's there, the first again after the last.
+    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)>) -> PickedMsg {
         let ground = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir));
         // ` · in Region A, Region B`, the regions over a point.
         let in_regions = |x: f32, y: f32| {
             let regions = self.overlays.as_ref().map(|o| o.regions_at(x, y)).unwrap_or_default();
             if regions.is_empty() { String::new() } else { format!(" · in {}", regions.join(", ")) }
         };
-        let Some(t) = self.objects.as_ref().and_then(|o| o.pick(origin, dir)) else {
+        let file_of = |t: &crate::placed::Thing| !matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) as u8;
+        let met = self.objects.as_ref().map(|o| o.hits(origin, dir, helpers)).unwrap_or_default();
+        let nth = after.and_then(|a| met.iter().position(|t| (file_of(t), t.index as u32) == a)).map_or(0, |i| (i + 1) % met.len());
+        let Some(t) = met.get(nth) else {
             // The ground: its point in the game's units, its regions.
             let Some(([x, y, z], d)) = ground.zip(self.drawn.as_ref()) else { return PickedMsg::default() };
             let (wx, wy, wz) = (d.offset[0] + x * 128.0, d.offset[1] + y * 128.0, z * 128.0);
@@ -3980,12 +3994,12 @@ impl Session {
             w3abdhqtu_rs::Kind::Item => "item".to_string(),
             _ => t.player.map_or("unit".to_string(), |p| format!("Player {}", p + 1)),
         };
-        let file = if matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) { "war3map.doo" } else { "war3mapUnits.doo" };
+        let file = if file_of(t) == 0 { "war3map.doo" } else { "war3mapUnits.doo" };
         PickedMsg {
             found: true,
             model: t.model as u32,
             instance: t.instance as u32,
-            file: if matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) { 0 } else { 1 },
+            file: file_of(t),
             index: t.index as u32,
             region: ground.and_then(|_| self.region_at(t.world[0], t.world[1])),
             text: format!(
@@ -3997,6 +4011,8 @@ impl Session {
                 in_regions(t.world[0], t.world[1])
             ),
             ground,
+            nth: nth as u32 + 1,
+            count: met.len() as u32,
         }
     }
 

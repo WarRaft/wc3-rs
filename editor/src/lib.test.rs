@@ -60,6 +60,6 @@ fn a_map_that_cant_open_is_an_error_message() {
 #[test]
 fn a_pick_before_the_map_is_open_meets_nothing() {
     let dir = TestDir::new("serve-pick");
-    let msgs = answers(dir.path(), &ClientMsg::Pick { origin: [0.0; 3], dir: [0.0, 0.0, -1.0] }.encode());
+    let msgs = answers(dir.path(), &ClientMsg::Pick { origin: [0.0; 3], dir: [0.0, 0.0, -1.0], helpers: true, after: None }.encode());
     assert_eq!(msgs, [ServerMsg::Picked(protocol::PickedMsg::default())]);
 }

@@ -254,6 +254,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <div class="help-head"><h2 id="help-title">Controls</h2></div>
   <dl class="help-keys">
     <dt>Click</dt><dd>Pick what's under it</dd>
+    <dt>Click again</dt><dd>The next thing at the same place, from the inner to the outer</dd>
     <dt>Shift + click</dt><dd>Pick more</dd>
     <dt>Drag</dt><dd>A box (of nothing picked, or with Shift); the things picked: move them</dd>
     <dt>Q / E</dt><dd>Turn the things picked</dd>

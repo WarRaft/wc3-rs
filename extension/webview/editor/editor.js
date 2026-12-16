@@ -184,10 +184,32 @@
         const r = canvas.getBoundingClientRect()
         const nx = ((e.clientX - r.left) / r.width) * 2 - 1
         const ny = 1 - ((e.clientY - r.top) / r.height) * 2
-        const {origin, dir} = camera.ray(nx, ny, r.width / r.height)
-        pickAdds = e.shiftKey
-        send(encode.pick(origin, dir))
+        clearTimeout(pickAgain)
+        // A double click's second: what the first picked stays.
+        if (e.detail > 1) return
+        // Again at the same place: the next one there, unless it's the
+        // first of a double click (on the one picked).
+        if (!e.shiftKey && samePick(nx, ny)) pickAgain = setTimeout(() => pickAt(nx, ny), 300)
+        else pickAt(nx, ny, e.shiftKey)
     })
+    let pickAgain = 0
+    /** The last click that picked: where in the view, the camera then. */
+    let lastPick = null
+    const cameraNow = () => JSON.stringify([camera.eye(), camera.direction])
+    function samePick(nx, ny) {
+        const r = canvas.getBoundingClientRect()
+        return !!selected && !group.length && !!lastPick && lastPick.camera === cameraNow()
+            && Math.abs(nx - lastPick.nx) * r.width / 2 < 4 && Math.abs(ny - lastPick.ny) * r.height / 2 < 4
+    }
+    /** What's at a point of the view (-1 to 1, y up) picked; at the last one, the next there (from the inner to the outer). */
+    function pickAt(nx, ny, adds = false) {
+        const r = canvas.getBoundingClientRect()
+        const {origin, dir} = camera.ray(nx, ny, r.width / r.height)
+        const after = !adds && samePick(nx, ny) ? selected : null
+        if (!after) lastPick = {nx, ny, camera: cameraNow()}
+        pickAdds = adds
+        send(encode.pick(origin, dir, show.helpers, after))
+    }
     canvas.addEventListener('mousedown', e => {
         if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
             document.activeElement.blur()
@@ -317,6 +339,7 @@
         {key: 'bounds', label: 'Bounds', icon: 'expand', code: 'KeyB', title: 'The camera\'s bounds and the playable area'},
         {key: 'minimap', label: 'Minimap', icon: 'map', code: 'KeyM'},
         {key: 'animate', label: 'Animate', icon: 'play', code: 'KeyN', title: 'What stands on the map moving'},
+        {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
         {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyH'},
         {key: 'fog', label: 'Fog', icon: 'smog', code: 'KeyF'},
         {key: 'cycle', label: 'Day cycle', icon: 'sun', code: 'KeyT', title: 'The time of day going round'},
@@ -330,7 +353,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, animate: true, shadows: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, animate: true, helpers: true, shadows: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -338,7 +361,10 @@
     const toggles = $('toggles')
     function applyShow() {
         if (terrain) terrain.show = {pathing: show.pathing, regions: show.regions, destructables: show.destructables}
-        if (objects) objects.animate = show.animate
+        if (objects) {
+            objects.animate = show.animate
+            objects.helpers = show.helpers
+        }
         camera.game = !!show.gameCamera
         $('minimap').hidden = !show.minimap
         placeMinimap()
@@ -1381,7 +1407,7 @@
         if ($('thing-popup').hidden) return
         const t = thing && selected && thing.file === selected.file && thing.index === selected.index ? thing : null
         if (!selected) return closeThingPopup()
-        $('thing-popup-title').textContent = $('status').textContent || 'Thing'
+        $('thing-popup-title').textContent = $('status').textContent.replace(/ · \d+ of \d+ here .*$/, '') || 'Thing'
         const values = new Map(t?.fields ?? [])
         for (const f of popupFields) {
             f.row.hidden = !values.has(f.name)
@@ -2043,8 +2069,9 @@
                 }
                 askThing()
             }
-            $('status').textContent = group.length ? `${picks().length} picked together` : msg.found ? msg.text : ''
-            vscode.postMessage({type: 'picked', text: group.length ? $('status').textContent : msg.found ? msg.text : ''})
+            const there = msg.count > 1 ? ` · ${msg.nth} of ${msg.count} here (click again: the next)` : ''
+            $('status').textContent = group.length ? `${picks().length} picked together` : msg.found ? msg.text + there : ''
+            vscode.postMessage({type: 'picked', text: $('status').textContent})
         } else if (msg.kind === 'constants') {
             ;[constantsPanel, skinPanel][msg.book]?.setAll(msg.custom, msg.fields)
         } else if (msg.kind === 'info') {
@@ -2350,8 +2377,7 @@
             // mouse's: two clicks, then the double click. For the tests.
             const r = canvas.getBoundingClientRect()
             const at = {clientX: r.left + (msg.x + 1) / 2 * r.width, clientY: r.top + (1 - msg.y) / 2 * r.height, bubbles: true}
-            canvas.dispatchEvent(new MouseEvent('click', at))
-            canvas.dispatchEvent(new MouseEvent('click', at))
+            for (const detail of [1, 2]) canvas.dispatchEvent(new MouseEvent('click', {...at, detail}))
             canvas.dispatchEvent(new MouseEvent('dblclick', at))
         } else if (msg.type === 'thingPopupObject') {
             // The thing's window's Object Editor button: for the tests.
@@ -2503,10 +2529,7 @@
         } else if (msg.type === 'click') {
             // A click at a point of the view (-1 to 1, y up), as the mouse
             // would: for the tests.
-            const r = canvas.getBoundingClientRect()
-            const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            pickAdds = !!msg.shift
-            send(encode.pick(origin, dir))
+            pickAt(msg.x, msg.y, !!msg.shift)
         } else if (msg.type === 'restarted') {
             $('message').hidden = true
             send(encode.hello())

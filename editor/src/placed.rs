@@ -19,7 +19,7 @@
 //! `ReplaceableTextures\TeamColor\TeamColor<nn>.blp`). A doodad stands at
 //! its height, a unit or item on the ground (or the water) under it.
 //!
-//! [`Objects::pick`] says what a ray from the camera meets first: each
+//! [`Objects::hits`] says what a ray from the camera meets first: each
 //! thing's box (its model's vertices), turned and scaled as it stands.
 
 use std::collections::HashMap;
@@ -46,6 +46,8 @@ pub struct Thing {
     pub world: [f32; 3],
     pub model: usize,
     pub instance: usize,
+    /// Its click helper's instance in [`Objects::helper`]'s model.
+    pub helper: Option<usize>,
 }
 
 /// What a map places, drawn.
@@ -65,7 +67,39 @@ pub struct Objects {
     start_location: Option<Option<String>>,
     /// How a random object is drawn ([`random_art`]), once read.
     random: Option<RandomArt>,
+    /// The click helpers' model ([`Helper`]), once read.
+    helper: Option<Option<usize>>,
+    /// The helpers' scale, once read.
+    helper_scale: f32,
+    /// The model of things whose own isn't there: nothing.
+    nothing: Option<usize>,
 }
+
+/// World Editor's click helper (`UI\WorldEditData.txt`): the cube by which
+/// a thing with nothing to click is picked and moved. Its model
+/// (`[WorldEditArt]` `ClickHelper`), scale and alpha (`ClickHelperScale`,
+/// `ClickHelperColor`: alpha, red, green, blue).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Helper {
+    pub model: String,
+    pub scale: f32,
+    pub alpha: f32,
+}
+
+/// [`Helper`] as the game's files say; none without its model.
+pub fn helper_art(game: &Game) -> Option<Helper> {
+    let doc = bni_rs::parse(&game.read_patched("UI\\WorldEditData.txt")?);
+    let value = |key: &str| doc.sections.iter().flat_map(|s| &s.items).find(|i| i.key.as_ref().is_some_and(|k| k.text.trim().eq_ignore_ascii_case(key))).map(|i| i.value_text().trim().to_string());
+    Some(Helper {
+        model: world_edit_art(game, "ClickHelper")?,
+        scale: value("ClickHelperScale").and_then(|v| v.parse().ok()).unwrap_or(0.4),
+        alpha: value("ClickHelperColor").and_then(|v| v.split(',').next()?.trim().parse::<f32>().ok()).unwrap_or(96.0) / 255.0,
+    })
+}
+
+/// What a click helper's instance has added to its thing's kind (the
+/// instance's float 13).
+pub const HELPER_KIND: f32 = 4.0;
 
 /// A start location's type id in `war3mapUnits.doo`.
 pub const START_LOCATION: &str = "sloc";
@@ -484,12 +518,16 @@ impl Objects {
                     m
                 }
             };
-            let Some(model) = model else {
+            let model = model.unwrap_or_else(|| {
                 if !missing.contains(&place.paths[0]) {
                     missing.push(place.paths[0].clone());
                 }
-                continue;
-            };
+                // Nothing drawn, but there: its click helper.
+                *self.nothing.get_or_insert_with(|| {
+                    self.models.push(Model::default());
+                    self.models.len() - 1
+                })
+            });
             let [x, y] = [(place.world[0] - draw.offset[0]) / 128.0, (place.world[1] - draw.offset[1]) / 128.0];
             let z = if place.on_ground { ground_at(draw, x, y) } else { place.world[2] / 128.0 };
             let team = match place.player {
@@ -505,61 +543,150 @@ impl Objects {
             let s = place.scale.map(|v| v / 128.0);
             let [about_y, about_x] = tilt(types, draw, place.kind, &place.id.to_string(), [x, y], place.angle);
             m.instances.extend([x, y, z, place.angle, s[0], s[1], s[2], place.tint[0], place.tint[1], place.tint[2], team[0], team[1], team[2], kind, place.index as f32, 0.0, about_y, about_x, 0.0, 0.0]);
-            self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance });
+            // World Editor's for the types that say so; here for all with no
+            // mesh too (a light, an effect).
+            let wants = !has_mesh(m) || types.number(place.kind, &place.id.to_string(), "useClickHelper").is_some_and(|v| v != 0.0);
+            let cube = if wants { self.helper_model(game) } else { None };
+            let helper = cube.map(|cube| {
+                // As big as its thing, never smaller than World Editor's
+                // of one not scaled.
+                let size = place.scale.map(|v| self.helper_scale * v.abs().max(1.0) / 128.0);
+                let m = &mut self.models[cube];
+                m.instances.extend([x, y, z, place.angle, size[0], size[1], size[2], 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, kind + HELPER_KIND, place.index as f32, 0.0, about_y, about_x, 0.0, 0.0]);
+                m.instances.len() / INSTANCE - 1
+            });
+            self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance, helper });
         }
         if !missing.is_empty() {
             self.notes.push(format!("Models not in the game's files or the roots: {}", missing.join(", ")));
         }
     }
 
-    /// What the ray from `origin` along `dir` (cells, layers) meets
-    /// first: a doodad or a destructable by its model's triangles (a
-    /// wall's arch doesn't hide what's seen through it), a unit or an
-    /// item by its model's box (easier to hit); the box first for each.
+    /// The click helpers' model, read the first time (none: the game's
+    /// files haven't it).
+    fn helper_model(&mut self, game: &Game) -> Option<usize> {
+        if let Some(known) = self.helper {
+            return known;
+        }
+        let found = helper_art(game).and_then(|h| {
+            let (path, bytes) = read_model(game, &h.model)?;
+            let mut m = load_model(&path, &bytes, None, game, &mut self.textures, &mut self.texture_of);
+            // Seen through, and as bright in the dark.
+            for l in m.geosets.iter_mut().flat_map(|g| &mut g.layers) {
+                (l.filter_mode, l.shading, l.alpha) = (2, l.shading | 1, h.alpha);
+            }
+            self.helper_scale = h.scale;
+            self.models.push(m);
+            Some(self.models.len() - 1)
+        });
+        self.helper = Some(found);
+        found
+    }
+
+    /// What the ray from `origin` along `dir` (cells, layers) picks first:
+    /// [`hits`](Self::hits)' first.
     pub fn pick(&self, origin: [f32; 3], dir: [f32; 3]) -> Option<&Thing> {
-        let mut best: Option<(f32, &Thing)> = None;
-        for t in &self.things {
-            let m = &self.models[t.model];
-            let i = &m.instances[t.instance * INSTANCE..][..INSTANCE];
-            // Into the model's space: moved, turned back, scaled back.
-            let turn = turn(i[3], i[16], i[17]);
-            let local = |v: [f32; 3], point: bool| -> [f32; 3] {
-                let v = if point { [v[0] - i[0], v[1] - i[1], v[2] - i[2]] } else { v };
-                // The turn's transpose: its inverse.
-                let back = |k: usize| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2];
-                [back(0) / i[4], back(1) / i[5], back(2) / i[6]]
-            };
-            let (o, d) = (local(origin, true), local(dir, false));
-            let mut near = f32::NEG_INFINITY;
-            let mut far = f32::INFINITY;
-            for k in 0..3 {
-                if d[k].abs() < 1e-9 {
-                    if o[k] < m.min[k] || o[k] > m.max[k] {
-                        far = f32::NEG_INFINITY;
+        self.hits(origin, dir, true).into_iter().next()
+    }
+
+    /// All the ray meets, in the order clicks pick them: the nearest, but
+    /// before it the smaller ones within it (a big thing's helper or a
+    /// unit's box hides nothing inside it). A doodad or a destructable is
+    /// met by its model's triangles (a wall's arch doesn't hide what's seen
+    /// through it), a unit or an item by its model's box (easier to hit);
+    /// with `helpers` (shown) by its click helper too.
+    pub fn hits(&self, origin: [f32; 3], dir: [f32; 3], helpers: bool) -> Vec<&Thing> {
+        struct Hit<'a> {
+            near: f32,
+            far: f32,
+            /// Its box's, in cells.
+            volume: f32,
+            thing: &'a Thing,
+        }
+        let mut met: Vec<Hit> = Vec::new();
+        for thing in &self.things {
+            let m = &self.models[thing.model];
+            if has_mesh(m) || (thing.helper.is_none() && m.min != m.max) {
+                let met_at = Ray::into(origin, dir, m, thing.instance);
+                if let Some((near, far)) = met_at.within(m) {
+                    let at = if matches!(thing.kind, Kind::Doodad | Kind::Destructable) && has_mesh(m) {
+                        // The ray's parameter is the same in the model's space.
+                        triangles_hit(m, met_at.origin, met_at.dir).map(|at| (at, at))
+                    } else {
+                        Some((near, far))
+                    };
+                    if let Some((near, far)) = at {
+                        met.push(Hit { near, far, volume: met_at.volume(m), thing });
                     }
-                    continue;
                 }
-                let (a, b) = ((m.min[k] - o[k]) / d[k], (m.max[k] - o[k]) / d[k]);
-                near = near.max(a.min(b));
-                far = far.min(a.max(b));
             }
-            if far < near.max(0.0) || best.is_some_and(|(t0, _)| near.max(0.0) >= t0) {
-                continue;
-            }
-            let at = if matches!(t.kind, Kind::Doodad | Kind::Destructable) && m.geosets.iter().any(|g| !g.indices.is_empty()) {
-                // The ray's parameter is the same in the model's space.
-                match triangles_hit(m, o, d) {
-                    Some(at) => at,
-                    None => continue,
+            if let (true, Some(i), Some(Some(cube))) = (helpers, thing.helper, self.helper) {
+                let m = &self.models[cube];
+                let ray = Ray::into(origin, dir, m, i);
+                if let Some((near, far)) = ray.within(m) {
+                    met.push(Hit { near, far, volume: ray.volume(m), thing });
                 }
-            } else {
-                near.max(0.0)
-            };
-            if best.is_none_or(|(t0, _)| at < t0) {
-                best = Some((at, t));
             }
         }
-        best.map(|(_, t)| t)
+        met.sort_by(|a, b| a.near.total_cmp(&b.near));
+        let mut out: Vec<&Thing> = Vec::new();
+        while let Some(first) = met.first() {
+            let far = first.far;
+            let next = (0..met.len()).filter(|&i| met[i].near <= far).min_by(|&a, &b| met[a].volume.total_cmp(&met[b].volume)).unwrap_or(0);
+            let thing = met.remove(next).thing;
+            if !out.iter().any(|t| std::ptr::eq(*t, thing)) {
+                out.push(thing);
+            }
+        }
+        out
+    }
+}
+
+/// Does the model have a triangle to draw (and click)?
+fn has_mesh(m: &Model) -> bool {
+    m.geosets.iter().any(|g| !g.indices.is_empty())
+}
+
+/// A ray in a model's space: moved, turned back and scaled back as its
+/// instance is.
+struct Ray {
+    origin: [f32; 3],
+    dir: [f32; 3],
+    scale: [f32; 3],
+}
+
+impl Ray {
+    fn into(origin: [f32; 3], dir: [f32; 3], m: &Model, instance: usize) -> Ray {
+        let i = &m.instances[instance * INSTANCE..][..INSTANCE];
+        let turn = turn(i[3], i[16], i[17]);
+        let back = |v: [f32; 3]| -> [f32; 3] {
+            // The turn's transpose: its inverse.
+            let k = |k: usize| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2];
+            [k(0) / i[4], k(1) / i[5], k(2) / i[6]]
+        };
+        Ray { origin: back([origin[0] - i[0], origin[1] - i[1], origin[2] - i[2]]), dir: back(dir), scale: [i[4], i[5], i[6]] }
+    }
+
+    /// Where along the ray it's in the model's box, from 0 on.
+    fn within(&self, m: &Model) -> Option<(f32, f32)> {
+        let (mut near, mut far) = (0f32, f32::INFINITY);
+        for k in 0..3 {
+            let (o, d) = (self.origin[k], self.dir[k]);
+            if d.abs() < 1e-9 {
+                if o < m.min[k] || o > m.max[k] {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((m.min[k] - o) / d, (m.max[k] - o) / d);
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+        }
+        (far >= near).then_some((near, far))
+    }
+
+    fn volume(&self, m: &Model) -> f32 {
+        (0..3).map(|k| ((m.max[k] - m.min[k]) * self.scale[k]).abs()).product()
     }
 }
 

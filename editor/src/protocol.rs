@@ -23,7 +23,7 @@
 //! | kind | message | body |
 //! |------|---------|------|
 //! | 1 | `Hello` | nothing: the page (re)loaded; answered by `Map` or `Error` |
-//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers); answered by `Picked` |
+//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index; answered by `Picked` |
 //! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` shape (0 circle, 1 square, 2 diamond); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
 //! | 4 | `StrokeEnd` | the mouse let go; answered by `State` |
 //! | 5 | `Undo` | answered by what changed and `State` |
@@ -242,7 +242,7 @@ pub enum ClientMsg {
     /// Kind 1.
     Hello,
     /// Kind 2.
-    Pick { origin: [f32; 3], dir: [f32; 3] },
+    Pick { origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)> },
     /// Kind 3.
     Brush { start: bool, origin: [f32; 3], dir: [f32; 3], brush: crate::edit::Brush },
     /// Kind 4.
@@ -515,6 +515,9 @@ pub struct PickedMsg {
     pub region: Option<u32>,
     pub text: String,
     pub ground: Option<[f32; 3]>,
+    /// Which of the things there it is (from 1), and how many there are.
+    pub nth: u32,
+    pub count: u32,
 }
 
 /// Kind 150's body: `u8` the kind (`objdata::KINDS`), its objects: a list
@@ -739,7 +742,11 @@ impl ClientMsg {
         let mut r = Reader { buf: body };
         Ok(match kind {
             kind::HELLO => Some(ClientMsg::Hello),
-            kind::PICK => Some(ClientMsg::Pick { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::PICK => {
+                let (origin, dir) = ([r.f32()?, r.f32()?, r.f32()?], [r.f32()?, r.f32()?, r.f32()?]);
+                let (flags, file, index) = (r.u8()?, r.u8()?, r.u32()?);
+                Some(ClientMsg::Pick { origin, dir, helpers: flags & 1 != 0, after: (flags & 2 != 0).then_some((file, index)) })
+            }
             kind::BRUSH => {
                 let start = r.u8()? != 0;
                 let tool = crate::edit::TOOLS.get(r.u8()? as usize).copied().ok_or_else(|| DecodeError("no such tool".into()))?;
@@ -858,8 +865,12 @@ impl ClientMsg {
         let mut w = Writer::default();
         let kind = match self {
             ClientMsg::Hello => kind::HELLO,
-            ClientMsg::Pick { origin, dir } => {
+            ClientMsg::Pick { origin, dir, helpers, after } => {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
+                w.u8(*helpers as u8 | (after.is_some() as u8) << 1);
+                let (file, index) = after.unwrap_or_default();
+                w.u8(file);
+                w.u32(index);
                 kind::PICK
             }
             ClientMsg::Brush { start, origin, dir, brush } => {
@@ -1246,6 +1257,8 @@ impl ServerMsg {
                 w.string(&p.text);
                 w.u8(p.ground.is_some() as u8);
                 p.ground.unwrap_or_default().iter().for_each(|v| w.f32(*v));
+                w.u32(p.nth);
+                w.u32(p.count);
                 kind::PICKED
             }
             ServerMsg::ObjectList(m) => {
@@ -1657,7 +1670,7 @@ impl ServerMsg {
                 let (region, text) = (Some(r.u32()?).filter(|r| *r != u32::MAX), r.string()?);
                 let on = r.u8()? != 0;
                 let p = [r.f32()?, r.f32()?, r.f32()?];
-                ServerMsg::Picked(PickedMsg { found, model, instance, file, index, region, text, ground: on.then_some(p) })
+                ServerMsg::Picked(PickedMsg { found, model, instance, file, index, region, text, ground: on.then_some(p), nth: r.u32()?, count: r.u32()? })
             }
             kind::OBJECT_LIST_ANSWER => ServerMsg::ObjectList(ObjectListMsg { kind: r.u8()?, objects: r.list(|r| Ok((r.string()?, r.string()?, r.string()?, r.u8()?, r.string()?, r.string()?)))? }),
             kind::OBJECT_FIELDS => {

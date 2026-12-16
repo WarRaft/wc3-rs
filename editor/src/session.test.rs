@@ -305,7 +305,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     s.region_rename(0, "Spawn");
     assert!(matches!(s.region_rename(0, " ").last(), Some(ServerMsg::State(st)) if st.message.contains("needs a name")));
     // A click on the ground in it says it.
-    let picked = s.pick([1.0, 0.5, 9.0], down);
+    let picked = s.pick([1.0, 0.5, 9.0], down, true, None);
     assert_eq!(picked.region, Some(0));
     assert!(picked.text.contains("in Spawn"), "{}", picked.text);
     // Pathing: no building painted where the brush is.
@@ -803,11 +803,11 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     // Its lists as text: a hero's inventory, abilities, drops; a
     // destructable's drops; read back, or said.
     let texts = |s: &Session, file, index| s.thing(file, index).texts.into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ");
-    assert_eq!(texts(&s, 1, 1), "items=,,,,, abilities= drops= script_name=gg_unit_Hpal_0001");
-    assert_eq!(texts(&s, 1, 0), "abilities= drops= script_name=gg_unit_hfoo_0000");
-    assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001");
-    assert_eq!(texts(&s, 0, 0), "", "a doodad has none");
-    assert_eq!(texts(&s, 1, 3), "script_name=gg_item_ratc_0003", "an item: its name alone");
+    assert_eq!(texts(&s, 1, 1), "items=,,,,, abilities= drops= script_name=gg_unit_Hpal_0001 type=Hpal type_list=units");
+    assert_eq!(texts(&s, 1, 0), "abilities= drops= script_name=gg_unit_hfoo_0000 type=hfoo type_list=units");
+    assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
+    assert_eq!(texts(&s, 0, 0), "type=LTrc type_list=doodads", "a doodad: its type alone");
+    assert_eq!(texts(&s, 1, 3), "script_name=gg_item_ratc_0003 type=ratc type_list=items", "an item: its name and type alone");
     assert_eq!(said(s.thing_set_text(1, 1, "items", "ratc,,ckng")), "");
     assert_eq!(said(s.thing_set_text(1, 1, "abilities", "AHhb:2:0,AHds:1:1")), "");
     assert_eq!(said(s.thing_set_text(1, 0, "drops", "ratc:50,ckng:50;sreg:100")), "");
@@ -816,11 +816,11 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert!(said(s.thing_set_text(1, 1, "abilities", "AHhb:0")).contains("a level from 1"));
     assert!(said(s.thing_set_text(1, 1, "items", "toolong")).contains("isn't an id"));
     assert!(said(s.thing_set_text(1, 0, "items", "ratc")).contains("has no items"));
-    assert_eq!(texts(&s, 1, 1), "items=ratc,,ckng,,, abilities=AHhb:2:0,AHds:1:1 drops= script_name=gg_unit_Hpal_0001");
-    assert_eq!(texts(&s, 1, 0), "abilities= drops=ratc:50,ckng:50;sreg:100 script_name=gg_unit_hfoo_0000");
-    assert_eq!(texts(&s, 0, 1), "drops=ratc:25 script_name=gg_dest_LTbr_0001");
+    assert_eq!(texts(&s, 1, 1), "items=ratc,,ckng,,, abilities=AHhb:2:0,AHds:1:1 drops= script_name=gg_unit_Hpal_0001 type=Hpal type_list=units");
+    assert_eq!(texts(&s, 1, 0), "abilities= drops=ratc:50,ckng:50;sreg:100 script_name=gg_unit_hfoo_0000 type=hfoo type_list=units");
+    assert_eq!(texts(&s, 0, 1), "drops=ratc:25 script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     s.undo(false);
-    assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001");
+    assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     // A random unit and a random item: how they're random.
     s.place(2, "uDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
     s.place(3, "iDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
