@@ -1543,6 +1543,28 @@ kbd {
     transform-origin: 0 50%;
     pointer-events: none;
 }
+.thing-popup-choice {
+    flex: 1;
+    display: flex;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 5px;
+    background: var(--vscode-input-background);
+}
+.thing-popup-choice button {
+    flex: 1;
+    padding: 4px 6px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    font: inherit;
+    cursor: pointer;
+}
+.thing-popup-choice button.on {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
 .thing-popup-link {
     flex: none;
     width: 26px;

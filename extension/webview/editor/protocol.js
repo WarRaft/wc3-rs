@@ -442,8 +442,8 @@ const EditorProtocol = (() => {
             return w.frame(KIND.GROUP_MOVE)
         },
         /**
-         * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians `around` their common centre or in place, a
-         * doodad's scale times `scale`; from where they were at the `start`.
+         * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians, a
+         * doodad's scale times `scale`, `around` their common centre or each in place; from where they were at the `start`.
          */
         groupShift(start, things, by, turn, around, scale) {
             const w = new Writer()

@@ -3529,8 +3529,11 @@ impl Session {
 
     /// Things shifted by numbers: each moved `by` (z a doodad's only: a
     /// unit stands where its ground is), turned by `turn` radians,
-    /// `around` their common centre (the mean of where they stand: a turn
-    /// leaves it there) or each in place, a doodad's scale times `scale`; all from where they were at the
+    /// a doodad's scale times `scale`; `around` their common centre (the
+    /// mean of where they stand: a turn leaves it there; the height from
+    /// the ground there, or the lowest doodad if it's over it: what stands
+    /// on the ground stays on it, whatever is buried) or each in
+    /// place. Around it, `scale` is along the map's axes; all from where they were at the
     /// first (`start`), the next ones in its undo.
     pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3]) -> Vec<ServerMsg> {
         if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
@@ -3551,12 +3554,14 @@ impl Session {
         let files: Vec<u8> = was.iter().map(|t| t.0).collect();
         let mean = |v: fn(&doo_rs::Placement) -> f32| was.iter().map(|t| v(&t.2) as f64).sum::<f64>() / was.len().max(1) as f64;
         let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
+        let bottom = was.iter().filter(|t| t.0 == 0).map(|t| t.2.z).fold(f32::INFINITY, f32::min);
+        let bottom = self.ground_z(cx as f32, cy as f32).map_or(bottom, |z| z.max(bottom));
         let (sin, cos) = (turn as f64).sin_cos();
         let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
             for (file, index, was) in was {
                 let p = placement(f, file, index)?;
-                let (x, y) = if around && turn != 0.0 {
-                    let (dx, dy) = (was.x as f64 - cx, was.y as f64 - cy);
+                let (x, y) = if around && (turn != 0.0 || scale != [1.0; 3]) {
+                    let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
                     ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
                 } else {
                     (was.x, was.y)
@@ -3564,8 +3569,15 @@ impl Session {
                 (p.x, p.y) = (x + by[0], y + by[1]);
                 p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
                 if file == 0 {
-                    p.z = was.z + by[2];
-                    p.scale = std::array::from_fn(|i| was.scale[i] * scale[i]);
+                    p.z = by[2] + if around { bottom + (was.z - bottom) * scale[2] } else { was.z };
+                    // The map's axes in the doodad's own, as it's turned.
+                    let own = if around && scale[0] != scale[1] {
+                        let (s, c) = was.angle.sin_cos();
+                        [(scale[0] * c).hypot(scale[1] * s), (scale[0] * s).hypot(scale[1] * c), scale[2]]
+                    } else {
+                        scale
+                    };
+                    p.scale = std::array::from_fn(|i| was.scale[i] * own[i]);
                 }
             }
             Ok(())

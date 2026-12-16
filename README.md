@@ -2644,9 +2644,10 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   what's typed is added to where each is (`GroupShift`, a doodad's scale times it), live, from where they were when the
   typing began, zeros again on Enter or leaving the field, one undo;
   none, it says so. Several are turned (Alt and a drag, the dial, a number,
-  Q/E) around their common centre, the mean of where they stand (a
-  doodad's z stays), or each in place: the button by the dial
-  (`show.turnAround`). e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
+  Q/E) and scaled around their common centre, the mean of where they stand,
+  or each in place (`show.around`, the window's choice). Around it: a turn
+  leaves a doodad's z; a scale's height is from the ground there, or the lowest
+  doodad if it's over it, its x and y the map's axes (taken into each doodad's own); units only move. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its

@@ -1470,6 +1470,14 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s), was);
+    // Scaled around it: twice as far apart along x, the doodad (facing 270: its own y along the map's x) with it, its height its own.
+    s.group_shift(true, &both, [0.0; 3], 0.0, true, [2.0, 1.0, 3.0]);
+    let (d, u) = full(&s);
+    assert!((d.x - (mx + (d0.x - mx) * 2.0)).abs() < 1e-3 && (u.x - (mx + (u0.x - mx) * 2.0)).abs() < 1e-3 && d.y == d0.y && d.z == d0.z, "{d:?} {u:?}");
+    assert!((d.scale[0] - d0.scale[0]).abs() < 1e-5 && (d.scale[1] - d0.scale[1] * 2.0).abs() < 1e-5 && d.scale[2] == d0.scale[2] * 3.0 && u.scale == u0.scale);
+    s.stroke_end();
+    s.undo(false);
+    assert_eq!(at(&s), was);
     // Turned in a drag of two steps: one undo.
     s.group_shift(true, &both, [0.0; 3], 1.0, false, [1.0; 3]);
     s.group_shift(false, &both, [0.0; 3], 1.0, false, [1.0; 3]);
