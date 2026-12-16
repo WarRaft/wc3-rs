@@ -116,7 +116,7 @@ pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, S
 /// `/usr/local/bin` or `/opt/homebrew/bin`, else our own place for it,
 /// `~/Library/Application Support/wc3/wc3-run` (macOS) or
 /// `~/.local/share/wc3/wc3-run`: where wc3-launcher leaves a script that
-/// runs its own with its settings (its `tools.rs`).
+/// runs the game by the launcher, with its settings (its `tools.rs`).
 pub fn find_wc3_run(home: &Path, macos: bool) -> Option<PathBuf> {
     find_tool("wc3-run", "WC3_RUN", home, macos)
 }
