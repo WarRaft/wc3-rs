@@ -29,3 +29,7 @@ palette), white or lighter parts for detail.
 Each is a language's icon in `package.json` (`contributes.languages`), so
 VS Code shows it for the file whatever icon theme is on; a kind the
 extension doesn't read is a language only for its icon.
+
+`test-map-light.svg` and `test-map-dark.svg` are no file's: Test Map's green
+triangle over the tabs, drawn by hand (`make.py` doesn't write them); on our
+pages it is `.test-map` (`webview/kit.css`).

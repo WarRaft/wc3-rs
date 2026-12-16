@@ -35,6 +35,12 @@
     white-space: pre-line;
 }
 
+/* Test Map's triangle, on any page: green, as VS Code's own start
+   (`icons/test-map-*.svg` on its tabs). */
+.test-map {
+    color: var(--vscode-debugIcon-startForeground, #89d185);
+}
+
 /* What a page waits for (`saidWhileBusy`): over its bottom, taking no room. */
 .kit-busy {
     position: absolute;

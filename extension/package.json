@@ -240,13 +240,16 @@
         "command": "wc3.build",
         "title": "Build Map…",
         "category": "WC3",
-        "icon": "$(play)"
+        "icon": "$(tools)"
       },
       {
         "command": "wc3.testMap",
         "title": "Test Map",
         "category": "WC3",
-        "icon": "$(debug-start)"
+        "icon": {
+          "light": "./icons/test-map-light.svg",
+          "dark": "./icons/test-map-dark.svg"
+        }
       },
       {
         "command": "wc3.editUi",
@@ -894,7 +897,7 @@
         {
           "command": "wc3.testMap",
           "when": "wc3.inProject && resourceScheme == file",
-          "group": "navigation"
+          "group": "navigation@-1"
         },
         {
           "command": "wc3.editUi",

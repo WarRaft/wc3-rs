@@ -353,7 +353,7 @@
         {key: 'bounds', label: 'Bounds', icon: 'expand', code: 'KeyB', title: 'The camera\'s bounds and the playable area'},
         {key: 'minimap', label: 'Minimap', icon: 'map', code: 'KeyM'},
         {key: 'selection', label: 'Selection', icon: 'arrow-pointer', code: 'KeyI', title: 'What\'s picked: where it stands, its facing and scale; several things: moved, turned, scaled together'},
-        {key: 'animate', label: 'Animate', icon: 'play', code: 'KeyN', title: 'What stands on the map moving'},
+        {key: 'animate', label: 'Animate', icon: 'film', code: 'KeyN', title: 'What stands on the map moving'},
         {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
         {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyH'},
         {key: 'lamps', label: 'Lights', icon: 'lightbulb', code: 'KeyL', title: 'The lights of the models placed: torches, lamps, light sources'},

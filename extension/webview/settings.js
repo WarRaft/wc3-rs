@@ -115,7 +115,7 @@
         const ok = !!t.launch
         const what = t.runner === 'wc3-run' ? 'wc3-run (the original Game.dll, no Wine)' : t.runner === 'reforged' ? 'Reforged itself' : t.runner === 'command' ? 'the project\'s command' : 'the game itself'
         return h('section', {class: 'card test'},
-            h('h2', {}, icon('play'), ' Test Map'),
+            h('h2', {}, icon('play test-map'), ' Test Map'),
             h('div', {class: 'facts'},
                 h('div', {}, h('span', {class: 'label'}, 'Game'), t.game ? h('code', {}, t.game) : h('span', {class: 'bad'}, 'not chosen')),
                 t.version && h('div', {}, h('span', {class: 'label'}, 'Version'), h('code', {}, t.version)),
@@ -123,7 +123,7 @@
             ok ? h('p', {class: 'good'}, icon('circle-check'), ' Ready.') : h('p', {class: 'bad'}, icon('circle-xmark'), ` ${t.error}`),
             h('div', {class: 'buttons'},
                 button(t.game ? 'Choose Another Folder…' : 'Choose the Game Folder…', () => send({type: 'chooseGame'}), ['folder-open']),
-                ok && button('Test Map', () => send({type: 'test'}), ['play', '', 'primary'])),
+                ok && button('Test Map', () => send({type: 'test'}), ['play test-map'])),
             state.said && h('p', {class: 'muted'}, state.said))
     }
 
