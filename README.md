@@ -3084,7 +3084,7 @@ strict=error              // a group: every rule of it
 | group | rules | for |
 |---|---|---|
 | `strict` | `implicit-signature`, `implicit-keyword`, `merged-function`, `function-overload`, `call-before-declaration`, `declaration-after-function`, `global-outside-globals`, `local-after-statement`, `reserved-name` (off in jass-vm: a build handles them); `missing-return`, `hidden-type`, `uninitialized-variable`, `return-conversion`, `constant-function`, `recursive-local`, `native-as-code`, `too-many-arguments`, `unsafe-in-globals`, `code-array`, `array-initializer`, `constant-without-value` (on: mistakes in any JASS) | what breaks the game compiling or running the script (pjass's checks, `../pjass-master`); always errors in strict JASS |
-| `warnings` | `unsafe-rawcode`, `shadowed-name`, `long-string`, `number-overflow`, `long-name`, `filter-returns-boolean` (on); `shadowed-global`, `modulo-operator` (off) | what the game runs but is likely a mistake or a patch's limit (pjass's flags): warnings, never forced. `global-maybe-uninitialized`, `string-hash-collision` (off) are in no group |
+| `warnings` | `unsafe-rawcode`, `shadowed-name`, `long-string`, `number-overflow`, `long-name`, `filter-returns-boolean`, `function-as-number` (on); `shadowed-global`, `modulo-operator` (off) | what the game runs but is likely a mistake or a patch's limit (pjass's flags): warnings, never forced. `global-maybe-uninitialized`, `string-hash-collision` (off) are in no group |
 
 ### Reference: rules
 
@@ -3164,6 +3164,7 @@ strict=error              // a group: every rule of it
 | `number-overflow` | JASS | on | a literal too big for its type: the game cuts it (`warnings`) |
 | `long-name` | JASS | on | a name over 3958 characters (`warnings`) |
 | `filter-returns-boolean` | JASS | on | a `Filter`/`Condition` function not returning boolean (`warnings`) |
+| `function-as-number` | vJASS | on | a function's name alone where a number is wanted (`F(F)`): its number, meant for a function interface, goes there with no complaint of JassHelper's (`warnings`) |
 | `shadowed-global` | JASS | **off** | a local or parameter hiding a global (`warnings`) |
 | `modulo-operator` | JASS | **off** | `%`, missing before 1.29 (`warnings`) |
 | `global-maybe-uninitialized` | JASS | **off** | a global without a value read in a function |
