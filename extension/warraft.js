@@ -498,8 +498,11 @@ function registerWarRaft(context, pickManifest, binary, games) {
         }
         for (const t of p.textures ?? []) {
             if (!t.file || !t.key) continue
-            const ext = path.extname(t.file.name) || '.blp'
-            fs.writeFileSync(path.join(dir, `${t.key}${ext.toLowerCase()}`), await bytes(t.file.url))
+            // Where the model names it (`path`: the name it was uploaded with), never out of the folder.
+            const parts = path.win32.normalize(t.path || t.file.name).split('\\').filter(x => x && x !== '..' && !x.includes(':'))
+            const to = path.join(dir, ...parts)
+            fs.mkdirSync(path.dirname(to), {recursive: true})
+            fs.writeFileSync(to, await bytes(t.file.url))
         }
         if (kind === 'model') await commands.executeCommand('vscode.openWith', modelUri(at), 'wc3.model', {preview: false})
         else await commands.executeCommand('vscode.open', Uri.file(at), {preview: false})
@@ -785,10 +788,11 @@ function registerWarRaft(context, pickManifest, binary, games) {
                     const name = i.name
                     const headers = {'X-Name': encodeURIComponent(name), 'X-As': 'asset', ...(Object.keys(named).length ? {'X-Asset-Files': encodeURIComponent(JSON.stringify(named))} : {})}
                     const f = await request('POST', 'files', {token: t, file: i.file, headers})
-                    log(`   ${name}: ${f.game ? `the game's ${f.name}` : f.id}`)
+                    log(`   ${name}: ${f.game && !f.mine ? `the game's ${f.name}` : f.id}`)
                     ids.push(f.id)
-                    if (!f.game && !mine.includes(f.id)) mine.push(f.id)
-                    else if (f.game && n === plan.items.length - 1) throw new Stop(`it's the game's own ${f.name}: the site has it`)
+                    // (The game's model in other textures is theirs, though never given out.)
+                    if ((f.mine || !f.game) && !mine.includes(f.id)) mine.push(f.id)
+                    else if (f.game && !f.mine && n === plan.items.length - 1) throw new Stop(`it's the game's own ${f.name}: the site has it`)
                 }
                 // A model's post, a texture's (its kind: the site's Models, Textures).
                 const kind = /\.(mdx|mdl)$/i.test(file) ? 'model' : 'texture'
