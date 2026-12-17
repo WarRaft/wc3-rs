@@ -72,7 +72,8 @@ use image::Rgba;
 const BUILTIN: &[(&str, &str, &[u8])] = &[
     ("classic", "set.bni", include_bytes!("../icons/classic/set.bni")),
     ("classic", "BTN.png", include_bytes!("../icons/classic/BTN.png")),
-    ("classic", "DISBTN.png", include_bytes!("../icons/classic/DISBTN.png")),
+    // One with a store icon's disabled button (wc3-build `assets`).
+    ("classic", "DISBTN.png", wc3_build::assets::DISBTN),
     ("classic", "PAS.png", include_bytes!("../icons/classic/PAS.png")),
     ("classic", "DISPAS.png", include_bytes!("../icons/classic/DISPAS.png")),
     ("classic", "ATC.png", include_bytes!("../icons/classic/ATC.png")),

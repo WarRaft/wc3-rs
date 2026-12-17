@@ -73,6 +73,9 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   `move_references`: paired by name, else by the game's file; the
   project's folder and folder roots, binary files too: a reference is
   as long as another; another's `emitters=` along; an archive root not).
+  A texture of 64×64 (a button's) has its disabled one where the game
+  asks for it (`CommandButtonsDisabled\DISbundle:<hash>`; wc3-build
+  `assets` `disabled_button`, the `classic` set's `DISBTN` frame).
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
