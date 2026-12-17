@@ -204,6 +204,23 @@ fn closing_anything_else_clears_it() {
     assert!(ws.is_idle());
 }
 
+/// An asset changed in `assets.bni` on disk (by anything): the map's data
+/// moved to its new reference.
+#[test]
+fn an_asset_changed_moves_the_maps_data() {
+    let (m, t1, t2) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let old = format!("[model]\nname=Knight\nhash={m}\ntextures={t1}\n");
+    let new = old.replace(&t1, &t2);
+    let at = |t: &str| wc3_build::assets::parse(t).0[0].path();
+    let tmp = project("ws-assets", &[("wc3.bni", "[map]\nroot=map\n"), ("map/assets.bni", &old), ("map/war3mapUnits.txt", &format!("[hfoo]\nfile={}\n", at(&old)))]);
+    let mut ws = init(&tmp.0);
+    reports(&mut ws);
+    let file = tmp.0.join("map/assets.bni");
+    std::fs::write(&file, &new).unwrap();
+    ws.disk_changed(std::slice::from_ref(&file));
+    assert_eq!(std::fs::read_to_string(tmp.0.join("map/war3mapUnits.txt")).unwrap(), format!("[hfoo]\nfile={}\n", at(&new)));
+}
+
 #[test]
 fn disk_changes_update_add_and_drop_files() {
     let tmp = project("ws-disk", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", OK)]);

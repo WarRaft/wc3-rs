@@ -6,14 +6,17 @@
 //!   wc3-run has there. A file not downloaded isn't there.
 //! - **The build** leaves them out: wc3-run makes them (`game/assets.rs`).
 //!   `compatible=1` puts them in the map (`build.rs` `assets`).
+//! - **An asset changed** (its section's text, by hand or by [`add`]):
+//!   the map's data moved to its new reference ([`moved`],
+//!   [`move_references`]; `Workspace::disk_changed` for any writer).
 //! - **Written** by [`add`]. Downloaded by wc3-mcp (`warraft.rs`: what
 //!   talks to the site), into one folder for every project
 //!   (`wc3_build::assets::Kept`); nothing here asks the network.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use wc3_build::assets::{Asset, Catalog, FILE, Kept, parse, put};
+use wc3_build::assets::{Asset, Catalog, FILE, Kept, REFERENCE, is_key, parse, put};
 
 use crate::game::Game;
 use crate::project::Project;
@@ -115,9 +118,127 @@ pub fn add(project: &Project, sections: &str) -> Result<(PathBuf, Vec<Asset>), S
         }
         there.push(a.clone());
     }
-    let (text, new) = put(&text, &new);
-    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (put_text, new) = put(&text, &new);
+    std::fs::write(&file, &put_text).map_err(|e| format!("{}: {e}", file.display()))?;
+    // One read in place of the game's file over one there was: the map's
+    // data moved to it.
+    let (_, moves) = moved(&text, &put_text);
+    move_references(project, &moves)?;
     Ok((file, new))
+}
+
+/// The sections of `old` (an `assets.bni`'s text) changed in `new`: (the
+/// old reference, the new). One is paired by its name, else (none named)
+/// by the game's file it's read in place of; one there in both, or new,
+/// isn't moved. Another's `emitters=` naming a moved one moves along
+/// (its own reference changes so); `new` given back with them moved.
+pub fn moved(old: &str, new: &str) -> (String, Vec<(String, String)>) {
+    let old_list = parse(old).0;
+    let was: std::collections::HashSet<String> = old_list.iter().map(Asset::reference).collect();
+    let same = |o: &Asset, n: &Asset| {
+        o.model == n.model
+            && match (&o.name, &n.name) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (None, None) => o.in_place().zip(n.in_place()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)),
+                _ => false,
+            }
+    };
+    let mut text = new.to_string();
+    let mut moves: Vec<(String, String)> = Vec::new();
+    loop {
+        let now = parse(&text).0;
+        let is: std::collections::HashSet<String> = now.iter().map(Asset::reference).collect();
+        let found: Vec<(String, String)> = old_list
+            .iter()
+            .filter(|o| !is.contains(&o.reference()) && !moves.iter().any(|(a, _)| *a == o.reference()))
+            .filter_map(|o| {
+                let n = now.iter().find(|n| same(o, n) && !was.contains(&n.reference()))?;
+                Some((o.reference(), n.reference()))
+            })
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        let map: HashMap<String, String> = found.iter().cloned().collect();
+        moves.extend(found);
+        match replace_references(text.as_bytes(), &map) {
+            Some(b) => text = String::from_utf8(b).unwrap_or(text),
+            None => break,
+        }
+    }
+    (text, moves)
+}
+
+/// `bytes` with the references `moves` names (`bundle:<old>` → `<new>`,
+/// either a reference) put to their new ones; none there: `None`. A
+/// reference is as long as another: a binary file stays as it is but
+/// them.
+pub fn replace_references(bytes: &[u8], moves: &HashMap<String, String>) -> Option<Vec<u8>> {
+    let start = REFERENCE.as_bytes();
+    let key = |r: &str| r.strip_prefix(REFERENCE).map(str::to_string);
+    let moves: HashMap<String, String> = moves.iter().filter_map(|(a, b)| Some((key(a)?, key(b)?))).collect();
+    let mut out = None::<Vec<u8>>;
+    let mut i = 0;
+    while i + start.len() + 64 <= bytes.len() {
+        if bytes[i..].starts_with(start)
+            && let Ok(k) = std::str::from_utf8(&bytes[i + start.len()..i + start.len() + 64])
+            && is_key(k)
+            && let Some(to) = moves.get(&k.to_ascii_lowercase())
+        {
+            let at = i + start.len();
+            out.get_or_insert_with(|| bytes.to_vec())[at..at + 64].copy_from_slice(to.as_bytes());
+            i = at + 64;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `moves` made in the project's files on disk: its folder's and its
+/// folder roots' (an archive's left, said), `assets.bni` among them.
+/// The files changed, or an error.
+pub fn move_references(project: &Project, moves: &[(String, String)]) -> Result<Vec<PathBuf>, String> {
+    if moves.is_empty() {
+        return Ok(Vec::new());
+    }
+    let map: HashMap<String, String> = moves.iter().cloned().collect();
+    let mut folders: Vec<&PathBuf> = vec![&project.root];
+    folders.extend(project.roots.iter().filter(|r| r.is_dir() && !r.starts_with(&project.root)));
+    let (mut changed, mut errors) = (Vec::new(), Vec::new());
+    fn each(dir: &Path, f: &mut impl FnMut(&Path)) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let (p, name) = (e.path(), e.file_name());
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    if !crate::project::is_hidden(&name) && !matches!(name.to_str(), Some("node_modules" | "target")) {
+                        each(&p, f)
+                    }
+                }
+                Ok(t) if t.is_file() => f(&p),
+                _ => {}
+            }
+        }
+    }
+    for folder in folders {
+        each(folder, &mut |p| {
+            if crate::map::is_map_name(p) || std::fs::metadata(p).is_ok_and(|m| m.len() > 256 << 20) {
+                return;
+            }
+            let Ok(bytes) = std::fs::read(p) else { return };
+            if let Some(b) = replace_references(&bytes, &map) {
+                match std::fs::write(p, b) {
+                    Ok(()) => changed.push(p.to_path_buf()),
+                    Err(e) => errors.push(format!("{}: {e}", p.display())),
+                }
+            }
+        });
+    }
+    for r in project.roots.iter().filter(|r| r.is_file()) {
+        eprintln!("{}: an archive: references to the assets changed in {FILE} aren't moved in it", r.display());
+    }
+    if errors.is_empty() { Ok(changed) } else { Err(errors.join("; ")) }
 }
 
 #[cfg(test)]

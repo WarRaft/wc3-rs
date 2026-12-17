@@ -66,7 +66,13 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   editor's model and icon fields (`ObjectList` of kinds 100, 101). Every
   view reads it so (a layer over the game, under the roots), as does
   wc3-run; a build puts its files in the map only with `compatible=1`,
-  and says what the map names that `assets.bni` hasn't.
+  and says what the map names that `assets.bni` hasn't. An asset's
+  section changed (its textures by hand, `asset_add` over one read in
+  place of the game's file): its reference changes, and the map's data
+  is moved to the new one (`server/src/assets.rs` `moved`,
+  `move_references`: paired by name, else by the game's file; the
+  project's folder and folder roots, binary files too: a reference is
+  as long as another; another's `emitters=` along; an archive root not).
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
@@ -134,6 +140,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
 | A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
+| A map's assets (`assets.bni`): an asset changed, the map's data moved to its new reference | `server/src/assets.rs` (`moved`, `move_references`), called by `assets::add` and `Workspace::disk_changed` (`assets_changed`: the text last seen, by any writer) |
 | A map's assets (`assets.bni`): read, made into files, the folder of downloaded ones (`<settings>/wc3/assets`, `WC3_ASSETS`), a file checked against its key | `wc3_build::assets`; in a project (the layer, written, what's lacking) `server/src/assets.rs`; put in the map by `compatible=1` (`build.rs` `assets`), else made by wc3-run (`src/game/assets.rs`); downloaded by wc3-mcp `warraft.rs` (`add`, `fetch`: `wc3 asset-add`, `wc3 assets`, before a build and Test Map) for a project, by wc3-launcher `lobby.rs` (`download_assets`: the lobby's map; for a map played otherwise wc3-run `game::assets::fetch_by` asks it as the map's opened) |
 | Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |

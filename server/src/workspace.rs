@@ -222,6 +222,9 @@ pub struct Workspace {
     ai: std::sync::Mutex<HashMap<String, (usize, Arc<AiNatives>)>>,
     /// The game's metadata for the text forms of object data.
     objects: crate::objects::Cache,
+    /// Each project's `assets.bni` as last seen: an asset changed in it,
+    /// the map's data moved to its new reference (`assets::moved`).
+    assets_seen: HashMap<PathBuf, String>,
     /// The names ids show as, for the text forms of regions, terrain and
     /// map info.
     names: crate::names::Cache,
@@ -455,6 +458,7 @@ impl Workspace {
     }
 
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
+        self.assets_changed(paths);
         // The game's metadata changed: check the object-data texts again.
         // A terrain file (or its map) changed: count its points again.
         let before = self.usage.len();
@@ -2541,6 +2545,29 @@ impl Workspace {
     /// Brings the disk side of the model up to date: finds the projects,
     /// loads their files that aren't loaded yet, and drops files that are
     /// no longer part of any project (unless they're open).
+    /// An `assets.bni` of a project changed: the references of the assets
+    /// changed in it moved in the project's files (`assets::moved`); the
+    /// files changed come back to `disk_changed` as any.
+    fn assets_changed(&mut self, paths: &[PathBuf]) {
+        for path in paths.iter().filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(wc3_build::assets::FILE))) {
+            let Some(project) = self.projects.for_file(path) else { continue };
+            if crate::assets::file(&project).ok().as_deref() != Some(path.as_path()) {
+                continue;
+            }
+            let new = std::fs::read(path).map(crate::document::decode).unwrap_or_default();
+            let Some(old) = self.assets_seen.insert(path.clone(), new.clone()) else { continue };
+            let (_, moves) = crate::assets::moved(&old, &new);
+            match crate::assets::move_references(&project, &moves) {
+                Ok(files) if !files.is_empty() => eprintln!("{}: {} assets changed, their references moved in {} files", path.display(), moves.len(), files.len()),
+                Ok(_) => {}
+                Err(e) => eprintln!("{}: {e}", path.display()),
+            }
+            if let Ok(text) = std::fs::read(path) {
+                self.assets_seen.insert(path.clone(), crate::document::decode(text));
+            }
+        }
+    }
+
     fn sync_disk(&mut self) {
         let mut manifests: HashSet<PathBuf> =
             self.manifests.iter().filter(|m| m.is_file()).cloned().collect();
@@ -2565,6 +2592,11 @@ impl Workspace {
             let Some(project) = self.projects.for_file(manifest) else {
                 continue;
             };
+            if let Ok(f) = crate::assets::file(&project)
+                && let Ok(text) = std::fs::read(&f)
+            {
+                self.assets_seen.entry(f).or_insert_with(|| crate::document::decode(text));
+            }
             let before: HashSet<String> = wanted.keys().cloned().collect();
             wanted.insert(path_id(manifest), manifest.clone());
             let local = manifest.with_file_name(project::LOCAL);
