@@ -270,6 +270,18 @@
         "icon": "$(cloud-upload)"
       },
       {
+        "command": "wc3.asset.add",
+        "title": "Add Asset from WarRaft to the Map…",
+        "category": "WC3",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "wc3.asset.download",
+        "title": "Download Assets",
+        "category": "WC3",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "wc3.warraft.signIn",
         "title": "Sign In to WarRaft",
         "category": "WC3"
@@ -855,6 +867,11 @@
         {
           "command": "wc3.publish",
           "when": "resourceFilename =~ /^wc3(\\.local)?\\.bni$/",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.asset.add",
+          "when": "resourceFilename == assets.bni",
           "group": "navigation"
         },
         {

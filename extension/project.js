@@ -133,7 +133,9 @@ async function applyText(doc, after) {
  */
 function runWc3(binary, args, o = {}) {
     return new Promise(resolve => {
-        const child = spawn(binary, args, {cwd: o.cwd})
+        // The site it asks (an asset of a map's): the one set here.
+        const site = workspace.getConfiguration('wc3').get('warraft.url')
+        const child = spawn(binary, args, {cwd: o.cwd, env: site ? {...process.env, WARRAFT_URL: site} : process.env})
         const said = {out: '', err: ''}
         for (const [stream, to] of [[child.stdout, 'out'], [child.stderr, 'err']]) {
             stream.setEncoding('utf8')

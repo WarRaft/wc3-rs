@@ -31,6 +31,13 @@
 //!   folder>...`: what publishing them as assets uploads (with every file
 //!   they name, written to `<folder>` if it's in an archive; `--game` for
 //!   those in no project), JSON;
+//! - `wc3 asset-add <post> [--at <path>] [--project <path>]`: a model or
+//!   a texture of WarRaft's store (the post's address, its look picked)
+//!   in the project's map: downloaded, written in its `assets.bni`
+//!   (`wc3_mcp::warraft::add`), JSON;
+//! - `wc3 assets [--project <path>]`: what the map's `assets.bni` names
+//!   and isn't here downloaded (`wc3_mcp::warraft::fetch`; a build and
+//!   Test Map do it first too), how many, JSON;
 //! - `wc3 check-we [--game <folder>] [--jobs <n>] [--json] [--keep <folder>]
 //!   <map, folder or .mpq>...`: our tools checked against the original
 //!   World Editor's save of each map (`wc3_editor::check_we`);
@@ -44,7 +51,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -59,6 +66,8 @@ fn main() {
         "rmbg" => rmbg::run(),
         "check-we" => check_we(std::env::args().skip(2).collect()),
         "split" => split(std::env::args().skip(2).collect()),
+        "asset-add" => asset_add(std::env::args().skip(2).collect()),
+        "assets" => assets(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
         "game" => println!("{}", serde_json::Value::from(std::env::args().skip(2).map(|f| wc3_server::game_folder::check(std::path::Path::new(&f))).collect::<Vec<_>>())),
@@ -71,6 +80,51 @@ fn main() {
             }
             eprint!("{USAGE}");
             std::process::exit(2);
+        }
+    }
+}
+
+/// `wc3 asset-add <post> [--at <path>] [--project <path>]`.
+fn asset_add(args: Vec<String>) {
+    let (mut post, mut at, mut project) = (String::new(), None, std::path::PathBuf::from("."));
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--project" | "-p" => project = it.next().map(Into::into).unwrap_or(project),
+            "--at" => at = it.next(),
+            _ => post = a,
+        }
+    }
+    say(wc3_mcp::warraft::add(&project, &post, at.as_deref()));
+}
+
+/// `wc3 assets [--project <path>]`.
+fn assets(args: Vec<String>) {
+    let project = match args.as_slice() {
+        [flag, p, ..] if flag == "--project" || flag == "-p" => p.into(),
+        _ => std::path::PathBuf::from("."),
+    };
+    say(wc3_mcp::warraft::fetch(&project).map(|n| serde_json::json!({ "downloaded": n })));
+}
+
+fn say(r: Result<serde_json::Value, String>) {
+    match r {
+        Ok(v) => println!("{v}"),
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// A build's: what the map's `assets.bni` names downloaded first.
+fn fetched(project: &std::path::Path) {
+    match wc3_mcp::warraft::fetch(project) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("note: {n} assets downloaded"),
+        Err(e) => {
+            eprintln!("error: the map's assets: {e}");
+            std::process::exit(1);
         }
     }
 }
@@ -189,6 +243,7 @@ fn test(args: Vec<String>) {
             _ => name = Some(a),
         }
     }
+    fetched(&project);
     let r = if start {
         wc3_server::test_map::run(&project, name.as_deref())
     } else {
@@ -243,6 +298,7 @@ fn build(args: Vec<String>) {
         }
     }
     let start = std::time::Instant::now();
+    fetched(&project);
     match wc3_server::build::build_at(&project, name.as_deref()) {
         Ok(b) => {
             for n in &b.notes {

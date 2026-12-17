@@ -292,6 +292,9 @@ impl Lookup {
                 game.layers.push_store(Box::new(crate::icons::Store(catalog)));
             }
         }
+        if let Some(assets) = crate::assets::Store::of(&self.map(), &game) {
+            game.layers.push_store(Box::new(assets));
+        }
         for root in self.roots.iter().filter(|r| r.exists()) {
             if let Err(e) = game.layers.push(root) {
                 errors.push(e);

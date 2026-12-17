@@ -514,6 +514,55 @@ function registerWarRaft(context, pickManifest, binary, games) {
     }
 
     /**
+     * An element of the site's store put in a project's map (its post's
+     * "To my map": `vscode://WarRaft.wc3/add?site=&post=&look=&skin=`;
+     * the command: its address asked): `wc3 asset-add` writes it in the
+     * map's `assets.bni` and downloads its files. Where in the map is
+     * asked (said by the site at first). `{manifest, at}`: a script's.
+     */
+    async function addAsset(arg) {
+        const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
+        let {site: from, post, look, skin, manifest, at} = given
+        if (!post) {
+            const address = await window.showInputBox({title: 'WC3: add an asset from WarRaft', prompt: 'The address of a model\'s or a texture\'s post, its look picked there', placeHolder: `${site()}/post/…`, ignoreFocusOut: true})
+            if (!address) return null
+            let u
+            try { u = new URL(address.trim()) } catch { throw new Stop('not an address') }
+            from = u.origin
+            post = (/^\/post\/([0-9a-f]{24})/.exec(u.pathname) ?? [])[1]
+            look = u.searchParams.get('look')
+            skin = u.searchParams.get('skin')
+        }
+        if (from && new URL(from).origin !== new URL(site()).origin) throw new Stop(`a link of ${from}, not of the site set (${site()}: the setting wc3.warraft.url)`)
+        if (!/^[0-9a-f]{24}$/.test(post ?? '')) throw new Stop('not a post\'s address')
+        const q = new URLSearchParams(Object.entries({look, skin}).filter(([, v]) => v)).toString()
+        const said = await request('GET', `posts/${post}/assets${q ? `?${q}` : ''}`, {})
+        manifest ??= await pickManifest(arg instanceof Uri ? arg : undefined, `Add ${said.path} to the map of which project?`)
+        if (!manifest) return null
+        // A set's files are at their own places: nothing to ask.
+        if (!at && said.path && (/^model = /m.test(said.text) || said.text.match(/^\[/gm).length === 1)) {
+            const ext = path.win32.extname(said.path).toLowerCase()
+            at = await window.showInputBox({
+                title: 'WC3: where in the map',
+                prompt: 'The path object data and triggers name it by',
+                value: said.path,
+                valueSelection: [said.path.lastIndexOf('\\') + 1, said.path.length - ext.length],
+                ignoreFocusOut: true,
+                validateInput: v => v.trim().toLowerCase().endsWith(ext) && !/[[\]]/.test(v) ? null : `a path with ${ext}`,
+            })
+            if (!at) return null
+        }
+        const got = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: ${at ?? said.path}…`}, async () =>
+            JSON.parse(await run(binary(), ['asset-add', `${site()}/post/${post}${q ? `?${q}` : ''}`, ...at ? ['--at', at.trim()] : [], '--project', manifest])))
+        log(`${got.paths.join(', ')} in ${got.written} (${got.downloaded} files downloaded)`)
+        window.showInformationMessage(`WC3: in the map: ${got.paths.join(', ')}`, 'Open assets.bni', 'Copy Path').then(o => {
+            if (o === 'Copy Path') env.clipboard.writeText(got.path)
+            else if (o) commands.executeCommand('vscode.open', Uri.file(got.written))
+        })
+        return got
+    }
+
+    /**
      * Models' previews made here for the site (its right `previews`,
      * website-rs previews.rs): the site hands out a few models without one
      * at a time, each marked taken (others' makers skip it a while); each
@@ -885,6 +934,11 @@ function registerWarRaft(context, pickManifest, binary, games) {
                     commands.executeCommand('wc3.warraft.open', {site: q.get('site'), post: q.get('post')})
                     return
                 }
+                // "To my map": the look picked there.
+                if (uri.path === '/add') {
+                    commands.executeCommand('wc3.asset.add', Object.fromEntries(new URLSearchParams(uri.query)))
+                    return
+                }
                 if (uri.path !== '/auth') return
                 const q = new URLSearchParams(uri.query)
                 const resolve = pending.get(q.get('state') ?? '')
@@ -897,6 +951,19 @@ function registerWarRaft(context, pickManifest, binary, games) {
             window.showErrorMessage(`WC3: not opened: ${e.message}`)
             return {error: e.message}
         })),
+        commands.registerCommand('wc3.asset.add', arg => addAsset(arg).catch(e => {
+            log(`   not added: ${e.message}`)
+            window.showErrorMessage(`WC3: not added: ${e.message}`)
+            return {error: e.message}
+        })),
+        commands.registerCommand('wc3.asset.download', async arg => {
+            const manifest = await pickManifest(arg, 'Download the assets of which project?')
+            if (!manifest) return null
+            const r = await runWc3(binary(), ['assets', '--project', manifest])
+            if (r.code !== 0) window.showErrorMessage(`WC3: ${r.err.trim()}`)
+            else window.showInformationMessage(`WC3: assets downloaded: ${JSON.parse(r.out).downloaded} (the others are here already).`)
+            return r.code === 0 ? JSON.parse(r.out) : {error: r.err.trim()}
+        }),
         commands.registerCommand('wc3.warraft.signIn', () => signIn().catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.warraft.signOut', async () => {
             await context.secrets.delete(secretKey())

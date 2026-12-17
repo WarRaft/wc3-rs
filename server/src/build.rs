@@ -226,6 +226,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         if let Some(text) = project.run_file(&b) {
             kept.push(("war3map.bni".into(), text.into_bytes()));
         }
+        kept.extend(assets(&files, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
         return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors });
@@ -272,6 +273,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         made.push(("war3map.bni".into(), text.into_bytes()));
     }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);
+    made.extend(assets(&files, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
     run_externals(project, &script.externals, &out, &mut notes)?;
@@ -378,6 +380,37 @@ fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Ga
     }
     if !out.is_empty() {
         notes.push(format!("{} icons made of their sources", out.len()));
+    }
+    if errors.is_empty() { Ok(out) } else { Err(errors) }
+}
+
+/// What the map's `assets.bni` makes (`crate::assets`), for the map to
+/// run in any 1.26a: every model as it's dressed, every file of the
+/// store's they name. What a root has at a path is the root's.
+fn assets(files: &Files, game: &Game, notes: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>, Vec<String>> {
+    let Some((text, _)) = files.get(wc3_build::assets::FILE).and_then(|(name, _)| game.read(name)) else { return Ok(Vec::new()) };
+    let (list, issues) = wc3_build::assets::parse(&crate::document::decode(text));
+    if !issues.is_empty() {
+        return Err(issues.into_iter().map(|(line, why)| format!("{}:{line}: {why}", wc3_build::assets::FILE)).collect());
+    }
+    let lacks: Vec<String> = crate::assets::lacks(&list);
+    if !lacks.is_empty() {
+        return Err(lacks.into_iter().map(|n| format!("{}: {n} isn't downloaded (WC3: Download Assets, or `wc3 assets`)", wc3_build::assets::FILE)).collect());
+    }
+    let catalog = wc3_build::assets::Catalog::new(&list);
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    for name in catalog.names() {
+        if files.contains_key(&name.to_ascii_lowercase()) {
+            notes.push(format!("{name}: the root's file, not the one of {}", wc3_build::assets::FILE));
+            continue;
+        }
+        match game.read(&name) {
+            Some((bytes, _)) => out.push((name, bytes)),
+            None => errors.push(format!("{}: {name} isn't made: {}", wc3_build::assets::FILE, crate::assets::why(&catalog, &name, game))),
+        }
+    }
+    if !out.is_empty() {
+        notes.push(format!("{} files of the store's assets ({})", out.len(), wc3_build::assets::FILE));
     }
     if errors.is_empty() { Ok(out) } else { Err(errors) }
 }

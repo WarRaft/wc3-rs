@@ -59,6 +59,11 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   the site has and which are the game's it says itself, by their pixels).
   The site takes the models apart into `<bundle>`s (`bundles/pack`);
   several models: a post each, or one. By MCP: `warraft_upload`.
+  The other way, an asset in a map: `wc3.asset.add` (a post's "To my map"
+  or its address) and MCP `asset_add` write it in the map's `assets.bni`
+  (in a folder root) and download its files, by `wc3 asset-add`; from then
+  on it's at its path for every view (a layer over the game, under the
+  roots) and a build puts it in the map.
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
@@ -126,6 +131,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
 | A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
+| A map's assets (`assets.bni`): read, made into files, the folder of downloaded ones (`<settings>/wc3/assets`, `WC3_ASSETS`), a file checked against its key | `wc3_build::assets`; in a project (the layer, written, what's lacking) `server/src/assets.rs`; downloaded only by wc3-mcp `warraft.rs` (`add`, `fetch`: `wc3 asset-add`, `wc3 assets`, before a build and Test Map) |
 | Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
 | String literals of code | `analysis::literals` |
