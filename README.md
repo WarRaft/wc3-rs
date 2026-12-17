@@ -3106,6 +3106,7 @@ Parse errors aren't lint and can't be turned off.
 [lint]
 infinite-loop=warning     // on, as a warning (off by default)
 unused-local=off
+keyword-name=info         // a weak warning (VS Code's Information)
 empty-branch=error
 strict=error              // a group: every rule of it
 ```
@@ -3215,6 +3216,7 @@ strict=error              // a group: every rule of it
 | `long-string` | JASS | on | a literal over what a loaded save keeps (1023 bytes; a concatenation 4092), crashing the load; `[jass] string_limit`, `concat_limit` (`warnings`) |
 | `number-overflow` | JASS | on | a literal too big for its type: the game cuts it (`warnings`) |
 | `long-name` | JASS | on | a name over 3958 characters (`warnings`) |
+| `keyword-name` | JASS | on | strict JASS only: a name that's a keyword in vJASS (`this`, `struct`, `method` ...; JassHelper's output is full of `local integer this`), a weak warning (`info`) at each declaration: the game reads it, the project's sources wouldn't; Fix renames it |
 | `filter-returns-boolean` | JASS | on | a `Filter`/`Condition` function not returning boolean (`warnings`) |
 | `function-as-number` | vJASS | on | a function's name alone where a number is wanted (`F(F)`): its number, meant for a function interface, goes there with no complaint of JassHelper's (`warnings`) |
 | `shadowed-global` | JASS | **off** | a local or parameter hiding a global (`warnings`) |
@@ -3368,6 +3370,7 @@ redundant-parentheses=0
 | `unused-local` | any JASS | a local nothing reads (the lint's `unused-local`, one only set too), with its sets, when its values do at most `@effect read` (lines go; a comment on one stays); a value that's a call changing something stays alone: `set u = CreateUnit(...)` → `call CreateUnit(...)` |
 | `condition-chain` | any JASS | `condition-chain`'s functions, the body one `return`: in order, a guard returning false `not E and …` (`E` turned round as `empty-then` turns it: `not (not x)` → `x`, `not (a != b)` → `a == b`), one returning true `E or …`, the last `return` at the end (`and true`, `or false` left out); `or` binds tighter than `and`, so only an `and` in an `or` gets parentheses (`x or (y and z)`; `not x and y or z` needs none). `and`/`or` stop as soon as they know: what's evaluated is what the guards evaluated. A comment in the body keeps it. Proved like `empty-then`: the tree the guards' would be. Made before `inline-function` in one Fix, so one called once goes into its `if` |
 | `redundant-parentheses` | any JASS | parentheses around a whole condition, value, index or argument, around one operand, around an operand whose loosest operator binds tighter than its neighbours (`((a - b) * c) + d`, `(a or b) and c` → `a or b and c`; `a - (b - c)` kept), doubled (the outer pair at a round: `not ((a and b))` → `not (a and b)`); a space where words would join (`x)and(y` → `x and y`) |
+| `keyword-name` | strict | a name that's a keyword in vJASS renamed in the whole file to it with `_a` (`_b` ... the first the file has nowhere: no name, no word of a string or comment, so a declared `this_a` stays what it was); proved by renaming it back, token by token, to the file it was; a function's or global's name a string holds (`ExecuteFunc("method")`) isn't renamed
 | `redundant-call` | not strict | `call` before a call |
 | `redundant-set` | not strict | `set` before an assignment |
 | `redundant-local` | not strict | `local` before a local |

@@ -540,6 +540,8 @@ impl ServerMsg {
                     w.u8(match d.level {
                         Level::Error => 0,
                         Level::Warning => 1,
+                        // VS Code's Information.
+                        Level::Info => 2,
                     });
                     w.range(d.range);
                     w.string(&d.message);

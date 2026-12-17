@@ -95,10 +95,10 @@ pub struct Project {
     pub roots: Vec<PathBuf>,
     /// `[build]`: the build scenarios, in order (see `crate::build`).
     pub builds: Vec<Build>,
-    /// `[lint] <rule>=off|warning|error`: rules switched or re-levelled
+    /// `[lint] <rule>=off|info|warning|error`: rules switched or re-levelled
     /// from their defaults (`parser_rs::RULES`), by rule id.
     pub lint: HashMap<String, LintSetting>,
-    /// `[lint] <group>=off|warning|error`: groups of rules
+    /// `[lint] <group>=off|info|warning|error`: groups of rules
     /// (`parser_rs::GROUPS`), by group id. A rule set by name wins over
     /// its groups.
     pub lint_groups: HashMap<String, LintSetting>,
@@ -358,6 +358,7 @@ impl LintSetting {
             "off" => Some(LintSetting::Off),
             "warning" => Some(LintSetting::On(Level::Warning)),
             "error" => Some(LintSetting::On(Level::Error)),
+            "info" => Some(LintSetting::On(Level::Info)),
             _ => None,
         }
     }
@@ -876,7 +877,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
     ));
 }
 
-/// `<rule>=off|warning|error`, or `<group>=...` for every rule of a
+/// `<rule>=off|info|warning|error`, or `<group>=...` for every rule of a
 /// group. Set twice: the last one wins, as lint settings are often
 /// appended to override earlier ones.
 fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Issue>) {
@@ -891,7 +892,7 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
         return;
     }
     let [field] = item.fields.as_slice() else {
-        issues.push(at_name(key, Level::Error, format!("'{rule}' needs one value: off, warning or error")));
+        issues.push(at_name(key, Level::Error, format!("'{rule}' needs one value: off, info, warning or error")));
         return;
     };
     let value = field.text();
@@ -903,7 +904,7 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
         None => issues.push(at_field(
             field,
             Level::Error,
-            format!("unknown lint setting '{value}' (expected off, warning or error)"),
+            format!("unknown lint setting '{value}' (expected off, info, warning or error)"),
         )),
     }
 }

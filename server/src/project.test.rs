@@ -213,8 +213,8 @@ fn lint_settings_are_checked() {
         got,
         vec![
             (2, Level::Warning, "unknown lint rule or group 'unused-locals' (they are listed in the wc3-rs README)"),
-            (3, Level::Error, "unknown lint setting 'maybe' (expected off, warning or error)"),
-            (4, Level::Error, "'empty-branch' needs one value: off, warning or error"),
+            (3, Level::Error, "unknown lint setting 'maybe' (expected off, info, warning or error)"),
+            (4, Level::Error, "'empty-branch' needs one value: off, info, warning or error"),
         ]
     );
 }
