@@ -718,8 +718,8 @@ function registerWarRaft(context, pickManifest, binary, games) {
         return {made: st.made, failed: st.failed, n: st.n, rate: st.rate}
     }
 
-    /** The most files a post lists (files.rs `for_post`); a model's others are known by the model. */
-    const POST_FILES = 10
+    /** The most files a post lists (files.rs `for_post`); a model's others are known by its bundle. */
+    const POST_FILES = 300
 
     /** The file a command is about: given (the explorer's), else the active one's. */
     const fileOf = arg => {

@@ -381,7 +381,7 @@
         const cam = state.info?.cameras?.[show.camera]
         if (cam) {
             const aspect = state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1)
-            const projection = mat4.perspective(cam.fov, aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
+            const projection = mat4.perspective(cam.fov / Math.hypot(1, aspect), aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
             return mat4.multiply(projection, mat4.lookAt(cam.position, cam.target, [0, 0, 1]))
         }
         const {eye: e} = basis()
