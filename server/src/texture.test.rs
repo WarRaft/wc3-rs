@@ -198,3 +198,15 @@ fn tga_of(rgba: &[u8]) -> Vec<u8> {
     t.extend(rgba.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
     t
 }
+
+/// A BLP's mips: all, or the base alone; some of them refused (the game
+/// draws such a texture black).
+#[test]
+fn some_mips_but_not_all_are_refused() {
+    assert!(mip_options(0, 512, 256).unwrap().is_none());
+    assert!(mip_options(10, 512, 256).unwrap().is_none());
+    assert_eq!(mip_options(1, 512, 256).unwrap().unwrap().mip_count, Some(1));
+    assert!(mip_options(6, 512, 256).unwrap_err().contains("6 mips of 10"));
+    // A side not a power of two: as it's scaled up to one.
+    assert!(mip_options(10, 300, 200).unwrap().is_none());
+}

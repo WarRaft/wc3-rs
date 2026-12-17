@@ -438,8 +438,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
         if (given.mips === undefined && target.ext === 'blp') {
             const picked = await window.showQuickPick([
                 {label: 'Every mip', mips: 0, description: 'Down to 1×1: what the game draws far away'},
-                {label: 'Base only', mips: 1, description: 'Icons, the interface, loading screens'},
-                ...[2, 3, 4, 5, 6, 7, 8].map(n => ({label: `${n} mips`, mips: n, description: ''})),
+                {label: 'Base only', mips: 1, description: 'Smaller: icons, the interface, loading screens (some mips but not all the game draws black)'},
             ], {title: 'BLP: mips'})
             if (!picked) return undefined
             mips = picked.mips

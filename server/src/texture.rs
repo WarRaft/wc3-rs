@@ -230,6 +230,21 @@ impl Target {
 }
 
 /// The picture `name` with bytes `bytes` (anything [`decode_file`] reads:
+/// A BLP's mips as the game draws them: `0` all (down to 1×1), `1` the
+/// base alone (the game draws it, near and far); more than one but not
+/// all, refused: such a texture the game draws black (checked in the
+/// game: Lords_Grass.blp with 6 of its 10 on a melee map's ground, black;
+/// 1 and 10, drawn).
+pub fn mip_options(mips: u8, width: u32, height: u32) -> Result<Option<blp::EncodeMipOptions>, String> {
+    let all = (u32::BITS - width.next_power_of_two().max(height.next_power_of_two()).leading_zeros()) as u8;
+    match mips {
+        0 => Ok(None),
+        m if m >= all => Ok(None),
+        1 => Ok(Some(blp::EncodeMipOptions { mip_count: Some(1), ..Default::default() })),
+        m => Err(format!("{m} mips of {all}: the game draws a texture with some of its mips black; all of them (0) or the base alone (1)")),
+    }
+}
+
 /// its base mip, or its first frame) written as `to`.
 pub fn convert(name: &str, bytes: &[u8], to: Target) -> Result<Vec<u8>, String> {
     use image::ImageEncoder;
@@ -242,7 +257,7 @@ pub fn convert(name: &str, bytes: &[u8], to: Target) -> Result<Vec<u8>, String> 
     let mut out = Vec::new();
     match to {
         Target::Blp { quality, mips } => {
-            let options = (mips > 0).then(|| blp::EncodeMipOptions { mip_count: Some(mips as usize), ..Default::default() });
+            let options = mip_options(mips, w, h)?;
             let image = blp::AnyImage::from_rgba(rgba.clone(), w, h).map_err(|e| e.to_string())?;
             return image.encode(&blp::EncodeOptions::Blp { quality, mip_options: options, raw: None }).map_err(|e| e.to_string());
         }

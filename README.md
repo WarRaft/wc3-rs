@@ -1321,6 +1321,10 @@ icon's `.bni`: `[icon]` `set=` and the set's parameters.
 - **Convert Images…:** BLP (JPEG quality, mips), PNG, TGA or JPEG beside
   themselves, one or a folder at any depth (`texture::convert`,
   `ClientMsg::Convert` kind 10 → `Converted` 135, on the files' thread).
+  A BLP's mips: all, or the base alone; some but not all refused
+  (`texture::mip_options`; MCP `blp_write` too): the game draws such a
+  texture black (Lords_Grass.blp, 6 of 10, on a melee map's ground, in
+  wc3-run; a user's report from the game the same).
 - **Remove Background** (the viewer's; Explorer's on pictures and
   folders): `<name>.nobg.png` beside it, on the user's machine, by a
   network they pick (`extension/rmbg.js`, [rmbg-rs](../rmbg-rs/README.md),
