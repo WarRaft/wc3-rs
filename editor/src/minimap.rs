@@ -230,7 +230,7 @@ fn blur(rgba: &[u8], radius: f32) -> Vec<u8> {
 }
 
 /// `rgba` (`width` by `height`, rows from the top) as World Editor
-/// writes the picture: a JPEG BLP1, its one mip (blp-rs, libjpeg-turbo).
+/// writes the picture: a JPEG BLP1, its one mip (blp-rs, as ijl15.dll).
 pub fn blp(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let image = blp::AnyImage::from_rgba(rgba.to_vec(), width, height).map_err(|e| format!("{e:?}"))?;
     let one = blp::EncodeMipOptions { mip_count: Some(1), ..Default::default() };

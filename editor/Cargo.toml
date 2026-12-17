@@ -39,9 +39,8 @@ mmp-rs = { path = "../../mmp-rs" }
 fdf-rs = { path = "../../fdf-rs" }
 # The map's code that moves the console's frames.
 jass-rs = { path = "../../jass-rs" }
-# Writing BLP as World Editor does (JPEG: libjpeg-turbo, a C build;
-# the game's exact format over a pure Rust build).
-blp = { path = "../../blp-rs", default-features = false, features = ["encode"] }
+# Writing BLP as World Editor does (JPEG as ijl15.dll writes it).
+blp = { path = "../../blp-rs", default-features = false }
 # Animated WebP as libwebp writes it (WebPAnimEncoder: each frame only what changed), built in.
 webp-animation = { version = "0.10.0", features = ["static"] }
 

@@ -1261,7 +1261,7 @@ picked. The server says it in its error (`(at byte 0x16C)`:
 - **One viewer for every picture** (`extension/images.js`), from disk or a
   map: BLP, DDS, TGA, PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, PSD (blp-rs
   `AnyImage`, the first frame). The server decodes (`texture.rs`), blp-rs
-  with libjpeg-turbo encodes BLP.
+  encodes BLP as ijl15.dll does (`ijl_write`, to the byte).
 - **Every BLP kind and every mip on its own** (BLP1/BLP2: JPEG, palette
   with 0/1/4/8-bit alpha, DXT1/3/5, BGRA), so a damaged mip leaves the
   others. BLP0 (beta; mips in `.b00`… files) isn't shown.
@@ -3020,8 +3020,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `Water.slk`, by depth (HiveWE: shallow `Smin`–`Smax` 10–64 of 128, deep
   to 72); filtered by `[MinimapGeneration]` (`MedianRadius=2`,
   `BlurRadius=.5`, `minimap::Filter`; `NoisePercent` left out); a JPEG
-  BLP1, one mip, no alpha, type 5, by blp-rs with libjpeg-turbo (cmake
-  from `build-conf.sh`). 19/255 off WE's on average
+  BLP1, one mip, no alpha, type 5, by blp-rs (as ijl15.dll writes it). 19/255 off WE's on average
   (`minimap_pictures_near_world_editors_in_blizzards_maps`, ignored); tried
   and worse: the tileset's day light (21.4), a texture's first cell
   (20.1), its median (19.1).
