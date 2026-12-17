@@ -32,19 +32,26 @@
 //      helpers (manifest-edit.js, the Project Settings page's: the key's
 //      line only, the rest of the text as it was), the document saved.
 //
-// Publishing an asset (`wc3.publishAsset`, a model or a texture; the
-// site's asset store, website-rs README "Asset store"):
+// Publishing assets (`wc3.publishAsset`: the models and textures picked
+// in the explorer, or the one open; the site's asset store, website-rs
+// README "Asset store", "Bundles"):
 //   1. signed in;
-//   2. what's uploaded (`wc3 asset-plan`): the file, and of a model
-//      every file it names (found through the project's layers, in no
+//   2. what's uploaded (`wc3 asset-plan`): the files, a model's portrait
+//      beside it, and of a model every file it names (found through the project's layers, in no
 //      project through the game known, else beside it; theirs in turn),
 //      what's named first; any found nowhere said. Which are the game's
 //      and which the site has already it says itself, by their pixels;
-//   3. the title (the file's name) and, optional, the game's path it
-//      replaces (`<gamepath>`) and a text: none needed;
+//   3. of several models: a post each (called as their files), or one
+//      (variants of a thing). Of one post: the title (the file's name)
+//      and, optional, the game's path it replaces (`<gamepath>`) and a
+//      text: none needed;
 //   4. shown and asked; then each uploaded as an asset (`X-As: asset`, a
-//      model with `X-Asset-Files`: its paths to what the site gave), the
-//      post made: the title, the files, the game's path, the text.
+//      model with `X-Asset-Files`: its paths to what the site gave);
+//   5. the models taken apart by the site (`POST /api/bundles/pack`: the
+//      one place for it), a texture that's missing picked from those
+//      uploaded before or left so, an icon's model picked when its name
+//      doesn't say; the post made: the title, the files,
+//      a `<bundle>` a model, the game's path, the text.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range, StatusBarAlignment} = require('vscode')
 const crypto = require('crypto')
@@ -723,15 +730,18 @@ function registerWarRaft(context, pickManifest, binary, games) {
 
     /**
      * @param {unknown} arg a file (the explorer's), else the active one's;
-     * a script's `{file, title, gamepath?, text?}`: nothing asked.
+     * a script's `{files, title?, gamepath?, text?, each?}`: nothing asked.
+     * @param {unknown} [all] every file picked in the explorer
      */
-    const publishAsset = async arg => {
-        const given = arg && typeof arg === 'object' && !(arg instanceof Uri) && typeof arg.file === 'string' ? arg : null
-        const uri = given ? Uri.file(given.file) : fileOf(arg)
-        if (!uri || uri.scheme !== 'file' || !/\.(mdx|mdl|blp|tga|dds)$/i.test(pathOf(uri))) throw new Stop('a model (.mdx .mdl) or a texture (.blp .tga .dds) on disk')
-        const file = pathOf(uri)
+    const publishAsset = async (arg, all) => {
+        const given = arg && typeof arg === 'object' && !(arg instanceof Uri) && Array.isArray(arg.files) ? arg : null
+        const uris = given ? given.files.map(f => Uri.file(f)) : Array.isArray(all) && all.length ? all : [fileOf(arg)]
+        const isModel = name => /\.(mdx|mdl)$/i.test(name)
+        const stem = name => path.basename(name).replace(/\.[^.]+$/, '')
+        const files = uris.filter(u => u?.scheme === 'file').map(pathOf)
+        if (!files.length || !given && !files.every(f => /\.(mdx|mdl|blp|tga|dds)$/i.test(f))) throw new Stop('models (.mdx .mdl) and textures (.blp .tga .dds) on disk')
         out.show(true)
-        log(`Publishing ${file} as an asset`)
+        log(`Publishing ${files.join(', ')}`)
         log('1. Signed in')
         const t = await signedIn()
         if (!t) throw new Stop('not signed in')
@@ -739,68 +749,126 @@ function registerWarRaft(context, pickManifest, binary, games) {
         if (!exe) throw new Stop('no wc3 binary')
         const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-asset-'))
         try {
-            log('2. What it needs')
+            log('2. What they need')
             // A model in no project: the game its textures are looked up in.
             let game = null
-            if (/\.(mdx|mdl)$/i.test(file) && !manifestOf(file)) {
-                game = (await games.known())[0] ?? (given ? null : await games.pick({title: `The game whose files ${path.basename(file)} names`, later: true}))
+            if (files.some(f => !/\.(blp|tga|dds)$/i.test(f) && !manifestOf(f))) {
+                game = (await games.known())[0] ?? (given ? null : await games.pick({title: 'The game whose files the models name', later: true}))
                 if (game === undefined) throw new Stop('cancelled')
                 log(`   the game: ${game ?? 'not chosen'}`)
             }
-            /** @type {{items: {file: string, name: string, named: Record<string, number>}[], left: string[], missing: string[]}} */
-            const plan = JSON.parse(await run(exe, ['asset-plan', file, folder, ...(game ? [game] : [])]))
+            /** @type {{items: {file: string, name: string, named: Record<string, number>, asked: boolean}[], left: string[], missing: string[]}} */
+            const plan = JSON.parse(await run(exe, ['asset-plan', folder, ...(game ? ['--game', game] : []), ...files]))
             for (const i of plan.items) log(`   ${i.name}: ${i.file}`)
             if (plan.left.length) log(`   Reforged's, left as written: ${plan.left.join(', ')}`)
             if (plan.missing.length) log(`   found nowhere: ${plan.missing.join(', ')}`)
 
             log('3. The post')
-            const stem = path.basename(file).replace(/\.[^.]+$/, '')
-            const ask = async o => (given ? null : window.showInputBox(o))
-            const title = given?.title ?? await ask({title: 'WC3: publish an asset (1/3)', prompt: 'The post\'s title', value: stem, validateInput: v => (v.trim() ? null : 'a title')})
+            // The models that are things of their own: not a portrait of one, nor thrown by one's emitter.
+            const thrown = new Set(plan.items.flatMap(i => Object.values(i.named)))
+            const stems = new Set(plan.items.map(i => stem(i.name).toLowerCase()))
+            const models = plan.items.filter((i, n) => i.asked && isModel(i.name) && !thrown.has(n) && !stems.has(/^(.+)_portrait$/i.exec(stem(i.name))?.[1].toLowerCase()))
+            let each = !!given?.each && models.length > 1
+            if (!given && models.length > 1) {
+                const picked = await window.showQuickPick([
+                    {label: `$(files) ${models.length} posts`, detail: 'Each model its own post, called as its file', each: true},
+                    {label: '$(file) One post', detail: 'The models are variants of one thing', each: false},
+                ], {title: `WC3: publish ${models.length} models`, ignoreFocusOut: true})
+                if (!picked) throw new Stop('cancelled')
+                each = picked.each
+            }
+            const ask = async o => (given ? null : window.showInputBox({ignoreFocusOut: true, ...o}))
+            const first = stem((models[0] ?? plan.items.find(i => i.asked)).name)
+            const title = given?.title ?? (each ? '' : await ask({title: 'WC3: publish an asset (1/3)', prompt: 'The post\'s title', value: first, validateInput: v => (v.trim() ? null : 'a title')}) ?? (given ? first : undefined))
             if (title === undefined) throw new Stop('cancelled')
-            const gamepath = given ? given.gamepath ?? '' : await ask({title: 'WC3: publish an asset (2/3)', prompt: 'The game\'s file it replaces (optional): Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx', placeHolder: 'none'})
+            const one = !each && models.length < 2
+            const gamepath = given ? given.gamepath ?? '' : !one ? '' : await ask({title: 'WC3: publish an asset (2/3)', prompt: 'The game\'s file it replaces (optional): Units\\Orc\\HeroBladeMaster\\HeroBladeMaster.mdx', placeHolder: 'none'})
             if (gamepath === undefined) throw new Stop('cancelled')
-            const text = given ? given.text ?? '' : await ask({title: 'WC3: publish an asset (3/3)', prompt: 'A few words about it (optional)', placeHolder: 'none'})
+            const text = given ? given.text ?? '' : each ? '' : await ask({title: 'WC3: publish an asset (3/3)', prompt: 'A few words about it (optional)', placeHolder: 'none'})
             if (text === undefined) throw new Stop('cancelled')
 
             log('4. Uploading')
             const size = plan.items.reduce((n, i) => n + fs.statSync(i.file).size, 0)
+            const what = each ? `${models.length} models` : `"${title.trim()}"`
             const detail = [
+                each ? `A post each: ${models.map(i => stem(i.name)).join(', ')}` : null,
                 `${plan.items.length} file${plan.items.length > 1 ? 's' : ''}, ${mb(size)}: ${plan.items.map(i => i.name).join(', ')}`,
                 plan.items.length > 1 ? 'What the site has already (the game\'s files too) is kept once.' : null,
                 plan.left.length ? `Reforged's, left as written: ${plan.left.length}` : null,
-                plan.missing.length ? `Found nowhere (left as written): ${plan.missing.join(', ')}` : null,
+                plan.missing.length ? `Found nowhere: ${plan.missing.join(', ')}` : null,
                 gamepath.trim() ? `Replaces: ${gamepath.trim()}` : null,
             ].filter(Boolean).join('\n')
             log(`   ${detail.replace(/\n/g, '\n   ')}`)
-            const go = given ? 'Publish' : await window.showInformationMessage(`Publish "${title.trim()}" to WarRaft?`, {modal: true, detail}, 'Publish')
+            const go = given ? 'Publish' : await window.showInformationMessage(`Publish ${what} to WarRaft?`, {modal: true, detail}, 'Publish')
             if (go !== 'Publish') throw new Stop('cancelled')
-            const id = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${title.trim()}…`}, async p => {
-                const ids = []
-                // The post's: the file itself, then what's not the game's.
-                const mine = []
+            return await window.withProgress({location: ProgressLocation.Notification, title: `WC3: publishing ${what}…`}, async p => {
+                /** @type {{id: string, asset: string, name: string, game: boolean, mine: boolean}[]} */
+                const sent = []
                 for (const [n, i] of plan.items.entries()) {
                     p.report({message: `${n + 1}/${plan.items.length} ${i.name}`})
-                    const named = Object.fromEntries(Object.entries(i.named).map(([at, k]) => [at, ids[k]]))
-                    const name = i.name
-                    const headers = {'X-Name': encodeURIComponent(name), 'X-As': 'asset', ...(Object.keys(named).length ? {'X-Asset-Files': encodeURIComponent(JSON.stringify(named))} : {})}
+                    const named = Object.fromEntries(Object.entries(i.named).map(([at, k]) => [at, sent[k].id]))
+                    const headers = {'X-Name': encodeURIComponent(i.name), 'X-As': 'asset', ...(Object.keys(named).length ? {'X-Asset-Files': encodeURIComponent(JSON.stringify(named))} : {})}
                     const f = await request('POST', 'files', {token: t, file: i.file, headers})
-                    log(`   ${name}: ${f.game && !f.mine ? `the game's ${f.name}` : f.id}`)
-                    ids.push(f.id)
-                    // (The game's model in other textures is theirs, though never given out.)
-                    if ((f.mine || !f.game) && !mine.includes(f.id)) mine.push(f.id)
-                    else if (f.game && !f.mine && n === plan.items.length - 1) throw new Stop(`it's the game's own ${f.name}: the site has it`)
+                    log(`   ${i.name}: ${f.game && !f.mine ? `the game's ${f.name}` : f.id}`)
+                    sent.push(f)
                 }
-                // A model's post, a texture's (its kind: the site's Models, Textures).
-                const kind = /\.(mdx|mdl)$/i.test(file) ? 'model' : 'texture'
-                const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${mine.reverse().slice(0, POST_FILES).join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
-                return (await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})).id
+                // The post's: what's asked for, then what it needs; not the
+                // game's. (The game's model in other textures is theirs, though never given out.)
+                const order = [...sent.filter((_, n) => plan.items[n].asked && isModel(plan.items[n].name)), ...sent.filter((_, n) => plan.items[n].asked && !isModel(plan.items[n].name)), ...sent.filter((_, n) => !plan.items[n].asked)]
+                const mine = [...new Map(order.filter(f => f.mine || !f.game).map(f => [f.id, f])).values()]
+                if (!mine.some(f => order.slice(0, plan.items.filter(i => i.asked).length).includes(f))) throw new Stop('the game\'s own: the site has it')
+                // The models as the site takes them apart, with what's missing chosen.
+                let pack = null
+                if (models.length) {
+                    p.report({message: 'taking apart'})
+                    const [fill, icons] = [{}, {}]
+                    const apart = () => request('POST', 'bundles/pack', {token: t, json: {files: [...new Set(sent.map(f => f.id))], fill, icons}})
+                    pack = await apart()
+                    for (const m of given ? [] : pack.missing.filter(m => m.maybe.length)) {
+                        const picked = await window.showQuickPick([
+                            ...m.maybe.map(x => ({label: x.name, description: x.key.slice(0, 12), key: x.key})),
+                            {label: '$(warning) Publish without it', description: 'shown as missing', key: null},
+                        ], {title: `WC3: ${m.name} isn't here; one you uploaded before?`, ignoreFocusOut: true})
+                        if (!picked) throw new Stop('cancelled (the files stay in My files)')
+                        if (picked.key) fill[m.name] = picked.key
+                    }
+                    // An icon whose name says no model.
+                    for (const x of given ? [] : pack.unused.filter(x => !x.model && /^btn/i.test(x.name))) {
+                        const free = pack.elements.filter(e => !e.icon && !icons[e.model])
+                        if (!free.length) break
+                        const picked = await window.showQuickPick([...free.map(e => ({label: e.name, model: e.model})), {label: 'None of them', model: null}], {title: `WC3: whose icon is ${x.name}?`, ignoreFocusOut: true})
+                        if (!picked) throw new Stop('cancelled (the files stay in My files)')
+                        if (picked.model) icons[picked.model] = x.key
+                    }
+                    if (Object.keys({...fill, ...icons}).length) pack = await apart()
+                    for (const m of pack.missing) log(`   missing: ${m.name} (${m.elements.map(n => pack.elements[n].name).join(', ')})`)
+                }
+                const post = async (title, files, bundles) => {
+                    // Its kind: the site's Models, Textures.
+                    const kind = models.length ? 'model' : 'texture'
+                    const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${files.slice(0, POST_FILES).map(f => f.id).join(' ')}</files>`, ...bundles, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
+                    const {id} = await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})
+                    log(`   the post ${site()}/post/${id}`)
+                    return id
+                }
+                const posts = []
+                if (each) {
+                    for (const [n, e] of pack.elements.entries()) {
+                        p.report({message: `post ${n + 1}/${pack.elements.length} ${e.name}`})
+                        const keys = new Set([e.model, e.portrait, e.icon, ...e.textures.map(x => x.key)])
+                        // Alone in its post: the title is its name.
+                        posts.push(await post(e.name, mine.filter(f => keys.has(f.asset)), [e.text.replace(/^name = .*\n/m, '')]))
+                    }
+                    if (pack.unused.length) log(`   in no post (no model uses them): ${pack.unused.map(x => x.name).join(', ')}`)
+                } else {
+                    posts.push(await post(title, mine, pack?.elements.map(e => e.text) ?? []))
+                }
+                const open = each ? `${site()}/files` : `${site()}/post/${posts[0]}`
+                window.showInformationMessage(`WC3: ${what} published on WarRaft.`, 'Open').then(o => {
+                    if (o) env.openExternal(Uri.parse(open))
+                })
+                return {posts, files: plan.items.length, missing: pack?.missing.map(m => m.name) ?? []}
             })
-            log(`   the post ${site()}/post/${id}`)
-            window.showInformationMessage(`WC3: ${title.trim()} published on WarRaft.`, 'Open').then(o => {
-                if (o) env.openExternal(Uri.parse(`${site()}/post/${id}`))
-            })
-            return {post: id, files: plan.items.length}
         } finally {
             fs.rmSync(folder, {recursive: true, force: true})
         }
@@ -849,7 +917,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
             window.showErrorMessage(`WC3: previews stopped: ${e.message}`)
             return {error: e.message}
         })),
-        commands.registerCommand('wc3.publishAsset', arg => publishAsset(arg).catch(e => {
+        commands.registerCommand('wc3.publishAsset', (arg, all) => publishAsset(arg, all).catch(e => {
             log(`   stopped: ${e.message}`)
             window.showErrorMessage(`WC3: not published: ${e.message}`)
             return null

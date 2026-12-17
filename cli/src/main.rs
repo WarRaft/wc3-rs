@@ -27,9 +27,10 @@
 //!   files by what its parts are (`wc3_server::split`), into `folder` (the
 //!   file's name without `.j` beside it), the file removed; `--dry` only
 //!   says what it would write; JSON;
-//! - `wc3 asset-plan <model or texture> <folder> [game]`: what publishing
-//!   it as an asset uploads (with every file it names; `game` the folder
-//!   for one in no project), JSON;
+//! - `wc3 asset-plan <folder> [--game <folder>] <model, texture or
+//!   folder>...`: what publishing them as assets uploads (with every file
+//!   they name, written to `<folder>` if it's in an archive; `--game` for
+//!   those in no project), JSON;
 //! - `wc3 check-we [--game <folder>] [--jobs <n>] [--json] [--keep <folder>]
 //!   <map, folder or .mpq>...`: our tools checked against the original
 //!   World Editor's save of each map (`wc3_editor::check_we`);
@@ -43,7 +44,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing a model or texture as an asset uploads (JSON): wc3 asset-plan <file> <folder> [game]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
@@ -74,16 +75,21 @@ fn main() {
     }
 }
 
-/// `wc3 asset-plan <model or texture> <folder>`: what publishing it as
+/// `wc3 asset-plan <folder> <files>...`: what publishing them as
 /// an asset uploads (`wc3_server::asset_upload::plan`), as JSON; 1 when
 /// it can't be read.
 fn asset_plan(args: Vec<String>) {
-    let [file, folder, game @ ..] = &args[..] else {
-        eprintln!("usage: wc3 asset-plan <model or texture> <folder> [game]");
-        std::process::exit(2);
+    let (folder, game, files) = match &args[..] {
+        [folder, flag, game, files @ ..] if flag == "--game" => (folder, Some(std::path::Path::new(game)), files),
+        [folder, files @ ..] => (folder, None, files),
+        [] => (&String::new(), None, &[][..]),
     };
-    let file = std::path::absolute(file).unwrap_or(file.into());
-    match wc3_server::asset_upload::plan(&file, std::path::Path::new(folder), game.first().map(std::path::Path::new)) {
+    if files.is_empty() {
+        eprintln!("usage: wc3 asset-plan <folder> [--game <folder>] <model, texture or folder>...");
+        std::process::exit(2);
+    }
+    let files: Vec<_> = files.iter().map(|f| std::path::absolute(f).unwrap_or(f.into())).collect();
+    match wc3_server::asset_upload::plan(&files, std::path::Path::new(folder), game) {
         Ok(v) => println!("{v}"),
         Err(e) => {
             eprintln!("wc3: {e}");

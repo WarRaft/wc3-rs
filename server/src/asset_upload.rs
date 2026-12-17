@@ -1,6 +1,6 @@
-//! What publishing an asset (the extension's "Publish to WarRaft" on a
-//! model or a texture; website-rs README "Asset store") sends: the file,
-//! and of a model every file it names (a texture, a particle emitter's
+//! What publishing assets (the extension's "Publish Asset to WarRaft" on
+//! models and textures; website-rs README "Asset store") sends: the files,
+//! a model's portrait beside it, and of a model every file it names (a texture, a particle emitter's
 //! model, theirs in turn), each found as the game finds it through the
 //! project's layers (`Lookup::for_file`; in no project, the game given),
 //! else beside the model. The game's own too: what's whose, and what the
@@ -129,19 +129,80 @@ impl Gathered<'_> {
     }
 }
 
-/// `file` (a model or a texture) and what it needs, in the order to
-/// upload them (what's named before what names it): `{items: [{file,
-/// name, named: {path: index}}], left: [paths left as written],
-/// missing: [paths found nowhere]}`; files out of an archive written to
-/// `out`. `game`: the game's folder for a file in no project.
-pub fn plan(file: &Path, out: &Path, game: Option<&Path>) -> Result<Value, String> {
-    let game = lookup(file, game).map(|l| l.open().0);
-    let mut g = Gathered { game, out, items: Vec::new(), seen: HashMap::new(), left: Vec::new(), missing: Vec::new(), written: 0 };
-    let beside = file.parent().map(Path::to_path_buf).unwrap_or_default();
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    g.visit(file.to_path_buf(), file, &name, &beside, 0)?;
+/// The models and textures under `folder`, whatever the depth, by path.
+fn under(folder: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{}: {e}", folder.display());
+    let mut here: Vec<PathBuf> = std::fs::read_dir(folder).map_err(said)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>().map_err(said)?;
+    here.sort();
+    for p in here {
+        if p.is_dir() {
+            under(&p, out)?;
+        } else if is_asset(&p) {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+fn is_asset(p: &Path) -> bool {
+    is_model(p) || p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["blp", "tga", "dds"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+fn is_model(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mdx", "mdl"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// The portrait beside a model (`X_Portrait.mdx` of `X.mdx`), as the game finds it.
+fn portrait(model: &Path) -> Option<PathBuf> {
+    let want = format!("{}_portrait", model.file_stem()?.to_str()?.to_lowercase());
+    let mut beside: Vec<PathBuf> = std::fs::read_dir(model.parent()?).ok()?.flatten().map(|e| e.path()).collect();
+    beside.sort();
+    beside.into_iter().find(|p| is_model(p) && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.to_lowercase() == want))
+}
+
+/// `files` (models, textures, folders of them) and what they need, a
+/// model's portrait beside it with it, in the order to upload them
+/// (what's named before what names it): `{items: [{file, name, named:
+/// {path: index}, asked}], left: [paths left as written], missing:
+/// [paths found nowhere]}`; files out of an archive written to `out`.
+/// `asked`: of `files` (or such a portrait), not only named by one.
+/// `game`: the game's folder for a file in no project.
+pub fn plan(files: &[PathBuf], out: &Path, game: Option<&Path>) -> Result<Value, String> {
+    let mut asked = Vec::new();
+    for f in files {
+        if f.is_dir() {
+            under(f, &mut asked)?;
+        } else if !f.is_file() {
+            return Err(format!("{}: no such file", f.display()));
+        } else if !is_asset(f) {
+            return Err(format!("{}: not a model (.mdx .mdl) or a texture (.blp .tga .dds)", f.display()));
+        } else {
+            asked.push(f.clone());
+        }
+    }
+    let portraits: Vec<PathBuf> = asked.iter().filter(|f| is_model(f)).filter_map(|f| portrait(f)).collect();
+    asked.extend(portraits);
+    let mut g = Gathered { game: None, out, items: Vec::new(), seen: HashMap::new(), left: Vec::new(), missing: Vec::new(), written: 0 };
+    let mut given = Vec::new();
+    // Each folder's files read with the same layers.
+    let mut at = None;
+    for file in &asked {
+        let i = match g.seen.get(file) {
+            Some(i) => *i,
+            None => {
+                let beside = file.parent().map(Path::to_path_buf).unwrap_or_default();
+                if is_model(file) && at.as_ref() != Some(&beside) {
+                    g.game = lookup(file, game).map(|l| l.open().0);
+                    at = Some(beside.clone());
+                }
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                g.visit(file.clone(), file, &name, &beside, 0)?
+            }
+        };
+        given.push(i);
+    }
     Ok(json!({
-        "items": g.items.iter().map(|i| json!({"file": i.file, "name": i.name, "named": i.named.iter().map(|(p, n)| (p.clone(), json!(n))).collect::<serde_json::Map<_, _>>()})).collect::<Vec<_>>(),
+        "items": g.items.iter().enumerate().map(|(n, i)| json!({"file": i.file, "name": i.name, "asked": given.contains(&n), "named": i.named.iter().map(|(p, n)| (p.clone(), json!(n))).collect::<serde_json::Map<_, _>>()})).collect::<Vec<_>>(),
         "left": g.left,
         "missing": g.missing,
     }))
