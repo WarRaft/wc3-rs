@@ -31,7 +31,7 @@
 //!   folder>...`: what publishing them as assets uploads (with every file
 //!   they name, written to `<folder>` if it's in an archive; `--game` for
 //!   those in no project), JSON;
-//! - `wc3 asset-add <post> [--at <path>] [--project <path>]`: a model or
+//! - `wc3 asset-add <post> [--project <path>]`: a model or
 //!   a texture of WarRaft's store (the post's address, its look picked)
 //!   in the project's map: downloaded, written in its `assets.bni`
 //!   (`wc3_mcp::warraft::add`), JSON;
@@ -84,18 +84,17 @@ fn main() {
     }
 }
 
-/// `wc3 asset-add <post> [--at <path>] [--project <path>]`.
+/// `wc3 asset-add <post> [--project <path>]`.
 fn asset_add(args: Vec<String>) {
-    let (mut post, mut at, mut project) = (String::new(), None, std::path::PathBuf::from("."));
+    let (mut post, mut project) = (String::new(), std::path::PathBuf::from("."));
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--project" | "-p" => project = it.next().map(Into::into).unwrap_or(project),
-            "--at" => at = it.next(),
             _ => post = a,
         }
     }
-    say(wc3_mcp::warraft::add(&project, &post, at.as_deref()));
+    say(wc3_mcp::warraft::add(&project, &post));
 }
 
 /// `wc3 assets [--project <path>]`.

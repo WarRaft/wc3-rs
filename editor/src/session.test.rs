@@ -951,6 +951,16 @@ fn objects_listed_their_fields_set_reset_made_deleted_undone_saved_and_in_step_w
         ServerMsg::ObjectFields(f) => f,
         m => panic!("{m:?}"),
     };
+    // The map's assets, as their file is now; a field's by its name.
+    let assets = |s: &mut Session, k: u8| match s.object_list(k) {
+        ServerMsg::ObjectList(l) => l.objects,
+        m => panic!("{m:?}"),
+    };
+    assert_eq!(assets(&mut s, 100).len(), 0);
+    dir.write("map/assets.bni", format!("[model]\nname=Blue\ningame=A.mdx\n[texture]\nname=Icon\nhash={}\n", "a".repeat(64)).as_bytes());
+    let (m, t) = (assets(&mut s, 100), assets(&mut s, 101));
+    assert!(m.len() == 1 && m[0].1 == "Blue" && m[0].0.starts_with("bundle:") && m[0].0.ends_with(".mdl"), "{m:?}");
+    assert!(t.len() == 1 && t[0].0 == t[0].4 && t[0].0.len() == 71, "{t:?}");
     let groups: Vec<(String, String)> = list(&mut s).into_iter().map(|o| (o.0, o.2)).collect();
     assert_eq!(groups, [
         ("htow".to_string(), "Melee · human · Buildings".to_string()),

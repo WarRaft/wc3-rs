@@ -238,6 +238,9 @@ pub struct Build {
     /// `string_hash=1`: `StringHash` of a literal worked out
     /// (`wc3_build::string_hash`).
     pub string_hash: bool,
+    /// `compatible=1`: the map runs in any 1.26a: what its `assets.bni`
+    /// makes is in it, not made by wc3-run (`build.rs` `assets`).
+    pub compatible: bool,
     /// `script=j|lua|as|jvm`: what's in the map's root, `war3map.<it>`:
     /// the game's JASS, Lua, UjAPI's AngelScript, or wc3-run's VM's
     /// program alone (no `war3map.j`: wc3-run gives the game the
@@ -860,7 +863,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "reforged" => "hd', 'de' or 'locale",
         "code" => "sources' or 'exclude",
         "map" => "root",
-        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code' or 'string_hash",
+        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash' or 'compatible",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         "publish" => "version' or 'post",
@@ -1184,7 +1187,7 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                     _ => issues.push(at_name(key, Level::Error, "'uglify' is 1 or 0".into())),
                 }
             }
-            Some(flag @ ("inline" | "dead_code" | "string_hash")) => {
+            Some(flag @ ("inline" | "dead_code" | "string_hash" | "compatible")) => {
                 let key = item.key.as_ref().expect("key_of returned a key");
                 let on = match item.fields.as_slice() {
                     [field] if field.text().trim() == "1" => true,
@@ -1197,6 +1200,7 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                 match flag {
                     "inline" => build.inline = on,
                     "dead_code" => build.dead_code = on,
+                    "compatible" => build.compatible = on,
                     _ => build.string_hash = on,
                 }
             }

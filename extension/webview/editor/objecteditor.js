@@ -11,6 +11,8 @@
  */
 const EditorObjectEditor = (() => {
     const KINDS = ['Units', 'Items', 'Destructables', 'Doodads', 'Abilities', 'Buffs', 'Upgrades']
+    /** The map's `assets.bni` as kinds: its models, its textures (the editor's `ASSET_MODELS`, `ASSET_TEXTURES`). */
+    const ASSET_MODELS = 100, ASSET_TEXTURES = 101
     /** The kinds' icons (Font Awesome's), in `KINDS`' order. */
     const KIND_ICONS = ['chess-rook', 'gem', 'tree', 'mountain-sun', 'wand-sparkles', 'hand-sparkles', 'angles-up']
     /**
@@ -68,6 +70,8 @@ const EditorObjectEditor = (() => {
         unitList: [0], unitCode: [0], itemList: [1], itemCode: [1], upgradeList: [6], upgradeCode: [6],
         buffList: [5], buffCode: [5], effectList: [5], techList: [0, 6, 1], destructableList: [2], destructableCode: [2],
     }
+    /** The lists a field of type `ty` is picked from (none: typed). */
+    const pickKinds = ty => /^model/i.test(ty) ? [ASSET_MODELS] : ty === 'icon' ? [ASSET_TEXTURES] : ID_KINDS[ty]
 
     /** An icon (`ImageData`) drawn on a canvas, its size. */
     const paint = (canvas, image) => {
@@ -408,18 +412,19 @@ const EditorObjectEditor = (() => {
                 clearTimeout(timer)
                 timer = setTimeout(() => send(input.value), 400)
             }
-            const kinds = this.raw ? undefined : ID_KINDS[r.ty]
+            const model = /^model/i.test(r.ty)
+            const kinds = this.raw ? undefined : pickKinds(r.ty)
             const hint = this.raw ? '' : r.hint
-            if (!hint && r.ty !== 'icon' && !kinds && !/^model/i.test(r.ty)) return input
+            if (!hint && r.ty !== 'icon' && !kinds && !model) return input
             const box = el('div', {className: 'obj-value-box'}, input)
             if (kinds) {
                 // The objects to pick from, by name.
-                const pick = el('button', {className: 'obj-pick', textContent: '…', title: 'Pick from the list'})
+                const pick = el('button', {className: 'obj-pick', textContent: '…', title: kinds[0] >= ASSET_MODELS ? "Pick from the map's assets" : 'Pick from the list'})
                 pick.onclick = () => this.openPicker(r, kinds, send)
                 box.classList.add('with-pick')
                 box.prepend(el('div', {className: 'obj-pick-row'}, input, pick))
             }
-            if (/^model/i.test(r.ty)) {
+            if (model) {
                 // A model's path: opened in the model viewer (the game's
                 // files, the project's over them; no extension: .mdx).
                 const view = el('button', {className: 'obj-pick obj-model', title: 'Open in the model viewer'})
@@ -465,6 +470,7 @@ const EditorObjectEditor = (() => {
             const list = el('div', {className: 'obj-list'})
             const done = el('button', {textContent: 'Done', onclick: () => this.closePicker()})
             const box = el('div', {className: 'obj-picker'}, el('div', {className: 'obj-title', textContent: r.name}), search, list, done)
+            const asset = kinds[0] >= ASSET_MODELS
             const update = () => {
                 const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
                 const rows = []
@@ -474,7 +480,8 @@ const EditorObjectEditor = (() => {
                     for (const o of objects) {
                         if (!words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w))) continue
                         const on = now.includes(o.id)
-                        const row = el('div', {className: `obj-row ${STATES[o.state]}${on ? ' on' : ''}`, textContent: `${o.name} (${o.id})`, title: o.group})
+                        const row = el('div', {className: `obj-row ${STATES[o.state]}${on ? ' on' : ''}`, textContent: asset ? o.name : `${o.name} (${o.id})`, title: asset ? `${o.id}\n${o.group}` : o.group})
+                        if (asset && o.icon) row.prepend(this.iconCanvas(o.icon, 'obj-icon'))
                         row.dataset.id = o.id
                         row.onclick = () => {
                             now = multi ? (on ? now.filter(x => x !== o.id) : [...now, o.id]) : [o.id]
@@ -486,12 +493,15 @@ const EditorObjectEditor = (() => {
                         if (rows.length >= 400) break
                     }
                 }
+                // None yet: how one comes to be here.
+                if (asset && !rows.length && !words.length) rows.push(el('div', {className: 'obj-hint', textContent: "The map's assets.bni has none: WC3: Add Asset from WarRaft puts one there"}))
                 list.replaceChildren(...rows)
             }
             search.oninput = update
             this.picker = {box, update, field: r.field}
             this.root.append(box)
-            for (const k of kinds) if (!this.lists.has(k)) this.send(this.encode.objectList(k))
+            // (The assets every time: their file may have changed.)
+            for (const k of kinds) if (asset || !this.lists.has(k)) this.send(this.encode.objectList(k))
             update()
             search.focus()
         }
@@ -504,7 +514,7 @@ const EditorObjectEditor = (() => {
         /** An id picked in field `field`'s picker (for the tests): as a click would, once listed. */
         pickId(field, level, id) {
             const r = this.fields?.fields.find(r => r.field === field && r.level === (level ?? 0))
-            const kinds = r && ID_KINDS[r.ty]
+            const kinds = r && pickKinds(r.ty)
             if (!kinds) return
             const [kind, objectId] = [this.kind, this.fields.id]
             this.openPicker(r, kinds, value => this.send(this.encode.objectSet(kind, objectId, r.field, r.level, r.column, value)))

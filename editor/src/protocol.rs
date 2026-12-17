@@ -53,7 +53,7 @@
 //! | 31 | `SoundSet` | a sound's field set: `u32` index, the field's name (`name`, `file`, `eax`, `flags`, or one of `w3s_rs::Sound::numbers`), its value as text (empty: "use default"); answered the same |
 //! | 32 | `SoundDelete` | `u32` index; answered the same |
 //! | 33 | `SoundPlay` | a sound file's bytes asked for: its path; answered by `SoundData` |
-//! | 34 | `ObjectList` | `u8` kind (`objdata::KINDS`: units, items, destructables, doodads, abilities, buffs, upgrades); answered by `ObjectList` |
+//! | 34 | `ObjectList` | `u8` kind (`objdata::KINDS`: units, items, destructables, doodads, abilities, buffs, upgrades; 100, 101: the models, the textures of the map's `assets.bni`, each by the path a field names it by); answered by `ObjectList` |
 //! | 35 | `ObjectAsk` | `u8` kind, an object's id; answered by `ObjectFields` |
 //! | 36 | `ObjectSet` | an object's field set: `u8` kind, its id, the field's id, `u32` level, `u32` data column, the value as text (empty: the game's again); answered by `ObjectList`, `State` |
 //! | 37 | `ObjectNew` | a custom object: `u8` kind, the id of the one it's based on; answered the same, `ObjectFields` of it |
@@ -530,6 +530,11 @@ pub struct ObjectListMsg {
     pub kind: u8,
     pub objects: Vec<(String, String, String, u8, String, String)>,
 }
+
+/// `ObjectList`'s kinds that aren't objects: the models and the textures
+/// of the map's `assets.bni`.
+pub const ASSET_MODELS: u8 = 100;
+pub const ASSET_TEXTURES: u8 = 101;
 
 /// Kind 151's body: `u8` the kind, the object's id, the id of the one
 /// it's based on (its own for the game's), its name, `u32` its levels,

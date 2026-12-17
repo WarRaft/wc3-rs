@@ -3,8 +3,8 @@ use wc3_build::assets::key_of;
 
 const BOX: &str = "Version {\n\tFormatVersion 800,\n}\nModel \"Box\" {\n\tBlendTime 150,\n}\nTextures 1 {\n\tBitmap {\n\t\tImage \"a.tga\",\n\t}\n}\n";
 
-/// An element written in a project's map, read through its layers, built
-/// in; what isn't downloaded said by the build; a root's own file over it.
+/// An element written in a project's map, read through its layers; a
+/// build without its files, and a compatible one with them.
 #[test]
 fn in_a_project() {
     let tmp = crate::project::tests::TempDir::new("assets");
@@ -17,33 +17,42 @@ fn in_a_project() {
     let mut m = mdx_rs::mdl::parse(BOX.as_bytes()).unwrap();
     mdx_rs::parts::undress(&mut m);
     let bare = m.to_bytes().unwrap();
-    let model = format!("{}.mdx", key_of("mdx", &bare).unwrap());
+    let model = key_of(&bare).unwrap();
     let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8];
     tga.extend([1, 2, 3, 255]);
-    let skin = format!("{}.tga", key_of("tga", &tga).unwrap());
+    let skin = key_of(&tga).unwrap();
 
-    let (file, paths) = add(&project(), &format!("[Units\\Box.mdx]\nmodel = {model}\n0 = {skin}\n")).unwrap();
-    assert_eq!((file, paths), (root.join("map/assets.bni"), vec!["Units\\Box.mdx".to_string()]));
-    assert_eq!(lacks(&read(&project()).unwrap().0).len(), 2);
-    let errors = crate::build::build(&project(), None).unwrap_err();
+    let (file, new) = add(&project(), &format!("[model]\nname=Box\nhash={model}\ntextures={skin}\n")).unwrap();
+    let at = new[0].reference();
+    assert_eq!((file, new.len()), (root.join("map/assets.bni"), 1));
+    // The same again: there already. Another by its name: numbered.
+    assert_eq!(add(&project(), &format!("[model]\nname=B\nhash={model}\ntextures={skin}\n")).unwrap().1[0].name.as_deref(), Some("Box"));
+    assert_eq!(add(&project(), &format!("[model]\nname=Box\nhash={model}\n")).unwrap().1[0].name.as_deref(), Some("Box 2"));
+    let list = read(&project()).unwrap().0;
+    assert_eq!((list.len(), catalog(&list).lacks().len()), (2, 2));
+    std::fs::write(root.join("map/war3mapUnits.txt"), format!("[hfoo]\nfile={at}\n")).unwrap();
+
+    // For wc3-run: its assets.bni alone, downloaded or not.
+    let built = crate::build::build(&project(), None).unwrap();
+    let map = storm_rs::MpqArchive::open(&built.out).unwrap();
+    assert!(map.read_file("assets.bni").is_ok() && map.read_file(&format!("{at}.mdx")).is_err());
+    assert!(!built.errors.iter().any(|e| e.contains("bundle:")), "{:?}", built.errors);
+    std::fs::write(root.join("map/war3mapUnits.txt"), format!("[hfoo]\nfile=bundle:{skin}\n")).unwrap();
+    assert!(crate::build::build(&project(), None).unwrap().errors.iter().any(|e| e.contains(&skin)), "a reference to nothing is said");
+
+    let compatible = || crate::project::load(&root, "[map]\nroot=map\n[build]\ncompatible=1\n").0;
+    let errors = crate::build::build(&compatible(), None).unwrap_err();
     assert!(errors.len() == 2 && errors[0].contains("isn't downloaded"), "{errors:?}");
-
     kept().put(&model, &bare).unwrap();
     kept().put(&skin, &tga).unwrap();
     let (game, _) = crate::game::Lookup::of(&project()).open();
     let named = |b: &[u8]| mdx_rs::parts::files(&mdx_rs::parse(b).unwrap())[0].1.clone();
-    assert_eq!(named(&game.read_resource("units/box.mdl").unwrap().1), skin);
-    assert!(game.names().iter().any(|n| n == "Units\\Box.mdx"));
+    assert_eq!(named(&game.read_resource(&format!("{at}.mdl")).unwrap().1), format!("{skin}.tga"));
+    assert!(game.names().iter().any(|n| *n == format!("{at}.mdx")));
 
-    let built = crate::build::build(&project(), None).unwrap();
+    let built = crate::build::build(&compatible(), None).unwrap();
     let map = storm_rs::MpqArchive::open(&built.out).unwrap();
-    assert_eq!(named(&map.read_file("Units\\Box.mdx").unwrap()), skin);
-    assert_eq!(map.read_file(&skin).unwrap(), tga);
-
-    std::fs::create_dir_all(root.join("map/Units")).unwrap();
-    std::fs::write(root.join("map/Units/Box.mdx"), "mine").unwrap();
-    let built = crate::build::build(&project(), None).unwrap();
-    assert_eq!(storm_rs::MpqArchive::open(&built.out).unwrap().read_file("Units\\Box.mdx").unwrap(), b"mine");
-    assert!(built.notes.iter().any(|n| n.contains("the root's file")));
+    assert_eq!(named(&map.read_file(&format!("{at}.mdx")).unwrap()), format!("{skin}.tga"));
+    assert_eq!(map.read_file(&format!("{skin}.tga")).unwrap(), tga);
     std::fs::remove_dir_all(kept().0).unwrap();
 }

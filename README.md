@@ -61,9 +61,12 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   several models: a post each, or one. By MCP: `warraft_upload`.
   The other way, an asset in a map: `wc3.asset.add` (a post's "To my map"
   or its address) and MCP `asset_add` write it in the map's `assets.bni`
-  (in a folder root) and download its files, by `wc3 asset-add`; from then
-  on it's at its path for every view (a layer over the game, under the
-  roots) and a build puts it in the map.
+  (in a folder root) and download its files, by `wc3 asset-add`; the
+  map's data names it `bundle:<hash>`, picked from a list in the object
+  editor's model and icon fields (`ObjectList` of kinds 100, 101). Every
+  view reads it so (a layer over the game, under the roots), as does
+  wc3-run; a build puts its files in the map only with `compatible=1`,
+  and says what the map names that `assets.bni` hasn't.
   Planned: one model picker (the game's files or the store) wherever a model is named;
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
@@ -131,7 +134,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
 | A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
-| A map's assets (`assets.bni`): read, made into files, the folder of downloaded ones (`<settings>/wc3/assets`, `WC3_ASSETS`), a file checked against its key | `wc3_build::assets`; in a project (the layer, written, what's lacking) `server/src/assets.rs`; downloaded only by wc3-mcp `warraft.rs` (`add`, `fetch`: `wc3 asset-add`, `wc3 assets`, before a build and Test Map) |
+| A map's assets (`assets.bni`): read, made into files, the folder of downloaded ones (`<settings>/wc3/assets`, `WC3_ASSETS`), a file checked against its key | `wc3_build::assets`; in a project (the layer, written, what's lacking) `server/src/assets.rs`; put in the map by `compatible=1` (`build.rs` `assets`), else made by wc3-run (`src/game/assets.rs`); downloaded only by wc3-mcp `warraft.rs` (`add`, `fetch`: `wc3 asset-add`, `wc3 assets`, before a build and Test Map) |
 | Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
 | String literals of code | `analysis::literals` |
@@ -459,6 +462,7 @@ uglify=1
 | `[build]` | `name` | unique | a build ([Building a map](#building-a-map)); one unnamed is the default (`build/map.w3x`) |
 | `[build]` | `out` | project-relative | the map written; `build/<name>.w3x` without it; never inside a root or `sources` (error) |
 | `[build]` | `uglify`, `inline`, `dead_code`, `string_hash` | `1`/`0` | wc3-build's options; `0` without |
+| `[build]` | `compatible` | `1`/`0` | the map runs in any 1.26a: what its `assets.bni` makes is put in it; `0` without: wc3-run makes it |
 | `[jass]` `[vjass]` `[zinc]` `[cjass]` `[lua]` `[as]` | `enable`, `strict`, `file`, cJass's features | [Languages](#languages) | a file's header sets the same keys |
 | `[jass]` | `string_limit`, `concat_limit` | bytes, 0 none | `long-string`: 1023 a literal, 4092 a concatenation (vanilla; UjAPI and Reforged keep more) |
 | `[as]` | `natives` | JASS files | what AngelScript's `Jass::` registers (default `common.j`, `common.ai`) |

@@ -210,7 +210,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         // program for wc3-run's VM of it as the game reads it, and what the
         // map asks of wc3-run.
         let mut kept = Vec::new();
-        let errors = Vec::new();
+        let mut errors = Vec::new();
         if b.script == wc3_build::jass::Script::Jvm {
             // Its program alone, the game given its declarations.
             if name.ends_with(".lua") {
@@ -226,7 +226,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         if let Some(text) = project.run_file(&b) {
             kept.push(("war3map.bni".into(), text.into_bytes()));
         }
-        kept.extend(assets(&files, &game, &mut notes)?);
+        errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
         return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors });
@@ -273,7 +273,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         made.push(("war3map.bni".into(), text.into_bytes()));
     }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);
-    made.extend(assets(&files, &game, &mut notes)?);
+    errors.extend(assets(&b, &files, &mut made, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
     run_externals(project, &script.externals, &out, &mut notes)?;
@@ -384,35 +384,51 @@ fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Ga
     if errors.is_empty() { Ok(out) } else { Err(errors) }
 }
 
-/// What the map's `assets.bni` makes (`crate::assets`), for the map to
-/// run in any 1.26a: every model as it's dressed, every file of the
-/// store's they name. What a root has at a path is the root's.
-fn assets(files: &Files, game: &Game, notes: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>, Vec<String>> {
-    let Some((text, _)) = files.get(wc3_build::assets::FILE).and_then(|(name, _)| game.read(name)) else { return Ok(Vec::new()) };
-    let (list, issues) = wc3_build::assets::parse(&crate::document::decode(text));
+/// What the map's `assets.bni` makes (`crate::assets`) is made by wc3-run
+/// as it opens the map; a `compatible=1` build has it in the map, for any
+/// 1.26a: put in `made` (what a root has at a path is the root's). Given:
+/// the assets the map's files name that it hasn't.
+fn assets(b: &crate::project::Build, files: &Files, made: &mut Vec<(String, Vec<u8>)>, game: &Game, notes: &mut Vec<String>) -> Result<Vec<String>, Vec<String>> {
+    use wc3_build::assets::{FILE, parse, references};
+    let (list, issues) = match files.get(FILE).and_then(|(name, _)| game.read(name)) {
+        Some((text, _)) => parse(&crate::document::decode(text)),
+        None => Default::default(),
+    };
     if !issues.is_empty() {
-        return Err(issues.into_iter().map(|(line, why)| format!("{}:{line}: {why}", wc3_build::assets::FILE)).collect());
+        return Err(issues.into_iter().map(|(line, why)| format!("{FILE}:{line}: {why}")).collect());
     }
-    let lacks: Vec<String> = crate::assets::lacks(&list);
+    let mut unknown = Vec::new();
+    let has: std::collections::BTreeSet<String> = list.iter().map(|a| a.reference()).collect();
+    let names = |n: &str| [".w3a", ".w3b", ".w3d", ".w3h", ".w3q", ".w3t", ".w3u", ".w3s", ".w3i", ".j", ".lua", ".as", ".jvm", ".txt", ".slk", ".fdf", ".mdx", ".mdl"].iter().any(|e| n.to_ascii_lowercase().ends_with(e));
+    let texts = files.iter().filter(|(k, _)| names(k) && !made.iter().any(|(n, _)| n.eq_ignore_ascii_case(k))).filter_map(|(_, (n, _))| Some((n.clone(), game.read(n)?.0)));
+    for (name, bytes) in texts.chain(made.iter().filter(|(n, _)| names(n)).cloned()) {
+        unknown.extend(references(&bytes).into_iter().filter(|r| !has.contains(r)).map(|r| format!("{name}: {r} isn't in {FILE}")));
+    }
+    if !b.compatible || list.is_empty() {
+        return Ok(unknown);
+    }
+    let catalog = crate::assets::catalog(&list);
+    let lacks = catalog.lacks();
     if !lacks.is_empty() {
-        return Err(lacks.into_iter().map(|n| format!("{}: {n} isn't downloaded (WC3: Download Assets, or `wc3 assets`)", wc3_build::assets::FILE)).collect());
+        return Err(lacks.into_iter().map(|n| format!("{FILE}: {n} isn't downloaded (WC3: Download Assets, or `wc3 assets`)")).collect());
     }
-    let catalog = wc3_build::assets::Catalog::new(&list);
-    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    let (mut n, mut errors) = (0, Vec::new());
     for name in catalog.names() {
         if files.contains_key(&name.to_ascii_lowercase()) {
-            notes.push(format!("{name}: the root's file, not the one of {}", wc3_build::assets::FILE));
+            notes.push(format!("{name}: the root's file, not the one of {FILE}"));
             continue;
         }
-        match game.read(&name) {
-            Some((bytes, _)) => out.push((name, bytes)),
-            None => errors.push(format!("{}: {name} isn't made: {}", wc3_build::assets::FILE, crate::assets::why(&catalog, &name, game))),
+        match catalog.make(&name, |p| game.read_resource(p).map(|(_, b, _)| b)) {
+            Some(Ok(bytes)) => {
+                made.push((name, bytes));
+                n += 1;
+            }
+            Some(Err(e)) => errors.push(format!("{FILE}: {name}: {e}")),
+            None => {}
         }
     }
-    if !out.is_empty() {
-        notes.push(format!("{} files of the store's assets ({})", out.len(), wc3_build::assets::FILE));
-    }
-    if errors.is_empty() { Ok(out) } else { Err(errors) }
+    notes.push(format!("{n} files of the store's assets in the map (compatible=1)"));
+    if errors.is_empty() { Ok(unknown) } else { Err(errors) }
 }
 
 /// `args` split as a command line: by spaces, a `"..."` one argument

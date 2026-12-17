@@ -517,12 +517,12 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * An element of the site's store put in a project's map (its post's
      * "To my map": `vscode://WarRaft.wc3/add?site=&post=&look=&skin=`;
      * the command: its address asked): `wc3 asset-add` writes it in the
-     * map's `assets.bni` and downloads its files. Where in the map is
-     * asked (said by the site at first). `{manifest, at}`: a script's.
+     * map's `assets.bni` and downloads its files. Only the project is
+     * asked, if there are several. `{manifest}`: a script's.
      */
     async function addAsset(arg) {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
-        let {site: from, post, look, skin, manifest, at} = given
+        let {site: from, post, look, skin, manifest} = given
         if (!post) {
             const address = await window.showInputBox({title: 'WC3: add an asset from WarRaft', prompt: 'The address of a model\'s or a texture\'s post, its look picked there', placeHolder: `${site()}/post/…`, ignoreFocusOut: true})
             if (!address) return null
@@ -537,26 +537,14 @@ function registerWarRaft(context, pickManifest, binary, games) {
         if (!/^[0-9a-f]{24}$/.test(post ?? '')) throw new Stop('not a post\'s address')
         const q = new URLSearchParams(Object.entries({look, skin}).filter(([, v]) => v)).toString()
         const said = await request('GET', `posts/${post}/assets${q ? `?${q}` : ''}`, {})
-        manifest ??= await pickManifest(arg instanceof Uri ? arg : undefined, `Add ${said.path} to the map of which project?`)
+        manifest ??= await pickManifest(arg instanceof Uri ? arg : undefined, `Add ${said.name} to the map of which project?`)
         if (!manifest) return null
-        // A set's files are at their own places: nothing to ask.
-        if (!at && said.path && (/^model = /m.test(said.text) || said.text.match(/^\[/gm).length === 1)) {
-            const ext = path.win32.extname(said.path).toLowerCase()
-            at = await window.showInputBox({
-                title: 'WC3: where in the map',
-                prompt: 'The path object data and triggers name it by',
-                value: said.path,
-                valueSelection: [said.path.lastIndexOf('\\') + 1, said.path.length - ext.length],
-                ignoreFocusOut: true,
-                validateInput: v => v.trim().toLowerCase().endsWith(ext) && !/[[\]]/.test(v) ? null : `a path with ${ext}`,
-            })
-            if (!at) return null
-        }
-        const got = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: ${at ?? said.path}…`}, async () =>
-            JSON.parse(await run(binary(), ['asset-add', `${site()}/post/${post}${q ? `?${q}` : ''}`, ...at ? ['--at', at.trim()] : [], '--project', manifest])))
-        log(`${got.paths.join(', ')} in ${got.written} (${got.downloaded} files downloaded)`)
-        window.showInformationMessage(`WC3: in the map: ${got.paths.join(', ')}`, 'Open assets.bni', 'Copy Path').then(o => {
-            if (o === 'Copy Path') env.clipboard.writeText(got.path)
+        const got = await window.withProgress({location: ProgressLocation.Notification, title: `WC3: ${said.name}…`}, async () =>
+            JSON.parse(await run(binary(), ['asset-add', `${site()}/post/${post}${q ? `?${q}` : ''}`, '--project', manifest])))
+        for (const a of got.assets) log(`${a.kind} ${a.name}: ${a.reference}`)
+        log(`in ${got.written} (${got.downloaded} files downloaded)`)
+        window.showInformationMessage(`WC3: in the map: ${got.assets.map(a => a.name).join(', ')}. The object editor's model and icon fields have it in their lists.`, 'Open assets.bni', 'Copy for Code').then(o => {
+            if (o === 'Copy for Code') env.clipboard.writeText(got.assets[0].reference)
             else if (o) commands.executeCommand('vscode.open', Uri.file(got.written))
         })
         return got

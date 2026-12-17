@@ -72,6 +72,8 @@ pub struct Session {
     /// overlays again).
     terrain_stroke: bool,
     /// Icons read, by path in lower case (`None`: not there).
+    /// The map's assets as `game` has them (`assets`).
+    assets: Vec<wc3_build::assets::Asset>,
     icon_cache: std::collections::HashMap<String, Option<crate::textures::Icon>>,
     /// The models and textures the page has (the ones after are new);
     /// `None` before it has any.
@@ -213,6 +215,7 @@ impl Session {
             None => None,
         };
         let mut session = Session {
+            assets: wc3_server::assets::read(&project).map(|r| r.0).unwrap_or_default(),
             look_sent: ([255; 4], ' ', None),
             save_into: None,
             missing: Default::default(),
@@ -2042,9 +2045,27 @@ impl Session {
         }
     }
 
+    /// The map's assets (`assets.bni`, `wc3_server::assets`) as they are
+    /// on disk now; other than they were: the game's files read anew,
+    /// with them.
+    fn assets(&mut self) -> Vec<wc3_build::assets::Asset> {
+        let list = wc3_server::assets::read(&self.project).map(|r| r.0).unwrap_or_default();
+        if list != self.assets {
+            self.game = Lookup::of(&self.project).open_in(self.game.set()).0;
+            self.icon_cache.retain(|_, icon| icon.is_some());
+            self.assets = list.clone();
+        }
+        list
+    }
+
     /// Kind `k`'s objects: the game's (changed by the map or not), then
     /// the map's own.
     pub fn object_list(&mut self, k: u8) -> ServerMsg {
+        if k == crate::protocol::ASSET_MODELS || k == crate::protocol::ASSET_TEXTURES {
+            let objects = self.assets().into_iter().filter(|a| a.model == (k == crate::protocol::ASSET_MODELS));
+            let row = |a: wc3_build::assets::Asset| (a.path(), wc3_build::assets::label(&a), a.ingame.clone().unwrap_or_default(), 2, if a.model { String::new() } else { a.reference() }, String::new());
+            return ServerMsg::ObjectList(crate::protocol::ObjectListMsg { kind: k, objects: objects.map(row).collect() });
+        }
         let Some(kind) = self.object_kind(k) else { return ServerMsg::ObjectList(Default::default()) };
         if self.object_tables.enum_names.is_empty() {
             for e in crate::objdata::enums(&self.game) {
@@ -2156,7 +2177,14 @@ impl Session {
                 self.object_tables.load(&self.game, *k);
             }
         }
+        let assets = if fields.iter().any(|r| r.value.contains(wc3_build::assets::REFERENCE)) { self.assets() } else { Vec::new() };
         for r in &mut fields {
+            if r.value.contains(wc3_build::assets::REFERENCE) {
+                // The map's assets by what they're called.
+                let of = |v: &str| v.strip_prefix(wc3_build::assets::REFERENCE).map(|_| assets.iter().find(|a| v.to_ascii_lowercase().starts_with(&a.reference())).map_or("not in assets.bni".to_string(), wc3_build::assets::label));
+                r.hint = r.value.split(',').filter_map(|v| of(v.trim())).collect::<Vec<_>>().join(", ");
+                continue;
+            }
             let kinds = crate::objdata::id_kinds(&r.ty);
             if kinds.is_empty() || r.value.trim().is_empty() {
                 continue;
