@@ -38,8 +38,8 @@ function prepare(binary, root, log) {
  * The game started in a terminal ("Warcraft III"): its output (wc3-run's
  * log) there, closing it ends the game.
  *
- * @param {{program: string, args: string[], cwd: string}} launch
- * @param {Record<string, string>} [env]
+ * @param {{program: string, args: string[], cwd: string, env?: [string, string][]}} launch
+ * @param {Record<string, string>} [env]  besides what the launch has (`env`)
  */
 function startGame(launch, env) {
     const terminal = vscode.window.createTerminal({
@@ -47,7 +47,9 @@ function startGame(launch, env) {
         shellPath: launch.program,
         shellArgs: launch.args,
         cwd: launch.cwd,
-        env,
+        // What wc3-run needs here (APPIMAGE_EXTRACT_AND_RUN in VS Code's
+        // Flatpak), and what the caller adds (the debugger's port).
+        env: {...Object.fromEntries(launch.env ?? []), ...env},
         isTransient: true,
     })
     terminal.show(true)
