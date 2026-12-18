@@ -553,7 +553,10 @@ the system's file manager); typing completes from the disk (folders for
 As World Editor's: the build (`[test] build`, else the default) copied
 into the game's folder as `Maps\Test\WorldEditTestMap.w3x` and the game
 run with it (`War3.exe -loadfile …` in its folder, not waited for); a
-script with errors isn't run. `wc3 test [name] [--project <path>]`
+script with errors isn't run. wc3-run is the launcher's AppImage: where
+an AppImage can't be mounted (VS Code's Flatpak: no `fusermount` in its
+sandbox) it's extracted and run instead (`APPIMAGE_EXTRACT_AND_RUN=1`,
+set for it). `wc3 test [name] [--project <path>]`
 (`--no-start`: built and copied, what starts the game printed as JSON:
 `test_map::prepare`), the
 button in the title of every file of a project (`wc3.inProject`: a

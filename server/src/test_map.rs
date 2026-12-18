@@ -62,6 +62,19 @@ pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    /// The environment it gets besides: wc3-run's AppImage extracted where
+    /// it can't be mounted (`APPIMAGE_EXTRACT_AND_RUN`).
+    pub env: Vec<(String, String)>,
+}
+
+/// Whether an AppImage can mount itself here: its runtime does it with
+/// FUSE, `fusermount` (or `fusermount3`) on the PATH. VS Code's Flatpak has
+/// none in its sandbox, so wc3-run (the launcher's AppImage) would fail
+/// saying it can't mount; its runtime extracts it and runs that instead
+/// when `APPIMAGE_EXTRACT_AND_RUN` is set.
+fn can_mount_appimage() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| ["fusermount", "fusermount3"].iter().any(|name| dir.join(name).is_file()))
 }
 
 /// The game's folder: `[test] game`, else the last of the project's
@@ -177,11 +190,12 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         if project.test.window.unwrap_or(!windows) {
             args.extend(["-windowmode".into(), "windowed".into()]);
         }
-        return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf() });
+        return Ok(Launch { program: program.to_string_lossy().into_owned(), args, cwd: game.to_path_buf(), env: Vec::new() });
     }
     let exe = exe_in(game).ok_or_else(|| format!("{}: no Warcraft III", game.display()))?;
     let loaded = loaded(project);
     let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", &loaded);
+    let mut env = Vec::new();
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
         project.test.command.iter().map(|a| fill(a)).collect()
     } else if windows {
@@ -193,13 +207,18 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
             return Err(format!("{}: {version}; Test Map runs Warcraft III 1.26a (wc3-run)", game.display()));
         }
         let run = find_wc3_run(home, macos).ok_or("wc3-run isn't found. It comes with WarRaft's launcher: start the launcher once (github.com/WarRaft/wc3-launcher/releases) and it's found here; or put wc3-run on the PATH, or its path in WC3_RUN")?;
+        // Its AppImage can't be mounted here (VS Code's Flatpak): extracted
+        // and run instead.
+        if !can_mount_appimage() {
+            env.push(("APPIMAGE_EXTRACT_AND_RUN".into(), "1".into()));
+        }
         vec![run.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
     };
     if project.test.window.unwrap_or(!windows) {
         argv.push("-window".into());
     }
     let program = argv.remove(0);
-    Ok(Launch { program, args: argv, cwd: game.to_path_buf() })
+    Ok(Launch { program, args: argv, cwd: game.to_path_buf(), env })
 }
 
 /// What Test Map would do for the project in `root` (its manifest's text
@@ -247,6 +266,7 @@ pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
     std::process::Command::new(&launch.program)
         .args(&launch.args)
         .current_dir(&launch.cwd)
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

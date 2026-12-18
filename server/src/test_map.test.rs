@@ -16,6 +16,8 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     // Windows: the game's own command line, the whole screen.
     let l = launch(&project, &game, true).unwrap();
     assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (exe.as_str(), vec!["-loadfile".to_string(), TEST_MAP.to_string()], game.clone()));
+    // The game itself: nothing to add to its environment.
+    assert!(l.env.is_empty());
     // Elsewhere: wc3-run, and only for 1.26a (no Game.dll here: said).
     let none = dir.join("home-without-wc3-run");
     assert!(launch_with(&project, &game, false, true, &none).unwrap_err().contains("Test Map runs Warcraft III 1.26a"));
@@ -25,6 +27,8 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     assert_eq!(project.test.build.as_deref(), Some("release"));
     let l = launch(&project, &game, false).unwrap();
     assert_eq!((l.program.as_str(), l.args), ("runner", vec![exe, "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
+    // The project's own command: its environment as it is.
+    assert!(l.env.is_empty());
     // A game folder of its own (a wrapper's): that one.
     let wrapped = dir.join("wrapper/drive_c/Warcraft III");
     std::fs::create_dir_all(&wrapped).unwrap();
@@ -111,6 +115,8 @@ fn the_classic_game_run_by_wc3_run() {
     if std::env::var_os("WC3_RUN").is_none() {
         let l = launch_with(&project, &game, false, true, &home).unwrap();
         assert_eq!((l.program.as_str(), l.args), (run.to_string_lossy().as_ref(), vec![exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
+        // Its AppImage extracted where it can't be mounted (a sandbox).
+        assert_eq!(l.env, if can_mount_appimage() { vec![] } else { vec![("APPIMAGE_EXTRACT_AND_RUN".into(), "1".into())] });
     }
     // With no War3.exe too, where wc3-run runs it.
     std::fs::remove_file(game.join("War3.exe")).unwrap();

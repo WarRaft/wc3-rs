@@ -246,7 +246,7 @@ fn test(args: Vec<String>) {
     let r = if start {
         wc3_server::test_map::run(&project, name.as_deref())
     } else {
-        wc3_server::test_map::prepare(&project, name.as_deref()).map(|(done, l)| serde_json::json!({"done": done, "program": l.program, "args": l.args, "cwd": l.cwd}).to_string())
+        wc3_server::test_map::prepare(&project, name.as_deref()).map(|(done, l)| serde_json::json!({"done": done, "program": l.program, "args": l.args, "cwd": l.cwd, "env": l.env}).to_string())
     };
     match r {
         Ok(done) => println!("{done}"),
