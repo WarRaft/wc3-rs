@@ -279,11 +279,12 @@ Open, in priority order (details in the sections below):
     named, and says "changed" alike for a call dropped from a body and a
     body only reshaped (`deallocate`). `project_build(compare: …)`: the
     semantic diff of two builds in one call.
-  - *The build:* `onInit` called alphabetically, not in declaration and
-    `requires` order as JassHelper (the map worked around it by hand,
-    `structsInit.j`), and all in one thread where JassHelper ran each by
-    `ExecuteFunc` (one limit of operations each, one failing stops none);
-    a struct with an array member not limited to `8191 / size` instances
+  - *The build:* `onInit` order is JassHelper's now (wc3-build: modules'
+    first, structs in libraries by `requires`, the rest as written, all
+    before the libraries' initializers); across files "as written" is the
+    files' path order, so a map split a struct a file (Cursed-War-Reborn)
+    still can't say the old order but by libraries' `requires` (it calls
+    them by hand from `structsInit.j`, in one thread); a struct with an array member not limited to `8191 / size` instances
     (JassHelper's allocator returned 0); a method named by a string
     (`ExecuteFunc("s__S_m")`, `Signal.connect("s__TimerUI_onTimeout")`)
     works in the game but is `unknown-name` to the lint and invisible to
