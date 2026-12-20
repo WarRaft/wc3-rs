@@ -256,6 +256,75 @@ Open, in priority order (details in the sections below):
   `int` → handle is an error until tested in the game (as-cpp README).
   UjAPI otherwise has the lowest priority (2026-12-02): our own JASS VM
   and host bot give what it gives, inside a sandbox.
+- **Refactoring a map with the tools** (an agent took Cursed-War-Reborn's
+  deprotected script apart: its README, "Инструменты: опыт агента"; the
+  steps reviewed 2026-12-20 by building each commit and comparing).
+  Done: the stub dispatcher's default result (wc3-build `wcb__r_<type>`),
+  `jass_state`'s `StringHash` and hashtables, `unused-function` only for
+  functions of parameters (Fix no longer removes what a computed
+  `ExecuteFunc` calls). Open:
+  - *Checking a step* (what let the one real break through: the lift
+    dropped `createFrame()` from `createArmyFrame`/`createHeroFrame`, 24
+    buttons never made, `TalentsUI.hide` calling itself; `jass_state` ran
+    with hashtables giving 0 and saw nothing):
+    `jass_state … with` drowns in noise: renamed globals unpaired
+    (`s__libCapture__X` / `libCapture_X`), the build's machinery
+    (`st__`, `sa__`, `wcb__`, `f__`, `si__`) unfiltered, objects renumbered
+    by one missing object shown as thousands of values, not a shift; it
+    needs a rename map or anonymizing as `jass_tree` has, and an order-free
+    match. It runs `config`, `main` and some seconds only: no players
+    (`libStartGame_init` stops on `Unset`), no chat, spells, damage.
+    `jass_tree` can't read a build's `war3map.j` (`this` as a parameter:
+    it is strict JASS, read it so), leaves `ExecuteFunc("F")` literals
+    named, and says "changed" alike for a call dropped from a body and a
+    body only reshaped (`deallocate`). `project_build(compare: …)`: the
+    semantic diff of two builds in one call.
+  - *The build:* `onInit` called alphabetically, not in declaration and
+    `requires` order as JassHelper (the map worked around it by hand,
+    `structsInit.j`), and all in one thread where JassHelper ran each by
+    `ExecuteFunc` (one limit of operations each, one failing stops none);
+    a struct with an array member not limited to `8191 / size` instances
+    (JassHelper's allocator returned 0); a method named by a string
+    (`ExecuteFunc("s__S_m")`, `Signal.connect("s__TimerUI_onTimeout")`)
+    works in the game but is `unknown-name` to the lint and invisible to
+    rename: the lint should know the name the build gives, or a syntax
+    (`S.m.name`) the build makes a string; a child can't give an inherited
+    field its own default (the map's `allocateWithDefaults`).
+  - *Lifting JassHelper's output:* a rule that lifts structs (`s__S_f[x]`,
+    `sc__`/`sa__`/`st__`, dynamic arrays `s___X[base + i]`, `stub` with
+    defaults, children) and sized global arrays (`s__X` + `// processed:`
+    → `X[N]`), checking itself by a build and `jass_tree`: twice an
+    agent's Python script did it, and dropped calls.
+  - *`wc3 split`:* deletes the source (not in its usage), loses comments
+    (42), ignores JassHelper's markers (`//library X:`, `// scope`) so
+    library functions land in `functions/`, misses child structs; not in
+    MCP (`jass_split`: dry run by default, keep the source, check that the
+    parts add up to the whole).
+  - *Rename:* one call per name, each parsing the whole project again
+    (1378 names, 35 minutes): renames in a batch or by a pattern, the
+    parsed project kept between MCP calls (the server's memory grew ~0.5 MB
+    a call to ~900 MB); warn when a name fits a computed `ExecuteFunc`
+    (`"<prefix>" + x`).
+  - *MCP ergonomics:* project_new / Open Project writing `.mcp.json` (and
+    `wc3` findable outside this repository); summaries (`code_check`
+    `by_rule`/`by_file`, `code_fix` dry run as a unified diff); `code_fix`
+    `only`/`exclude` and meaning fixes apart from style ones;
+    `code_symbols` saying it cut the list; `code_format` saying what it
+    checked; a parameter called `name` clashes with clients' own; line
+    endings kept (`code_fix` wrote CRLF and LF mixed); `code_move`
+    (a symbol to another file); cutting a library with a report of what
+    names it; declarations made from `unknown-name` calls.
+  - *Lint:* an index against the array's declared size (a literal, a
+    loop's bounds: `TempTrans[pid * 7 + i]`, `i` to 7); the literals a
+    variable or field holds as an `ExecuteFunc`'s targets
+    (`onLoopMethod = "libSpawn_onLoop"`, `talentId + "_start"`); names a
+    build makes again in the sources (`gg_rct_*`, `config`) said by
+    `code_check`, not only by the build; vJASS keywords as names in
+    non-strict code (`this`, `key`); MemHack (`I2C`/`C2I`, bytecode
+    arrays), network and files (`ShellExecute`, URLs, IPs; again before
+    publishing); a costly global nothing uses (`trigger X =
+    CreateTrigger()`); comments counted before and after anything moving
+    code.
 - **Models:** editing (mdx-rs `edit`, wc3-mcp `mdx_edit`/`mdx_write`) and
   the viewer (`wc3 model`) have what Retera's Model Studio and
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
