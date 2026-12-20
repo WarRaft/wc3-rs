@@ -282,8 +282,9 @@ Open, in priority order (details in the sections below):
     `Icon` 24, `uiElement` 74/50, `Vector2` 1848 only there, the rest
     renumbered and equal but for real changes (frame counters), 314
     globals in place of 11352; the right step has no instance apart. It runs `config`, `main`
-    and some seconds only: no players (`libStartGame_init` stops on
-    `Unset`), no chat, spells, damage. `jass_tree` reads a map's
+    and some seconds only; `players: [0, 1]` gives it players (slot
+    state, controller, name, the local player: Cursed-War's
+    `libStartGame_init` runs through), but no chat, spells, damage. `jass_tree` reads a map's
     `war3map.j` strict (`this` a name) and takes `ExecuteFunc("F")`
     literals out with `anonymize=all`; it says "changed" alike for a
     call dropped from a body and a body only reshaped (`deallocate`). `project_build(compare: …)`: the
