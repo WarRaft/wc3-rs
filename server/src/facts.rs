@@ -32,6 +32,9 @@ pub struct Facts {
     pub bodies: Vec<(String, usize, String)>,
     /// Those doing one thing that it calls itself: name, line.
     pub inline: Vec<(String, usize)>,
+    /// The lines of the functions it declares with parameters (in
+    /// libraries and static ifs too): `ExecuteFunc` can't call those.
+    pub with_params: HashSet<usize>,
 }
 
 impl Facts {
@@ -52,6 +55,7 @@ impl Facts {
         }
         let Some(p) = program else { return f };
         f.executes = jass_rs::execute::calls(p);
+        with_params(&p.items, &mut f.with_params);
         if doc.language != Language::Jass {
             return f;
         }
@@ -76,6 +80,24 @@ impl Facts {
             }
         }
         f
+    }
+}
+
+/// The lines of the functions of `items` that take parameters.
+fn with_params(items: &[TopLevel], out: &mut HashSet<usize>) {
+    for item in items {
+        match item {
+            TopLevel::Function(f) if !f.sig.params.is_empty() => {
+                out.insert(f.sig.line);
+            }
+            TopLevel::Library(l) => with_params(&l.items, out),
+            TopLevel::StaticIf { .. } => {
+                for i in item.static_if_items() {
+                    with_params(std::slice::from_ref(i), out);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

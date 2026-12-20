@@ -1325,7 +1325,14 @@ impl Workspace {
                 if used.uses(o.symbol_name()) || used.uses(&o.name) || used.made.names.contains(&o.name) || (global && used.says(&o.name)) {
                     continue;
                 }
-                let (rule, what) = if o.kind == SymbolKind::Function { (parser_rs::rule::UNUSED_FUNCTION, "function") } else { (parser_rs::rule::UNUSED_GLOBAL, "global") };
+                // A function of parameters is surely unused (`ExecuteFunc`
+                // calls none such); one of none may be called by an
+                // `ExecuteFunc` of a name told only as the game runs.
+                let (rule, what) = match o.kind {
+                    SymbolKind::Function if facts.with_params.contains(&o.line) => (parser_rs::rule::UNUSED_FUNCTION, "function"),
+                    SymbolKind::Function => (parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING, "function"),
+                    _ => (parser_rs::rule::UNUSED_GLOBAL, "global"),
+                };
                 found.push(parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col)));
             }
             if !any && !e.doc.text.contains("ExecuteFunc") {
@@ -1436,7 +1443,7 @@ impl Workspace {
             let Some(name) = d.message.split('\'').nth(1) else { continue };
             if d.rule == parser_rs::rule::UNUSED_GLOBAL {
                 globals.insert(name.to_string());
-            } else if d.rule == parser_rs::rule::UNUSED_FUNCTION {
+            } else if d.rule == parser_rs::rule::UNUSED_FUNCTION || d.rule == parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING {
                 functions.insert(name.to_string());
             } else if d.rule == parser_rs::rule::INLINE_FUNCTION {
                 inline.insert(name.to_string());

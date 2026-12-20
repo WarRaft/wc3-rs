@@ -143,7 +143,7 @@ fn a_file_opened_and_closed_as_it_is_reads_nothing_else_again() {
 #[test]
 fn an_edit_checks_again_only_what_names_what_it_declares() {
     let calls = "function G takes nothing returns nothing\n    call F()\nendfunction";
-    let alone = "function H takes nothing returns nothing\n    call G()\nendfunction";
+    let alone = "function H takes integer x returns nothing\n    call G()\nendfunction";
     let tmp = project("ws-edit-names", &[("game/README", ""), ("p/wc3.bni", "[project]\ngame=../game\n[code]\nsources=.\n"), ("p/a.j", OK), ("p/b.j", calls), ("p/c.j", alone)]);
     crate::map::tests::make_map(&tmp.0.join("game/War3Patch.mpq"), &[("Scripts\\common.j", "type unit extends handle\n")]);
     let [a, b, c] = ["a.j", "b.j", "c.j"].map(|n| tmp.0.join("p").join(n));
@@ -165,8 +165,9 @@ fn an_edit_checks_again_only_what_names_what_it_declares() {
         ws.open(path_id(&a), Some(a.clone()), Language::Jass, v, text.into());
         while !reports(ws).is_empty() {}
     };
-    // Its function renamed: the file that calls it says so.
-    put(&mut ws, &OK.replace('F', "F2"));
+    // Its function renamed (and given a parameter: one of none isn't said
+    // unused by default): the file that calls it says so.
+    put(&mut ws, &OK.replace('F', "F2").replace("takes nothing", "takes integer x"));
     assert_eq!((of(&ws, &b, "'F'"), of(&ws, &a, "'F2' is never used")), (1, 1));
     put(&mut ws, OK);
     assert_eq!(of(&ws, &b, "'F'"), 0);
@@ -2056,10 +2057,12 @@ fn natives_named_elsewhere_are_the_default_library() {
 
 /// A function or a global of the project's code nothing uses, in any of
 /// its files or a string: a warning at its name; used from another file,
-/// it isn't, as soon as that file says so.
+/// it isn't, as soon as that file says so. A function of no parameters
+/// (an `ExecuteFunc` told only as the game runs may call it) only when
+/// `unused-function-takes-nothing` is on.
 #[test]
 fn what_nothing_uses_is_said() {
-    let a_text = "globals\n    integer used = 0\n    integer lonely = 0\nendglobals\nfunction Called takes nothing returns nothing\nendfunction\nfunction ByName takes nothing returns nothing\nendfunction\nfunction Nobody takes nothing returns nothing\n    set used = 1\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
+    let a_text = "globals\n    integer used = 0\n    integer lonely = 0\nendglobals\nfunction Called takes nothing returns nothing\nendfunction\nfunction ByName takes nothing returns nothing\nendfunction\nfunction Nobody takes integer x returns nothing\n    set used = x\nendfunction\nfunction Maybe takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\nendfunction\n";
     let b_text = "globals\n    constant string PART = \"By\"\nendglobals\nfunction B takes nothing returns nothing\n    call Called()\n    call ExecuteFunc(PART + \"Name\")\nendfunction\nfunction config takes nothing returns nothing\n    call B()\nendfunction\n";
     let tmp = project("ws-unused", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", a_text), ("b.j", b_text)]);
     let (a, b) = (tmp.0.join("a.j"), tmp.0.join("b.j"));
@@ -2071,15 +2074,51 @@ fn what_nothing_uses_is_said() {
                 if let ServerMsg::File { id, diagnostics, .. } = msg
                     && id == path_id(&a)
                 {
-                    said = Some(diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::UNUSED_FUNCTION || d.rule == parser_rs::rule::UNUSED_GLOBAL).map(|d| d.message).collect::<Vec<_>>());
+                    said = Some(diagnostics.into_iter().filter(|d| [parser_rs::rule::UNUSED_FUNCTION, parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING, parser_rs::rule::UNUSED_GLOBAL].contains(&d.rule)).map(|d| d.message).collect::<Vec<_>>());
                 }
             }
         }
         said.expect("a.j said again")
     };
     assert_eq!(unused(&mut ws), ["global 'lonely' is never used", "function 'Nobody' is never used"]);
-    ws.open(path_id(&b), Some(b.clone()), Language::Jass, 2, format!("{b_text}function C takes nothing returns nothing\n    call Nobody()\n    set lonely = 2\nendfunction\n"));
+    ws.open(path_id(&b), Some(b.clone()), Language::Jass, 2, format!("{b_text}function C takes nothing returns nothing\n    call Nobody(1)\n    set lonely = 2\nendfunction\n"));
     assert_eq!(unused(&mut ws), Vec::<String>::new());
+    // On: the function of no parameters is said too.
+    let tmp = project("ws-unused-nothing", &[("wc3.bni", "[code]\nsources=.\n[lint]\nunused-function-takes-nothing=warning\n"), ("a.j", a_text), ("b.j", b_text)]);
+    let a = tmp.0.join("a.j");
+    let mut ws = init(&tmp.0);
+    let mut said = None;
+    while !ws.is_idle() {
+        for msg in ws.take_reports() {
+            if let ServerMsg::File { id, diagnostics, .. } = msg
+                && id == path_id(&a)
+            {
+                said = Some(diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING).map(|d| d.message).collect::<Vec<_>>());
+            }
+        }
+    }
+    assert_eq!(said.expect("a.j said"), ["function 'Maybe' is never used"]);
+}
+
+/// An `ExecuteFunc` whose name is told only as the game runs: an error at
+/// its argument, on by default.
+#[test]
+fn a_dynamic_execute_func_is_an_error() {
+    let text = "function Run takes string s returns nothing\n    call ExecuteFunc(s)\nendfunction\nfunction main takes nothing returns nothing\n    call Run(\"main\")\nendfunction\n";
+    let tmp = project("ws-dynamic-execute", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", text)]);
+    let a = tmp.0.join("a.j");
+    let mut ws = init(&tmp.0);
+    let mut said = Vec::new();
+    while !ws.is_idle() {
+        for msg in ws.take_reports() {
+            if let ServerMsg::File { id, diagnostics, .. } = msg
+                && id == path_id(&a)
+            {
+                said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::DYNAMIC_EXECUTE_FUNC).map(|d| format!("{:?} {}", d.level, d.range.start.line)).collect();
+            }
+        }
+    }
+    assert_eq!(said, ["Error 1"]);
 }
 
 /// Diagnostics but what nothing uses and functions that needn't be

@@ -134,10 +134,11 @@ fn actions_in_zinc_lua_and_angelscript() {
 
 /// What the project finds unused goes with Fix, in every file of it; one
 /// whose warning is suppressed stays, and `[fix] unused-function=0` keeps
-/// functions.
+/// functions. One of no parameters (`unused-function-takes-nothing`, off
+/// by default: an `ExecuteFunc` may call it) stays too.
 #[test]
 fn what_nothing_uses_is_removed() {
-    let a = "integer used = 0\ninteger lonely = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Nobody\n    used = 1\nendfunction\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n";
+    let a = "integer used = 0\ninteger lonely = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Nobody takes integer x\n    used = x\nendfunction\nfunction Maybe\n    used = 3\nendfunction\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n";
     let b = "integer alone = 0\nfunction config\n    Called()\nendfunction\n";
     let (tmp, mut ws) = workspace("fix-unused", "[code]\nsources=.\n", &[("a.j", a), ("b.j", b)]);
     while !ws.is_idle() {
@@ -147,7 +148,7 @@ fn what_nothing_uses_is_removed() {
     assert_eq!(
         fixed_files(&answer, &ws),
         vec![
-            ("a.j".into(), "integer used = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n".into()),
+            ("a.j".into(), "integer used = 0\n// @lint-ignore unused-global\ninteger kept = 0\nfunction Maybe\n    used = 3\nendfunction\nfunction Called\n    used = 2\nendfunction\nfunction main\nendfunction\n".into()),
             ("b.j".into(), "function config\n    Called()\nendfunction\n".into()),
         ]
     );

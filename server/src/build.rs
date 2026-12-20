@@ -89,7 +89,8 @@ pub fn game_declarations(read: &dyn Fn(&str) -> Option<Vec<u8>>, ai: bool) -> Ve
 /// strict JASS, the game's (`jass_rs::strict::check`: a parse error, a
 /// rule of the group `strict` such as a call above its function, a
 /// declaration twice, a name or type over the game's `common.j` and
-/// `Blizzard.j`, `read` from the project's layers). The sources are
+/// `Blizzard.j`, `read` from the project's layers; not
+/// `dynamic-execute-func`: the code's, not the build's). The sources are
 /// jass-vm; what the game runs is strict, and anything here is the
 /// build's mistake, not the code's.
 pub fn strict_check(script: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, options: &jass_rs::lint::Options) -> Vec<String> {
@@ -103,7 +104,9 @@ pub fn strict_check(script: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, option
         .into_iter()
         .map(|f| f.diagnostic)
         .chain(undeclared)
-        .filter(|d| d.level == parser_rs::Level::Error)
+        // An `ExecuteFunc` of a name told as the game runs is the code's
+        // (its error said in the sources), and the game runs it.
+        .filter(|d| d.level == parser_rs::Level::Error && d.rule != parser_rs::rule::DYNAMIC_EXECUTE_FUNC)
         .map(|d| format!("war3map.j:{}: the build made what the game doesn't read (strict JASS): {}", d.line, d.message))
         .collect()
 }
