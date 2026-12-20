@@ -267,17 +267,23 @@ Open, in priority order (details in the sections below):
     dropped `createFrame()` from `createArmyFrame`/`createHeroFrame`, 24
     buttons never made, `TalentsUI.hide` calling itself; `jass_state` ran
     with hashtables giving 0 and saw nothing):
-    `jass_state … with` drowns in noise: renamed globals unpaired
-    (`s__libCapture__X` / `libCapture_X`), the build's machinery
-    (`st__`, `sa__`, `wcb__`, `f__`, `si__`) unfiltered, objects renumbered
-    by one missing object shown as thousands of values, not a shift; it
-    needs a rename map or anonymizing as `jass_tree` has, and an order-free
-    match. It runs `config`, `main` and some seconds only: no players
-    (`libStartGame_init` stops on `Unset`), no chat, spells, damage.
-    `jass_tree` can't read a build's `war3map.j` (`this` as a parameter:
-    it is strict JASS, read it so), leaves `ExecuteFunc("F")` literals
-    named, and says "changed" alike for a call dropped from a body and a
-    body only reshaped (`deallocate`). `project_build(compare: …)`: the
+    `jass_state … with` pairs renames now (by `anonymize=all` trees, in
+    rounds, names alike but for underscores), leaves the build's
+    machinery out (`si__`, `st__`, `sa__`, `f__`, `jasshelper__`,
+    `wcb__`, and objects made of it) and pairs objects made alike by
+    their calls: Cursed-War's step 3 (JassHelper's build against the
+    lift's, 5 s) went from 2257 globals, 895/969 objects in one only to
+    199 globals (the layout of arrays that changed: dynamic arrays as
+    field arrays), 0 objects, 31 world calls (wrappers `ExecuteFunc`ed,
+    `HideCLayer` twice, `initStructs`), and the broken step shows 11352
+    globals, 203 world calls, the 64-deep `hide`. Still open: struct
+    instances renumbered by one missing (`s__Vector2_targetX` ×4052)
+    shown element by element, not as a shift. It runs `config`, `main`
+    and some seconds only: no players (`libStartGame_init` stops on
+    `Unset`), no chat, spells, damage. `jass_tree` reads a map's
+    `war3map.j` strict (`this` a name) and takes `ExecuteFunc("F")`
+    literals out with `anonymize=all`; it says "changed" alike for a
+    call dropped from a body and a body only reshaped (`deallocate`). `project_build(compare: …)`: the
     semantic diff of two builds in one call.
   - *The build:* `onInit` order is JassHelper's now (wc3-build: modules'
     first, structs in libraries by `requires`, the rest as written, all
