@@ -276,9 +276,12 @@ Open, in priority order (details in the sections below):
     199 globals (the layout of arrays that changed: dynamic arrays as
     field arrays), 0 objects, 31 world calls (wrappers `ExecuteFunc`ed,
     `HideCLayer` twice, `initStructs`), and the broken step shows 11352
-    globals, 203 world calls, the 64-deep `hide`. Still open: struct
-    instances renumbered by one missing (`s__Vector2_targetX` ×4052)
-    shown element by element, not as a shift. It runs `config`, `main`
+    globals, 203 world calls, the 64-deep `hide`. Struct instances are
+    paired by making order and fields now (a shift, not every later one):
+    the broken step reads `Button` 70/46 (24 only in JassHelper's),
+    `Icon` 24, `uiElement` 74/50, `Vector2` 1848 only there, the rest
+    renumbered and equal but for real changes (frame counters), 314
+    globals in place of 11352; the right step has no instance apart. It runs `config`, `main`
     and some seconds only: no players (`libStartGame_init` stops on
     `Unset`), no chat, spells, damage. `jass_tree` reads a map's
     `war3map.j` strict (`this` a name) and takes `ExecuteFunc("F")`
