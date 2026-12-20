@@ -146,6 +146,7 @@ pub const SECTIONS: &[Section] = &[
             key("inline", Kind::Flag, "0", "Calls of one-line functions inlined."),
             key("dead_code", Kind::Flag, "0", "What nothing reachable uses left out."),
             key("string_hash", Kind::Flag, "0", "`StringHash` of a literal worked out when building."),
+            key("array_size", Kind::Number, "8192", "The elements of one of the game's arrays (its `JASS_MAX_ARRAY_SIZE`), for a modified game with more. The game's JASS: an array bigger is split, and a struct without a size that has array members has as many instances as their elements fit in one."),
             key("compatible", Kind::Flag, "0", "The map runs in any 1.26a: the models and textures its `assets.bni` makes are put in it. `0`: wc3-run makes them as it opens the map."),
         ],
     },

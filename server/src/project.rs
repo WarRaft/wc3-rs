@@ -238,6 +238,10 @@ pub struct Build {
     /// `string_hash=1`: `StringHash` of a literal worked out
     /// (`wc3_build::string_hash`).
     pub string_hash: bool,
+    /// `array_size=`: the elements of one of the game's arrays, its
+    /// `JASS_MAX_ARRAY_SIZE` (some modified games have more); left out,
+    /// the game's 8192 (`wc3_build::jass::Options::array_size`).
+    pub array_size: Option<i64>,
     /// `compatible=1`: the map runs in any 1.26a: what its `assets.bni`
     /// makes is in it, not made by wc3-run (`build.rs` `assets`).
     pub compatible: bool,
@@ -864,7 +868,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "reforged" => "hd', 'de' or 'locale",
         "code" => "sources' or 'exclude",
         "map" => "root",
-        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash' or 'compatible",
+        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size' or 'compatible",
         "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         "publish" => "version' or 'post",
@@ -1170,6 +1174,16 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                     [field] if field.text().trim() == "1" => build.vm = Some(true),
                     [field] if field.text().trim() == "0" => build.vm = Some(false),
                     _ => issues.push(at_name(key, Level::Error, "'vm' is 1 or 0".into())),
+                }
+            }
+            Some("array_size") => {
+                let key = item.key.as_ref().expect("key_of returned a key");
+                match item.fields.as_slice() {
+                    [field] => match field.text().trim().parse::<i64>() {
+                        Ok(n) if n >= 2 => build.array_size = Some(n),
+                        _ => issues.push(at_field(field, Level::Error, "'array_size' is a whole number, from 2 (the game's: 8192)".into())),
+                    },
+                    _ => issues.push(at_name(key, Level::Error, "'array_size' is a whole number, from 2 (the game's: 8192)".into())),
                 }
             }
             Some("press_key") => {

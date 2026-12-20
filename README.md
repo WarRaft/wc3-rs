@@ -284,8 +284,9 @@ Open, in priority order (details in the sections below):
     before the libraries' initializers); across files "as written" is the
     files' path order, so a map split a struct a file (Cursed-War-Reborn)
     still can't say the old order but by libraries' `requires` (it calls
-    them by hand from `structsInit.j`, in one thread); a struct with an array member not limited to `8191 / size` instances
-    (JassHelper's allocator returned 0); a method named by a string
+    them by hand from `structsInit.j`, in one thread); a struct with an
+    array member has `8191 / size - 1` instances now in the game's JASS
+    (`[build] array_size=` for a modified game's bigger arrays); a method named by a string
     (`ExecuteFunc("s__S_m")`, `Signal.connect("s__TimerUI_onTimeout")`)
     works in the game but is `unknown-name` to the lint and invisible to
     rename: the lint should know the name the build gives, or a syntax
@@ -542,6 +543,7 @@ uglify=1
 | `[build]` | `name` | unique | a build ([Building a map](#building-a-map)); one unnamed is the default (`build/map.w3x`) |
 | `[build]` | `out` | project-relative | the map written; `build/<name>.w3x` without it; never inside a root or `sources` (error) |
 | `[build]` | `uglify`, `inline`, `dead_code`, `string_hash` | `1`/`0` | wc3-build's options; `0` without |
+| `[build]` | `array_size` | a number, from 2 | the game's `JASS_MAX_ARRAY_SIZE` (8192 without; some modified games have more): in the game's JASS an array sized past it but one is split, and a struct without a size that has array members has as many instances as their elements fit in one (`8191 / size - 1`, JassHelper's) |
 | `[build]` | `compatible` | `1`/`0` | the map runs in any 1.26a: what its `assets.bni` makes is put in it; `0` without: wc3-run makes it |
 | `[jass]` `[vjass]` `[zinc]` `[cjass]` `[lua]` `[as]` | `enable`, `strict`, `file`, cJass's features | [Languages](#languages) | a file's header sets the same keys |
 | `[jass]` | `string_limit`, `concat_limit` | bytes, 0 none | `long-string`: 1023 a literal, 4092 a concatenation (vanilla; UjAPI and Reforged keep more) |

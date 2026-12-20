@@ -166,7 +166,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         let text = |n: &str| read(n).map(crate::document::decode).unwrap_or_default();
         // AngelScript's: common.j's names in Jass::, what's used of Blizzard.j.
         let (common_j, blizzard_j) = if b.script == wc3_build::jass::Script::AngelScript { (text("Scripts\\common.j"), text("Scripts\\Blizzard.j")) } else { Default::default() };
-        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j, game_types: read("Scripts\\common.j").map(|b| wc3_build::from_jass::types(&crate::document::decode(b))).unwrap_or_default(), ai_natives: read("Scripts\\common.ai").map(|b| wc3_build::from_jass::native_signatures(&crate::document::decode(b))).unwrap_or_default() };
+        let options = wc3_build::jass::Options { uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, game: game_sigs(), script: b.script, common_j, blizzard_j, game_types: read("Scripts\\common.j").map(|b| wc3_build::from_jass::types(&crate::document::decode(b))).unwrap_or_default(), ai_natives: read("Scripts\\common.ai").map(|b| wc3_build::from_jass::native_signatures(&crate::document::decode(b))).unwrap_or_default(), array_size: b.array_size.unwrap_or(wc3_build::jass::ARRAY_SIZE) };
         // The game's declarations: an overload's arguments' types by them.
         let game_declared = game_declarations(&read, false);
         let env: Vec<&jass_rs::names::Declarations> = game_declared.iter().collect();
@@ -239,7 +239,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     {
         notes.push(format!("the map has no triggers: its own script ({name}) is replaced by one made of its files and the project's code, which has none of the map's own code"));
     }
-    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program: false };
+    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: b.uglify, inline: b.inline, dead_code: b.dead_code, string_hash: b.string_hash, script: b.script, import: &import, program: false, array_size: b.array_size.unwrap_or(wc3_build::jass::ARRAY_SIZE) };
     let script = wc3_build::whole::script(&input).map_err(said)?;
     notes.extend(script.notes);
     let mut errors = said(script.problems.clone());
@@ -331,7 +331,7 @@ pub fn map_part(project: &Project, with_code: bool, opened: Option<(&Game, &crat
         }
         game.read(&path.replace('/', "\\")).map(|(b, _)| (path.to_string(), crate::document::decode(b)))
     };
-    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: false, inline: false, dead_code: false, string_hash: false, script: wc3_build::jass::Script::Jass, import: &import, program: false };
+    let input = Input { read: &read, read_patched: &read_patched, variables, initialization, code, uglify: false, inline: false, dead_code: false, string_hash: false, script: wc3_build::jass::Script::Jass, import: &import, program: false, array_size: wc3_build::jass::ARRAY_SIZE };
     wc3_build::whole::map_part(&input)
         .map(Some)
         .map_err(|e| e.into_iter().map(|e| if e.origin.line > 0 { format!("{}:{}: {}", e.origin.file, e.origin.line, e.message) } else { format!("{}: {}", e.origin.file, e.message) }).collect())
