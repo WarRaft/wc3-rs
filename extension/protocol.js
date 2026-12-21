@@ -332,16 +332,16 @@ const encode = {
      * @param {string} name  its path: what it is
      * @param {string} to  the target's extension: blp, png, jpg, tga
      * @param {number} quality  1–100 (BLP, JPEG)
-     * @param {number} mips  BLP's mips, 0 for all of them
+     * @param {number} side  a BLP's longest side, 0 for as it is
      * @param {Uint8Array} data
      */
-    convert(request, name, to, quality, mips, data) {
+    convert(request, name, to, quality, side, data) {
         const w = new Writer()
         w.u32(request)
         w.string(name)
         w.string(to)
         w.u8(quality)
-        w.u8(mips)
+        w.u32(side)
         w.bytes(data)
         return w.frame(KIND.CONVERT)
     },

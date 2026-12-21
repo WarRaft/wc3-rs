@@ -19,7 +19,8 @@
 //!   appends after the files and moves the tables to the end, so an
 //!   archive whose tables aren't already after its files (some protectors
 //!   put them first) is read-only, as is every `.mpq`: those are the
-//!   game's.
+//!   game's. Then it's compacted (`storm_rs::archive::compact`): what a
+//!   file replaced or removed took is given back.
 //! - **Times.** A file's time is the archive's when it was first read,
 //!   or when this file was last written here; writing one file doesn't
 //!   make the others look changed. A change to the archive from outside
@@ -813,6 +814,15 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
     if new.len() < range.end || old.get(range.clone()) != new.get(range) {
         return Err(FsError::Other("writing would have damaged the map's files; nothing was changed".into()));
     }
+    // ...and moved together, what's replaced or removed leaving no room (a
+    // map without its textures stayed as big). One that can't be compacted
+    // (a file of an unknown key) stays as it was written.
+    let written = MpqArchive::open(temp).map_err(|e| fail("the written map doesn't open", &e))?;
+    let blocks = written.block_table.clone();
+    drop(written);
+    if storm_rs::archive::compact::compact_archive(temp).is_ok() {
+        same_files(&new, &blocks, temp)?;
+    }
     // ...the new ones read back, the removed ones are gone, the rest are there.
     let after = MpqArchive::open(temp).map_err(|e| fail("the written map doesn't open", &e))?;
     let mut put: HashMap<String, &[u8]> = HashMap::new();
@@ -842,6 +852,27 @@ fn write_copy(archive: &Path, temp: &Path, changes: &[Change], kept: &[String]) 
     }
     if let Some(name) = kept.iter().find(|n| !after.has_file(n)) {
         return Err(FsError::Other(format!("{name} went missing; nothing was changed")));
+    }
+    Ok(())
+}
+
+/// Whether the archive compacted at `temp` has every file of `before` (its
+/// bytes, its files' places `blocks`) as it was stored; those encrypted with a key of their place
+/// (stored anew) aside.
+fn same_files(before: &[u8], blocks: &[storm_rs::MpqBlock], temp: &Path) -> FsResult<()> {
+    let bad = || FsError::Other("compacting would have damaged the map's files; nothing was changed".into());
+    let bytes = std::fs::read(temp).map_err(|_| bad())?;
+    let after = MpqArchive::open(temp).map_err(|_| bad())?;
+    let at = after.mpq_offset as usize;
+    for hash in after.hash_table.iter().filter(|h| (h.block_index as usize) < after.block_table.len()) {
+        let i = hash.block_index as usize;
+        let (new, was) = (&after.block_table[i], blocks.get(i).ok_or_else(bad)?);
+        let data = |b: &[u8], pos: u32| b.get(at + pos as usize..).and_then(|b| b.get(..new.compressed_size as usize)).map(<[u8]>::to_vec);
+        if (new.compressed_size, new.file_size, new.flags) != (was.compressed_size, was.file_size, was.flags)
+            || (new.flags & storm_rs::MPQ_FILE_KEY_V2 == 0 && data(&bytes, new.file_pos) != data(before, was.file_pos))
+        {
+            return Err(bad());
+        }
     }
     Ok(())
 }

@@ -177,14 +177,14 @@ fn any_picture_decodes_and_converts_to_the_games_formats_and_back() {
     // TGA written, read by our reader: the same pixels.
     let tga = convert("x.png", &png, Target::Tga).unwrap();
     assert_eq!(decode(&tga).mips[0].rgba, rgba);
-    // BLP: JPEG, so close; every mip of 2x2 by default, or as many as asked.
+    // BLP: JPEG, so close; every mip, the size as it is or no bigger than asked.
     let blp = convert("x.png", &png, Target::of("BLP", 100, 0).unwrap()).unwrap();
     let b = decode(&blp);
     assert_eq!((b.version.as_str(), b.width, b.height, b.alpha_bits), ("BLP1", 2, 2, 8));
     assert_eq!(b.mips.iter().filter(|m| !m.rgba.is_empty()).count(), 2);
     assert!(b.mips[0].rgba.iter().zip(rgba).all(|(a, b)| a.abs_diff(b) < 24));
-    let one = decode(&convert("x.png", &png, Target::Blp { quality: 90, mips: 1 }).unwrap());
-    assert_eq!(one.mips.iter().filter(|m| !m.rgba.is_empty()).count(), 1);
+    let one = decode(&convert("x.png", &png, Target::Blp { quality: 90, side: 1 }).unwrap());
+    assert_eq!((one.width, one.height), (1, 1));
     // JPEG has no alpha.
     let jpg = decode(&convert("x.blp", &blp, Target::Jpeg { quality: 90 }).unwrap());
     assert_eq!((jpg.version.as_str(), jpg.alpha_bits), ("JPEG", 0));
@@ -199,14 +199,23 @@ fn tga_of(rgba: &[u8]) -> Vec<u8> {
     t
 }
 
-/// A BLP's mips: all, or the base alone; some of them refused (the game
-/// draws such a texture black).
+/// A BLP's size: powers of two, no bigger than asked, never bigger than it
+/// was but for that; every mip in it (the game draws one without some black).
 #[test]
-fn some_mips_but_not_all_are_refused() {
-    assert!(mip_options(0, 512, 256).unwrap().is_none());
-    assert!(mip_options(10, 512, 256).unwrap().is_none());
-    assert_eq!(mip_options(1, 512, 256).unwrap().unwrap().mip_count, Some(1));
-    assert!(mip_options(6, 512, 256).unwrap_err().contains("6 mips of 10"));
-    // A side not a power of two: as it's scaled up to one.
-    assert!(mip_options(10, 300, 200).unwrap().is_none());
+fn a_blp_is_no_bigger_than_what_its_for() {
+    assert_eq!(blp_size(2048, 1024, GAME_SIDE), (512, 256));
+    assert_eq!(blp_size(512, 256, GAME_SIDE), (512, 256));
+    assert_eq!(blp_size(300, 200, 0), (512, 256));
+    assert_eq!(blp_size(64, 64, 256), (64, 64));
+    assert_eq!(blp_size(1024, 2, 64), (64, 1));
+    let picture = image::RgbaImage::from_pixel(1024, 256, image::Rgba([10, 200, 30, 255]));
+    let png = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    };
+    let b = decode(&convert("x.png", &png, Target::Blp { quality: 85, side: 128 }).unwrap());
+    assert_eq!((b.width, b.height, b.alpha_bits), (128, 32, 0));
+    assert_eq!(b.mips.len(), 8);
+    assert!(b.mips.iter().all(|m| m.error.is_empty() && !m.rgba.is_empty()));
 }

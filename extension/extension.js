@@ -2187,11 +2187,11 @@ function iconsRequest(name, settings, data) {
  * @param {string} name  the picture's path: what it is
  * @param {string} to  blp, png, jpg, tga
  * @param {number} quality
- * @param {number} mips
+ * @param {number} side  a BLP's longest side, 0 for as it is
  * @param {Uint8Array} data
  * @returns {Promise<Uint8Array>}
  */
-function convertRequest(name, to, quality, mips, data) {
+function convertRequest(name, to, quality, side, data) {
     if (!server) return Promise.reject(new Error('The WC3 server isn\'t running.'))
     const request = nextRequest = (nextRequest + 1) >>> 0
     return new Promise((resolve, reject) => {
@@ -2204,7 +2204,7 @@ function convertRequest(name, to, quality, mips, data) {
             if (answer.error) reject(new Error(answer.error))
             else resolve(answer.data)
         })
-        send(encode.convert(request, name, to, quality, mips, data))
+        send(encode.convert(request, name, to, quality, side, data))
     })
 }
 

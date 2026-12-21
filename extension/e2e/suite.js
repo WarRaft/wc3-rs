@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info', 'imports', 'doodads', 'parameters', 'gestures', 'gestures-model']
+const CURRENT = ['map-info', 'imports', 'doodads', 'parameters', 'gestures', 'gestures-model', 'convert']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -529,6 +529,24 @@ async function steps(only) {
             at = await wheel({deltaY: -notch / 3, wheelDeltaY: notch})
             check(at.distance < was.distance && at.position[0] === was.position[0], 'the wheel up: nearer, nothing moved')
             await shot('gestures')
+        }},
+        {name: 'convert', run: async () => {
+            log('Convert Images: a BLP no bigger than what it is for, every mip in it')
+            const from = path.join(root, 'big.tga')
+            const head = Buffer.alloc(18)
+            head[2] = 2
+            head.writeUInt16LE(1024, 12)
+            head.writeUInt16LE(512, 14)
+            head[16] = 32
+            head[17] = 8
+            fs.writeFileSync(from, Buffer.concat([head, Buffer.alloc(1024 * 512 * 4, 200)]))
+            for (const [side, width, height] of [[64, 64, 32], [512, 512, 256], [0, 1024, 512]]) {
+                const done = await vscode.commands.executeCommand('wc3.image.convert', vscode.Uri.file(from), undefined, {to: 'blp', quality: 85, side, existing: 'overwrite'})
+                check(done?.converted?.length === 1, `for ${side}: converted`)
+                const b = fs.readFileSync(path.join(root, 'big.blp'))
+                const levels = Array.from({length: 16}, (_, i) => b.readUInt32LE(92 + i * 4)).filter(Boolean).length
+                check(b.readUInt32LE(12) === width && b.readUInt32LE(16) === height && levels === Math.log2(width) + 1, `${b.readUInt32LE(12)}x${b.readUInt32LE(16)}, ${levels} mips, ${b.length} bytes`)
+            }
         }},
         {name: 'gestures-model', run: async () => {
             log('The trackpad over a model: two fingers turn it, a pinch brings it nearer (the pictures)')

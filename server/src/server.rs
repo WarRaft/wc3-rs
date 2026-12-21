@@ -75,7 +75,7 @@ pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, chang
         let (answer, archives) = match msg {
             ClientMsg::Fs { request, op, path, to, flags, data } => fs_answer(&mut mapfs, request, op, path, to, flags, data),
             ClientMsg::Texture { request, name, data } => (ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) }, Vec::new()),
-            ClientMsg::Convert { request, name, to, quality, mips, data } => (converted(request, &name, &to, quality, mips, &data), Vec::new()),
+            ClientMsg::Convert { request, name, to, quality, side, data } => (converted(request, &name, &to, quality, side, &data), Vec::new()),
             ClientMsg::Icons { request, name, settings, data } => (ServerMsg::Icons { request, json: crate::icons::preview(Path::new(&name), &data, &settings).to_string() }, Vec::new()),
             _ => continue,
         };
@@ -89,8 +89,8 @@ pub(crate) fn serve_files(inbox: Receiver<ClientMsg>, mut out: impl Write, chang
 }
 
 /// A picture written as another format (`ClientMsg::Convert`).
-fn converted(request: u32, name: &str, to: &str, quality: u8, mips: u8, data: &[u8]) -> ServerMsg {
-    let result = crate::texture::Target::of(to, quality, mips).ok_or_else(|| format!("can't write a .{to}: BLP, PNG, JPEG or TGA")).and_then(|t| crate::texture::convert(name, data, t));
+fn converted(request: u32, name: &str, to: &str, quality: u8, side: u32, data: &[u8]) -> ServerMsg {
+    let result = crate::texture::Target::of(to, quality, side).ok_or_else(|| format!("can't write a .{to}: BLP, PNG, JPEG or TGA")).and_then(|t| crate::texture::convert(name, data, t));
     match result {
         Ok(data) => ServerMsg::Converted { request, error: String::new(), data },
         Err(error) => ServerMsg::Converted { request, error, data: Vec::new() },
@@ -384,9 +384,9 @@ impl<W: Write> Server<W> {
             ClientMsg::Icons { request, name, settings, data } => {
                 self.answers.push(ServerMsg::Icons { request, json: crate::icons::preview(Path::new(&name), &data, &settings).to_string() });
             }
-            ClientMsg::Convert { request, name, to, quality, mips, data } => {
+            ClientMsg::Convert { request, name, to, quality, side, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));
-                self.answers.push(converted(request, &name, &to, quality, mips, &data));
+                self.answers.push(converted(request, &name, &to, quality, side, &data));
             }
             ClientMsg::Objects { request, op, name, data } => {
                 let _busy = busy(format!("Converting {}", status::name(Path::new(&name))));

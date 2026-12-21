@@ -1433,10 +1433,29 @@ icon's `.bni`: `[icon]` `set=` and the set's parameters.
 - **Convert Images…:** BLP (JPEG quality, mips), PNG, TGA or JPEG beside
   themselves, one or a folder at any depth (`texture::convert`,
   `ClientMsg::Convert` kind 10 → `Converted` 135, on the files' thread).
-  A BLP's mips: all, or the base alone; some but not all refused
-  (`texture::mip_options`; MCP `blp_write` too): the game draws such a
-  texture black (Lords_Grass.blp, 6 of 10, on a melee map's ground, in
-  wc3-run; a user's report from the game the same).
+  A BLP is asked what it's for: its longest side (64 an icon, 128 one for
+  2K and 4K, 256 a unit or doodad, 512 ground, interface, 0 as it is;
+  `texture::blp_size`; MCP `blp_write`'s `side`, 512 by default), never
+  made bigger; always every mip (next).
+- **Textures: what the game draws** (1.26a; read in Game.dll, names in
+  wc3-run's `symbols`, and seen in the game with each level its own colour):
+  - **A BLP is drawn no bigger than 512.** The device's largest side is cut
+    to 512 (`GxD3d_ReadCaps`; OpenGL's 512 outright); a bigger BLP's levels
+    over it are passed by: 1024 and 2048 look as their 512 mip, 1024×256 as
+    512×128. A TGA isn't cut: 1024 is drawn whole.
+  - **Every mip down to 1×1 is read, one missing and the texture is black**
+    (6 of 10: black; Blizzard's 6,266 BLPs have all, or, World Editor's
+    icons and shadows, one). Levels after the sixth are under 1% of a file:
+    leaving them out saves nothing.
+  - **The base alone isn't safe:** the smaller levels are then whatever the
+    memory held (black here): right near, black from afar (512 on 440 units
+    at a distance of 4400), black near too at a low texture quality; over
+    512, black always. It would save some 30% (28 to 35% of a file are mips).
+  - **An icon draws its biggest mip** (filter 1: one level uploaded), at a
+    low texture quality the one `miplevel` says. A model, the ground: the
+    mip nearest its size on the screen (LOD bias −0.5).
+  - What makes a file small: its size first (half a side, a quarter of the
+    bytes), then the JPEG's quality; not its mips.
 - **Remove Background** (the viewer's; Explorer's on pictures and
   folders): `<name>.nobg.png` beside it, on the user's machine, by a
   network they pick (`extension/rmbg.js`, [rmbg-rs](../rmbg-rs/README.md),

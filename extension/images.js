@@ -77,16 +77,29 @@ let writeCells = async (uri, format, cells, overwrite) => null
 /** Every picture the viewer opens and Convert Images… reads. */
 const PICTURE = /\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i
 
+/**
+ * What a BLP is for: its longest side. Read in Game.dll and seen in the
+ * game (README, "Textures: what the game draws"): over 512 it draws the
+ * 512 mip, and an icon's biggest mip whatever its size on the screen.
+ */
+const BLP_FOR = [
+    {label: 'Icon', side: 64, description: '64: the game\'s own; a button is some 70 pixels in Full HD'},
+    {label: 'Icon for big screens', side: 128, description: '128: sharper in 2K and 4K, some 3 times the size'},
+    {label: 'Unit, building, doodad', side: 256, description: '256: most of the game\'s own'},
+    {label: 'Ground, interface, big model', side: 512, description: '512: the most the game draws of a BLP'},
+    {label: 'As it is', side: 0, description: 'Any size: 1.26a still draws 512 of it, the rest only takes room'},
+]
+
 /** What Convert Images… writes, as its QuickPick offers them. */
 const TARGETS = [
-    {label: 'BLP', ext: 'blp', description: 'The game\'s textures: JPEG, with mips'},
+    {label: 'BLP', ext: 'blp', description: 'The game\'s textures: JPEG, no bigger than the game draws'},
     {label: 'PNG', ext: 'png', description: 'Lossless, with alpha'},
     {label: 'TGA', ext: 'tga', description: 'Uncompressed, with alpha'},
     {label: 'JPEG', ext: 'jpg', description: 'No alpha'},
 ]
 
 /**
- * @typedef {{to?: string, quality?: number, mips?: number, existing?: 'overwrite' | 'skip'}} ConvertOptions
+ * @typedef {{to?: string, quality?: number, side?: number, existing?: 'overwrite' | 'skip'}} ConvertOptions
  *   what Convert Images… would ask; given, it isn't asked (the tests)
  */
 
@@ -94,7 +107,7 @@ const TARGETS = [
  * @param {import('vscode').ExtensionContext} context
  * @param {object} deps
  * @param {(name: string, data: Uint8Array) => Promise<any>} deps.texture  the server's decoding
- * @param {(name: string, to: string, quality: number, mips: number, data: Uint8Array) => Promise<Uint8Array>} deps.convert  the server's conversion
+ * @param {(name: string, to: string, quality: number, side: number, data: Uint8Array) => Promise<Uint8Array>} deps.convert  the server's conversion
  * @param {(name: string, settings: string, data: Uint8Array) => Promise<any>} deps.icons  the server's icons of a picture
  * @param {{previewer: (uri: import('vscode').Uri) => any}} deps.rmbg  Remove Background (`rmbg.js`)
  */
@@ -434,14 +447,11 @@ ${kitHead(webview, context.extensionUri, nonce)}
             if (typed === undefined) return undefined
             quality = +typed
         }
-        let mips = given.mips ?? 0
-        if (given.mips === undefined && target.ext === 'blp') {
-            const picked = await window.showQuickPick([
-                {label: 'Every mip', mips: 0, description: 'Down to 1×1: what the game draws far away'},
-                {label: 'Base only', mips: 1, description: 'Smaller: icons, the interface, loading screens (some mips but not all the game draws black)'},
-            ], {title: 'BLP: mips'})
+        let side = given.side ?? 512
+        if (given.side === undefined && target.ext === 'blp') {
+            const picked = await window.showQuickPick(BLP_FOR, {title: 'BLP: what it\'s for', placeHolder: 'A bigger picture is made smaller, a smaller one stays as it is', matchOnDescription: true})
             if (!picked) return undefined
-            mips = picked.mips
+            side = picked.side
         }
 
         const todo = files
@@ -468,7 +478,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 }
                 try {
                     const data = await workspace.fs.readFile(from)
-                    await workspace.fs.writeFile(to, await convert(pathOf(from), target.ext, quality, mips, data))
+                    await workspace.fs.writeFile(to, await convert(pathOf(from), target.ext, quality, side, data))
                     result.converted.push(pathOf(to))
                 } catch (e) {
                     result.failed.push(`${workspace.asRelativePath(from)}: ${e instanceof Error ? e.message : e}`)

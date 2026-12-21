@@ -203,9 +203,10 @@ fn picture(bytes: &[u8]) -> Texture {
 /// What [`convert`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// BLP1 JPEG at `quality` (1–100) with `mips` mips (0: all of them),
-    /// its sides scaled up to powers of two: the game's own textures.
-    Blp { quality: u8, mips: u8 },
+    /// BLP1 JPEG at `quality` (1–100), in [`blp_size`]'s size for `side`,
+    /// with every mip: the game reads them all, one missing makes the
+    /// texture black (at once, or from afar and at a low texture quality).
+    Blp { quality: u8, side: u32 },
     Png,
     /// At `quality` (1–100); no alpha.
     Jpeg { quality: u8 },
@@ -216,11 +217,11 @@ pub enum Target {
 
 impl Target {
     /// By extension (`blp`, `png`, `jpg`/`jpeg`, `tga`), `quality` and
-    /// `mips` for the ones that take them.
-    pub fn of(ext: &str, quality: u8, mips: u8) -> Option<Target> {
+    /// `side` for the ones that take them.
+    pub fn of(ext: &str, quality: u8, side: u32) -> Option<Target> {
         let quality = quality.clamp(1, 100);
         Some(match ext.to_ascii_lowercase().as_str() {
-            "blp" => Target::Blp { quality, mips },
+            "blp" => Target::Blp { quality, side },
             "png" => Target::Png,
             "jpg" | "jpeg" => Target::Jpeg { quality },
             "tga" => Target::Tga,
@@ -229,22 +230,21 @@ impl Target {
     }
 }
 
-/// The picture `name` with bytes `bytes` (anything [`decode_file`] reads:
-/// A BLP's mips as the game draws them: `0` all (down to 1×1), `1` the
-/// base alone (the game draws it, near and far); more than one but not
-/// all, refused: such a texture the game draws black (checked in the
-/// game: Lords_Grass.blp with 6 of its 10 on a melee map's ground, black;
-/// 1 and 10, drawn).
-pub fn mip_options(mips: u8, width: u32, height: u32) -> Result<Option<blp::EncodeMipOptions>, String> {
-    let all = (u32::BITS - width.next_power_of_two().max(height.next_power_of_two()).leading_zeros()) as u8;
-    match mips {
-        0 => Ok(None),
-        m if m >= all => Ok(None),
-        1 => Ok(Some(blp::EncodeMipOptions { mip_count: Some(1), ..Default::default() })),
-        m => Err(format!("{m} mips of {all}: the game draws a texture with some of its mips black; all of them (0) or the base alone (1)")),
+/// The longest side of a BLP the game (1.26a) draws: a bigger one's levels
+/// over it are passed by (its device's caps, cut to 512).
+pub const GAME_SIDE: u32 = 512;
+
+/// The size a BLP is written in: each side a power of two (up to one, as
+/// the game's all are), the longest no more than `side` (0: any).
+pub fn blp_size(width: u32, height: u32, side: u32) -> (u32, u32) {
+    let (mut w, mut h) = (width.max(1).next_power_of_two(), height.max(1).next_power_of_two());
+    while side > 0 && w.max(h) > side.next_power_of_two() {
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
     }
+    (w, h)
 }
 
+/// The picture `name` with bytes `bytes` (anything [`decode_file`] reads:
 /// its base mip, or its first frame) written as `to`.
 pub fn convert(name: &str, bytes: &[u8], to: Target) -> Result<Vec<u8>, String> {
     use image::ImageEncoder;
@@ -256,10 +256,12 @@ pub fn convert(name: &str, bytes: &[u8], to: Target) -> Result<Vec<u8>, String> 
     let (w, h, rgba) = (mip.width, mip.height, &mip.rgba);
     let mut out = Vec::new();
     match to {
-        Target::Blp { quality, mips } => {
-            let options = mip_options(mips, w, h)?;
-            let image = blp::AnyImage::from_rgba(rgba.clone(), w, h).map_err(|e| e.to_string())?;
-            return image.encode(&blp::EncodeOptions::Blp { quality, mip_options: options, raw: None }).map_err(|e| e.to_string());
+        Target::Blp { quality, side } => {
+            let (tw, th) = blp_size(w, h, side);
+            let picture = image::RgbaImage::from_raw(w, h, rgba.clone()).ok_or("a picture of another size than it says")?;
+            let picture = if (tw, th) == (w, h) { picture } else { image::imageops::resize(&picture, tw, th, image::imageops::FilterType::Lanczos3) };
+            let image = blp::AnyImage::from_rgba(picture.into_raw(), tw, th).map_err(|e| e.to_string())?;
+            return image.encode(&blp::EncodeOptions::Blp { quality, mip_options: None, raw: None }).map_err(|e| e.to_string());
         }
         Target::Png => image::codecs::png::PngEncoder::new(&mut out).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?,
         Target::Jpeg { quality } => {

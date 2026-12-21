@@ -73,6 +73,24 @@ fn delete_and_rename_files_and_folders() {
 }
 
 #[test]
+fn a_file_removed_or_replaced_gives_its_room_back() {
+    let (_tmp, map, mut fs) = setup("mapfs-room");
+    let size = |map: &Path| std::fs::metadata(map).unwrap().len();
+    let small = size(&map);
+    // (Nothing in it to compress.)
+    let mut x = 1u32;
+    let noise: Vec<u8> = (0..200_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+    fs.write(&map.join("big.blp"), noise.clone(), true, true).unwrap();
+    let big = size(&map);
+    assert!(big > small + 190_000, "{small} to {big}");
+    fs.write(&map.join("big.blp"), noise, true, true).unwrap();
+    assert!(size(&map) < big + 1000, "written again: {big} to {}", size(&map));
+    fs.delete(&map.join("big.blp"), false).unwrap();
+    assert!(size(&map) < small + 1000, "removed: {small} to {}", size(&map));
+    assert_eq!(fs.read(&map.join("UI/a.fdf")).unwrap(), b"a");
+}
+
+#[test]
 fn moving_between_maps() {
     let (tmp, map, mut fs) = setup("mapfs-move");
     let other = tmp.0.join("Other.w3m");

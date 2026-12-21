@@ -127,9 +127,9 @@ pub enum ClientMsg {
     Objects { request: u32, op: u8, name: String, data: Vec<u8> },
     /// Kind 10. A picture to write as another format (`texture::convert`):
     /// its path (what it is), the target's extension (`blp`, `png`, `jpg`,
-    /// `tga`), `u8` quality (BLP, JPEG), `u8` mips (BLP; 0: all), `data`.
+    /// `tga`), `u8` quality (BLP, JPEG), `u32` the longest side (BLP; 0: as it is), `data`.
     /// Answered at once by `Converted`.
-    Convert { request: u32, name: String, to: String, quality: u8, mips: u8, data: Vec<u8> },
+    Convert { request: u32, name: String, to: String, quality: u8, side: u32, data: Vec<u8> },
     /// Kind 11. A picture shown as an icon (`icons::preview`): its path,
     /// its `.bni`'s text (as edited, maybe not saved; empty without one),
     /// `data`. Answered at once by `Icons`.
@@ -430,7 +430,7 @@ impl ClientMsg {
             kind::OBJECTS => ClientMsg::Objects { request: r.u32()?, op: r.u8()?, name: r.string()?, data: r.bytes()? },
             kind::ICONS => ClientMsg::Icons { request: r.u32()?, name: r.string()?, settings: r.string()?, data: r.bytes()? },
             kind::DECLARATIONS => ClientMsg::Declarations { site: r.string()?, json: r.string()? },
-            kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, mips: r.u8()?, data: r.bytes()? },
+            kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, side: r.u32()?, data: r.bytes()? },
             _ => return Ok(None),
         };
         Ok(Some(msg))
@@ -502,12 +502,12 @@ impl ClientMsg {
                 w.bytes(data);
                 kind::OBJECTS
             }
-            ClientMsg::Convert { request, name, to, quality, mips, data } => {
+            ClientMsg::Convert { request, name, to, quality, side, data } => {
                 w.u32(*request);
                 w.string(name);
                 w.string(to);
                 w.u8(*quality);
-                w.u8(*mips);
+                w.u32(*side);
                 w.bytes(data);
                 kind::CONVERT
             }
