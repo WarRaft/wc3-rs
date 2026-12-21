@@ -341,7 +341,13 @@ Open, in priority order (details in the sections below):
     parameter a tool hasn't refused with the likely one; `code_move`,
     `code_cut` (a library out, what names it reported), `code_natives`
     (declarations of what's called and declared nowhere, types from the
-    calls), `project_build(compare)`.
+    calls), `project_build(compare)`. Done 2026-12-22: parameters named
+    alike (wc3-mcp README, Rules: `path` what a tool works on, `archive`,
+    `dir`, `to`); every comment kept by Fix (a fix taking one out isn't
+    made there), `code_move` (nothing moved else), `code_merge`'s
+    `lost_comments`; `wc3 install` copies the extension's `bin/wc3-<system>`
+    too (it copied only a program named `wc3`: `.mcp.json` named a
+    `~/.wc3/bin/wc3` no one made), e2e `mcp-json`.
   - *Lint:* done 2026-12-21: `array-bounds` (an index written as a
     number or worked out of constants), `hidden-field`, `memhack`,
     `network-address` (off), unused private library/scope members (a

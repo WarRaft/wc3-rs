@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['hidden-and-tilt']
+const CURRENT = ['mcp-json']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1507,6 +1507,38 @@ async function steps(only) {
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
             heard.dispose()
+        }},
+        {name: 'mcp-json', run: async () => {
+            log('Write .mcp.json for AI Agents: the project\'s .mcp.json names wc3 where no update moves it (~/.wc3/bin), the program is there, and it answers as the MCP server')
+            const dir = path.join(out, 'mcp-project')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(path.join(dir, 'wc3.bni'), '')
+            const said = await vscode.commands.executeCommand('wc3.project.mcp', dir)
+            check(said?.[dir] === 'made', `written: ${JSON.stringify(said)}`)
+            const doc = JSON.parse(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'))
+            const server = doc.mcpServers?.wc3
+            check(server?.command === '${HOME}/.wc3/bin/wc3' && JSON.stringify(server.args) === '["mcp"]', `it names ${JSON.stringify(server)}`)
+            const program = server.command.replace('${HOME}', os.homedir())
+            check(fs.existsSync(program) && (fs.statSync(program).mode & 0o111) !== 0, `${program} is there, runnable`)
+            check(fs.readFileSync(program).equals(fs.readFileSync(binary())), 'the extension\'s own wc3')
+            // As an agent starts it: in the project, by the path the file gives.
+            const {spawn} = require('child_process')
+            const child = spawn(program, server.args, {cwd: dir})
+            let got = ''
+            child.stdout.on('data', d => { got += d })
+            child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
+            child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 2, method: 'tools/list'}) + '\n')
+            await until(() => got.split('\n').filter(Boolean).length >= 2, 'the server answered twice')
+            child.stdin.end()
+            const [init, list] = got.split('\n').filter(Boolean).map(l => JSON.parse(l))
+            const ext = vscode.extensions.all.find(e => e.packageJSON.name === 'wc3' && e.packageJSON.publisher === 'WarRaft')
+            log(`    serverInfo: ${JSON.stringify(init.result.serverInfo)}`)
+            check(init.result.serverInfo.version.startsWith(ext.packageJSON.version), `the extension's version (${ext.packageJSON.version})`)
+            const names = list.result.tools.map(t => t.name)
+            check(['code_check', 'jass_rename', 'mpq_read', 'tool_help'].every(n => names.includes(n)), `${names.length} tools, code_check and tool_help among them`)
+            const read = list.result.tools.find(t => t.name === 'mpq_read')
+            check('path' in read.inputSchema.properties && !('archive' in read.inputSchema.properties), 'mpq_read takes path (parameters named alike)')
         }},
         {name: 'hidden-and-tilt', editor: true, run: async () => {
             log('The palette counts the types World Editor hides (Placeable In Editor off) and shows them when asked; the object editor takes a tilt below 0 (the game\'s fixed turn)')
