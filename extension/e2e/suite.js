@@ -1355,12 +1355,21 @@ async function steps(only) {
             send({id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}})
             await answer(1)
             send({method: 'notifications/initialized'})
-            send({id: 2, method: 'tools/call', params: {name: 'warraft_previews', arguments: {post, site}}})
-            const r = await answer(2)
+            // Called again while it hands out some (a pack's: 8 a call).
+            let r = null
+            let made = 0
+            for (let id = 2; ; id++) {
+                send({id, method: 'tools/call', params: {name: 'warraft_previews', arguments: {post, site}}})
+                const got = await answer(id)
+                const text = got.result?.content?.find(c => c.type === 'text')?.text ?? JSON.stringify(got)
+                log(`  ${text.slice(0, 1500)}`)
+                const models = got.result?.isError ? [] : JSON.parse(text).models
+                made += models.filter(m => m.still).length
+                r ??= got
+                if (!models.length || models.every(m => !m.still)) break
+            }
             mcp.kill()
-            const text = r.result?.content?.find(c => c.type === 'text')?.text ?? JSON.stringify(r)
-            log(`  ${text.slice(0, 600)}`)
-            check(!r.result?.isError && r.result?.content?.some(c => c.type === 'image'), 'made: its still shown')
+            check(!r.result?.isError && r.result?.content?.some(c => c.type === 'image'), `made: ${made}, the first call's stills shown`)
             const p = (await (await fetch(`${site}/api/posts/${post}`)).json()).post
             check(!!p.preview, `the post has its preview now: ${p.preview?.url}`)
             await shot('user-previews')
