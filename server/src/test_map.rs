@@ -65,9 +65,11 @@ pub struct Launch {
 }
 
 /// The game's folder: `[test] game`, else the last of the project's
-/// that has `War3.exe` or a Reforged this system runs ([`reforged_in`]).
+/// that has `War3.exe` or a Reforged this system runs ([`reforged_in`]:
+/// macOS and Windows; elsewhere its `.exe` is no program to run).
 pub fn game_folder(project: &Project) -> Option<PathBuf> {
-    let runs = |g: &Path| exe_in(g).is_some() || reforged_in(g, cfg!(target_os = "macos")).is_some();
+    let reforged_runs = cfg!(any(target_os = "macos", windows));
+    let runs = |g: &Path| exe_in(g).is_some() || (reforged_runs && reforged_in(g, cfg!(target_os = "macos")).is_some());
     if let Some(g) = &project.test.game {
         return runs(g).then(|| g.clone());
     }
