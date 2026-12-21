@@ -287,7 +287,12 @@ Open, in priority order (details in the sections below):
     `libStartGame_init` runs through), `chat` what they type (its
     `-start` by player 0 at 2 s runs `startGame`: `GAME_START` true), but
     no spells, damage, leaving (both tools' work is the crate
-    [jass-state](../jass-state), so the server can use it too). `jass_tree` reads a map's
+    [jass-state](../jass-state), so the server can use it too). The game's
+    own state too: wc3-run with `WC3RUN_STATE=<file>` writes what the
+    map's script did in the game (`tests/state.sh`), `jass_state` takes it
+    as `recorded`/`with_recorded`, so the host is checked against the
+    game (BootyBay: what's left is races, starting units, mines, the
+    host doesn't model). `jass_tree` reads a map's
     `war3map.j` strict (`this` a name) and takes `ExecuteFunc("F")`
     literals out with `anonymize=all`; it says "changed" alike for a
     call dropped from a body and a body only reshaped (`deallocate`). `project_build(compare: …)`: the
