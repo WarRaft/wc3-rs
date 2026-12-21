@@ -98,7 +98,7 @@
 
 const path = require('path')
 const fs = require('fs')
-const {spawn} = require('child_process')
+const {spawn, execFileSync} = require('child_process')
 const {
     workspace,
     languages,
@@ -289,14 +289,42 @@ const SYMBOL_KIND = {
  * `<name>-linux` / `<name>-windows.exe`). It lives inside the extension
  * folder itself, because `vsce` only packages files under the folder that
  * holds `package.json`) and a local dev build
- * (`<crate>/target/{release,debug}/<name>`), so day-to-day development
- * doesn't require the full cross-compile.
+ * (`<cargo's build folder>/{release,debug}/<name>`: `cargoTarget`), so
+ * day-to-day development doesn't require the full cross-compile.
  *
  * @param {import('vscode').ExtensionContext} context
  * @param {string} name the binary's name
  * @param {string} crateDir the crate's folder, for the dev build
  * @returns {string | null} null if the platform isn't supported.
  */
+/**
+ * Where cargo builds `crateDir` (`cargo metadata`'s target_directory, run
+ * in the crate's folder: Work/.cargo/config.toml shares one folder among
+ * the projects); `<crate>/target` when cargo can't say (none installed,
+ * no checkout).
+ *
+ * @param {string} crateDir
+ * @returns {string}
+ */
+function cargoTarget(crateDir) {
+    let t = cargoTargets.get(crateDir)
+    if (t) return t
+    t = path.join(crateDir, 'target')
+    if (fs.existsSync(path.join(crateDir, 'Cargo.toml'))) {
+        for (const cargo of ['cargo', path.join(require('os').homedir(), '.cargo', 'bin', 'cargo')]) {
+            try {
+                const out = execFileSync(cargo, ['metadata', '--no-deps', '--format-version', '1'], {cwd: crateDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000})
+                t = JSON.parse(out).target_directory
+                break
+            } catch {}
+        }
+    }
+    cargoTargets.set(crateDir, t)
+    return t
+}
+/** @type {Map<string, string>} */
+const cargoTargets = new Map()
+
 function binaryPath(context, name, crateDir) {
     const suffix = {win32: 'windows.exe', darwin: 'macos', linux: 'linux'}[process.platform]
     if (!suffix) return null
@@ -304,12 +332,13 @@ function binaryPath(context, name, crateDir) {
     // The newest of the packaged one and the dev builds: in a checkout a
     // packaged binary left from the last release is older than the code.
     const devName = process.platform === 'win32' ? `${name}.exe` : name
+    const target = cargoTarget(crateDir)
     const found = [
         path.join(context.extensionPath, 'bin', `${name}-${suffix}`),
-        path.join(crateDir, 'target', 'release', devName),
-        path.join(crateDir, 'target', 'debug', devName),
+        path.join(target, 'release', devName),
+        path.join(target, 'debug', devName),
     ].filter(p => fs.existsSync(p))
-    if (!found.length) return path.join(crateDir, 'target', 'debug', devName)
+    if (!found.length) return path.join(target, 'debug', devName)
     return found.reduce((a, b) => fs.statSync(b).mtimeMs > fs.statSync(a).mtimeMs ? b : a)
 }
 

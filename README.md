@@ -3148,7 +3148,9 @@ The tools are [wc3-mcp](../wc3-mcp/README.md)'s, run as `wc3 mcp`.
   `extension/bin/`. The extension registers `wc3 mcp` with VS Code
   (`contributes.mcpServerDefinitionProviders`, id `wc3`, `registerMcp` in
   `extension.js`), started in the first workspace folder; without a
-  packaged binary it takes `cli/target/{release,debug}/wc3`. `wc3-server`
+  packaged binary it takes `wc3` from cargo's build folder's
+  `{release,debug}` (`cargoTarget`: `cargo metadata` in `cli/`; under Work
+  one folder shared by the projects, `Work/target`). `wc3-server`
   and `wc3-mcp` still build alone for tests.
 - **Claude Code in this repository:** `.mcp.json` runs
   `extension/bin/wc3-macos mcp` (on Linux/Windows point it at
