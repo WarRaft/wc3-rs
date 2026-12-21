@@ -286,7 +286,8 @@ Open, in priority order (details in the sections below):
     state, controller, name, the local player: Cursed-War's
     `libStartGame_init` runs through), `chat` what they type (its
     `-start` by player 0 at 2 s runs `startGame`: `GAME_START` true), but
-    no spells, damage, leaving. `jass_tree` reads a map's
+    no spells, damage, leaving (both tools' work is the crate
+    [jass-state](../jass-state), so the server can use it too). `jass_tree` reads a map's
     `war3map.j` strict (`this` a name) and takes `ExecuteFunc("F")`
     literals out with `anonymize=all`; it says "changed" alike for a
     call dropped from a body and a body only reshaped (`deallocate`). `project_build(compare: …)`: the
