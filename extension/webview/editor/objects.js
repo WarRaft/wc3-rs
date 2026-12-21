@@ -221,6 +221,11 @@ void main() {
     color.rgb *= v_tint * v_geoset.rgb * u_colour;
     color.a *= u_alpha * v_geoset.a;
     if (u_cutout && color.a < 0.75) discard;
+    // Opaque layers (None, Transparent past its test) as the game: the
+    // texture's alpha isn't theirs (a JPEG BLP's near 0 would else show
+    // through the page, premultiplied: white); only the layer's and the
+    // frame's (a fade).
+    if (u_filter <= 1) color.a = u_alpha * v_geoset.a;
     // How much of what's behind this changes (placed::texel_seen): a glow's
     // black corners are there but not seen, so not highlighted.
     float seen = 1.0;
