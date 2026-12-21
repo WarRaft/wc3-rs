@@ -414,7 +414,9 @@ function registerModelViewer(context, binary, games) {
      * messages through the panel, `handle`d as an editor's). `open(root,
      * name)`: the game's model `name` of the project at `root` (a
      * `wc3game:` file, its textures the game's) in a new viewer, its view
-     * (`views`' by its URI: `wc3.model.frames` draws it); `close(view)`.
+     * (`views`' by its URI: `wc3.model.frames` draws it); `openFile(file)`:
+     * a model on disk so (its textures beside it, the game's from the
+     * Game line's); `close(view)`.
      * `onUi(f)`: the panel's buttons (`pause`, `stop`); `onClose(f)`.
      */
     function previewHost(title) {
@@ -517,12 +519,8 @@ button { margin-right: 6px; }
             views.delete(view.document.uri.toString())
             webview.postMessage({type: 'close', id: view.hostId}).then(undefined, () => {})
         }
-        return {
-            async open(root, name) {
-                const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
-                if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
-                const text = data.toString('utf8')
-                const uri = gameUri(root, '', name)
+        /** A viewer of the model `uri` (its text `text`) opened under the panel. */
+        async function viewOf(uri, text) {
                 const id = ++next
                 const view = {
                     hostId: id,
@@ -534,6 +532,16 @@ button { margin-right: 6px; }
                 views.set(uri.toString(), view)
                 await webview.postMessage({type: 'open', id})
                 return view
+        }
+        return {
+            async open(root, name) {
+                const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
+                if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
+                return viewOf(gameUri(root, '', name), data.toString('utf8'))
+            },
+            async openFile(file) {
+                const uri = modelUri(file)
+                return viewOf(uri, Buffer.from(await workspace.fs.readFile(uri)).toString('utf8'))
             },
             close,
             progress: state => webview.postMessage({type: 'progress', ...state}),

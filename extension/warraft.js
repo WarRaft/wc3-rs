@@ -62,6 +62,7 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
+const {fetchModel, drawPreview, filesOf} = require('./previews')
 const {manifestOf, settingsText, fileFor, textOf, writeSettings, runWc3} = require('./project')
 const {modelUri, pathOf} = require('./uris')
 
@@ -555,10 +556,11 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * website-rs previews.rs): the site hands out a few models without one
      * at a time, each marked taken (others' makers skip it a while); each
      * drawn in the background, in a viewer of the previews' panel
-     * (`wc3.model.previewHost`: only the progress shown) from the game of
-     * the project picked (a `wc3game:` file: its textures the game's, as
-     * the game finds them), its `Stand` round as an animated WebP of `SIZE`
-     * px square and its first frame as a still; both sent, the still as
+     * (`wc3.model.previewHost`: only the progress shown; previews.js): the
+     * game's from the game of the project picked (a `wc3game:` file: its
+     * textures the game's, as the game finds them), a user's downloaded
+     * with its textures; its `Stand` round as an animated WebP and its
+     * first frame as a still; both sent, the still as
      * pixels; one that can't be drawn said so to the site (not handed out
      * again). `n` at once, found as it goes: every `WINDOW` made, one more
      * if that went faster than before, else back the other way (1 to half
@@ -567,7 +569,6 @@ function registerWarRaft(context, pickManifest, binary, games) {
      */
     async function makePreviews(arg) {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
-        const SIZE = 256
         const WINDOW = 10
         const t = await signedIn()
         if (!t) return null
@@ -625,35 +626,22 @@ function registerWarRaft(context, pickManifest, binary, games) {
             return queue.shift() ?? null
         }
 
-        /** One drawn in a viewer of the panel: what was written, or why not. */
+        /** What a model is called here: the game's path, else its file's name. */
+        const label = m => m.gamepath ?? m.name ?? m.key
+        /** One drawn in a viewer of the panel (previews.js): what was written, or why not. */
         const draw = async m => {
-            const view = await host.open(root, m.gamepath)
+            if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath}, {to: dir, name: m.key})
             try {
-                // Drawn once its model came (a few tries while it loads).
-                for (let i = 0; i < 40; i++) {
-                    await new Promise(r => setTimeout(r, i ? 500 : 800))
-                    const r = await commands.executeCommand('wc3.model.frames', {
-                        uri: view.document.uri.toString(), square: SIZE, still: true, to: dir, name: m.key,
-                        // Farther than the fit: the square found in the view (all of it in it).
-                        camera: {zoom: 0.8},
-                        show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
-                        // (Its whole round in 45 frames at most: a long one fewer a second.)
-                        frames: {format: 'webp', fps: 15, max: 45, quality: 0.8, angles: 1, transparent: true},
-                    })
-                    if (r?.ok) return r
-                    if (r && r.error !== 'nothing drawn') return r
-                }
-                return {ok: false, error: 'not drawn (the model or its textures not read)'}
+                return await drawPreview(host, {file: await fetchModel(site(), m, dir)}, {to: dir, name: m.key})
             } finally {
-                host.close(view)
+                fs.rmSync(path.join(dir, m.key), {recursive: true, force: true})
             }
         }
         /** One drawn: its files sent, the model's preview kept (or why not). */
         const send = async (m, r) => {
-            const base = m.gamepath.split('\\').pop().replace(/\.[^.]+$/, '')
-            const still = r.files.find(f => f.endsWith('_still.webp'))
+            const base = label(m).split('\\').pop().replace(/\.[^.]+$/, '')
             // (Nothing moving: the still alone.)
-            const anim = r.moving ? r.files.find(f => !f.endsWith('_still.webp')) : null
+            const {still, animation: anim} = filesOf(r)
             // A connection dropped tried again (twice, a few seconds after).
             const again = async f => {
                 for (let i = 0; ; i++) {
@@ -705,7 +693,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
                     }
                     const m = await take()
                     if (!m) break
-                    st.now.set(m.key, m.gamepath)
+                    st.now.set(m.key, label(m))
                     show()
                     let still
                     try {
@@ -713,17 +701,17 @@ function registerWarRaft(context, pickManifest, binary, games) {
                         if (!r?.ok) {
                             st.failed++
                             if (st.left) st.left--
-                            say(`${m.gamepath}: ${r?.error ?? 'not drawn'}`)
+                            say(`${label(m)}: ${r?.error ?? 'not drawn'}`)
                             await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
                         } else {
                             still = await send(m, r)
                             st.made++
                             if (st.left) st.left--
-                            log(`   ${m.gamepath}: ${r.frames} frame(s)`)
+                            log(`   ${label(m)}: ${r.frames} frame(s)`)
                         }
                     } catch (e) {
                         st.failed++
-                        say(`${m.gamepath}: not sent: ${e.message}`)
+                        say(`${label(m)}: not sent: ${e.message}`)
                     }
                     st.now.delete(m.key)
                     tick()

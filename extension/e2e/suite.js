@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = []
+const CURRENT = ['user-previews']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1338,6 +1338,32 @@ async function steps(only) {
             const v = (await get(`posts/${second.post}`)).post
             check(second?.mapPost === first.post && v.answers.includes(first.post) && v.title === `${fromEditor.title} 1.1.0` && !v.text.includes('<map></map>'), `version 1.1.0 answers it, titled "${v.title}", not a map's post`)
             await shot('published')
+        }},
+        {name: 'user-previews', run: async () => {
+            log('A post\'s model previews from the MCP server (warraft_previews, post): the site hands out the post\'s models to its writer, the server downloads a user\'s with its textures, this extension draws it (the bridge\'s preview, previews.js), the still and animation kept on the model. Needs a WarRaft site (E2E_SITE), a post of a user\'s model without a preview (E2E_PREVIEW_POST), a home whose wc3/warraft.json has its writer\'s token for that site (E2E_HOME)')
+            const site = process.env.E2E_SITE
+            const post = process.env.E2E_PREVIEW_POST
+            const home = process.env.E2E_HOME
+            check(!!site && !!post && !!home, 'E2E_SITE, E2E_PREVIEW_POST and E2E_HOME given')
+            const {bridgeAddress} = require('../bridge')
+            const mcp = require('child_process').spawn(binary(), ['mcp'], {env: {...process.env, HOME: home, WC3_BRIDGE: bridgeAddress()}})
+            let got = ''
+            mcp.stdout.on('data', d => (got += d))
+            mcp.stderr.on('data', d => log(`  mcp: ${String(d).trim()}`))
+            const send = m => mcp.stdin.write(JSON.stringify({jsonrpc: '2.0', ...m}) + '\n')
+            const answer = id => until(() => got.split('\n').filter(Boolean).map(l => JSON.parse(l)).find(m => m.id === id), `the MCP server's answer ${id}`, 300000)
+            send({id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}})
+            await answer(1)
+            send({method: 'notifications/initialized'})
+            send({id: 2, method: 'tools/call', params: {name: 'warraft_previews', arguments: {post, site}}})
+            const r = await answer(2)
+            mcp.kill()
+            const text = r.result?.content?.find(c => c.type === 'text')?.text ?? JSON.stringify(r)
+            log(`  ${text.slice(0, 600)}`)
+            check(!r.result?.isError && r.result?.content?.some(c => c.type === 'image'), 'made: its still shown')
+            const p = (await (await fetch(`${site}/api/posts/${post}`)).json()).post
+            check(!!p.preview, `the post has its preview now: ${p.preview?.url}`)
+            await shot('user-previews')
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

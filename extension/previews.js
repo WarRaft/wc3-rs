@@ -1,0 +1,86 @@
+'use strict'
+
+/**
+ * A model's preview for WarRaft (website-rs previews.rs), in parts that
+ * the command (warraft.js `makePreviews`: the site's queue here) and the
+ * bridge (`preview`: the MCP server's `warraft_previews`) both use:
+ *
+ * - `fetchModel`: a user's model the site hands out downloaded with its
+ *   textures (each where the model names it; the game's: the drawer's
+ *   game's) into a folder of its own;
+ * - `drawPreview`: one drawn in a viewer of the previews' host (model-
+ *   viewer.js `previewHost`: out of sight), its `Stand` round as an
+ *   animated WebP of `SIZE` px square and its first frame as a still;
+ * - `filesOf`: of what was drawn, the still and the animation (none for
+ *   a model that doesn't move).
+ */
+
+const fs = require('fs')
+const path = require('path')
+const {commands} = require('vscode')
+
+/** A preview's side, px. */
+const SIZE = 256
+
+/**
+ * The model `m` (the site's claim: `{key, model, textures: [{path, key,
+ * game}]}`) of the site `site` in `dir/<key>/`: its file.
+ */
+async function fetchModel(site, m, dir) {
+    const bytes = async url => {
+        const r = await fetch(new URL(url, site))
+        if (!r.ok) throw new Error(`${url}: ${r.status}`)
+        return Buffer.from(await r.arrayBuffer())
+    }
+    const at = path.join(dir, m.key)
+    fs.mkdirSync(at, {recursive: true})
+    const file = path.join(at, `${m.key}.mdx`)
+    fs.writeFileSync(file, await bytes(m.model))
+    for (const x of m.textures ?? []) {
+        if (x.game) continue
+        // A name is the site's word: never a path out of the folder.
+        const parts = path.win32.normalize(x.path).split('\\').filter(p => p && p !== '..' && !p.includes(':'))
+        if (!parts.length) continue
+        const to = path.join(at, ...parts)
+        fs.mkdirSync(path.dirname(to), {recursive: true})
+        fs.writeFileSync(to, await bytes(`/api/assets/${x.key}`))
+    }
+    return file
+}
+
+/**
+ * The model drawn in `host`: `{root, gamepath}` the game's of the project
+ * at `root`, `{file}` one on disk. Its frames in `to`, named `name`:
+ * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
+ * false, error}`).
+ */
+async function drawPreview(host, model, {to, name}) {
+    const view = model.gamepath ? await host.open(model.root, model.gamepath) : await host.openFile(model.file)
+    try {
+        // Drawn once its model came (a few tries while it loads).
+        for (let i = 0; i < 40; i++) {
+            await new Promise(r => setTimeout(r, i ? 500 : 800))
+            const r = await commands.executeCommand('wc3.model.frames', {
+                uri: view.document.uri.toString(), square: SIZE, still: true, to, name,
+                // Farther than the fit: the square found in the view (all of it in it).
+                camera: {zoom: 0.8},
+                show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
+                // (Its whole round in 45 frames at most: a long one fewer a second.)
+                frames: {format: 'webp', fps: 15, max: 45, quality: 0.8, angles: 1, transparent: true},
+            })
+            if (r?.ok) return r
+            if (r && r.error !== 'nothing drawn') return r
+        }
+        return {ok: false, error: 'not drawn (the model or its textures not read)'}
+    } finally {
+        host.close(view)
+    }
+}
+
+/** Of what was drawn: `{still, animation}` (nothing moving: no animation). */
+function filesOf(r) {
+    const still = r.files.find(f => f.endsWith('_still.webp'))
+    return {still, animation: r.moving ? r.files.find(f => !f.endsWith('_still.webp')) ?? null : null}
+}
+
+module.exports = {SIZE, fetchModel, drawPreview, filesOf}

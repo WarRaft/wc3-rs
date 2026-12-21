@@ -80,17 +80,22 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
   the viewer's textures that fit a model.
 - **Model previews** for WarRaft (`wc3.makePreviews`, "WarRaft: Make
   model previews", the command palette only; the site's right
-  `previews`): the site hands out its game models without one (each
-  marked taken); drawn in the background in one panel showing only the
-  progress (`wc3.model.previewHost`: viewers out of sight in frames of
-  it, each the editor's page with its scripts inlined), each model a
-  `wc3game:` file of the project picked (its game's textures), by
+  `previews`): the site hands out its models without one (each marked
+  taken); drawn in the background in one panel showing only the progress
+  (`wc3.model.previewHost`: viewers out of sight in frames of it, each
+  the editor's page with its scripts inlined), the game's a `wc3game:`
+  file of the project picked (its game's textures), a user's downloaded
+  with its textures (`/api/assets/<key>/given`: their paths written in),
+  in `previews.js` (`fetchModel`, `drawPreview`, `filesOf`), which the
+  bridge's `preview` uses too (wc3-mcp `warraft_previews`: a post's
+  models right after it's published); by
   `wc3.model.frames` (a 256 px square round what the model draws over its animation: a small probe of the whole view first, 0.5% of the drawn trimmed at each side, a little room; `Stand` round as an animated WebP
   of 45 frames at most, libwebp's encoder in `wc3 model` (capture.rs: a
   frame only what changed), none for a model that doesn't move; its first
   frame a still); `n` at once found as it
   goes (every 10 made: one more while faster, else back; half the cores,
-  6 at most); pause and stop in the panel; e2e `previews`.
+  6 at most); pause and stop in the panel; e2e `user-previews` (the MCP
+  server's, a local site's post).
 
 ## Rules
 

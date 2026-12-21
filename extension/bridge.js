@@ -13,6 +13,11 @@
  *   records it (`webview/model.js`): the model opened in the viewer
  *   beside, without the focus, its animation, the camera round it and
  *   above it, the frame over the view, then closed again.
+ * - `preview`: a model's preview for WarRaft (previews.js, as the command
+ *   "Make model previews" draws it): `{path}` a model on disk (its
+ *   textures beside it), `{project, gamepath}` the game's of a project;
+ *   drawn out of sight (a panel "WC3: previews" beside, kept for the
+ *   next), `{still, animation}` written in `out` (named `name`).
  * - `ui.start`, `ui.frames`, `ui.set`, `ui.select`, `ui.code`: Edit UI's
  *   session (ui-editor.js): the game started with it, its frames, a
  *   change made in the game, a frame lit in the layers view, the code of
@@ -144,7 +149,33 @@ function registerBridge(context, {modelViews, uiEditor}) {
             return {...code(uiEditor.byId, uiEditor.changes), changed: [...uiEditor.changes.keys()].map(id => uiEditor.byId.get(id)?.name ?? hex(id))}
         },
     }
-    const ops = {frames, ...ui}
+    /** `preview` (see the header): the previews' host kept while it's open. */
+    let host = null
+    const preview = async req => {
+        const {drawPreview, filesOf} = require('./previews')
+        const out = path.resolve(req.out ?? os.tmpdir())
+        fs.mkdirSync(out, {recursive: true})
+        let model
+        if (req.gamepath) {
+            const root = path.resolve(req.project ?? '')
+            if (!fs.existsSync(path.join(root, 'wc3.bni'))) throw new Error(`${req.project}: no wc3.bni there (the game's models are read through a project's game)`)
+            model = {root, gamepath: String(req.gamepath)}
+        } else {
+            const file = path.resolve(req.path ?? '')
+            if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
+            model = {file}
+        }
+        if (!host) {
+            host = await commands.executeCommand('wc3.model.previewHost', 'WC3: previews')
+            host.onClose(() => (host = null))
+        }
+        const name = String(req.name ?? path.basename(model.file ?? model.gamepath).replace(/\.[^.]+$/, ''))
+        const r = await drawPreview(host, model, {to: out, name})
+        if (!r?.ok) throw new Error(r?.error ?? 'not drawn')
+        host.progress({made: 0, failed: 0, n: 1, max: 1, rate: 0, left: null, paused: false, done: true, state: `last: ${name}`, now: [], log: [], still: null})
+        return {...filesOf(r), frames: r.frames}
+    }
+    const ops = {frames, preview, ...ui}
     const server = net.createServer(socket => {
         let buffer = ''
         socket.setEncoding('utf8')
