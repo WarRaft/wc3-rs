@@ -68,7 +68,7 @@
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` Shift held (`Place`'s); answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` Shift held (`Place`'s); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` Shift held, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
-//! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is; each from where they were at the first; answered the same |
+//! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is, `f32` the times a destructable's one; each from where they were at the first; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
 //! | 60 | `NewMap` | a new map's files made in a root (a folder, or a map that exists): its path, `u32` width and height in cells, the tileset's letter, the ground tile it's of; answered as `Reload` |
@@ -311,7 +311,7 @@ pub enum ClientMsg {
     /// Kind 52.
     GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3], close: bool },
     /// Kind 53.
-    GroupShift { start: bool, things: Vec<(u8, u32)>, by: [f32; 3], turn: f32, around: bool, scale: [f32; 3] },
+    GroupShift { start: bool, things: Vec<(u8, u32)>, by: [f32; 3], turn: f32, around: bool, scale: [f32; 3], one: f32 },
     /// Kind 54.
     GroupDelete { things: Vec<(u8, u32)> },
     /// Kind 57.
@@ -844,7 +844,7 @@ impl ClientMsg {
             kind::MAP_FIND => Some(ClientMsg::MapFind { name: r.string()? }),
             kind::COPY => Some(ClientMsg::Copy { things: r.things()? }),
             kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], close: r.u8()? != 0 }),
-            kind::GROUP_SHIFT => Some(ClientMsg::GroupShift { start: r.u8()? != 0, things: r.things()?, by: [r.f32()?, r.f32()?, r.f32()?], turn: r.f32()?, around: r.u8()? != 0, scale: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::GROUP_SHIFT => Some(ClientMsg::GroupShift { start: r.u8()? != 0, things: r.things()?, by: [r.f32()?, r.f32()?, r.f32()?], turn: r.f32()?, around: r.u8()? != 0, scale: [r.f32()?, r.f32()?, r.f32()?], one: r.f32()? }),
             kind::GROUP_DELETE => Some(ClientMsg::GroupDelete { things: r.things()? }),
             kind::CONSTANTS_ASK => Some(ClientMsg::ConstantsAsk { book: r.u8()? }),
             kind::OBJECT_EXPORT => Some(ClientMsg::ObjectExport { kind: r.u8()?, path: r.string()? }),
@@ -964,12 +964,13 @@ impl ClientMsg {
                 w.u8(*close as u8);
                 kind::GROUP_MOVE
             }
-            ClientMsg::GroupShift { start, things, by, turn, around, scale } => {
+            ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => {
                 w.u8(*start as u8);
                 w.things(things);
                 by.iter().chain([turn]).for_each(|v| w.f32(*v));
                 w.u8(*around as u8);
                 scale.iter().for_each(|v| w.f32(*v));
+                w.f32(*one);
                 kind::GROUP_SHIFT
             }
             ClientMsg::GroupDelete { things } => {

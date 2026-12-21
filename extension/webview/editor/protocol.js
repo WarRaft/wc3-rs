@@ -449,15 +449,15 @@ const EditorProtocol = (() => {
         },
         /**
          * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians, a
-         * doodad's scale times `scale`, `around` their common centre or each in place; from where they were at the `start`.
+         * doodad's scale times `scale`, a destructable's one times `one`, `around` their common centre or each in place; from where they were at the `start`.
          */
-        groupShift(start, things, by, turn, around, scale) {
+        groupShift(start, things, by, turn, around, scale, one) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             writeThings(w, things)
             for (const v of [...by, turn]) w.f32(v)
             w.u8(around ? 1 : 0)
-            for (const v of scale) w.f32(v)
+            for (const v of [...scale, one]) w.f32(v)
             return w.frame(KIND.GROUP_SHIFT)
         },
         /** Things taken away. */

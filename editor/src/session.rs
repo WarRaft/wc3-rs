@@ -3289,7 +3289,13 @@ impl Session {
         // none); by chance only where its type allows it.
         let own = types.number(k, id, "defScale").unwrap_or(1.0);
         let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
-        let scale = match if allowed { random.scale } else { Scale::Fixed } {
+        // A destructable's one scale is its x.
+        let by = match random.scale {
+            Scale::Xy if k == w3abdhqtu_rs::Kind::Destructable => Scale::Symmetric,
+            Scale::Z if k == w3abdhqtu_rs::Kind::Destructable => Scale::Fixed,
+            by => by,
+        };
+        let scale = match if allowed { by } else { Scale::Fixed } {
             Scale::Fixed => [own; 3],
             Scale::Symmetric => [by_chance; 3],
             Scale::Z => [1.0, 1.0, by_chance],
@@ -3685,14 +3691,15 @@ impl Session {
 
     /// Things shifted by numbers: each moved `by` (z a doodad's only: a
     /// unit stands where its ground is), turned by `turn` radians,
-    /// a doodad's scale times `scale`; `around` their common centre (the
+    /// a doodad's scale times `scale`, a destructable's (it has one) times
+    /// `one`; `around` their common centre (the
     /// mean of where they stand: a turn leaves it there) or each in
     /// place. Around it, a doodad stands on the floor of its new place,
     /// its height over it times the scale (none of them is the others'
     /// floor: they go as one), and `scale` is along the map's axes; all from where they were at the
     /// first (`start`), the next ones in its undo.
-    pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3]) -> Vec<ServerMsg> {
-        if !by.iter().chain([&turn]).chain(&scale).all(|v| v.is_finite()) || scale.iter().any(|s| *s <= 0.0) {
+    pub fn group_shift(&mut self, start: bool, things: &[(u8, u32)], by: [f32; 3], turn: f32, around: bool, scale: [f32; 3], one: f32) -> Vec<ServerMsg> {
+        if !by.iter().chain([&turn, &one]).chain(&scale).all(|v| v.is_finite()) || scale.iter().chain([&one]).any(|s| *s <= 0.0) {
             return vec![ServerMsg::State(self.state("Things can't be shifted by that.".into()))];
         }
         let start = start || self.group_shifted.is_none();
@@ -3716,11 +3723,15 @@ impl Session {
         let mean = |v: fn(&doo_rs::Placement) -> f32| was.iter().map(|t| v(&t.2) as f64).sum::<f64>() / was.len().max(1) as f64;
         let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
         let (sin, cos) = (turn as f64).sin_cos();
-        let moved = around && (turn != 0.0 || scale != [1.0; 3]);
+        // Each one's times.
+        let one_scale: Vec<bool> = was.iter().map(|(file, _, p, _)| *file == 0 && self.one_scale(p)).collect();
+        let times: Vec<[f32; 3]> = one_scale.iter().map(|o| if *o { [one; 3] } else { scale }).collect();
         // Where each goes, and a doodad's height there.
         let places: Vec<(f32, f32, f32)> = was
             .iter()
-            .map(|(file, _, was, lift)| {
+            .zip(&times)
+            .map(|((file, _, was, lift), scale)| {
+                let moved = around && (turn != 0.0 || *scale != [1.0; 3]);
                 let (x, y) = if moved {
                     let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
                     ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
@@ -3738,7 +3749,7 @@ impl Session {
             })
             .collect();
         let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
-            for ((file, index, was, _), (x, y, z)) in was.into_iter().zip(places) {
+            for (at, (((file, index, was, _), (x, y, z)), scale)) in was.into_iter().zip(places).zip(times).enumerate() {
                 let p = placement(f, file, index)?;
                 (p.x, p.y) = (x, y);
                 p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
@@ -3752,6 +3763,9 @@ impl Session {
                         scale
                     };
                     p.scale = std::array::from_fn(|i| was.scale[i] * own[i]);
+                    if one_scale[at] && one != 1.0 {
+                        p.scale = [was.scale[0] * one; 3];
+                    }
                 }
             }
             Ok(())
@@ -4088,6 +4102,14 @@ impl Session {
         })
     }
 
+    /// Whether it has one scale for all three ways: a destructable's, of
+    /// which the game takes x alone.
+    fn one_scale(&self, p: &doo_rs::Placement) -> bool {
+        use w3abdhqtu_rs::Kind;
+        let id = p.id.to_string();
+        self.types.as_ref().is_some_and(|t| t.has(Kind::Destructable, &id) && !t.has(Kind::Doodad, &id))
+    }
+
     fn thing_fields(&self, file: u8, index: u32) -> Option<Vec<(&'static str, f32)>> {
         let i = index as usize;
         let p = if file == 0 { &self.placed.doodads.as_ref()?.doodads.get(i)?.placement } else { &self.placed.units.as_ref()?.units.get(i)?.placement };
@@ -4098,7 +4120,11 @@ impl Session {
         out.push(("facing", (p.angle.to_degrees() * 100.0).round() / 100.0 % 360.0));
         // A unit's and an item's file has one, but it's their type's.
         if file == 0 {
-            out.extend([("scale_x", p.scale[0]), ("scale_y", p.scale[1]), ("scale_z", p.scale[2])]);
+            if self.one_scale(p) {
+                out.push(("scale", p.scale[0]));
+            } else {
+                out.extend([("scale_x", p.scale[0]), ("scale_y", p.scale[1]), ("scale_z", p.scale[2])]);
+            }
         }
         let id = p.id.to_string();
         let types = self.types.as_ref();
@@ -4158,8 +4184,8 @@ impl Session {
     /// Whether thing `index` of `file` has `field` and may have `value` in
     /// it, else why not.
     fn thing_fits(&self, file: u8, index: u32, field: &str, value: f32) -> Result<(), String> {
-        // `scale`: all three at once.
-        let has = self.thing_fields(file, index).is_some_and(|f| f.iter().any(|(n, _)| *n == if field == "scale" { "scale_x" } else { field }));
+        // `scale_xyz`: a doodad's three at once.
+        let has = self.thing_fields(file, index).is_some_and(|f| f.iter().any(|(n, _)| *n == if field == "scale_xyz" { "scale_x" } else { field }));
         let variations = (|| {
             let id = self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement.id.to_string();
             let k = if self.types.as_ref()?.has(w3abdhqtu_rs::Kind::Destructable, &id) { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
@@ -4170,7 +4196,7 @@ impl Session {
         let whole = value.fract() == 0.0;
         let fine = value.is_finite()
             && match field {
-                "scale" | "scale_x" | "scale_y" | "scale_z" => value > 0.0,
+                "scale" | "scale_xyz" | "scale_x" | "scale_y" | "scale_z" => value > 0.0,
                 "variation" => whole && value >= 0.0 && value < variations,
                 "state" => whole && (0.0..=2.0).contains(&value),
                 "life" => whole && (0.0..=100.0).contains(&value),
@@ -4455,7 +4481,7 @@ fn set_field(files: &mut crate::placed::Files, file: u8, index: u32, field: &str
         "y" => p.y = value,
         "z" => p.z = value,
         "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
-        "scale" => p.scale = [value; 3],
+        "scale" | "scale_xyz" => p.scale = [value; 3],
         "scale_x" => p.scale[0] = value,
         "scale_y" => p.scale[1] = value,
         "scale_z" => p.scale[2] = value,

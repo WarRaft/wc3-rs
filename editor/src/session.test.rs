@@ -759,7 +759,7 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     let value = |s: &Session, file, index, name: &str| s.thing(file, index).fields.into_iter().find(|(n, _)| n == name).map(|(_, v)| v);
     let common = "x y facing";
     assert_eq!(names(&s, 0, 0), "x y z facing scale_x scale_y scale_z variation state");
-    assert_eq!(names(&s, 0, 1), "x y z facing scale_x scale_y scale_z variation state life item_table");
+    assert_eq!(names(&s, 0, 1), "x y z facing scale variation state life item_table");
     assert_eq!(names(&s, 1, 0), format!("{common} player hp mana target_acquisition color item_table"));
     assert_eq!(names(&s, 1, 1), format!("{common} player hp mana target_acquisition color item_table level strength agility intelligence"));
     assert_eq!(names(&s, 1, 2), format!("{common} player hp mana target_acquisition color item_table gold"));
@@ -782,6 +782,7 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert_eq!(said(s.thing_set(&[(0, 1)], "scale", 1.5)), "");
     assert_eq!(s.placed.doodads.as_ref().unwrap().doodads[1].placement.scale, [1.5; 3]);
     assert!(said(s.thing_set(&[(1, 0)], "scale", 2.0)).contains("has no scale"));
+    assert!(said(s.thing_set(&[(0, 1)], "scale_z", 2.0)).contains("has no scale z"), "a destructable has one");
     assert_eq!(said(s.thing_set(&[(1, 1)], "facing", 90.0)), "");
     assert_eq!(said(s.thing_set(&[(1, 1)], "level", 5.0)), "");
     assert_eq!(said(s.thing_set(&[(1, 1)], "strength", 30.0)), "");
@@ -1354,14 +1355,14 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     s.thing_set(&[(0, n)], "z", z + 10.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
     let two = [(0, n), (0, n + 1)];
-    s.group_shift(true, &two, [0.0; 3], 0.0, true, [0.9; 3]);
+    s.group_shift(true, &two, [0.0; 3], 0.0, true, [0.9; 3], 1.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((16.0, 73.0), (-56.0, 0.0)));
-    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.4; 3]);
+    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.4; 3], 1.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((36.0, 14.0), (-76.0, 0.0)), "off the step, onto the ground");
     // Half a turn: they change places, each on the floor there.
-    s.group_shift(false, &two, [0.0; 3], std::f32::consts::PI, true, [1.0; 3]);
+    s.group_shift(false, &two, [0.0; 3], std::f32::consts::PI, true, [1.0; 3], 1.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((-60.0, 10.0), (20.0, 64.0)));
-    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.0; 3]);
+    s.group_shift(false, &two, [0.0; 3], 0.0, true, [1.0; 3], 1.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
 }
 
@@ -1433,32 +1434,32 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     let was = at(&s);
     let full = |s: &Session| (s.placed.doodads.as_ref().unwrap().doodads[0].placement.clone(), s.placed.units.as_ref().unwrap().units[0].placement.clone());
     let (d0, u0) = full(&s);
-    s.group_shift(true, &both, [1.0, 0.0, 0.0], 0.0, false, [1.0; 3]);
-    s.group_shift(false, &both, [12.0, 0.0, 0.0], 0.0, false, [1.0; 3]);
-    s.group_shift(false, &both, [128.0, -64.0, 32.0], 1.0, false, [2.0, 2.0, 0.5]);
+    s.group_shift(true, &both, [1.0, 0.0, 0.0], 0.0, false, [1.0; 3], 1.0);
+    s.group_shift(false, &both, [12.0, 0.0, 0.0], 0.0, false, [1.0; 3], 1.0);
+    s.group_shift(false, &both, [128.0, -64.0, 32.0], 1.0, false, [2.0, 2.0, 0.5], 1.0);
     s.stroke_end();
     let (d1, u1) = full(&s);
     assert_eq!((d1.x - d0.x, d1.y - d0.y, d1.z - d0.z), (128.0, -64.0, 32.0));
     assert_eq!((u1.x - u0.x, u1.y - u0.y, u1.z - u0.z), (128.0, -64.0, 0.0));
     assert_eq!((d1.scale, u1.scale), ([2.0, 2.0, 0.5], u0.scale));
     assert!((d1.angle - (d0.angle + 1.0)).abs() < 1e-5);
-    s.group_shift(true, &both, [0.0; 3], 0.0, false, [0.0; 3]);
+    s.group_shift(true, &both, [0.0; 3], 0.0, false, [0.0; 3], 1.0);
     assert_eq!(full(&s).0.scale, d1.scale);
     s.undo(false);
     assert_eq!(at(&s), was);
     // Turned around their common centre, (64, 0) of the two: a quarter, then a half, of one drag.
-    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, true, [1.0; 3]);
+    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, true, [1.0; 3], 1.0);
     let (d, u) = full(&s);
     let (mx, my) = ((d0.x + u0.x) / 2.0, (d0.y + u0.y) / 2.0);
     assert!((d.x - mx).abs() < 1e-3 && (d.y - (my + d0.x - mx)).abs() < 1e-3 && (u.y - (my + u0.x - mx)).abs() < 1e-3, "{d:?} {u:?}");
-    s.group_shift(false, &both, [0.0; 3], std::f32::consts::PI, true, [1.0; 3]);
+    s.group_shift(false, &both, [0.0; 3], std::f32::consts::PI, true, [1.0; 3], 1.0);
     let (d, u) = full(&s);
     assert!((d.x - u0.x).abs() < 1e-3 && (u.x - d0.x).abs() < 1e-3 && d.z == d0.z && (d.angle - (d0.angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)).abs() < 1e-5);
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s), was);
     // Scaled around it: twice as far apart along x, the doodad (facing 270: its own y along the map's x) with it, its height its own.
-    s.group_shift(true, &both, [0.0; 3], 0.0, true, [2.0, 1.0, 3.0]);
+    s.group_shift(true, &both, [0.0; 3], 0.0, true, [2.0, 1.0, 3.0], 1.0);
     let (d, u) = full(&s);
     assert!((d.x - (mx + (d0.x - mx) * 2.0)).abs() < 1e-3 && (u.x - (mx + (u0.x - mx) * 2.0)).abs() < 1e-3 && d.y == d0.y && d.z == d0.z, "{d:?} {u:?}");
     assert!((d.scale[0] - d0.scale[0]).abs() < 1e-5 && (d.scale[1] - d0.scale[1] * 2.0).abs() < 1e-5 && d.scale[2] == d0.scale[2] * 3.0 && u.scale == u0.scale);
@@ -1466,12 +1467,12 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.undo(false);
     assert_eq!(at(&s), was);
     // Turned in a drag of two steps: one undo.
-    s.group_shift(true, &both, [0.0; 3], 1.0, false, [1.0; 3]);
-    s.group_shift(false, &both, [0.0; 3], 1.0, false, [1.0; 3]);
+    s.group_shift(true, &both, [0.0; 3], 1.0, false, [1.0; 3], 1.0);
+    s.group_shift(false, &both, [0.0; 3], 1.0, false, [1.0; 3], 1.0);
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s).0[0].1, 270f32.to_radians());
-    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, false, [1.0; 3]);
+    s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, false, [1.0; 3], 1.0);
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);
@@ -1927,4 +1928,35 @@ fn a_field_set_for_all_the_things_picked() {
     assert_eq!(heights(&s), [300.0; 2]);
     s.undo(false);
     assert_eq!(heights(&s), before, "one undo");
+}
+
+#[test]
+fn a_destructable_scaled_all_ways_alike() {
+    let dir = TestDir::new("session-scale");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    dir.write("map/Units/DestructableData.slk", &testdir::slk(&[&["DestructableID", "file", "numVar", "minScale", "maxScale"], &["LTlt", "Doodads\\Tree", "1", "2", "2"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    s.place_step(true, false, 0, "LTrc", 0, Random::default(), [0.5, 0.5, 10.0], down);
+    for scale in [Scale::Z, Scale::Xy] {
+        s.place_step(true, false, 1, "LTlt", 0, Random { rotation: false, scale }, [1.5, 0.5, 10.0], down);
+    }
+    s.stroke_end();
+    let scales = |s: &Session| s.placed.doodads.as_ref().unwrap().doodads.iter().map(|d| d.placement.scale).collect::<Vec<_>>();
+    assert_eq!(scales(&s), [[1.0; 3], [1.0; 3], [2.0; 3]]);
+    // Several of both kinds: each kind's own times; as it was, an uneven
+    // one from elsewhere, till it's scaled.
+    s.placed.doodads.as_mut().unwrap().doodads[1].placement.scale = [1.5, 1.0, 3.0];
+    let all = [(0, 0), (0, 1), (0, 2)];
+    s.group_shift(true, &all, [0.0; 3], 0.0, false, [1.0, 1.0, 4.0], 1.0);
+    assert_eq!(scales(&s), [[1.0, 1.0, 4.0], [1.5, 1.0, 3.0], [2.0; 3]]);
+    s.group_shift(false, &all, [0.0; 3], 0.0, false, [1.0, 1.0, 4.0], 2.0);
+    assert_eq!(scales(&s), [[1.0, 1.0, 4.0], [3.0; 3], [4.0; 3]]);
+    s.stroke_end();
+    // Typed at the side: `scale` the destructables' alone.
+    s.thing_set(&all, "scale", 0.5);
+    assert_eq!(scales(&s), [[1.0, 1.0, 4.0], [0.5; 3], [0.5; 3]]);
 }

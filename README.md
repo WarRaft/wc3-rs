@@ -2995,8 +2995,10 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `PlaceSpot`, `Spot`).
 - **A thing's properties** (6e, `ThingAsk`/`ThingSet`; several picked: a
   value set at the side goes to all that have the field, one undo): x, y, a doodad's
-  z, facing, a doodad's scale xyz (`scale`: all three; a unit's and an
-  item's is their type's, the file's not shown); a doodad's variation (< `numVar`) and state; a
+  z, facing, a doodad's scale xyz (`scale_xyz`: all three; a unit's and an
+  item's is their type's, the file's not shown), a destructable's one
+  `scale` (the game takes the file's x for all three ways, tried in it: it's
+  drawn so too; several of both kinds: each kind its own field); a doodad's variation (< `numVar`) and state; a
   destructable's life %; owner (Players 1–24, four neutrals); a unit's HP
   % and mana (−1 the type's), acquisition (−1 normal, −2 camp), colour (−1
   owner's); a hero's (capital-letter id) level and stats (0 the type's); a

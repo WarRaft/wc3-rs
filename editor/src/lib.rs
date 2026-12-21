@@ -300,7 +300,7 @@ impl Editor {
                     ClientMsg::MapFind { name } => vec![s.map_find(&name)],
                     ClientMsg::Copy { things } => s.copy(&things),
                     ClientMsg::GroupMove { start, things, origin, dir, close } => s.group_move(start, &things, origin, dir, close),
-                    ClientMsg::GroupShift { start, things, by, turn, around, scale } => s.group_shift(start, &things, by, turn, around, scale),
+                    ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
                     ClientMsg::ObjectExport { kind, path } => s.objects_export(kind, &path),
                     ClientMsg::ObjectImport { kind, path } => s.objects_import(kind, &path),

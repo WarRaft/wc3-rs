@@ -404,7 +404,12 @@ impl Objects {
                 let c = |k: &str| types.number(Kind::Destructable, &id, &format!("color{k}")).unwrap_or(255.0) / 255.0;
                 [c("R"), c("G"), c("B")]
             };
-            let scale = if kind == Kind::Doodad { types.number(Kind::Doodad, &id, "defScale").unwrap_or(1.0) } else { 1.0 };
+            // A destructable has one scale: the game takes its x for all
+            // three (tried in it: y and z change nothing).
+            let scale = match kind {
+                Kind::Doodad => p.scale.map(|s| s * types.number(Kind::Doodad, &id, "defScale").unwrap_or(1.0)),
+                _ => [p.scale[0]; 3],
+            };
             places.push(Place {
                 kind,
                 id: p.id,
@@ -414,7 +419,7 @@ impl Objects {
                 world: [p.x, p.y, p.z],
                 on_ground: false,
                 angle: p.angle,
-                scale: p.scale.map(|s| s * scale),
+                scale,
                 tint,
                 player: None,
             });

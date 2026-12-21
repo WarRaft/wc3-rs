@@ -1146,6 +1146,8 @@
         $('object-random').hidden = placing.kind > 1
         for (const b of $('object-random').children) {
             const r = b.dataset.random
+            // (A destructable scales all ways alike.)
+            b.hidden = placing.kind === 1 && (r === '2' || r === '3')
             b.classList.toggle('on', r === 'rotation' ? placing.rotation : placing.scale === Number(r))
         }
         const words = placing.filter.toLowerCase().split(/\s+/).filter(Boolean)
@@ -1422,6 +1424,7 @@
         {field: 'y', label: 'Y', step: 16},
         {field: 'z', label: 'Z', step: 16},
         {field: 'facing', label: 'Facing', step: 15},
+        {field: 'scale', label: 'Scale', step: 0.1},
         {field: 'scale_x', label: 'Scale X', step: 0.1},
         {field: 'scale_y', label: 'Scale Y', step: 0.1},
         {field: 'scale_z', label: 'Scale Z', step: 0.1},
@@ -1472,8 +1475,12 @@
         $('thing-hint').hidden = !!t && !group.length
         $('thing-hint').textContent = group.length ? `${picks().length} picked: a value set here is set for all of them` : 'Click a thing placed'
         const values = new Map(t?.fields ?? [])
+        const [doodads, destructables] = t && group.length ? countsPicked() : [0, 0]
         for (const f of THING_FIELDS) {
-            f.row.hidden = !values.has(f.field) || (group.length > 0 && (f.field === 'x' || f.field === 'y'))
+            // Of several: the first's, and the scales of the others' kind.
+            const others = f.field === 'scale' ? destructables : f.field.startsWith('scale_') ? doodads : 0
+            f.row.hidden = (!values.has(f.field) && !others) || (group.length > 0 && (f.field === 'x' || f.field === 'y'))
+            if (!values.has(f.field) && others && document.activeElement !== f.input) f.input.value = ''
             if (!values.has(f.field) || document.activeElement === f.input) continue
             const v = Math.round(values.get(f.field) * 100) / 100
             if (f.options && ![...f.input.options].some(o => Number(o.value) === v)) {
@@ -1529,7 +1536,7 @@
             const at = selected
             const v = Number(input.value)
             if (!at || input.value === '' || !Number.isFinite(v)) return
-            const field = scaleLinked && name.startsWith('scale_') ? 'scale' : name
+            const field = scaleLinked && name.startsWith('scale_') ? 'scale_xyz' : name
             timer = setTimeout(() => send(encode.thingSet([at], field, v)), 250)
         }
         input.onblur = endShift
@@ -1542,12 +1549,12 @@
         return box
     }
     /** Nothing shifted: what a field of several things shows. */
-    const still = name => name.startsWith('scale_') ? 1 : 0
+    const still = name => name.startsWith('scale') ? 1 : 0
     /** The shift being typed ({things, by the fields' names, first, timer}); ended (a field left, Enter, another pick), it's one undo. */
     let shift = null
     function typeShift(name, input) {
         const v = Number(input.value)
-        if (input.value === '' || !Number.isFinite(v) || (name.startsWith('scale_') && v <= 0)) return
+        if (input.value === '' || !Number.isFinite(v) || (name.startsWith('scale') && v <= 0)) return
         shift ??= {things: picks(), to: new Map(), first: true, timer: 0}
         for (const f of scaleLinked && name.startsWith('scale_') ? ['scale_x', 'scale_y', 'scale_z'] : [name]) {
             shift.to.set(f, v)
@@ -1561,7 +1568,7 @@
         shift.timer = 0
         const of = name => shift.to.get(name) ?? still(name)
         if (shift.first && [...shift.to.keys()].every(n => of(n) === still(n))) return
-        send(encode.groupShift(shift.first, shift.things, ['x', 'y', 'z'].map(of), of('facing') * Math.PI / 180, show.around, ['scale_x', 'scale_y', 'scale_z'].map(of)))
+        send(encode.groupShift(shift.first, shift.things, ['x', 'y', 'z'].map(of), of('facing') * Math.PI / 180, show.around, ['scale_x', 'scale_y', 'scale_z'].map(of), of('scale')))
         shift.first = false
     }
     function endShift() {
@@ -1618,6 +1625,8 @@
     }
     showLink()
     const scaleRow = popupRow('Scale', popupInput('scale_x', 'X'), popupInput('scale_y', 'Y'), popupInput('scale_z', 'Z'), scaleLink)
+    // A destructable's: the game scales it all three ways alike.
+    const oneScaleRow = popupRow('Scale', popupInput('scale', '×'))
     /** What the window showed last (its file:index, all of several): another's scales say whether they're linked. */
     let popupOf = null
     let popupWanted = null
@@ -1687,8 +1696,10 @@
         if (has) paintIcon(box)
     }
     /** How many of each kind are picked: `8 doodads · 1 unit`. */
+    /** How many doodads, destructables, units and items are picked. */
+    const countsPicked = () => objects?.kindsOf(new Set(picks().map(t => `${t.file}:${t.index}`))) ?? [0, 0, 0, 0]
     function kindsPicked() {
-        const counts = objects?.kindsOf(new Set(picks().map(t => `${t.file}:${t.index}`))) ?? [0, 0, 0, 0]
+        const counts = countsPicked()
         return ['doodad', 'destructable', 'unit', 'item'].map((k, i) => counts[i] && `${counts[i]} ${k}${counts[i] > 1 ? 's' : ''}`).filter(Boolean).join(' · ')
     }
     /** Several things' window (none: no fields): what's typed is added to where each is. */
@@ -1703,14 +1714,16 @@
         }
         $('thing-popup-where').replaceChildren()
         popupIcon()
-        const doodads = all.some(t => t.file === 0)
+        const [doodads, destructables] = countsPicked()
         for (const f of popupFields) {
-            f.box.hidden = !all.length || (!doodads && (f.name === 'z' || f.name.startsWith('scale_')))
+            const of = f.name === 'z' ? doodads + destructables : f.name === 'scale' ? destructables : f.name.startsWith('scale_') ? doodads : 1
+            f.box.hidden = !all.length || !of
             const v = f.name === 'facing' && turn ? Math.round(turn.told * 18000 / Math.PI) / 100 : still(f.name)
             if (!shift) f.input.value = String(v)
         }
         $('thing-popup-fields').hidden = !all.length
         scaleRow.hidden = !doodads
+        oneScaleRow.hidden = !destructables
         dial.firstChild.style.transform = `rotate(${-(turn?.told ?? 0)}rad)`
         const button = $('thing-popup-object')
         button.hidden = true
@@ -1723,7 +1736,7 @@
         }
         // Another pick: what was typed is of the things before.
         if (shift && shift.things.map(t => `${t.file}:${t.index}`).join() !== picks().map(t => `${t.file}:${t.index}`).join()) return endShift()
-        for (const [row, one, several] of [[positionRow, 'Position', 'Move by'], [facingRow, 'Facing', 'Turn by'], [scaleRow, 'Scale', 'Scale times']]) row.firstChild.textContent = group.length ? several : one
+        for (const [row, one, several] of [[positionRow, 'Position', 'Move by'], [facingRow, 'Facing', 'Turn by'], [scaleRow, 'Scale', countsPicked()[1] ? 'Doodads: scale times' : 'Scale times'], [oneScaleRow, 'Scale', countsPicked()[0] ? 'Destructables: scale times' : 'Scale times']]) row.firstChild.textContent = group.length ? several : one
         aroundRow.hidden = !group.length
         aroundButtons.forEach((b, i) => b.classList.toggle('on', show.around === !i))
         if (group.length || !selected) fillSeveral(picks())
@@ -1757,6 +1770,7 @@
             if (values.has(f.name) && (other || document.activeElement !== f.input)) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
         }
         scaleRow.hidden = !values.has('scale_x')
+        oneScaleRow.hidden = !values.has('scale')
         if (other) {
             popupOf = key
             scaleLinked = values.get('scale_x') === values.get('scale_y') && values.get('scale_y') === values.get('scale_z')
