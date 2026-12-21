@@ -17,10 +17,51 @@ use crate::index::{Answer, Location};
 use crate::project::{self, Project};
 use crate::workspace::Workspace;
 
+/// Which fixes one Fix makes, over the project's `[fix]`: `only` these (on
+/// though `[fix]` turns them off), or all it leaves on but `exclude`. Each
+/// a fix's name, or `style`: those that only write the file in jass-vm's
+/// shorter way ([`STYLE`]).
+#[derive(Debug, Clone, Default)]
+pub struct Pick {
+    only: Option<Vec<String>>,
+    exclude: Vec<String>,
+}
+
+/// The fixes named `style`: keywords and a block jass-vm doesn't need.
+pub const STYLE: &[&str] = &["redundant-call", "redundant-set", "redundant-local", "redundant-nothing", "redundant-globals"];
+
+impl Pick {
+    /// Of the names given; an error names one that's no fix.
+    pub fn new(only: Option<&[String]>, exclude: &[String]) -> Result<Pick, String> {
+        let named = |l: &[String]| -> Result<Vec<String>, String> {
+            let mut out = Vec::new();
+            for n in l {
+                match n.as_str() {
+                    "style" => out.extend(STYLE.iter().map(|s| s.to_string())),
+                    n if jass_rs::fix::kind(n).is_some() => out.push(n.to_string()),
+                    n => return Err(format!("no fix is named {n:?}: style, {}", jass_rs::fix::FIXES.iter().map(|k| k.name).collect::<Vec<_>>().join(", "))),
+                }
+            }
+            Ok(out)
+        };
+        Ok(Pick { only: only.map(named).transpose()?, exclude: named(exclude)? })
+    }
+
+    fn on(&self, name: &str, project: Option<&Project>) -> bool {
+        let is = |l: &[String]| l.iter().any(|n| n == name);
+        !is(&self.exclude) && self.only.as_deref().map_or_else(|| !project.is_some_and(|p| p.fixes_off.contains(name)), is)
+    }
+}
+
 /// The edits of Fix on file `id`: a location per file changed, its `range`
 /// the lines changed and its `name` their new text; the answer's text,
-/// JSON: `{files, counts: {fix: places}}`.
+/// JSON: `{files, counts: {fix: places}, by_file: {file: {fix: places}}}`.
 pub fn fix(ws: &Workspace, id: &str) -> Answer {
+    fix_picked(ws, id, &Pick::default())
+}
+
+/// [`fix`], the fixes `pick` says.
+pub fn fix_picked(ws: &Workspace, id: &str, pick: &Pick) -> Answer {
     let Some((me, _)) = ws.file(id) else { return Answer::default() };
     if me.language != Language::Jass {
         return Answer::default();
@@ -35,10 +76,10 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
             }
         }
     }
-    let (same, redirect) = if jass_rs::fix::kind("duplicate-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { duplicates(ws, &ids) } else { Default::default() };
+    let (same, redirect) = if jass_rs::fix::kind("duplicate-function").is_some_and(|k| fixing(me, ws.settings(id), pick).is_some_and(|(_, on)| on(k))) { duplicates(ws, &ids) } else { Default::default() };
     // The ones kept: named more now, never inlined, dropped or removed as unused.
     let kept: std::collections::HashSet<String> = same.values().cloned().collect();
-    let moves = if jass_rs::fix::kind("shared-function").is_some_and(|k| fixing(me, ws.settings(id)).is_some_and(|(_, on)| on(k))) { shared(ws, &ids, &same) } else { Default::default() };
+    let moves = if jass_rs::fix::kind("shared-function").is_some_and(|k| fixing(me, ws.settings(id), pick).is_some_and(|(_, on)| on(k))) { shared(ws, &ids, &same) } else { Default::default() };
     let mut drop = empties(ws, &ids);
     drop.retain(|n| !kept.contains(n));
     // What this Fix takes away: the wrappers of other files naming it
@@ -49,6 +90,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
     }
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     let mut locations = Vec::new();
+    let mut by_file = serde_json::Map::new();
     // Each file's wrappers, found once for every file.
     let mut wrapped: std::collections::HashMap<String, Vec<jass_rs::fix::Wrapper>> = std::collections::HashMap::new();
     for fid in &ids {
@@ -59,7 +101,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         let mut made: Vec<(&'static str, usize)> = Vec::new();
         // A function the same as another (`duplicate-function`): its uses
         // the other's, it gone.
-        if let Some((dialect, _)) = fixing(doc, ws.settings(fid))
+        if let Some((dialect, _)) = fixing(doc, ws.settings(fid), pick)
             && let Some(uses) = redirect.get(fid.as_str())
         {
             let edits: Vec<parser_rs::Edit> = uses.iter().map(|(span, name)| parser_rs::Edit { span: *span, text: name.clone() }).collect();
@@ -71,7 +113,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
                 made.push(("duplicate-function", n));
             }
         }
-        if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid), pick) {
             // Guards made one `return` first (`condition-chain`): such a
             // function called once is then inlined too.
             if jass_rs::fix::kind("condition-chain").is_some_and(&on) {
@@ -97,10 +139,10 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         // fix of one file is.
         let mut wrappers = outside_cached(ws, fid, &mut wrapped);
         wrappers.retain(|w| !w.mentions(&gone));
-        let mut fixed = fixed(&first, ws.settings(fid), &wrappers);
+        let mut fixed = fixed(&first, ws.settings(fid), &wrappers, pick);
         fixed.counts.splice(0..0, made);
         // What the project finds unused, removed (`unused-global`, `unused-function`).
-        if let Some((dialect, on)) = fixing(doc, ws.settings(fid)) {
+        if let Some((dialect, on)) = fixing(doc, ws.settings(fid), pick) {
             let (mut globals, mut functions, _) = ws.unused_names(fid);
             if !jass_rs::fix::kind("unused-global").is_some_and(&on) {
                 globals.clear();
@@ -117,7 +159,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         }
         // A trigger's function others use (`shared-function`): to
         // functions/<name>.j, as it's fixed (not one there already).
-        if let (Some(names), Some(root), Some((dialect, _))) = (moves.get(fid.as_str()), shared_root(fid), fixing(doc, ws.settings(fid))) {
+        if let (Some(names), Some(root), Some((dialect, _))) = (moves.get(fid.as_str()), shared_root(fid), fixing(doc, ws.settings(fid), pick)) {
             let lines: Vec<&str> = parser_rs::lines::lines(&fixed.text).collect();
             let mut gone = std::collections::HashSet::new();
             if let Ok(p) = jass_rs::parse_with(&fixed.text, dialect) {
@@ -143,6 +185,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         if fixed.text == doc.text {
             continue;
         }
+        by_file.insert(fid.clone(), fixed.counts.iter().map(|(n, c)| (n.to_string(), json!(c))).collect::<serde_json::Map<_, _>>().into());
         for (name, n) in fixed.counts {
             match counts.iter_mut().find(|(c, _)| *c == name) {
                 Some(c) => c.1 += n,
@@ -153,7 +196,7 @@ pub fn fix(ws: &Workspace, id: &str) -> Answer {
         locations.push(Location { block: None, id: fid.clone(), range, name: text, kind: SymbolKind::Local, container: String::new() });
     }
     let counts: serde_json::Map<String, serde_json::Value> = counts.into_iter().map(|(n, c)| (n.to_string(), json!(c))).collect();
-    let text = json!({ "files": locations.len(), "counts": counts }).to_string();
+    let text = json!({ "files": locations.len(), "counts": counts, "by_file": by_file }).to_string();
     Answer { locations, text }
 }
 
@@ -261,8 +304,8 @@ fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> 
 /// `doc` with the fixes on for it made. Text that isn't JASS as it's
 /// written (cJass's, textmacros' and `//! novjass` blocks' lines) is left
 /// as it is.
-pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix::Wrapper]) -> jass_rs::fix::Fixed {
-    match fixing(doc, project) {
+pub fn fixed(doc: &Document, project: Option<&Project>, outside: &[jass_rs::fix::Wrapper], pick: &Pick) -> jass_rs::fix::Fixed {
+    match fixing(doc, project, pick) {
         Some((dialect, on)) => jass_rs::fix::fix_with(&doc.text, dialect, on, outside),
         None => jass_rs::fix::Fixed { text: doc.text.clone(), counts: Vec::new() },
     }
@@ -350,7 +393,8 @@ pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
     // Each language's: (name, title, edits).
     let found: Vec<(&str, &str, Vec<parser_rs::Edit>)> = match doc.language {
         Language::Jass => {
-            let Some((dialect, on)) = fixing(doc, ws.settings(id)) else { return "[]".into() };
+            let all = Pick::default();
+            let Some((dialect, on)) = fixing(doc, ws.settings(id), &all) else { return "[]".into() };
             jass_rs::fix::actions_with(&doc.text, dialect, on, from, to, &outside(ws, id)).into_iter().map(|a| (a.kind.name, a.kind.title(), a.edits)).collect()
         }
         Language::Zinc => other(zinc_rs::fix::actions(&doc.text, from, to)),
@@ -384,8 +428,8 @@ fn other(found: Vec<parser_rs::quickfix::Action>) -> Vec<(&'static str, &'static
 /// How `doc` is fixed: its dialect and which fixes are on (the project's
 /// `[fix]`, and none whose lint rule is on for it); `None` when it isn't
 /// (text that isn't JASS as it's written: cJass's, textmacros' and
-/// `//! novjass` blocks').
-fn fixing<'a>(doc: &'a Document, project: Option<&'a Project>) -> Option<(jass_rs::lexer::Dialect, impl Fn(&jass_rs::fix::FixKind) -> bool + 'a)> {
+/// `//! novjass` blocks'). `pick` goes over the `[fix]`, not over a rule.
+fn fixing<'a>(doc: &'a Document, project: Option<&'a Project>, pick: &'a Pick) -> Option<(jass_rs::lexer::Dialect, impl Fn(&jass_rs::fix::FixKind) -> bool + 'a)> {
     let (settings, _) = Project::file_settings(project, &doc.text, doc.language);
     if !settings.jass || settings.cjass_on() || ["//! textmacro", "//! novjass", "//! inject"].iter().any(|d| doc.text.contains(d)) {
         return None;
@@ -394,7 +438,7 @@ fn fixing<'a>(doc: &'a Document, project: Option<&'a Project>) -> Option<(jass_r
     let lint = settings.lint;
     let on = move |kind: &jass_rs::fix::FixKind| {
         let rule_on = |rule: &'static str| !project::apply_lint(vec![parser_rs::Diagnostic::warning(rule, "", 1)], project, &lint).is_empty();
-        !project.is_some_and(|p| p.fixes_off.contains(kind.name)) && kind.rule.is_none_or(|r| !rule_on(r))
+        pick.on(kind.name, project) && kind.rule.is_none_or(|r| !rule_on(r))
     };
     Some((dialect, on))
 }

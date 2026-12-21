@@ -393,7 +393,7 @@ function registerSplit(context, binary) {
             'Split',
         )
         if (go !== 'Split') return
-        const done = await wc3(['split', file, '--to', to])
+        const done = await wc3(['split', file, '--to', to, '--remove'])
         if (done.code !== 0) return window.showErrorMessage(`WC3: ${done.err.trim() || 'the split failed'}`)
         for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) {
             if (pathOf(tab.input?.uri) === file) await window.tabGroups.close(tab)

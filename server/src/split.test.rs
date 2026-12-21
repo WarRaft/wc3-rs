@@ -141,3 +141,64 @@ fn a_script_split_by_what_its_parts_are() {
     assert_eq!(names(&all), names(SCRIPT));
     assert_eq!(parts.iter().map(|p| p.functions).sum::<usize>(), 13);
 }
+
+/// JassHelper's marks: what's between them is the library's, whatever its
+/// name; a child struct (no `si__` of its own) and one only its actions
+/// name are structs; every comment stays.
+#[test]
+fn jasshelpers_marks_children_and_comments() {
+    let src = r#"// The map's header.
+globals
+//globals from antiSave:
+    // How long.
+    integer Wait = 1 // seconds
+//endglobals from antiSave
+    integer si__Base_F = 0
+endglobals
+//library antiSave:
+
+// Left of a function gone.
+
+function Free takes nothing returns nothing
+endfunction
+// scope inner begins
+function inner___Exit takes nothing returns nothing
+endfunction
+// scope inner ends
+//library antiSave ends
+function s__Kid__allocate takes nothing returns integer
+    return 0
+endfunction
+function s__Kid_make takes nothing returns nothing
+endfunction
+function sa__Only_show takes nothing returns boolean
+    return true
+endfunction
+function s__Only_show takes nothing returns nothing
+endfunction
+// The end.
+"#;
+    let parts = split(src).unwrap();
+    let paths: Vec<&str> = parts.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, ["libraries/antiSave.j", "libraries/inner.j", "structs/Base.j", "structs/Kid.j", "structs/Only.j"]);
+    assert_eq!(
+        part(&parts, "libraries/antiSave.j").text,
+        "// The map's header.\n// How long.\ninteger Wait = 1 // seconds\n\n// Left of a function gone.\n\nfunction Free takes nothing returns nothing\nendfunction\n"
+    );
+    assert!(part(&parts, "structs/Only.j").text.ends_with("endfunction\n// The end.\n"));
+}
+
+#[test]
+fn the_script_stays_and_its_line_endings_too() {
+    let dir = std::env::temp_dir().join(format!("wc3-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.j");
+    std::fs::write(&file, "function F takes nothing returns nothing\r\nendfunction\r\n").unwrap();
+    split_file(&file, &dir.join("a"), false, false).unwrap();
+    assert!(file.exists());
+    assert_eq!(std::fs::read_to_string(dir.join("a/functions/F.j")).unwrap(), "function F takes nothing returns nothing\r\nendfunction\r\n");
+    split_file(&file, &dir.join("a"), false, true).unwrap();
+    assert!(!file.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

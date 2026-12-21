@@ -320,27 +320,29 @@ Open, in priority order (details in the sections below):
     defaults, children) and sized global arrays (`s__X` + `// processed:`
     → `X[N]`), checking itself by a build and `jass_tree`: twice an
     agent's Python script did it, and dropped calls.
-  - *`wc3 split`:* deletes the source (not in its usage), loses comments
-    (42), ignores JassHelper's markers (`//library X:`, `// scope`) so
-    library functions land in `functions/`, misses child structs; not in
-    MCP (`jass_split`: dry run by default, keep the source, check that the
-    parts add up to the whole).
-  - *Rename:* one call per name, each parsing the whole project again
-    (1378 names, 35 minutes): renames in a batch or by a pattern, the
-    parsed project kept between MCP calls (the server's memory grew ~0.5 MB
-    a call to ~900 MB); warn when a name fits a computed `ExecuteFunc`
-    (`"<prefix>" + x`).
-  - *MCP ergonomics:* project_new / Open Project writing `.mcp.json` (and
-    `wc3` findable outside this repository); summaries (`code_check`
-    `by_rule`/`by_file`, `code_fix` dry run as a unified diff); `code_fix`
-    `only`/`exclude` and meaning fixes apart from style ones;
-    `code_symbols` saying it cut the list; `code_format` saying what it
-    checked; a parameter called `name` clashes with clients' own; line
-    endings kept (`code_fix` wrote CRLF and LF mixed); `code_move`
-    (a symbol to another file); cutting a library with a report of what
-    names it; declarations made from `unknown-name` calls.
-  - *Lint:* an index against the array's declared size (a literal, a
-    loop's bounds: `TempTrans[pid * 7 + i]`, `i` to 7); the literals a
+  - *`wc3 split` (done 2026-12-21, MCP `jass_split`):* the source stays
+    unless said, JassHelper's marks and child structs told, every comment
+    kept, the parts counted against the script. Cursed-War's 9b7b55d:
+    functions left in `functions/` 342 → 2, in `vjass.j` 109 → 2.
+  - *Rename (done 2026-12-21):* `jass_rename`'s `renames`, many names in
+    one reading (873 of Cursed-War's in 2.4 s; one takes 1.3 s), all or
+    none; `warnings`: a computed `ExecuteFunc` a name fits, strings left
+    as they are. Left: a chain (`a → b`, `b → c`) takes two calls; the
+    server's memory still grows some MB in many calls, unexplained.
+  - *MCP ergonomics:* done 2026-12-21: `code_check` `by_rule`/`by_file`,
+    `code_fix` of the whole project, `only`/`exclude` (`style`), a diff in
+    `dry_run`; `code_symbols` says it cut the list, `code_format` how many
+    lines it looked at; `wc3 version` and MCP's `serverInfo` say the
+    extension's version and the commit. Open: project_new / Open Project
+    writing `.mcp.json` (the extension's folder has its version in its
+    name, so a path to its `wc3` breaks at every update: `wc3` needs a
+    place of its own first); long descriptions; `code_move` (a symbol to
+    another file); cutting a library with a report of what names it;
+    declarations made from `unknown-name` calls.
+  - *Lint:* done 2026-12-21: `array-bounds` (an index written as a
+    number), `hidden-field` (a child's field of its parent's name). Open:
+    an index worked out (a loop's bounds: `TempTrans[pid * 7 + i]`, `i`
+    to 7); the literals a
     variable or field holds as an `ExecuteFunc`'s targets
     (`onLoopMethod = "libSpawn_onLoop"`, `talentId + "_start"`); names a
     build makes again in the sources (`gg_rct_*`, `config`) said by
@@ -1178,17 +1180,22 @@ for errors in the script, the map written). Show JASS, Show Lua, Show
 AngelScript of a trigger: live, from unsaved text ([Triggers](#triggers)).
 
 **WC3: Split into Files…** (button over any `.j`, its Explorer menu; `wc3
-split <file.j> [--to <folder>] [--dry]`, `server/src/split.rs`): a map's
+split <file.j> [--to <folder>] [--dry] [--remove]`, MCP `jass_split`,
+`server/src/split.rs`): a map's
 script (deprotected, `main`/`config` merged, cleaned) taken apart into a
 project's code, into a folder of the file's name beside it, the file then
-removed. What it would write is asked first (a modal: how many files of
+removed (the command line and MCP keep it unless told). Every line is in
+the parts, comments too, but `globals`/`endglobals` and JassHelper's
+marks: counted, and nothing is written if one is lost. What it would write is asked first (a modal: how many files of
 each kind). A file per thing, not per function:
 
 - `triggers/<Name>.j`: a World Editor trigger: `InitTrig_<Name>`,
   `Trig_<Name>_…`, `gg_trg_<Name>`, and the functions `InitTrig_` gives
   it with `TriggerAddAction`/`TriggerAddCondition` whatever their names;
 - `structs/<S>.j` (JassHelper's `si__S_F`, `s__S_…`, `sc__`, `sa__`,
-  `st__`), `libraries/<X>.j` (JassHelper's `X__…`; vJASS's own `library`,
+  `st__`; children by `s__S__allocate`), `libraries/<X>.j` (what's between
+  JassHelper's `//library X:` … `//library X ends`, `// scope X begins`,
+  `//globals from X:`; its `X__…`; vJASS's own `library`,
   `scope`, `struct` blocks whole), `cjass.j` (`cj_…`), `vjass.j`
   (`jasshelper__…`, `f__…`, other vJASS);
 - `map.j`: what World Editor writes from the map's files (`main`,
@@ -3368,6 +3375,8 @@ strict=error              // a group: every rule of it
 | `argument-count` | JASS | on | too many or few arguments, or `function F` of one that takes some |
 | `type-mismatch` | JASS | on | a value of the wrong type (argument, set, returned, condition, operand) |
 | `array-access` | JASS | on | an array without its index, or an index of a non-array |
+| `array-bounds` | JASS | on | vJASS: an index written as a number outside the array's declared size (`integer array a[31]`, `a[31]`): a field's is another object's element, a global's works but isn't what's declared |
+| `hidden-field` | JASS | on | vJASS: a struct's field named as one of the struct it extends: a second one, the parent's code reads its own (not a new default) |
 | `constant-assignment` | JASS | on | a constant set |
 | `array-struct` | JASS | on | what a struct `extends array` can't have: a member default, an array member, `onDestroy` (its own or a module's: said at `implement`); `allocate`, `create`, `destroy`, `deallocate` not its own or a module's |
 | `unknown-object` | JASS | on | a rawcode where a doc comment says `@rawcode <kinds>` that no object of those kinds has |

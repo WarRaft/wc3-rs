@@ -26,10 +26,10 @@
 //!   (`wc3_editor::run`);
 //! - `wc3 model`: the model viewer's backend, one for a window's model
 //!   views (`wc3_editor::viewer::run`);
-//! - `wc3 split <file.j> [--to <folder>] [--dry]`: a script split into
-//!   files by what its parts are (`wc3_server::split`), into `folder` (the
-//!   file's name without `.j` beside it), the file removed; `--dry` only
-//!   says what it would write; JSON;
+//! - `wc3 split <file.j> [--to <folder>] [--dry] [--remove]`: a script
+//!   split into files by what its parts are (`wc3_server::split`), into
+//!   `folder` (the file's name without `.j` beside it); the file stays,
+//!   `--remove` removes it; `--dry` only says what it would write; JSON;
 //! - `wc3 asset-plan <folder> [--game <folder>] <model, texture or
 //!   folder>...`: what publishing them as assets uploads (with every file
 //!   they name, written to `<folder>` if it's in an archive; `--game` for
@@ -54,7 +54,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry] [--remove: the script removed then, else it stays]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     if let Ok(me) = std::env::current_exe() {
@@ -65,7 +65,10 @@ fn main() {
         "server" => wc3_server::server::run_stdio(),
         // The server's AngelScript compiler, started by it (not in USAGE).
         "as-worker" => wc3_server::as_worker::run_stdio(),
-        "mcp" => wc3_mcp::run(),
+        "mcp" => {
+            wc3_mcp::own_version(env!("WC3_VERSION"));
+            wc3_mcp::run()
+        }
         "build" => build(std::env::args().skip(2).collect()),
         "editor" => editor(std::env::args().skip(2).collect()),
         "model" => std::process::exit(wc3_editor::viewer::run()),
@@ -79,7 +82,7 @@ fn main() {
         "run" => std::process::exit(run(&std::env::args().skip(2).collect::<Vec<_>>())),
         "game" => println!("{}", serde_json::Value::from(std::env::args().skip(2).map(|f| wc3_server::game_folder::check(std::path::Path::new(&f))).collect::<Vec<_>>())),
         "settings" => settings(std::env::args().skip(2).collect()),
-        "version" | "--version" | "-V" => println!("wc3 {}", env!("CARGO_PKG_VERSION")),
+        "version" | "--version" | "-V" => println!("wc3 {}", env!("WC3_VERSION")),
         "help" | "--help" | "-h" => print!("{USAGE}"),
         other => {
             if !other.is_empty() {
@@ -225,24 +228,25 @@ fn check_we(args: Vec<String>) {
     }
 }
 
-/// `wc3 split <file.j> [--to <folder>] [--dry]`: 1 when it can't.
+/// `wc3 split <file.j> [--to <folder>] [--dry] [--remove]`: 1 when it can't.
 fn split(args: Vec<String>) {
-    let (mut file, mut to, mut dry) = (None, None, false);
+    let (mut file, mut to, mut dry, mut remove) = (None, None, false, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--to" => to = it.next().map(std::path::PathBuf::from),
             "--dry" => dry = true,
+            "--remove" => remove = true,
             _ => file = Some(std::path::PathBuf::from(a)),
         }
     }
     let Some(file) = file else {
-        eprintln!("usage: wc3 split <file.j> [--to <folder>] [--dry]");
+        eprintln!("usage: wc3 split <file.j> [--to <folder>] [--dry] [--remove]");
         std::process::exit(2);
     };
     let to = to.unwrap_or_else(|| file.with_extension(""));
-    match wc3_server::split::split_file(&file, &to, dry) {
-        Ok(parts) => println!("{}", serde_json::json!({ "to": to, "dry": dry, "files": parts.iter().map(|p| p.json()).collect::<Vec<_>>() })),
+    match wc3_server::split::split_file(&file, &to, dry, remove) {
+        Ok(parts) => println!("{}", serde_json::json!({ "to": to, "dry": dry, "removed": remove && !dry, "files": parts.iter().map(|p| p.json()).collect::<Vec<_>>() })),
         Err(e) => {
             eprintln!("wc3: {e}");
             std::process::exit(1);

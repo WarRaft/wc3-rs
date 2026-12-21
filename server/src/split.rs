@@ -7,8 +7,10 @@
 //!   `InitTrig_<Name>`, `Trig_<Name>_…`, `gg_trg_<Name>`;
 //! - **structs** (`structs/<S>.j`): JassHelper's lowered struct `S`
 //!   (`si__S_F` …, `s__S_…`, `sc__S_…`, `sa__S_…`, `st__S_…`);
-//! - **libraries and scopes** (`libraries/<X>.j`): JassHelper's `X__…`;
-//!   vJASS's own `library`/`scope`/`struct` blocks whole;
+//! - **libraries and scopes** (`libraries/<X>.j`): what's between
+//!   JassHelper's marks (`//library X:` … `//library X ends`, `// scope X
+//!   begins`, `//globals from X:`), and its `X__…`; vJASS's own
+//!   `library`/`scope`/`struct` blocks whole;
 //! - **cJass** (`cjass.j`): AdicHelper's `cj_…`; **vJASS** (`vjass.j`):
 //!   JassHelper's own (`jasshelper__…`, function interfaces' `f__…`);
 //! - **the map** (`map.j`): what the World Editor writes from the map's
@@ -25,9 +27,11 @@
 //! A function or a global goes where everything that uses it is: a
 //! helper only a trigger calls is the trigger's, a variable only a
 //! struct reads is the struct's. Nothing is lost or changed: every
-//! declaration is in exactly one file, as written (its comments above it
-//! with it); a build sorts functions by their calls, so files have no
-//! order.
+//! declaration is in exactly one file, as written, with the comments
+//! before it (the last ones with the last declaration); the lines of the
+//! parts are counted against the script's, and a split that lost one is
+//! an error. Only `globals`/`endglobals` and JassHelper's marks are left
+//! out. A build sorts functions by their calls, so files have no order.
 
 use jass_rs::ast::{Expr, ExprKind, Stmt, TopLevel};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -223,6 +227,74 @@ fn end_of(lines: &[&str], from: usize, endword: &str) -> usize {
     (from + 1..lines.len()).find(|&i| lines[i].trim_start().split(|c: char| !c.is_alphanumeric()).next() == Some(endword)).unwrap_or(lines.len().saturating_sub(1))
 }
 
+/// A mark JassHelper leaves of a library or a scope: its name, whether it
+/// begins.
+fn mark(line: &str) -> Option<(&str, bool)> {
+    let l = line.trim().strip_prefix("//")?.trim_start();
+    let name = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let found = if let Some(r) = l.strip_prefix("library ") {
+        r.strip_suffix(" ends").map(|n| (n, false)).or_else(|| r.strip_suffix(':').map(|n| (n, true)))
+    } else if let Some(r) = l.strip_prefix("scope ") {
+        r.strip_suffix(" ends").map(|n| (n, false)).or_else(|| r.strip_suffix(" begins").map(|n| (n, true)))
+    } else if let Some(r) = l.strip_prefix("globals from ") {
+        r.strip_suffix(':').map(|n| (n, true))
+    } else {
+        l.strip_prefix("endglobals from ").map(|n| (n, false))
+    };
+    found.filter(|(n, _)| name(n))
+}
+
+/// The library or scope each line is in, by JassHelper's marks (the
+/// innermost; one that never ends isn't one).
+fn marked<'a>(lines: &[&'a str]) -> Vec<Option<&'a str>> {
+    let mut out = vec![None; lines.len()];
+    let mut open: Vec<(&str, usize)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        match mark(l) {
+            Some((n, true)) => open.push((n, i)),
+            Some((n, false)) => {
+                let Some(k) = open.iter().rposition(|o| o.0 == n) else { continue };
+                let from = open[k].1;
+                open.truncate(k);
+                // What a mark inside took stays its.
+                out[from..=i].iter_mut().filter(|o| o.is_none()).for_each(|o| *o = Some(n));
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// JassHelper's structs of the script: those with instances of their own
+/// (`si__S_F`), children (`s__S__allocate`), and those only their
+/// triggers' actions name (`sa__S_method`, `S` with no `_`).
+fn structs_of(items: &[Item]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let add = |s: &str, out: &mut Vec<String>| {
+        if !s.is_empty() && !s.starts_with('_') && !out.iter().any(|x| x == s) {
+            out.push(s.to_string());
+        }
+    };
+    for i in items {
+        if let Some(s) = i.name.strip_prefix("si__").and_then(|r| r.strip_suffix("_F")) {
+            add(s, &mut out);
+        }
+        if let Some(s) = i.name.strip_prefix("s__").and_then(|r| r.strip_suffix("__allocate")) {
+            add(s, &mut out);
+        }
+    }
+    for i in items.iter().filter(|i| i.function) {
+        if let Some(rest) = i.name.strip_prefix("sa__")
+            && !rest.starts_with('_')
+            && !out.iter().any(|s| rest.starts_with(&format!("{s}_")))
+            && let Some((s, _)) = rest.split_once('_')
+        {
+            add(s, &mut out);
+        }
+    }
+    out
+}
+
 /// The items of `program` (their lines in `src`'s `lines`, from 0; the
 /// tree's count from 1).
 fn items(program: &jass_rs::ast::Program, lines: &[&str]) -> Vec<Item> {
@@ -316,7 +388,8 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
     let items = items(&program, &lines);
 
     let triggers: Vec<String> = items.iter().filter(|i| i.function).filter_map(|i| i.name.strip_prefix("InitTrig_")).map(String::from).collect();
-    let structs: Vec<String> = items.iter().filter_map(|i| i.name.strip_prefix("si__").and_then(|r| r.strip_suffix("_F"))).map(String::from).collect();
+    let structs = structs_of(&items);
+    let marks = marked(&lines);
 
     let index: HashMap<&str, usize> = items.iter().enumerate().map(|(i, it)| (it.name.as_str(), i)).collect();
     // Who uses each (functions only: a global's initializer isn't a use).
@@ -334,7 +407,19 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
         }
     }
 
-    let mut group: Vec<Option<Group>> = items.iter().map(|it| it.block.clone().or_else(|| group_by_name(&it.name, &triggers, &structs))).collect();
+    let mut group: Vec<Option<Group>> = items
+        .iter()
+        .map(|it| {
+            let named = it.block.clone().or_else(|| group_by_name(&it.name, &triggers, &structs));
+            let library = marks.get(it.lines.0).copied().flatten();
+            match (named, library) {
+                // The marks know better than a name (`PreventSave___Exit`, a
+                // scope's of the library antiSave).
+                (None | Some(Group::Library(_)), Some(l)) if it.block.is_none() => Some(Group::Library(l.to_string())),
+                (named, _) => named,
+            }
+        })
+        .collect();
     // A trigger's action and condition, as its `InitTrig_` gives them,
     // are its whatever their names (`Trig_IceBoss_Actions` of `Ice_Boss`)
     // and whoever else calls them.
@@ -410,33 +495,50 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
         });
     }
 
-    // Each declaration's lines, its comments above it with it (those
-    // right above, no blank line between).
+    // Each declaration's lines, with what's written since the one before
+    // it (comments); what's after the last, with the last.
     let mut taken = vec![false; lines.len()];
     for it in &items {
         for l in it.lines.0..=it.lines.1.min(lines.len().saturating_sub(1)) {
             taken[l] = true;
         }
     }
-    let with_comments = |it: &Item| {
-        let mut start = it.lines.0;
-        while start > 0 && !taken[start - 1] && lines[start - 1].trim_start().starts_with("//") {
-            start -= 1;
-        }
-        start
+    let kept = |l: &str| !matches!(l.trim(), "globals" | "endglobals") && mark(l).is_none();
+    // The lines of `from..to` kept, no blank ones first (one after a
+    // comment stays: it's not the declaration's below).
+    let between = |from: usize, to: usize| -> Vec<&str> {
+        let mut v: Vec<&str> = (from..to).filter(|&l| !taken[l] && kept(lines[l])).map(|l| lines[l].trim_end()).collect();
+        let blank = v.iter().take_while(|l| l.is_empty()).count();
+        v.drain(..blank);
+        v.dedup_by(|a, b| a.is_empty() && b.is_empty());
+        v
     };
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| items[i].lines);
 
     let mut files: BTreeMap<String, (Vec<String>, Vec<String>, usize, usize)> = BTreeMap::new();
-    for (i, it) in items.iter().enumerate() {
+    let mut from = 0;
+    for (n, &i) in order.iter().enumerate() {
+        let it = &items[i];
         let g = group[i].clone().unwrap_or(Group::Globals);
         let e = files.entry(g.path()).or_default();
-        let (from, to) = (if it.global { it.lines.0 } else { with_comments(it) }, it.lines.1.min(lines.len().saturating_sub(1)));
-        let text = lines[from..=to].join("\n");
+        let end = it.lines.1.min(lines.len().saturating_sub(1));
+        let mut text = between(from.min(it.lines.0), it.lines.0);
+        // (Two globals of one line: it's the first's.)
+        text.extend(&lines[it.lines.0.max(from)..=end.max(it.lines.0)]);
+        from = from.max(end + 1);
+        if n + 1 == order.len() {
+            text.extend(between(from, lines.len()));
+            while text.last().is_some_and(|l| l.trim().is_empty()) {
+                text.pop();
+            }
+        }
         if it.global {
-            e.0.push(text);
+            let text: Vec<&str> = text.iter().map(|l| l.trim_start()).collect();
+            e.0.push(text.join("\n"));
             e.3 += 1;
         } else {
-            e.1.push(text);
+            e.1.push(text.join("\n"));
             if it.function {
                 e.2 += 1;
             }
@@ -454,7 +556,7 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
         // Globals at the top, no `globals` block: jass-vm reads them
         // anywhere (a project's code is jass-vm's; `redundant-globals`).
         for g in &globals {
-            text.push_str(g.trim_start());
+            text.push_str(g);
             text.push('\n');
         }
         for r in &rest {
@@ -466,15 +568,37 @@ pub fn split(src: &str) -> Result<Vec<Part>, String> {
         }
         out.push(Part { path, text, functions, globals: nglobals });
     }
+    lost(&lines, &out)?;
     Ok(out)
 }
 
+/// The parts add up to the script: every line written in it (but
+/// `globals`, `endglobals`, JassHelper's marks) in them as many times.
+fn lost(lines: &[&str], parts: &[Part]) -> Result<(), String> {
+    let mut count: HashMap<&str, i64> = HashMap::new();
+    for l in lines.iter().filter(|l| !matches!(l.trim(), "" | "globals" | "endglobals") && mark(l).is_none()) {
+        *count.entry(l.trim()).or_default() += 1;
+    }
+    for l in parts.iter().flat_map(|p| p.text.lines()).filter(|l| !l.trim().is_empty()) {
+        *count.entry(l.trim()).or_default() -= 1;
+    }
+    let mut wrong: Vec<(&str, i64)> = count.into_iter().filter(|(_, n)| *n != 0).collect();
+    wrong.sort();
+    match wrong.first() {
+        None => Ok(()),
+        Some((l, n)) => Err(format!("the parts don't add up to the script, so it isn't split: {} lines, the first {l:?} ({})", wrong.len(), if *n > 0 { "lost" } else { "twice" })),
+    }
+}
+
 /// `file` split into the folder `to` (made; files there of those names
-/// replaced), then the file removed: the parts written.
-pub fn split_file(file: &std::path::Path, to: &std::path::Path, dry: bool) -> Result<Vec<Part>, String> {
+/// replaced), in the file's line endings; `remove`: the file then removed
+/// (else the project has both: every name twice). The parts, written
+/// unless `dry`.
+pub fn split_file(file: &std::path::Path, to: &std::path::Path, dry: bool, remove: bool) -> Result<Vec<Part>, String> {
     let src = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let src = String::from_utf8_lossy(&src).replace("\r\n", "\n");
-    let parts = split(&src)?;
+    let src = String::from_utf8(src).map_err(|_| format!("{}: not UTF-8; its parts would be written in another encoding", file.display()))?;
+    let crlf = src.contains("\r\n");
+    let parts = split(&src.replace("\r\n", "\n"))?;
     if dry {
         return Ok(parts);
     }
@@ -483,9 +607,12 @@ pub fn split_file(file: &std::path::Path, to: &std::path::Path, dry: bool) -> Re
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        std::fs::write(&path, &p.text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = if crlf { p.text.replace('\n', "\r\n") } else { p.text.clone() };
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if remove {
+        std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
     Ok(parts)
 }
 

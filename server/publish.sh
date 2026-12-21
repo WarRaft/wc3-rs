@@ -41,9 +41,6 @@ git -C "$SERVER_DIR" branch -r --contains "$HEAD_SHA" | grep -q . \
 git -C "$EXT_DIR" diff --quiet HEAD -- package.json \
   || { echo "❌ extension/package.json has uncommitted changes"; exit 1; }
 
-msg "🔨 Building server binaries…"
-(cd "$SERVER_DIR" && ./build.sh)
-
 # The version a patch up: every platform's package is the same version.
 VERSION="$(jq -r .version "$EXT_DIR/package.json" | awk -F. -v OFS=. '{$3 += 1; print}')"
 TAG="v$VERSION"
@@ -59,6 +56,10 @@ restore() {
 trap restore EXIT
 jq --arg v "$VERSION" '.version = $v' "$EXT_DIR/package.json" > "$PACKAGES/package.json"
 mv "$PACKAGES/package.json" "$EXT_DIR/package.json"
+
+# After the version is up: the binaries say it (`wc3 version`, ../cli/build.rs).
+msg "🔨 Building server binaries…"
+(cd "$SERVER_DIR" && ./build.sh)
 
 # A package per platform: bin/ holds its binary alone while it's made.
 TARGETS=(win32-x64:wc3-windows.exe linux-x64:wc3-linux darwin-x64:wc3-macos darwin-arm64:wc3-macos)
