@@ -260,8 +260,8 @@ impl Editor {
                 let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
-            ClientMsg::PlaceSpot { close, kind, id, origin, dir } => {
-                let spot = session.as_mut().map(|s| s.place_spot(close, kind, &id, origin, dir)).unwrap_or_default();
+            ClientMsg::PlaceSpot { meet, kind, id, origin, dir } => {
+                let spot = session.as_mut().map(|s| s.place_spot(meet, kind, &id, origin, dir)).unwrap_or_default();
                 write(output, &ServerMsg::Spot(spot))?;
             }
             edit => {
@@ -275,7 +275,7 @@ impl Editor {
                     ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
                     // Answered above.
                     ClientMsg::NewMap { .. } => Vec::new(),
-                    ClientMsg::Place { start, close, kind, id, player, random, origin, dir } => s.place_step(start, close, kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
+                    ClientMsg::Place { start, meet, kind, id, player, random, origin, dir } => s.place_step(start, meet, kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),
                     ClientMsg::Delete { file, index } => s.delete(file, index),
@@ -299,7 +299,7 @@ impl Editor {
                     ClientMsg::SoundPlay { file } => vec![s.sound_data(&file)],
                     ClientMsg::MapFind { name } => vec![s.map_find(&name)],
                     ClientMsg::Copy { things } => s.copy(&things),
-                    ClientMsg::GroupMove { start, things, origin, dir, close } => s.group_move(start, &things, origin, dir, close),
+                    ClientMsg::GroupMove { start, things, origin, dir, meet } => s.group_move(start, &things, origin, dir, meet),
                     ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
                     ClientMsg::ObjectExport { kind, path } => s.objects_export(kind, &path),
@@ -308,7 +308,7 @@ impl Editor {
                     ClientMsg::PathingImport { path } => s.pathing_import(&path),
                     ClientMsg::ConstantsAsk { book } => crate::constants::Book::of(book).map(|b| vec![s.constants_msg(b)]).unwrap_or_default(),
                     ClientMsg::ConstantSet { book, id, value } => crate::constants::Book::of(book).map(|b| s.constant_set(b, &id, &value)).unwrap_or_default(),
-                    ClientMsg::Paste { origin, dir, close } => s.paste(origin, dir, close),
+                    ClientMsg::Paste { origin, dir, meet } => s.paste(origin, dir, meet),
                     ClientMsg::MapName { kind, index, origin, dir, pose } => vec![s.map_name(&kind, index, origin, dir, &pose)],
                     ClientMsg::SoundFiles => vec![ServerMsg::SoundFiles(s.sound_files())],
                     ClientMsg::InfoAsk => vec![s.info_msg()],

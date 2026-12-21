@@ -258,13 +258,13 @@ const EditorProtocol = (() => {
         save: () => new Writer().frame(KIND.SAVE),
         reload: () => new Writer().frame(KIND.RELOAD),
         /**
-         * A step of a stroke that places things (`start`: its first; `strokeEnd` ends it; `close`: Shift held): kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the doodad
+         * A step of a stroke that places things (`start`: its first; `strokeEnd` ends it; `meet`: how it meets what's there, 0 as World Editor, 1 Shift held, 2 not asked): kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the doodad
          * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), the ray.
          */
-        place(start, close, kind, id, player, random, origin, dir) {
+        place(start, meet, kind, id, player, random, origin, dir) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
-            w.u8(close ? 1 : 0)
+            w.u8(meet)
             w.u8(kind)
             w.string(id)
             w.u32(player)
@@ -273,9 +273,9 @@ const EditorProtocol = (() => {
             return w.frame(KIND.PLACE)
         },
         /** What a thing would cover where the mouse is, as `place` has it: answered by `spot`. */
-        placeSpot(close, kind, id, origin, dir) {
+        placeSpot(meet, kind, id, origin, dir) {
             const w = new Writer()
-            w.u8(close ? 1 : 0)
+            w.u8(meet)
             w.u8(kind)
             w.string(id)
             for (const v of [...origin, ...dir]) w.f32(v)
@@ -439,12 +439,12 @@ const EditorProtocol = (() => {
             return w.frame(KIND.COPY)
         },
         /** Things moved together by a drag: as far as the ray's point from where its first met the ground. */
-        groupMove(start, things, origin, dir, close) {
+        groupMove(start, things, origin, dir, meet) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             writeThings(w, things)
             for (const v of [...origin, ...dir]) w.f32(v)
-            w.u8(close ? 1 : 0)
+            w.u8(meet)
             return w.frame(KIND.GROUP_MOVE)
         },
         /**
@@ -467,10 +467,10 @@ const EditorProtocol = (() => {
             return w.frame(KIND.GROUP_DELETE)
         },
         /** The thing copied placed anew where the ray meets the ground. */
-        paste(origin, dir, close) {
+        paste(origin, dir, meet) {
             const w = new Writer()
             for (const v of [...origin, ...dir]) w.f32(v)
-            w.u8(close ? 1 : 0)
+            w.u8(meet)
             return w.frame(KIND.PASTE)
         },
         /** The script's name of what a ray meets (or camera `index`), for a trigger's parameter of `type`. */

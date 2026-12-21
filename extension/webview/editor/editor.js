@@ -357,6 +357,7 @@
         {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
         {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyH'},
         {key: 'lamps', label: 'Lights', icon: 'lightbulb', code: 'KeyL', title: 'The lights of the models placed: torches, lamps, light sources'},
+        {key: 'collisions', label: 'Collisions', icon: 'object-ungroup', code: 'KeyJ', title: 'What\'s placed, moved or pasted not on others, as in World Editor (with Shift: doodads on doodads); off, anything on anything, on the grid all the same: a tree growing out of a rock'},
         {key: 'fog', label: 'Fog', icon: 'smog', code: 'KeyF'},
         {key: 'cycle', label: 'Day cycle', icon: 'sun', code: 'KeyT', title: 'The time of day going round'},
         {key: 'gameCamera', label: 'Game camera', icon: 'mountain', code: 'KeyV', title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
@@ -369,12 +370,14 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
     /** Where the selection's window was put (as the minimap's), or null: the view's bottom left corner. */
     let selectionAt = saved.selectionAt && Number.isFinite(saved.selectionAt.x) && Number.isFinite(saved.selectionAt.y) ? saved.selectionAt : null
+    /** How what's placed or moved meets what stands there (`pathing::Meet`): 0 not on it, 1 Shift held, 2 Collisions off. */
+    const meets = shift => !show.collisions ? 2 : shift ? 1 : 0
     /** The selection's window filled, once the page has all it shows. */
     let selectionShown = () => {}
     const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt}})
@@ -965,7 +968,7 @@
     function paste(x, y, close = false) {
         if (!terrain?.ready) return
         const {origin, dir} = rayAt(x, y)
-        send(encode.paste(origin, dir, close))
+        send(encode.paste(origin, dir, meets(close)))
     }
     function pathingBox(p) {
         const n = brush.pathingSize
@@ -1215,7 +1218,7 @@
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         placeStroke.pending = true
         placeStroke.next = null
-        send(encode.place(placeStroke.first, e.shiftKey, placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
+        send(encode.place(placeStroke.first, meets(e.shiftKey), placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
         placeStroke.first = false
     }
     canvas.addEventListener('mousedown', e => {
@@ -1246,7 +1249,7 @@
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         spot.pending = true
         spot.next = null
-        send(encode.placeSpot(e.shiftKey, placing.kind, placing.id, origin, dir))
+        send(encode.placeSpot(meets(e.shiftKey), placing.kind, placing.id, origin, dir))
     }
     canvas.addEventListener('mousemove', askSpot)
     canvas.addEventListener('mouseleave', () => {
@@ -1365,13 +1368,13 @@
             // The first step from where it went down.
             thingDrag.moved = true
             const at = rayAt(thingDrag.x, thingDrag.y)
-            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir, e.shiftKey))
+            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir, meets(e.shiftKey)))
             thingDrag.first = false
         }
         if (thingDrag.pending) return
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         thingDrag.pending = true
-        send(encode.groupMove(false, thingDrag.things, origin, dir, e.shiftKey))
+        send(encode.groupMove(false, thingDrag.things, origin, dir, meets(e.shiftKey)))
     })
     window.addEventListener('mouseup', e => {
         if (!boxDrag) return
@@ -2572,7 +2575,7 @@
             // A type placed at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.place(true, !!msg.close, msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
+            send(encode.place(true, meets(msg.close), msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
             send(encode.strokeEnd())
         } else if (msg.type === 'copy' && selected) {
             // The thing picked copied or cut (`cut`): for the tests.
@@ -2581,7 +2584,7 @@
             // The thing copied pasted at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.paste(origin, dir, !!msg.close))
+            send(encode.paste(origin, dir, meets(msg.close)))
         } else if (msg.type === 'mouse') {
             // Mouse events over the view (x, y: -1 to 1, y up; or over what `on`
             // names), with the keys held: for the tests.
@@ -2605,8 +2608,8 @@
             const [fx, fy] = msg.from ?? [0, 0]
             const from = camera.ray(fx, fy, r.width / r.height)
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.groupMove(true, picks(), from.origin, from.dir, !!msg.close))
-            send(encode.groupMove(false, picks(), origin, dir, !!msg.close))
+            send(encode.groupMove(true, picks(), from.origin, from.dir, meets(msg.close)))
+            send(encode.groupMove(false, picks(), origin, dir, meets(msg.close)))
             send(encode.strokeEnd())
         } else if (msg.type === 'box') {
             // What stands in a box of the view (x0, y0, x1, y1: -1 to 1, y up) picked,

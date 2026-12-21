@@ -2980,7 +2980,9 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   nor has a doodad or a destructable with a footprint on a building or on
   another of them, unless Shift is held (placing, dragging, pasting:
   Ctrl+Shift+V), when their middles 25.6 apart will do (0x534880):
-  refused and said, a drag stays where there last was room. (Placed so all the same, the game moves
+  refused and said, a drag stays where there last was room. Collisions
+  (J, on at first) off: nothing of this is asked (`pathing::Meet`), the
+  grid stays; a stroke's own still don't pile up. (Placed so all the same, the game moves
   the buildings itself.) It's asked only where a thing is
   put: what stands on others stays, and a tree with its `pathTex` taken
   away, put there and given it back stands on them (map makers do so).

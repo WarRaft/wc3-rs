@@ -283,6 +283,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Home</dt><dd>All of the map</dd>
     <dt>Ctrl + Shift + C</dt><dd>The game's view of the same place: its angle, turn and distance</dd>
     <dt>P O R C B M N K H L F T</dt><dd>The layers over the map (the buttons above)</dd>
+    <dt>J</dt><dd>Collisions: off, what's placed, moved or pasted may stand on anything (on the grid still)</dd>
     <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
   </dl>
 </div></div>

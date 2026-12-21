@@ -323,6 +323,30 @@ pub struct Room {
 pub const BUILDING: u8 = 0x10;
 pub const DOODAD: u8 = 0x20;
 
+/// How what's placed or moved meets what stands there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Meet {
+    /// As in World Editor: nothing with a footprint on another's.
+    #[default]
+    Blocked,
+    /// With Shift held, World Editor's too: a doodad or a destructable on
+    /// others of them, only not right on one ([`CLOSE`]).
+    Close,
+    /// Not asked (the editor's Collisions off): anywhere, a building on
+    /// ground its type isn't for too. Still on the grid.
+    Ignored,
+}
+
+impl Meet {
+    pub fn from_byte(b: u8) -> Meet {
+        match b {
+            1 => Meet::Close,
+            2 => Meet::Ignored,
+            _ => Meet::Blocked,
+        }
+    }
+}
+
 /// With Shift held World Editor lets a doodad with a footprint onto
 /// others, but not this near to one's middle (worldedit.exe 0x534880).
 const CLOSE: f32 = 25.6;
@@ -359,6 +383,12 @@ impl Room {
         Room { ground, taken, centres }
     }
 
+    /// Room on `t` with nothing in the way.
+    pub fn empty(t: &Terrain) -> Room {
+        let (w, h) = size(t);
+        Room { ground: vec![0; w * h], taken: vec![0; w * h], centres: Vec::new() }
+    }
+
     /// `f` put at `(x, y)`: what's there is taken.
     pub fn take(&mut self, t: &Terrain, f: &Footprint, x: f32, y: f32) {
         mark(&mut self.taken, &mut self.centres, t, f, x, y);
@@ -371,26 +401,30 @@ impl Room {
 
     /// Why `f` can't stand at `(x, y)`; none when it can. Nothing with a
     /// footprint stands on another's, as in World Editor: but a doodad or a
-    /// destructable on one of those with Shift held (`close`), when their
-    /// middles aren't on each other.
-    pub fn blocked(&self, t: &Terrain, f: &Footprint, x: f32, y: f32, close: bool) -> Option<&'static str> {
+    /// destructable on one of those with Shift held, when their
+    /// middles aren't on each other; `meet` says how it's asked.
+    pub fn blocked(&self, t: &Terrain, f: &Footprint, x: f32, y: f32, meet: Meet) -> Option<&'static str> {
+        if meet == Meet::Ignored {
+            return None;
+        }
+        let close = meet == Meet::Close;
         let cells = f.cells(t, x, y);
         let on = |bits: u8| cells.iter().any(|&c| self.taken.get(c).is_some_and(|v| v & bits != 0));
         if on(BUILDING) {
-            return Some("Can't stand here: a building is in the way.");
+            return Some("Can't stand here: a building is in the way (with Collisions off, J, it can).");
         }
         if f.building && on(DOODAD) {
-            return Some("The building can't stand here: a doodad or a destructable is in the way.");
+            return Some("The building can't stand here: a doodad or a destructable is in the way (with Collisions off, J, it can).");
         }
         if !f.building && f.texture.is_some() {
             if close && self.centres.iter().any(|c| (c.0 - x).hypot(c.1 - y) < CLOSE) {
-                return Some("Can't stand here: another one is right there.");
+                return Some("Can't stand here: another one is right there (with Collisions off, J, it can).");
             }
             if !close && on(DOODAD) {
-                return Some("Can't stand here: a doodad or a destructable is in the way (with Shift held it can).");
+                return Some("Can't stand here: a doodad or a destructable is in the way (with Shift held, or Collisions off, J, it can).");
             }
         }
-        cells.iter().any(|&c| self.ground.get(c).is_some_and(|v| v & f.prevented != 0)).then_some("The building can't stand here: the ground doesn't allow it.")
+        cells.iter().any(|&c| self.ground.get(c).is_some_and(|v| v & f.prevented != 0)).then_some("The building can't stand here: the ground doesn't allow it (with Collisions off, J, it can).")
     }
 }
 

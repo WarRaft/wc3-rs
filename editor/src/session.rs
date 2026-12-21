@@ -145,6 +145,9 @@ struct PlaceStroke {
     made: Vec<u32>,
     spots: Vec<(f32, f32)>,
     last: (f32, f32),
+    /// What its own cover, for one that asks nothing of the others
+    /// (`Meet::Ignored`): they still don't pile up on each other.
+    own: Option<crate::pathing::Room>,
 }
 
 /// What a thing is put on by the mouse.
@@ -3146,15 +3149,15 @@ impl Session {
     /// since the last step, all of it one undo. Facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
     /// of its type's, by chance. What has a footprint goes on the grid, and
-    /// only where there's room ([`room`](Self::room); `close`: Shift
-    /// held); what has none [`apart`](Self::apart) from the stroke's others. A
+    /// only where there's room ([`room`](Self::room); `meet`: how
+    /// it's asked); what has none [`apart`](Self::apart) from the stroke's others. A
     /// doodad or destructable as the doodad palette's `random` buttons say
     /// (`Random`): facing anywhere, scaled by chance between its type's
     /// `minScale` and `maxScale` (where its `canPlaceRandScale` isn't 0;
     /// else, and without the buttons, its `defScale`); its `fixedRot` kept
     /// all the same.
     #[allow(clippy::too_many_arguments)]
-    pub fn place_step(&mut self, start: bool, close: bool, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         /// How far apart the spots tried on the way are.
         const STEP: f32 = 32.0;
         let done = |s: &mut Self, why: &str| vec![ServerMsg::State(s.state(why.into()))];
@@ -3183,6 +3186,7 @@ impl Session {
         stroke.last = (x, y);
         let apart = self.apart(k, id);
         let mut prints: [Option<Option<crate::pathing::Footprint>>; 4] = Default::default();
+        let ignored = meet == crate::pathing::Meet::Ignored;
         let mut room = None;
         let mut made: Vec<doo_rs::Placement> = Vec::new();
         let mut why = "";
@@ -3200,12 +3204,13 @@ impl Session {
                     continue;
                 }
                 if room.is_none() {
-                    room = Some(match self.place_room.take() {
+                    room = Some(match if ignored { stroke.own.take() } else { self.place_room.take() } {
                         Some(room) => room,
+                        None if ignored => crate::pathing::Room::empty(&self.terrain),
                         None => self.room(&[]),
                     });
                 }
-                if let Some(no) = room.as_ref().and_then(|r| r.blocked(&self.terrain, f, x, y, close)) {
+                if let Some(no) = room.as_ref().and_then(|r| r.blocked(&self.terrain, f, x, y, if ignored { Default::default() } else { meet })) {
                     why = no;
                     continue;
                 }
@@ -3217,7 +3222,6 @@ impl Session {
             // (Without a footprint: where the ray met it.)
             let z = if taken.is_none() { z.or(height) } else { height.or(z) }.unwrap_or(0.0);
             if start_location {
-                self.place_room = room;
                 return self.place_start(player, [x, y, z]);
             }
             if let (Some(f), Some(room)) = (taken, room.as_mut()) {
@@ -3234,7 +3238,11 @@ impl Session {
             made.push(p);
         }
         if made.is_empty() {
-            self.place_room = room;
+            if ignored {
+                stroke.own = room;
+            } else {
+                self.place_room = room;
+            }
             self.place_stroke = Some(stroke);
             // (On the way it's not said: there's room further on.)
             return done(self, if start { why } else { "" });
@@ -3268,7 +3276,11 @@ impl Session {
             out.push(ServerMsg::State(self.state(String::new())));
             out
         };
-        self.place_room = room;
+        if ignored {
+            stroke.own = room;
+        } else {
+            self.place_room = room;
+        }
         self.place_stroke = Some(stroke);
         out
     }
@@ -3317,7 +3329,7 @@ impl Session {
     /// The cells a thing of type `id` placed where the ray meets the ground
     /// would cover (facing as it's placed without chance), and why it can't
     /// stand there; none for what has no footprint.
-    pub fn place_spot(&mut self, close: bool, kind: u8, id: &str, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
+    pub fn place_spot(&mut self, meet: crate::pathing::Meet, kind: u8, id: &str, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
         let file = if kind < 2 { 0 } else { 1 };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let mut out = crate::protocol::SpotMsg::default();
@@ -3335,7 +3347,7 @@ impl Session {
             Some(room) => room,
             None => self.room(&[]),
         };
-        out.why = room.blocked(&self.terrain, &f, x, y, close).unwrap_or_default().into();
+        out.why = room.blocked(&self.terrain, &f, x, y, meet).unwrap_or_default().into();
         self.place_room = Some(room);
         (out.x, out.y, out.width, out.height, out.cells) = (left, bottom, width, height, cells);
         out
@@ -3428,8 +3440,8 @@ impl Session {
     /// what it lies on there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
     /// they are. On the grid and only where there's room, as when moved
-    /// (`close`: Shift held).
-    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], close: bool) -> Vec<ServerMsg> {
+    /// (`meet`: how it's asked).
+    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet) -> Vec<ServerMsg> {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
@@ -3454,7 +3466,7 @@ impl Session {
         let to = on_grid(&self.terrain, &prints, &from, (x - mx, y - my));
         if prints.iter().any(Option::is_some) {
             let room = self.room(&[]);
-            if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, close)) {
+            if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, meet)) {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
@@ -3615,10 +3627,10 @@ impl Session {
     /// ground from where the drag's first (`start`) met it; a doodad as far
     /// over what it lies on as it was ([`lift`](Self::lift)). What has a
     /// footprint goes on the grid, the rest as far as the first of those
-    /// ([`on_grid`]); where one has no room (`close`: Shift held) they stay
+    /// ([`on_grid`]); where one has no room (`meet`: how it's asked) they stay
     /// where they last had it: moved less than the grid, that's where they
     /// were, on others or not. One undo for the drag.
-    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3], close: bool) -> Vec<ServerMsg> {
+    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet) -> Vec<ServerMsg> {
         // With a doodad among them, over what doodads lie on.
         let without = doodads_of(things);
         let on = if without.is_empty() { On::Platform } else { On::Surface(&without) };
@@ -3647,7 +3659,7 @@ impl Session {
         let mut said = String::new();
         if let Some((prints, room)) = &self.group_room {
             to = on_grid(&self.terrain, prints, &from, (x - fx, y - fy));
-            let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, close)));
+            let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, meet)));
             if let Some(why) = why {
                 if !start {
                     return vec![ServerMsg::State(self.state(why.into()))];
@@ -3833,7 +3845,7 @@ impl Session {
         {
             (x, y) = f.snap(&self.terrain, x, y);
             z = if matches!(on, On::Surface(_)) { self.surface_z(x, y, Some(z), &[index]) } else { self.ground_z(x, y) }.unwrap_or(z);
-            if let Some(why) = self.room(&[(file, index)]).blocked(&self.terrain, &f, x, y, false) {
+            if let Some(why) = self.room(&[(file, index)]).blocked(&self.terrain, &f, x, y, Default::default()) {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }

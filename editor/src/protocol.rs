@@ -29,7 +29,7 @@
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
 //! | 7 | `Save` | the files changed written where they came from; answered by `State` (where, or why not) |
-//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` Shift held (a doodad with a footprint may stand on others), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), the ray; answered by `Objects` (new models), `Instances`, `State` |
+//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` how it meets what's there (`pathing::Meet`: 0 as World Editor, 1 Shift held, 2 not asked), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), the ray; answered by `Objects` (new models), `Instances`, `State` |
 //! | 9 | `Move` | a thing moved where a ray meets the ground: `u8` a drag's first, `u8` file (0 `war3map.doo`, 1 `war3mapUnits.doo`), `u32` index, the ray; answered the same |
 //! | 10 | `Rotate` | `u8` file, `u32` index, `f32` radians; answered the same |
 //! | 11 | `Delete` | `u8` file, `u32` index; answered the same |
@@ -65,9 +65,9 @@
 //! | 48 | `MapName` | the script's name of what's on the map, for a trigger's parameter: its kind (`unit`, `item`, `destructable`, `rect`, `camerasetup`), `i32` a camera's index (-1: by the ray), the ray, a pose (as `Pick`'s); answered by `MapName` |
 //! | 49 | `MapFind` | what a name of the map's script is (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): the name; answered by `MapFound` |
 //! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); answered by `State` |
-//! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` Shift held (`Place`'s); answered as `Place` is, then `Pasted` |
-//! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` Shift held (`Place`'s); answered as `Place` is |
-//! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` Shift held, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
+//! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is, then `Pasted` |
+//! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is |
+//! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
 //! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is, `f32` the times a destructable's one; each from where they were at the first; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
@@ -246,7 +246,7 @@ pub enum ClientMsg {
     /// Kind 7.
     Save,
     /// Kind 8.
-    Place { start: bool, close: bool, kind: u8, id: String, player: u32, random: u8, origin: [f32; 3], dir: [f32; 3] },
+    Place { start: bool, meet: crate::pathing::Meet, kind: u8, id: String, player: u32, random: u8, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 9.
     Move { start: bool, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 10.
@@ -305,11 +305,11 @@ pub enum ClientMsg {
     /// Kind 50: the things (file, index).
     Copy { things: Vec<(u8, u32)> },
     /// Kind 51.
-    Paste { origin: [f32; 3], dir: [f32; 3], close: bool },
+    Paste { origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet },
     /// Kind 64.
-    PlaceSpot { close: bool, kind: u8, id: String, origin: [f32; 3], dir: [f32; 3] },
+    PlaceSpot { meet: crate::pathing::Meet, kind: u8, id: String, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 52.
-    GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3], close: bool },
+    GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet },
     /// Kind 53.
     GroupShift { start: bool, things: Vec<(u8, u32)>, by: [f32; 3], turn: f32, around: bool, scale: [f32; 3], one: f32 },
     /// Kind 54.
@@ -784,7 +784,7 @@ impl ClientMsg {
             kind::SAVE => Some(ClientMsg::Save),
             kind::PLACE => Some(ClientMsg::Place {
                 start: r.u8()? != 0,
-                close: r.u8()? != 0,
+                meet: crate::pathing::Meet::from_byte(r.u8()?),
                 kind: r.u8()?,
                 id: r.string()?,
                 player: r.u32()?,
@@ -843,15 +843,15 @@ impl ClientMsg {
             kind::SOUND_FILES_ASK => Some(ClientMsg::SoundFiles),
             kind::MAP_FIND => Some(ClientMsg::MapFind { name: r.string()? }),
             kind::COPY => Some(ClientMsg::Copy { things: r.things()? }),
-            kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], close: r.u8()? != 0 }),
+            kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?) }),
             kind::GROUP_SHIFT => Some(ClientMsg::GroupShift { start: r.u8()? != 0, things: r.things()?, by: [r.f32()?, r.f32()?, r.f32()?], turn: r.f32()?, around: r.u8()? != 0, scale: [r.f32()?, r.f32()?, r.f32()?], one: r.f32()? }),
             kind::GROUP_DELETE => Some(ClientMsg::GroupDelete { things: r.things()? }),
             kind::CONSTANTS_ASK => Some(ClientMsg::ConstantsAsk { book: r.u8()? }),
             kind::OBJECT_EXPORT => Some(ClientMsg::ObjectExport { kind: r.u8()?, path: r.string()? }),
             kind::OBJECT_IMPORT => Some(ClientMsg::ObjectImport { kind: r.u8()?, path: r.string()? }),
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
-            kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], close: r.u8()? != 0 }),
-            kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { close: r.u8()? != 0, kind: r.u8()?, id: r.string()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?) }),
+            kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { meet: crate::pathing::Meet::from_byte(r.u8()?), kind: r.u8()?, id: r.string()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
             kind::INFO_SET => Some(ClientMsg::InfoSet { field: r.string()?, value: r.string()? }),
@@ -906,9 +906,9 @@ impl ClientMsg {
             ClientMsg::Undo => kind::UNDO,
             ClientMsg::Redo => kind::REDO,
             ClientMsg::Save => kind::SAVE,
-            ClientMsg::Place { start, close, kind, id, player, random, origin, dir } => {
+            ClientMsg::Place { start, meet, kind, id, player, random, origin, dir } => {
                 w.u8(*start as u8);
-                w.u8(*close as u8);
+                w.u8(*meet as u8);
                 w.u8(*kind);
                 w.string(id);
                 w.u32(*player);
@@ -957,11 +957,11 @@ impl ClientMsg {
                 w.things(things);
                 kind::COPY
             }
-            ClientMsg::GroupMove { start, things, origin, dir, close } => {
+            ClientMsg::GroupMove { start, things, origin, dir, meet } => {
                 w.u8(*start as u8);
                 w.things(things);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
-                w.u8(*close as u8);
+                w.u8(*meet as u8);
                 kind::GROUP_MOVE
             }
             ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => {
@@ -1005,13 +1005,13 @@ impl ClientMsg {
                 w.string(value);
                 kind::CONSTANT_SET
             }
-            ClientMsg::Paste { origin, dir, close } => {
+            ClientMsg::Paste { origin, dir, meet } => {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
-                w.u8(*close as u8);
+                w.u8(*meet as u8);
                 kind::PASTE
             }
-            ClientMsg::PlaceSpot { close, kind, id, origin, dir } => {
-                w.u8(*close as u8);
+            ClientMsg::PlaceSpot { meet, kind, id, origin, dir } => {
+                w.u8(*meet as u8);
                 w.u8(*kind);
                 w.string(id);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
