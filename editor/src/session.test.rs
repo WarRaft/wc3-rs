@@ -1830,3 +1830,43 @@ fn buildings_on_the_grid_and_not_on_each_other() {
     s.paste(ray(3.0, -190.0), down);
     assert_eq!(at(&s)[before], (0.0, -192.0));
 }
+
+#[test]
+fn a_start_location_put_moved_and_the_players_start_with_it() {
+    let dir = TestDir::new("session-starts");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    crate::newmap::write(&dir.path().join("map"), &crate::newmap::NewMap::lordaeron(64, 64, false)).unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    assert!(s.object_palette().iter().any(|e| (e.kind, e.id.as_str()) == (2, "sloc")));
+    let down = [0.0, 0.0, -1.0];
+    let ray = |x: f32, y: f32| [(x + 4096.0) / 128.0, (y + 4096.0) / 128.0, 10.0];
+    let starts = |s: &Session| s.placed.units.as_ref().unwrap().units.iter().map(|u| (u.player, u.placement.x, u.placement.y)).collect::<Vec<_>>();
+    let players = |s: &Session| s.info.as_ref().unwrap().players.iter().map(|p| (p.number as u32, p.start_x, p.start_y)).collect::<Vec<_>>();
+    let said = |m: &[ServerMsg]| m.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
+    // A new map's: Player 1's, in the middle.
+    assert_eq!((starts(&s), players(&s)), (vec![(0, 0.0, -256.0)], vec![(0, 0.0, -256.0)]));
+    // Player 1's put elsewhere: the one it has, moved.
+    s.place(2, "sloc", 0, Default::default(), ray(500.0, 10.0), down);
+    assert_eq!((starts(&s), players(&s)), (vec![(0, 512.0, 0.0)], vec![(0, 512.0, 0.0)]));
+    // Player 3's: a new one, the player with it; one undo.
+    assert!(said(&s.place(2, "sloc", 2, Default::default(), ray(-640.0, 128.0), down)).contains("Player 3"));
+    assert_eq!((starts(&s).len(), players(&s)), (2, vec![(0, 512.0, 0.0), (2, -640.0, 128.0)]));
+    s.undo(false);
+    assert_eq!((starts(&s).len(), players(&s).len()), (1, 1));
+    s.undo(true);
+    assert_eq!((starts(&s).len(), players(&s).len()), (2, 2));
+    // Dragged: the player starts there, once undone where it did.
+    s.group_move(true, &[(1, 1)], ray(-640.0, 128.0), down);
+    s.group_move(false, &[(1, 1)], ray(-512.0, 128.0), down);
+    s.stroke_end();
+    assert_eq!(players(&s)[1], (2, -512.0, 128.0));
+    s.undo(false);
+    assert_eq!(players(&s)[1], (2, -640.0, 128.0));
+    // Not a neutral player's.
+    assert!(said(&s.place(2, "sloc", 15, Default::default(), ray(0.0, 0.0), down)).contains("Player 1 to 12"));
+    assert_eq!(starts(&s).len(), 2);
+    save(&mut s);
+    let info = w3i_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3i")).unwrap()).unwrap();
+    assert_eq!((info.players[1].number, info.players[1].start_x), (2, -640.0));
+}

@@ -2955,6 +2955,11 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   click toggles, a drag of nothing or with Shift draws a box
   (`objects.inside`); move, turn each in place, delete, copy and paste
   around the mouse, each one undo across files.
+- **Start locations** (`place_start`, `starts_follow`): first of the
+  palette's units, put for the player picked there (1 to 12, 24 since
+  1.32): the one it has moves; a player the map hasn't is added to
+  `war3map.w3i`, said, the same undo. A player's start in `war3map.w3i` (what
+  the script is built of) follows its start location however that's moved.
 - **The grid and the room** (`pathing::Footprint`, `Room`; worldedit.exe
   0x53FED0, 0x544510): placed, dragged or pasted, what has a `pathTex`, a
   building and a start location stand on the 64 grid, between its lines
@@ -3103,7 +3108,8 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   its letter; Lordaeron Summer `Ldrt Ldro Ldrg Lrok Lgrs Lgrd`, cliffs
   `CLdi CLgr`), flat, the picked tile at layer 2 with WE's variations; a
   boundary of 6, 6, 4, 8 cells; playable area and camera bounds inside;
-  one player, one force, its strings, nothing placed; `w3i` 25 classic, 31
+  one player, one force, its strings, Player 1's start location in the
+  playable area's middle; `w3i` 25 classic, 31
   Reforged; pathing, shadows, minimap made on save.
 
 ### Reference: derived files

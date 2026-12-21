@@ -126,6 +126,11 @@ fn on_grid(t: &w3e_rs::Terrain, prints: &[Option<crate::pathing::Footprint>], fr
     prints.iter().zip(from).map(|(f, &at)| f.as_ref().map_or((at.0 + free.0, at.1 + free.1), |f| snapped(f, at))).collect()
 }
 
+/// A player's slot as World Editor gives a new one, starting at `(x, y)`.
+fn new_player(number: i32, x: f32, y: f32) -> w3i_rs::Player {
+    w3i_rs::Player { number, kind: 1, race: 0, fixed_start: 0, name: format!("Player {}", number + 1), start_x: x, start_y: y, ..Default::default() }
+}
+
 /// What a thing is put on by the mouse.
 #[derive(Clone, Copy)]
 enum On<'a> {
@@ -640,6 +645,10 @@ impl Session {
     /// models and textures the page hasn't (`Objects`), then where each
     /// stands (`Instances`).
     fn place_objects(&mut self) -> Vec<ServerMsg> {
+        // (Not as the map opens: it's left as it is.)
+        if self.sent.is_some() {
+            self.starts_follow();
+        }
         let draw = self.drawn.clone().expect("the terrain drawn first");
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let objects = self.objects.get_or_insert_with(Default::default);
@@ -1120,7 +1129,8 @@ impl Session {
     /// category, an item's class); those World Editor hides left out.
     pub fn object_palette(&self) -> Vec<ObjectEntry> {
         let types = self.types.as_ref();
-        let mut out = Vec::new();
+        // No type of the tables': a player's, first of the units.
+        let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: "Start Location".into(), group: "player".into(), custom: false }];
         for (code, kind) in crate::placed::PLACED_CODES.iter().enumerate() {
             let Some(objects) = self.names.objects.of.get(kind) else { continue };
             for (id, named) in objects {
@@ -1152,7 +1162,12 @@ impl Session {
             .map(|(kind, id)| {
                 let k = crate::placed::PLACED_CODES.get(*kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
                 // A list (`Art=a.blp,b.blp`): its first; kind 255: a path.
-                let art = if *kind == 255 { Some(id.clone()) } else { types.get(k, id, "Art").map(|a| a.split(',').next().unwrap_or(a).trim().to_string()) };
+                let art = if *kind == 255 {
+                    Some(id.clone())
+                } else if id == crate::placed::START_LOCATION {
+                    crate::placed::world_edit_art(&self.game, "StartLocationIcon")
+                } else { types.get(k, id, "Art").map(|a| a.split(',').next().unwrap_or(a).trim().to_string())
+                };
                 let icon = art.and_then(|path| {
                     let path = crate::tileset::with_extension(&path);
                     self.icon_cache
@@ -2699,7 +2714,7 @@ impl Session {
                     let start = self.placed.units.as_ref().and_then(|u| u.units.iter().find(|u| u.placement.id.to_string() == crate::placed::START_LOCATION && u.player == number as u32)).map(|u| (u.placement.x, u.placement.y));
                     let (start_x, start_y) = start.unwrap_or_default();
                     let at = info.players.iter().position(|p| p.number > number).unwrap_or(info.players.len());
-                    info.players.insert(at, w3i_rs::Player { number, kind: 1, race: 0, fixed_start: 0, name: format!("Player {}", number + 1), start_x, start_y, ..Default::default() });
+                    info.players.insert(at, new_player(number, start_x, start_y));
                 }
                 "techs" => {
                     let mut techs = Vec::new();
@@ -3335,6 +3350,9 @@ impl Session {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
+        if id == crate::placed::START_LOCATION {
+            return self.place_start(player, [x, y, z]);
+        }
         self.things_edit(file, |files| {
             if file == 0 {
                 let list = &mut files.doodads.as_mut().unwrap().doodads;
@@ -3351,6 +3369,60 @@ impl Session {
             }
             Ok(())
         })
+    }
+
+    /// `player`'s start location put at `at`: the one it has moved there (a
+    /// player has one), else a new one; a player the map hasn't is added to
+    /// its info, as World Editor has the players whose start locations are
+    /// there. One undo.
+    fn place_start(&mut self, player: u32, at: [f32; 3]) -> Vec<ServerMsg> {
+        let most = if self.info.as_ref().is_some_and(|i| w3i_rs::Has::of(i.version).v31) { 24 } else { 12 };
+        if player >= most {
+            return vec![ServerMsg::State(self.state(format!("A start location is a player's: pick Player 1 to {most}.")))];
+        }
+        let layout = self.placed.layout;
+        let units = &mut self.placed.units.get_or_insert_with(|| crate::edit::new_units(layout)).units;
+        let mut before = vec![crate::edit::Snapshot::Units(units.clone())];
+        match units.iter_mut().find(|u| u.placement.id == START_LOCATION && u.player == player) {
+            Some(u) => (u.placement.x, u.placement.y, u.placement.z) = at.into(),
+            None => {
+                let mut unit = doo_rs::Unit::new(START_LOCATION, at[0], at[1], player);
+                (unit.placement.z, unit.placement.angle) = (at[2], 270f32.to_radians());
+                unit.number = units.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
+                units.push(unit);
+            }
+        }
+        let mut said = String::new();
+        let number = player as i32;
+        if let Some(info) = self.info.as_mut().filter(|i| i.players.iter().all(|p| p.number != number)) {
+            before.push(crate::edit::Snapshot::Info(Box::new(Some(info.clone()))));
+            let place = info.players.iter().position(|p| p.number > number).unwrap_or(info.players.len());
+            info.players.insert(place, new_player(number, at[0], at[1]));
+            said = format!("Player {} added to the map's players.", number + 1);
+        }
+        let added = before.len() > 1;
+        self.edits.record(if added { crate::edit::Snapshot::Many(before) } else { before.remove(0) });
+        let mut out = self.place_objects();
+        if added {
+            out.extend([self.info_msg(), self.map_msg()]);
+            out.extend(self.info_changed());
+        }
+        out.push(ServerMsg::State(self.state(said)));
+        out
+    }
+
+    /// The players start where their start locations are (`war3map.w3i`,
+    /// which the script is built of): kept so as those are put, moved and
+    /// undone. A player without one starts where its info says.
+    fn starts_follow(&mut self) {
+        let (Some(info), Some(units)) = (self.info.as_mut(), self.placed.units.as_ref()) else { return };
+        for u in units.units.iter().filter(|u| u.placement.id == START_LOCATION) {
+            let at = (u.placement.x, u.placement.y);
+            if let Some(p) = info.players.iter_mut().find(|p| p.number == u.player as i32 && ((p.start_x - at.0).abs() > 0.01 || (p.start_y - at.1).abs() > 0.01)) {
+                (p.start_x, p.start_y) = at;
+                self.edits.dirty.info = true;
+            }
+        }
     }
 
     /// Things (file, index) copied, as they are now (a cut deletes them

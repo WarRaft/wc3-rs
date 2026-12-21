@@ -4,8 +4,9 @@
 //! [`tilesets`]), of one tile at layer 2 (`war3map.w3e`), its info (`war3map.w3i`:
 //! the playable area inside World Editor's boundary of 6, 6, 4 and 8
 //! cells left, right, bottom, top; the camera bounds 4 and 2 cells in
-//! from it; one player, one force), its strings (`war3map.wts`) and no
-//! doodads or units (`war3map.doo`, `war3mapUnits.doo`). The rest
+//! from it; one player, one force), its strings (`war3map.wts`), no
+//! doodads (`war3map.doo`) and the player's start location in the middle
+//! of the playable area (`war3mapUnits.doo`). The rest
 //! (pathing, shadows, the minimap) the editor makes as it saves.
 
 use parser_rs::bin::Rawcode;
@@ -223,9 +224,15 @@ pub fn info(n: &NewMap) -> w3i_rs::Info {
     i.water_color = [255, 255, 255, 255];
     i.camera_distance = [1250, 1250];
     i.camera_min_distance = 1250;
-    i.players = vec![w3i_rs::Player { number: 0, kind: 1, race: 1, name: trig(5), ..Default::default() }];
+    i.players = vec![w3i_rs::Player { number: 0, kind: 1, race: 1, name: trig(5), start_x: start().0, start_y: start().1, ..Default::default() }];
     i.forces = vec![w3i_rs::Force { flags: 0, players: u32::MAX, name: trig(6) }];
     i
+}
+
+/// Where Player 1 starts: the playable area's middle, on the 64 grid.
+fn start() -> (f32, f32) {
+    let [left, right, bottom, top] = BOUNDARY;
+    ((left - right) as f32 * 64.0, (bottom - top) as f32 * 64.0)
 }
 
 /// The strings' file.
@@ -245,7 +252,10 @@ pub fn files(n: &NewMap) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     let layout = doo_rs::Layout::from_w3i_version(info.version);
     let (version, subversion) = (8, 11);
     let doodads = doo_rs::Doodads { version, subversion, layout, doodads: Vec::new(), special_version: 0, specials: Vec::new() };
-    let units = doo_rs::Units { version, subversion, layout, units: Vec::new() };
+    let mut first = doo_rs::Unit::new(Rawcode(*b"sloc"), start().0, start().1, 0);
+    first.placement.angle = 270f32.to_radians();
+    first.number = 0;
+    let units = doo_rs::Units { version, subversion, layout, units: vec![first] };
     Ok(vec![
         ("war3map.w3e", terrain(n).to_bytes().map_err(|e| e.to_string())?),
         ("war3map.w3i", info.to_bytes().map_err(|e| e.to_string())?),
