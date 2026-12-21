@@ -2918,6 +2918,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   playable) and cameras (eye → target) as lines; the minimap
   (`picture::paint`, units in owners' colours); `ground_hit`. Keys P, R,
   C, B, M; Destructables (O) puts their pathing over the pathing shown.
+  Both follow what's placed, once a drag is done (`Footprints`): the
+  pathing shown is the one a save would write (`pathing_now`).
 
 ### Reference: editing
 
@@ -2975,12 +2977,24 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   what's dragged with them goes as far as the first of them. A building has
   no room on another, on a solid doodad or destructable (any colour of both
   textures), on ground its `preventPlace` names or out of the map's bounds;
-  nor has a doodad with a footprint on a building: refused and said, a drag
-  stays where there last was room. (Placed so all the same, the game moves
-  the buildings itself.) Doodads among themselves aren't asked. Numbers
-  typed (x, y, Move by) and turns are taken as they are. Not done of World
-  Editor's: units under a building, a town hall within 750 of a gold mine.
-- **A thing's properties** (6e, `ThingAsk`/`ThingSet`): x, y, a doodad's
+  nor has a doodad or a destructable with a footprint on a building or on
+  another of them, unless Shift is held (placing, dragging, pasting:
+  Ctrl+Shift+V), when their middles 25.6 apart will do (0x534880):
+  refused and said, a drag stays where there last was room. (Placed so all the same, the game moves
+  the buildings itself.) It's asked only where a thing is
+  put: what stands on others stays, and a tree with its `pathTex` taken
+  away, put there and given it back stands on them (map makers do so).
+  Numbers typed (x, y, Move by) and turns are taken as they are. Not done of World
+  Editor's: units under a building, a town hall within 750 of a gold mine,
+  doodads on cliffs and water (`onCliffs`, `onWater`).
+- **Placing by a stroke** (`place_step`): the button down puts one, held
+  it puts one at every free spot on the mouse's way (tried each 32), one
+  undo; what has no footprint a cell from the stroke's others, a unit the
+  width of its `collision`. While what's placed has a footprint, what the
+  others cover shows (orange) and what it would (green, red with no room:
+  `PlaceSpot`, `Spot`).
+- **A thing's properties** (6e, `ThingAsk`/`ThingSet`; several picked: a
+  value set at the side goes to all that have the field, one undo): x, y, a doodad's
   z, facing, a doodad's scale xyz (`scale`: all three; a unit's and an
   item's is their type's, the file's not shown); a doodad's variation (< `numVar`) and state; a
   destructable's life %; owner (Players 1–24, four neutrals); a unit's HP

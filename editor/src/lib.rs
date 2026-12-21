@@ -260,6 +260,10 @@ impl Editor {
                 let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
+            ClientMsg::PlaceSpot { close, kind, id, origin, dir } => {
+                let spot = session.as_mut().map(|s| s.place_spot(close, kind, &id, origin, dir)).unwrap_or_default();
+                write(output, &ServerMsg::Spot(spot))?;
+            }
             edit => {
                 let Some(s) = session.as_mut() else { return Ok(()) };
                 let answers = match edit {
@@ -271,7 +275,7 @@ impl Editor {
                     ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
                     // Answered above.
                     ClientMsg::NewMap { .. } => Vec::new(),
-                    ClientMsg::Place { kind, id, player, random, origin, dir } => s.place(kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
+                    ClientMsg::Place { start, close, kind, id, player, random, origin, dir } => s.place_step(start, close, kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),
                     ClientMsg::Delete { file, index } => s.delete(file, index),
@@ -295,7 +299,7 @@ impl Editor {
                     ClientMsg::SoundPlay { file } => vec![s.sound_data(&file)],
                     ClientMsg::MapFind { name } => vec![s.map_find(&name)],
                     ClientMsg::Copy { things } => s.copy(&things),
-                    ClientMsg::GroupMove { start, things, origin, dir } => s.group_move(start, &things, origin, dir),
+                    ClientMsg::GroupMove { start, things, origin, dir, close } => s.group_move(start, &things, origin, dir, close),
                     ClientMsg::GroupShift { start, things, by, turn, around, scale } => s.group_shift(start, &things, by, turn, around, scale),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
                     ClientMsg::ObjectExport { kind, path } => s.objects_export(kind, &path),
@@ -304,14 +308,14 @@ impl Editor {
                     ClientMsg::PathingImport { path } => s.pathing_import(&path),
                     ClientMsg::ConstantsAsk { book } => crate::constants::Book::of(book).map(|b| vec![s.constants_msg(b)]).unwrap_or_default(),
                     ClientMsg::ConstantSet { book, id, value } => crate::constants::Book::of(book).map(|b| s.constant_set(b, &id, &value)).unwrap_or_default(),
-                    ClientMsg::Paste { origin, dir } => s.paste(origin, dir),
+                    ClientMsg::Paste { origin, dir, close } => s.paste(origin, dir, close),
                     ClientMsg::MapName { kind, index, origin, dir, pose } => vec![s.map_name(&kind, index, origin, dir, &pose)],
                     ClientMsg::SoundFiles => vec![ServerMsg::SoundFiles(s.sound_files())],
                     ClientMsg::InfoAsk => vec![s.info_msg()],
                     ClientMsg::InfoSet { field, value } => s.info_set(&field, &value),
-                    ClientMsg::ThingSetText { file, index, field, value } => s.thing_set_text(file, index, &field, &value),
+                    ClientMsg::ThingSetText { things, field, value } => s.thing_set_text(&things, &field, &value),
                     ClientMsg::ThingAsk { file, index } => vec![ServerMsg::Thing(s.thing(file, index))],
-                    ClientMsg::ThingSet { file, index, field, value } => s.thing_set(file, index, &field, value),
+                    ClientMsg::ThingSet { things, field, value } => s.thing_set(&things, &field, value),
                     ClientMsg::Text { path, text } => s.text_changed(&path, &text),
                     ClientMsg::MapAsk => vec![ServerMsg::MapSettings(s.map_settings())],
                     ClientMsg::Resize { sides, margins } => s.resize(sides, margins),
@@ -321,13 +325,14 @@ impl Editor {
                         s.text_closed(&path);
                         Vec::new()
                     }
-                    ClientMsg::Hello | ClientMsg::Reload | ClientMsg::Pick { .. } => unreachable!("answered above"),
+                    ClientMsg::Hello | ClientMsg::Reload | ClientMsg::Pick { .. } | ClientMsg::PlaceSpot { .. } => unreachable!("answered above"),
                 };
                 // What changed of the pieces with a text form open, to
                 // them, before the state (which says who has it unsaved).
                 let synced = s.sync_docs();
                 let (state, rest): (Vec<_>, Vec<_>) = answers.into_iter().partition(|m| matches!(m, ServerMsg::State(_)));
-                for msg in rest.iter().chain(&synced).chain(&state) {
+                let covered = s.footprints_msg();
+                for msg in rest.iter().chain(&covered).chain(&synced).chain(&state) {
                     write(output, msg)?;
                 }
             }

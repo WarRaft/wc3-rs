@@ -103,6 +103,9 @@ vec3 drawBrush(vec3 c, vec2 pos) {
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;
+uniform bool u_showFootprints;
+uniform highp usampler2D u_spot;
+uniform ivec4 u_spotAt;
 uniform sampler2D u_regions;
 uniform bool u_showPathing;
 uniform bool u_showRegions;
@@ -125,6 +128,14 @@ vec3 overlays(vec3 c, vec2 pos) {
             vec3 p = vec3((f & 2u) >> 1, (f & 4u) >> 2, (f & 8u) >> 3);
             if ((f & 14u) != 0u) c = mix(c, p, 0.5);
         }
+    }
+    // While a thing with a footprint is placed: what the others cover,
+    // and what it would (green, red where it can't).
+    if (u_showFootprints) {
+        ivec2 size = textureSize(u_destructables, 0);
+        if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, size)) && (texelFetch(u_destructables, cell, 0).r & 48u) != 0u) c = mix(c, vec3(1.0, 0.6, 0.0), 0.4);
+        ivec2 rel = cell - u_spotAt.xy;
+        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
     }
     if (u_showRegions) {
         ivec2 size = textureSize(u_regions, 0);
@@ -239,6 +250,9 @@ vec3 drawBrush(vec3 c, vec2 pos) {
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;
+uniform bool u_showFootprints;
+uniform highp usampler2D u_spot;
+uniform ivec4 u_spotAt;
 uniform sampler2D u_regions;
 uniform bool u_showPathing;
 uniform bool u_showRegions;
@@ -261,6 +275,14 @@ vec3 overlays(vec3 c, vec2 pos) {
             vec3 p = vec3((f & 2u) >> 1, (f & 4u) >> 2, (f & 8u) >> 3);
             if ((f & 14u) != 0u) c = mix(c, p, 0.5);
         }
+    }
+    // While a thing with a footprint is placed: what the others cover,
+    // and what it would (green, red where it can't).
+    if (u_showFootprints) {
+        ivec2 size = textureSize(u_destructables, 0);
+        if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, size)) && (texelFetch(u_destructables, cell, 0).r & 48u) != 0u) c = mix(c, vec3(1.0, 0.6, 0.0), 0.4);
+        ivec2 rel = cell - u_spotAt.xy;
+        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
     }
     if (u_showRegions) {
         ivec2 size = textureSize(u_regions, 0);
@@ -471,6 +493,9 @@ void main() {
             this.pathing = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
             this.destructables = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
             this.regions = dataTexture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(4))
+            /** What the thing being placed would cover (`setSpot`), null none. */
+            this.spot = null
+            this.spotCells = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
             this.show = {pathing: false, regions: false, destructables: false}
             this.shadows = dataTexture(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
             this.showShadows = true
@@ -558,16 +583,31 @@ void main() {
             }
         }
 
-        setOverlays(msg) {
+        /** The pathing and what the things placed cover (`Footprints`, `Overlays`). */
+        setFootprints(msg) {
             const gl = this.gl
             gl.deleteTexture(this.pathing)
             gl.deleteTexture(this.destructables)
-            gl.deleteTexture(this.regions)
             const p = msg.pathing.width ? msg.pathing : {width: 1, height: 1, data: new Uint8Array(1)}
             const d = msg.destructables.width ? msg.destructables : {width: 1, height: 1, data: new Uint8Array(1)}
             this.destructables = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, d.width, d.height, d.data)
-            const r = msg.regionPicture.width ? msg.regionPicture : {width: 1, height: 1, data: new Uint8Array(4)}
             this.pathing = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, p.width, p.height, p.data)
+        }
+
+        /** What the thing being placed would cover ({x, y, width, height, cells, why}); null, or one without a footprint: nothing shown. */
+        setSpot(spot) {
+            const gl = this.gl
+            this.spot = spot?.width ? spot : null
+            if (!this.spot) return
+            gl.deleteTexture(this.spotCells)
+            this.spotCells = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, spot.width, spot.height, spot.cells)
+        }
+
+        setOverlays(msg) {
+            const gl = this.gl
+            this.setFootprints(msg)
+            gl.deleteTexture(this.regions)
+            const r = msg.regionPicture.width ? msg.regionPicture : {width: 1, height: 1, data: new Uint8Array(4)}
             this.regions = dataTexture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, r.width, r.height, r.data)
         }
 
@@ -593,7 +633,7 @@ void main() {
             }
         }
 
-        /** Binds the overlays' pictures (units 6, 7 and 9) for program `p`. */
+        /** Binds the overlays' pictures (units 6, 7, 9 and 12) for program `p`. */
         bindOverlays(p) {
             const gl = this.gl
             gl.activeTexture(gl.TEXTURE6)
@@ -605,6 +645,11 @@ void main() {
             gl.activeTexture(gl.TEXTURE9)
             gl.bindTexture(gl.TEXTURE_2D, this.destructables)
             gl.uniform1i(p.uniforms.u_destructables, 9)
+            gl.activeTexture(gl.TEXTURE12)
+            gl.bindTexture(gl.TEXTURE_2D, this.spotCells)
+            gl.uniform1i(p.uniforms.u_spot, 12)
+            gl.uniform1i(p.uniforms.u_showFootprints, this.spot ? 1 : 0)
+            gl.uniform4i(p.uniforms.u_spotAt, this.spot?.x ?? 0, this.spot?.y ?? 0, this.spot?.why ? 0 : 1, 0)
             gl.uniform1i(p.uniforms.u_showDestructables, this.show.destructables ? 1 : 0)
             gl.uniform1i(p.uniforms.u_showPathing, this.show.pathing ? 1 : 0)
             gl.uniform1i(p.uniforms.u_showRegions, this.show.regions ? 1 : 0)

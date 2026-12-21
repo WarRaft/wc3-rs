@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info', 'imports']
+const CURRENT = ['map-info', 'imports', 'doodads']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1411,6 +1411,56 @@ async function steps(only) {
             const over = 1650 / 128 * Math.sin(56 * Math.PI / 180)
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
+            heard.dispose()
+        }},
+        {name: 'doodads', editor: true, run: async () => {
+            log('Destructables placed with the button held: one at every free spot, what they cover shown; not on each other; several picked: a height typed at the side goes to all, one undo')
+            const page = m => we.panel.webview.postMessage(m)
+            let spot = null
+            let covered = null
+            let thing = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'spot') spot = m
+                if (m.type === 'footprints') covered = m.cells
+                if (m.type === 'thing') thing = m.thing
+            })
+            const mouse = (events, more = {}) => page({type: 'mouse', events, ...more})
+            page({type: 'look', world: true, x: 0, y: 0, distance: 20, horizontal: 0, vertical: -1})
+            page({type: 'tool', tool: 'place'})
+            mouse([['click', 0, 0]], {on: '#object-kinds [data-kind="1"]'})
+            await sleep(500)
+            mouse([['click', 0, 0]], {on: '#object-list .object'})
+            await sleep(300)
+            mouse([['mousemove', -0.5, 0.5]])
+            await until(() => spot?.width, 'what it would cover')
+            check(spot.why === '', 'there is room')
+            await shot('spot-free')
+            mouse([['mousedown', -0.5, 0.5]])
+            for (let x = -0.4; x <= 0.5; x += 0.1) {
+                mouse([['mousemove', x, 0.5]])
+                await sleep(60)
+            }
+            mouse([['mouseup', 0.5, 0.5]])
+            await until(() => covered, 'what they cover told')
+            await until(() => spot?.why, 'no room where the last one is')
+            const first = covered
+            await shot('stroke')
+            // Over them again: nothing new.
+            mouse([['mousedown', 0.5, 0.5], ['mousemove', 0, 0.5], ['mouseup', -0.5, 0.5]])
+            await sleep(1000)
+            check(covered === first, `over them again: none on another (${covered} cells)`)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'box', x0: -0.7, y0: 0.35, x1: 0.7, y1: 0.7})
+            await until(() => thing?.fields.length, 'picked')
+            await sleep(500)
+            await shot('picked')
+            const z = () => thing.fields.find(([n]) => n === 'z')[1]
+            const was = z()
+            page({type: 'thingField', field: 'z', value: was + 200})
+            await until(() => z() === was + 200, 'the height set')
+            await shot('raised')
+            page({type: 'button', id: 'undo'})
+            await until(() => z() === was, 'one undo')
             heard.dispose()
         }},
         {name: 'imports', run: async () => {

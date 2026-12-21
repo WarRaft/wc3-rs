@@ -29,7 +29,7 @@
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
 //! | 7 | `Save` | the files changed written where they came from; answered by `State` (where, or why not) |
-//! | 8 | `Place` | a thing placed: `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), the ray; answered by `Objects` (new models), `Instances`, `State` |
+//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` Shift held (a doodad with a footprint may stand on others), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), the ray; answered by `Objects` (new models), `Instances`, `State` |
 //! | 9 | `Move` | a thing moved where a ray meets the ground: `u8` a drag's first, `u8` file (0 `war3map.doo`, 1 `war3mapUnits.doo`), `u32` index, the ray; answered the same |
 //! | 10 | `Rotate` | `u8` file, `u32` index, `f32` radians; answered the same |
 //! | 11 | `Delete` | `u8` file, `u32` index; answered the same |
@@ -48,7 +48,7 @@
 //! | 26 | `CameraDelete` | `u32` index; answered the same |
 //! | 27 | `CameraSet` | a camera's field set: `u32` index, the field's name (`w3c_rs::Camera::fields`': `field_of_view` ...), `f32` its value; answered the same |
 //! | 28 | `ThingAsk` | the fields of a thing placed: `u8` file, `u32` index; answered by `Thing` |
-//! | 29 | `ThingSet` | a thing's field set: `u8` file, `u32` index, the field's name (`Session::thing`'s: `facing`, `scale_x`, `player`, `hp` ...), `f32` its value; answered as `Move` |
+//! | 29 | `ThingSet` | things' field set, of those that have it: the things (as `Copy`'s), the field's name (`Session::thing`'s: `facing`, `scale_x`, `player`, `hp` ...), `f32` its value; answered as `Move` |
 //! | 30 | `SoundNew` | a sound of a file: its path; answered by `Sounds` and `State` |
 //! | 31 | `SoundSet` | a sound's field set: `u32` index, the field's name (`name`, `file`, `eax`, `flags`, or one of `w3s_rs::Sound::numbers`), its value as text (empty: "use default"); answered the same |
 //! | 32 | `SoundDelete` | `u32` index; answered the same |
@@ -58,15 +58,16 @@
 //! | 36 | `ObjectSet` | an object's field set: `u8` kind, its id, the field's id, `u32` level, `u32` data column, the value as text (empty: the game's again); answered by `ObjectList`, `State` |
 //! | 37 | `ObjectNew` | a custom object: `u8` kind, the id of the one it's based on; answered the same, `ObjectFields` of it |
 //! | 38 | `ObjectDelete` | `u8` kind, an id: a custom object taken away, a standard one's changes; answered the same |
-//! | 39 | `ThingSetText` | a thing's list set: `u8` file, `u32` index, its name (`items`, `abilities`, `drops`), its text (`Session::thing_set_text`); answered as `Move` |
+//! | 39 | `ThingSetText` | things' list set, of those that have it: the things, its name (`items`, `abilities`, `drops`), its text (`Session::thing_set_text`); answered as `Move` |
 //! | 45 | `InfoAsk` | nothing; answered by `Info` |
 //! | 46 | `InfoSet` | a field of the map's info set: its name (`Session::info_fields`'), its value as text; answered by `Info`, `Map`, `State` |
 //! | 47 | `SoundFiles` | nothing; answered by `SoundFiles`: the game's and the map's sound files |
 //! | 48 | `MapName` | the script's name of what's on the map, for a trigger's parameter: its kind (`unit`, `item`, `destructable`, `rect`, `camerasetup`), `i32` a camera's index (-1: by the ray), the ray, a pose (as `Pick`'s); answered by `MapName` |
 //! | 49 | `MapFind` | what a name of the map's script is (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): the name; answered by `MapFound` |
 //! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); answered by `State` |
-//! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray; answered as `Place` is, then `Pasted` |
-//! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray; answered as `Place` is |
+//! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` Shift held (`Place`'s); answered as `Place` is, then `Pasted` |
+//! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` Shift held (`Place`'s); answered as `Place` is |
+//! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` Shift held, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
 //! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is; each from where they were at the first; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
@@ -114,6 +115,8 @@
 //! | 158 | `MapFound` | the name, `u8` what it is (0 nothing, 1 a thing placed, 2 a region, 3 a camera), `u8` a thing's file, `u32` its index (or the region's, the camera's), `f32` where (the game's units, x, y, z), what it is in words or why nothing |
 //! | 161 | `Missing` | what isn't in the map's roots: a list of (what, value): `open` and a file the map can't be opened without (none: it has no root), `save` and a file a `Save` found in none of them (kept unsaved: `SaveInto` puts it in one), `root` and each root, first first; for `open`, `tileset` and each tileset a new map may be of (`newmap::tilesets`): its letter, name and its ground tiles' ids and names, tab-separated |
 //! | 160 | `Constants` | the gameplay constants or the game interface: `u8` which, `u8` the map's own (`war3mapMisc.txt`, `war3mapSkin.txt`), a list of (id, name, key, type, value, the game's value, min, max), all text |
+//! | 162 | `Footprints` | what's placed having changed (a drag: when it's done): the pathing and the destructables' as `Overlays` has them |
+//! | 163 | `Spot` | what a thing would cover: see [`SpotMsg`] |
 //! | 159 | `Pasted` | the things a `Paste` made: a list of (`u8` file, `u32` index) |
 //! | 141 | `Icons` | a list of (`u8` kind, id, `u32` width, height, RGBA; 0 by 0 for none) |
 //!
@@ -199,6 +202,9 @@ pub(crate) mod kind {
     pub const NEW_MAP: u8 = 60;
     pub const PATHING_EXPORT: u8 = 61;
     pub const PATHING_IMPORT: u8 = 62;
+    pub const PLACE_SPOT: u8 = 64;
+    pub const FOOTPRINTS: u8 = 162;
+    pub const SPOT: u8 = 163;
     pub const MISSING: u8 = 161;
     pub const PASTED: u8 = 159;
     pub const MAP_FOUND: u8 = 158;
@@ -240,7 +246,7 @@ pub enum ClientMsg {
     /// Kind 7.
     Save,
     /// Kind 8.
-    Place { kind: u8, id: String, player: u32, random: u8, origin: [f32; 3], dir: [f32; 3] },
+    Place { start: bool, close: bool, kind: u8, id: String, player: u32, random: u8, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 9.
     Move { start: bool, file: u8, index: u32, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 10.
@@ -283,7 +289,7 @@ pub enum ClientMsg {
     /// Kind 28.
     ThingAsk { file: u8, index: u32 },
     /// Kind 29.
-    ThingSet { file: u8, index: u32, field: String, value: f32 },
+    ThingSet { things: Vec<(u8, u32)>, field: String, value: f32 },
     /// Kind 30.
     SoundNew { file: String },
     /// Kind 31.
@@ -299,9 +305,11 @@ pub enum ClientMsg {
     /// Kind 50: the things (file, index).
     Copy { things: Vec<(u8, u32)> },
     /// Kind 51.
-    Paste { origin: [f32; 3], dir: [f32; 3] },
+    Paste { origin: [f32; 3], dir: [f32; 3], close: bool },
+    /// Kind 64.
+    PlaceSpot { close: bool, kind: u8, id: String, origin: [f32; 3], dir: [f32; 3] },
     /// Kind 52.
-    GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3] },
+    GroupMove { start: bool, things: Vec<(u8, u32)>, origin: [f32; 3], dir: [f32; 3], close: bool },
     /// Kind 53.
     GroupShift { start: bool, things: Vec<(u8, u32)>, by: [f32; 3], turn: f32, around: bool, scale: [f32; 3] },
     /// Kind 54.
@@ -321,7 +329,7 @@ pub enum ClientMsg {
     /// Kind 46.
     InfoSet { field: String, value: String },
     /// Kind 39.
-    ThingSetText { file: u8, index: u32, field: String, value: String },
+    ThingSetText { things: Vec<(u8, u32)>, field: String, value: String },
     /// Kind 34.
     ObjectList { kind: u8 },
     /// Kind 35.
@@ -560,12 +568,26 @@ pub struct ThingMsg {
 
 /// Kind 136's body: the pathing (`u32` width, height, a byte a cell, an
 /// array), the destructables' (the same; 1 a walkable one's deck,
-/// `pathing::DECK`), the regions' picture (`u32` width, height, RGBA), a list of
+/// `pathing::DECK`; 16 a building's footprint, 32 a doodad's or a
+/// destructable's), the regions' picture (`u32` width, height, RGBA), a list of
 /// regions (name, `f32` left, bottom, right, top, `u8` r, g, b), lines of
 /// the bounds and of the cameras (`f32`, `overlays::POINT` a point), a
 /// list of cameras (name, `f32` target x, y, z, eye x, y, z, rotation, angle of attack, distance, field of view, height, roll), the
 /// minimap (`u32` width, height, RGBA, north up), notes.
 pub type OverlaysMsg = crate::overlays::Overlays;
+
+/// Kind 163's body: the pathing cells a thing would cover where the mouse
+/// is: `u32` left, bottom, width, height (0: it has no footprint), a byte
+/// each (1 covered), why it can't stand there (empty: it can).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpotMsg {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub cells: Vec<u8>,
+    pub why: String,
+}
 
 /// A palette's entry: id, name, a picture (`u32` width, height, RGBA).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -656,6 +678,10 @@ pub enum ServerMsg {
     MapFound { name: String, what: u8, file: u8, index: u32, at: [f32; 3], said: String },
     /// Kind 159: the things a paste made, each its file and index.
     Pasted(Vec<(u8, u32)>),
+    /// Kind 162.
+    Footprints { pathing: crate::overlays::Grid, destructables: crate::overlays::Grid },
+    /// Kind 163.
+    Spot(SpotMsg),
     /// Kind 160: whether the map has its own, each constant.
     Constants { book: u8, custom: bool, fields: Vec<ConstantMsg> },
     /// Kind 157.
@@ -757,6 +783,8 @@ impl ClientMsg {
             kind::REDO => Some(ClientMsg::Redo),
             kind::SAVE => Some(ClientMsg::Save),
             kind::PLACE => Some(ClientMsg::Place {
+                start: r.u8()? != 0,
+                close: r.u8()? != 0,
                 kind: r.u8()?,
                 id: r.string()?,
                 player: r.u32()?,
@@ -815,18 +843,19 @@ impl ClientMsg {
             kind::SOUND_FILES_ASK => Some(ClientMsg::SoundFiles),
             kind::MAP_FIND => Some(ClientMsg::MapFind { name: r.string()? }),
             kind::COPY => Some(ClientMsg::Copy { things: r.things()? }),
-            kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], close: r.u8()? != 0 }),
             kind::GROUP_SHIFT => Some(ClientMsg::GroupShift { start: r.u8()? != 0, things: r.things()?, by: [r.f32()?, r.f32()?, r.f32()?], turn: r.f32()?, around: r.u8()? != 0, scale: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::GROUP_DELETE => Some(ClientMsg::GroupDelete { things: r.things()? }),
             kind::CONSTANTS_ASK => Some(ClientMsg::ConstantsAsk { book: r.u8()? }),
             kind::OBJECT_EXPORT => Some(ClientMsg::ObjectExport { kind: r.u8()?, path: r.string()? }),
             kind::OBJECT_IMPORT => Some(ClientMsg::ObjectImport { kind: r.u8()?, path: r.string()? }),
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
-            kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], close: r.u8()? != 0 }),
+            kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { close: r.u8()? != 0, kind: r.u8()?, id: r.string()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
             kind::INFO_SET => Some(ClientMsg::InfoSet { field: r.string()?, value: r.string()? }),
-            kind::THING_SET_TEXT => Some(ClientMsg::ThingSetText { file: r.u8()?, index: r.u32()?, field: r.string()?, value: r.string()? }),
+            kind::THING_SET_TEXT => Some(ClientMsg::ThingSetText { things: r.things()?, field: r.string()?, value: r.string()? }),
             kind::OBJECT_LIST => Some(ClientMsg::ObjectList { kind: r.u8()? }),
             kind::OBJECT_ASK => Some(ClientMsg::ObjectAsk { kind: r.u8()?, id: r.string()? }),
             kind::OBJECT_SET => Some(ClientMsg::ObjectSet { kind: r.u8()?, id: r.string()?, field: r.string()?, level: r.u32()?, column: r.u32()?, value: r.string()? }),
@@ -841,7 +870,7 @@ impl ClientMsg {
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
             kind::SOUND_PLAY => Some(ClientMsg::SoundPlay { file: r.string()? }),
             kind::THING_ASK => Some(ClientMsg::ThingAsk { file: r.u8()?, index: r.u32()? }),
-            kind::THING_SET => Some(ClientMsg::ThingSet { file: r.u8()?, index: r.u32()?, field: r.string()?, value: r.f32()? }),
+            kind::THING_SET => Some(ClientMsg::ThingSet { things: r.things()?, field: r.string()?, value: r.f32()? }),
             _ => None,
         })
     }
@@ -877,7 +906,9 @@ impl ClientMsg {
             ClientMsg::Undo => kind::UNDO,
             ClientMsg::Redo => kind::REDO,
             ClientMsg::Save => kind::SAVE,
-            ClientMsg::Place { kind, id, player, random, origin, dir } => {
+            ClientMsg::Place { start, close, kind, id, player, random, origin, dir } => {
+                w.u8(*start as u8);
+                w.u8(*close as u8);
                 w.u8(*kind);
                 w.string(id);
                 w.u32(*player);
@@ -926,10 +957,11 @@ impl ClientMsg {
                 w.things(things);
                 kind::COPY
             }
-            ClientMsg::GroupMove { start, things, origin, dir } => {
+            ClientMsg::GroupMove { start, things, origin, dir, close } => {
                 w.u8(*start as u8);
                 w.things(things);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
+                w.u8(*close as u8);
                 kind::GROUP_MOVE
             }
             ClientMsg::GroupShift { start, things, by, turn, around, scale } => {
@@ -972,9 +1004,17 @@ impl ClientMsg {
                 w.string(value);
                 kind::CONSTANT_SET
             }
-            ClientMsg::Paste { origin, dir } => {
+            ClientMsg::Paste { origin, dir, close } => {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
+                w.u8(*close as u8);
                 kind::PASTE
+            }
+            ClientMsg::PlaceSpot { close, kind, id, origin, dir } => {
+                w.u8(*close as u8);
+                w.u8(*kind);
+                w.string(id);
+                origin.iter().chain(dir).for_each(|v| w.f32(*v));
+                kind::PLACE_SPOT
             }
             ClientMsg::Text { path, text } => {
                 w.string(path);
@@ -1047,9 +1087,8 @@ impl ClientMsg {
                 w.string(value);
                 kind::INFO_SET
             }
-            ClientMsg::ThingSetText { file, index, field, value } => {
-                w.u8(*file);
-                w.u32(*index);
+            ClientMsg::ThingSetText { things, field, value } => {
+                w.things(things);
                 w.string(field);
                 w.string(value);
                 kind::THING_SET_TEXT
@@ -1117,9 +1156,8 @@ impl ClientMsg {
                 w.u32(*index);
                 kind::THING_ASK
             }
-            ClientMsg::ThingSet { file, index, field, value } => {
-                w.u8(*file);
-                w.u32(*index);
+            ClientMsg::ThingSet { things, field, value } => {
+                w.things(things);
                 w.string(field);
                 w.f32(*value);
                 kind::THING_SET
@@ -1284,6 +1322,22 @@ impl ServerMsg {
                     }
                 });
                 kind::CONSTANTS
+            }
+            ServerMsg::Footprints { pathing, destructables } => {
+                for g in [pathing, destructables] {
+                    w.u32(g.width);
+                    w.u32(g.height);
+                    w.bytes(&g.data);
+                }
+                kind::FOOTPRINTS
+            }
+            ServerMsg::Spot(s) => {
+                for v in [s.x, s.y, s.width, s.height] {
+                    w.u32(v);
+                }
+                w.bytes(&s.cells);
+                w.string(&s.why);
+                kind::SPOT
             }
             ServerMsg::Pasted(things) => {
                 w.things(things);
@@ -1646,6 +1700,11 @@ impl ServerMsg {
                 ServerMsg::ObjectFields(ObjectFieldsMsg { kind, id, base, name, levels, fields })
             }
             kind::OBJECT_ENUMS => ServerMsg::ObjectEnums(r.list(|r| Ok((r.string()?, r.u8()? != 0, r.list(|r| Ok((r.string()?, r.string()?)))?)))?),
+            kind::FOOTPRINTS => {
+                let grid = |r: &mut Reader| -> Result<crate::overlays::Grid, DecodeError> { Ok(crate::overlays::Grid { width: r.u32()?, height: r.u32()?, data: r.bytes()? }) };
+                ServerMsg::Footprints { pathing: grid(&mut r)?, destructables: grid(&mut r)? }
+            }
+            kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),
             kind::CONSTANTS => ServerMsg::Constants {
                 book: r.u8()?,

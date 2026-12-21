@@ -208,9 +208,9 @@ fn the_doodad_palettes_random_rotation_and_scale() {
     let all = Random { rotation: true, scale: Scale::Symmetric };
     let quarter = std::f32::consts::FRAC_PI_2;
     for _ in 0..8 {
-        s.place(0, "LTrc", 0, all, [1.0, 0.5, 10.0], down);
-        s.place(0, "LTfx", 0, all, [1.0, 0.5, 10.0], down);
-        s.place(0, "LTwl", 0, all, [1.0, 0.5, 10.0], down);
+        s.place_step(true, false, 0, "LTrc", 0, all, [1.0, 0.5, 10.0], down);
+        s.place_step(true, false, 0, "LTfx", 0, all, [1.0, 0.5, 10.0], down);
+        s.place_step(true, false, 0, "LTwl", 0, all, [1.0, 0.5, 10.0], down);
     }
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     let of = |id: &'static str| d.iter().filter(move |x| x.placement.id.to_string() == id).map(|x| x.placement);
@@ -221,9 +221,9 @@ fn the_doodad_palettes_random_rotation_and_scale() {
     assert!(of("LTfx").all(|p| (p.angle - quarter).abs() < 1e-5 && p.scale == [1.1; 3]));
     assert!(of("LTwl").all(|p| ((p.angle / quarter) - (p.angle / quarter).round()).abs() < 1e-4));
     // Without the buttons: 270°, its own size; Z alone and XY alone.
-    s.place(0, "LTrc", 0, Random::default(), [1.0, 0.5, 10.0], down);
-    s.place(0, "LTrc", 0, Random { rotation: false, scale: Scale::Z }, [1.0, 0.5, 10.0], down);
-    s.place(0, "LTrc", 0, Random { rotation: false, scale: Scale::Xy }, [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Random::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Random { rotation: false, scale: Scale::Z }, [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Random { rotation: false, scale: Scale::Xy }, [1.0, 0.5, 10.0], down);
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     let n = d.len();
     assert_eq!((d[n - 3].placement.angle, d[n - 3].placement.scale), (270f32.to_radians(), [1.0; 3]));
@@ -242,7 +242,7 @@ fn things_placed_moved_turned_deleted_undone_and_saved() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // Placed at (1, 0.5) cells: (0, 0) in the game's units.
-    let msgs = s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    let msgs = s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.dirty && st.undo && st.message.is_empty()), "{msgs:?}");
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[0].placement.x, d[0].placement.y, d[0].number), (1, 0.0, 0.0, 0));
@@ -749,12 +749,12 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     let mut s = Session::open(dir.path()).unwrap();
     s.draw();
     let down = [0.0, 0.0, -1.0];
-    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.place(1, "LTbr", 0, Default::default(), [2.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 1, "LTbr", 0, Default::default(), [2.0, 0.5, 10.0], down);
     for id in ["hfoo", "Hpal", "ngol"] {
-        s.place(2, id, 3, Default::default(), [1.0, 0.5, 10.0], down);
+        s.place_step(true, false, 2, id, 3, Default::default(), [1.0, 0.5, 10.0], down);
     }
-    s.place(3, "ratc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 3, "ratc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let names = |s: &Session, file, index| s.thing(file, index).fields.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(" ");
     let value = |s: &Session, file, index, name: &str| s.thing(file, index).fields.into_iter().find(|(n, _)| n == name).map(|(_, v)| v);
     let common = "x y facing";
@@ -772,24 +772,24 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
         Some(ServerMsg::State(st)) => st.message.clone(),
         m => panic!("{m:?}"),
     };
-    assert_eq!(said(s.thing_set(0, 0, "variation", 2.0)), "");
-    assert!(said(s.thing_set(0, 0, "variation", 3.0)).contains("variation can't be 3"));
-    assert!(said(s.thing_set(0, 0, "life", 50.0)).contains("has no life"));
-    assert_eq!(said(s.thing_set(0, 1, "life", 40.0)), "");
-    assert!(said(s.thing_set(0, 1, "life", 140.0)).contains("can't be 140"));
-    assert_eq!(said(s.thing_set(0, 0, "scale_z", 2.5)), "");
-    assert!(said(s.thing_set(0, 0, "scale_x", 0.0)).contains("can't be 0"));
-    assert_eq!(said(s.thing_set(0, 1, "scale", 1.5)), "");
+    assert_eq!(said(s.thing_set(&[(0, 0)], "variation", 2.0)), "");
+    assert!(said(s.thing_set(&[(0, 0)], "variation", 3.0)).contains("variation can't be 3"));
+    assert!(said(s.thing_set(&[(0, 0)], "life", 50.0)).contains("has no life"));
+    assert_eq!(said(s.thing_set(&[(0, 1)], "life", 40.0)), "");
+    assert!(said(s.thing_set(&[(0, 1)], "life", 140.0)).contains("can't be 140"));
+    assert_eq!(said(s.thing_set(&[(0, 0)], "scale_z", 2.5)), "");
+    assert!(said(s.thing_set(&[(0, 0)], "scale_x", 0.0)).contains("can't be 0"));
+    assert_eq!(said(s.thing_set(&[(0, 1)], "scale", 1.5)), "");
     assert_eq!(s.placed.doodads.as_ref().unwrap().doodads[1].placement.scale, [1.5; 3]);
-    assert!(said(s.thing_set(1, 0, "scale", 2.0)).contains("has no scale"));
-    assert_eq!(said(s.thing_set(1, 1, "facing", 90.0)), "");
-    assert_eq!(said(s.thing_set(1, 1, "level", 5.0)), "");
-    assert_eq!(said(s.thing_set(1, 1, "strength", 30.0)), "");
-    assert_eq!(said(s.thing_set(1, 0, "hp", 50.0)), "");
-    assert!(said(s.thing_set(1, 0, "hp", 0.0)).contains("can't be 0"));
-    assert_eq!(said(s.thing_set(1, 0, "player", 12.0)), "");
-    assert_eq!(said(s.thing_set(1, 2, "gold", 30000.0)), "");
-    assert!(said(s.thing_set(1, 3, "player", 1.0)).contains("has no player"));
+    assert!(said(s.thing_set(&[(1, 0)], "scale", 2.0)).contains("has no scale"));
+    assert_eq!(said(s.thing_set(&[(1, 1)], "facing", 90.0)), "");
+    assert_eq!(said(s.thing_set(&[(1, 1)], "level", 5.0)), "");
+    assert_eq!(said(s.thing_set(&[(1, 1)], "strength", 30.0)), "");
+    assert_eq!(said(s.thing_set(&[(1, 0)], "hp", 50.0)), "");
+    assert!(said(s.thing_set(&[(1, 0)], "hp", 0.0)).contains("can't be 0"));
+    assert_eq!(said(s.thing_set(&[(1, 0)], "player", 12.0)), "");
+    assert_eq!(said(s.thing_set(&[(1, 2)], "gold", 30000.0)), "");
+    assert!(said(s.thing_set(&[(1, 3)], "player", 1.0)).contains("has no player"));
     let u = &s.placed.units.as_ref().unwrap().units;
     assert!((u[1].placement.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
     assert_eq!((u[1].level, u[1].stats, u[0].hp, u[0].player, u[2].gold), (5, [30, 0, 0], 50, 12, 30000));
@@ -812,30 +812,30 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     assert_eq!(texts(&s, 0, 0), "type=LTrc type_list=doodads", "a doodad: its type alone");
     assert_eq!(texts(&s, 1, 3), "script_name=gg_item_ratc_0003 type=ratc type_list=items", "an item: its name and type alone");
-    assert_eq!(said(s.thing_set_text(1, 1, "items", "ratc,,ckng")), "");
-    assert_eq!(said(s.thing_set_text(1, 1, "abilities", "AHhb:2:0,AHds:1:1")), "");
-    assert_eq!(said(s.thing_set_text(1, 0, "drops", "ratc:50,ckng:50;sreg:100")), "");
-    assert_eq!(said(s.thing_set_text(0, 1, "drops", "ratc:25")), "");
-    assert!(said(s.thing_set_text(1, 0, "drops", "ratc:60,ckng:50")).contains("110%, over 100"));
-    assert!(said(s.thing_set_text(1, 1, "abilities", "AHhb:0")).contains("a level from 1"));
-    assert!(said(s.thing_set_text(1, 1, "items", "toolong")).contains("isn't an id"));
-    assert!(said(s.thing_set_text(1, 0, "items", "ratc")).contains("has no items"));
+    assert_eq!(said(s.thing_set_text(&[(1, 1)], "items", "ratc,,ckng")), "");
+    assert_eq!(said(s.thing_set_text(&[(1, 1)], "abilities", "AHhb:2:0,AHds:1:1")), "");
+    assert_eq!(said(s.thing_set_text(&[(1, 0)], "drops", "ratc:50,ckng:50;sreg:100")), "");
+    assert_eq!(said(s.thing_set_text(&[(0, 1)], "drops", "ratc:25")), "");
+    assert!(said(s.thing_set_text(&[(1, 0)], "drops", "ratc:60,ckng:50")).contains("110%, over 100"));
+    assert!(said(s.thing_set_text(&[(1, 1)], "abilities", "AHhb:0")).contains("a level from 1"));
+    assert!(said(s.thing_set_text(&[(1, 1)], "items", "toolong")).contains("isn't an id"));
+    assert!(said(s.thing_set_text(&[(1, 0)], "items", "ratc")).contains("has no items"));
     assert_eq!(texts(&s, 1, 1), "items=ratc,,ckng,,, abilities=AHhb:2:0,AHds:1:1 drops= script_name=gg_unit_Hpal_0001 type=Hpal type_list=units");
     assert_eq!(texts(&s, 1, 0), "abilities= drops=ratc:50,ckng:50;sreg:100 script_name=gg_unit_hfoo_0000 type=hfoo type_list=units");
     assert_eq!(texts(&s, 0, 1), "drops=ratc:25 script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     s.undo(false);
     assert_eq!(texts(&s, 0, 1), "drops= script_name=gg_dest_LTbr_0001 type=LTbr type_list=destructables");
     // A random unit and a random item: how they're random.
-    s.place(2, "uDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.place(3, "iDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 2, "uDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 3, "iDNR", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert_eq!(texts(&s, 1, 4), "random=any:0 random_groups= drops= script_name=gg_unit_uDNR_0004");
     assert_eq!(texts(&s, 1, 5), "random=any:0:0 script_name=gg_item_iDNR_0005");
-    assert_eq!(said(s.thing_set_text(1, 4, "random", "table:hfoo:50,hkni:50")), "");
-    assert!(said(s.thing_set_text(1, 4, "random", "group:0:0")).contains("no random group 0"));
-    assert!(said(s.thing_set_text(1, 4, "random", "table:hfoo:60,hkni:50")).contains("over 100"));
-    assert!(said(s.thing_set_text(1, 4, "random", "some")).contains("any, group or table"));
-    assert_eq!(said(s.thing_set_text(1, 5, "random", "any:3:2")), "");
-    assert!(said(s.thing_set_text(1, 5, "random", "any:3:9")).contains("class 0 to 7"));
+    assert_eq!(said(s.thing_set_text(&[(1, 4)], "random", "table:hfoo:50,hkni:50")), "");
+    assert!(said(s.thing_set_text(&[(1, 4)], "random", "group:0:0")).contains("no random group 0"));
+    assert!(said(s.thing_set_text(&[(1, 4)], "random", "table:hfoo:60,hkni:50")).contains("over 100"));
+    assert!(said(s.thing_set_text(&[(1, 4)], "random", "some")).contains("any, group or table"));
+    assert_eq!(said(s.thing_set_text(&[(1, 5)], "random", "any:3:2")), "");
+    assert!(said(s.thing_set_text(&[(1, 5)], "random", "any:3:9")).contains("class 0 to 7"));
     assert_eq!(texts(&s, 1, 4), "random=table:hfoo:50,hkni:50 random_groups= drops= script_name=gg_unit_uDNR_0004");
     assert_eq!(texts(&s, 1, 5), "random=any:3:2 script_name=gg_item_iDNR_0005");
     save(&mut s);
@@ -1197,7 +1197,7 @@ fn the_scripts_names_of_what_a_click_on_the_map_picks_for_a_triggers_parameter()
     };
     assert_eq!(find(&s, "gg_rct_My_Spawn_1"), (2, 0, [0.0, 0.0, 0.0], "My Spawn 1".to_string()));
     assert_eq!(find(&s, "gg_cam_Intro_Cam_u").0, 3);
-    s.place(2, "hfoo", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 2, "hfoo", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let n = s.placed.units.as_ref().unwrap().units[0].number;
     assert_eq!(find(&s, &format!("gg_unit_hfoo_{n:04}")).0, 1);
     assert!(find(&s, "gg_unit_hfoo_0999").3.contains("no gg_unit_hfoo_0999"));
@@ -1247,13 +1247,13 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     let mut s = Session::open(dir.path()).unwrap();
     s.draw();
     let down = [0.0, 0.0, -1.0];
-    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     let over = |s: &Session, i: usize| {
         let p = s.placed.doodads.as_ref().unwrap().doodads[i].placement.clone();
         (p.x, (p.z - s.ground_z(p.x, p.y).unwrap()).round())
     };
     let z = s.placed.doodads.as_ref().unwrap().doodads[0].placement.z;
-    s.thing_set(0, 0, "z", z + 64.0);
+    s.thing_set(&[(0, 0)], "z", z + 64.0);
     s.move_thing(0, 0, [1.5, 0.5, 10.0], down, true);
     s.move_thing(0, 0, [2.0, 0.5, 10.0], down, false);
     s.stroke_end();
@@ -1265,12 +1265,12 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     s.move_thing(0, 0, [0.5, 0.5, g + 1.5], slant, true);
     s.stroke_end();
     assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (64.0, 64.0));
-    s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down);
-    s.group_move(false, &[(0, 0)], [1.25, 0.5, 10.0], down);
+    s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down, false);
+    s.group_move(false, &[(0, 0)], [1.25, 0.5, 10.0], down, false);
     s.stroke_end();
     assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (96.0, 64.0));
     s.copy(&[(0, 0)]);
-    s.paste([1.0, 0.5, 10.0], down);
+    s.paste([1.0, 0.5, 10.0], down, false);
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
 }
 
@@ -1313,8 +1313,8 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
         let p = s.placed.doodads.as_ref().unwrap().doodads[i].placement.clone();
         (p.x.round(), (p.z - s.ground_z(p.x, p.y).unwrap()).round())
     };
-    s.place(0, "LTst", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.place(0, "LTrc", 0, Default::default(), [1.75, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTst", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.75, 0.5, 10.0], down);
     assert_eq!((over(&s, 0), over(&s, 1)), ((0.0, 0.0), (96.0, 0.0)));
     // Along the ground, onto the step, off it: one drag.
     s.move_thing(0, 1, [1.5, 0.5, 10.0], down, true);
@@ -1327,31 +1327,31 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     s.stroke_end();
     assert_eq!(over(&s, 1), (0.0, 64.0));
     // Another placed, and one pasted, there: on it too.
-    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     s.copy(&[(0, 1)]);
-    s.paste([1.1, 0.5, 10.0], down);
+    s.paste([1.1, 0.5, 10.0], down, false);
     assert_eq!((over(&s, 2), over(&s, 3)), ((0.0, 64.0), (13.0, 64.0)));
     s.copy(&[(0, 1)]);
-    s.paste([1.75, 0.5, 10.0], down);
+    s.paste([1.75, 0.5, 10.0], down, false);
     assert_eq!(over(&s, 4), (96.0, 0.0));
     // The step and the carpet on it, together: as they were.
-    s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down);
-    s.group_move(false, &[(0, 0), (0, 1)], [1.5, 0.5, 10.0], down);
+    s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down, false);
+    s.group_move(false, &[(0, 0), (0, 1)], [1.5, 0.5, 10.0], down, false);
     s.stroke_end();
     assert_eq!((over(&s, 0), over(&s, 1)), ((64.0, 0.0), (64.0, 64.0)));
     // A step onto a step: along the ground.
-    s.place(0, "LTst", 0, Default::default(), [0.5, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTst", 0, Default::default(), [0.5, 0.5, 10.0], down);
     s.move_thing(0, 5, [1.5, 0.5, 10.0], down, true);
     assert_eq!(over(&s, 5), (64.0, 0.0));
-    s.thing_set(0, 0, "x", 0.0);
-    s.thing_set(0, 5, "x", 0.0);
+    s.thing_set(&[(0, 0)], "x", 0.0);
+    s.thing_set(&[(0, 5)], "x", 0.0);
     // Two carpets scaled around their centre (-20), one 10 over the step, the other on the ground: each over the floor it comes to.
     let n = s.placed.doodads.as_ref().unwrap().doodads.len() as u32;
-    s.place(0, "LTrc", 0, Default::default(), [1.15625, 0.5, 10.0], down);
-    s.place(0, "LTrc", 0, Default::default(), [0.25, 0.5, 10.0], down);
-    s.thing_set(0, n + 1, "x", -60.0);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.15625, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [0.25, 0.5, 10.0], down);
+    s.thing_set(&[(0, n + 1)], "x", -60.0);
     let z = s.placed.doodads.as_ref().unwrap().doodads[n as usize].placement.z;
-    s.thing_set(0, n, "z", z + 10.0);
+    s.thing_set(&[(0, n)], "z", z + 10.0);
     assert_eq!((over(&s, n as usize), over(&s, n as usize + 1)), ((20.0, 74.0), (-60.0, 0.0)));
     let two = [(0, n), (0, n + 1)];
     s.group_shift(true, &two, [0.0; 3], 0.0, true, [0.9; 3]);
@@ -1375,15 +1375,15 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     let said = |msgs: &[ServerMsg]| msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
-    assert_eq!(said(&s.paste([1.0, 0.5, 10.0], down)), "Nothing copied to paste.");
-    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.thing_set(0, 0, "variation", 2.0);
-    s.thing_set(0, 0, "scale_z", 2.5);
-    s.place(2, "hfoo", 3, Default::default(), [1.0, 0.5, 10.0], down);
-    s.thing_set_text(1, 0, "abilities", "AHhb:2:0");
+    assert_eq!(said(&s.paste([1.0, 0.5, 10.0], down, false)), "Nothing copied to paste.");
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.thing_set(&[(0, 0)], "variation", 2.0);
+    s.thing_set(&[(0, 0)], "scale_z", 2.5);
+    s.place_step(true, false, 2, "hfoo", 3, Default::default(), [1.0, 0.5, 10.0], down);
+    s.thing_set_text(&[(1, 0)], "abilities", "AHhb:2:0");
     // A doodad: its variation, scale kept; where the ray meets, a number of its own.
     assert_eq!(said(&s.copy(&[(0, 0)])), "");
-    let msgs = s.paste([2.0, 0.5, 10.0], down);
+    let msgs = s.paste([2.0, 0.5, 10.0], down, false);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1)]), "{msgs:?}");
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[1].placement.x, d[1].placement.variation, d[1].placement.scale[2], d[1].number), (2, 128.0, 2, 2.5, 1));
@@ -1391,13 +1391,13 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.copy(&[(1, 0)]);
     s.delete(1, 0);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
-    s.paste([2.0, 0.5, 10.0], down);
+    s.paste([2.0, 0.5, 10.0], down, false);
     let u = &s.placed.units.as_ref().unwrap().units;
     assert_eq!((u.len(), u[0].player, u[0].placement.x, u[0].abilities.len()), (1, 3, 128.0, 1));
     // An undo each; a start location not copied.
     s.undo(false);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
-    s.place(2, "sloc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 2, "sloc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     assert!(said(&s.copy(&[(1, 0)])).contains("start location"));
     assert!(said(&s.copy(&[(0, 9)])).contains("no thing 9"));
 }
@@ -1412,8 +1412,8 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // A doodad at (0, 0), a footman at (128, 0): the game's units.
-    s.place(0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.place(2, "hfoo", 0, Default::default(), [2.0, 0.5, 10.0], down);
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
+    s.place_step(true, false, 2, "hfoo", 0, Default::default(), [2.0, 0.5, 10.0], down);
     let both = [(0, 0), (1, 0)];
     let at = |s: &Session| {
         let d = &s.placed.doodads.as_ref().unwrap().doodads;
@@ -1421,9 +1421,9 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
         (d.iter().map(|d| (d.placement.x, d.placement.angle)).collect::<Vec<_>>(), u.iter().map(|u| (u.placement.x, u.placement.angle)).collect::<Vec<_>>())
     };
     // Dragged half a cell, then a cell: both a cell right; one undo.
-    s.group_move(true, &both, [1.0, 0.5, 10.0], down);
-    s.group_move(false, &both, [1.5, 0.5, 10.0], down);
-    s.group_move(false, &both, [2.0, 0.5, 10.0], down);
+    s.group_move(true, &both, [1.0, 0.5, 10.0], down, false);
+    s.group_move(false, &both, [1.5, 0.5, 10.0], down, false);
+    s.group_move(false, &both, [2.0, 0.5, 10.0], down, false);
     s.stroke_end();
     assert_eq!(at(&s), (vec![(128.0, 270f32.to_radians())], vec![(256.0, 270f32.to_radians())]));
     s.undo(false);
@@ -1475,7 +1475,7 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);
-    let msgs = s.paste([1.5, 0.5, 10.0], down);
+    let msgs = s.paste([1.5, 0.5, 10.0], down, false);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1), (1, 1)]), "{msgs:?}");
     assert_eq!((at(&s).0[1].0, at(&s).1[1].0), (0.0, 128.0));
     // All four taken away at once, one undo brings them back.
@@ -1747,44 +1747,44 @@ fn buildings_on_the_grid_and_not_on_each_other() {
     let said = |m: &[ServerMsg]| m.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
     let at = |s: &Session| s.placed.units.as_ref().unwrap().units.iter().map(|u| (u.placement.x, u.placement.y)).collect::<Vec<_>>();
     // Four cells a side: on a line of 64; six: between two.
-    s.place(2, "hhou", 0, Default::default(), ray(20.0, -40.0), down);
-    s.place(2, "htow", 0, Default::default(), ray(-250.0, 10.0), down);
+    s.place_step(true, false, 2, "hhou", 0, Default::default(), ray(20.0, -40.0), down);
+    s.place_step(true, false, 2, "htow", 0, Default::default(), ray(-250.0, 10.0), down);
     assert_eq!(at(&s), [(0.0, -64.0), (-224.0, 32.0)]);
     // On another, on the map's edge: refused, said, nothing to undo of it.
-    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(70.0, -60.0), down)).contains("building is in the way"));
-    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(450.0, 450.0), down)).contains("ground"));
+    assert!(said(&s.place_step(true, false, 2, "hhou", 0, Default::default(), ray(70.0, -60.0), down)).contains("building is in the way"));
+    assert!(said(&s.place_step(true, false, 2, "hhou", 0, Default::default(), ray(450.0, 450.0), down)).contains("ground"));
     let n = at(&s).len();
     assert_eq!(n, 2);
     // Side by side it stands; a unit anywhere.
-    s.place(2, "hhou", 0, Default::default(), ray(130.0, -60.0), down);
-    s.place(2, "hfoo", 0, Default::default(), ray(301.0, 7.0), down);
+    s.place_step(true, false, 2, "hhou", 0, Default::default(), ray(130.0, -60.0), down);
+    s.place_step(true, false, 2, "hfoo", 0, Default::default(), ray(301.0, 7.0), down);
     assert_eq!(at(&s)[n..], [(128.0, -64.0), (301.0, 7.0)]);
     // Dragged with the footman over the first house: they stay where there
     // last was room, and past it go on; the footman as far as the house.
     let both = [(1, n as u32), (1, n as u32 + 1)];
-    s.group_move(true, &both, ray(128.0, -64.0), down);
-    s.group_move(false, &both, ray(200.0, -64.0), down);
+    s.group_move(true, &both, ray(128.0, -64.0), down, false);
+    s.group_move(false, &both, ray(200.0, -64.0), down, false);
     assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
-    assert!(said(&s.group_move(false, &both, ray(60.0, -64.0), down)).contains("building is in the way"));
+    assert!(said(&s.group_move(false, &both, ray(60.0, -64.0), down, false)).contains("building is in the way"));
     assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
-    s.group_move(false, &both, ray(128.0, 70.0), down);
+    s.group_move(false, &both, ray(128.0, 70.0), down, false);
     assert_eq!(at(&s)[n..], [(128.0, 64.0), (301.0, 135.0)]);
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s)[n..], [(128.0, -64.0), (301.0, 7.0)]);
     // A doodad with a footprint: on the grid, not on a building; nor a
     // building on it.
-    assert!(said(&s.place(0, "LTrc", 0, Default::default(), ray(0.0, -64.0), down)).contains("building"));
-    s.place(0, "LTrc", 0, Default::default(), ray(10.0, 180.0), down);
+    assert!(said(&s.place_step(true, false, 0, "LTrc", 0, Default::default(), ray(0.0, -64.0), down)).contains("building"));
+    s.place_step(true, false, 0, "LTrc", 0, Default::default(), ray(10.0, 180.0), down);
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[0].placement.x, d[0].placement.y), (1, 0.0, 192.0));
-    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(0.0, 192.0), down)).contains("doodad"));
+    assert!(said(&s.place_step(true, false, 2, "hhou", 0, Default::default(), ray(0.0, 192.0), down)).contains("doodad"));
     // Pasted where it's taken: refused; where it's free, on the grid.
     s.copy(&[(1, 0)]);
     let before = at(&s).len();
-    assert!(said(&s.paste(ray(3.0, -60.0), down)).contains("building"));
+    assert!(said(&s.paste(ray(3.0, -60.0), down, false)).contains("building"));
     assert_eq!(at(&s).len(), before);
-    s.paste(ray(3.0, -190.0), down);
+    s.paste(ray(3.0, -190.0), down, false);
     assert_eq!(at(&s)[before], (0.0, -192.0));
 }
 
@@ -1804,26 +1804,127 @@ fn a_start_location_put_moved_and_the_players_start_with_it() {
     // A new map's: Player 1's, in the middle.
     assert_eq!((starts(&s), players(&s)), (vec![(0, 0.0, -256.0)], vec![(0, 0.0, -256.0)]));
     // Player 1's put elsewhere: the one it has, moved.
-    s.place(2, "sloc", 0, Default::default(), ray(500.0, 10.0), down);
+    s.place_step(true, false, 2, "sloc", 0, Default::default(), ray(500.0, 10.0), down);
     assert_eq!((starts(&s), players(&s)), (vec![(0, 512.0, 0.0)], vec![(0, 512.0, 0.0)]));
     // Player 3's: a new one, the player with it; one undo.
-    assert!(said(&s.place(2, "sloc", 2, Default::default(), ray(-640.0, 128.0), down)).contains("Player 3"));
+    assert!(said(&s.place_step(true, false, 2, "sloc", 2, Default::default(), ray(-640.0, 128.0), down)).contains("Player 3"));
     assert_eq!((starts(&s).len(), players(&s)), (2, vec![(0, 512.0, 0.0), (2, -640.0, 128.0)]));
     s.undo(false);
     assert_eq!((starts(&s).len(), players(&s).len()), (1, 1));
     s.undo(true);
     assert_eq!((starts(&s).len(), players(&s).len()), (2, 2));
     // Dragged: the player starts there, once undone where it did.
-    s.group_move(true, &[(1, 1)], ray(-640.0, 128.0), down);
-    s.group_move(false, &[(1, 1)], ray(-512.0, 128.0), down);
+    s.group_move(true, &[(1, 1)], ray(-640.0, 128.0), down, false);
+    s.group_move(false, &[(1, 1)], ray(-512.0, 128.0), down, false);
     s.stroke_end();
     assert_eq!(players(&s)[1], (2, -512.0, 128.0));
     s.undo(false);
     assert_eq!(players(&s)[1], (2, -640.0, 128.0));
     // Not a neutral player's.
-    assert!(said(&s.place(2, "sloc", 15, Default::default(), ray(0.0, 0.0), down)).contains("Player 1 to 12"));
+    assert!(said(&s.place_step(true, false, 2, "sloc", 15, Default::default(), ray(0.0, 0.0), down)).contains("Player 1 to 12"));
     assert_eq!(starts(&s).len(), 2);
     save(&mut s);
     let info = w3i_rs::parse(&std::fs::read(dir.path().join("map/war3map.w3i")).unwrap()).unwrap();
     assert_eq!((info.players[1].number, info.players[1].start_x), (2, -640.0));
+}
+
+#[test]
+fn doodads_not_on_each_other_and_placed_by_a_stroke() {
+    let dir = TestDir::new("session-stroke");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let plain = t.points[0].clone();
+    (t.width, t.height, t.offset_x, t.offset_y) = (17, 17, -1024.0, -1024.0);
+    t.points = vec![plain; 17 * 17];
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "pathTex"], &["LTrc", "Doodads\\Rock", "1", "Four.tga"], &["LTfl", "Doodads\\Flower", "1", "_"]]));
+    dir.write("map/Units/DestructableData.slk", &testdir::slk(&[&["DestructableID", "file", "numVar", "pathTex"], &["LTlt", "Doodads\\Tree", "1", "Four.tga"]]));
+    dir.write("map/Four.tga", &testdir::tga(4, 4, |_, _| [255; 4]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let ray = |x: f32, y: f32| [(x + 1024.0) / 128.0, (y + 1024.0) / 128.0, 10.0];
+    let said = |m: &[ServerMsg]| m.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
+    let at = |s: &Session| s.placed.doodads.as_ref().map_or(Vec::new(), |d| d.doodads.iter().map(|d| (d.placement.x, d.placement.y)).collect::<Vec<_>>());
+    let none = Random::default();
+    // Held and moved far in one step: a tree at every free spot, the
+    // cells of one touching the next's; one undo.
+    s.place_step(true, false, 1, "LTlt", 0, none, ray(-500.0, 0.0), down);
+    s.place_step(false, false, 1, "LTlt", 0, none, ray(-440.0, 0.0), down);
+    assert_eq!(at(&s), [(-512.0, 0.0)], "no room yet");
+    assert!(s.footprints_msg().is_none(), "not while it's held");
+    s.place_step(false, false, 1, "LTlt", 0, none, ray(0.0, 0.0), down);
+    assert_eq!(at(&s), [(-512.0, 0.0), (-384.0, 0.0), (-256.0, 0.0), (-128.0, 0.0), (0.0, 0.0)]);
+    s.stroke_end();
+    let numbers: Vec<i32> = s.placed.doodads.as_ref().unwrap().doodads.iter().map(|d| d.number).collect();
+    assert_eq!(numbers, [0, 1, 2, 3, 4]);
+    // What they cover, told once it's done.
+    let Some(ServerMsg::Footprints { destructables, .. }) = s.footprints_msg() else { panic!() };
+    assert_eq!(destructables.data.iter().filter(|c| **c & crate::pathing::DOODAD != 0).count(), 5 * 16);
+    assert!(s.footprints_msg().is_none(), "nothing changed since");
+    s.undo(false);
+    assert_eq!(at(&s), []);
+    s.undo(true);
+    assert_eq!(at(&s).len(), 5);
+    // A rock on a tree: no; with Shift held it may, but not right on it.
+    assert!(said(&s.place_step(true, false, 0, "LTrc", 0, none, ray(64.0, 0.0), down)).contains("with Shift"));
+    assert!(said(&s.place_step(true, true, 0, "LTrc", 0, none, ray(10.0, 0.0), down)).contains("right there"));
+    let spot = s.place_spot(false, 0, "LTrc", ray(64.0, 0.0), down);
+    assert_eq!((spot.x, spot.y, spot.width, spot.height, spot.cells.len()), (32, 30, 4, 4, 16));
+    assert!(!spot.why.is_empty());
+    assert_eq!(s.place_spot(true, 0, "LTrc", ray(64.0, 0.0), down).why, "");
+    s.place_step(true, true, 0, "LTrc", 0, none, ray(64.0, 0.0), down);
+    s.stroke_end();
+    assert_eq!(at(&s)[5], (64.0, 0.0));
+    // It stays there, on the trees: only moved is it asked, with those it
+    // stands on; its height set and undone.
+    s.group_move(true, &[(0, 5)], ray(64.0, 0.0), down, false);
+    assert!(said(&s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, false)).contains("in the way"));
+    assert_eq!(at(&s)[5], (64.0, 0.0));
+    s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, true);
+    assert_eq!(at(&s)[5], (-64.0, 0.0));
+    s.group_move(false, &[(0, 5)], ray(300.0, 0.0), down, false);
+    s.stroke_end();
+    assert_eq!(at(&s)[5], (320.0, 0.0));
+    // Pasted onto others: the same.
+    s.copy(&[(0, 5)]);
+    assert!(said(&s.paste(ray(64.0, 0.0), down, false)).contains("in the way"));
+    s.paste(ray(64.0, 0.0), down, true);
+    assert_eq!(at(&s)[6], (64.0, 0.0));
+    // The first refused, the stroke goes on to where there's room: its own undo.
+    s.place_step(true, false, 1, "LTlt", 0, none, ray(0.0, 0.0), down);
+    s.place_step(false, false, 1, "LTlt", 0, none, ray(0.0, 200.0), down);
+    s.stroke_end();
+    assert_eq!(at(&s)[7..], [(0.0, 128.0)]);
+    s.undo(false);
+    assert_eq!(at(&s).len(), 7);
+    // Without a footprint: a cell apart from the stroke's own, on the ground.
+    assert_eq!(s.place_spot(false, 0, "LTfl", ray(0.0, 500.0), down).width, 0);
+    s.place_step(true, false, 0, "LTfl", 0, none, ray(-300.0, 500.0), down);
+    s.place_step(false, false, 0, "LTfl", 0, none, ray(-44.0, 500.0), down);
+    s.stroke_end();
+    assert_eq!(at(&s)[7..], [(-300.0, 500.0), (-172.0, 500.0), (-44.0, 500.0)]);
+}
+
+#[test]
+fn a_field_set_for_all_the_things_picked() {
+    let dir = TestDir::new("session-several");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    for x in [0.5, 1.5] {
+        s.place_step(true, false, 0, "LTrc", 0, Default::default(), [x, 0.5, 10.0], down);
+        s.stroke_end();
+    }
+    let n = s.placed.doodads.as_ref().unwrap().doodads.len() as u32;
+    let both = [(0, n - 2), (0, n - 1)];
+    let heights = |s: &Session| both.map(|(_, i)| s.placed.doodads.as_ref().unwrap().doodads[i as usize].placement.z);
+    let before = heights(&s);
+    s.thing_set(&both, "z", 300.0);
+    assert_eq!(heights(&s), [300.0; 2]);
+    s.undo(false);
+    assert_eq!(heights(&s), before, "one undo");
 }

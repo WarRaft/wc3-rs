@@ -179,7 +179,7 @@ fn read<'a>(game: &Game, textures: &'a mut Textures, path: &str) -> Option<&'a (
 
 /// The nearest quarter turn of a thing's angle (radians), its pathing
 /// texture a quarter on.
-fn quarter(angle: f32) -> i64 {
+pub(crate) fn quarter(angle: f32) -> i64 {
     (((angle.to_degrees() + 90.0) / 90.0).round() as i64).rem_euclid(4) * 90
 }
 
@@ -271,6 +271,21 @@ impl Footprint {
         (on(x, t.offset_x, w), on(y, t.offset_y, h))
     }
 
+    /// The cells it covers at `(x, y)` as a picture: its left and bottom
+    /// cell, width, height, 1 where it does; none covering nothing.
+    pub fn picture(&self, t: &Terrain, x: f32, y: f32) -> Option<(u32, u32, u32, u32, Vec<u8>)> {
+        let w = size(t).0.max(1);
+        let cells: Vec<(usize, usize)> = self.cells(t, x, y).into_iter().map(|c| (c % w, c / w)).collect();
+        let (l, r) = (cells.iter().map(|c| c.0).min()?, cells.iter().map(|c| c.0).max()?);
+        let (b, top) = (cells.iter().map(|c| c.1).min()?, cells.iter().map(|c| c.1).max()?);
+        let (pw, ph) = (r - l + 1, top - b + 1);
+        let mut out = vec![0; pw * ph];
+        for (x, y) in cells {
+            out[(y - b) * pw + x - l] = 1;
+        }
+        Some((l as u32, b as u32, pw as u32, ph as u32, out))
+    }
+
     /// The pathing cells of `t` it covers at `(x, y)`: those of any colour,
     /// as World Editor asks when two meet (0x5337A0).
     fn cells(&self, t: &Terrain, x: f32, y: f32) -> Vec<usize> {
@@ -297,9 +312,20 @@ fn size(t: &Terrain) -> (usize, usize) {
 #[derive(Debug, Clone)]
 pub struct Room {
     ground: Vec<u8>,
-    /// By a building (1), by a doodad or a destructable (2).
+    /// By a building ([`BUILDING`]), by a doodad or a destructable
+    /// ([`DOODAD`]).
     taken: Vec<u8>,
+    /// Where the doodads and destructables with a footprint stand.
+    centres: Vec<(f32, f32)>,
 }
+
+/// What a cell is taken by ([`Room`], [`Room::footprints`]).
+pub const BUILDING: u8 = 0x10;
+pub const DOODAD: u8 = 0x20;
+
+/// With Shift held World Editor lets a doodad with a footprint onto
+/// others, but not this near to one's middle (worldedit.exe 0x534880).
+const CLOSE: f32 = 25.6;
 
 impl Room {
     /// The room on `ground` (the terrain's own pathing, nothing on it)
@@ -308,14 +334,13 @@ impl Room {
     pub fn new(game: &Game, t: &Terrain, types: &Types, files: &Files, ground: Vec<u8>, without: &[(u8, u32)]) -> Room {
         use w3abdhqtu_rs::Kind;
         let mut taken = vec![0; ground.len()];
+        let mut centres = Vec::new();
         let mut known: std::collections::HashMap<(String, i64, bool), Option<Footprint>> = Default::default();
         let mut take = |kind: Kind, p: &doo_rs::Placement, dead: bool| {
             let id = p.id.to_string();
             let print = known.entry((id.clone(), quarter(p.angle), dead)).or_insert_with(|| Footprint::of(game, types, kind, &id, p.angle, dead));
             if let Some(f) = print {
-                for c in f.cells(t, p.x, p.y) {
-                    taken[c] |= if f.building { 1 } else { 2 };
-                }
+                mark(&mut taken, &mut centres, t, f, p.x, p.y);
             }
         };
         let without: std::collections::HashSet<_> = without.iter().copied().collect();
@@ -331,22 +356,52 @@ impl Room {
                 take(Kind::Unit, &u.placement, false);
             }
         }
-        Room { ground, taken }
+        Room { ground, taken, centres }
     }
 
-    /// Why `f` can't stand at `(x, y)`; none when it can. A building is on
-    /// nothing with a footprint, and nothing with one on a building: doodads
-    /// and destructables stand on each other as they're put.
-    pub fn blocked(&self, t: &Terrain, f: &Footprint, x: f32, y: f32) -> Option<&'static str> {
+    /// `f` put at `(x, y)`: what's there is taken.
+    pub fn take(&mut self, t: &Terrain, f: &Footprint, x: f32, y: f32) {
+        mark(&mut self.taken, &mut self.centres, t, f, x, y);
+    }
+
+    /// The cells the footprints cover: [`BUILDING`], [`DOODAD`].
+    pub fn footprints(&self) -> &[u8] {
+        &self.taken
+    }
+
+    /// Why `f` can't stand at `(x, y)`; none when it can. Nothing with a
+    /// footprint stands on another's, as in World Editor: but a doodad or a
+    /// destructable on one of those with Shift held (`close`), when their
+    /// middles aren't on each other.
+    pub fn blocked(&self, t: &Terrain, f: &Footprint, x: f32, y: f32, close: bool) -> Option<&'static str> {
         let cells = f.cells(t, x, y);
         let on = |bits: u8| cells.iter().any(|&c| self.taken.get(c).is_some_and(|v| v & bits != 0));
-        if on(1) {
+        if on(BUILDING) {
             return Some("Can't stand here: a building is in the way.");
         }
-        if f.building && on(2) {
+        if f.building && on(DOODAD) {
             return Some("The building can't stand here: a doodad or a destructable is in the way.");
         }
+        if !f.building && f.texture.is_some() {
+            if close && self.centres.iter().any(|c| (c.0 - x).hypot(c.1 - y) < CLOSE) {
+                return Some("Can't stand here: another one is right there.");
+            }
+            if !close && on(DOODAD) {
+                return Some("Can't stand here: a doodad or a destructable is in the way (with Shift held it can).");
+            }
+        }
         cells.iter().any(|&c| self.ground.get(c).is_some_and(|v| v & f.prevented != 0)).then_some("The building can't stand here: the ground doesn't allow it.")
+    }
+}
+
+fn mark(taken: &mut [u8], centres: &mut Vec<(f32, f32)>, t: &Terrain, f: &Footprint, x: f32, y: f32) {
+    for c in f.cells(t, x, y) {
+        if let Some(cell) = taken.get_mut(c) {
+            *cell |= if f.building { BUILDING } else { DOODAD };
+        }
+    }
+    if !f.building && f.texture.is_some() {
+        centres.push((x, y));
     }
 }
 

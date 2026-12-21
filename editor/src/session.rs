@@ -97,6 +97,13 @@ pub struct Session {
     group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
     /// The drag's things' footprints, and the room among the others.
     group_room: Option<(Vec<Option<crate::pathing::Footprint>>, Option<crate::pathing::Room>)>,
+    /// The room as it is now, kept while nothing of it changes (asked at
+    /// every move of the mouse).
+    place_room: Option<crate::pathing::Room>,
+    /// The stroke that places things, while the button is held.
+    place_stroke: Option<PlaceStroke>,
+    /// Whether what's placed changed since the page was told what it covers.
+    footprints_stale: bool,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
@@ -129,6 +136,15 @@ fn on_grid(t: &w3e_rs::Terrain, prints: &[Option<crate::pathing::Footprint>], fr
 /// A player's slot as World Editor gives a new one, starting at `(x, y)`.
 fn new_player(number: i32, x: f32, y: f32) -> w3i_rs::Player {
     w3i_rs::Player { number, kind: 1, race: 0, fixed_start: 0, name: format!("Player {}", number + 1), start_x: x, start_y: y, ..Default::default() }
+}
+
+/// A stroke that places things: those it made of `war3map.doo` (the next
+/// don't lie on them), where all of them stand, where the mouse was.
+#[derive(Debug, Clone, Default)]
+struct PlaceStroke {
+    made: Vec<u32>,
+    spots: Vec<(f32, f32)>,
+    last: (f32, f32),
 }
 
 /// What a thing is put on by the mouse.
@@ -266,6 +282,9 @@ impl Session {
             group_shifted: None,
             group_drag: None,
             group_room: None,
+            place_room: None,
+            place_stroke: None,
+            footprints_stale: false,
             thing_drag: None,
             constants: [None, None],
         };
@@ -645,6 +664,8 @@ impl Session {
     /// models and textures the page hasn't (`Objects`), then where each
     /// stands (`Instances`).
     fn place_objects(&mut self) -> Vec<ServerMsg> {
+        self.place_room = None;
+        self.footprints_stale = true;
         // (Not as the map opens: it's left as it is.)
         if self.sent.is_some() {
             self.starts_follow();
@@ -764,6 +785,7 @@ impl Session {
         self.edits.end();
         self.group_drag = None;
         self.group_room = None;
+        self.place_stroke = None;
         self.group_shifted = None;
         self.thing_drag = None;
         let mut out = Vec::new();
@@ -1533,11 +1555,17 @@ impl Session {
     }
 
     /// What the destructables lay when they stand (not in
-    /// `war3map.wpm`), at the pathing's size.
+    /// `war3map.wpm`), at the pathing's size, and which cells the things'
+    /// footprints cover (`pathing::BUILDING`, `DOODAD`).
     fn destructables_pathing(&self) -> crate::overlays::Grid {
         let Some(types) = self.types.as_ref() else { return Default::default() };
         let (w, h) = ((self.terrain.width.saturating_sub(1)) * 4, (self.terrain.height.saturating_sub(1)) * 4);
-        crate::overlays::Grid { width: w, height: h, data: crate::pathing::destructables(&self.game, &self.terrain, types, &self.placed) }
+        let mut data = crate::pathing::destructables(&self.game, &self.terrain, types, &self.placed);
+        let room = crate::pathing::Room::new(&self.game, &self.terrain, types, &self.placed, vec![0; data.len()], &[]);
+        for (cell, taken) in data.iter_mut().zip(room.footprints()) {
+            *cell |= taken;
+        }
+        crate::overlays::Grid { width: w, height: h, data }
     }
 
     /// The minimap's picture (`war3mapMap.blp`, `crate::minimap`): the
@@ -1631,9 +1659,34 @@ impl Session {
         let empty = crate::placed::Objects::default();
         let objects = self.objects.as_ref().unwrap_or(&empty);
         let mut o = crate::overlays::Overlays::load(&self.terrain, &draw, objects, &self.placed, self.info.as_ref(), minimap);
+        o.pathing = self.pathing_now();
         o.destructables = self.destructables_pathing();
+        self.place_room = None;
+        self.footprints_stale = false;
         self.overlays = Some(o.clone());
         o
+    }
+
+    /// The pathing as a save writes it: made of what's placed now, what a
+    /// brush painted over it.
+    fn pathing_now(&mut self) -> crate::overlays::Grid {
+        let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) else {
+            return self.placed.pathing.as_ref().map(|p| crate::overlays::Grid { width: p.width, height: p.height, data: p.cells.clone() }).unwrap_or_default();
+        };
+        let manual = crate::pathing::Manual::of(before, painted);
+        let mut now = self.made_pathing();
+        manual.apply(&mut now);
+        crate::overlays::Grid { width: now.width, height: now.height, data: now.cells }
+    }
+
+    /// What's placed having changed: the pathing with it, what the things
+    /// cover; none while the mouse is still at it, or when nothing did.
+    pub fn footprints_msg(&mut self) -> Option<ServerMsg> {
+        let busy = self.place_stroke.is_some() || self.group_drag.is_some() || self.group_shifted.is_some() || self.thing_drag.is_some();
+        if busy || self.drawn.is_none() || !std::mem::take(&mut self.footprints_stale) {
+            return None;
+        }
+        Some(ServerMsg::Footprints { pathing: self.pathing_now(), destructables: self.destructables_pathing() })
     }
 
     /// A region edit: its state recorded for undo (`start`), `change`
@@ -3086,72 +3139,200 @@ impl Session {
         (((wanted + quarter / 2.0) / quarter).floor().rem_euclid(4.0)) * quarter
     }
 
-    /// A thing of type `id` (`kind`: 0 doodad, 1 destructable, 2 unit, 3
-    /// item) placed where the ray meets the ground (or what it stands or lies on,
-    /// `On`), facing 270° as World
+    /// A step of a stroke that places things of type `id` (`kind`: 0
+    /// doodad, 1 destructable, 2 unit, 3 item): the button down (`start`)
+    /// puts one where the ray meets the ground (or what it stands or lies on,
+    /// `On`), the mouse moved with it held one at every free spot on the way
+    /// since the last step, all of it one undo. Facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
-    /// of its type's, by chance. What has a footprint on the grid, and a
-    /// building only where there's room ([`room`](Self::room)). A doodad or destructable as the doodad
-    /// palette's `random` buttons say (`Random`): facing anywhere, scaled
-    /// by chance between its type's `minScale` and `maxScale` (where its
-    /// `canPlaceRandScale` isn't 0; else, and without the buttons, its
-    /// `defScale`); its `fixedRot` kept all the same.
-    pub fn place(&mut self, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    /// of its type's, by chance. What has a footprint goes on the grid, and
+    /// only where there's room ([`room`](Self::room); `close`: Shift
+    /// held); what has none [`apart`](Self::apart) from the stroke's others. A
+    /// doodad or destructable as the doodad palette's `random` buttons say
+    /// (`Random`): facing anywhere, scaled by chance between its type's
+    /// `minScale` and `maxScale` (where its `canPlaceRandScale` isn't 0;
+    /// else, and without the buttons, its `defScale`); its `fixedRot` kept
+    /// all the same.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place_step(&mut self, start: bool, close: bool, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+        /// How far apart the spots tried on the way are.
+        const STEP: f32 = 32.0;
+        let done = |s: &mut Self, why: &str| vec![ServerMsg::State(s.state(why.into()))];
         let file = if kind < 2 { 0 } else { 1 };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let walked = self.types.as_ref().and_then(|t| t.number(k, id, "walkable")).is_some_and(|v| v != 0.0);
-        let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&[]) };
-        let Some([x, y, z]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
-        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return vec![ServerMsg::State(self.state(format!("{id} isn't a type id")))] };
-        let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
-        let variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
-        let mut angle = 270f32.to_radians();
-        let mut scale = [1.0; 3];
-        if file == 0 {
-            let wanted = if random.rotation { chance() * std::f32::consts::TAU } else { angle };
-            angle = self.doodad_facing(k, id, wanted);
-            let types = self.types.as_ref().expect("loaded");
-            let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
-            let (low, high) = (low.min(high), low.max(high));
-            let by_chance = low + (high - low) * chance();
-            // Its own size: a doodad's `defScale` (a destructable has
-            // none); by chance only where its type allows it.
-            let own = types.number(k, id, "defScale").unwrap_or(1.0);
-            let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
-            scale = match if allowed { random.scale } else { Scale::Fixed } {
-                Scale::Fixed => [own; 3],
-                Scale::Symmetric => [by_chance; 3],
-                Scale::Z => [1.0, 1.0, by_chance],
-                Scale::Xy => [by_chance, by_chance, 1.0],
-            };
+        // (A stroke all of which was refused goes on as one.)
+        let going = if start { None } else { self.place_stroke.clone() };
+        let start_location = id == crate::placed::START_LOCATION;
+        if !start && start_location {
+            return done(self, "");
         }
-        let (mut x, mut y, mut z) = (x, y, z);
-        if let Some(f) = if kind == 3 { None } else { self.footprint(file, id, angle) } {
-            (x, y) = f.snap(&self.terrain, x, y);
-            z = if file == 0 && !walked { self.surface_z(x, y, Some(z), &[]) } else { self.ground_z(x, y) }.unwrap_or(z);
-            if let Some(why) = self.room(&[]).blocked(&self.terrain, &f, x, y) {
-                return vec![ServerMsg::State(self.state(why.into()))];
+        let mut stroke = going.clone().unwrap_or_default();
+        let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&stroke.made) };
+        let Some([x, y, z]) = self.place_point(on, origin, dir) else { return done(self, "") };
+        let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return done(self, &format!("{id} isn't a type id")) };
+        // Where to try: here, or all the way here.
+        let spots: Vec<(f32, f32, Option<f32>)> = match &going {
+            None => vec![(x, y, Some(z))],
+            Some(s) => {
+                let (dx, dy) = (x - s.last.0, y - s.last.1);
+                let n = (dx.hypot(dy) / STEP).ceil().clamp(1.0, 1024.0) as u32;
+                (1..=n).map(|i| i as f32 / n as f32).map(|t| (s.last.0 + dx * t, s.last.1 + dy * t, None)).collect()
             }
+        };
+        stroke.last = (x, y);
+        let apart = self.apart(k, id);
+        let mut prints: [Option<Option<crate::pathing::Footprint>>; 4] = Default::default();
+        let mut room = None;
+        let mut made: Vec<doo_rs::Placement> = Vec::new();
+        let mut why = "";
+        for (x, y, z) in spots {
+            let (angle, scale) = self.placed_so(file, k, id, random);
+            let quarter = (crate::pathing::quarter(angle) / 90) as usize % 4;
+            if prints[quarter].is_none() {
+                prints[quarter] = Some(if kind == 3 { None } else { self.footprint(file, id, angle) });
+            }
+            let (mut x, mut y) = (x, y);
+            let mut taken = None;
+            if let Some(Some(f)) = &prints[quarter] {
+                (x, y) = f.snap(&self.terrain, x, y);
+                if stroke.spots.contains(&(x, y)) {
+                    continue;
+                }
+                if room.is_none() {
+                    room = Some(match self.place_room.take() {
+                        Some(room) => room,
+                        None => self.room(&[]),
+                    });
+                }
+                if let Some(no) = room.as_ref().and_then(|r| r.blocked(&self.terrain, f, x, y, close)) {
+                    why = no;
+                    continue;
+                }
+                taken = Some(f);
+            } else if stroke.spots.iter().any(|s| (s.0 - x).hypot(s.1 - y) < apart) {
+                continue;
+            }
+            let height = if file == 0 && !walked { self.surface_z(x, y, z, &stroke.made) } else { self.ground_z(x, y) };
+            // (Without a footprint: where the ray met it.)
+            let z = if taken.is_none() { z.or(height) } else { height.or(z) }.unwrap_or(0.0);
+            if start_location {
+                self.place_room = room;
+                return self.place_start(player, [x, y, z]);
+            }
+            if let (Some(f), Some(room)) = (taken, room.as_mut()) {
+                room.take(&self.terrain, f, x, y);
+            }
+            stroke.spots.push((x, y));
+            let mut p = doo_rs::Placement::new(code, x, y);
+            (p.z, p.angle) = (z, angle);
+            if file == 0 {
+                let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
+                p.variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
+                p.scale = scale;
+            }
+            made.push(p);
         }
-        if id == crate::placed::START_LOCATION {
-            return self.place_start(player, [x, y, z]);
+        if made.is_empty() {
+            self.place_room = room;
+            self.place_stroke = Some(stroke);
+            // (On the way it's not said: there's room further on.)
+            return done(self, if start { why } else { "" });
         }
-        self.things_edit(file, |files| {
+        let first = going.is_none_or(|s| s.spots.is_empty());
+        if file == 0 {
+            let from = self.placed.doodads.as_ref().map_or(0, |d| d.doodads.len()) as u32;
+            stroke.made.extend(from..from + made.len() as u32);
+        }
+        let put = |files: &mut crate::placed::Files| {
             if file == 0 {
                 let list = &mut files.doodads.as_mut().unwrap().doodads;
-                let mut placement = doo_rs::Placement::new(code, x, y);
-                (placement.z, placement.angle, placement.variation, placement.scale) = (z, angle, variation, scale);
                 let number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
-                list.push(doo_rs::Doodad { placement, flags: 2, life: 100, item_table: -1, item_sets: Vec::new(), number, reforged: Default::default() });
+                list.extend(made.into_iter().zip(number..).map(|(placement, number)| doo_rs::Doodad { placement, flags: 2, life: 100, item_table: -1, item_sets: Vec::new(), number, reforged: Default::default() }));
             } else {
                 let list = &mut files.units.as_mut().unwrap().units;
-                let mut unit = doo_rs::Unit::new(code, x, y, if kind == 3 { 15 } else { player });
-                (unit.placement.z, unit.placement.angle) = (z, angle);
-                unit.number = list.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
-                list.push(unit);
+                let number = list.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
+                list.extend(made.into_iter().zip(number..).map(|(p, number)| {
+                    let mut unit = doo_rs::Unit::new(code, p.x, p.y, if kind == 3 { 15 } else { player });
+                    (unit.placement.z, unit.placement.angle, unit.number) = (p.z, p.angle, number);
+                    unit
+                }));
             }
             Ok(())
-        })
+        };
+        let out = if first {
+            self.things_edit(file, put)
+        } else {
+            let _: Result<(), String> = put(&mut self.placed);
+            let mut out = self.place_objects();
+            out.push(ServerMsg::State(self.state(String::new())));
+            out
+        };
+        self.place_room = room;
+        self.place_stroke = Some(stroke);
+        out
+    }
+
+    /// How a thing of type `id` is placed: its facing, a doodad's scale.
+    fn placed_so(&mut self, file: u8, k: w3abdhqtu_rs::Kind, id: &str, random: Random) -> (f32, [f32; 3]) {
+        let angle = 270f32.to_radians();
+        if file != 0 {
+            return (angle, [1.0; 3]);
+        }
+        let wanted = if random.rotation { chance() * std::f32::consts::TAU } else { angle };
+        let angle = self.doodad_facing(k, id, wanted);
+        let types = self.types.as_ref().expect("loaded");
+        let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
+        let (low, high) = (low.min(high), low.max(high));
+        let by_chance = low + (high - low) * chance();
+        // Its own size: a doodad's `defScale` (a destructable has
+        // none); by chance only where its type allows it.
+        let own = types.number(k, id, "defScale").unwrap_or(1.0);
+        let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
+        let scale = match if allowed { random.scale } else { Scale::Fixed } {
+            Scale::Fixed => [own; 3],
+            Scale::Symmetric => [by_chance; 3],
+            Scale::Z => [1.0, 1.0, by_chance],
+            Scale::Xy => [by_chance, by_chance, 1.0],
+        };
+        (angle, scale)
+    }
+
+    /// How far from each other a stroke puts things without a footprint: a
+    /// unit the width of its `collision` (64 at least), the rest a
+    /// terrain cell.
+    fn apart(&self, k: w3abdhqtu_rs::Kind, id: &str) -> f32 {
+        match k {
+            w3abdhqtu_rs::Kind::Unit => self.types.as_ref().and_then(|t| t.number(k, id, "collision")).map_or(64.0, |c| (c * 2.0).max(64.0)),
+            _ => 128.0,
+        }
+    }
+
+    /// The cells a thing of type `id` placed where the ray meets the ground
+    /// would cover (facing as it's placed without chance), and why it can't
+    /// stand there; none for what has no footprint.
+    pub fn place_spot(&mut self, close: bool, kind: u8, id: &str, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
+        let file = if kind < 2 { 0 } else { 1 };
+        let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
+        let mut out = crate::protocol::SpotMsg::default();
+        if kind == 3 || self.drawn.is_none() {
+            return out;
+        }
+        let (angle, _) = self.placed_so(file, k, id, Random::default());
+        let Some(f) = self.footprint(file, id, angle) else { return out };
+        let walked = self.types.as_ref().and_then(|t| t.number(k, id, "walkable")).is_some_and(|v| v != 0.0);
+        let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&[]) };
+        let Some([x, y, _]) = self.place_point(on, origin, dir) else { return out };
+        let (x, y) = f.snap(&self.terrain, x, y);
+        let Some((left, bottom, width, height, cells)) = f.picture(&self.terrain, x, y) else { return out };
+        let room = match self.place_room.take() {
+            Some(room) => room,
+            None => self.room(&[]),
+        };
+        out.why = room.blocked(&self.terrain, &f, x, y, close).unwrap_or_default().into();
+        self.place_room = Some(room);
+        (out.x, out.y, out.width, out.height, out.cells) = (left, bottom, width, height, cells);
+        out
     }
 
     /// `player`'s start location put at `at`: the one it has moved there (a
@@ -3240,8 +3421,9 @@ impl Session {
     /// the ground and each as far from it as it was (a doodad as far over
     /// what it lies on there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
-    /// they are. On the grid and only where there's room, as when moved.
-    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    /// they are. On the grid and only where there's room, as when moved
+    /// (`close`: Shift held).
+    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], close: bool) -> Vec<ServerMsg> {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
@@ -3266,7 +3448,7 @@ impl Session {
         let to = on_grid(&self.terrain, &prints, &from, (x - mx, y - my));
         if prints.iter().any(Option::is_some) {
             let room = self.room(&[]);
-            if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y)) {
+            if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, close)) {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
@@ -3427,9 +3609,10 @@ impl Session {
     /// ground from where the drag's first (`start`) met it; a doodad as far
     /// over what it lies on as it was ([`lift`](Self::lift)). What has a
     /// footprint goes on the grid, the rest as far as the first of those
-    /// ([`on_grid`]); where a building has no room they stay where they
-    /// last had it. One undo for the drag.
-    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    /// ([`on_grid`]); where one has no room (`close`: Shift held) they stay
+    /// where they last had it: moved less than the grid, that's where they
+    /// were, on others or not. One undo for the drag.
+    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3], close: bool) -> Vec<ServerMsg> {
         // With a doodad among them, over what doodads lie on.
         let without = doodads_of(things);
         let on = if without.is_empty() { On::Platform } else { On::Surface(&without) };
@@ -3458,7 +3641,7 @@ impl Session {
         let mut said = String::new();
         if let Some((prints, room)) = &self.group_room {
             to = on_grid(&self.terrain, prints, &from, (x - fx, y - fy));
-            let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y)));
+            let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, close)));
             if let Some(why) = why {
                 if !start {
                     return vec![ServerMsg::State(self.state(why.into()))];
@@ -3636,7 +3819,7 @@ impl Session {
         {
             (x, y) = f.snap(&self.terrain, x, y);
             z = if matches!(on, On::Surface(_)) { self.surface_z(x, y, Some(z), &[index]) } else { self.ground_z(x, y) }.unwrap_or(z);
-            if let Some(why) = self.room(&[(file, index)]).blocked(&self.terrain, &f, x, y) {
+            if let Some(why) = self.room(&[(file, index)]).blocked(&self.terrain, &f, x, y, false) {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
@@ -3791,13 +3974,14 @@ impl Session {
         Some(out)
     }
 
-    /// Thing `index` of `file`'s list `field` ([`thing`](Self::thing)'s
-    /// texts) set from `value`, as that text writes it; an undo. Said and
+    /// The things' list `field` ([`thing`](Self::thing)'s texts) set from
+    /// `value`, as that text writes it, of those that have it; an undo. Said and
     /// not set when it doesn't read: an id not of four characters, a
     /// level under 1, a set's chances over 100.
-    pub fn thing_set_text(&mut self, file: u8, index: u32, field: &str, value: &str) -> Vec<ServerMsg> {
-        let has = field != "random_groups" && self.thing_texts(file, index).is_some_and(|t| t.iter().any(|(n, _)| *n == field));
-        if !has {
+    pub fn thing_set_text(&mut self, things: &[(u8, u32)], field: &str, value: &str) -> Vec<ServerMsg> {
+        let mut things = things.to_vec();
+        things.retain(|&(file, index)| field != "random_groups" && self.thing_texts(file, index).is_some_and(|t| t.iter().any(|(n, _)| *n == field)));
+        if things.is_empty() {
             return vec![ServerMsg::State(self.state(format!("This thing has no {field}.")))];
         }
         let id = |t: &str| parser_rs::bin::Rawcode::parse(t.trim()).ok_or(format!("{:?} isn't an id", t.trim()));
@@ -3888,14 +4072,17 @@ impl Session {
             Ok(l) => l,
             Err(e) => return vec![ServerMsg::State(self.state(format!("Its {field}: {e}.")))],
         };
-        self.things_edit(file, move |files| {
-            let i = index as usize;
-            match list {
-                ThingList::Drops(sets) if file == 0 => files.doodads.as_mut().unwrap().doodads[i].item_sets = sets,
-                ThingList::Drops(sets) => files.units.as_mut().unwrap().units[i].item_sets = sets,
-                ThingList::Items(items) => files.units.as_mut().unwrap().units[i].items = items,
-                ThingList::Abilities(list) => files.units.as_mut().unwrap().units[i].abilities = list,
-                ThingList::Random(r) => files.units.as_mut().unwrap().units[i].random = r,
+        let files: Vec<u8> = things.iter().map(|t| t.0).collect();
+        self.group_edit(&files, move |files| {
+            for (file, index) in things {
+                let i = index as usize;
+                match list.clone() {
+                    ThingList::Drops(sets) if file == 0 => files.doodads.as_mut().unwrap().doodads[i].item_sets = sets,
+                    ThingList::Drops(sets) => files.units.as_mut().unwrap().units[i].item_sets = sets,
+                    ThingList::Items(items) => files.units.as_mut().unwrap().units[i].items = items,
+                    ThingList::Abilities(list) => files.units.as_mut().unwrap().units[i].abilities = list,
+                    ThingList::Random(r) => files.units.as_mut().unwrap().units[i].random = r,
+                }
             }
             Ok(())
         })
@@ -3943,9 +4130,34 @@ impl Session {
         Some(out)
     }
 
-    /// Thing `index` of `file`'s `field` ([`thing`](Self::thing)'s) set
-    /// to `value`, if it's one it has and in its range; an undo each.
-    pub fn thing_set(&mut self, file: u8, index: u32, field: &str, value: f32) -> Vec<ServerMsg> {
+    /// The things' `field` ([`thing`](Self::thing)'s) set to `value`, of
+    /// those that have it and for whom it's in its range (said when that's
+    /// not all of them); an undo each.
+    pub fn thing_set(&mut self, things: &[(u8, u32)], field: &str, value: f32) -> Vec<ServerMsg> {
+        let mut why = String::new();
+        let mut fit = Vec::new();
+        for &(file, index) in things {
+            match self.thing_fits(file, index, field, value) {
+                Ok(()) => fit.push((file, index)),
+                Err(e) if why.is_empty() => why = e,
+                Err(_) => {}
+            }
+        }
+        if fit.is_empty() {
+            return vec![ServerMsg::State(self.state(why))];
+        }
+        let said = (fit.len() < things.len()).then(|| format!("Set on {} of {}. {why}", fit.len(), things.len()));
+        let files: Vec<u8> = fit.iter().map(|t| t.0).collect();
+        let mut out = self.group_edit(&files, |files| fit.iter().try_for_each(|&(file, index)| set_field(files, file, index, field, value)));
+        if let Some(said) = said {
+            out.push(ServerMsg::State(self.state(said)));
+        }
+        out
+    }
+
+    /// Whether thing `index` of `file` has `field` and may have `value` in
+    /// it, else why not.
+    fn thing_fits(&self, file: u8, index: u32, field: &str, value: f32) -> Result<(), String> {
         // `scale`: all three at once.
         let has = self.thing_fields(file, index).is_some_and(|f| f.iter().any(|(n, _)| *n == if field == "scale" { "scale_x" } else { field }));
         let variations = (|| {
@@ -3974,52 +4186,12 @@ impl Session {
             };
         if !has {
             let what = if file == 0 { "war3map.doo" } else { "war3mapUnits.doo" };
-            return vec![ServerMsg::State(self.state(format!("Thing {index} of {what} has no {}.", field.replace('_', " "))))];
+            return Err(format!("Thing {index} of {what} has no {}.", field.replace('_', " ")));
         }
         if !fine {
-            return vec![ServerMsg::State(self.state(format!("A thing's {} can't be {value}.", field.replace('_', " "))))];
+            return Err(format!("A thing's {} can't be {value}.", field.replace('_', " ")));
         }
-        let field = field.to_string();
-        self.things_edit(file, move |files| {
-            let i = index as usize;
-            let p = placement(files, file, index)?;
-            match field.as_str() {
-                "x" => p.x = value,
-                "y" => p.y = value,
-                "z" => p.z = value,
-                "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
-                "scale" => p.scale = [value; 3],
-                "scale_x" => p.scale[0] = value,
-                "scale_y" => p.scale[1] = value,
-                "scale_z" => p.scale[2] = value,
-                "variation" => p.variation = value as u32,
-                _ if file == 0 => {
-                    let d = &mut files.doodads.as_mut().unwrap().doodads[i];
-                    match field.as_str() {
-                        "state" => d.flags = value as u8,
-                        "item_table" => d.item_table = value as i32,
-                        _ => d.life = value as u8,
-                    }
-                }
-                _ => {
-                    let u = &mut files.units.as_mut().unwrap().units[i];
-                    match field.as_str() {
-                        "player" => u.player = value as u32,
-                        "hp" => u.hp = value as i32,
-                        "mana" => u.mana = value as i32,
-                        "target_acquisition" => u.target_acquisition = value,
-                        "color" => u.color = value as i32,
-                        "item_table" => u.item_table = value as i32,
-                        "level" => u.level = value as u32,
-                        "strength" => u.stats[0] = value as u32,
-                        "agility" => u.stats[1] = value as u32,
-                        "intelligence" => u.stats[2] = value as u32,
-                        _ => u.gold = value as u32,
-                    }
-                }
-            }
-            Ok(())
-        })
+        Ok(())
     }
 
     /// Thing `index` of `file` taken away: the ones after it move up.
@@ -4273,7 +4445,51 @@ enum ThingSort {
     RandomItem,
 }
 
+/// Thing `index` of `file`'s `field` set to `value`
+/// ([`Session::thing_set`]).
+fn set_field(files: &mut crate::placed::Files, file: u8, index: u32, field: &str, value: f32) -> Result<(), String> {
+    let i = index as usize;
+    let p = placement(files, file, index)?;
+    match field {
+        "x" => p.x = value,
+        "y" => p.y = value,
+        "z" => p.z = value,
+        "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
+        "scale" => p.scale = [value; 3],
+        "scale_x" => p.scale[0] = value,
+        "scale_y" => p.scale[1] = value,
+        "scale_z" => p.scale[2] = value,
+        "variation" => p.variation = value as u32,
+        _ if file == 0 => {
+            let d = &mut files.doodads.as_mut().unwrap().doodads[i];
+            match field {
+                "state" => d.flags = value as u8,
+                "item_table" => d.item_table = value as i32,
+                _ => d.life = value as u8,
+            }
+        }
+        _ => {
+            let u = &mut files.units.as_mut().unwrap().units[i];
+            match field {
+                "player" => u.player = value as u32,
+                "hp" => u.hp = value as i32,
+                "mana" => u.mana = value as i32,
+                "target_acquisition" => u.target_acquisition = value,
+                "color" => u.color = value as i32,
+                "item_table" => u.item_table = value as i32,
+                "level" => u.level = value as u32,
+                "strength" => u.stats[0] = value as u32,
+                "agility" => u.stats[1] = value as u32,
+                "intelligence" => u.stats[2] = value as u32,
+                _ => u.gold = value as u32,
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A thing's list as read from its text.
+#[derive(Debug, Clone)]
 enum ThingList {
     Items(Vec<(u32, parser_rs::bin::Rawcode)>),
     Abilities(Vec<(parser_rs::bin::Rawcode, u32, u32)>),

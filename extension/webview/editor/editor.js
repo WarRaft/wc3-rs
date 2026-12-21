@@ -293,9 +293,9 @@
         }
         const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement
         // The thing picked copied or cut, the one copied pasted under the mouse.
-        if (mod && !e.shiftKey && !typing && brush.tool === 'select' && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+        if (mod && (!e.shiftKey || e.code === 'KeyV') && !typing && brush.tool === 'select' && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
             e.preventDefault()
-            if (e.code === 'KeyV') paste(mouse.x, mouse.y)
+            if (e.code === 'KeyV') paste(mouse.x, mouse.y, e.shiftKey)
             else if (selected) copy(e.code === 'KeyX')
             return
         }
@@ -565,6 +565,7 @@
         for (const b of tools.querySelectorAll('[data-tool]')) {
             b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool)
         }
+        if (brush.tool !== 'place') terrain?.setSpot(null)
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -960,11 +961,11 @@
         send(encode.groupDelete(picks()))
         pickNone()
     }
-    /** The thing copied pasted where the ray at a point of the page meets the ground (`Pasted` picks it). */
-    function paste(x, y) {
+    /** The thing copied pasted where the ray at a point of the page meets the ground (`Pasted` picks it); `close`: a doodad may go on others. */
+    function paste(x, y, close = false) {
         if (!terrain?.ready) return
         const {origin, dir} = rayAt(x, y)
-        send(encode.paste(origin, dir))
+        send(encode.paste(origin, dir, close))
     }
     function pathingBox(p) {
         const n = brush.pathingSize
@@ -1204,11 +1205,51 @@
         canvas.getContext('2d').putImageData(data, 0, 0)
     }
 
-    // Place: a click lays the type picked.
-    canvas.addEventListener('click', e => {
-        if (brush.tool !== 'place' || !placing.id || !terrain?.ready) return
+    // Place: the button down lays the type picked, held it lays one at
+    // every free spot the mouse goes over (one undo); with Shift doodads
+    // go on others.
+    let placeStroke = null
+    function placeStep(e) {
         const {origin, dir} = rayAt(e.clientX, e.clientY)
-        send(encode.place(placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
+        placeStroke.pending = true
+        placeStroke.next = null
+        send(encode.place(placeStroke.first, e.shiftKey, placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
+        placeStroke.first = false
+    }
+    canvas.addEventListener('mousedown', e => {
+        if (e.button !== 0 || brush.tool !== 'place' || !placing.id || !terrain?.ready) return
+        placeStroke = {first: true, pending: false, next: null}
+        placeStep(e)
+    })
+    window.addEventListener('mousemove', e => {
+        if (!placeStroke) return
+        if (placeStroke.pending) placeStroke.next = e
+        else placeStep(e)
+    })
+    window.addEventListener('mouseup', e => {
+        if (e.button !== 0 || !placeStroke) return
+        if (placeStroke.next) placeStep(placeStroke.next)
+        placeStroke = null
+        send(encode.strokeEnd())
+        askSpot(e)
+    })
+    // What it would cover there, asked for as the mouse goes.
+    const spot = {pending: false, next: null}
+    function askSpot(e) {
+        if (brush.tool !== 'place' || !placing.id || !terrain?.ready || placeStroke) return
+        if (spot.pending) {
+            spot.next = e
+            return
+        }
+        const {origin, dir} = rayAt(e.clientX, e.clientY)
+        spot.pending = true
+        spot.next = null
+        send(encode.placeSpot(e.shiftKey, placing.kind, placing.id, origin, dir))
+    }
+    canvas.addEventListener('mousemove', askSpot)
+    canvas.addEventListener('mouseleave', () => {
+        spot.next = null
+        terrain?.setSpot(null)
     })
     // Select: a drag of the thing picked moves it.
     let thingDrag = null
@@ -1322,13 +1363,13 @@
             // The first step from where it went down.
             thingDrag.moved = true
             const at = rayAt(thingDrag.x, thingDrag.y)
-            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir))
+            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir, e.shiftKey))
             thingDrag.first = false
         }
         if (thingDrag.pending) return
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         thingDrag.pending = true
-        send(encode.groupMove(false, thingDrag.things, origin, dir))
+        send(encode.groupMove(false, thingDrag.things, origin, dir, e.shiftKey))
     })
     window.addEventListener('mouseup', e => {
         if (!boxDrag) return
@@ -1411,10 +1452,11 @@
         let timer = 0
         f.input.oninput = () => {
             clearTimeout(timer)
-            const at = selected
+            // All those picked.
+            const things = picks()
             const v = Number(f.input.value)
-            if (!at || f.input.value === '' || !Number.isFinite(v)) return
-            timer = setTimeout(() => send(encode.thingSet(at.file, at.index, f.field, v)), 250)
+            if (!things.length || f.input.value === '' || !Number.isFinite(v)) return
+            timer = setTimeout(() => send(encode.thingSet(things, f.field, v)), 250)
         }
         f.row.append(f.input)
         $('thing-fields').append(f.row)
@@ -1426,11 +1468,12 @@
     function showThing() {
         const t = thing && selected && thing.file === selected.file && thing.index === selected.index ? thing : null
         $('thing-panel').hidden = brush.tool !== 'select'
-        $('thing-hint').hidden = !!t
-        $('thing-hint').textContent = 'Click a thing placed'
+        // (Their places are each their own: moved together in the window over them.)
+        $('thing-hint').hidden = !!t && !group.length
+        $('thing-hint').textContent = group.length ? `${picks().length} picked: a value set here is set for all of them` : 'Click a thing placed'
         const values = new Map(t?.fields ?? [])
         for (const f of THING_FIELDS) {
-            f.row.hidden = !values.has(f.field)
+            f.row.hidden = !values.has(f.field) || (group.length > 0 && (f.field === 'x' || f.field === 'y'))
             if (!values.has(f.field) || document.activeElement === f.input) continue
             const v = Math.round(values.get(f.field) * 100) / 100
             if (f.options && ![...f.input.options].some(o => Number(o.value) === v)) {
@@ -1456,8 +1499,8 @@
             listsAsked = true
             for (const k of EditorThingLists.KINDS) send(encode.objectList(k))
         }
-        const at = selected
-        EditorThingLists.render(box, t?.texts ?? [], (field, value) => at && send(encode.thingSetText(at.file, at.index, field, value)), (kind, id) => objectsPanel.lists.get(kind)?.find(o => o.id === id)?.name)
+        const things = picks()
+        EditorThingLists.render(box, t?.texts ?? [], (field, value) => things.length && send(encode.thingSetText(things, field, value)), (kind, id) => objectsPanel.lists.get(kind)?.find(o => o.id === id)?.name)
     }
 
     // The selection's window, one (its button, I, a double click on a
@@ -1487,7 +1530,7 @@
             const v = Number(input.value)
             if (!at || input.value === '' || !Number.isFinite(v)) return
             const field = scaleLinked && name.startsWith('scale_') ? 'scale' : name
-            timer = setTimeout(() => send(encode.thingSet(at.file, at.index, field, v)), 250)
+            timer = setTimeout(() => send(encode.thingSet([at], field, v)), 250)
         }
         input.onblur = endShift
         input.onkeydown = e => {
@@ -2262,6 +2305,15 @@
                     },
                 }))
             }
+        } else if (msg.kind === 'footprints' && terrain) {
+            lastPathing = msg.pathing
+            terrain.setFootprints(msg)
+            vscode.postMessage({type: 'footprints', cells: msg.destructables.data.reduce((n, c) => n + ((c & 48) !== 0 ? 1 : 0), 0)})
+        } else if (msg.kind === 'spot') {
+            spot.pending = false
+            terrain?.setSpot(brush.tool === 'place' ? msg : null)
+            vscode.postMessage({type: 'spot', width: msg.width, why: msg.why})
+            if (spot.next) askSpot(spot.next)
         } else if (msg.kind === 'overlays' && terrain) {
             lastPathing = msg.pathing
             terrain.setOverlays(msg)
@@ -2315,6 +2367,10 @@
                 if (stroke.queued) step()
             }
             if (thingDrag) thingDrag.pending = false
+            if (placeStroke) {
+                placeStroke.pending = false
+                if (placeStroke.next) placeStep(placeStroke.next)
+            }
             if (turn) {
                 turn.pending = false
                 tellTurn()
@@ -2502,7 +2558,8 @@
             // A type placed at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.place(msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
+            send(encode.place(true, !!msg.close, msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
+            send(encode.strokeEnd())
         } else if (msg.type === 'copy' && selected) {
             // The thing picked copied or cut (`cut`): for the tests.
             copy(!!msg.cut)
@@ -2510,7 +2567,7 @@
             // The thing copied pasted at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.paste(origin, dir))
+            send(encode.paste(origin, dir, !!msg.close))
         } else if (msg.type === 'mouse') {
             // Mouse events over the view (x, y: -1 to 1, y up; or over what `on`
             // names), with the keys held: for the tests.
@@ -2534,8 +2591,8 @@
             const [fx, fy] = msg.from ?? [0, 0]
             const from = camera.ray(fx, fy, r.width / r.height)
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.groupMove(true, picks(), from.origin, from.dir))
-            send(encode.groupMove(false, picks(), origin, dir))
+            send(encode.groupMove(true, picks(), from.origin, from.dir, !!msg.close))
+            send(encode.groupMove(false, picks(), origin, dir, !!msg.close))
             send(encode.strokeEnd())
         } else if (msg.type === 'box') {
             // What stands in a box of the view (x0, y0, x1, y1: -1 to 1, y up) picked,

@@ -50,7 +50,7 @@ fn edits_round_trip() {
         ClientMsg::MapFind { name: "gg_rct_Spawn".into() },
         ClientMsg::MapName { kind: "unit".into(), index: -1, origin: [1.0, 2.0, 3.0], dir: [0.0, 0.0, -1.0], pose: crate::placed::Pose { time: 1.5, still: true, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0] } },
         ClientMsg::InfoSet { field: "player.0.name".into(), value: "Red".into() },
-        ClientMsg::ThingSetText { file: 1, index: 7, field: "drops".into(), value: "ratc:50,ckng:50;sreg:100".into() },
+        ClientMsg::ThingSetText { things: vec![(1, 7)], field: "drops".into(), value: "ratc:50,ckng:50;sreg:100".into() },
         ClientMsg::ObjectList { kind: 4 },
         ClientMsg::ObjectAsk { kind: 0, id: "hfoo".into() },
         ClientMsg::ObjectSet { kind: 4, id: "A000".into(), field: "Hbz1".into(), level: 2, column: 1, value: "12".into() },
@@ -60,7 +60,7 @@ fn edits_round_trip() {
         ClientMsg::SoundSet { index: 1, field: "volume".into(), value: "".into() },
         ClientMsg::SoundDelete { index: 2 },
         ClientMsg::SoundPlay { file: "a.wav".into() },
-        ClientMsg::ThingSet { file: 0, index: 2, field: "scale_x".into(), value: 1.5 },
+        ClientMsg::ThingSet { things: vec![(0, 2)], field: "scale_x".into(), value: 1.5 },
         ClientMsg::Brush {
             start: false,
             origin: [2.0, 3.0, 4.0],
