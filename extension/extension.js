@@ -1251,7 +1251,9 @@ function registerQueries(context) {
         // in code's strings too (they link by their text alone), asked for
         // (Ctrl+Space): every string offering them as it opens would be noise.
         languages.registerCompletionItemProvider({language: 'fdf'}, frameNames, '"'),
-        // The parameters of the call being typed (`QUERY.SIGNATURE_HELP`).
+        // The parameters of the call being typed (`QUERY.SIGNATURE_HELP`),
+        // and of one the cursor's put in.
+        require('./parameter-hints').registerParameterHints(['jass', 'wct', 'zinc', 'lua', 'angelscript']),
         languages.registerSignatureHelpProvider(['jass', 'wct', 'zinc', 'lua', 'angelscript'].map(language => ({language})), {
             provideSignatureHelp: async (doc, pos) => {
                 const answer = await query(QUERY.SIGNATURE_HELP, ...target(doc, pos))

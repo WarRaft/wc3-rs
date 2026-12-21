@@ -93,7 +93,7 @@ else
   gh release create "$TAG" "${ASSETS[@]}" \
     --target "$HEAD_SHA" \
     --title "$TAG" \
-    --notes "\`wc3\` $VERSION, one binary per system: \`wc3 mcp\` is the MCP server (stdio), \`wc3 server\` the language backend. macOS (universal): \`wc3-macos\`, Linux (x86_64, static): \`wc3-linux\`, Windows (x86_64): \`wc3-windows.exe\`."
+    --notes "\`wc3\` $VERSION, one binary per system: \`wc3 mcp\` is the MCP server (stdio), \`wc3 server\` the language backend, \`wc3 run\` the game (Warcraft III 1.26a by wc3-run). macOS (universal): \`wc3-macos\`, Linux (x86_64, glibc 2.26 or newer): \`wc3-linux\`, Windows (x86_64): \`wc3-windows.exe\`."
 fi
 
 msg "\n✅ Published ${TAG}"

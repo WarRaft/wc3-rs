@@ -157,8 +157,8 @@ pub const SECTIONS: &[Section] = &[
         help: "How Test Map runs the game with the build: as World Editor's, the map copied into the game's `Maps\\Test` and the game started with it.",
         keys: &[
             key("build", Kind::Text, "the default build", "Which build is tested."),
-            key("game", Kind::Folder, "the last game folder with the game", "The game's folder the map is copied into and the game run in: Warcraft III 1.26a (wc3-run runs it on macOS), or Reforged."),
-            key("window", Kind::Flag, "1 on macOS and Linux, 0 on Windows", "The game in a window (`-window`), else the whole screen."),
+            key("game", Kind::Folder, "the last game folder with the game", "The game's folder the map is copied into and the game run in: Warcraft III 1.26a, or Reforged."),
+            key("window", Kind::Flag, "1 (0 on Windows for Reforged and a version other than 1.26a)", "The game in a window (`-window`), else the whole screen."),
             key(
                 "command",
                 Kind::Command,

@@ -2,6 +2,6 @@
 # brew install mingw-w64
 linker = "x86_64-w64-mingw32-gcc"
 
-[target.x86_64-unknown-linux-musl]
-# https://github.com/FiloSottile/homebrew-musl-cross
-linker = "x86_64-linux-musl-gcc"
+[target.x86_64-unknown-linux-gnu]
+# brew tap messense/macos-cross-toolchains && brew install x86_64-unknown-linux-gnu
+linker = "x86_64-unknown-linux-gnu-gcc"

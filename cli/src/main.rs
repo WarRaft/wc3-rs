@@ -10,6 +10,9 @@
 //! - `wc3 test [name] [--project <path>]`: Test Map: builds the map,
 //!   copies it into the game's folder and runs the game with it
 //!   (`wc3_server::test_map`);
+//! - `wc3 run <the game's folder, or its War3.exe> [arguments]`: the game
+//!   1.26a by wc3-run, in this process, with the player's settings the
+//!   launcher keeps (`wc3_run::user`); what Test Map starts;
 //! - `wc3 settings [--project <path>]`: what the Project Settings page
 //!   shows, as JSON: the manifest's sections and settings explained
 //!   (`wc3_server::manifest_keys`) and what Test Map would run
@@ -51,9 +54,12 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
+    if let Ok(me) = std::env::current_exe() {
+        wc3_server::test_map::own_run(me);
+    }
     let mode = std::env::args().nth(1).unwrap_or_default();
     match mode.as_str() {
         "server" => wc3_server::server::run_stdio(),
@@ -70,6 +76,7 @@ fn main() {
         "assets" => assets(std::env::args().skip(2).collect()),
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
+        "run" => std::process::exit(run(&std::env::args().skip(2).collect::<Vec<_>>())),
         "game" => println!("{}", serde_json::Value::from(std::env::args().skip(2).map(|f| wc3_server::game_folder::check(std::path::Path::new(&f))).collect::<Vec<_>>())),
         "settings" => settings(std::env::args().skip(2).collect()),
         "version" | "--version" | "-V" => println!("wc3 {}", env!("CARGO_PKG_VERSION")),
@@ -82,6 +89,35 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// `wc3 run <folder> [arguments]`: ends as the game does.
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn run(args: &[String]) -> i32 {
+    wc3_run::game::assets::fetch_by(wc3_mcp::warraft::fetch_names);
+    wc3_run::user::run("wc3", args)
+}
+
+/// On Apple Silicon: the game's host is x86-64 (its memory is the low 4 GB,
+/// which macOS gives no arm64 program), so this universal program's
+/// x86-64 half, under Rosetta 2.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn run(args: &[String]) -> i32 {
+    use std::os::unix::process::CommandExt;
+    if !std::path::Path::new("/Library/Apple/usr/libexec/oah/libRosettaRuntime").exists() {
+        eprintln!("error: the game runs under Rosetta 2, which isn't installed: softwareupdate --install-rosetta");
+        return 1;
+    }
+    let me = match std::env::current_exe() {
+        Ok(me) => me,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let e = std::process::Command::new("/usr/bin/arch").arg("-x86_64").arg(me).arg("run").args(args).exec();
+    eprintln!("error: /usr/bin/arch: {e}");
+    1
 }
 
 /// `wc3 asset-add <post> [--project <path>]`.

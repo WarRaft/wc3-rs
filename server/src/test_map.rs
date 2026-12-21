@@ -6,10 +6,11 @@
 //! whether in a window, and, if the game is to be run some other way, the
 //! command that does (`command=...`).
 //!
-//! The classic game: on Windows `War3.exe` itself; elsewhere wc3-run
-//! (WarRaft's: the original `Game.dll` in a native host), which runs
-//! 1.26a alone: another version is said, not run. It needs no `War3.exe`:
-//! `Game.dll` and `Storm.dll` beside the game's archives.
+//! The classic game: 1.26a by wc3-run (the original `Game.dll` in a native
+//! host) on every system, which is in `wc3` itself (`wc3 run`: [`own_run`];
+//! `WC3_RUN`: a developer's own). It needs no `War3.exe`: `Game.dll` and
+//! `Storm.dll` beside the game's archives. Another version: on Windows it
+//! runs itself (`War3.exe -loadfile`), elsewhere it's said, not run.
 //!
 //! Reforged (1.32 and on: a folder with `_retail_/x86_64/`) runs on macOS
 //! and Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
@@ -100,43 +101,52 @@ pub fn map_path(game: &Path, home: &Path, macos: bool) -> PathBuf {
     }
 }
 
-/// `War3.exe` in `folder`, in any case. Where wc3-run runs the game it
-/// needn't be there (wc3-run does what it does): 1.26a's folder is enough.
+/// `War3.exe` in `folder`, in any case. It needn't be there (wc3-run does
+/// what it does): 1.26a's folder is enough.
 fn exe_in(folder: &Path) -> Option<PathBuf> {
     let there = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("war3.exe")));
-    there.or_else(|| (!cfg!(windows) && wc3_run_knows(folder)).then(|| folder.join("War3.exe")))
+    there.or_else(|| wc3_run_knows(folder).then(|| folder.join("War3.exe")))
+}
+
+/// The program with wc3-run in it: this one, when it's `wc3` ([`own_run`]).
+static OWN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// This program runs the game itself, as `<program> run <War3.exe>
+/// [arguments]` (`wc3`'s `main` says so).
+pub fn own_run(program: PathBuf) {
+    let _ = OWN.set(program);
+}
+
+/// What runs the game: a developer's wc3-run (`WC3_RUN`), else this
+/// program ([`own_run`]).
+fn wc3_run() -> Option<Vec<String>> {
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    match std::env::var_os("WC3_RUN").map(PathBuf::from).filter(|w| w.is_file()) {
+        Some(w) => Some(vec![text(&w)]),
+        None => OWN.get().map(|p| vec![text(p), "run".into()]),
+    }
 }
 
 /// What runs the game in `game` with the test map: `[test] command`
-/// filled in, else (on Windows) `War3.exe -loadfile`; `-window` with
-/// `window=1`. `windows`: whether this system runs the game itself.
-pub fn launch(project: &Project, game: &Path, windows: bool) -> Result<Launch, String> {
-    launch_with(project, game, windows, cfg!(target_os = "macos"), &home())
-}
-
-/// wc3-run, where it is: `WC3_RUN`, else `wc3-run` on the `PATH`, in
-/// `/usr/local/bin` or `/opt/homebrew/bin`, else our own place for it,
-/// `~/Library/Application Support/wc3/wc3-run` (macOS) or
-/// `~/.local/share/wc3/wc3-run`: where wc3-launcher leaves a script that
-/// runs the game by the launcher, with its settings (its `tools.rs`).
-pub fn find_wc3_run(home: &Path, macos: bool) -> Option<PathBuf> {
-    find_tool("wc3-run", "WC3_RUN", home, macos)
+/// filled in; Reforged itself; else wc3-run (1.26a), in a window unless
+/// `window=0`. On Windows another version of the classic game runs itself.
+pub fn launch(project: &Project, game: &Path) -> Result<Launch, String> {
+    launch_with(project, game, cfg!(windows), cfg!(target_os = "macos"), &home(), wc3_run())
 }
 
 /// wc3-we (the original World Editor with no window), where it is:
-/// `WC3_WE`, else in the same places as wc3-run.
+/// `WC3_WE`, else on the `PATH`, in `/usr/local/bin` or
+/// `/opt/homebrew/bin`, `~/Library/Application Support/wc3` (macOS) or
+/// `~/.local/share/wc3`.
 pub fn find_wc3_we() -> Option<PathBuf> {
-    find_tool("wc3-we", "WC3_WE", &home(), cfg!(target_os = "macos"))
-}
-
-fn find_tool(name: &str, variable: &str, home: &Path, macos: bool) -> Option<PathBuf> {
-    if let Some(w) = std::env::var_os(variable).map(PathBuf::from).filter(|w| w.is_file()) {
+    let home = home();
+    if let Some(w) = std::env::var_os("WC3_WE").map(PathBuf::from).filter(|w| w.is_file()) {
         return Some(w);
     }
     let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     places.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
-    places.push(if macos { home.join("Library/Application Support/wc3") } else { home.join(".local/share/wc3") });
-    places.into_iter().map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|w| w.is_file())
+    places.push(if cfg!(target_os = "macos") { home.join("Library/Application Support/wc3") } else { home.join(".local/share/wc3") });
+    places.into_iter().map(|d| d.join(format!("wc3-we{}", std::env::consts::EXE_SUFFIX))).find(|w| w.is_file())
 }
 
 /// The version of `Game.dll` in `folder` (its `VS_FIXEDFILEINFO`'s file
@@ -160,9 +170,9 @@ fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
-/// [`launch`] on a system that is or isn't macOS (`macos`), for the user
-/// whose folder is `home`.
-pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, home: &Path) -> Result<Launch, String> {
+/// [`launch`] on a system that is Windows, macOS or neither, for the user
+/// whose folder is `home`, `run` what runs 1.26a.
+pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, home: &Path, run: Option<Vec<String>>) -> Result<Launch, String> {
     // Reforged, on a system it runs on itself, unless the project says how.
     if exe_in(game).is_none()
         && project.test.command.is_empty()
@@ -186,7 +196,8 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
     let fill = |a: &str| a.replace("{game}", &game.to_string_lossy()).replace("{exe}", &exe.to_string_lossy()).replace("{map}", &loaded);
     let mut argv: Vec<String> = if !project.test.command.is_empty() {
         project.test.command.iter().map(|a| fill(a)).collect()
-    } else if windows {
+    } else if windows && !wc3_run_knows(game) {
+        // Another version: not wc3-run's, and Windows runs it.
         vec![exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
     } else {
         // wc3-run, the game being 1.26a.
@@ -194,10 +205,11 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
             let version = game_dll_version(game).map_or("no Game.dll".into(), |v| format!("Game.dll {}.{}.{}.{}", v[0], v[1], v[2], v[3]));
             return Err(format!("{}: {version}; Test Map runs Warcraft III 1.26a (wc3-run)", game.display()));
         }
-        let run = find_wc3_run(home, macos).ok_or("wc3-run isn't found. It comes with WarRaft's launcher: start the launcher once (github.com/WarRaft/wc3-launcher/releases) and it's found here; or put wc3-run on the PATH, or its path in WC3_RUN")?;
-        vec![run.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]
+        let mut argv = run.ok_or("no wc3-run in this program (`wc3`, the VS Code extension's, has it): give its path in WC3_RUN")?;
+        argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
+        argv
     };
-    if project.test.window.unwrap_or(!windows) {
+    if project.test.window.unwrap_or(!windows || wc3_run_knows(game)) {
         argv.push("-window".into());
     }
     let program = argv.remove(0);
@@ -210,20 +222,18 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
 /// wrong.
 pub fn status(root: &Path, text: &str) -> serde_json::Value {
     let (project, _) = crate::project::load_with(root, text, "");
-    let (home, macos) = (home(), cfg!(target_os = "macos"));
     let path = |p: Option<PathBuf>| p.map(|p| p.to_string_lossy().into_owned());
     let game = game_folder(&project);
     let version = game.as_deref().and_then(game_dll_version).map(|v| format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3]));
     let reforged = game.as_deref().is_some_and(|g| exe_in(g).is_none());
     let launch = match &game {
-        Some(g) => launch(&project, g, cfg!(windows)).map(|l| format!("{} {}", l.program, l.args.join(" "))),
+        Some(g) => launch(&project, g).map(|l| format!("{} {}", l.program, l.args.join(" "))),
         None => Err("no game folder with Warcraft III: [project] game=".into()),
     };
-    let wc3_run = find_wc3_run(&home, macos);
     let runner = match &launch {
-        Ok(l) if wc3_run.as_ref().is_some_and(|w| l.starts_with(&*w.to_string_lossy())) => "wc3-run",
         Ok(_) if !project.test.command.is_empty() => "command",
         Ok(_) if reforged => "reforged",
+        Ok(_) if game.as_deref().is_some_and(wc3_run_knows) => "wc3-run",
         Ok(_) => "game",
         Err(_) => "",
     };
@@ -235,7 +245,6 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
         "runner": runner,
         "launch": launch.as_ref().ok(),
         "error": launch.as_ref().err(),
-        "wc3Run": path(wc3_run),
         "wc3RunKnows": game.as_deref().is_some_and(wc3_run_knows),
         "chosen": project.test.game.is_some() || !project.game.is_empty(),
     })
@@ -308,7 +317,7 @@ pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<
         Some(g) => vec![format!("{}: no Warcraft III ([test] game=)", g.display())],
         None => vec![format!("No game folder of {} has Warcraft III ([project] game=)", manifest.display())],
     })?;
-    let launch = launch(&project, &game, cfg!(windows)).map_err(|e| vec![e])?;
+    let launch = launch(&project, &game).map_err(|e| vec![e])?;
     let to = map_path(&game, &home(), cfg!(target_os = "macos"));
     let mut done = Vec::new();
     if project.test.map.is_none() {

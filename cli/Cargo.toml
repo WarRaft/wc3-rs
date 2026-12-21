@@ -2,7 +2,7 @@
 name = "wc3"
 version = "0.1.0"
 edition = "2024"
-description = "The one binary the WC3 extension ships for each system: `wc3 server` (the language backend), `wc3 mcp` (the MCP server), `wc3 build`, `wc3 editor` (the World Editor's backend), `wc3 rmbg` (background removal)"
+description = "The one binary the WC3 extension ships for each system: `wc3 server` (the language backend), `wc3 mcp` (the MCP server), `wc3 build`, `wc3 editor` (the World Editor's backend), `wc3 rmbg` (background removal), `wc3 run` (the game, by wc3-run)"
 license = "CC0-1.0"
 
 [[bin]]
@@ -17,6 +17,11 @@ wc3-editor = { path = "../editor" }
 rmbg-rs = { path = "../../rmbg-rs" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 serde_json = "1"
+
+# `wc3 run`: the game (Test Map). x86-64 on a Mac: on Apple Silicon the
+# program's x86-64 half runs it, under Rosetta (main.rs).
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+wc3-run = { path = "../../wc3-run" }
 
 # The parsers and the editor do the heavy work: optimized even in debug
 # builds (server/build-mac.sh), as wc3-server's own profile does.

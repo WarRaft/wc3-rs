@@ -98,7 +98,29 @@ maybe_upx() {
 export RUSTFLAGS="${RUSTFLAGS:-} -C strip=symbols"
 export AR="/usr/local/opt/llvm/bin/llvm-ar"
 
-rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl x86_64-pc-windows-gnu >/dev/null 2>&1 || true
+rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-gnu >/dev/null 2>&1 || true
+
+# ----------- Linux's toolchain (glibc 2.26: VS Code itself needs 2.28) -----------
+# brew tap messense/macos-cross-toolchains && brew install x86_64-unknown-linux-gnu
+# Not static (musl), as `wc3 run` (the game) loads Vulkan, Wayland, X11 when
+# it starts. It needs only glibc: libstdc++ is in it, and libasound is ours
+# (linux/asound.c: the system's found when the game first plays a sound).
+LINUX="x86_64-unknown-linux-gnu"
+need "$LINUX-g++"
+export CC_x86_64_unknown_linux_gnu="$LINUX-gcc" CXX_x86_64_unknown_linux_gnu="$LINUX-g++" AR_x86_64_unknown_linux_gnu="$LINUX-ar"
+export CXXSTDLIB_x86_64_unknown_linux_gnu="static=stdc++"
+linux_libs() {
+  # $1 = the manifest, $2 = the folder: libasound.a, libstdc++.a, alsa.pc
+  local alsa
+  mkdir -p "$2"
+  alsa="$(cargo metadata --format-version 1 --manifest-path "$1" --filter-platform "$LINUX" | jq -r '.packages[] | select(.name == "alsa-sys") | .manifest_path')"
+  grep -hoE 'pub fn snd_[a-zA-Z0-9_]+' "$(dirname "$alsa")/src/generated.rs" | sed 's/pub fn \(.*\)/X(\1)/' | sort -u > "$2/names.h"
+  "$LINUX-gcc" -O2 -fPIC -I "$2" -c linux/asound.c -o "$2/asound.o"
+  rm -f "$2/libasound.a"
+  "$LINUX-ar" rcs "$2/libasound.a" "$2/asound.o"
+  cp "$("$LINUX-g++" -print-file-name=libstdc++.a)" "$2/"
+  printf 'Name: alsa\nDescription: linux/asound.c\nVersion: 1.2.0\nLibs: -L%s -lasound -ldl\n' "$2" > "$2/alsa.pc"
+}
 
 for MANIFEST in "${MANIFESTS[@]}"; do
   [[ -f "$MANIFEST" ]] || { echo "❌ Missing: $MANIFEST"; exit 1; }
@@ -119,12 +141,21 @@ for MANIFEST in "${MANIFESTS[@]}"; do
   strip_safe "$MAC_UNI" macos
   file "$MAC_UNI"
 
-  # ---------------- Linux (x86_64-unknown-linux-musl) ----------------
-  msg "🐧 $NAME: Linux (x86_64-unknown-linux-musl)…"
-  build x86_64-unknown-linux-musl
+  # ---------------- Linux (x86_64-unknown-linux-gnu) ----------------
+  msg "🐧 $NAME: Linux ($LINUX)…"
+  LIBS="$TARGET_DIR/$LINUX/wc3-libs"
+  linux_libs "$MANIFEST" "$LIBS"
+  PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_LIBDIR="$LIBS" RUSTFLAGS="$RUSTFLAGS -L native=$LIBS" build "$LINUX"
   LIN_BIN="$DIST_DIR/$NAME-linux"
-  cp "$TARGET_DIR/x86_64-unknown-linux-musl/release/$NAME" "$LIN_BIN"
+  cp "$TARGET_DIR/$LINUX/release/$NAME" "$LIN_BIN"
   strip_safe "$LIN_BIN" linux
+  # Only glibc's own: anything else and the language backend wouldn't
+  # start where it isn't; no newer glibc than VS Code asks for.
+  FOREIGN="$("$LINUX-readelf" -d "$LIN_BIN" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | grep -vE '^(libc|libm|libdl|libpthread|librt|libutil|ld-linux-x86-64|libgcc_s)\.so' || true)"
+  GLIBC="$("$LINUX-readelf" -V "$LIN_BIN" | grep -oE 'GLIBC_2\.[0-9]+' | sort -t. -k2 -n | tail -1)"
+  if [ -n "$FOREIGN" ] || [ "${GLIBC#GLIBC_2.}" -gt 28 ]; then
+    echo "❌ $LIN_BIN needs what not every Linux has: $FOREIGN $GLIBC"; exit 1
+  fi
   file "$LIN_BIN"
 
   # ---------------- Windows (x86_64-pc-windows-gnu) ----------------
@@ -137,7 +168,7 @@ for MANIFEST in "${MANIFESTS[@]}"; do
   # a clean Windows, and the server wouldn't start (0xC0000135).
   OBJDUMP="$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-objdump 2>/dev/null | head -1)"
   if [ -n "$OBJDUMP" ]; then
-    FOREIGN="$("$OBJDUMP" -p "$WIN_EXE" | sed -n 's/.*DLL Name: //p' | grep -viE '^(kernel32|advapi32|userenv|ws2_32|bcrypt|bcryptprimitives|ntdll|ole32|oleaut32|shell32|user32|gdi32|crypt32|secur32|ncrypt|api-ms-win-.*)\.dll$' || true)"
+    FOREIGN="$("$OBJDUMP" -p "$WIN_EXE" | sed -n 's/.*DLL Name: //p' | grep -viE '^(kernel32|advapi32|userenv|ws2_32|bcrypt|bcryptprimitives|ntdll|ole32|oleaut32|shell32|user32|gdi32|crypt32|secur32|ncrypt|shlwapi|dwmapi|imm32|uxtheme|winmm|propsys|iphlpapi|combase|rpcrt4|setupapi|dxgi|d3d12|d3dcompiler_47|dbghelp|opengl32|msvcrt|api-ms-win-.*)\.dll$' || true)"
     if [ -n "$FOREIGN" ]; then
       echo "❌ $WIN_EXE needs DLLs a clean Windows hasn't: $FOREIGN"; exit 1
     fi

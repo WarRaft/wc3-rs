@@ -47,7 +47,8 @@ the map in one place, with a World Editor of its own.
 3. Click **Open World Editor** on `wc3.bni`, or just open any file of
    the map.
 
-Test Map runs Warcraft III 1.26a; on macOS it runs through wc3-run.
+Test Map runs Warcraft III 1.26a on Windows, macOS and Linux with nothing
+else to install: the extension has wc3-run, which runs the original game.
 
 ## Screenshots
 

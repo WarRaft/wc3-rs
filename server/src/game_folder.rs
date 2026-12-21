@@ -37,7 +37,7 @@ pub fn check(dir: &Path) -> Value {
     let version = if reforged { casc_rs::version(dir).ok() } else { test_map::game_dll_version(dir).map(|v| v.map(|n| n.to_string()).join(".")) };
     let project = crate::project::Project::of_game(Some(dir));
     let runs = match test_map::game_folder(&project) {
-        Some(game) => test_map::launch(&project, &game, cfg!(windows)).err(),
+        Some(game) => test_map::launch(&project, &game).err(),
         None => Some("nothing in it this system runs".into()),
     };
     json!({"folder": dir, "game": true, "kind": if reforged { "reforged" } else { "classic" }, "version": version, "error": null, "runs": runs})

@@ -577,7 +577,7 @@ uglify=1
 | `[test]` | `build` | a build's name | what Test Map builds; the default without |
 | `[test]` | `game` | a path | Test Map's game folder; the last `[project] game` with `War3.exe` without |
 | `[test]` | `window` | `1`/`0` | `-window` (Reforged `-windowmode windowed`); default: a window on macOS/Linux, full screen on Windows |
-| `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: Windows `{exe} -loadfile {map}`, elsewhere wc3-run) |
+| `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: 1.26a by wc3-run) |
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |
 | `[test]` | `speed`; `fog`, `victory` | `0` paused, `1` 100%, `4` 400%; `1`/`0` | a `.wgc` |
@@ -680,10 +680,13 @@ its frames the loading screen's), the mouse in the layers view asked for
 by frame (`UiEditor.gesture`).
 
 - **Which game:** 1.26a (`Game.dll` 1.26.0.6401 by its
-  `VS_FIXEDFILEINFO`) on Windows itself, on macOS and Linux in wc3-run
-  (`wc3-run War3.exe -loadfile <map> -window`; the folder needs no War3.exe
-  there: Game.dll and Storm.dll beside the archives); another version is said,
-  not run ("Game.dll 1.27.0.52240; Test Map runs Warcraft III 1.26a").
+  `VS_FIXEDFILEINFO`) by wc3-run on every system (`wc3 run War3.exe
+  -loadfile <map> -window`; the folder needs no War3.exe: Game.dll and
+  Storm.dll beside the archives): a map tested the same everywhere, by our
+  VM, with its debugger. Another version: on Windows it runs itself
+  (`War3.exe -loadfile`), elsewhere it's said, not run ("Game.dll
+  1.27.0.52240; Test Map runs Warcraft III 1.26a"). The original on Windows
+  to compare: `command="{exe}","-loadfile","{map}"`.
   Reforged (`_retail_/x86_64/`) runs itself on macOS and Windows (`Warcraft
   III.app` / `.exe` with `-launch -loadfile <map>`), the map in the user's
   maps (`~/Library/Application Support/Blizzard/Warcraft III/Maps/Test`,
@@ -693,11 +696,20 @@ by frame (`UiEditor.gesture`).
 - **No folder:** the extension asks (Choose Folder…), checks it the same
   way (`wc3 settings`) and writes it only when it's the game: `[project]
   game=` when none, else `[test] game=`.
-- **wc3-run is found** as `WC3_RUN`, on `PATH`, `/usr/local/bin`,
-  `/opt/homebrew/bin`, else `~/Library/Application Support/wc3/wc3-run` or
-  `~/.local/share/wc3/wc3-run` (`find_wc3_run`): there wc3-launcher, once
-  started, leaves a script that runs the game by the launcher, with its settings
-  (the game's options, its graphics).
+- **wc3-run is in `wc3`** (`wc3 run <folder> [arguments]`, decided
+  2026-12-21): nothing else to install or find. `test_map::launch` starts
+  the program it is in (`own_run`, said by `wc3`'s `main`), or a
+  developer's build in `WC3_RUN`. The player's settings (graphics, the
+  game's own options) are the launcher's (`wc3_run::user`). The launcher
+  has the same library in it, for who plays with no VS Code.
+  - macOS: the program is linked as wc3-run is (`cli/build.rs`). The arm64
+    half has no game (the guest needs the low 4 GB): its `wc3 run` starts
+    the x86-64 half under Rosetta 2.
+  - Linux: built for glibc (2.26; VS Code asks for 2.28), not static musl:
+    the game loads Vulkan, Wayland and X11 as it starts. It needs glibc
+    alone, so the language backend starts in a container or over SSH too:
+    ALSA's functions find libasound.so.2 at their first call
+    (`server/linux/asound.c`), and `build.sh` checks what's needed.
 - **A game configuration** (`.wgc`, `wgc.rs`; ChiefOfGxBxL's
   WC3MapSpecification `GameConfiguration/1.md`, XGM's "wgc file format"):
   with any of `player<N>`, `speed`, `fog`, `victory`, Test Map writes
@@ -3436,7 +3448,7 @@ apart from code's names). BNI has none. Code: `server/src/index.rs`,
 | quick fixes (light bulb) | a diagnostic's fix, and the fixes changing the lines at the cursor or selected (`QueryKind::Actions`, `fix::actions`, proved to keep the program). JASS: Fix's (one a fix; the project's `[fix]` and lint rules as for Fix), then "Fix the whole file" (`wc3.fix`); Zinc, Lua, AngelScript: `parser_rs::quickfix`'s, an empty `else`, an unused local, Zinc's useless `private`/`public` |
 | natives in a theme | a native named in code (JASS, Zinc, Lua, AngelScript), declared in any file the server reads (the game's `common.j`, UjAPI's, the project's own), is `function.defaultLibrary`: a theme's `semanticTokenColors` (`"function.defaultLibrary"`, `"function.defaultLibrary:jass"`) colors it apart from the code's functions; Blizzard.j's functions are code like the map's |
 | occurrences highlight | the symbol under the cursor by meaning (the server's references in this file: not the same word in another function, a comment or a string); its declaration and what sets it (`set x =`, `x +=`) as written, the rest as read |
-| signature help | JASS, Zinc, Lua, AngelScript: in a call being typed (`(` and `,` open it), the function's, method's or native's declaration (`index::parameters`: JASS's `takes … returns`, else the parentheses after the name; a declaration over lines joined up to its `)`, their comments left out: `index::declaration_text`), the argument at the cursor marked, its doc and each parameter's (its own doc comment, else the site's base), the site's link (`index::signature_help`) |
+| signature help | JASS, Zinc, Lua, AngelScript: in a call being typed (`(` and `,` open it; so does the cursor put in a call: `extension/parameter-hints.js`, once till it leaves the call), the function's, method's or native's declaration (`index::parameters`: JASS's `takes … returns`, else the parentheses after the name; a declaration over lines joined up to its `)`, their comments left out: `index::declaration_text`), the argument at the cursor marked, its doc and each parameter's (its own doc comment, else the site's base), the site's link (`index::signature_help`) |
 | folding | the blocks (`blocks::folds`; with each declaration's block worked out once per analysis, `blocks::Blocks` in the file's entry, which the outline, completion's function, a rename's hook read; folding works them out of the text when it changed since): JASS's `function`, `if` to `elseif` / `else` / `endif`, `loop`, `globals`, `struct`, `library`, `scope`, `//! textmacro`, `zinc`, `novjass`, `inject`; braces; Lua's `function` `if` `do` `repeat`; `/* */` over lines. The closer's line stays shown (`function F ⋯` then `endfunction`) |
 | closing blocks | Enter after a block's opener left open closes it (server query `close`: the language's `blocks::close_after` on the file's blocks worked out with its analysis, `Blocks::closing`, only the line itself lexed; the same blocks as folding): JASS's `loop` → `endloop`, `if x` → `if x then` … `endif`, `function`, `globals`, `struct`, `method`, `library`, `//! textmacro` …; Lua's `function f()` → `end`, `while x` → `while x do` … `end`, `repeat` → `until`; a `{` left open (Zinc, AngelScript, cJass) → `}`. The closer at the opener line's indent, the new line a unit in, the cursor on it; an `elseif` gets its `then`. Not on undo/redo, nor when Enter split a line |
 | completion | in a string, frames and keys (an object's id where a doc comment says one goes); elsewhere, not in a comment, names: what the file sees (the project's, the game's scripts it's run with), a `private` one only inside its library or scope, the locals and parameters of the function the cursor's in, the keywords; each its declaration's line beside it, its hover (doc comment, the site's link) once chosen |

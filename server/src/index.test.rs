@@ -541,6 +541,22 @@ fn signature_help_in_a_call() {
     assert!(at(8, 12).is_null());
 }
 
+/// UjAPI's common.j: in columns by tabs, a declaration commented out above.
+#[test]
+fn a_declaration_in_columns() {
+    let common = "// native EnableUIAutoPosition\t\ttakes boolean flag returns nothing // not active for now\r\nnative HideOriginFrames\t\t\ttakes boolean flag returns nothing // hides\r\nnative EditBlackBorders\t\t\ttakes real upperHeight, real bottomHeight returns nothing\r\n";
+    let main = "function F takes nothing returns nothing\n    call HideOriginFrames()\n    call EditBlackBorders(1, 2)\nendfunction\n";
+    let (tmp, ws) = workspace("index-columns", &[("common.j", common), ("main.j", main)]);
+    let at = |line, character| -> serde_json::Value { serde_json::from_str(&answer(&ws, QueryKind::SignatureHelp, &id(&tmp, "main.j"), Position::new(line, character), "").text).unwrap() };
+    let h = at(1, 26);
+    assert_eq!((h["label"].clone(), h["params"].clone(), h["doc"].clone()), (serde_json::json!("native HideOriginFrames takes boolean flag returns nothing"), serde_json::json!([[30, 42]]), serde_json::json!("")));
+    let h = at(2, 29);
+    assert_eq!((h["label"].clone(), h["active"].clone()), (serde_json::json!("native EditBlackBorders takes real upperHeight, real bottomHeight returns nothing"), serde_json::json!(1)));
+    let text = answer(&ws, QueryKind::Hover, &id(&tmp, "main.j"), Position::new(1, 12), "").text;
+    assert_eq!(text, "```jass\nnative HideOriginFrames takes boolean flag returns nothing // hides\n```\n*common.j:2*");
+    assert_eq!(squeezed("  constant string  A\t= \"a  \\\"  b\"   //  c "), "constant string A = \"a  \\\"  b\" // c");
+}
+
 #[test]
 fn parameters_of_each_form() {
     let names = |w: &str, n: &str| {

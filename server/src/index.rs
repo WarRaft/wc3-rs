@@ -920,7 +920,7 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
     let mut parts = Vec::new();
     for (id, doc, o) in decls.iter().take(MAX_HOVER) {
         let lines = doc.lines();
-        let line = lines.line(&doc.text, o.line - 1).trim();
+        let line = squeezed(lines.line(&doc.text, o.line - 1));
         let file = std::path::Path::new(id).file_name().map_or(*id, |n| n.to_str().unwrap_or(id));
         let place = if o.namespace.is_empty() {
             format!("{file}:{}", o.line)
@@ -936,12 +936,35 @@ fn hover(ws: &Workspace, target: &Occurrence, decls: &[(&str, &Document, &Occurr
         if ws.is_game(id) {
             part += &site_link(&o.name);
         }
-        parts.push(part);
+        // The same declaration by another way (a script's copy): once.
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
     }
     if decls.len() > MAX_HOVER {
         parts.push(format!("*and {} more declarations*", decls.len() - MAX_HOVER));
     }
     parts.join("\n\n---\n\n")
+}
+
+/// A line with its runs of spaces and tabs made one space, outside strings:
+/// a declaration written in columns (UjAPI's `native Name\t\t\ttakes ...`).
+fn squeezed(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut quoted, mut escaped) = (false, false);
+    for c in line.trim().chars() {
+        if quoted {
+            quoted = escaped || c != '"';
+            escaped = c == '\\' && !escaped;
+            out.push(c);
+        } else if !c.is_whitespace() {
+            quoted = c == '"';
+            out.push(c);
+        } else if !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 /// The game's declaration `name`'s post on warraft.org (its comments,
@@ -1079,13 +1102,14 @@ pub fn signature_help(ws: &Workspace, id: &str, pos: Position) -> String {
 /// The declaration at 1-based `line` of `text`, its lines joined while its
 /// parentheses are open (`function f(integer a,` then `real b)`): from
 /// its line up to the one closing them, each without its comment (`--`
-/// in Lua, `//` else), at most 32. JASS's (`takes`) is one line.
+/// in Lua, `//` else), at most 32. JASS's (`takes`, tabs or spaces around
+/// it) is one line.
 pub fn declaration_text(doc: &Document, line: usize, lua: bool) -> String {
     let text = doc.text.as_str();
     let lines = doc.lines();
     let first = lines.line(text, line - 1);
-    if first.contains(" takes ") {
-        return first.to_string();
+    if !lua && first.split_whitespace().any(|w| w == "takes") {
+        return first.split("//").next().unwrap_or(first).trim_end().to_string();
     }
     let comment = if lua { "--" } else { "//" };
     let mut out = String::new();
@@ -1230,6 +1254,7 @@ impl<'a> Callees<'a> {
 /// The function declared on `line` (from 1) of a file's lines.
 fn declared_callee(lines: &[&str], line: usize) -> Callee {
     let decl_line = lines.get(line.checked_sub(1)?)?;
+    let decl_line = squeezed(decl_line);
     let takes = decl_line.split(" takes ").nth(1)?.split(" returns ").next()?;
     let params: Vec<String> = takes.split(',').filter_map(|p| p.split_whitespace().nth(1)).map(String::from).collect();
     let doc = jass_rs::doc::comment_above_in(lines, line).map(|c| jass_rs::doc::parse(&c)).filter(|d| !d.is_empty())?;

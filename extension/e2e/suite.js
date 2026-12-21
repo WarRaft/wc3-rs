@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info', 'imports', 'doodads']
+const CURRENT = ['map-info', 'imports', 'doodads', 'parameters']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,37 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'parameters', run: async () => {
+            log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')
+            const file = path.join(root, 'triggers', 'params.j')
+            fs.writeFileSync(file, '\n'.repeat(12) + 'function A takes nothing returns nothing\n    call EditBlackBorders(1.0, 2.0)\n    call HideOriginFrames(true)\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(file)
+            const editor = await vscode.window.showTextDocument(doc)
+            const put = (line, character) => { editor.selection = new vscode.Selection(line, character, line, character) }
+            // Hovered at once, again and again, while the server loads and the site is asked.
+            put(14, 14)
+            for (let i = 0; i < 12; i++) {
+                await vscode.commands.executeCommand('editor.action.showHover')
+                await sleep(250)
+            }
+            await until(async () => (await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(14, 14))).some(h => h.contents.some(c => c.value.includes('native HideOriginFrames takes boolean'))), 'the native known', 60000)
+            await shot('hover')
+            const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(14, 14))
+            const said = hovers.flatMap(h => h.contents).map(c => c.value).join('\n~~\n')
+            log(said.split('\n').map(l => `    ${l}`).join('\n'))
+            check(said.split('native HideOriginFrames').length === 2 && !said.includes('EnableUIAutoPosition'), 'described once, by its own')
+            // By the keyboard into the call: its second argument.
+            await vscode.commands.executeCommand('editor.action.hideHover')
+            put(13, 24)
+            await sleep(600)
+            await vscode.commands.executeCommand('cursorMove', {to: 'right', by: 'character', value: 8})
+            await sleep(900)
+            await shot('second-argument')
+            const help = await vscode.commands.executeCommand('vscode.executeSignatureHelpProvider', doc.uri, new vscode.Position(13, 32))
+            check(help.signatures[0].label === 'native EditBlackBorders takes real upperHeight, real bottomHeight returns nothing' && help.activeParameter === 1, 'the second argument\'s')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(file)
+        }},
         {name: 'extract-triggers', run: async () => {
             log('Extract Triggers: the map\'s triggers into a project\'s code as JASS (a window says where, what goes away), war3map.wtg and war3map.wct away, and the project builds')
             const dir = path.join(root, 'extract')
