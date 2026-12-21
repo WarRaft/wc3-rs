@@ -195,7 +195,13 @@ fn blit(cells: &mut [u8], pw: usize, ph: usize, at: (f32, f32), rotation: i64, t
 
 /// Each pixel of a pathing texture laid as [`blit`] lays it: `flags` of
 /// its RGBA or'd onto its cell.
-fn lay(cells: &mut [u8], pw: usize, ph: usize, at: (f32, f32), rotation: i64, (tw, th, rgba): (u32, u32, &Vec<u8>), flags: impl Fn(&[u8]) -> u8) {
+fn lay(cells: &mut [u8], pw: usize, ph: usize, at: (f32, f32), rotation: i64, texture: (u32, u32, &Vec<u8>), flags: impl Fn(&[u8]) -> u8) {
+    covered(pw, ph, at, rotation, texture, |cell, px| cells[cell] |= flags(px));
+}
+
+/// Each pixel of a pathing texture laid as [`blit`] lays it: its cell and
+/// its RGBA; those off the map left out.
+fn covered(pw: usize, ph: usize, at: (f32, f32), rotation: i64, (tw, th, rgba): (u32, u32, &Vec<u8>), mut each: impl FnMut(usize, &[u8])) {
     let (tw, th) = (tw as i64, th as i64);
     let (dw, dh) = if rotation % 180 != 0 { (th, tw) } else { (tw, th) };
     // The first cell, as World Editor's (0x532AB0): an odd side half a cell
@@ -215,8 +221,132 @@ fn lay(cells: &mut [u8], pw: usize, ph: usize, at: (f32, f32), rotation: i64, (t
                 continue;
             }
             let px = (((th - 1 - j) * tw + i) * 4) as usize;
-            cells[yy as usize * pw + xx as usize] |= flags(&rgba[px..px + 4]);
+            each(yy as usize * pw + xx as usize, &rgba[px..px + 4]);
         }
+    }
+}
+
+/// How a thing stands on World Editor's grid: what has a pathing texture, a
+/// building and a start location do. Its middle is on a line of the 64 grid,
+/// between two where half its texture's side is odd (worldedit.exe
+/// 0x53FED0; so are all but a few of the things on Blizzard's 501 maps).
+#[derive(Debug, Clone, Default)]
+pub struct Footprint {
+    /// The pathing texture: width, height, RGBA; none: only the grid.
+    texture: Option<(u32, u32, Vec<u8>)>,
+    rotation: i64,
+    pub building: bool,
+    /// The ground's flags it can't stand on (0x53F830): a building's
+    /// `preventPlace`, and always no flying (the map's edge).
+    prevented: u8,
+}
+
+impl Footprint {
+    /// Type `id` of `kind`'s, turned by `angle` (radians): none for what
+    /// stands anywhere. A building's isn't turned: World Editor has them
+    /// all at 270 degrees. `dead`: a destructable's `pathTexDeath`.
+    pub fn of(game: &Game, types: &Types, kind: w3abdhqtu_rs::Kind, id: &str, angle: f32, dead: bool) -> Option<Footprint> {
+        let unit = kind == w3abdhqtu_rs::Kind::Unit;
+        let building = unit && types.number(kind, id, "isbldg").is_some_and(|v| v != 0.0);
+        if unit && !building {
+            return (id == crate::placed::START_LOCATION).then(Footprint::default);
+        }
+        let texture = texture_of(types, kind, id, if dead { "pathTexDeath" } else { "pathTex" }).and_then(|p| crate::textures::capped(game, &p, 1 << 16).ok());
+        if texture.is_none() && !building {
+            return None;
+        }
+        let prevents = |what: &str| types.get(kind, id, "preventPlace").is_some_and(|p| p.split(',').any(|w| w.trim().eq_ignore_ascii_case(what)));
+        let prevented = if building { NO_FLY | if prevents("unbuildable") { NO_BUILD } else { 0 } | if prevents("unwalkable") { NO_WALK } else { 0 } } else { 0 };
+        Some(Footprint { texture, rotation: if building { 0 } else { quarter(angle) }, building, prevented })
+    }
+
+    /// `(x, y)` (the game's units) put on the grid of terrain `t`.
+    pub fn snap(&self, t: &Terrain, x: f32, y: f32) -> (f32, f32) {
+        let (w, h) = self.texture.as_ref().map_or((0, 0), |t| (t.0, t.1));
+        let (w, h) = if self.rotation % 180 != 0 { (h, w) } else { (w, h) };
+        let on = |v: f32, from: f32, side: u32| {
+            let odd = if side / 2 % 2 == 1 { 0.5 } else { 0.0 };
+            (((v - from) / 64.0 + 0.5 - odd).floor() + odd) * 64.0 + from
+        };
+        (on(x, t.offset_x, w), on(y, t.offset_y, h))
+    }
+
+    /// The pathing cells of `t` it covers at `(x, y)`: those of any colour,
+    /// as World Editor asks when two meet (0x5337A0).
+    fn cells(&self, t: &Terrain, x: f32, y: f32) -> Vec<usize> {
+        let mut out = Vec::new();
+        if let Some((w, h, rgba)) = &self.texture {
+            let (pw, ph) = size(t);
+            covered(pw, ph, ((x - t.offset_x) / 32.0, (y - t.offset_y) / 32.0), self.rotation, (*w, *h, rgba), |cell, px| {
+                if px[..3] != [0, 0, 0] {
+                    out.push(cell);
+                }
+            });
+        }
+        out
+    }
+}
+
+/// The pathing map's size over terrain `t`.
+fn size(t: &Terrain) -> (usize, usize) {
+    ((t.width as usize).saturating_sub(1) * 4, (t.height as usize).saturating_sub(1) * 4)
+}
+
+/// Where a building can stand on a map: its ground, and what the footprints
+/// there cover.
+#[derive(Debug, Clone)]
+pub struct Room {
+    ground: Vec<u8>,
+    /// By a building (1), by a doodad or a destructable (2).
+    taken: Vec<u8>,
+}
+
+impl Room {
+    /// The room on `ground` (the terrain's own pathing, nothing on it)
+    /// among what `files` place, but for the things `without` (file,
+    /// index): those moved.
+    pub fn new(game: &Game, t: &Terrain, types: &Types, files: &Files, ground: Vec<u8>, without: &[(u8, u32)]) -> Room {
+        use w3abdhqtu_rs::Kind;
+        let mut taken = vec![0; ground.len()];
+        let mut known: std::collections::HashMap<(String, i64, bool), Option<Footprint>> = Default::default();
+        let mut take = |kind: Kind, p: &doo_rs::Placement, dead: bool| {
+            let id = p.id.to_string();
+            let print = known.entry((id.clone(), quarter(p.angle), dead)).or_insert_with(|| Footprint::of(game, types, kind, &id, p.angle, dead));
+            if let Some(f) = print {
+                for c in f.cells(t, p.x, p.y) {
+                    taken[c] |= if f.building { 1 } else { 2 };
+                }
+            }
+        };
+        let without: std::collections::HashSet<_> = without.iter().copied().collect();
+        for (i, d) in files.doodads.iter().flat_map(|d| &d.doodads).enumerate() {
+            // Solid ones (flags 2).
+            if d.flags & 2 != 0 && !without.contains(&(0, i as u32)) {
+                let doodad = types.has(Kind::Doodad, &d.placement.id.to_string());
+                take(if doodad { Kind::Doodad } else { Kind::Destructable }, &d.placement, !doodad && d.life == 0);
+            }
+        }
+        for (i, u) in files.units.iter().flat_map(|u| &u.units).enumerate() {
+            if !without.contains(&(1, i as u32)) {
+                take(Kind::Unit, &u.placement, false);
+            }
+        }
+        Room { ground, taken }
+    }
+
+    /// Why `f` can't stand at `(x, y)`; none when it can. A building is on
+    /// nothing with a footprint, and nothing with one on a building: doodads
+    /// and destructables stand on each other as they're put.
+    pub fn blocked(&self, t: &Terrain, f: &Footprint, x: f32, y: f32) -> Option<&'static str> {
+        let cells = f.cells(t, x, y);
+        let on = |bits: u8| cells.iter().any(|&c| self.taken.get(c).is_some_and(|v| v & bits != 0));
+        if on(1) {
+            return Some("Can't stand here: a building is in the way.");
+        }
+        if f.building && on(2) {
+            return Some("The building can't stand here: a doodad or a destructable is in the way.");
+        }
+        cells.iter().any(|&c| self.ground.get(c).is_some_and(|v| v & f.prevented != 0)).then_some("The building can't stand here: the ground doesn't allow it.")
     }
 }
 

@@ -1765,3 +1765,68 @@ fn the_games_tables_are_the_maps_data_sets() {
     s.disk_changed(&[dir.path().join("map/war3map.w3i")]);
     assert_eq!(shown(&mut s), all("420", "Latest"));
 }
+
+#[test]
+fn buildings_on_the_grid_and_not_on_each_other() {
+    let dir = TestDir::new("session-grid");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    // 9 by 9 points of flat dry ground; its corner at (-512, -512).
+    let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let plain = t.points[0].clone();
+    (t.width, t.height, t.offset_x, t.offset_y) = (9, 9, -512.0, -512.0);
+    t.points = vec![plain; 81];
+    // The top right cell out of the map's bounds.
+    t.points[7 * 9 + 7].set_edge(true);
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write("map/Units/UnitData.slk", &testdir::slk(&[&["unitID", "pathTex"], &["hhou", "Four.tga"], &["htow", "Six.tga"], &["hfoo", "_"]]));
+    dir.write("map/Units/UnitBalance.slk", &testdir::slk(&[&["unitBalanceID", "isbldg", "preventPlace"], &["hhou", "1", "unbuildable"], &["htow", "1", "_"], &["hfoo", "0", "_"]]));
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "pathTex"], &["LTrc", "Doodads\\Rock", "1", "Four.tga"]]));
+    dir.write("map/Four.tga", &testdir::tga(4, 4, |_, _| [255; 4]));
+    dir.write("map/Six.tga", &testdir::tga(6, 6, |_, _| [255; 4]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let ray = |x: f32, y: f32| [(x + 512.0) / 128.0, (y + 512.0) / 128.0, 10.0];
+    let said = |m: &[ServerMsg]| m.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
+    let at = |s: &Session| s.placed.units.as_ref().unwrap().units.iter().map(|u| (u.placement.x, u.placement.y)).collect::<Vec<_>>();
+    // Four cells a side: on a line of 64; six: between two.
+    s.place(2, "hhou", 0, Default::default(), ray(20.0, -40.0), down);
+    s.place(2, "htow", 0, Default::default(), ray(-250.0, 10.0), down);
+    assert_eq!(at(&s), [(0.0, -64.0), (-224.0, 32.0)]);
+    // On another, on the map's edge: refused, said, nothing to undo of it.
+    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(70.0, -60.0), down)).contains("building is in the way"));
+    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(450.0, 450.0), down)).contains("ground"));
+    let n = at(&s).len();
+    assert_eq!(n, 2);
+    // Side by side it stands; a unit anywhere.
+    s.place(2, "hhou", 0, Default::default(), ray(130.0, -60.0), down);
+    s.place(2, "hfoo", 0, Default::default(), ray(301.0, 7.0), down);
+    assert_eq!(at(&s)[n..], [(128.0, -64.0), (301.0, 7.0)]);
+    // Dragged with the footman over the first house: they stay where there
+    // last was room, and past it go on; the footman as far as the house.
+    let both = [(1, n as u32), (1, n as u32 + 1)];
+    s.group_move(true, &both, ray(128.0, -64.0), down);
+    s.group_move(false, &both, ray(200.0, -64.0), down);
+    assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
+    assert!(said(&s.group_move(false, &both, ray(60.0, -64.0), down)).contains("building is in the way"));
+    assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
+    s.group_move(false, &both, ray(128.0, 70.0), down);
+    assert_eq!(at(&s)[n..], [(128.0, 64.0), (301.0, 135.0)]);
+    s.stroke_end();
+    s.undo(false);
+    assert_eq!(at(&s)[n..], [(128.0, -64.0), (301.0, 7.0)]);
+    // A doodad with a footprint: on the grid, not on a building; nor a
+    // building on it.
+    assert!(said(&s.place(0, "LTrc", 0, Default::default(), ray(0.0, -64.0), down)).contains("building"));
+    s.place(0, "LTrc", 0, Default::default(), ray(10.0, 180.0), down);
+    let d = &s.placed.doodads.as_ref().unwrap().doodads;
+    assert_eq!((d.len(), d[0].placement.x, d[0].placement.y), (1, 0.0, 192.0));
+    assert!(said(&s.place(2, "hhou", 0, Default::default(), ray(0.0, 192.0), down)).contains("doodad"));
+    // Pasted where it's taken: refused; where it's free, on the grid.
+    s.copy(&[(1, 0)]);
+    let before = at(&s).len();
+    assert!(said(&s.paste(ray(3.0, -60.0), down)).contains("building"));
+    assert_eq!(at(&s).len(), before);
+    s.paste(ray(3.0, -190.0), down);
+    assert_eq!(at(&s)[before], (0.0, -192.0));
+}

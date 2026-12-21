@@ -2955,6 +2955,18 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   click toggles, a drag of nothing or with Shift draws a box
   (`objects.inside`); move, turn each in place, delete, copy and paste
   around the mouse, each one undo across files.
+- **The grid and the room** (`pathing::Footprint`, `Room`; worldedit.exe
+  0x53FED0, 0x544510): placed, dragged or pasted, what has a `pathTex`, a
+  building and a start location stand on the 64 grid, between its lines
+  where half the texture's side is odd (Blizzard's 501 maps: all but a few);
+  what's dragged with them goes as far as the first of them. A building has
+  no room on another, on a solid doodad or destructable (any colour of both
+  textures), on ground its `preventPlace` names or out of the map's bounds;
+  nor has a doodad with a footprint on a building: refused and said, a drag
+  stays where there last was room. (Placed so all the same, the game moves
+  the buildings itself.) Doodads among themselves aren't asked. Numbers
+  typed (x, y, Move by) and turns are taken as they are. Not done of World
+  Editor's: units under a building, a town hall within 750 of a gold mine.
 - **A thing's properties** (6e, `ThingAsk`/`ThingSet`): x, y, a doodad's
   z, facing, a doodad's scale xyz (`scale`: all three; a unit's and an
   item's is their type's, the file's not shown); a doodad's variation (< `numVar`) and state; a

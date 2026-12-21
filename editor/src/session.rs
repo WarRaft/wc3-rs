@@ -95,6 +95,8 @@ pub struct Session {
     /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first, each a doodad's [`lift`](Session::lift).
     group_shifted: Option<Vec<(u8, u32, doo_rs::Placement, f32)>>,
     group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
+    /// The drag's things' footprints, and the room among the others.
+    group_room: Option<(Vec<Option<crate::pathing::Footprint>>, Option<crate::pathing::Room>)>,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
@@ -113,6 +115,15 @@ const STEP_UP: f32 = 96.0;
 /// The doodads (`war3map.doo`) among `things` (file, index).
 fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
     things.iter().filter(|t| t.0 == 0).map(|t| t.1).collect()
+}
+
+/// Where things `from` there go, moved by `by`: what has a footprint on the
+/// grid; the rest as far as the first of those went, so that they stay
+/// together.
+fn on_grid(t: &w3e_rs::Terrain, prints: &[Option<crate::pathing::Footprint>], from: &[(f32, f32)], by: (f32, f32)) -> Vec<(f32, f32)> {
+    let snapped = |f: &crate::pathing::Footprint, (x, y): (f32, f32)| f.snap(t, x + by.0, y + by.1);
+    let free = prints.iter().zip(from).find_map(|(f, &at)| f.as_ref().map(|f| snapped(f, at)).map(|(x, y)| (x - at.0, y - at.1))).unwrap_or(by);
+    prints.iter().zip(from).map(|(f, &at)| f.as_ref().map_or((at.0 + free.0, at.1 + free.1), |f| snapped(f, at))).collect()
 }
 
 /// What a thing is put on by the mouse.
@@ -249,6 +260,7 @@ impl Session {
             clipboard: Vec::new(),
             group_shifted: None,
             group_drag: None,
+            group_room: None,
             thing_drag: None,
             constants: [None, None],
         };
@@ -742,6 +754,7 @@ impl Session {
     pub fn stroke_end(&mut self) -> Vec<ServerMsg> {
         self.edits.end();
         self.group_drag = None;
+        self.group_room = None;
         self.group_shifted = None;
         self.thing_drag = None;
         let mut out = Vec::new();
@@ -3279,7 +3292,8 @@ impl Session {
     /// item) placed where the ray meets the ground (or what it stands or lies on,
     /// `On`), facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
-    /// of its type's, by chance. A doodad or destructable as the doodad
+    /// of its type's, by chance. What has a footprint on the grid, and a
+    /// building only where there's room ([`room`](Self::room)). A doodad or destructable as the doodad
     /// palette's `random` buttons say (`Random`): facing anywhere, scaled
     /// by chance between its type's `minScale` and `maxScale` (where its
     /// `canPlaceRandScale` isn't 0; else, and without the buttons, its
@@ -3312,6 +3326,14 @@ impl Session {
                 Scale::Z => [1.0, 1.0, by_chance],
                 Scale::Xy => [by_chance, by_chance, 1.0],
             };
+        }
+        let (mut x, mut y, mut z) = (x, y, z);
+        if let Some(f) = if kind == 3 { None } else { self.footprint(file, id, angle) } {
+            (x, y) = f.snap(&self.terrain, x, y);
+            z = if file == 0 && !walked { self.surface_z(x, y, Some(z), &[]) } else { self.ground_z(x, y) }.unwrap_or(z);
+            if let Some(why) = self.room(&[]).blocked(&self.terrain, &f, x, y) {
+                return vec![ServerMsg::State(self.state(why.into()))];
+            }
         }
         self.things_edit(file, |files| {
             if file == 0 {
@@ -3363,7 +3385,7 @@ impl Session {
     /// the ground and each as far from it as it was (a doodad as far over
     /// what it lies on there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
-    /// they are.
+    /// they are. On the grid and only where there's room, as when moved.
     pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
@@ -3376,13 +3398,29 @@ impl Session {
         };
         let n = self.clipboard.len() as f32;
         let (mx, my) = self.clipboard.iter().map(at).fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+        let was: Vec<(u8, String, f32, f32, f32)> = self
+            .clipboard
+            .iter()
+            .map(|c| match c {
+                Copied::Doodad(d, _) => (0, d.placement.id.to_string(), d.placement.angle, d.placement.x, d.placement.y),
+                Copied::Unit(u) => (1, u.placement.id.to_string(), u.placement.angle, u.placement.x, u.placement.y),
+            })
+            .collect();
+        let prints: Vec<_> = was.iter().map(|(file, id, angle, ..)| self.footprint(*file, id, *angle)).collect();
+        let from: Vec<(f32, f32)> = was.iter().map(|w| (w.3, w.4)).collect();
+        let to = on_grid(&self.terrain, &prints, &from, (x - mx, y - my));
+        if prints.iter().any(Option::is_some) {
+            let room = self.room(&[]);
+            if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y)) {
+                return vec![ServerMsg::State(self.state(why.into()))];
+            }
+        }
         let placed: Vec<(Copied, f32, f32, f32)> = self
             .clipboard
             .clone()
             .into_iter()
-            .map(|c| {
-                let (cx, cy) = at(&c);
-                let (nx, ny) = (x + cx - mx, y + cy - my);
+            .zip(to)
+            .map(|(c, (nx, ny))| {
                 let z = match &c {
                     Copied::Doodad(d, lift) => lift + if self.walked(&d.placement) { self.ground_z(nx, ny) } else { self.surface_z(nx, ny, None, &[]) }.unwrap_or(0.0),
                     Copied::Unit(_) => self.ground_z(nx, ny).unwrap_or(0.0),
@@ -3482,6 +3520,32 @@ impl Session {
         inside.then(|| crate::placed::ground_at(d, cx, cy) * 128.0)
     }
 
+    /// How a thing of type `id` in `file` stands on the grid
+    /// (`pathing::Footprint`); none for what stands anywhere.
+    fn footprint(&mut self, file: u8, id: &str, angle: f32) -> Option<crate::pathing::Footprint> {
+        use w3abdhqtu_rs::Kind;
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let kind = if file != 0 {
+            Kind::Unit
+        } else if types.has(Kind::Doodad, id) {
+            Kind::Doodad
+        } else {
+            Kind::Destructable
+        };
+        crate::pathing::Footprint::of(&self.game, types, kind, id, angle, false)
+    }
+
+    /// Where buildings can stand, but for the things `without` (moved): the
+    /// terrain as it is now with what a brush painted, and what stands on it.
+    fn room(&mut self, without: &[(u8, u32)]) -> crate::pathing::Room {
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let mut ground = crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &Default::default());
+        if let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) {
+            crate::pathing::Manual::of(before, painted).apply(&mut ground);
+        }
+        crate::pathing::Room::new(&self.game, &self.terrain, types, &self.placed, ground.cells, without)
+    }
+
     /// An edit of things in `files` (each 0 `war3map.doo` or 1
     /// `war3mapUnits.doo`): one undo for the files it touches.
     fn group_edit(&mut self, files: &[u8], change: impl FnOnce(&mut crate::placed::Files) -> Result<(), String>) -> Vec<ServerMsg> {
@@ -3506,8 +3570,10 @@ impl Session {
 
     /// Things moved together by a drag: as far as the ray's point on the
     /// ground from where the drag's first (`start`) met it; a doodad as far
-    /// over what it lies on as it was ([`lift`](Self::lift)). One undo for
-    /// the drag.
+    /// over what it lies on as it was ([`lift`](Self::lift)). What has a
+    /// footprint goes on the grid, the rest as far as the first of those
+    /// ([`on_grid`]); where a building has no room they stay where they
+    /// last had it. One undo for the drag.
     pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         // With a doodad among them, over what doodads lie on.
         let without = doodads_of(things);
@@ -3526,12 +3592,27 @@ impl Session {
                 }
             }
             self.group_drag = Some(([x, y], was));
+            let types: Vec<(u8, String, f32)> = things.iter().filter_map(|&(file, index)| placement(&mut self.placed, file, index).ok().map(|p| (file, p.id.to_string(), p.angle))).collect();
+            let prints: Vec<_> = types.iter().map(|(file, id, angle)| self.footprint(*file, id, *angle)).collect();
+            let room = prints.iter().any(Option::is_some).then(|| self.room(things));
+            self.group_room = Some((prints, room));
         }
         let ([fx, fy], was) = self.group_drag.clone().unwrap();
-        let (dx, dy) = (x - fx, y - fy);
+        let from: Vec<(f32, f32)> = was.iter().map(|w| (w.2, w.3)).collect();
+        let mut to = from.clone();
+        let mut said = String::new();
+        if let Some((prints, room)) = &self.group_room {
+            to = on_grid(&self.terrain, prints, &from, (x - fx, y - fy));
+            let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y)));
+            if let Some(why) = why {
+                if !start {
+                    return vec![ServerMsg::State(self.state(why.into()))];
+                }
+                (to, said) = (from, why.into());
+            }
+        }
         let mut heights: Vec<Option<f32>> = Vec::new();
-        for &(file, index, px, py, lift) in &was {
-            let (x, y) = (px + dx, py + dy);
+        for (&(file, index, _, _, lift), &(x, y)) in was.iter().zip(&to) {
             let on = match self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)) {
                 Some(d) if file == 0 => if self.walked(&d.placement) { self.ground_z(x, y) } else { self.surface_z(x, y, None, &without) },
                 _ => None,
@@ -3539,9 +3620,9 @@ impl Session {
             heights.push(on.map(|z| z + lift));
         }
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
-            for (&(file, index, px, py, _), z) in was.iter().zip(&heights) {
+            for ((&(file, index, ..), z), at) in was.iter().zip(&heights).zip(&to) {
                 let p = placement(files, file, index)?;
-                (p.x, p.y) = (px + dx, py + dy);
+                (p.x, p.y) = *at;
                 if let Some(z) = z {
                     p.z = *z;
                 }
@@ -3550,7 +3631,11 @@ impl Session {
         };
         if start {
             let files: Vec<u8> = things.iter().map(|t| t.0).collect();
-            return self.group_edit(&files, set);
+            let mut out = self.group_edit(&files, set);
+            if !said.is_empty() {
+                out.push(ServerMsg::State(self.state(said)));
+            }
+            return out;
         }
         if let Err(message) = set(&mut self.placed) {
             return vec![ServerMsg::State(self.state(message))];
@@ -3689,7 +3774,17 @@ impl Session {
             Some(_) => On::Surface(&[]),
         };
         let origin = [origin[0], origin[1], origin[2] - lift / 128.0];
-        let Some([x, y, z]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let Some([mut x, mut y, mut z]) = self.place_point(on, origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        // On the grid and only where there's room, as `group_move`.
+        if let Some((id, angle)) = placement(&mut self.placed, file, index).ok().map(|p| (p.id.to_string(), p.angle))
+            && let Some(f) = self.footprint(file, &id, angle)
+        {
+            (x, y) = f.snap(&self.terrain, x, y);
+            z = if matches!(on, On::Surface(_)) { self.surface_z(x, y, Some(z), &[index]) } else { self.ground_z(x, y) }.unwrap_or(z);
+            if let Some(why) = self.room(&[(file, index)]).blocked(&self.terrain, &f, x, y) {
+                return vec![ServerMsg::State(self.state(why.into()))];
+            }
+        }
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             let p = placement(files, file, index)?;
             (p.x, p.y) = (x, y);
