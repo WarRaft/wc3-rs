@@ -281,6 +281,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>− / =</dt><dd>Smaller or larger brush</dd>
     <dt>G</dt><dd>The grid</dd>
     <dt>Home</dt><dd>All of the map</dd>
+    <dt>Ctrl + Shift + C</dt><dd>The game's view of the same place: its angle, turn and distance</dd>
     <dt>P O R C B M N K H L F T</dt><dd>The layers over the map (the buttons above)</dd>
     <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
   </dl>
@@ -763,6 +764,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         window.createTreeView(VIEW, {treeDataProvider: list}),
         commands.registerCommand('wc3.editor.open', arg => open(arg).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.editor.close', close),
+        // Ctrl+Shift+C, as World Editor's: a command, as VS Code gives the
+        // key to its external terminal otherwise.
+        commands.registerCommand('wc3.editor.gameView', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'gameView'})),
         // An object by its id (a link on a rawcode in code): the World
         // Editor of the file's project opened, its object editor showing
         // the object, of the first of `kinds` (unit, item ...; none: any)

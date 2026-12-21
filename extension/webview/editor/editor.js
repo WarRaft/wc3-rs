@@ -293,7 +293,7 @@
         }
         const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement
         // The thing picked copied or cut, the one copied pasted under the mouse.
-        if (mod && !typing && brush.tool === 'select' && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+        if (mod && !e.shiftKey && !typing && brush.tool === 'select' && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
             e.preventDefault()
             if (e.code === 'KeyV') paste(mouse.x, mouse.y)
             else if (selected) copy(e.code === 'KeyX')
@@ -2398,7 +2398,7 @@
         } else if (msg.kind === 'objectList') {
             objectsPanel.setList(msg)
             if (EditorThingLists.KINDS.includes(msg.objectKind)) showThingLists(thing)
-            if (infoPanel.isOpen && !$('info-panel').contains(document.activeElement)) infoPanel.render()
+            if (infoPanel.isOpen) infoPanel.render()
         } else if (msg.kind === 'objectFields') {
             objectsPanel.setFields(msg)
             vscode.postMessage({type: 'objectShown', object: {kind: objectsPanel.kind, id: objectsPanel.picked, open: objectsPanel.isOpen}})
@@ -2455,6 +2455,8 @@
             if (msg.distance) camera.distance = msg.distance
             if (msg.horizontal !== undefined) camera.horizontal = msg.horizontal
             if (msg.vertical !== undefined) camera.vertical = msg.vertical
+        } else if (msg.type === 'gameView') {
+            camera.gameView()
         } else if (msg.type === 'tools') {
             // The tools' window, as its button does: for the tests.
             toggle(toolsPanel)

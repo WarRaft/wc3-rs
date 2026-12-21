@@ -80,8 +80,19 @@ const EditorConstants = (() => {
             this.custom = custom
             this.fields = [...fields].sort((a, b) => a.name.localeCompare(b.name))
             this.said(this.report())
-            if (this.root.contains(document.activeElement) && document.activeElement.dataset.field && document.activeElement !== this.useCustom) return
+            // Made anew whatever has the focus (a row's ↺ follows its value);
+            // the focus, what's typed there and the scroll put back.
+            const at = /** @type {HTMLInputElement} */ (document.activeElement)
+            const was = this.body.contains(at) && at.dataset.field ? {field: at.dataset.field, text: at.type !== 'checkbox', value: at.value, from: at.selectionStart, to: at.selectionEnd} : null
+            const {scrollTop} = this.body
             this.render()
+            const now = was && this.body.querySelector(`[data-field="${CSS.escape(was.field)}"]`)
+            now?.focus({preventScroll: true})
+            if (now && was.text) {
+                now.value = was.value
+                now.setSelectionRange(was.from, was.to)
+            }
+            this.body.scrollTop = scrollTop
         }
 
         report() {

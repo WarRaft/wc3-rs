@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['user-previews']
+const CURRENT = ['map-info']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1373,6 +1373,45 @@ async function steps(only) {
             const p = (await (await fetch(`${site}/api/posts/${post}`)).json()).post
             check(!!p.preview, `the post has its preview now: ${p.preview?.url}`)
             await shot('user-previews')
+        }},
+        {name: 'map-info', editor: true, run: async () => {
+            log('The map info: what a button, a choice or a typed id adds or takes out is shown at once, the focus on it as after a click; Ctrl+Shift+C: the game\'s view')
+            const page = m => we.panel.webview.postMessage(m)
+            const set = (field, value, bit) => page({type: 'mapInfo', action: 'set', field, value, bit})
+            let info = null
+            let at = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'info') info = m.info
+                if (m.type === 'cameraAt') at = m.cameraAt
+            })
+            const shown = list => info.shown.filter(f => f.startsWith(`${list}.`)).length
+            page({type: 'mapInfo', action: 'open'})
+            await until(() => info?.version, 'the info shown')
+            await shot('map-info')
+            for (const [list, value] of [['player', '11'], ['force', ''], ['unit_table', ''], ['item_table', '']]) {
+                const was = shown(list)
+                set(`${list}.add`, value)
+                await until(() => shown(list) === was + 1, `${list} added: shown at once`)
+                set(`${list}.${was}.remove`, '')
+                await until(() => shown(list) === was, `${list} taken out: gone at once`)
+                check(true, `${list}: added and taken out, each shown at once`)
+            }
+            set('techs.add', 'hfoo')
+            await until(() => /hfoo/.test(info.techs), 'a tech added')
+            await shot('map-info-changed')
+            page({type: 'mapInfo', action: 'close'})
+            page({type: 'constants', action: 'open'})
+            await sleep(1500)
+            await shot('constants')
+            page({type: 'constants', action: 'close'})
+            page({type: 'look', world: true, x: 0, y: 0, distance: 60, horizontal: 1, vertical: -0.3})
+            await vscode.commands.executeCommand('wc3.editor.gameView')
+            page({type: 'key', key: 'x', ms: 50})
+            await until(() => at, 'the camera\'s place')
+            const over = 1650 / 128 * Math.sin(56 * Math.PI / 180)
+            check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
+            await shot('game-view')
+            heard.dispose()
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')

@@ -102,6 +102,21 @@ const EditorCamera = (() => {
             this.position[2] = this.heightAt(this.position[0], this.position[1])
         }
 
+        /**
+         * The game's view of where it looks: as far, as steep and turned as
+         * the game's camera at a map's start (`UI\\MiscData.txt`: 1650, 304
+         * and 90 degrees), its field of view 70.
+         */
+        gameView() {
+            this.distance = 1650 / 128
+            this.horizontal = 0
+            this.vertical = (304 - 360) * Math.PI / 180
+            this.fov = 70
+            this.roll = 0
+            this.pinned = false
+            this.heightOffset = 0
+        }
+
         /** The picture's vertical field of view (degrees), from the game's. */
         verticalFov() {
             return 2 * Math.atan(Math.tan(this.fov * Math.PI / 360) / 1.66) * 180 / Math.PI

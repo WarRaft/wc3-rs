@@ -4,7 +4,8 @@
  * The map's info (`war3map.w3i`), a panel over the view, as World
  * Editor's Scenario menu has it: its description, loading screen and
  * prologue, options (flags), fog, weather, light and water, players and
- * forces. Each field set as it's typed (`InfoSet`); the editor reads and
+ * forces. Its blocks one under another, the list at the left going to
+ * each. Each field set as it's typed (`InfoSet`); the editor reads and
  * checks it (`Session::info_set`), and a text that's a string of the
  * map's goes into `war3map.wts`.
  */
@@ -40,8 +41,10 @@ const EditorMapInfo = (() => {
         constructor(root, send, encode, said, nameOf = () => undefined) {
             Object.assign(this, {root, send, encode, said, nameOf})
             this.fields = new Map()
-            this.body = el('div', {className: 'info-body'})
-            this.root.append(el('div', {className: 'info-head'}, el('span', {className: 'obj-title', textContent: 'Map info'})), this.body)
+            this.nav = el('div', {className: 'mi-nav'})
+            this.body = el('div', {className: 'mi-body'})
+            this.body.addEventListener('scroll', () => this.mark(), {passive: true})
+            this.root.append(el('div', {className: 'info-head'}, el('span', {className: 'obj-title', textContent: 'Map info'})), el('div', {className: 'mi-main'}, this.nav, this.body))
         }
 
         open() {
@@ -57,13 +60,9 @@ const EditorMapInfo = (() => {
             return !this.root.hidden
         }
 
-        /** The info (`info`): shown; what's being typed kept. */
+        /** The info (`info`): shown (`render`). */
         set(list) {
             this.fields = new Map(list)
-            if (this.root.contains(document.activeElement) && document.activeElement.dataset.field) {
-                this.said(this.report())
-                return
-            }
             this.render()
         }
 
@@ -79,6 +78,7 @@ const EditorMapInfo = (() => {
         text(field, label, multi = false) {
             const input = el(multi ? 'textarea' : 'input', {value: this.get(field), rows: multi ? 4 : undefined})
             input.dataset.field = field
+            input.dataset.live = 'text'
             let timer = 0
             input.oninput = () => {
                 clearTimeout(timer)
@@ -125,79 +125,156 @@ const EditorMapInfo = (() => {
 
         /** The camera bounds by their sides, within the map; or from the playable area, as World Editor works them out. */
         cameraBounds() {
-            const reset = el('button', {textContent: 'From the playable area'})
-            reset.dataset.field = 'camera.reset'
-            reset.onclick = () => this.setField('camera.reset', '')
             const [x0, y0, x1, y1] = this.get('camera.extent').split(',')
-            return this.section('Camera bounds',
-                el('div', {className: 'info-note', textContent: `The map: ${x0}, ${y0} to ${x1}, ${y1}`}),
-                this.text('camera.left', 'Left'), this.text('camera.right', 'Right'), this.text('camera.bottom', 'Bottom'), this.text('camera.top', 'Top'), reset)
+            return this.card('Camera bounds', {note: `The map: ${x0}, ${y0} to ${x1}, ${y1}`, corner: this.button('camera.reset', 'From the playable area')},
+                this.text('camera.left', 'Left'), this.text('camera.right', 'Right'), this.text('camera.bottom', 'Bottom'), this.text('camera.top', 'Top'))
         }
 
-        section(title, ...children) {
-            return el('div', {className: 'info-section'}, el('div', {className: 'obj-category', textContent: title}), ...children)
+        /** A card: its title, a note under it, what's in its corner (a button), its fields. */
+        card(title, {note, corner} = {}, ...children) {
+            return el('div', {className: 'mi-card'},
+                el('div', {className: 'mi-card-head'}, el('span', {textContent: title}), ...(corner ? [corner] : [])),
+                ...(note ? [el('div', {className: 'mi-note', textContent: note})] : []), ...children)
         }
 
+        /** A block of the window: its name in the list at the left (with `count`, what it has), what adds to it, its cards. */
+        block(title, {count, add} = {}, ...children) {
+            const block = el('section', {className: 'mi-block'}, el('div', {className: 'mi-block-head'}, el('span', {textContent: title}), ...(add ? [add] : [])), ...children)
+            const go = el('button', {onclick: () => block.scrollIntoView({block: 'start'})}, el('span', {textContent: title}), ...(count === undefined ? [] : [el('span', {className: 'mi-count', textContent: String(count)})]))
+            this.nav.append(go)
+            return block
+        }
+
+        /** The list's name of the block seen: the last whose top is over the view's first third. */
+        mark() {
+            const {top, height} = this.body.getBoundingClientRect()
+            const blocks = [...this.body.children]
+            const end = this.body.scrollTop > 0 && this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 1
+            const at = end ? blocks.length - 1 : Math.max(0, blocks.filter(b => b.getBoundingClientRect().top <= top + height / 3).length - 1)
+            for (const [i, b] of [...this.nav.children].entries()) b.classList.toggle('on', i === at)
+        }
+
+        /** A button of `field`: sent when it's clicked. */
+        button(field, text, className = '') {
+            const b = el('button', {textContent: text, className})
+            b.dataset.field = field
+            b.onclick = () => this.setField(field, '')
+            return b
+        }
+
+        /** What takes `what` out. */
+        remove(field, what) {
+            const b = this.button(field, '×', 'mi-remove')
+            b.title = `Remove ${what}`
+            return b
+        }
+
+        /**
+         * All of it made anew, whatever has the focus (a button, a choice
+         * keeps it after its click); the focus, what's being typed there
+         * and the scroll put back.
+         */
         render() {
+            const at = /** @type {HTMLInputElement} */ (document.activeElement)
+            const field = this.body.contains(at) ? at.closest('[data-field]')?.dataset.field : undefined
+            const was = field ? {bit: at.dataset.bit, live: at.dataset.live, value: at.value, from: at.selectionStart, to: at.selectionEnd, top: at.scrollTop} : null
+            const {scrollTop} = this.body
+            this.nav.replaceChildren()
+            this.body.replaceChildren(...this.blocks())
+            if (was) {
+                const box = this.body.querySelector(`[data-field="${CSS.escape(field)}"]`)
+                const now = was.bit === undefined ? box : box?.querySelector(`[data-bit="${was.bit}"]`)
+                // An id not whole yet, a text: as typed so far.
+                if (now && (was.live === 'text' || (was.live === 'id' && was.value.length > 0 && was.value.length < 4))) now.value = was.value
+                now?.focus({preventScroll: true})
+                if (now && was.live) {
+                    now.setSelectionRange(was.from, was.to)
+                    now.scrollTop = was.top
+                }
+            }
+            this.body.scrollTop = scrollTop
+            this.mark()
+            this.said(this.report())
+        }
+
+        /** The numbers of `list`'s entries (`player.0.name`: 0). */
+        entries(list) {
+            return [...this.fields.keys()].filter(k => k.startsWith(`${list}.`) && /^\w+\.\d+\.name$/.test(k)).map(k => Number(k.split('.')[1]))
+        }
+
+        blocks() {
             const tft = this.get('tft') === '1'
             const lines = k => this.get(k).split('\n').filter(Boolean).map(l => l.split('\t'))
-            const players = [...this.fields.keys()].filter(k => /^player\.\d+\.name$/.test(k)).map(k => Number(k.split('.')[1]))
-            const forces = [...this.fields.keys()].filter(k => /^force\.\d+\.name$/.test(k)).map(k => Number(k.split('.')[1]))
+            const players = this.entries('player')
+            const cards = (...c) => el('div', {className: 'mi-cards'}, ...c)
             const parts = [
-                this.section('Description', this.text('name', 'Name'), this.text('author', 'Author'), this.text('players_recommended', 'Suggested players'), this.text('description', 'Description', true)),
-                this.section('Loading screen', this.text('loading_screen', 'Campaign screen (-1 none)'), ...(tft ? [this.text('loading_screen_model', 'Custom model')] : []), this.text('loading_title', 'Title'), this.text('loading_subtitle', 'Subtitle'), this.text('loading_text', 'Text', true)),
-                this.section('Prologue', ...(tft ? [this.text('prologue_path', 'Custom screen')] : []), this.text('prologue_title', 'Title'), this.text('prologue_subtitle', 'Subtitle'), this.text('prologue_text', 'Text', true)),
-                this.section('Options', this.bits('flags', FLAGS)),
-                this.cameraBounds(),
+                this.block('Map', {}, cards(
+                    this.card('Description', {}, this.text('name', 'Name'), this.text('author', 'Author'), this.text('players_recommended', 'Suggested players'), this.text('description', 'Description', true)),
+                    this.card('Loading screen', {}, this.text('loading_screen', 'Screen (-1: none)'), ...(tft ? [this.text('loading_screen_model', 'Custom model')] : []), this.text('loading_title', 'Title'), this.text('loading_subtitle', 'Subtitle'), this.text('loading_text', 'Text', true)),
+                    this.card('Prologue', {}, ...(tft ? [this.text('prologue_path', 'Custom screen')] : []), this.text('prologue_title', 'Title'), this.text('prologue_subtitle', 'Subtitle'), this.text('prologue_text', 'Text', true)))),
+                this.playersBlock(players),
+                this.forcesBlock(players),
+                this.block('Options', {}, cards(
+                    this.card('Rules and look', {}, this.bits('flags', FLAGS)),
+                    ...(tft ? [this.card('Environment', {},
+                        this.choice('fog_style', 'Fog', FOG), this.text('fog_start', 'Fog start (z)'), this.text('fog_end', 'Fog end (z)'), this.text('fog_density', 'Fog density'), this.color('fog_color', 'Fog colour'),
+                        this.choice('weather', 'Weather', [['', 'None'], ...lines('weathers')]),
+                        this.choice('light_tileset', 'Lighting', [['', 'The map\'s tileset\'s'], ...lines('tilesets')]),
+                        this.text('sound_environment', 'Sound environment'),
+                        this.color('water_color', 'Water tint'))] : []),
+                    this.cameraBounds())),
+                this.techTree(players),
+                this.randomGroups(),
             ]
-            if (tft) {
-                parts.push(this.section('Environment',
-                    this.choice('fog_style', 'Fog', FOG), this.text('fog_start', 'Fog start (z)'), this.text('fog_end', 'Fog end (z)'), this.text('fog_density', 'Fog density'), this.color('fog_color', 'Fog colour'),
-                    this.choice('weather', 'Weather', [['', 'None'], ...lines('weathers')]),
-                    this.choice('light_tileset', 'Lighting', [['', 'The map\'s tileset\'s'], ...lines('tilesets')]),
-                    this.text('sound_environment', 'Sound environment'),
-                    this.color('water_color', 'Water tint')))
-            }
-            // A player added by its number (12 slots, 24 since 1.32), one taken out.
+            if (tft) parts.push(this.itemTables())
+            return parts
+        }
+
+        /** The players, a row each; one added by its number (12 slots, 24 since 1.32). */
+        playersBlock(players) {
             const most = Number(this.get('version')) >= 31 ? 24 : 12
-            const taken = new Set(players.map(p => Number(this.get(`player.${p}.number`))))
+            const numberOf = p => Number(this.get(`player.${p}.number`))
+            const taken = new Set(players.map(numberOf))
             const add = el('select')
             add.append(el('option', {value: '', textContent: 'Add a player…'}), ...[...Array(most).keys()].filter(n => !taken.has(n)).map(n => el('option', {value: String(n), textContent: `Player ${n + 1}`})))
             add.dataset.field = 'player.add'
             add.onchange = () => add.value !== '' && this.setField('player.add', add.value)
-            const remove = field => {
-                const b = el('button', {textContent: 'Remove', className: 'info-remove'})
-                b.dataset.field = field
-                b.onclick = () => this.setField(field, '')
-                return b
-            }
-            const addForce = el('button', {textContent: 'Add force'})
-            addForce.dataset.field = 'force.add'
-            addForce.onclick = () => this.setField('force.add', '')
-            parts.push(this.section('Players', add, ...players.map(n => el('div', {className: 'info-player'},
-                el('div', {className: 'info-head'}, el('span', {className: 'info-number', textContent: `Player ${Number(this.get(`player.${n}.number`)) + 1}`}), remove(`player.${n}.remove`)),
-                this.text(`player.${n}.name`, 'Name'),
-                this.choice(`player.${n}.kind`, 'Controller', KINDS),
-                this.choice(`player.${n}.race`, 'Race', RACES),
-                this.bits(`player.${n}.fixed_start`, [[1, 'Fixed start location']])))))
-            parts.push(this.section('Forces', addForce, ...forces.map(n => el('div', {className: 'info-player'},
-                el('div', {className: 'info-head'}, el('span', {className: 'info-number', textContent: `Force ${n + 1}`}), remove(`force.${n}.remove`)),
-                this.text(`force.${n}.name`, 'Name'),
-                this.bits(`force.${n}.flags`, FORCE_FLAGS, 'Flags'),
-                this.bits(`force.${n}.players`, players.map(p => {
-                    const number = Number(this.get(`player.${p}.number`))
-                    return [2 ** number, this.get(`player.${p}.name`) || `Player ${number + 1}`]
-                }), 'Players')))))
-            parts.push(this.techTree(players))
-            parts.push(this.randomGroups(remove))
-            if (tft) parts.push(this.itemTables(remove))
-            this.body.replaceChildren(...parts)
-            this.said(this.report())
+            const forces = this.entries('force')
+            const cell = input => input.lastElementChild
+            const rows = players.map(p => {
+                const force = forces.find(f => Number(this.get(`force.${f}.players`)) & 2 ** numberOf(p))
+                return el('div', {className: 'mi-player'},
+                    el('span', {className: 'mi-number', textContent: String(numberOf(p) + 1)}),
+                    cell(this.text(`player.${p}.name`, 'Name')),
+                    cell(this.choice(`player.${p}.kind`, 'Controller', KINDS)),
+                    cell(this.choice(`player.${p}.race`, 'Race', RACES)),
+                    this.bits(`player.${p}.fixed_start`, [[1, 'Fixed']]),
+                    el('span', {className: force === undefined ? 'mi-force mi-none' : 'mi-force', textContent: force === undefined ? 'None' : this.get(`force.${force}.name`) || `Force ${force + 1}`}),
+                    this.remove(`player.${p}.remove`, `player ${numberOf(p) + 1}`))
+            })
+            const head = el('div', {className: 'mi-player mi-player-head'}, ...['#', 'Name', 'Controller', 'Race', 'Start', 'Force', ''].map(textContent => el('span', {textContent})))
+            return this.block('Players', {count: players.length, add}, players.length
+                ? el('div', {className: 'mi-card mi-players'}, head, ...rows)
+                : el('div', {className: 'mi-note', textContent: 'No players: the game doesn\'t start such a map.'}))
+        }
+
+        /** The forces, a card each: what their players share, who's in them. */
+        forcesBlock(players) {
+            const forces = this.entries('force')
+            return this.block('Forces', {count: forces.length, add: this.button('force.add', 'Add a force')}, el('div', {className: 'mi-cards'}, ...forces.map(n =>
+                this.card(`Force ${n + 1}`, {corner: this.remove(`force.${n}.remove`, `force ${n + 1}`)},
+                    this.text(`force.${n}.name`, 'Name'),
+                    this.bits(`force.${n}.players`, players.map(p => {
+                        const number = Number(this.get(`player.${p}.number`))
+                        return [2 ** number, this.get(`player.${p}.name`) || `Player ${number + 1}`]
+                    }), 'Players'),
+                    this.bits(`force.${n}.flags`, FORCE_FLAGS, 'Shared')))))
         }
 
         /** An id typed: sent once it's whole (four characters) or empty. */
         idInput(value, done) {
             const input = el('input', {value, className: 'thing-id', maxLength: 4, placeholder: '----'})
+            input.dataset.live = 'id'
             let timer = 0
             input.oninput = () => {
                 clearTimeout(timer)
@@ -212,12 +289,13 @@ const EditorMapInfo = (() => {
             return input
         }
 
-        /** The map's players' checkboxes over `mask`, a bit each by their numbers; `done(mask)`. */
-        playerBits(players, mask, done) {
-            const box = el('div', {className: 'info-players'})
+        /** The map's players' checkboxes over `mask`, a bit each by their numbers; `done(mask)`; `field` its name. */
+        playerBits(players, mask, done, field) {
+            const box = tag(el('div', {className: 'info-players'}), field)
             for (const p of players) {
                 const number = Number(this.get(`player.${p}.number`))
                 const c = el('input', {type: 'checkbox', checked: (mask & 2 ** number) !== 0, title: this.get(`player.${p}.name`) || `Player ${number + 1}`})
+                c.dataset.bit = String(2 ** number)
                 c.onchange = () => done(c.checked ? (mask | 2 ** number) >>> 0 : (mask & ~(2 ** number)) >>> 0)
                 box.append(el('label', {}, c, String(number + 1)))
             }
@@ -239,15 +317,16 @@ const EditorMapInfo = (() => {
                 sendTechs()
             }), 'techs.add')
             addTech.placeholder = '+ id'
-            const techRows = techs.map(t => el('div', {className: 'thing-row'},
-                this.idInput(t.id, v => {
+            addTech.title = 'An object\'s id: made unavailable to every player'
+            const techRows = techs.map((t, i) => el('div', {className: 'thing-row'},
+                tag(this.idInput(t.id, v => {
                     t.id = v
                     sendTechs()
-                }), named(t.id),
+                }), `techs.${i}.id`), named(t.id),
                 this.playerBits(players, t.mask, m => {
                     t.mask = m
                     sendTechs()
-                }),
+                }, `techs.${i}.players`),
                 el('button', {textContent: '×', onclick: () => {
                     techs.splice(techs.indexOf(t), 1)
                     sendTechs()
@@ -263,8 +342,9 @@ const EditorMapInfo = (() => {
                 sendUps()
             }), 'upgrades.add')
             addUp.placeholder = '+ id'
+            addUp.title = 'An upgrade\'s id'
             const upRows = ups.map((u, i) => {
-                const level = el('input', {type: 'number', min: 1, value: Number(u.level) + 1, className: 'thing-number', title: 'Level'})
+                const level = tag(el('input', {type: 'number', min: 1, value: Number(u.level) + 1, className: 'thing-number', title: 'Level'}), `upgrades.${i}.level`)
                 level.onchange = () => {
                     u.level = String(Math.max(0, Number(level.value) - 1))
                     sendUps()
@@ -278,32 +358,29 @@ const EditorMapInfo = (() => {
                     sendUps()
                 }
                 return el('div', {className: 'thing-row info-wrap'},
-                    this.idInput(u.id, v => {
+                    tag(this.idInput(u.id, v => {
                         u.id = v
                         sendUps()
-                    }), named(u.id), level, availability,
+                    }), `upgrades.${i}.id`), named(u.id), level, availability,
                     this.playerBits(players, u.mask, m => {
                         u.mask = m
                         sendUps()
-                    }),
+                    }, `upgrades.${i}.players`),
                     el('button', {textContent: '×', onclick: () => {
                         ups.splice(ups.indexOf(u), 1)
                         sendUps()
                     }}))
             })
-            return this.section('Tech tree',
-                el('div', {className: 'thing-sub', textContent: 'Unavailable to the players checked'}), ...techRows, el('div', {className: 'thing-row'}, addTech),
-                el('div', {className: 'obj-category', textContent: 'Upgrades'}), ...upRows, el('div', {className: 'thing-row'}, addUp))
+            return this.block('Tech tree', {count: techs.length + ups.length}, el('div', {className: 'mi-cards mi-wide'},
+                this.card('Units, items, abilities', {note: 'Unavailable to the players checked.'}, ...techRows, el('div', {className: 'thing-row'}, addTech)),
+                this.card('Upgrades', {note: 'A level each: unavailable, available or researched, for the players checked.'}, ...upRows, el('div', {className: 'thing-row'}, addUp))))
         }
 
         /** The random groups: each its name, its columns' kinds, its rows (a chance, an id a column). */
-        randomGroups(remove) {
-            const groups = [...this.fields.keys()].filter(k => /^unit_table\.\d+\.name$/.test(k)).map(k => Number(k.split('.')[1]))
-            const add = el('button', {textContent: 'Add random group'})
-            add.dataset.field = 'unit_table.add'
-            add.onclick = () => this.setField('unit_table.add', '')
+        randomGroups() {
+            const groups = this.entries('unit_table')
             const KINDS = [[0, 'Unit'], [1, 'Building'], [2, 'Item']]
-            return this.section('Random groups', add, ...groups.map(n => {
+            return this.block('Random groups', {count: groups.length, add: this.button('unit_table.add', 'Add a group')}, el('div', {className: 'mi-cards'}, ...groups.map(n => {
                 const f = `unit_table.${n}`
                 const columns = this.get(`${f}.columns`).split(',').filter(Boolean)
                 const rows = this.get(`${f}.rows`).split(';').filter(Boolean).map(r => {
@@ -313,7 +390,7 @@ const EditorMapInfo = (() => {
                 const sendColumns = () => this.setField(`${f}.columns`, columns.join(','))
                 const sendRows = () => this.setField(`${f}.rows`, rows.map(r => `${r.chance}:${r.ids.join(',')}`).join(';'))
                 const head = el('div', {className: 'thing-row'}, el('span', {textContent: 'Chance'}), ...columns.map((c, i) => {
-                    const select = el('select')
+                    const select = tag(el('select'), `${f}.column.${i}`)
                     select.append(...KINDS.map(([v, t]) => el('option', {value: String(v), textContent: t})))
                     select.value = c
                     select.onchange = () => {
@@ -347,19 +424,14 @@ const EditorMapInfo = (() => {
                     rows.push({chance: '0', ids: columns.map(() => '')})
                     sendRows()
                 }
-                return el('div', {className: 'info-player'},
-                    el('div', {className: 'info-head'}, el('span', {className: 'info-number', textContent: `Group ${n + 1}`}), remove(`${f}.remove`)),
-                    this.text(`${f}.name`, 'Name'), head, ...lines, addRow)
-            }))
+                return this.card(`Group ${n + 1}`, {corner: this.remove(`${f}.remove`, `group ${n + 1}`)}, this.text(`${f}.name`, 'Name'), head, ...lines, addRow)
+            })))
         }
 
         /** The item tables: each its name, its sets of items and their chances. */
-        itemTables(remove) {
-            const tables = [...this.fields.keys()].filter(k => /^item_table\.\d+\.name$/.test(k)).map(k => Number(k.split('.')[1]))
-            const add = el('button', {textContent: 'Add item table'})
-            add.dataset.field = 'item_table.add'
-            add.onclick = () => this.setField('item_table.add', '')
-            return this.section('Item tables', add, ...tables.map(n => {
+        itemTables() {
+            const tables = this.entries('item_table')
+            return this.block('Item tables', {count: tables.length, add: this.button('item_table.add', 'Add a table')}, el('div', {className: 'mi-cards'}, ...tables.map(n => {
                 const f = `item_table.${n}`
                 const sets = this.get(`${f}.sets`).split(';').filter(Boolean).map(set => set.split(',').filter(Boolean).map(e => {
                     const [id, chance = '100'] = e.split(':')
@@ -368,40 +440,41 @@ const EditorMapInfo = (() => {
                 const out = () => this.setField(`${f}.sets`, sets.map(set => set.filter(e => e.id).map(e => `${e.id}:${e.chance}`).join(',')).filter(Boolean).join(';'))
                 const blocks = sets.map((set, i) => el('div', {className: 'thing-set'},
                     el('div', {className: 'thing-sub', textContent: `Set ${i + 1} · ${set.reduce((t, e) => t + Number(e.chance || 0), 0)}%`}),
-                    ...set.map(e => el('div', {className: 'thing-row'},
-                        this.idInput(e.id, v => {
+                    ...set.map((e, k) => el('div', {className: 'thing-row'},
+                        tag(this.idInput(e.id, v => {
                             e.id = v
                             out()
-                        }),
-                        this.number(e.chance, 'Chance (%)', v => {
+                        }), `${f}.set.${i}.${k}`),
+                        el('span', {className: 'thing-name', textContent: this.nameOf(e.id) ?? ''}),
+                        tag(this.number(e.chance, 'Chance (%)', v => {
                             e.chance = v
                             out()
-                        }),
+                        }), `${f}.set.${i}.${k}.chance`),
                         el('button', {textContent: '×', onclick: () => {
                             set.splice(set.indexOf(e), 1)
                             out()
                         }}))),
-                    el('div', {className: 'thing-row'}, Object.assign(this.idInput('', v => {
+                    el('div', {className: 'thing-row'}, Object.assign(tag(this.idInput('', v => {
                         if (!v) return
                         set.push({id: v, chance: '100'})
                         out()
-                    }), {placeholder: '+ id'}))))
+                    }), `${f}.set.${i}.add`), {placeholder: '+ id'}))))
                 const newSet = Object.assign(this.idInput('', v => {
                     if (!v) return
                     sets.push([{id: v, chance: '100'}])
                     out()
                 }), {placeholder: '+ set: id'})
                 newSet.dataset.field = `${f}.newSet`
-                return el('div', {className: 'info-player'},
-                    el('div', {className: 'info-head'}, el('span', {className: 'info-number', textContent: `Table ${n + 1}`}), remove(`${f}.remove`)),
-                    this.text(`${f}.name`, 'Name'), ...blocks, el('div', {className: 'thing-row'}, newSet))
-            }))
+                return this.card(`Table ${n + 1}`, {corner: this.remove(`${f}.remove`, `table ${n + 1}`)}, this.text(`${f}.name`, 'Name'), ...blocks, el('div', {className: 'thing-row'}, newSet))
+            })))
         }
 
         /** A field set as the page would (for the tests): a text typed, a choice made, a bit checked. */
         type(field, value, bit) {
             const c = this.body.querySelector(`[data-field="${CSS.escape(field)}"]`)
             if (!c) return
+            // As a click leaves it: with the focus.
+            ;(c.classList.contains('info-bits') ? c.querySelector(`input[data-bit="${bit}"]`) : c).focus()
             if (c.tagName === 'BUTTON') {
                 c.onclick()
             } else if (c.classList.contains('info-bits')) {
@@ -418,7 +491,8 @@ const EditorMapInfo = (() => {
         }
 
         report() {
-            return Object.fromEntries([...this.fields].filter(([k]) => k !== 'weathers' && k !== 'tilesets'))
+            const shown = [...this.body.querySelectorAll('.mi-remove')].map(b => b.dataset.field.replace(/\.remove$/, ''))
+            return {...Object.fromEntries([...this.fields].filter(([k]) => k !== 'weathers' && k !== 'tilesets')), shown}
         }
     }
 

@@ -1271,18 +1271,6 @@ kbd {
     gap: 4px;
 }
 
-.info-player {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px 0;
-    border-top: 1px solid var(--vscode-panel-border, #444);
-}
-
-.info-number {
-    font-weight: bold;
-}
-
 .constants-bar {
     display: flex;
     gap: 12px;
@@ -1309,6 +1297,199 @@ kbd {
     padding: 1px 6px;
     font: inherit;
     align-self: flex-start;
+}
+
+/* The map info: the blocks' list at the left, the blocks under each other. */
+.mi-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 16px;
+}
+
+.mi-nav {
+    flex: none;
+    width: 150px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.info-panel .mi-nav button {
+    display: flex;
+    justify-content: space-between;
+    align-self: stretch;
+    padding: 5px 10px;
+    border: 0;
+    border-radius: 4px;
+    text-align: left;
+}
+
+.info-panel .mi-nav button:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.info-panel .mi-nav button.on {
+    background: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
+}
+
+.mi-count, .mi-note, .mi-player-head, .mi-none {
+    color: var(--vscode-descriptionForeground);
+}
+
+.mi-body {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    padding-right: 8px;
+}
+
+.mi-block {
+    max-width: 1320px;
+    padding-bottom: 24px;
+}
+
+.mi-block-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 26px;
+    margin-bottom: 8px;
+    font-size: 1.25em;
+    font-weight: 600;
+}
+
+.mi-block-head button, .mi-block-head select {
+    font-size: .8em;
+    font-weight: normal;
+}
+
+.mi-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+    gap: 12px;
+    align-items: start;
+}
+
+.mi-cards.mi-wide {
+    grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr));
+}
+
+.mi-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px 12px 12px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, #444));
+    border-radius: 6px;
+}
+
+.mi-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 22px;
+    font-weight: 600;
+}
+
+.mi-card-head button {
+    font-weight: normal;
+}
+
+.mi-card .info-field {
+    grid-template-columns: 9em minmax(0, 1fr);
+    gap: 8px;
+}
+
+.mi-card .info-field > .info-bits {
+    align-self: start;
+}
+
+.mi-card .info-field:has(> .info-bits) {
+    align-items: start;
+}
+
+.mi-card .info-bits {
+    gap: 4px;
+}
+
+.mi-card input[type=checkbox] {
+    flex: none;
+    margin: 0 2px 0 0;
+}
+
+.mi-card textarea {
+    resize: vertical;
+    padding: 2px 4px;
+}
+
+.mi-card input[type=color] {
+    width: 48px;
+    height: 22px;
+    padding: 1px;
+}
+
+.info-panel .mi-body button {
+    background: var(--vscode-button-secondaryBackground, transparent);
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    border-radius: 3px;
+}
+
+.info-panel .mi-body .mi-remove {
+    background: transparent;
+    color: var(--vscode-foreground);
+    padding: 0 6px;
+    border-color: transparent;
+    align-self: center;
+}
+
+.info-panel .mi-body .mi-remove:hover {
+    color: var(--vscode-errorForeground);
+    border-color: currentColor;
+}
+
+/* The players: a table, a row each. */
+.mi-players {
+    gap: 4px;
+    overflow-x: auto;
+}
+
+.mi-player {
+    display: grid;
+    grid-template-columns: 2em minmax(120px, 2fr) minmax(90px, 1fr) minmax(90px, 1fr) 5em minmax(70px, 1fr) 2em;
+    gap: 8px;
+    align-items: center;
+}
+
+.mi-number {
+    font-weight: 600;
+}
+
+.mi-force {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+    .mi-main {
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .mi-nav {
+        width: auto;
+        flex-flow: row wrap;
+    }
+
+    .info-panel .mi-nav button {
+        gap: 6px;
+        padding: 3px 8px;
+    }
 }
 
 .info-players {

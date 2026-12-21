@@ -2729,7 +2729,10 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   view).
 - **Camera:** right drag, WASD, arrows (the map follows the mouse both
   ways), Page Up / Page Down (higher or lower, kept as it's moved, the
-  camera never under the ground; Home resets);
+  camera never under the ground; Home resets); Ctrl+Shift+C as WE's: the
+  game's angle, turn and distance over the same place (`gameView`,
+  `MiscData.txt`'s 304, 90, 1650), a command (`wc3.editor.gameView`): the
+  key is VS Code's external terminal's otherwise;
   two cameras, Game camera (V) switching. The game's: the ground's
   height there (HiveWE's and Waric's `interpolated_height` /
   `CM_GetHeightAtPoint`, unsmoothed; a cliff a jump). The developer's
@@ -3022,7 +3025,11 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `Rhme:0:2:1`, level from 0, shown from 1), camera bounds (`camera.left`
   …, kept a rectangle in the map; From the playable area:
   `resize::camera_bounds`, four cells in at the sides, two top and
-  bottom). A `TRIGSTR_` value edits the string in `war3map.wts`.
+  bottom). A `TRIGSTR_` value edits the string in `war3map.wts`. Blocks
+  one under another, the list at the left (with counts) going to each;
+  players a table. Every answer makes all of it anew (`render`), the
+  focus, what's typed there and the scroll put back: never skipped for
+  the focus (a button keeps it after its click).
 - **Gameplay constants and game interface** (`constants.rs`,
   `constants::Book`): fields of `Units\MiscMetaData.slk` over the game's
   `MiscData.txt`, `MiscGame.txt`, `ItemFunc.txt`'s `[TWN1]`…, the map's
