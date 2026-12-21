@@ -730,9 +730,6 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // AI files (`.wai`): what they can't save.
     let ai = crate::ai::diagnostics(doc.path.as_deref(), parsed, out.text);
     diags.extend(ai.iter().map(|e| out.error(e)));
-    // Imports (`.imp`): what they can't save.
-    let imports = crate::imports::diagnostics(doc.path.as_deref(), parsed);
-    diags.extend(imports.iter().map(|e| out.error(e)));
     // Minimap icons (`.mmp`): what they can't save.
     let icons = crate::minimap::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(icons.iter().map(|e| out.error(e)));

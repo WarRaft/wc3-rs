@@ -98,15 +98,6 @@ fn the_games_words_where_it_has_them() {
 }
 
 #[test]
-fn imports_say_where_the_file_is() {
-    let text = "[imp]\nversion=1\nfile=8,\"Icon.blp\"\nfile=13,\"Armor\\Crab.mdx\"\n";
-    assert_eq!(
-        hints(&file(text, Path::new("war3map.imp")), Path::new("war3map.imp"), &names(), None, 0, 9),
-        r#"[[2,17,"war3mapImported\\Icon.blp (unknown 0x08)"],[3,24,"Armor\\Crab.mdx (custom path, unknown 0x04, unknown 0x08)"]]"#
-    );
-}
-
-#[test]
 fn replay_times_and_fields() {
     let text = "[w3g]\nlength=1500\n[player]\nid=1\nname=\"Host\"\n[game]\nturn=100\nturn=97\nplayer=1\nselect_group=1,0x00\n";
     assert_eq!(hints(&file(text, Path::new("LastReplay.w3g")), Path::new("LastReplay.w3g"), &names(), None, 0, 20), r#"[[1,11,"0:01.500"],[6,8,"0:00.100"],[7,7,"0:00.197"],[8,8,"Host"],[9,19,"group, unknown"]]"#);

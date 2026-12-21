@@ -37,7 +37,7 @@ const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
  * pass between the process and the page as they are): the text forms of
  * the map's pieces, kept in step with the editor (`editor/src/protocol.rs`).
  */
-const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, IMPORT_ADD: 41, SAVE_INTO: 59, NEW_MAP: 60, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
+const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, SAVE_INTO: 59, NEW_MAP: 60, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
 
 /** `NewMap`'s frame: the root, the width and height in cells, the tileset's letter, the ground tile. */
 function newMapFrame(root, width, height, tileset, fill) {
@@ -93,7 +93,6 @@ const VIEW = 'wc3.editors'
  * @property {{name: string, what: number, index: number, said: string} | undefined} mapFound  what a name of the map's script was found to be (0 nothing, 1 a thing, 2 a region, 3 a camera)
  * @property {{type: string, waiting?: boolean, name?: string | null} | undefined} mapPick  a pick on the map for a trigger's parameter: waiting, or what it gave
  * @property {Object<string, string> | undefined} info  the map's info as its panel last showed it (`Session::info_fields`)
- * @property {{files: [string, boolean, boolean][], picked: number | null, preview: {path: string, what: number, size: number, width: number, error: string} | null} | undefined} imports  the import manager's list (path, found, to be written), the one picked and what it is
  * @property {{count: number, names: string[], picked: object | null} | undefined} sounds  the map's sounds and the one picked (the Sounds tool)
  * @property {{file: string, bytes: number, error: string, played: boolean} | undefined} played  the last sound file played: its bytes, whether it played
  * @property {{file: number, index: number, fields: [string, number][]} | null | undefined} thing  the thing picked and its fields as its panel shows them (the Select tool)
@@ -143,7 +142,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <link rel="stylesheet" href="${asset('editor.css')}">
 </head><body>
 <div class="bar title-bar"><span id="name" class="name">Opening…</span><span id="meta" class="meta"></span></div>
-<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="imports-open" class="toggle" data-tip="Imports" data-more="The import manager: the map's imported files"><i class="fa-solid fa-file-import"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
+<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
 <div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden>
   <div class="thing-popup-head">
     <span id="thing-popup-icon" class="thing-popup-icon"><canvas class="icon" hidden></canvas><i></i></span>
@@ -248,7 +247,6 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 </div>
 <div id="map-panel" class="map-panel" hidden></div>
 <div id="objects-panel" class="obj-panel" hidden></div>
-<div id="imports-panel" class="obj-panel" hidden></div>
 <div id="info-panel" class="obj-panel info-panel" hidden></div>
 <div id="constants-panel" class="obj-panel info-panel" hidden></div>
 <div id="skin-panel" class="obj-panel info-panel" hidden></div>
@@ -293,7 +291,6 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <script nonce="${nonce}" src="${asset('mapsettings.js')}"></script>
 <script nonce="${nonce}" src="${asset('objecteditor.js')}"></script>
 <script nonce="${nonce}" src="${asset('thinglists.js')}"></script>
-<script nonce="${nonce}" src="${asset('imports.js')}"></script>
 <script nonce="${nonce}" src="${asset('mapinfo.js')}"></script>
 <script nonce="${nonce}" src="${asset('constants.js')}"></script>
 <script nonce="${nonce}" src="${webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', 'triggers.js'))}"></script>
@@ -651,15 +648,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 if (!t) return
                 if (t.listeners.size) for (const f of t.listeners) f(msg.msg)
                 else t.waiting.push(msg.msg)
-            } else if (msg.type === 'importPick') {
-                // Files to import, from VS Code's dialog: each at war3mapImported\ and its name.
-                window.showOpenDialog({canSelectMany: true, openLabel: 'Import', title: 'Files to import into the map'}).then(uris => {
-                    for (const uri of uris ?? []) editor.child?.stdin.write(frame(KIND.IMPORT_ADD, pathOf(uri), ''))
-                })
             } else if (msg.type === 'info') {
                 editor.info = msg.info
-            } else if (msg.type === 'imports') {
-                editor.imports = msg.imports
             } else if (msg.type === 'objects') {
                 editor.objects = msg.objects
             } else if (msg.type === 'soundFiles') {

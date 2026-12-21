@@ -1,23 +1,12 @@
 use super::*;
-
-fn file() -> Vec<u8> {
-    let list = imp_rs::Imports { version: 1, files: vec![imp_rs::Import { flags: 8, path: "Icon.blp".into() }] };
-    list.to_bytes().unwrap()
-}
+use crate::objects::TO_BYTES;
 
 #[test]
-fn text_and_back() {
+fn an_import_list_is_its_files_paths_and_isnt_written() {
+    let import = |flags, path: &str| imp_rs::Import { flags, path: path.into() };
+    let bytes = imp_rs::Imports { version: 1, files: vec![import(8, "Icon.blp"), import(13, "Armor\\Crab.mdx")] }.to_bytes().unwrap();
     let name = "/maps/x/war3map.imp";
-    let text = String::from_utf8(convert(TO_TEXT, name, &file()).unwrap()).unwrap();
-    assert_eq!(text, "[imp]\nversion=1\nfile=8,\"Icon.blp\"\n");
-    assert_eq!(convert(TO_BYTES, name, text.as_bytes()).unwrap(), file());
-    let err = convert(TO_BYTES, name, b"[imp]\nfile=x,\"a\"\n").unwrap_err();
-    assert_eq!(err, "Can't save war3map.imp: line 2: the flags are a number from 0 to 255");
-}
-
-#[test]
-fn diagnostics_only_for_import_text() {
-    let doc = bni_rs::parse("[imp]\nfile=1\n");
-    assert_eq!(diagnostics(Some(Path::new("war3map.imp")), &doc).len(), 1);
-    assert!(diagnostics(Some(Path::new("x.ini")), &doc).is_empty());
+    assert_eq!(convert(TO_TEXT, name, &bytes).unwrap(), b"war3mapImported\\Icon.blp\nArmor\\Crab.mdx\n");
+    assert_eq!(convert(TO_TEXT, name, b"\x01").unwrap_err().split(':').next(), Some("Can't read war3map.imp"));
+    assert!(convert(TO_BYTES, name, b"").is_err());
 }

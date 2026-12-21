@@ -1600,8 +1600,13 @@ short says so (`cut=forces`) and saves back the same.
 
 ### Imports and minimap icons
 
-`war3map.imp` ([imp-rs](../imp-rs/README.md), `imports.rs`): `file=<flags>,"path"`
-a line; hints: where it lands in the map and the flags. `war3map.mmp`
+`war3map.imp` ([imp-rs](../imp-rs/README.md), `imports.rs`,
+`extension/imports.js`): only looked at (the editor `wc3.imports`): the
+files' paths as a tree (a click opens one), that the file is of no use,
+a button that deletes it (asked first; to the trash, a map's file for
+good) and closes the page. Nothing of ours reads or writes it: a map's
+files are what's in its roots. Blizzard's World Editor saves only the
+files on it (tried with wc3-we): said on the page. `war3map.mmp`
 ([mmp-rs](../mmp-rs/README.md), `minimap.rs`): an `[icon]` each (`kind`,
 `x`, `y`, `color`), the kind's name a hint.
 
@@ -2637,7 +2642,7 @@ as `wc3 editor`): `session.rs` (the open map, `Snapshot` undo),
 `light.rs`; models in `../mdx-rs`, CASC in `../casc-rs`. The page:
 `extension/world-editor.js`, `extension/webview/editor/` (`camera.js`,
 `terrain.js`, `objects.js`, `particles.js`, `light.js`, `overlays.js`,
-panels: `mapinfo.js`, `constants.js`, `imports.js`, `objecteditor.js`,
+panels: `mapinfo.js`, `constants.js`, `objecteditor.js`,
 `thinglists.js`, `mapsettings.js`; the trigger editor
 `webview/triggers.js`).
 
@@ -2698,7 +2703,7 @@ panels: `mapinfo.js`, `constants.js`, `imports.js`, `objecteditor.js`,
 Steps done: 1 the shell, 2 terrain, 3 cliffs, 4 doodads and units, 5
 overlays, 6 editing (a terrain brushes, b things placed, c regions and
 pathing, d cameras, e a thing's properties, f sounds, g–h the object
-editor, i imports, j map info, gameplay constants, game interface, the
+editor, j map info, gameplay constants, game interface, the
 triggers panel), 7 in step with the rest, 8a animation, 8b particles, 8c
 light, 8d size and tiles, Reforged HD a–f. Open:
 
@@ -2714,7 +2719,7 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   process; a crash is said with a way to reopen.
 - **Bar:** the map's name (size, tileset, author); icon buttons with the
   page's tooltips (name, key, what): undo, redo, save, reload, Test map,
-  the windows (Tools, Map, Triggers, Info, Constants, Interface, Imports,
+  the windows (Tools, Map, Triggers, Info, Constants, Interface,
   Objects), layers, time of day (dragged while the day runs, it continues
   from there), controls (F1), Donate. Under the view: what was said, and
   the game's X, Y, Z and cell under the mouse. `ResizeObserver` follows
@@ -2918,7 +2923,7 @@ light, 8d size and tiles, Reforged HD a–f. Open:
 
 Every edit is an undo (`edit::Snapshot`: terrain, doodads, units,
 regions, pathing, cameras, sounds, info, misc, objects, strings,
-imports, whole; `Many` for several files at once); Save writes each
+whole; `Many` for several files at once); Save writes each
 changed file into its layer. After an edit the affected messages are sent
 again (an edit places everything again: ~30 ms for 13 000 things; only
 new models sent). MCP tools that change the same files: `w3e_brush`,
@@ -3070,15 +3075,12 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   model viewer (`wc3.storage.openFile`: the game's files, the
   project's roots over them; no extension: `.mdx`). Raw data (Ctrl+D):
   ids (`uhpm`, `Hbz1 (2)`) and stored text. Export…/Import… a kind's file.
+  A file's path is kept with `\` however it's typed (`objdata::to_value`):
+  the game doesn't find `Building/x.mdx`, a folder root does.
   A change takes effect at once on what's placed (`Types::apply`) and the
   palette. `TRIGSTR_` fields edit `war3map.wts` (`wts_rs::set_string`, BOM
   kept; also in step with its open text). A new file takes the others'
   version, else 2.
-- **Imports** (6i, `imports.js`): the list with each path in the map
-  (`Import::path_in_map`), `!` when missing, `•` when to be written;
-  typed path moves it on save; Add… (to `war3mapImported\`), Delete;
-  preview (texture ≤256 px, a sound played, else kind and size). Save
-  writes files, removes gone ones, then the list (folders made).
 - **A map with no `war3map.wtg`** (`no-triggers.js`; the panel and the tab
   alike): in a project the editor opens empty, and nothing is on disk
   until it's saved (`wc3obj:` gives the begun text meanwhile); a `.w3x`

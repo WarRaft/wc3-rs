@@ -324,12 +324,18 @@ pub fn shown(v: &Value) -> String {
     }
 }
 
+/// The fields' types that name files.
+const FILES: [&str; 5] = ["model", "modelList", "icon", "texture", "pathingTexture"];
+
 /// What `text` stores in field `f` (`None`: no metadata, by how it's
-/// written), in World Editor's limits.
+/// written), in World Editor's limits. A file's path with `\\`: with `/`
+/// the game doesn't find it (tried: the unit isn't drawn), though a folder
+/// on disk does.
 pub fn to_value(text: &str, f: Option<&FieldMeta>) -> Result<Value, String> {
     let storage = f.and_then(|f| f.storage);
     if storage == Some(Storage::Str) || (storage.is_none() && text.trim().parse::<f64>().is_err()) {
-        return Ok(Value::Str(text.to_string()));
+        let file = f.is_some_and(|f| FILES.contains(&f.ty.as_str()));
+        return Ok(Value::Str(if file { text.replace('/', "\\") } else { text.to_string() }));
     }
     let n: f64 = text.trim().parse().map_err(|_| format!("a number, not {text:?}"))?;
     if !n.is_finite() {

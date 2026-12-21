@@ -710,7 +710,6 @@
         save()
     }
     const mapPanel = new EditorMapSettings.Panel($('map-panel'), send, encode)
-    const importsPanel = new EditorImports.Panel($('imports-panel'), send, encode, msg => vscode.postMessage(msg))
     // Its tech tree's and upgrades' objects named by the object editor's lists: units, items, abilities, upgrades.
     const INFO_KINDS = [0, 1, 4, 6]
     const infoPanel = new EditorMapInfo.Panel($('info-panel'), send, encode, info => vscode.postMessage({type: 'info', info}), id => {
@@ -890,7 +889,6 @@
         [infoPanel, 'info-open', 'info-panel'],
         [constantsPanel, 'constants-open', 'constants-panel'],
         [skinPanel, 'skin-open', 'skin-panel'],
-        [importsPanel, 'imports-open', 'imports-panel'],
         [objectsPanel, 'objects-open', 'objects-panel'],
     ]
     const panels = () => WINDOWS.map(([p]) => p)
@@ -2389,10 +2387,6 @@
             ;[constantsPanel, skinPanel][msg.book]?.setAll(msg.custom, msg.fields)
         } else if (msg.kind === 'info') {
             infoPanel.set(msg.fields)
-        } else if (msg.kind === 'imports') {
-            importsPanel.set(msg.files)
-        } else if (msg.kind === 'importPreview') {
-            importsPanel.setPreview(msg)
         } else if (msg.kind === 'objectEnums') {
             objectsPanel.setEnums(msg.enums)
         } else if (msg.kind === 'objectList') {
@@ -2622,15 +2616,6 @@
             if (msg.action === 'open') toggle(infoPanel)
             else if (msg.action === 'set') infoPanel.type(msg.field, msg.value, msg.bit)
             else if (msg.action === 'close') infoPanel.close()
-        } else if (msg.type === 'import') {
-            // The import manager's, for the tests: `open`, `add` (a file on
-            // disk, at `path`), `pick` (`index`), `move` (to `path`), `delete`, `close`.
-            if (msg.action === 'open') importsPanel.open()
-            else if (msg.action === 'add') send(encode.importAdd(msg.source, msg.path ?? ''))
-            else if (msg.action === 'pick') importsPanel.pick(msg.index)
-            else if (msg.action === 'move') send(encode.importSet(importsPanel.picked, msg.path))
-            else if (msg.action === 'delete') importsPanel.deleteButton.onclick()
-            else if (msg.action === 'close') importsPanel.close()
         } else if (msg.type === 'showObject') {
             // An object by its id, of the first of `kinds` (KINDS' indexes) that has it.
             objectsPanel.showObject(msg.kinds, msg.id)

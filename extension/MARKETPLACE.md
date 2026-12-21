@@ -13,7 +13,7 @@ the map in one place, with a World Editor of its own.
 
 - **World Editor.** The map's terrain, placed units and doodads, regions,
   cameras and sounds, drawn as the game draws them. It also has the map's
-  info, the object editor, imports and Test Map.
+  info, the object editor and Test Map.
 - **Object editor.** Units, items, abilities, buffs, doodads,
   destructables and upgrades. You see every field as the game reads it,
   with icons, lists and reset to default.
@@ -24,7 +24,7 @@ the map in one place, with a World Editor of its own.
   and warnings, go to definition, find references, rename, outline and
   formatting, across the whole project.
 - **Every file as text.** Object data, map info, regions, cameras,
-  sounds, imports and string tables are editable text that is checked as
+  sounds and string tables are editable text that is checked as
   you type and written back to the binary file on save.
 - **Maps as folders.** Open a `.w3x` like a folder, or turn it into a
   project (`wc3.bni`) built back into a map.

@@ -39,9 +39,12 @@ fn a_field_set_and_taken_out_new_ids_and_values_in_limits() {
     assert_eq!(new_id(Kind::Unit, hfoo, |id| taken.contains(&id)), Some(Rawcode(*b"h002")));
     assert_eq!(new_id(Kind::Unit, Rawcode(*b"Hpal"), |_| false), Some(Rawcode(*b"H000")));
     assert_eq!(new_id(Kind::Ability, Rawcode(*b"AHbz"), |_| false), Some(Rawcode(*b"A000")));
-    let m = meta(&[&["ID", "field", "type", "minVal", "maxVal"], &["uhpm", "HP", "int", "1", "100000"], &["umvs", "spd", "unreal", "0", "522"], &["ucol", "collision", "bool", "", ""]]);
+    let m = meta(&[&["ID", "field", "type", "minVal", "maxVal"], &["uhpm", "HP", "int", "1", "100000"], &["umvs", "spd", "unreal", "0", "522"], &["ucol", "collision", "bool", "", ""], &["umdl", "file", "model", "", ""], &["unam", "Name", "string", "", ""]]);
     let f = |id: &[u8; 4]| m.get(Rawcode(*id));
     assert_eq!(to_value("250", f(b"uhpm")), Ok(Value::Int(250)));
+    // A file's path as the game finds it; a text as it is.
+    assert_eq!(to_value("Building/House.mdx", f(b"umdl")), Ok(Value::Str("Building\\House.mdx".into())));
+    assert_eq!(to_value("1/2", f(b"unam")), Ok(Value::Str("1/2".into())));
     assert!(to_value("0", f(b"uhpm")).unwrap_err().contains("1 to 100000"));
     assert!(to_value("2.5", f(b"uhpm")).unwrap_err().contains("whole"));
     assert_eq!(to_value("300.5", f(b"umvs")), Ok(Value::Unreal(300.5)));

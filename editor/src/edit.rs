@@ -179,8 +179,6 @@ pub enum Snapshot {
     Objects(w3abdhqtu_rs::Kind, Option<w3abdhqtu_rs::ObjectData>),
     /// The map's strings' text, whole (`placed::Files::strings`).
     Strings(Option<(String, bool)>),
-    /// The imported files' list and the files to write or take out.
-    Imports(Option<imp_rs::Imports>, std::collections::BTreeMap<String, Option<Vec<u8>>>),
     /// The map's info (`war3map.w3i`), whole.
     Info(Box<Option<w3i_rs::Info>>),
     /// Several, undone as one (an object pasted and the strings it
@@ -210,8 +208,6 @@ pub struct Dirty {
     pub objects: u8,
     /// `war3map.wts`.
     pub strings: bool,
-    /// `war3map.imp` and the imported files.
-    pub imports: bool,
     /// `war3map.w3i` (its playable area, its tileset) and `war3map.shd`.
     pub info: bool,
     pub shadows: bool,
@@ -221,7 +217,7 @@ pub struct Dirty {
 
 impl Dirty {
     pub fn any(self) -> bool {
-        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.imports || self.info || self.shadows || self.books.iter().any(|b| *b)
+        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.info || self.shadows || self.books.iter().any(|b| *b)
     }
 }
 
@@ -491,7 +487,6 @@ impl Edits {
             Snapshot::Objects(kind, _) => self.dirty.objects |= crate::objdata::bit(*kind),
             Snapshot::Strings(_) => self.dirty.strings = true,
             Snapshot::Book(b, _) => self.dirty.books[b.index()] = true,
-            Snapshot::Imports(..) => self.dirty.imports = true,
             Snapshot::Info(_) => self.dirty.info = true,
             Snapshot::Pathing(_) => self.dirty.pathing = true,
             Snapshot::Many(all) => all.iter().for_each(|s| self.mark(s)),
@@ -639,10 +634,6 @@ impl Edits {
             Snapshot::Info(info) => {
                 self.dirty.info = true;
                 Snapshot::Info(Box::new(std::mem::replace(t.info, *info)))
-            }
-            Snapshot::Imports(list, files) => {
-                self.dirty.imports = true;
-                Snapshot::Imports(std::mem::replace(&mut t.files.imports, list), std::mem::replace(&mut t.files.import_files, files))
             }
             Snapshot::Strings(text) => {
                 self.dirty.strings = true;

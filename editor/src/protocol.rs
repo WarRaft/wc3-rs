@@ -59,11 +59,6 @@
 //! | 37 | `ObjectNew` | a custom object: `u8` kind, the id of the one it's based on; answered the same, `ObjectFields` of it |
 //! | 38 | `ObjectDelete` | `u8` kind, an id: a custom object taken away, a standard one's changes; answered the same |
 //! | 39 | `ThingSetText` | a thing's list set: `u8` file, `u32` index, its name (`items`, `abilities`, `drops`), its text (`Session::thing_set_text`); answered as `Move` |
-//! | 40 | `ImportList` | nothing; answered by `Imports` |
-//! | 41 | `ImportAdd` | a file from disk imported: its path on disk, its path in the map (empty: `war3mapImported\\` and its name); answered by `Imports`, `State` |
-//! | 42 | `ImportSet` | `u32` index, its new path in the map; answered the same |
-//! | 43 | `ImportDelete` | `u32` index; answered the same |
-//! | 44 | `ImportPreview` | `u32` index; answered by `ImportPreview` |
 //! | 45 | `InfoAsk` | nothing; answered by `Info` |
 //! | 46 | `InfoSet` | a field of the map's info set: its name (`Session::info_fields`'), its value as text; answered by `Info`, `Map`, `State` |
 //! | 47 | `SoundFiles` | nothing; answered by `SoundFiles`: the game's and the map's sound files |
@@ -113,8 +108,6 @@
 //! | 150 | `ObjectList` | a kind's objects: see [`ObjectListMsg`] |
 //! | 151 | `ObjectFields` | an object's fields: see [`ObjectFieldsMsg`] |
 //! | 152 | `ObjectEnums` | the field types World Editor offers values of: a list of (type, `u8` a list of them, a list of (the stored text, its name)); before the first `ObjectList` |
-//! | 153 | `Imports` | the imported files: a list of (its path in the map, as `war3map.imp` keeps it, `u8` flags, `u8` found: the map has it or will, `u8` to be written on save) |
-//! | 154 | `ImportPreview` | an imported file: its path, `u8` what it is (0 other, 1 a texture, 2 a sound, 3 a model), `u32` its size, a picture (`u32` width, height, RGBA; 0 by 0 for none), why not (empty: fine) |
 //! | 155 | `Info` | the map's info: a list of (field, its value as text): `Session::info_fields` |
 //! | 156 | `SoundFiles` | the sound files of the game's and the map's layers (`.wav`, `.mp3`, `.flac`, `.ogg`): a list of names, sorted |
 //! | 157 | `MapName` | its kind, the name (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...; empty: none), what was picked or why none |
@@ -184,12 +177,6 @@ pub(crate) mod kind {
     pub const OBJECT_NEW: u8 = 37;
     pub const OBJECT_DELETE: u8 = 38;
     pub const THING_SET_TEXT: u8 = 39;
-    pub const IMPORT_LIST: u8 = 40;
-    pub const IMPORT_ADD: u8 = 41;
-    pub const IMPORT_SET: u8 = 42;
-    pub const IMPORT_DELETE: u8 = 43;
-    pub const IMPORT_PREVIEW: u8 = 44;
-    pub const IMPORTS: u8 = 153;
     pub const INFO_ASK: u8 = 45;
     pub const INFO_SET: u8 = 46;
     pub const INFO: u8 = 155;
@@ -215,7 +202,6 @@ pub(crate) mod kind {
     pub const MISSING: u8 = 161;
     pub const PASTED: u8 = 159;
     pub const MAP_FOUND: u8 = 158;
-    pub const IMPORT_PREVIEW_ANSWER: u8 = 154;
     pub const OBJECT_LIST_ANSWER: u8 = 150;
     pub const OBJECT_FIELDS: u8 = 151;
     pub const OBJECT_ENUMS: u8 = 152;
@@ -334,16 +320,6 @@ pub enum ClientMsg {
     InfoAsk,
     /// Kind 46.
     InfoSet { field: String, value: String },
-    /// Kind 40.
-    ImportList,
-    /// Kind 41.
-    ImportAdd { source: String, path: String },
-    /// Kind 42.
-    ImportSet { index: u32, path: String },
-    /// Kind 43.
-    ImportDelete { index: u32 },
-    /// Kind 44.
-    ImportPreview { index: u32 },
     /// Kind 39.
     ThingSetText { file: u8, index: u32, field: String, value: String },
     /// Kind 34.
@@ -686,10 +662,6 @@ pub enum ServerMsg {
     MapName { kind: String, name: String, said: String },
     /// Kind 155: each field and its value as text.
     Info(Vec<(String, String)>),
-    /// Kind 153: (path in the map, as kept, flags, found, to be written).
-    Imports(Vec<(String, String, u8, bool, bool)>),
-    /// Kind 154.
-    ImportPreview { path: String, what: u8, size: u32, picture: crate::textures::Icon, error: String },
     /// Kind 150.
     ObjectList(ObjectListMsg),
     /// Kind 151.
@@ -854,11 +826,6 @@ impl ClientMsg {
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
             kind::INFO_SET => Some(ClientMsg::InfoSet { field: r.string()?, value: r.string()? }),
-            kind::IMPORT_LIST => Some(ClientMsg::ImportList),
-            kind::IMPORT_ADD => Some(ClientMsg::ImportAdd { source: r.string()?, path: r.string()? }),
-            kind::IMPORT_SET => Some(ClientMsg::ImportSet { index: r.u32()?, path: r.string()? }),
-            kind::IMPORT_DELETE => Some(ClientMsg::ImportDelete { index: r.u32()? }),
-            kind::IMPORT_PREVIEW => Some(ClientMsg::ImportPreview { index: r.u32()? }),
             kind::THING_SET_TEXT => Some(ClientMsg::ThingSetText { file: r.u8()?, index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::OBJECT_LIST => Some(ClientMsg::ObjectList { kind: r.u8()? }),
             kind::OBJECT_ASK => Some(ClientMsg::ObjectAsk { kind: r.u8()?, id: r.string()? }),
@@ -1079,25 +1046,6 @@ impl ClientMsg {
                 w.string(field);
                 w.string(value);
                 kind::INFO_SET
-            }
-            ClientMsg::ImportList => kind::IMPORT_LIST,
-            ClientMsg::ImportAdd { source, path } => {
-                w.string(source);
-                w.string(path);
-                kind::IMPORT_ADD
-            }
-            ClientMsg::ImportSet { index, path } => {
-                w.u32(*index);
-                w.string(path);
-                kind::IMPORT_SET
-            }
-            ClientMsg::ImportDelete { index } => {
-                w.u32(*index);
-                kind::IMPORT_DELETE
-            }
-            ClientMsg::ImportPreview { index } => {
-                w.u32(*index);
-                kind::IMPORT_PREVIEW
             }
             ClientMsg::ThingSetText { file, index, field, value } => {
                 w.u8(*file);
@@ -1366,26 +1314,6 @@ impl ServerMsg {
                     w.string(v);
                 });
                 kind::INFO
-            }
-            ServerMsg::Imports(list) => {
-                w.list(list, |w, (path, kept, flags, found, pending)| {
-                    w.string(path);
-                    w.string(kept);
-                    w.u8(*flags);
-                    w.u8(*found as u8);
-                    w.u8(*pending as u8);
-                });
-                kind::IMPORTS
-            }
-            ServerMsg::ImportPreview { path, what, size, picture, error } => {
-                w.string(path);
-                w.u8(*what);
-                w.u32(*size);
-                w.u32(picture.width);
-                w.u32(picture.height);
-                w.bytes(&picture.rgba);
-                w.string(error);
-                kind::IMPORT_PREVIEW_ANSWER
             }
             ServerMsg::Sounds(list) => {
                 w.list(list, |w, s| {
@@ -1728,12 +1656,6 @@ impl ServerMsg {
             kind::MAP_NAME => ServerMsg::MapName { kind: r.string()?, name: r.string()?, said: r.string()? },
             kind::SOUND_FILES => ServerMsg::SoundFiles(r.list(|r| r.string())?),
             kind::INFO => ServerMsg::Info(r.list(|r| Ok((r.string()?, r.string()?)))?),
-            kind::IMPORTS => ServerMsg::Imports(r.list(|r| Ok((r.string()?, r.string()?, r.u8()?, r.u8()? != 0, r.u8()? != 0)))?),
-            kind::IMPORT_PREVIEW_ANSWER => {
-                let (path, what, size) = (r.string()?, r.u8()?, r.u32()?);
-                let picture = crate::textures::Icon { width: r.u32()?, height: r.u32()?, rgba: r.bytes()? };
-                ServerMsg::ImportPreview { path, what, size, picture, error: r.string()? }
-            }
             kind::SOUNDS => ServerMsg::Sounds(r.list(|r| {
                 let mut s = w3s_rs::Sound::new(r.string()?, r.string()?);
                 s.eax = r.string()?;

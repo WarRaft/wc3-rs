@@ -45,16 +45,11 @@ fn edits_round_trip() {
         ClientMsg::Redo,
         ClientMsg::Save,
         ClientMsg::ThingAsk { file: 1, index: 7 },
-        ClientMsg::ImportList,
         ClientMsg::InfoAsk,
         ClientMsg::SoundFiles,
         ClientMsg::MapFind { name: "gg_rct_Spawn".into() },
         ClientMsg::MapName { kind: "unit".into(), index: -1, origin: [1.0, 2.0, 3.0], dir: [0.0, 0.0, -1.0], pose: crate::placed::Pose { time: 1.5, still: true, right: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], forward: [0.0, 1.0, 0.0] } },
         ClientMsg::InfoSet { field: "player.0.name".into(), value: "Red".into() },
-        ClientMsg::ImportAdd { source: "/a/b.blp".into(), path: "".into() },
-        ClientMsg::ImportSet { index: 2, path: "Textures\\b.blp".into() },
-        ClientMsg::ImportDelete { index: 1 },
-        ClientMsg::ImportPreview { index: 0 },
         ClientMsg::ThingSetText { file: 1, index: 7, field: "drops".into(), value: "ratc:50,ckng:50;sreg:100".into() },
         ClientMsg::ObjectList { kind: 4 },
         ClientMsg::ObjectAsk { kind: 0, id: "hfoo".into() },
@@ -114,8 +109,6 @@ fn edits_round_trip() {
     round_trip(ServerMsg::MapName { kind: "unit".into(), name: "gg_unit_hfoo_0012".into(), said: "Footman".into() });
     round_trip(ServerMsg::SoundFiles(vec!["Sound\\Interface\\Click.wav".into()]));
     round_trip(ServerMsg::Info(vec![("name".into(), "A Map".into())]));
-    round_trip(ServerMsg::Imports(vec![("war3mapImported\\a.blp".into(), "a.blp".into(), 0, true, false)]));
-    round_trip(ServerMsg::ImportPreview { path: "a.blp".into(), what: 1, size: 9, picture: crate::textures::Icon { width: 1, height: 1, rgba: vec![1, 2, 3, 4] }, error: String::new() });
     round_trip(ServerMsg::Thing(ThingMsg { file: 1, index: 7, fields: vec![("x".into(), 64.0), ("hp".into(), -1.0)], texts: vec![("items".into(), "ratc,,,,,".into())] }));
     round_trip(ServerMsg::State(StateMsg { dirty: true, undo: true, redo: false, message: "Saved".into() }));
     round_trip(ServerMsg::Palette(PaletteMsg {

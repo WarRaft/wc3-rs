@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info']
+const CURRENT = ['map-info', 'imports']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1412,6 +1412,32 @@ async function steps(only) {
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
             heard.dispose()
+        }},
+        {name: 'imports', run: async () => {
+            log('war3map.imp opened: its files as a tree, that nothing needs it, only to look at; its button deletes it (in a folder root and in a map) and closes the page, the files stay')
+            const {registerImports} = require('../imports')
+            const list = ['war3mapImported\\Icon.blp', 'Building\\House.mdx', 'Building\\Doors\\Door.mdx', 'building\\Barn.mdx', 'Top.txt']
+            const bytes = Buffer.concat([Buffer.from([1, 0, 0, 0, list.length, 0, 0, 0]), ...list.map(f => Buffer.from(`\x0d${f}\0`))])
+            const inMap = name => vscode.Uri.file(path.join(map, name)).with({scheme: 'wc3map'})
+            fs.mkdirSync(path.join(root, 'folder', 'Building'), {recursive: true})
+            const inFolder = name => vscode.Uri.file(path.join(root, 'folder', name))
+            for (const at of [inFolder, inMap]) {
+                await vscode.workspace.fs.writeFile(at('Top.txt'), Buffer.from('top'))
+                await vscode.workspace.fs.writeFile(at('war3map.imp'), bytes)
+                await vscode.commands.executeCommand('vscode.open', at('war3map.imp'))
+                const view = await until(() => registerImports.views.get(at('war3map.imp').toString()), 'the page open')
+                const html = await until(() => view.panel.webview.html, 'the page shown')
+                check(/safe to delete/.test(html) && !/<input|<textarea/.test(html), 'said to be of no use, nothing to edit')
+                check(list.every(f => html.includes(f)) && html.split('<details').length === 4, 'the files in three folders, a name in any case one')
+                await shot(`imports-${at === inMap ? 'map' : 'folder'}`)
+                await view.said({type: 'open', path: 'Top.txt'})
+                await until(() => vscode.window.activeTextEditor?.document.getText() === 'top', 'a file opened from the tree')
+                await view.said({type: 'delete', yes: true})
+                await until(() => !registerImports.views.size, 'the page closed')
+                const there = name => vscode.workspace.fs.stat(at(name)).then(() => true, () => false)
+                check(!await there('war3map.imp') && await there('Top.txt'), 'the list deleted, its file there')
+                await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            }
         }},
         {name: 'natives-library', run: async () => {
             log('the game\'s natives named in the code: function.defaultLibrary, in JASS and Lua')
