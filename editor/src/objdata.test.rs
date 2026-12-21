@@ -39,7 +39,7 @@ fn a_field_set_and_taken_out_new_ids_and_values_in_limits() {
     assert_eq!(new_id(Kind::Unit, hfoo, |id| taken.contains(&id)), Some(Rawcode(*b"h002")));
     assert_eq!(new_id(Kind::Unit, Rawcode(*b"Hpal"), |_| false), Some(Rawcode(*b"H000")));
     assert_eq!(new_id(Kind::Ability, Rawcode(*b"AHbz"), |_| false), Some(Rawcode(*b"A000")));
-    let m = meta(&[&["ID", "field", "type", "minVal", "maxVal"], &["uhpm", "HP", "int", "1", "100000"], &["umvs", "spd", "unreal", "0", "522"], &["ucol", "collision", "bool", "", ""], &["umdl", "file", "model", "", ""], &["unam", "Name", "string", "", ""]]);
+    let m = meta(&[&["ID", "field", "type", "minVal", "maxVal"], &["uhpm", "HP", "int", "1", "100000"], &["umvs", "spd", "unreal", "0", "522"], &["ucol", "collision", "bool", "", ""], &["umdl", "file", "model", "", ""], &["unam", "Name", "string", "", ""], &["umxr", "maxRoll", "unreal", "0", "99999"]]);
     let f = |id: &[u8; 4]| m.get(Rawcode(*id));
     assert_eq!(to_value("250", f(b"uhpm")), Ok(Value::Int(250)));
     // A file's path as the game finds it; a text as it is.
@@ -48,6 +48,9 @@ fn a_field_set_and_taken_out_new_ids_and_values_in_limits() {
     assert!(to_value("0", f(b"uhpm")).unwrap_err().contains("1 to 100000"));
     assert!(to_value("2.5", f(b"uhpm")).unwrap_err().contains("whole"));
     assert_eq!(to_value("300.5", f(b"umvs")), Ok(Value::Unreal(300.5)));
+    // A tilt below 0: the game's fixed turn, in radians, past World Editor's limit.
+    assert_eq!(to_value("-1.5", f(b"umxr")), Ok(Value::Unreal(-1.5)));
+    assert!(to_value("-1.5", f(b"umvs")).unwrap_err().contains("0 to 522"));
     assert!(to_value("2", f(b"ucol")).is_err());
     assert_eq!(to_value("hi", None), Ok(Value::Str("hi".into())));
     assert_eq!(shown(&Value::Real(2.0)), "2");

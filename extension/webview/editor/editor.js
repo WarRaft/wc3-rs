@@ -1101,7 +1101,8 @@
     const KINDS = ['Doodads', 'Destructables', 'Units', 'Items']
     // The doodad palette's Random Rotation and Random Scale (symmetric, Z
     // only, XY only: one of them at most), as World Editor's.
-    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, ...(vscode.getState()?.placing ?? {})}
+    // `hidden`: the types World Editor's palette hides shown too.
+    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, ...(vscode.getState()?.placing ?? {})}
     const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
     const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
     for (const [k, label] of KINDS.entries()) {
@@ -1155,21 +1156,33 @@
             b.classList.toggle('on', r === 'rotation' ? placing.rotation : placing.scale === Number(r))
         }
         const words = placing.filter.toLowerCase().split(/\s+/).filter(Boolean)
-        const shown = objectEntries
+        const found = objectEntries
             .filter(e => e.kind === placing.kind)
             .filter(e => words.every(w => `${e.name} ${e.id} ${e.group}`.toLowerCase().includes(w)))
-            .slice(0, 300)
+        // Those World Editor hides (Placeable In Editor off): counted, and
+        // shown when asked.
+        const hidden = found.filter(e => e.hidden).length
+        const shown = found.filter(e => placing.hidden || !e.hidden).slice(0, 300)
+        const more = $('object-hidden')
+        more.hidden = hidden === 0
+        more.textContent = placing.hidden ? `Hide ${hidden} not placeable in World Editor` : `Show ${hidden} not placeable in World Editor`
+        more.title = 'Types whose Placeable In Editor is off (dummies, the game\'s own): World Editor\'s palette hides them, the game places them all the same'
+        more.onclick = () => {
+            placing.hidden = !placing.hidden
+            keepPlacing()
+            showObjectList()
+        }
         icons.observer?.disconnect()
         $('object-list').replaceChildren(...shown.map(e => {
             const row = document.createElement('div')
-            row.className = 'object' + (e.id === placing.id ? ' on' : '') + (e.custom ? ' custom' : '')
+            row.className = 'object' + (e.id === placing.id ? ' on' : '') + (e.custom ? ' custom' : '') + (e.hidden ? ' hidden' : '')
             row.dataset.key = `${e.kind}:${e.id}`
             const icon = document.createElement('canvas')
             icon.className = 'icon'
             icon.width = icon.height = 32
             row.append(icon, document.createTextNode(e.name))
             paintIcon(row)
-            row.title = `${e.name} (${e.id})${e.group ? ' · ' + e.group : ''}${e.custom ? ' · the map\'s' : ''}`
+            row.title = `${e.name} (${e.id})${e.group ? ' · ' + e.group : ''}${e.custom ? ' · the map\'s' : ''}${e.hidden ? ' · Placeable In Editor off' : ''}`
             row.onclick = () => {
                 placing.id = e.id
                 keepPlacing()
@@ -2700,6 +2713,16 @@
         } else if (msg.type === 'showObject') {
             // An object by its id, of the first of `kinds` (KINDS' indexes) that has it.
             objectsPanel.showObject(msg.kinds, msg.id)
+        } else if (msg.type === 'palette') {
+            // The object palette searched (`search`), and what it shows
+            // told back: for the tests.
+            $('object-search').value = msg.search
+            $('object-search').oninput()
+            vscode.postMessage({
+                type: 'palette',
+                rows: [...$('object-list').children].map(r => ({key: r.dataset.key, hidden: r.classList.contains('hidden')})),
+                more: $('object-hidden').hidden ? '' : $('object-hidden').textContent,
+            })
         } else if (msg.type === 'object') {
             // The object editor's, for the tests: `open`, `kind` (`k`),
             // `pick` (`id`), a `field` typed (`field`, `level`, `value`),

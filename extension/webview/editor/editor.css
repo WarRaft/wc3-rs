@@ -402,6 +402,21 @@ button:hover {
 .object.custom {
     font-style: italic;
 }
+.object.hidden {
+    opacity: .6;
+}
+.object-hidden {
+    background: transparent;
+    color: var(--vscode-textLink-foreground);
+    border: none;
+    padding: 2px 0;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+.object-hidden[hidden] {
+    display: none;
+}
 .object .icon {
     width: 20px;
     height: 20px;

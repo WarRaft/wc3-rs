@@ -1109,18 +1109,18 @@ impl Session {
     /// What the object palette offers: every type of doodad, destructable,
     /// unit and item, the game's and the map's (its object data), with
     /// its name and group (a unit's race, a doodad's or destructable's
-    /// category, an item's class); those World Editor hides left out.
+    /// category, an item's class); those World Editor hides (`Placeable
+    /// In Editor` off: dummies, the game's own) marked `hidden`, the
+    /// palette's to show when asked: the game places them all the same.
     pub fn object_palette(&self) -> Vec<ObjectEntry> {
         let types = self.types.as_ref();
         // No type of the tables': a player's, first of the units.
-        let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: "Start Location".into(), group: "player".into(), custom: false }];
+        let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: "Start Location".into(), group: "player".into(), custom: false, hidden: false }];
         for (code, kind) in crate::placed::PLACED_CODES.iter().enumerate() {
             let Some(objects) = self.names.objects.of.get(kind) else { continue };
             for (id, named) in objects {
                 let get = |k: &str| types.and_then(|t| t.get(*kind, id, k)).unwrap_or_default().to_string();
-                if get("hiddenInEditor") == "1" || get("inEditor") == "0" {
-                    continue;
-                }
+                let hidden = get("hiddenInEditor") == "1" || get("inEditor") == "0";
                 let group = match kind {
                     w3abdhqtu_rs::Kind::Unit => get("race"),
                     w3abdhqtu_rs::Kind::Item => get("class"),
@@ -1128,7 +1128,7 @@ impl Session {
                 };
                 // Shown as text: the game's colours left out.
                 let name = wc3_server::names::plain(&named.shown());
-                out.push(ObjectEntry { kind: code as u8, id: id.clone(), name, group, custom: named.custom });
+                out.push(ObjectEntry { kind: code as u8, id: id.clone(), name, group, custom: named.custom, hidden });
             }
         }
         out

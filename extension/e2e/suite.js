@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info', 'imports', 'doodads', 'parameters', 'gestures', 'gestures-model', 'convert']
+const CURRENT = ['hidden-and-tilt']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1506,6 +1506,51 @@ async function steps(only) {
             const over = 1650 / 128 * Math.sin(56 * Math.PI / 180)
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
+            heard.dispose()
+        }},
+        {name: 'hidden-and-tilt', editor: true, run: async () => {
+            log('The palette counts the types World Editor hides (Placeable In Editor off) and shows them when asked; the object editor takes a tilt below 0 (the game\'s fixed turn)')
+            const page = m => we.panel.webview.postMessage(m)
+            let palette = null
+            let objects = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'palette') palette = m
+                if (m.type === 'objects') objects = m.objects
+            })
+            page({type: 'tool', tool: 'place'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#object-kinds [data-kind="2"]'})
+            await sleep(500)
+            const search = async text => {
+                palette = null
+                page({type: 'palette', search: text})
+                return await until(() => palette, `the palette searched for ${text}`)
+            }
+            let p = await search('uloc')
+            if (/^Hide/.test(p.more)) {
+                page({type: 'mouse', events: [['click', 0, 0]], on: '#object-hidden'})
+                p = await search('uloc')
+            }
+            check(p.rows.length === 0 && /^Show 1 not placeable/.test(p.more), `Locust hidden, counted: ${JSON.stringify(p)}`)
+            await shot('palette-hidden-counted')
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#object-hidden'})
+            p = await search('uloc')
+            check(p.rows.some(r => r.key === '2:uloc' && r.hidden) && /^Hide 1/.test(p.more), `shown when asked, marked: ${JSON.stringify(p)}`)
+            await shot('palette-hidden-shown')
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#object-hidden'})
+            await search('')
+            page({type: 'object', action: 'open'})
+            page({type: 'object', action: 'kind', k: 3})
+            await sleep(800)
+            page({type: 'object', action: 'pick', id: 'ARrk'})
+            await until(() => objects?.picked?.id === 'ARrk', 'a doodad picked')
+            const roll = () => objects.picked.fields.find(([f]) => f === 'dmar')
+            page({type: 'object', action: 'field', field: 'dmar', level: 0, value: '-1.57'})
+            await until(() => roll()?.[2] === '-1.57', `Max Roll -1.57 taken: ${JSON.stringify(roll())}`)
+            check(roll()[3], 'Max Roll changed to -1.57')
+            await shot('tilt-below-0')
+            page({type: 'button', id: 'undo'})
+            await until(() => roll()?.[3] === false, 'one undo')
+            page({type: 'object', action: 'close'})
             heard.dispose()
         }},
         {name: 'doodads', editor: true, run: async () => {

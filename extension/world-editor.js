@@ -243,6 +243,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <button data-random="3" data-tip="Random Scale - XY only"><i class="fa-solid fa-arrows-left-right"></i></button>
     </div>
     <div id="object-list" class="object-list"></div>
+    <button id="object-hidden" class="object-hidden" hidden></button>
   </div>
   <div id="used-by" class="used-by" hidden></div>
 </div>

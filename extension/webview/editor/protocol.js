@@ -749,7 +749,7 @@ const EditorProtocol = (() => {
             case KIND.INSTANCES:
                 return {kind: 'instances', models: r.list(r => r.f32s())}
             case KIND.OBJECT_PALETTE:
-                return {kind: 'objectPalette', entries: r.list(r => ({kind: r.u8(), id: r.string(), name: r.string(), group: r.string(), custom: r.u8() !== 0}))}
+                return {kind: 'objectPalette', entries: r.list(r => ({kind: r.u8(), id: r.string(), name: r.string(), group: r.string(), custom: r.u8() !== 0, hidden: r.u8() !== 0}))}
             case KIND.MAP_SETTINGS: {
                 const width = r.u32()
                 const height = r.u32()

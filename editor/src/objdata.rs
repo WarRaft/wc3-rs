@@ -328,7 +328,8 @@ pub fn shown(v: &Value) -> String {
 const FILES: [&str; 5] = ["model", "modelList", "icon", "texture", "pathingTexture"];
 
 /// What `text` stores in field `f` (`None`: no metadata, by how it's
-/// written), in World Editor's limits. A file's path with `\\`: with `/`
+/// written), in World Editor's limits (a tilt below 0 aside: the game's
+/// fixed turn, `FieldMeta::fixed_turn`). A file's path with `\\`: with `/`
 /// the game doesn't find it (tried: the unit isn't drawn), though a folder
 /// on disk does.
 pub fn to_value(text: &str, f: Option<&FieldMeta>) -> Result<Value, String> {
@@ -345,7 +346,7 @@ pub fn to_value(text: &str, f: Option<&FieldMeta>) -> Result<Value, String> {
         let (min, max) = (f.min.unwrap_or(f64::MIN), f.max.unwrap_or(f64::MAX));
         // A bool's limits aren't in the table: 0 or 1.
         let (min, max) = if f.ty == "bool" { (0.0, 1.0) } else { (min, max) };
-        if n < min || n > max {
+        if (n < min || n > max) && !f.fixed_turn(n) {
             return Err(format!("{} to {}, not {n}", fmt(min), fmt(max)));
         }
     }

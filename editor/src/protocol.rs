@@ -624,6 +624,8 @@ pub struct ObjectEntry {
     pub name: String,
     pub group: String,
     pub custom: bool,
+    /// One World Editor's palette hides (`Placeable In Editor` off).
+    pub hidden: bool,
 }
 
 /// A type's icon (kind 141's list).
@@ -1453,6 +1455,7 @@ impl ServerMsg {
                     w.string(&e.name);
                     w.string(&e.group);
                     w.u8(e.custom as u8);
+                    w.u8(e.hidden as u8);
                 });
                 kind::OBJECT_PALETTE
             }
@@ -1764,7 +1767,7 @@ impl ServerMsg {
             }
             kind::INSTANCES => ServerMsg::Instances(r.list(|r| r.f32s())?),
             kind::OBJECT_PALETTE => ServerMsg::ObjectPalette(r.list(|r| {
-                Ok(ObjectEntry { kind: r.u8()?, id: r.string()?, name: r.string()?, group: r.string()?, custom: r.u8()? != 0 })
+                Ok(ObjectEntry { kind: r.u8()?, id: r.string()?, name: r.string()?, group: r.string()?, custom: r.u8()? != 0, hidden: r.u8()? != 0 })
             })?),
             kind::FOLLOW => ServerMsg::Follow(r.list(|r| Ok((r.string()?, r.string()?)))?),
             kind::TEXT_OUT => ServerMsg::TextOut { path: r.string()?, text: r.string()? },
