@@ -129,3 +129,24 @@ fn the_classic_game_run_by_wc3_run() {
     assert!(e.ends_with("Game.dll 1.27.0.52240; Test Map runs Warcraft III 1.26a (wc3-run)"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A game that can't start says why (its output, the log's path); one that
+/// goes on is left running, its output in the log.
+#[cfg(unix)]
+#[test]
+fn a_game_that_cant_start_says_why() {
+    let dir = std::env::temp_dir().join(format!("wc3-test-map-start-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("game.log");
+    let sh = |script: &str| Launch { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], cwd: dir.clone() };
+    let watch = std::time::Duration::from_secs(3);
+    let e = start(&sh("echo starting; echo 'Cannot mount AppImage' >&2; exit 1"), &log, watch).unwrap_err();
+    assert!(e[0].contains("ended at once") && e[0].contains("game.log"), "{e:?}");
+    assert_eq!(&e[1..], ["starting", "Cannot mount AppImage"]);
+    assert!(start(&sh("exit 0"), &log, watch).unwrap().contains("well"));
+    let t = std::time::Instant::now();
+    assert!(start(&sh("echo running; sleep 10"), &log, std::time::Duration::from_millis(300)).unwrap().contains("game.log"));
+    assert!(t.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "running\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}

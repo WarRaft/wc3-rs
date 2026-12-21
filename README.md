@@ -643,7 +643,12 @@ the system's file manager); typing completes from the disk (folders for
 As World Editor's: the build (`[test] build`, else the default) copied
 into the game's folder as `Maps\Test\WorldEditTestMap.w3x` and the game
 run with it (`War3.exe -loadfile …` in its folder, not waited for); a
-script with errors isn't run. `wc3 test [name] [--project <path>]`
+script with errors isn't run. Started by `wc3 test` or MCP's `test_map`
+(`test_map::start`), its output (wc3-run's log) goes to
+`wc3-test-map.log` in the system's temporary folder, and it's watched for
+3 s: one that ends failing by then (an AppImage that can't mount, no
+Game.dll) is an error with its last 20 lines; the editor runs it in a
+terminal instead (`--no-start`), its output there. `wc3 test [name] [--project <path>]`
 (`--no-start`: built and copied, what starts the game printed as JSON:
 `test_map::prepare`), the
 button in the title of every file of a project (`wc3.inProject`: a

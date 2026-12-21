@@ -244,15 +244,53 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
 /// waited for). What was done, or what's wrong.
 pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
     let (done, launch) = prepare(path, name)?;
-    std::process::Command::new(&launch.program)
+    let started = start(&launch, &std::env::temp_dir().join(LOG), std::time::Duration::from_secs(3))?;
+    Ok(format!("{done}; {} {}; {started}", launch.program, launch.args.join(" ")))
+}
+
+/// The game's output (wc3-run's log) of the last [`run`], in the system's
+/// temporary folder: overwritten each run.
+pub const LOG: &str = "wc3-test-map.log";
+
+/// Starts `launch`, its output (stdout and stderr) into `log`, and watches
+/// it for `watch`: one that ends failing by then (wc3-run that can't start:
+/// an AppImage that can't mount, no Game.dll ...) is an error with what it
+/// said; one still running, or ended well (Reforged's handing over to its
+/// launcher), what it is and where its output goes. Waited for after, so a
+/// long-lived caller (the MCP server) leaves no zombie.
+pub fn start(launch: &Launch, log: &Path, watch: std::time::Duration) -> Result<String, Vec<String>> {
+    let file = std::fs::File::create(log).map_err(|e| vec![format!("{}: {e}", log.display())])?;
+    let err = file.try_clone().map_err(|e| vec![format!("{}: {e}", log.display())])?;
+    let mut child = std::process::Command::new(&launch.program)
         .args(&launch.args)
         .current_dir(&launch.cwd)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(file)
+        .stderr(err)
         .spawn()
         .map_err(|e| vec![format!("{}: {e}", launch.program)])?;
-    Ok(format!("{done}; {} {}", launch.program, launch.args.join(" ")))
+    let until = std::time::Instant::now() + watch;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(50)),
+            _ => break None,
+        }
+    };
+    match status {
+        None => {
+            std::thread::spawn(move || child.wait());
+            Ok(format!("the game's output in {}", log.display()))
+        }
+        Some(s) if s.success() => Ok(format!("ended at once, well; its output in {}", log.display())),
+        Some(s) => {
+            let said = std::fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+            let mut out = vec![format!("{} ended at once ({s}); its output in {}", launch.program, log.display())];
+            out.extend(lines[lines.len().saturating_sub(20)..].iter().map(|l| l.to_string()));
+            Err(out)
+        }
+    }
 }
 
 /// [`run`] but the game's start: what was done and what starts it (the
