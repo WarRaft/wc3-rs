@@ -1941,6 +1941,33 @@ fn a_named_folder_made_checks_the_manifest_again() {
     assert!(missing(&mut ws).is_empty());
 }
 
+/// A global a build makes of the map's files (a region's `gg_rct_*`)
+/// declared in the code again: an error at its name; a private one, which
+/// JassHelper renames, isn't.
+#[test]
+fn a_global_the_build_makes_is_said() {
+    let tmp = project("ws-made-global", &[("wc3.bni", "[map]\nroot=map\n[code]\nsources=src\n")]);
+    let info = w3i_rs::Info { version: 25, name: "Arena".into(), flags: 0x40, players: vec![w3i_rs::Player { number: 0, kind: 1, ..Default::default() }], forces: vec![w3i_rs::Force { players: 1, ..Default::default() }], ..Default::default() }.to_bytes().unwrap();
+    std::fs::create_dir_all(tmp.0.join("map")).unwrap();
+    std::fs::write(tmp.0.join("map/war3map.w3i"), info).unwrap();
+    let mut regions = w3r_rs::Regions::new();
+    regions.regions.push(w3r_rs::Region::new("Spawn", -256.0, -256.0, 256.0, 256.0, 0));
+    std::fs::write(tmp.0.join("map/war3map.w3r"), regions.to_bytes().unwrap()).unwrap();
+    std::fs::create_dir_all(tmp.0.join("src")).unwrap();
+    let src = tmp.0.join("src/a.j");
+    std::fs::write(&src, "globals\n    rect gg_rct_Spawn = null\n    rect gg_rct_Other = null\nendglobals\nlibrary L\n    globals\n        private rect gg_rct_Spawn = null\n    endglobals\nendlibrary\n").unwrap();
+    let mut ws = init(&tmp.0);
+    let mut said = Vec::new();
+    for msg in ws.take_reports() {
+        if let ServerMsg::File { id, diagnostics, .. } = msg
+            && id == path_id(&src)
+        {
+            said = diagnostics.into_iter().filter(|d| d.rule == parser_rs::rule::MADE_BY_BUILD).map(|d| (d.range.start.line, d.range.start.character)).collect();
+        }
+    }
+    assert_eq!(said, vec![(1, 9)]);
+}
+
 /// A function of the code a build makes of the map's files (a map's
 /// script deprotected into the sources): an error at its name; in `main`
 /// and `config` the lines the build puts there itself (its callees' too,
@@ -2098,6 +2125,54 @@ fn what_nothing_uses_is_said() {
         }
     }
     assert_eq!(said.expect("a.j said"), ["function 'Maybe' is never used"]);
+}
+
+/// A library's private names nothing in its file uses; a struct's method
+/// by JassHelper's name; a local set to one of some names.
+#[test]
+fn private_names_member_names_and_locals_of_names() {
+    let text = "native ExecuteFunc takes string funcName returns nothing\nlibrary L\n    globals\n        private integer T = 0\n        private integer K = 1\n    endglobals\n    private function Hidden takes integer x returns nothing\n    endfunction\n    function LF takes nothing returns integer\n        return K\n    endfunction\nendlibrary\nstruct S\n    static method m takes nothing returns nothing\n    endmethod\nendstruct\nfunction Pick takes boolean b returns nothing\n    local string s = \"Called\"\n    if b then\n        set s = \"Gone\"\n    endif\n    call ExecuteFunc(s)\n    call ExecuteFunc(\"s__S_m\")\nendfunction\nfunction Called takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    call LF()\n    call Pick(true)\nendfunction\n";
+    let tmp = project("ws-private-unused", &[("wc3.bni", "[code]\nsources=.\n"), ("a.j", text)]);
+    let a = tmp.0.join("a.j");
+    let mut ws = init(&tmp.0);
+    let rules = [parser_rs::rule::UNUSED_FUNCTION, parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING, parser_rs::rule::UNUSED_GLOBAL, parser_rs::rule::UNKNOWN_NAME, parser_rs::rule::DYNAMIC_EXECUTE_FUNC];
+    let mut said = Vec::new();
+    while !ws.is_idle() {
+        for msg in ws.take_reports() {
+            if let ServerMsg::File { id, diagnostics, .. } = msg
+                && id == path_id(&a)
+            {
+                said = diagnostics.into_iter().filter(|d| rules.contains(&d.rule)).map(|d| format!("{} {}", d.range.start.line + 1, d.message)).collect();
+            }
+        }
+    }
+    said.sort();
+    assert_eq!(said, ["22 ExecuteFunc(\"Gone\"): no function 'Gone' is declared: it calls nothing", "4 global 'T' is never used", "7 function 'Hidden' is never used"]);
+}
+
+/// An `ExecuteFunc` of a global: what any file gives it, or an error when
+/// one is told only as the game runs.
+#[test]
+fn execute_func_of_a_global_by_what_the_project_gives_it() {
+    let a = "native ExecuteFunc takes string funcName returns nothing\nnative I2S takes integer i returns string\nglobals\n    string On = \"Called\"\n    string Dyn\nendglobals\nfunction Run takes nothing returns nothing\n    call ExecuteFunc(On)\n    call ExecuteFunc(Dyn)\nendfunction\nfunction Called takes nothing returns nothing\nendfunction\n";
+    let b = "function Set takes nothing returns nothing\n    set On = \"Gone\"\n    set Dyn = I2S(1)\nendfunction\nfunction main takes nothing returns nothing\n    call Run()\n    call Set()\nendfunction\n";
+    let tmp = project("ws-execute-global", &[("wc3.bni", "[code]\nsources=.\n[lint]\nunused-function-takes-nothing=warning\n"), ("a.j", a), ("b.j", b)]);
+    let path = tmp.0.join("a.j");
+    let mut ws = init(&tmp.0);
+    let rules = [parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING, parser_rs::rule::UNKNOWN_NAME, parser_rs::rule::DYNAMIC_EXECUTE_FUNC];
+    let mut said = Vec::new();
+    while !ws.is_idle() {
+        for msg in ws.take_reports() {
+            if let ServerMsg::File { id, diagnostics, .. } = msg
+                && id == path_id(&path)
+            {
+                said = diagnostics.into_iter().filter(|d| rules.contains(&d.rule)).map(|d| format!("{} {}", d.range.start.line + 1, d.rule)).collect();
+            }
+        }
+    }
+    said.sort();
+    // `Called` is what `On` holds: used; "Gone" calls nothing; `Dyn` can't be told.
+    assert_eq!(said, ["8 unknown-name", "9 dynamic-execute-func"]);
 }
 
 /// An `ExecuteFunc` whose name is told only as the game runs: an error at

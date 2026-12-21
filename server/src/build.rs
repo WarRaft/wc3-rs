@@ -789,12 +789,15 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
     Ok((files, base))
 }
 
-/// The project's code files of these extensions, in the order of their
-/// paths.
+/// The project's code files of these extensions, in the order of
+/// `[code] sources=`: each mask's by their paths, a file a mask before
+/// gave left where it was (`sources=src/first.j,src`: first.j first, as
+/// JassHelper runs structs' `onInit` outside libraries in its text's order).
 pub fn code_files(project: &Project, extensions: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for mask in &project.sources {
+        let from = out.len();
         let mut stack = vec![mask.base.clone()];
         if mask.base.is_file() {
             stack.clear();
@@ -815,10 +818,10 @@ pub fn code_files(project: &Project, extensions: &[&str]) -> Vec<PathBuf> {
                 }
             }
         }
+        out[from..].sort();
     }
     // A map's script in a root (`war3map.j`) is an earlier build's, not code.
     out.retain(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x))) && is_code(project, p) && !Project::is_generated(Some(project), p));
-    out.sort();
     out
 }
 

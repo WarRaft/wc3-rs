@@ -98,7 +98,7 @@
 
 const path = require('path')
 const fs = require('fs')
-const {spawn, execFileSync} = require('child_process')
+const {spawn, execFile, execFileSync} = require('child_process')
 const {
     workspace,
     languages,
@@ -4372,7 +4372,9 @@ module.exports = {
         registerManifestPaths(context)
         const mapList = registerMaps(context)
         const games = require('./game-folder').gameFolders(context, command)
-        require('./project-new').registerNewProject(context, games)
+        require('./project-new').registerNewProject(context, games, command)
+        // `wc3` where no update moves it (`~/.wc3/bin`): what projects' `.mcp.json` name.
+        execFile(command, ['install'], {timeout: 60000}, err => { if (err) console.warn(`WC3: wc3 install: ${err.message}`) })
         require('./hex').registerHex(context)
         const rmbg = require('./rmbg').registerBackgroundRemoval(context, () => binaryPath(context, 'wc3', path.join(context.extensionPath, '..', 'cli')))
         const imageViews = require('./images').registerImages(context, {texture: textureRequest, convert: convertRequest, icons: iconsRequest, rmbg})

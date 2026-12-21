@@ -23,6 +23,9 @@ pub struct Facts {
     pub words: HashSet<String>,
     /// Its `ExecuteFunc` calls.
     pub executes: Vec<jass_rs::execute::Call>,
+    /// The values it gives globals (`jass_rs::execute::assignments`):
+    /// what an `ExecuteFunc` of a global may call.
+    pub assigned: Vec<(String, Option<String>)>,
     /// Its functions others can call that only pass their parameters on.
     pub wrappers: Vec<jass_rs::fix::Wrapper>,
     /// Its functions at the top: name and where the name is.
@@ -55,6 +58,9 @@ impl Facts {
         }
         let Some(p) = program else { return f };
         f.executes = jass_rs::execute::calls(p);
+        f.assigned = jass_rs::execute::assignments(p);
+        // A struct's methods as the build names them: `ExecuteFunc("s__S_m")`.
+        f.functions.extend(jass_rs::execute::lowered(p));
         with_params(&p.items, &mut f.with_params);
         if doc.language != Language::Jass {
             return f;

@@ -634,3 +634,25 @@ fn a_kept_scripts_program() {
     let has = |n: &[u8]| p.windows(n.len()).any(|w| w == n);
     assert!(p.starts_with(b"JVM\0") && has(b"BJDebugMsg") && !has(b"Unused"));
 }
+
+/// The code's files in the order of `[code] sources=` (each mask's by
+/// path): structs' `onInit` outside libraries run in that order, as
+/// JassHelper's in its text's.
+#[test]
+fn code_files_in_the_order_of_sources() {
+    let tmp = crate::project::tests::TempDir::new("sources-order");
+    std::fs::create_dir_all(tmp.0.join("src")).unwrap();
+    std::fs::write(tmp.0.join("src/a.j"), "struct A\n    static method onInit takes nothing returns nothing\n    endmethod\nendstruct\n").unwrap();
+    std::fs::write(tmp.0.join("src/z.j"), "struct Z\n    static method onInit takes nothing returns nothing\n    endmethod\nendstruct\n").unwrap();
+    std::fs::write(tmp.0.join("src/main.j"), "function InitBlizzard takes nothing returns nothing\nendfunction\nnative ExecuteFunc takes string s returns nothing\nfunction main takes nothing returns nothing\n    call InitBlizzard()\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n").unwrap();
+    let order = |sources: &str| {
+        std::fs::write(tmp.0.join("wc3.bni"), format!("[code]\nsources={sources}\n")).unwrap();
+        let b = build_at(&tmp.0, None).unwrap_or_else(|e| panic!("{e:#?}"));
+        let text = std::fs::read_to_string(&b.out).unwrap();
+        let (a, z) = (text.find("ExecuteFunc(\"s__A_onInit\")"), text.find("ExecuteFunc(\"s__Z_onInit\")"));
+        assert!(a.is_some() && z.is_some(), "{text}");
+        a < z
+    };
+    assert!(order("src"));
+    assert!(!order("src/z.j,src"));
+}

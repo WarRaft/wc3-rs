@@ -72,6 +72,11 @@
         "icon": "$(new-folder)"
       },
       {
+        "command": "wc3.project.mcp",
+        "title": "Write .mcp.json for AI Agents",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.project.fromMap",
         "title": "New Project from Map…",
         "category": "WC3",

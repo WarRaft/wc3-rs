@@ -16,7 +16,9 @@
  * - **Create Project** of a map kept as a folder (`wc3.project.fromFolder`,
  *   offered where a thing needs a project): beside the folder, its root.
  *
- * All: `.gitignore` made or the lines it lacks added (`.DS_Store`,
+ * All: `.mcp.json` naming `wc3 mcp` (`wc3 install <project>`: the
+ * binary where no update moves it, `~/.wc3/bin/wc3`), so an AI agent in
+ * the project sees the MCP server; `.gitignore` made or the lines it lacks added (`.DS_Store`,
  * `build/`, `.wc3/`, `wc3.local.bni`; `.backup/`, and `map.w3x` itself over 90 MB:
  * GitHub's limit); the game's folder asked (one remembered between runs,
  * one another project of the workspace names, another checked to be one,
@@ -30,6 +32,25 @@ const edit = require('./manifest-edit')
 const {LOCAL, manifestOf, relative, settingsText, writeSettings, ignore} = require('./project')
 const {isGame, projectGame} = require('./game-folder')
 const {pathOf} = require('./uris')
+const {execFile} = require('child_process')
+
+/**
+ * `project`'s `.mcp.json` made to name `wc3 mcp` (`wc3 install <project>`,
+ * which copies the binary to `~/.wc3/bin` too); what failed said, never
+ * stopping the project.
+ * @param {string | null} binary
+ * @param {string} project
+ */
+function connect(binary, project) {
+    if (!binary) return Promise.resolve(null)
+    return new Promise(resolve => execFile(binary, ['install', project], {timeout: 60000}, (err, out) => {
+        if (err) {
+            window.showWarningMessage(`WC3: .mcp.json (AI agents' MCP server) not written: ${err.message}`)
+            return resolve(null)
+        }
+        try { resolve(JSON.parse(out).projects[project]) } catch { resolve(null) }
+    }))
+}
 
 /**
  * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
@@ -120,8 +141,9 @@ async function open(project) {
 /**
  * @param {import('vscode').ExtensionContext} context
  * @param {import('./game-folder').Games} games
+ * @param {string | null} [binary] `wc3`, for `.mcp.json` (`connect`)
  */
-function registerNewProject(context, games) {
+function registerNewProject(context, games, binary = null) {
     const askGame = () => games.pick({title: 'The game the project is for', later: true})
     /**
      * New Project… (see the header): in `given.folder`, the folder
@@ -145,6 +167,7 @@ function registerNewProject(context, games) {
         fs.mkdirSync(path.join(folder, ROOT), {recursive: true})
         fs.writeFileSync(path.join(folder, 'wc3.bni'), manifest({game: game ? relative(folder, game) : undefined, roots: [ROOT]}))
         ignore(folder, IGNORED)
+        await connect(binary, folder)
         if ('game' in given) return folder
         await open(folder)
         const go = await window.showInformationMessage('The project has no map yet: make one in the World Editor (its tileset, ground and size)?', 'Make the Map')
@@ -190,6 +213,7 @@ function registerNewProject(context, games) {
         fs.mkdirSync(path.join(project, ROOT), {recursive: true})
         fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [base, ROOT]}))
         ignore(project, [...IGNORED, `${BACKUP}/`, ...(fs.statSync(backup).size > BIG ? [`/${base}`] : [])])
+        await connect(binary, project)
         if ('game' in given) return project
         await open(project)
         return project
@@ -216,6 +240,7 @@ function registerNewProject(context, games) {
         backUp(project, folder, false)
         fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [path.basename(folder)]}))
         ignore(project, [...IGNORED, `${BACKUP}/`])
+        await connect(binary, project)
         if (!('game' in given)) await open(project)
         return project
     }
@@ -237,7 +262,27 @@ function registerNewProject(context, games) {
         return true
     }
 
+    /**
+     * `.mcp.json` for AI agents in each project of the workspace (a
+     * `wc3.bni` at a folder's top), or in the one of `target`: what each
+     * got said. The tests pass the project.
+     * @param {import('vscode').Uri | string} [target]
+     */
+    const mcp = async target => {
+        const at = target instanceof Uri ? pathOf(target) : target
+        const manifests = at ? [manifestOf(at)].filter(Boolean) : (workspace.workspaceFolders ?? []).map(f => path.join(pathOf(f.uri), 'wc3.bni')).filter(f => fs.existsSync(f))
+        if (!manifests.length) {
+            window.showWarningMessage('WC3: no project (wc3.bni) to write .mcp.json for.')
+            return {}
+        }
+        const said = {}
+        for (const m of manifests) said[path.dirname(m)] = await connect(binary, path.dirname(m))
+        window.showInformationMessage(`WC3: .mcp.json: ${Object.entries(said).map(([p, s]) => `${path.basename(p)} ${s ?? 'failed'}`).join(', ')}. AI agents started in the project now see the WC3 MCP server.`)
+        return said
+    }
+
     context.subscriptions.push(
+        commands.registerCommand('wc3.project.mcp', target => mcp(target).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.project.setGame', target => setGame(target).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         // From the Explorer: the folder right-clicked.
         commands.registerCommand('wc3.project.new', given => empty(given instanceof Uri ? {folder: pathOf(given)} : given ?? {}).catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
@@ -246,4 +291,4 @@ function registerNewProject(context, games) {
     )
 }
 
-module.exports = {registerNewProject, manifest, mapStatus, backUp}
+module.exports = {registerNewProject, manifest, mapStatus, backUp, connect}

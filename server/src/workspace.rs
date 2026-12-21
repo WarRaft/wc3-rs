@@ -551,6 +551,13 @@ impl Workspace {
         }
     }
 
+    /// Every file's diagnostics said again by the next
+    /// [`Self::take_reports`], changed or not (a model kept between
+    /// questions asked for all of them: the MCP server's `code_check`).
+    pub fn republish_all(&mut self) {
+        self.republish.extend(self.files.keys().cloned());
+    }
+
     /// Is the model empty of work?
     pub fn is_idle(&self) -> bool {
         self.dirty.is_empty() && self.opened.is_empty() && self.cleared.is_empty() && self.republish.is_empty()
@@ -1275,6 +1282,11 @@ impl Workspace {
                 let message = format!("{name}: a build makes this function of the map's files, and this would be a second (the game refuses the script): take it out (the Merge button in the editor's title merges main and config with the build's)");
                 found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
             }
+            for (name, line) in self.made_globals_here(id) {
+                let Some(range) = text.lines().nth(line.saturating_sub(1)).and_then(|at| name_in_line(at, line, &name)) else { continue };
+                let message = format!("{name}: a build makes this global of the map's files (a region, unit, camera, sound ... placed in the World Editor), and this would be a second (the build fails): take it out, the build's is there to use");
+                found.push(analysis::Diagnostic { range, level: parser_rs::Level::Error, message, rule: parser_rs::rule::MADE_BY_BUILD, fix: None, related: Vec::new() });
+            }
             out.push((id.clone(), found));
         }
         out
@@ -1335,6 +1347,28 @@ impl Workspace {
                 };
                 found.push(parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.symbol_name()), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col)));
             }
+            // A library's or a scope's private ones: used in this file
+            // alone (JassHelper renames them), each named once in it, so
+            // Fix removes the one meant; one a string says (`SCOPE_PRIVATE
+            // + "F"`) kept.
+            let own = &e.symbols[..e.own_symbols];
+            let private = |o: &&parser_rs::Occurrence| {
+                o.declaration && matches!(o.scope, Scope::Local(_)) && matches!(o.kind, SymbolKind::Function | SymbolKind::Global | SymbolKind::Constant)
+            };
+            for o in own.iter().filter(private) {
+                any = true;
+                let declared_once = own.iter().filter(|x| x.declaration && x.name == o.name).count() == 1;
+                let referenced = own.iter().any(|x| !x.declaration && x.name == o.name && x.scope == o.scope);
+                if !declared_once || referenced || facts.words.contains(&o.name) || used.uses(&o.name) {
+                    continue;
+                }
+                let (rule, what) = match o.kind {
+                    SymbolKind::Function if facts.with_params.contains(&o.line) => (parser_rs::rule::UNUSED_FUNCTION, "function"),
+                    SymbolKind::Function => (parser_rs::rule::UNUSED_FUNCTION_TAKES_NOTHING, "function"),
+                    _ => (parser_rs::rule::UNUSED_GLOBAL, "global"),
+                };
+                found.push(parser_rs::Diagnostic::warning(rule, format!("{what} '{}' is never used", o.name), o.line).at(parser_rs::Span::new(o.line, o.col, o.line, o.end_col)));
+            }
             if !any && !e.doc.text.contains("ExecuteFunc") {
                 return ((*id).clone(), Vec::new());
             }
@@ -1347,13 +1381,32 @@ impl Workspace {
                     found.push(parser_rs::Diagnostic::warning(parser_rs::rule::INLINE_FUNCTION, format!("function '{name}' does one thing and is called once: its call can be what it does"), *line));
                 }
             }
+            // `ExecuteFunc` of a global: what the project gives it, or
+            // `dynamic-execute-func` when that's told only as the game runs.
+            for c in &facts.executes {
+                let Some(g) = c.global.as_deref() else { continue };
+                match used.assigned.get(g) {
+                    Some(Some(values)) => {
+                        if used.functions.contains("ExecuteFunc") {
+                            for name in values.iter().filter(|n| !used.functions.contains(**n)) {
+                                found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc({g}): '{g}' is set to \"{name}\", and no function '{name}' is declared: it calls nothing"), c.line).at(c.arg));
+                            }
+                        }
+                    }
+                    other => {
+                        let why = if other.is_some() { "is set to what's told only as the game runs" } else { "is set nowhere the project's code is" };
+                        found.push(parser_rs::Diagnostic::error(parser_rs::rule::DYNAMIC_EXECUTE_FUNC, format!("ExecuteFunc of the global '{g}', which {why}: which function it calls can't be known (one set only to literals, or constants of them, can)"), c.line).at(c.arg));
+                    }
+                }
+            }
             // `ExecuteFunc` of a name told as the map is built that no
             // function has: it calls nothing (where the game's scripts are
             // seen: their functions are names too).
             if used.functions.contains("ExecuteFunc") {
                 for c in &facts.executes {
-                    let Some(name) = c.name.as_ref().filter(|n| !used.functions.contains(n.as_str())) else { continue };
-                    found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc(\"{name}\"): no function '{name}' is declared: it calls nothing"), c.line).at(c.literal.unwrap_or(c.arg)));
+                    for name in c.name.iter().chain(&c.either).filter(|n| !used.functions.contains(n.as_str())) {
+                        found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc(\"{name}\"): no function '{name}' is declared: it calls nothing"), c.line).at(c.literal.unwrap_or(c.arg)));
+                    }
                 }
             }
             // The project's (`duplicate-function`, `shared-function`, `wrapper-call`).
@@ -1402,11 +1455,28 @@ impl Workspace {
             }
             u.names.extend(f.names.iter().map(String::as_str));
             // What `ExecuteFunc` calls, told as the map is built ("A" + "B" too).
-            u.names.extend(f.executes.iter().filter_map(|c| c.name.as_deref()));
+            u.names.extend(f.executes.iter().flat_map(|c| c.name.iter().chain(&c.either)).map(String::as_str));
+            for (g, v) in &f.assigned {
+                let e = u.assigned.entry(g.as_str()).or_insert_with(|| Some(Vec::new()));
+                match (e.as_mut(), v) {
+                    (Some(list), Some(v)) => list.push(v.as_str()),
+                    (_, None) => *e = None,
+                    _ => {}
+                }
+            }
             u.functions.extend(f.functions.iter().map(String::as_str));
             u.words.extend(f.words.iter().map(String::as_str));
             u.wrappers.extend(f.wrappers.iter().cloned());
         }
+        // An `ExecuteFunc` of a global calls what the project gives it.
+        let held: Vec<&str> = seen
+            .iter()
+            .filter_map(|fid| self.facts(fid))
+            .flat_map(|f| f.executes.iter().filter_map(|c| c.global.as_deref()))
+            .filter_map(|g| u.assigned.get(g).cloned().flatten())
+            .flatten()
+            .collect();
+        u.names.extend(held);
         u.wrappers_key = jass_rs::fix::wrappers_key(&u.wrappers);
         let own: Vec<String> = seen.iter().filter(|fid| self.files[**fid].doc.language == Language::Jass && !self.is_game(fid) && !self.is_strict(fid)).map(|fid| fid.to_string()).collect();
         debug_assert!(seen.contains(&id));
@@ -1511,6 +1581,41 @@ impl Workspace {
         let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { return Vec::new() };
         let made = self.made(project);
         top_functions(program).into_iter().filter(|(n, _)| made.names.contains(n)).map(|(n, l)| (n, l.saturating_sub(1))).collect()
+    }
+
+    /// The globals of file `id` (at its top or in a library, not private)
+    /// a build makes of the map's files too (`gg_rct_*` ...): name, line
+    /// (from 1). As [`Self::made_here`], which files.
+    fn made_globals_here(&self, id: &str) -> Vec<(String, usize)> {
+        let Some(e) = self.files.get(id) else { return Vec::new() };
+        let Some(program) = e.program.as_deref() else { return Vec::new() };
+        if e.game || e.strict || e.doc.language != Language::Jass || self.is_map_script(id) || self.apart(id).is_some() {
+            return Vec::new();
+        }
+        let Some(project) = e.settings.as_deref().filter(|p| !p.roots.is_empty()) else { return Vec::new() };
+        let made = self.made(project);
+        if made.globals.is_empty() {
+            return Vec::new();
+        }
+        fn walk(items: &[jass_rs::ast::TopLevel], made: &HashSet<String>, out: &mut Vec<(String, usize)>) {
+            use jass_rs::ast::{Access, TopLevel};
+            let one = |g: &jass_rs::ast::GlobalDecl, out: &mut Vec<(String, usize)>| {
+                if g.modifiers.access != Access::Private && made.contains(&g.name) {
+                    out.push((g.name.clone(), g.line));
+                }
+            };
+            for item in items {
+                match item {
+                    TopLevel::Globals(gs) => gs.iter().for_each(|g| one(g, out)),
+                    TopLevel::Global(g) => one(g, out),
+                    TopLevel::Library(l) => walk(&l.items, made, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&program.items, &made.globals, &mut out);
+        out
     }
 
     /// The project's `wc3.bni` when the file `id` is a map root's own
@@ -2207,6 +2312,33 @@ impl Workspace {
         }
     }
 
+    /// The calls in file `id` of functions neither it nor the files it
+    /// sees declare, with their arguments' types and what's wanted of them
+    /// (`code_natives`). A file read through cJass or textmacros: as they
+    /// make it (its lines too).
+    /// `None` when it sees no game's `common.j` (names aren't checked then).
+    /// What the names' check sees, as it does: the map's script's
+    /// declarations, common.ai's natives (a map's code's too).
+    pub fn unknown_calls(&self, id: &str) -> Option<Vec<jass_rs::names::UnknownCall>> {
+        let (program, _) = self.read_program(id)?;
+        let mut common = false;
+        let mut env: Vec<&jass_rs::names::Declarations> = Vec::new();
+        for (fid, _, _) in self.scope(id).filter(|(f, _, _)| *f != id) {
+            common |= self.files[fid].game && crate::game::Script::of(Path::new(fid)) == Some(crate::game::Script::Common);
+            env.extend(self.files[fid].declarations.as_deref());
+        }
+        if !common {
+            return None;
+        }
+        let map = self.map_declarations(id);
+        env.extend(map.as_ref());
+        let ai = (crate::game::Script::for_file(Path::new(id)) != crate::game::Script::Ai).then(|| self.ai_natives(id)).flatten();
+        if let Some(a) = &ai {
+            env.push(&a.1);
+        }
+        Some(jass_rs::names::unknown_calls(&program, &env))
+    }
+
     /// The parameters of the overload the call of `name` at `line`, `col`
     /// (1-based, codepoints) of file `id` calls (jass-vm's: the one
     /// its arguments fit, as a build chooses it), with what the files it
@@ -2843,6 +2975,8 @@ type MadeOf = (Vec<PathBuf>, Arc<Made>);
 pub struct Made {
     /// The names of its functions.
     names: HashSet<String>,
+    /// The names of its globals (`gg_rct_*`, `gg_unit_*` ...).
+    globals: HashSet<String>,
     /// Its functions in the game's JASS (`main` twice: its parts before
     /// and after the code's).
     text: String,
@@ -2870,6 +3004,8 @@ struct Used<'a> {
     /// The functions that only pass their parameters on (`wrapper-call`).
     wrappers: Vec<jass_rs::fix::Wrapper>,
     wrappers_key: u64,
+    /// Each global's values (`None`: one told only as the game runs).
+    assigned: HashMap<&'a str, Option<Vec<&'a str>>>,
 }
 
 impl Used<'_> {
@@ -2887,7 +3023,7 @@ impl Used<'_> {
 impl Made {
     fn of(m: &wc3_build::ir::Module) -> Made {
         let text = wc3_build::jass::print_code(m);
-        Made { names: m.functions.iter().map(|f| f.sig.name.clone()).collect(), words: words(&text).map(String::from).collect(), text }
+        Made { names: m.functions.iter().map(|f| f.sig.name.clone()).collect(), globals: m.globals.iter().map(|g| g.name.clone()).collect(), words: words(&text).map(String::from).collect(), text }
     }
 }
 

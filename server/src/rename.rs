@@ -80,6 +80,13 @@ fn own_part(o: &Occurrence, found: &[Found]) -> Occurrence {
 
 /// Every occurrence to replace with `new_name`, or why not.
 pub fn rename(ws: &Workspace, id: &str, pos: Position, new_name: &str) -> Answer {
+    rename_freeing(ws, id, pos, new_name, &[])
+}
+
+/// [`rename`] among others made at once: a declaration in `freed` (file,
+/// line, column: one renamed too) frees its name, so `a` → `b` with `b` →
+/// `c` (or `a` and `b` swapped) clashes with nothing.
+pub fn rename_freeing(ws: &Workspace, id: &str, pos: Position, new_name: &str, freed: &[(&str, usize, usize)]) -> Answer {
     let found = match plan(ws, id, pos) {
         Ok(found) => found,
         Err(why) => return refused(why),
@@ -99,13 +106,13 @@ pub fn rename(ws: &Workspace, id: &str, pos: Position, new_name: &str) -> Answer
     }
     let mut found = found;
     if redirect {
-        if let Some((file, o)) = conflict(ws, id, target, new_name) {
+        if let Some((file, o)) = conflict(ws, id, target, new_name, freed) {
             found.retain(|f| f.0 != file || !within(ws, file, o, f.2.line));
         }
         if found.is_empty() {
             return refused(format!("`{}` is used in the project only inside `{new_name}`: nothing to redirect.", target.name));
         }
-    } else if let Some((file, o)) = conflict(ws, id, target, new_name) {
+    } else if let Some((file, o)) = conflict(ws, id, target, new_name, freed) {
         return refused(format!(
             "`{new_name}` is already declared in {}:{}.",
             file_name(file),
@@ -220,7 +227,7 @@ fn declarations<'a>(ws: &'a Workspace, id: &str, keep: impl Fn(&Occurrence) -> b
 
 /// A declaration of `name` in the same scope as `target` (and, for a
 /// project-wide one, the same namespace), if any.
-fn conflict<'a>(ws: &'a Workspace, id: &str, target: &Occurrence, name: &str) -> Option<(&'a str, &'a Occurrence)> {
+fn conflict<'a>(ws: &'a Workspace, id: &str, target: &Occurrence, name: &str, freed: &[(&str, usize, usize)]) -> Option<(&'a str, &'a Occurrence)> {
     let scope = target.scope;
     ws.scope(id)
         .flat_map(|(file, _, symbols)| symbols.iter().map(move |o| (file, o)))
@@ -230,6 +237,7 @@ fn conflict<'a>(ws: &'a Workspace, id: &str, target: &Occurrence, name: &str) ->
                 && o.scope == scope
                 && (!matches!(scope, Scope::Local(_)) || *file == id)
                 && (scope != Scope::Project || o.namespace == target.namespace)
+                && !freed.contains(&(*file, o.line, o.col))
         })
 }
 

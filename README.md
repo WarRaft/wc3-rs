@@ -305,16 +305,14 @@ Open, in priority order (details in the sections below):
   - *The build:* `onInit` order is JassHelper's now (wc3-build: modules'
     first, structs in libraries by `requires`, the rest as written, all
     before the libraries' initializers); across files "as written" is the
-    files' path order, so a map split a struct a file (Cursed-War-Reborn)
-    still can't say the old order but by libraries' `requires` (it calls
-    them by hand from `structsInit.j`, in one thread); a struct with an
+    order of `sources=`'s masks, each mask's files by path (done
+    2026-12-21: `sources=src/first.j,src` puts one file first); a struct with an
     array member has `8191 / size - 1` instances now in the game's JASS
     (`[build] array_size=` for a modified game's bigger arrays); a method named by a string
-    (`ExecuteFunc("s__S_m")`, `Signal.connect("s__TimerUI_onTimeout")`)
-    works in the game but is `unknown-name` to the lint and invisible to
-    rename: the lint should know the name the build gives, or a syntax
-    (`S.m.name`) the build makes a string; a child can't give an inherited
-    field its own default (the map's `allocateWithDefaults`).
+    (`ExecuteFunc("s__S_m")`) is known to the lint by the name the build
+    gives, and `F.name` / `S.m.name` are the strings (done 2026-12-21); a
+    child can't give an inherited field its own default (the map's
+    `allocateWithDefaults`).
   - *Lifting JassHelper's output:* a rule that lifts structs (`s__S_f[x]`,
     `sc__`/`sa__`/`st__`, dynamic arrays `s___X[base + i]`, `stub` with
     defaults, children) and sized global arrays (`s__X` + `// processed:`
@@ -327,31 +325,33 @@ Open, in priority order (details in the sections below):
   - *Rename (done 2026-12-21):* `jass_rename`'s `renames`, many names in
     one reading (873 of Cursed-War's in 2.4 s; one takes 1.3 s), all or
     none; `warnings`: a computed `ExecuteFunc` a name fits, strings left
-    as they are. Left: a chain (`a → b`, `b → c`) takes two calls; the
-    server's memory still grows some MB in many calls, unexplained.
+    as they are; chains and swaps (`a → b`, `b → a`) in one call. The MCP
+    server keeps the project's model between calls (files read again by
+    time and size): `code_check` of Cursed-War 3.2 s, memory flat at
+    ~230 MB over 30 calls (a model a call grew to 380 MB).
   - *MCP ergonomics:* done 2026-12-21: `code_check` `by_rule`/`by_file`,
     `code_fix` of the whole project, `only`/`exclude` (`style`), a diff in
     `dry_run`; `code_symbols` says it cut the list, `code_format` how many
     lines it looked at; `wc3 version` and MCP's `serverInfo` say the
-    extension's version and the commit. Open: project_new / Open Project
-    writing `.mcp.json` (the extension's folder has its version in its
-    name, so a path to its `wc3` breaks at every update: `wc3` needs a
-    place of its own first); long descriptions; `code_move` (a symbol to
-    another file); cutting a library with a report of what names it;
-    declarations made from `unknown-name` calls.
+    extension's version and the commit; `.mcp.json` written by
+    project_new and the extension's New Project / "Write .mcp.json for AI
+    Agents", naming `~/.wc3/bin/wc3` (`wc3 install`, run as the extension
+    starts: a path that outlives updates); `tools/list` gives each tool's
+    first sentence, `tool_help` the rest (67 → 27 thousand characters), a
+    parameter a tool hasn't refused with the likely one; `code_move`,
+    `code_cut` (a library out, what names it reported), `code_natives`
+    (declarations of what's called and declared nowhere, types from the
+    calls), `project_build(compare)`.
   - *Lint:* done 2026-12-21: `array-bounds` (an index written as a
-    number), `hidden-field` (a child's field of its parent's name). Open:
-    an index worked out (a loop's bounds: `TempTrans[pid * 7 + i]`, `i`
-    to 7); the literals a
-    variable or field holds as an `ExecuteFunc`'s targets
-    (`onLoopMethod = "libSpawn_onLoop"`, `talentId + "_start"`); names a
-    build makes again in the sources (`gg_rct_*`, `config`) said by
-    `code_check`, not only by the build; vJASS keywords as names in
-    non-strict code (`this`, `key`); MemHack (`I2C`/`C2I`, bytecode
-    arrays), network and files (`ShellExecute`, URLs, IPs; again before
-    publishing); a costly global nothing uses (`trigger X =
-    CreateTrigger()`); comments counted before and after anything moving
-    code.
+    number or worked out of constants), `hidden-field`, `memhack`,
+    `network-address` (off), unused private library/scope members (a
+    costly `trigger X = CreateTrigger()` too: said, not removed), globals
+    a build makes (`gg_rct_*`) said by `code_check`; `ExecuteFunc` of a
+    local set to several literals, of a global by every value the project
+    gives it. Open: an index of a loop's variable (`TempTrans[pid * 7 +
+    i]`, `i` to 7); a field's values (`s__Spell_onEndMethod[x]`), a
+    concatenation with a variable (`talentId + "_start"`); vJASS keywords
+    as names in non-strict code (`this`, `key`); files (`ShellExecute`).
 - **Models:** editing (mdx-rs `edit`, wc3-mcp `mdx_edit`/`mdx_write`) and
   the viewer (`wc3 model`) have what Retera's Model Studio and
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'
@@ -3339,7 +3339,7 @@ strict=error              // a group: every rule of it
 | `unused-function` | JASS | on | a warning at its name: a function of parameters of the project's code (not strict, not the game's, not a map's own script) no file of code calls or names (`function F`, `initializer`), no `ExecuteFunc` names (its name worked out as the map is built: `ExecuteFunc("F")`, of a constant or a local set once of `"F"`, `"A" + "B"`) and what a build makes of the map's files (triggers) doesn't name; by name alone, `main` and `config` never. Checked again over every file whenever code is analyzed (a call in one is another's use). Only functions of parameters: `ExecuteFunc` calls none such (the game calls no function with parameters by name), so nothing else can call it |
 | `unused-function-takes-nothing` | JASS | off | the same for a function of no parameters: an `ExecuteFunc` whose name is told only as the game runs (`dynamic-execute-func`) may still call it, so it's off by default; on, Fix removes those too (`[fix] unused-function`) |
 | `unused-global` | JASS | on | the same for a global (a constant): nothing reads or sets it but its declaration (a string naming it counts: `TriggerRegisterVariableEvent`) |
-| `dynamic-execute-func` | JASS | on | an error at its argument: an `ExecuteFunc` whose name is told only as the game runs (a parameter, a variable set more than once, a call's value): what it calls can't be known. One whose name is told (a literal; `+` of those; a constant global, a local set once, of those: `jass_rs::execute`) is a call of the function: written as one literal, that string is a reference (go to definition, references, rename change it); a name no function has is `unknown-name`'s warning (where the game's scripts are seen). An error since no function of no parameters can be told unused while one is there (`unused-function-takes-nothing`) |
+| `dynamic-execute-func` | JASS | on | an error at its argument: an `ExecuteFunc` whose name is told only as the game runs (a parameter, a call's value; a local set to one; a global the project sets to one, or sets nowhere): what it calls can't be known. A local set only to told names calls one of them; a global (not an array) every value the project's files give it. One whose name is told (a literal; `+` of those; a constant global, a local set once, of those: `jass_rs::execute`) is a call of the function: written as one literal, that string is a reference (go to definition, references, rename change it); a name no function has is `unknown-name`'s warning (where the game's scripts are seen). An error since no function of no parameters can be told unused while one is there (`unused-function-takes-nothing`) |
 | `empty-function` | JASS | on | a function of no parameters with nothing in it (`main`, `config` aside; one with parameters may be a stub a doc comment declares) |
 | `condition-chain` | JASS | on | a boolean function whose body is guards (`if E then return true\|false endif`, nothing else in each, no `else`) and a `return` last: World Editor's conditions (`Trig_X_Func002C`, `Trig_X_Conditions`); one `return` of the conditions says it. Found by its body, not its name |
 | `wrapper-call` | JASS | on | a call of a function that only passes its parameters on (found by its body: Blizzard.j's `SetDestructableInvulnerableBJ`, `GetLastCreatedUnit`, `GetBooleanAnd`), where Fix writes what it passes on |
@@ -3377,6 +3377,8 @@ strict=error              // a group: every rule of it
 | `array-access` | JASS | on | an array without its index, or an index of a non-array |
 | `array-bounds` | JASS | on | vJASS: an index written as a number outside the array's declared size (`integer array a[31]`, `a[31]`): a field's is another object's element, a global's works but isn't what's declared |
 | `hidden-field` | JASS | on | vJASS: a struct's field named as one of the struct it extends: a second one, the parent's code reads its own (not a new default) |
+| `memhack` | JASS | on | a warning: what memory hacks are made of: a function taking `code` and returning `integer` or the other way (`C2I`/`I2C`: the return bug), a local named as a global of another type (or its `l__` name), which reads one type as another |
+| `network-address` | JASS | off | a warning at a string: a URL or an IP address (a map that calls out; turn on before publishing) |
 | `constant-assignment` | JASS | on | a constant set |
 | `array-struct` | JASS | on | what a struct `extends array` can't have: a member default, an array member, `onDestroy` (its own or a module's: said at `implement`); `allocate`, `create`, `destroy`, `deallocate` not its own or a module's |
 | `unknown-object` | JASS | on | a rawcode where a doc comment says `@rawcode <kinds>` that no object of those kinds has |
