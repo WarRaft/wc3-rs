@@ -2739,6 +2739,21 @@
           "default": true,
           "description": "The picture made bigger by the outline, so none of it is cut off."
         },
+        "wc3.view.scroll": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "move",
+            "zoom"
+          ],
+          "enumDescriptions": [
+            "A trackpad's two fingers move the view, a mouse's wheel zooms.",
+            "Always moves the view (a pinch, or Ctrl held, zooms).",
+            "Always zooms."
+          ],
+          "default": "auto",
+          "description": "What scrolling does over World Editor's map (move) and a model (turn); for views opened after."
+        },
         "wc3.warraft.url": {
           "type": "string",
           "default": "https://warraft.org",

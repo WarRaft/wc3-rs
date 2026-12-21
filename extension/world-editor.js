@@ -136,6 +136,7 @@ function registerWorldEditor(context, binary, pickManifest, triggers) {
         const nonce = nonceOf()
         const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
         return `<!doctype html><html><head><meta charset="utf-8">
+<meta name="wc3-scroll" content="${workspace.getConfiguration('wc3').get('view.scroll', 'auto')}">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src data:; script-src 'nonce-${nonce}'">
 ${kitHead(webview, context.extensionUri, nonce)}
 ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', name))))}
@@ -275,7 +276,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Ctrl + S</dt><dd>Save</dd>
     <dt>Right drag</dt><dd>Move the view</dd>
     <dt>Ctrl + right drag</dt><dd>Turn the view</dd>
-    <dt>Wheel</dt><dd>Zoom</dd>
+    <dt>Wheel, pinch</dt><dd>Zoom (Ctrl + two fingers too)</dd>
+    <dt>Two fingers</dt><dd>Move the view (trackpad; the setting wc3.view.scroll)</dd>
+    <dt>Alt + two fingers</dt><dd>Turn the view</dd>
     <dt>W A S D, arrows</dt><dd>Move the view</dd>
     <dt>Page Up / Page Down</dt><dd>Raise or lower the camera</dd>
     <dt>− / =</dt><dd>Smaller or larger brush</dd>
@@ -290,6 +293,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <script type="application/json" id="view-state">${JSON.stringify(view ?? {}).replace(/</g, '\\u003c')}</script>
 <script nonce="${nonce}" src="${asset('protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('camera.js')}"></script>
+<script nonce="${nonce}" src="${webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', 'gestures.js'))}"></script>
 <script nonce="${nonce}" src="${asset('light.js')}"></script>
 <script nonce="${nonce}" src="${asset('mapsettings.js')}"></script>
 <script nonce="${nonce}" src="${asset('objecteditor.js')}"></script>

@@ -241,10 +241,11 @@
         if (drag.turn || e.ctrlKey) camera.turn(dx, dy)
         else camera.move(-dx * 0.025, -dy * 0.025)
     })
-    canvas.addEventListener('wheel', e => {
-        e.preventDefault()
-        camera.zoom(e.deltaY)
-    }, {passive: false})
+    // (Two fingers as the right drag; with Alt, as Ctrl and it.)
+    Gestures.listen(canvas, {
+        zoom: k => camera.zoom(k),
+        scroll: (dx, dy, e) => e.altKey ? camera.turn(dx, dy) : camera.move(-dx * 0.025, -dy * 0.025),
+    })
     window.addEventListener('keydown', e => {
         // A pick on the map for a trigger's parameter: Esc gives it up.
         if (mapPick && e.code === 'Escape') {
@@ -2531,6 +2532,12 @@
             // The mouse over a point of the view (-1 to 1, y up): for the tests.
             const r = canvas.getBoundingClientRect()
             canvas.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: r.left + (msg.x + 1) / 2 * r.width, clientY: r.top + (1 - msg.y) / 2 * r.height}))
+        } else if (msg.type === 'wheel') {
+            // The wheel or the trackpad over the middle (`events`: each a
+            // WheelEvent's fields); the camera then: for the tests.
+            const r = canvas.getBoundingClientRect()
+            for (const init of msg.events) canvas.dispatchEvent(new WheelEvent('wheel', {clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true, ...init}))
+            vscode.postMessage({type: 'cameraAt', cameraAt: {position: [...camera.position], distance: camera.distance, horizontal: camera.horizontal, vertical: camera.vertical}})
         } else if (msg.type === 'key') {
             // A key held for a while; where the camera is then: for the tests.
             const key = {key: msg.key, code: msg.code ?? msg.key, bubbles: true}

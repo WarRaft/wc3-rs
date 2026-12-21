@@ -429,7 +429,7 @@ function registerModelViewer(context, binary, games) {
         // its id), its scripts and styles in it (a frame of the page's own
         // isn't served the webview's files); no sanity test.
         const inline = file => fs.readFileSync(path.join(pathOf(media), file), 'utf8').replace(/<\/(script|style)/gi, '<\\/$1')
-        const scripts = ['kit.js', 'editor/protocol.js', 'editor/camera.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'model.js']
+        const scripts = ['kit.js', 'editor/protocol.js', 'editor/camera.js', 'gestures.js', 'editor/light.js', 'editor/particles.js', 'editor/objects.js', 'model.js']
         const page = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <script nonce="${nonce}">window.acquireVsCodeApi = () => ({postMessage: m => parent.fromFrame(__FRAME_ID__, m), getState: () => null, setState: () => {}})
@@ -628,6 +628,7 @@ The animation from its start, inside the frame; where to write it asked" data-ho
 <div class="view"><canvas id="view"></canvas><div id="frame-box" hidden><span data-h="move"></span><span data-h="n"></span><span data-h="s"></span><span data-h="e"></span><span data-h="w"></span><span data-h="ne"></span><span data-h="nw"></span><span data-h="se"></span><span data-h="sw"></span></div><div id="labels"></div><div id="box" hidden></div><div id="sequences" class="side" hidden></div><div id="particles" hidden></div><div id="materials" class="side-panel"></div><div id="textures" class="side-panel"></div><div id="sanity" class="side-panel"></div></div>
 <script nonce="${nonce}" src="${asset('editor/protocol.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/camera.js')}"></script>
+<script nonce="${nonce}" src="${asset('gestures.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/light.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/particles.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor/objects.js')}"></script>
@@ -643,6 +644,7 @@ The animation from its start, inside the frame; where to write it asked" data-ho
             const nonce = nonceOf()
             const asset = name => webview.asWebviewUri(Uri.joinPath(media, name))
             webview.html = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="wc3-scroll" content="${workspace.getConfiguration('wc3').get('view.scroll', 'auto')}">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; media-src blob: data:; script-src 'nonce-${nonce}'">
 ${kitHead(webview, context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('fontawesome/fontawesome.min.css')}">

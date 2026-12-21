@@ -30,7 +30,8 @@
  * The mouse: a left drag turns about the model (editing, animating: the
  * tool's; a right drag turns), a right (or middle, or Shift+left) drag
  * moves along the picture (editing: middle, Shift+right), the wheel
- * brings it nearer; a double click looks at all of it again.
+ * brings it nearer; a double click looks at all of it again. A trackpad:
+ * two fingers turn, with Shift move, a pinch brings it nearer.
  */
 ;(() => {
     const vscode = acquireVsCodeApi()
@@ -650,23 +651,27 @@
             state.drag.dy += dy
             points.dirty = true
         } else if (drag.pan) {
-            const {right, up} = basis()
-            const k = state.distance / canvas.clientHeight
-            state.target = state.target.map((v, i) => v - right[i] * dx * k + up[i] * dy * k)
-        } else {
-            // Turning: the view's own camera again.
-            if (show.camera >= 0) {
-                show.camera = -1
-                $('camera').value = '-1'
-            }
-            state.yaw -= dx * 0.01
-            state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch + dy * 0.01))
-        }
+            pan(dx, dy)
+        } else turn(dx, dy)
     })
-    canvas.addEventListener('wheel', e => {
-        e.preventDefault()
-        state.distance = Math.max(1, state.distance * Math.exp(e.deltaY * 0.001))
-    }, {passive: false})
+    function pan(dx, dy) {
+        const {right, up} = basis()
+        const k = state.distance / canvas.clientHeight
+        state.target = state.target.map((v, i) => v - right[i] * dx * k + up[i] * dy * k)
+    }
+    function turn(dx, dy) {
+        // Turning: the view's own camera again.
+        if (show.camera >= 0) {
+            show.camera = -1
+            $('camera').value = '-1'
+        }
+        state.yaw -= dx * 0.01
+        state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch + dy * 0.01))
+    }
+    Gestures.listen(canvas, {
+        zoom: k => { state.distance = Math.max(1, state.distance * Math.exp(k)) },
+        scroll: (dx, dy, e) => e.shiftKey ? pan(dx, dy) : turn(dx * 0.5, dy * 0.5),
+    })
     canvas.addEventListener('dblclick', frame)
     window.addEventListener('keydown', e => {
         if (!changing() || e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return
@@ -1983,6 +1988,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             if (data.pickBones !== undefined) setPickBones(data.pickBones)
             if (data.frame !== undefined) setFrame(data.frame)
             if (data.pickAll) pickAll()
+            for (const init of data.wheel ?? []) canvas.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ...init}))
             if (data.box) pickBox(...data.box, data.how ?? 'set')
             if (data.boneNames) {
                 state.pickedBones = new Set(data.boneNames)

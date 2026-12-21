@@ -2745,7 +2745,9 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   there; right drag moves the minimap within the view (kept with the
   view).
 - **Camera:** right drag, WASD, arrows (the map follows the mouse both
-  ways), Page Up / Page Down (higher or lower, kept as it's moved, the
+  ways), a trackpad (`webview/gestures.js`, the model viewer's too: a pinch
+  zooms 1:1, two fingers move, with Alt turn; told from a wheel by
+  `wheelDelta`'s notches; the setting `wc3.view.scroll` when that's wrong), Page Up / Page Down (higher or lower, kept as it's moved, the
   camera never under the ground; Home resets); Ctrl+Shift+C as WE's: the
   game's angle, turn and distance over the same place (`gameView`,
   `MiscData.txt`'s 304, 90, 1650), a command (`wc3.editor.gameView`): the

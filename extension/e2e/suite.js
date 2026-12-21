@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['map-info', 'imports', 'doodads', 'parameters']
+const CURRENT = ['map-info', 'imports', 'doodads', 'parameters', 'gestures', 'gestures-model']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -496,6 +496,52 @@ async function steps(only) {
             await shot('camera-down')
             page({type: 'show', show: {gameCamera: false}})
             await key('Home', 1)
+        }},
+        {name: 'gestures', editor: true, run: async () => {
+            log('The trackpad and the wheel: a pinch zooms the way of the fingers, two fingers move (Alt: turn), the wheel zooms')
+            const page = m => we.panel.webview.postMessage(m)
+            const wheel = async (...events) => {
+                await sleep(500)
+                we.cameraAt = undefined
+                page({type: 'wheel', events})
+                return await until(() => we.cameraAt, 'the camera after')
+            }
+            const notch = process.platform === 'darwin' ? 12 : 120
+            page({type: 'look', x: 30, y: 30, distance: 20, vertical: -0.9, horizontal: 0})
+            const first = await wheel()
+            let was = first
+            let at = await wheel({deltaY: -10, wheelDeltaY: 120, ctrlKey: true}, {deltaY: -10, wheelDeltaY: 120, ctrlKey: true})
+            check(Math.abs(at.distance / was.distance - Math.exp(-0.2)) < 1e-6, `fingers apart: nearer, as far as they went (${was.distance.toFixed(2)} to ${at.distance.toFixed(2)})`)
+            was = at
+            at = await wheel({deltaY: 10, wheelDeltaY: -120, ctrlKey: true}, {deltaY: 10, wheelDeltaY: -120, ctrlKey: true})
+            check(Math.abs(at.distance - first.distance) < 1e-6 && at.position[0] === was.position[0], 'fingers together: back where it was')
+            was = at
+            // (The second is as a notch is: the same gesture still.)
+            at = await wheel({deltaX: 7, deltaY: 0, wheelDeltaX: -21}, {deltaX: 40, deltaY: 0, wheelDeltaX: -120})
+            check(at.position[0] > was.position[0] && Math.abs(at.position[1] - was.position[1]) < 1e-6 && at.distance === was.distance, 'two fingers to the left: what is on the right comes, the distance kept')
+            was = at
+            at = await wheel({deltaY: 7, wheelDeltaY: -21}, {deltaY: 40, wheelDeltaY: -120})
+            check(at.position[1] < was.position[1] && at.distance === was.distance, 'two fingers up: what is below comes')
+            was = at
+            at = await wheel({deltaX: 7, deltaY: 5, wheelDeltaX: -21, wheelDeltaY: -15, altKey: true})
+            check(at.horizontal !== was.horizontal && at.vertical !== was.vertical && at.position[0] === was.position[0], 'with Alt they turn it')
+            was = at
+            at = await wheel({deltaY: -notch / 3, wheelDeltaY: notch})
+            check(at.distance < was.distance && at.position[0] === was.position[0], 'the wheel up: nearer, nothing moved')
+            await shot('gestures')
+        }},
+        {name: 'gestures-model', run: async () => {
+            log('The trackpad over a model: two fingers turn it, a pinch brings it nearer (the pictures)')
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Human\\Footman\\Footman.mdx'})
+            const doc = await until(() => vscode.workspace.textDocuments.find(d => /footman\.mdx$/i.test(d.uri.path)), 'the model opened')
+            const uri = doc.uri.toString()
+            await sleep(3000)
+            await shot('model')
+            for (const [name, wheel] of [['model-turned', [{deltaX: 70, deltaY: 7, wheelDeltaX: -210, wheelDeltaY: -21}]], ['model-nearer', Array(4).fill({deltaY: -10, ctrlKey: true})]]) {
+                check(await vscode.commands.executeCommand('wc3.model.test', {uri, wheel}), `${name}: sent`)
+                await shot(name)
+            }
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
         {name: 'pathing-show', editor: true, run: async () => {
             log('The pathing brush seen (a flat map): its panel, the shapes, Replace, Add, Remove, its cells under the mouse')
