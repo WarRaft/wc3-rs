@@ -1272,7 +1272,7 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     s.stroke_end();
     assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (96.0, 64.0));
     s.copy(&[(0, 0)]);
-    s.paste([1.0, 0.5, 10.0], down, Meet::Blocked);
+    s.paste([1.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
 }
 
@@ -1331,10 +1331,10 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     // Another placed, and one pasted, there: on it too.
     s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     s.copy(&[(0, 1)]);
-    s.paste([1.1, 0.5, 10.0], down, Meet::Blocked);
+    s.paste([1.1, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 2), over(&s, 3)), ((0.0, 64.0), (13.0, 64.0)));
     s.copy(&[(0, 1)]);
-    s.paste([1.75, 0.5, 10.0], down, Meet::Blocked);
+    s.paste([1.75, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!(over(&s, 4), (96.0, 0.0));
     // The step and the carpet on it, together: as they were.
     s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down, Meet::Blocked);
@@ -1377,7 +1377,7 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     let said = |msgs: &[ServerMsg]| msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
-    assert_eq!(said(&s.paste([1.0, 0.5, 10.0], down, Meet::Blocked)), "Nothing copied to paste.");
+    assert_eq!(said(&s.paste([1.0, 0.5, 10.0], down, Meet::Blocked, 0.0)), "Nothing copied to paste.");
     s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
     s.thing_set(&[(0, 0)], "variation", 2.0);
     s.thing_set(&[(0, 0)], "scale_z", 2.5);
@@ -1385,7 +1385,7 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.thing_set_text(&[(1, 0)], "abilities", "AHhb:2:0");
     // A doodad: its variation, scale kept; where the ray meets, a number of its own.
     assert_eq!(said(&s.copy(&[(0, 0)])), "");
-    let msgs = s.paste([2.0, 0.5, 10.0], down, Meet::Blocked);
+    let msgs = s.paste([2.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1)]), "{msgs:?}");
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[1].placement.x, d[1].placement.variation, d[1].placement.scale[2], d[1].number), (2, 128.0, 2, 2.5, 1));
@@ -1393,7 +1393,7 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.copy(&[(1, 0)]);
     s.delete(1, 0);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
-    s.paste([2.0, 0.5, 10.0], down, Meet::Blocked);
+    s.paste([2.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     let u = &s.placed.units.as_ref().unwrap().units;
     assert_eq!((u.len(), u[0].player, u[0].placement.x, u[0].abilities.len()), (1, 3, 128.0, 1));
     // An undo each; a start location not copied.
@@ -1477,9 +1477,16 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);
-    let msgs = s.paste([1.5, 0.5, 10.0], down, Meet::Blocked);
+    let msgs = s.paste([1.5, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1), (1, 1)]), "{msgs:?}");
     assert_eq!((at(&s).0[1].0, at(&s).1[1].0), (0.0, 128.0));
+    // Stamped turned a quarter: around their middle, each facing a quarter more.
+    let msgs = s.paste([1.5, 1.0, 10.0], down, Meet::Ignored, std::f32::consts::FRAC_PI_2);
+    assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 2), (1, 2)]), "{msgs:?}");
+    let (d, u) = (&s.placed.doodads.as_ref().unwrap().doodads[2].placement, &s.placed.units.as_ref().unwrap().units[2].placement);
+    assert!((d.x - u.x).abs() < 1e-3 && (u.y - d.y - 128.0).abs() < 1e-3, "{d:?} {u:?}");
+    assert!((d.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5 && (u.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    s.undo(false);
     // All four taken away at once, one undo brings them back.
     s.group_delete(&[(0, 0), (1, 0), (0, 1), (1, 1)]);
     assert_eq!((at(&s).0.len(), at(&s).1.len()), (0, 0));
@@ -1835,9 +1842,9 @@ fn buildings_on_the_grid_and_not_on_each_other() {
     // Pasted where it's taken: refused; where it's free, on the grid.
     s.copy(&[(1, 0)]);
     let before = at(&s).len();
-    assert!(said(&s.paste(ray(3.0, -60.0), down, Meet::Blocked)).contains("building"));
+    assert!(said(&s.paste(ray(3.0, -60.0), down, Meet::Blocked, 0.0)).contains("building"));
     assert_eq!(at(&s).len(), before);
-    s.paste(ray(3.0, -190.0), down, Meet::Blocked);
+    s.paste(ray(3.0, -190.0), down, Meet::Blocked, 0.0);
     assert_eq!(at(&s)[before], (0.0, -192.0));
 }
 
@@ -1941,8 +1948,8 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     assert_eq!(at(&s)[5], (320.0, 0.0));
     // Pasted onto others: the same.
     s.copy(&[(0, 5)]);
-    assert!(said(&s.paste(ray(64.0, 0.0), down, Meet::Blocked)).contains("in the way"));
-    s.paste(ray(64.0, 0.0), down, Meet::Close);
+    assert!(said(&s.paste(ray(64.0, 0.0), down, Meet::Blocked, 0.0)).contains("in the way"));
+    s.paste(ray(64.0, 0.0), down, Meet::Close, 0.0);
     assert_eq!(at(&s)[6], (64.0, 0.0));
     // The first refused, the stroke goes on to where there's room: its own undo.
     s.place_step(true, Meet::Blocked, 1, "LTlt", 0, none, ray(0.0, 0.0), down);
@@ -1961,7 +1968,7 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     s.undo(false);
     assert_eq!(at(&s).len(), 7);
     s.copy(&[(0, 5)]);
-    s.paste(ray(0.0, 0.0), down, Meet::Ignored);
+    s.paste(ray(0.0, 0.0), down, Meet::Ignored, 0.0);
     assert_eq!(at(&s)[7], (0.0, 0.0));
     s.undo(false);
     s.group_move(true, &[(0, 5)], ray(320.0, 0.0), down, Meet::Ignored);

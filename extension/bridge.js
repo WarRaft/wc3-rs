@@ -18,6 +18,10 @@
  *   textures beside it), `{project, gamepath}` the game's of a project;
  *   drawn out of sight (a panel "WC3: previews" beside, kept for the
  *   next), `{still, animation}` written in `out` (named `name`).
+ * - `editor.do`: `{project, commands}` the World Editor's commands (MCP
+ *   `editor_do`, the editor's `commands.rs`) run in the editor open on the
+ *   project, the page showing what they change: `{answers}` (JSON text);
+ *   `{open: false}` when none is open (the MCP server runs them itself).
  * - `ui.start`, `ui.frames`, `ui.set`, `ui.select`, `ui.code`: Edit UI's
  *   session (ui-editor.js): the game started with it, its frames, a
  *   change made in the game, a frame lit in the layers view, the code of
@@ -52,10 +56,10 @@ function bridgeAddress() {
 
 /**
  * @param {import('vscode').ExtensionContext} context
- * @param {{modelViews: Map<string, any>, uiEditor: import('./ui-editor').UiEditor}} deps
+ * @param {{modelViews: Map<string, any>, uiEditor: import('./ui-editor').UiEditor, worldEditors: any}} deps
  * @returns {string} the socket's address
  */
-function registerBridge(context, {modelViews, uiEditor}) {
+function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
     const address = bridgeAddress()
 
     /** `frames` (see the header). */
@@ -175,7 +179,13 @@ function registerBridge(context, {modelViews, uiEditor}) {
         host.progress({made: 0, failed: 0, n: 1, max: 1, rate: 0, left: null, paused: false, done: true, state: `last: ${name}`, now: [], log: [], still: null})
         return {...filesOf(r), frames: r.frames}
     }
-    const ops = {frames, preview, ...ui}
+    // The World Editor's commands (see the header).
+    const editorDo = async req => {
+        const root = path.resolve(String(req.project ?? ''))
+        const answers = await worldEditors.command(root, req.commands)
+        return answers === null ? {open: false} : {open: true, answers}
+    }
+    const ops = {frames, preview, 'editor.do': editorDo, ...ui}
     const server = net.createServer(socket => {
         let buffer = ''
         socket.setEncoding('utf8')

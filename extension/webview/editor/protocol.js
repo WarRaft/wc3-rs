@@ -478,11 +478,12 @@ const EditorProtocol = (() => {
             writeThings(w, things)
             return w.frame(KIND.GROUP_EDIT)
         },
-        /** The thing copied placed anew where the ray meets the ground. */
-        paste(origin, dir, meet) {
+        /** The things copied placed anew where the ray meets the ground, `turn` radians around their middle. */
+        paste(origin, dir, meet, turn = 0) {
             const w = new Writer()
             for (const v of [...origin, ...dir]) w.f32(v)
             w.u8(meet)
+            w.f32(turn)
             return w.frame(KIND.PASTE)
         },
         /** The script's name of what a ray meets (or camera `index`), for a trigger's parameter of `type`. */

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['thing-groups']
+const CURRENT = ['stamp-commands']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,80 +89,95 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'thing-groups', editor: true, run: async () => {
-            log('Groups of things (a landscaper\'s ask): made of those picked, picked again by Select, things added and taken out, renamed, deleted; kept in groups.bni beside wc3.bni by number (a thing deleted, back by undo, in it again); what a click and a box pick filtered by kind; the controls\' window')
+        {name: 'stamp-commands', editor: true, run: async () => {
+            log('The stamp brush (as Factorio\'s blueprints): things copied held by the mouse, their ghosts drawn, Q/E turn, a click a copy, again and again, Esc lets go; and the editor by commands (MCP editor_do through wc3 mcp and the bridge): placed, found, stamped, a picture, undone, the page showing each')
             const page = m => we.panel.webview.postMessage(m)
-            const file = path.join(root, 'groups.bni')
-            check(!fs.existsSync(file), 'no groups.bni before')
             page({type: 'tool', tool: 'select'})
-            page({type: 'button', id: 'tools-open'})
-            page({type: 'look', x: we.map.width / 2, y: we.map.height / 2, distance: 60, vertical: -1.5, horizontal: 0})
+            page({type: 'show', show: {collisions: false}})
+            page({type: 'look', x: we.map.width / 2, y: we.map.height / 2, distance: 25, vertical: -1.2, horizontal: 0})
             await sleep(1500)
-            const made = async (name, count) => {
-                page({type: 'group', action: 'new', name})
-                return await until(() => we.groups?.length === count && we.groups, `group ${name} made`)
+            // The editor by commands: wc3 mcp, its editor_do, through the bridge to this editor.
+            const mcp = calls => new Promise((resolve, reject) => {
+                const {spawn} = require('child_process')
+                const child = spawn(binary(), ['mcp'], {env: {...process.env, WC3_BRIDGE: require('../bridge').bridgeAddress()}})
+                let out = ''
+                const answers = []
+                child.stdout.on('data', d => {
+                    out += d
+                    let at
+                    while ((at = out.indexOf('\n')) >= 0) {
+                        const m = JSON.parse(out.slice(0, at))
+                        out = out.slice(at + 1)
+                        if (m.id >= 2) answers[m.id - 2] = m.result
+                        if (answers.filter(Boolean).length === calls.length) { child.kill(); resolve(answers) }
+                    }
+                })
+                child.on('error', reject)
+                child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
+                calls.forEach((commands, i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name: 'editor_do', arguments: {project: root, commands}}}) + '\n'))
+            })
+            const answersOf = r => JSON.parse(r.content[0].text.slice(r.content[0].text.indexOf('\n') + 1))
+            const historyNow = async () => answersOf((await mcp([[{do: 'history'}]]))[0])[0].ok.undo
+            check((await historyNow()).length === 0, 'nothing to undo yet')
+            // Three doodads picked, held as the stamp.
+            for (const index of [0, 1, 2]) page({type: 'select', file: 0, index, adds: index > 0})
+            we.stamp = undefined
+            page({type: 'stamp', action: 'hold'})
+            await until(() => we.stamp?.count === 3, 'three held')
+            page({type: 'stamp', action: 'turn', angle: Math.PI / 2})
+            await until(() => Math.abs(we.stamp.turn - Math.PI / 2) < 1e-6, 'turned a quarter')
+            page({type: 'stamp', action: 'at', x: 0.2, y: 0})
+            await sleep(800)
+            await shot('stamp-ghosts')
+            for (const [x, n] of [[0.2, 1], [-0.3, 2]]) {
+                we.pasted = undefined
+                page({type: 'stamp', action: 'at', x, y: 0, put: true})
+                const made = await until(() => we.pasted, `copy ${n} stamped`)
+                check(made.length === 3 && made.every(t => t.file === 0), `copy ${n}: 3 doodads made, the stamp still held (${we.stamp?.count})`)
             }
-            // Units alone, then doodads and destructables alone, by the filter.
-            page({type: 'pickKinds', kinds: 4})
-            page({type: 'box', x0: -1, y0: -1, x1: 1, y1: 1})
-            let groups = await made('Units', 1)
-            const units = groups[0].things.length
-            check(units > 0 && groups[0].things.every(t => t.file === 1), `the filter's units alone in a box (${units})`)
-            page({type: 'pickKinds', kinds: 3})
-            page({type: 'box', x0: -1, y0: -1, x1: 1, y1: 1})
-            groups = await made('Rocks', 2)
-            const doodads = groups[1].things.length
-            check(doodads > 0 && groups[1].things.every(t => t.file === 0), `doodads and destructables alone (${doodads})`)
-            check(/^\[Units\]\nunits=\d+(,\d+)*\n\n\[Rocks\]\ndoodads=/m.test(fs.readFileSync(file, 'utf8')), 'groups.bni written beside wc3.bni at once, by number')
-            // A click with no kind let through: nothing picked.
-            page({type: 'pickKinds', kinds: 0})
-            we.picked = undefined
-            page({type: 'click', x: 0, y: 0})
-            check((await until(() => we.picked !== undefined && {text: we.picked}, 'the click answered')).text === '', 'a click with no kind on picks nothing (what\'s there passed over)')
-            page({type: 'pickKinds', kinds: 15})
-            // Select, add, remove.
-            we.picked = undefined
-            page({type: 'group', action: 'select', group: 0})
-            await until(() => we.picked, 'the group picked')
-            check(we.picked.startsWith(`Units: ${units} picked`), we.picked)
-            await shot('groups-panel')
-            const rock = groups[1].things[0]
-            page({type: 'select', file: rock.file, index: rock.index})
-            page({type: 'group', action: 'add', group: 0})
-            await until(() => we.groups[0].things.length === units + 1, 'a doodad added to Units')
-            page({type: 'group', action: 'remove', group: 0})
-            await until(() => we.groups[0].things.length === units, 'taken out again')
-            check(true, `+ and − of the thing picked (${units + 1}, ${units})`)
-            // Renamed: a name a section holds, a taken one numbered.
-            page({type: 'group', action: 'rename', group: 1, name: 'Units'})
-            await until(() => we.groups[1].name === 'Units 2', 'renamed, numbered')
-            page({type: 'group', action: 'rename', group: 1, name: 'Tower [north]'})
-            await until(() => we.groups[1].name === 'Tower north', 'renamed')
-            check(fs.readFileSync(file, 'utf8').includes('[Tower north]'), 'renamed in groups.bni')
-            // A thing of it deleted: counted; undo: in it again.
-            page({type: 'select', file: rock.file, index: rock.index})
-            page({type: 'delete'})
-            await until(() => we.groups[1].missing === 1, 'the deleted one counted')
-            check(we.groups[1].things.length === doodads - 1, `${doodads - 1} there, 1 deleted`)
-            page({type: 'undo'})
-            await until(() => we.groups[1].missing === 0 && we.groups[1].things.length === doodads, 'back by undo, in it again')
-            check(true, 'a thing deleted is in its group again by undo')
-            // The controls' window: the groups and what's done unseen.
-            we.help = undefined
-            page({type: 'key', key: 'F1', code: 'F1', ms: 1})
-            await until(() => we.help === true, 'F1: the controls shown')
-            await sleep(500)
-            check(true, 'F1 in the editor: its controls (the command wc3.editor.controls, not VS Code\'s palette)')
-            await shot('controls')
+            await shot('stamped')
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
-            await until(() => we.help === false, 'Esc: closed')
-            // Deleted: groups.bni has none.
-            page({type: 'group', action: 'delete', group: 1})
-            await until(() => we.groups.length === 1, 'Tower deleted')
-            page({type: 'group', action: 'delete', group: 0})
-            await until(() => we.groups.length === 0, 'Units deleted')
-            check(!fs.readFileSync(file, 'utf8').includes('['), 'groups.bni has no group left')
-            fs.rmSync(file)
+            await until(() => we.stamp === null, 'Esc lets it go')
+            check((await historyNow()).length === 2, 'the history: one step each stamp')
+            check(true, 'Esc: the stamp let go')
+            page({type: 'undo'})
+            page({type: 'undo'})
+            page({type: 'show', show: {collisions: true}})
+            await sleep(1500)
+            check((await historyNow()).length === 0, 'two undos: both stamps taken back')
+            const [first] = await mcp([[{do: 'info'}, {do: 'things', kind: 'doodad', limit: 1}]])
+            log(`  ${first.content[0].text.slice(0, 400)}`)
+            check(!first.isError && first.content[0].text.startsWith('Done in the World Editor open in VS Code'), 'run in the editor open, through the bridge')
+            const [info, some] = answersOf(first).map(a => a.ok)
+            check([we.map.width, we.map.width - 1].includes(info.cells[0]) && info.things.doodads > 0, `info: ${info.cells.join(' by ')} cells, ${info.things.doodads} doodads`)
+            const id = some.things[0].id
+            const [cx, cy] = [(info.bounds.x0 + info.bounds.x1) / 2, (info.bounds.y0 + info.bounds.y1) / 2]
+            we.pasted = undefined
+            const [second] = await mcp([[
+                {do: 'place', kind: 'doodad', id, x: cx, y: cy, facing: 45, meet: 'ignored'},
+                {do: 'things', x0: cx - 1, y0: cy - 1, x1: cx + 1, y1: cy + 1, id},
+                {do: 'history'},
+            ]])
+            const [placed, found, placedHistory] = answersOf(second)
+            log(`  ${JSON.stringify(placed)} ${JSON.stringify(found).slice(0, 300)}`)
+            check(typeof placed.ok === 'string' && found.ok.things.some(t => t.ref === placed.ok && t.facing === 45), `placed ${id} as ${placed.ok}, found there facing 45°`)
+            check(placedHistory.ok.undo.length === 1, 'placed facing a way: one undo (a command, a step)')
+            const [third] = await mcp([[
+                {do: 'stamp', things: [placed.ok], x: cx + 256, y: cy, turn: 90, meet: 'ignored'},
+                {do: 'picture', scale: 4},
+                {do: 'info'},
+            ]])
+            const [stamped, , after] = answersOf(third)
+            check(stamped.ok?.length === 1 && after.ok.changed === true, `stamped: ${stamped.ok}; the map changed, not saved`)
+            await until(() => we.pasted?.length === 1, 'the page told of the stamp')
+            check(third.content.some(c => c.type === 'image'), 'a picture of the map shown')
+            await shot('by-commands')
+            // The history: what each undo takes back, the next first; two undos at once.
+            const [fourth] = await mcp([[{do: 'history'}, {do: 'undo', steps: 2}, {do: 'info'}]])
+            const [history, took, back] = answersOf(fourth).map(a => a.ok ?? a)
+            log(`  history: ${JSON.stringify(history)}; took back: ${JSON.stringify(took)}`)
+            check(history.undo.length === 2 && history.undo.every(h => h === 'doodads and destructables'), 'the history: the stamp and the place, doodads both')
+            check(took.length === 2 && back.things.doodads === info.things.doodads, `undo of 2 steps: as it was (${back.things.doodads} doodads)`)
         }},
         {name: 'parameters', run: async () => {
             log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')

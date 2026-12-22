@@ -14,6 +14,7 @@
 pub use mdx_rs::view::anim;
 pub mod check_we;
 pub mod cliffs;
+pub mod commands;
 pub mod constants;
 pub mod edit;
 pub mod extents;
@@ -266,7 +267,13 @@ impl Editor {
                 write(output, &ServerMsg::Spot(spot))?;
             }
             edit => {
-                let Some(s) = session.as_mut() else { return Ok(()) };
+                let Some(s) = session.as_mut() else {
+                    // Commands wait for an answer: no map open is one.
+                    if let ClientMsg::Command { id, .. } = edit {
+                        write(output, &ServerMsg::Answer { id, json: serde_json::json!([{"error": "no map open in the editor"}]).to_string() })?;
+                    }
+                    return Ok(());
+                };
                 let answers = match edit {
                     ClientMsg::Brush { start, origin, dir, brush } => s.brush(origin, dir, &brush, start),
                     ClientMsg::StrokeEnd => s.stroke_end(),
@@ -304,13 +311,19 @@ impl Editor {
                     ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
                     ClientMsg::GroupEdit { op, group, name, things } => s.group_edit_named(op, group, &name, &things),
+                    ClientMsg::Command { id, json } => {
+                        let commands = serde_json::from_str(&json).unwrap_or_else(|e| serde_json::json!({"do": format!("(not JSON: {e})")}));
+                        let (answers, mut msgs) = crate::commands::run(s, &commands);
+                        msgs.push(ServerMsg::Answer { id, json: answers.to_string() });
+                        msgs
+                    }
                     ClientMsg::ObjectExport { kind, path } => s.objects_export(kind, &path),
                     ClientMsg::ObjectImport { kind, path } => s.objects_import(kind, &path),
                     ClientMsg::PathingExport { path } => s.pathing_export(&path),
                     ClientMsg::PathingImport { path } => s.pathing_import(&path),
                     ClientMsg::ConstantsAsk { book } => crate::constants::Book::of(book).map(|b| vec![s.constants_msg(b)]).unwrap_or_default(),
                     ClientMsg::ConstantSet { book, id, value } => crate::constants::Book::of(book).map(|b| s.constant_set(b, &id, &value)).unwrap_or_default(),
-                    ClientMsg::Paste { origin, dir, meet } => s.paste(origin, dir, meet),
+                    ClientMsg::Paste { origin, dir, meet, turn } => s.paste(origin, dir, meet, turn),
                     ClientMsg::MapName { kind, index, origin, dir, pose } => vec![s.map_name(&kind, index, origin, dir, &pose)],
                     ClientMsg::SoundFiles => vec![ServerMsg::SoundFiles(s.sound_files())],
                     ClientMsg::InfoAsk => vec![s.info_msg()],
@@ -333,8 +346,10 @@ impl Editor {
                 // them, before the state (which says who has it unsaved).
                 let synced = s.sync_docs();
                 let (state, rest): (Vec<_>, Vec<_>) = answers.into_iter().partition(|m| matches!(m, ServerMsg::State(_)));
+                // A command's answer the last: the page has all it changed by then.
+                let (answer, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|m| matches!(m, ServerMsg::Answer { .. }));
                 let covered = s.footprints_msg();
-                for msg in rest.iter().chain(&covered).chain(&synced).chain(&state) {
+                for msg in rest.iter().chain(&covered).chain(&synced).chain(&state).chain(&answer) {
                     write(output, msg)?;
                 }
             }

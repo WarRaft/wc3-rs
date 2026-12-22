@@ -436,7 +436,6 @@ void main() {
 
         /** Where every model stands: a list, a model each, of its instances. */
         setInstances(list) {
-            const gl = this.gl
             this.instanceData = list
             this.markGroup(list)
             this.count = 0
@@ -444,11 +443,49 @@ void main() {
                 const m = this.models[i]
                 if (m) m.helper = data.length > 0 && isHelper(data, 0)
                 if (!m?.instanceBuffer) return
-                gl.bindBuffer(gl.ARRAY_BUFFER, m.instanceBuffer)
-                gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
-                m.instances = data.length / INSTANCE
-                this.count += m.instances
+                this.upload(i)
+                this.count += data.length / INSTANCE
             })
+        }
+
+        /** Model `i`'s instances to the GPU: where its things stand, then the stamp's ghosts of it. */
+        upload(i) {
+            const gl = this.gl
+            const m = this.models[i]
+            if (!m?.instanceBuffer) return
+            const data = this.instanceData?.[i] ?? new Float32Array(0)
+            const ghost = this.ghosts?.get(i)
+            let all = data
+            if (ghost?.length) {
+                all = new Float32Array(data.length + ghost.length)
+                all.set(data)
+                all.set(ghost, data.length)
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, m.instanceBuffer)
+            gl.bufferData(gl.ARRAY_BUFFER, all, gl.DYNAMIC_DRAW)
+            m.instances = all.length / INSTANCE
+        }
+
+        /**
+         * The stamp brush's ghosts: instances drawn (lit, as picked) that
+         * aren't things, by model (`Map` of a model's index to its
+         * instances' floats); null: none.
+         */
+        setGhosts(ghosts) {
+            const touched = new Set([...(this.ghosts?.keys() ?? []), ...(ghosts?.keys() ?? [])])
+            this.ghosts = ghosts
+            for (const i of touched) this.upload(i)
+        }
+
+        /** The instances (model, floats) of the things `keys` (file:index each), their click helpers' too: what a stamp's ghosts are made of. */
+        instancesOf(keys) {
+            const out = []
+            ;(this.instanceData ?? []).forEach((data, model) => {
+                for (let at = 0; at < data.length; at += INSTANCE) {
+                    if (keys.has(keyOf(data, at))) out.push({model, floats: data.slice(at, at + INSTANCE), helper: isHelper(data, at)})
+                }
+            })
+            return out
         }
 
         /** The model and instance of thing `index` of `file` (0 `war3map.doo`, 1 `war3mapUnits.doo`), if it's drawn. */
@@ -473,12 +510,8 @@ void main() {
         /** The things picked together (`file:index` keys), shown as the one picked is. */
         setGroup(keys) {
             this.group = keys
-            const gl = this.gl
             ;(this.instanceData ?? []).forEach((data, i) => {
-                const m = this.models[i]
-                if (!this.markGroup([data]) || !m?.instanceBuffer) return
-                gl.bindBuffer(gl.ARRAY_BUFFER, m.instanceBuffer)
-                gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
+                if (this.markGroup([data])) this.upload(i)
             })
         }
 

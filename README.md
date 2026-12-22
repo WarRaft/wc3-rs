@@ -3055,9 +3055,24 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   once, no undo, no Save. By number, not place: a thing deleted is
   counted in its group, back by undo it's in it again; told again after
   every change of what's placed. e2e `thing-groups`.
+- **The stamp** (as Factorio's blueprints; the landscaper's ask): Ctrl+C/X,
+  or a group's stamp button, holds the things by the mouse, their ghosts
+  drawn (`objects.js` `setGhosts`, the picked flag); Q/E turn it 15°
+  (Shift 90°), a click a copy (`Paste`'s `turn`: offsets and facings
+  turned around their middle, footprints turned), again and again; Esc
+  or another tool lets go; Ctrl+V pastes once, turned as the stamp.
+- **The editor by commands** (`commands.rs`, frames `Command`/`Answer`;
+  MCP `editor_do`): what the mouse and keys do, as JSON in the game's
+  coordinates: info, things, place, set, move, delete, stamp, brush,
+  group, picture, history, undo/redo (steps), save; refs `d12`/`u5` by
+  number. One command is one undo (`Edits::join`); undo says what it took
+  back, history lists the steps. Through the bridge (`editor.do`,
+  `editors.command`) into the editor open on the project, the page showing
+  each change, not saved; with none open, wc3-mcp opens a session of its
+  own under the project's lock and saves. e2e `stamp-commands`.
 - **The controls** (F1: the command `wc3.editor.controls`, so VS Code's
   palette doesn't open over it): every key and what's done unseen, by
-  part (picking, the things picked, groups, placing, brushes, the view,
+  part (picking, the things picked, the stamp, groups, placing, brushes, the view,
   the map); a new key or a hidden rule goes there too.
 - **Start locations** (`place_start`, `starts_follow`): first of the
   palette's units, put for the player picked there (1 to 12, 24 since

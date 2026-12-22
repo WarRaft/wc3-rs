@@ -37,7 +37,7 @@ const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
  * pass between the process and the page as they are): the text forms of
  * the map's pieces, kept in step with the editor (`editor/src/protocol.rs`).
  */
-const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, SAVE_INTO: 59, NEW_MAP: 60, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161}
+const KIND = {RELOAD: 16, TEXT: 17, TEXT_CLOSED: 18, SAVE_INTO: 59, NEW_MAP: 60, COMMAND: 66, FOLLOW: 142, TEXT_OUT: 143, SAVE_DOCS: 144, MISSING: 161, ANSWER: 165}
 
 /** `NewMap`'s frame: the root, the width and height in cells, the tileset's letter, the ground tile. */
 function newMapFrame(root, width, height, tileset, fill) {
@@ -285,14 +285,22 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Q / E</dt><dd>Turn them by 15°</dd>
     <dt>Several turned and scaled</dt><dd>Around their common centre (a building of many pieces turned as one, the pieces moving round it), or each in place: the choice in the selection's window (I), kept</dd>
     <dt>Delete</dt><dd>Delete them</dd>
-    <dt>Ctrl + C / X / V</dt><dd>Copy, cut; paste under the mouse, each as far from it as from their middle, and the pasted ones picked</dd>
+    <dt>Ctrl + C / X</dt><dd>Copy, cut: held by the mouse as a stamp (below)</dd>
+    <dt>Ctrl + V</dt><dd>Paste once under the mouse, each as far from it as from their middle, turned as the stamp is; the pasted ones picked</dd>
     <dt>Ctrl + Shift + V</dt><dd>Paste, doodads on other doodads</dd>
     <dt>Moved, pasted</dt><dd>What has a pathing texture on the grid; doodads on what's walked on under them (stairs, bridges), as high over it as before</dd>
+    <dt class="help-part">The stamp (as blueprints)</dt><dd class="help-part"></dd>
+    <dt>Ctrl + C / X, a group's stamp</dt><dd>The things held by the mouse, their ghosts drawn where they'd go</dd>
+    <dt>Click</dt><dd>A copy there, again and again, the stamp still held; Shift + click: doodads on other doodads</dd>
+    <dt>Q / E</dt><dd>Turn it by 15° around its middle (Shift: 90°)</dd>
+    <dt>Esc, another tool</dt><dd>Let it go (what's copied stays, for Ctrl + V)</dd>
+    <dt>Each copy</dt><dd>One undo; placed by the rules of a paste: the grid, room, doodads on what's walked on</dd>
     <dt class="help-part">Groups</dt><dd class="help-part"></dd>
     <dt>New of picked</dt><dd>A group of the things picked (the Select tool's panel): picked again by one click, however much stands around them</dd>
     <dt>A group's name</dt><dd>Select: its things picked, to move, turn around their centre, copy, delete</dd>
     <dt>+ / −</dt><dd>The things picked added to it, taken out of it (they stay on the map)</dd>
     <dt>Double click, pen</dt><dd>Rename it</dd>
+    <dt>Stamp</dt><dd>Its things held by the mouse as a stamp: put again and again, turned</dd>
     <dt>Bin, twice</dt><dd>Delete the group: its things stay on the map</dd>
     <dt>Kept</dt><dd>In groups.bni beside wc3.bni (not in the map), at once, no Save; by the things' numbers: a thing deleted and brought back by undo is in it again</dd>
     <dt class="help-part">Placing (the Place tool)</dt><dd class="help-part"></dd>
@@ -365,6 +373,12 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 else if (kind === KIND.TEXT_OUT) textOut(...strings(body, 2))
                 else if (kind === KIND.SAVE_DOCS) saveDocs(strings(body, 1, true).map(([p]) => p))
                 else if (kind === KIND.MISSING) askWhere(editor, strings(body, 2, true))
+                else if (kind === KIND.ANSWER) {
+                    // A command's answers: to who asked (the bridge), not the page.
+                    const id = body.readUInt32LE(0)
+                    editor.asked?.get(id)?.(strings(body.subarray(4), 1)[0])
+                    editor.asked?.delete(id)
+                }
                 else editor.panel.webview.postMessage({type: 'frame', kind, body: new Uint8Array(body)})
             }
         })
@@ -678,6 +692,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 else editor.constants = msg.constants
             } else if (msg.type === 'pasted') {
                 editor.pasted = msg.pasted
+            } else if (msg.type === 'stamp') {
+                editor.stamp = msg.stamp
             } else if (msg.type === 'help') {
                 editor.help = msg.open
             } else if (msg.type === 'groups') {
@@ -822,6 +838,39 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     )
     // The list of projects, for the tests.
     editors.list = list
+    /**
+     * Commands for an assistant (MCP `editor_do`, through the bridge) run
+     * in the editor open on the project at `root`, the page showing what
+     * they change: their answers (JSON text); null when no editor of it is
+     * open with its map (the MCP server runs them on its own then).
+     */
+    let asks = 0
+    editors.command = (root, commands) => {
+        // The same folder however it's written (macOS's /var is /private/var).
+        const real = p => {
+            try {
+                return fs.realpathSync.native(p)
+            } catch {
+                return path.resolve(p)
+            }
+        }
+        const editor = [...editors.values()].find(e => real(e.root) === real(root))
+        if (!editor?.child || !editor.map) return Promise.resolve(null)
+        const id = ++asks
+        editor.asked ??= new Map()
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                editor.asked.delete(id)
+                reject(new Error('the editor didn\'t answer in 5 minutes'))
+            }, 300000)
+            editor.asked.set(id, json => {
+                clearTimeout(timer)
+                resolve(json)
+            })
+            const text = Buffer.from(JSON.stringify(commands), 'utf8')
+            editor.child.stdin.write(frameRaw(KIND.COMMAND, uint32(id), uint32(text.length), text))
+        })
+    }
     return editors
 }
 

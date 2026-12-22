@@ -259,6 +259,17 @@
             showHelp(false)
             return
         }
+        // The stamp held: Esc lets it go, Q/E turn it (Shift: a quarter).
+        if (stamp && e.code === 'Escape') {
+            e.preventDefault()
+            dropStamp()
+            return
+        }
+        if (stamp && (e.code === 'KeyQ' || e.code === 'KeyE') && !e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLInputElement)) {
+            e.preventDefault()
+            turnStamp((e.code === 'KeyQ' ? 1 : -1) * (e.shiftKey ? Math.PI / 2 : Math.PI / 12))
+            return
+        }
         // The selection's window: Esc closes it.
         if (show.selection && e.code === 'Escape') {
             e.preventDefault()
@@ -572,6 +583,7 @@
             b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool)
         }
         if (brush.tool !== 'place') terrain?.setSpot(null)
+        if (brush.tool !== 'select') dropStamp()
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -957,10 +969,77 @@
         return camera.ray(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2, r.width / r.height)
     }
     const mouse = {x: 0, y: 0}
-    /** The things picked copied (the editor keeps them); `cut`: taken away too. */
+    /** The things picked copied (the editor keeps them) and held by the mouse as a stamp; `cut`: taken away too. */
     function copy(cut) {
-        send(encode.copy(picks()))
+        holdStamp(picks())
         if (cut) deletePicked()
+    }
+
+    // The stamp brush (as Factorio's blueprints): what's copied (Ctrl+C,
+    // Ctrl+X, a group's stamp) held by the mouse, its ghosts drawn where
+    // a click puts it; Q/E turn it (Shift: a quarter), a click stamps a
+    // copy (as many as wanted), Esc or another tool lets it go. The
+    // editor keeps what's copied (`Copy`), a click is a `Paste` turned.
+    let stamp = null
+    /** `things` ({file, index} each) copied and held as the stamp. */
+    function holdStamp(things) {
+        if (!things.length) return
+        send(encode.copy(things))
+        const keys = new Set(things.map(t => `${t.file}:${t.index}`))
+        const parts = objects?.instancesOf(keys) ?? []
+        const own = parts.filter(p => !p.helper)
+        const n = own.length || 1
+        const centre = [own.reduce((a, p) => a + p.floats[0], 0) / n, own.reduce((a, p) => a + p.floats[1], 0) / n]
+        // Each as far over the ground as it is now.
+        for (const p of parts) p.over = p.floats[2] - (terrain?.heightAt(p.floats[0], p.floats[1]) ?? 0)
+        stamp = {parts, centre, turn: 0, count: things.length}
+        $('status').textContent = `Stamp: ${things.length} things held · click puts a copy · Q/E turn (Shift: 90°) · Esc lets go`
+        vscode.postMessage({type: 'stamp', stamp: {count: things.length, turn: 0}})
+        showStamp()
+    }
+    function dropStamp() {
+        if (!stamp) return
+        stamp = null
+        objects?.setGhosts(null)
+        $('status').textContent = ''
+        vscode.postMessage({type: 'stamp', stamp: null})
+    }
+    /** The stamp's ghosts under the mouse, turned as it is. */
+    function showStamp() {
+        if (!stamp || !objects || !terrain?.ready) return
+        const {origin, dir} = rayAt(mouse.x, mouse.y)
+        const p = terrain.groundHit(origin, dir)
+        if (!p) {
+            objects.setGhosts(null)
+            return
+        }
+        const [sin, cos] = [Math.sin(stamp.turn), Math.cos(stamp.turn)]
+        const ghosts = new Map()
+        for (const part of stamp.parts) {
+            const f = part.floats.slice()
+            const [dx, dy] = [f[0] - stamp.centre[0], f[1] - stamp.centre[1]]
+            f[0] = p[0] + dx * cos - dy * sin
+            f[1] = p[1] + dx * sin + dy * cos
+            f[2] = terrain.heightAt(f[0], f[1]) + part.over
+            f[3] += stamp.turn
+            f[15] = 1
+            const list = ghosts.get(part.model) ?? []
+            list.push(...f)
+            ghosts.set(part.model, list)
+        }
+        objects.setGhosts(new Map([...ghosts].map(([m, list]) => [m, new Float32Array(list)])))
+    }
+    /** The stamp turned by `angle` (radians). */
+    function turnStamp(angle) {
+        stamp.turn = (stamp.turn + angle) % (2 * Math.PI)
+        vscode.postMessage({type: 'stamp', stamp: {count: stamp.count, turn: stamp.turn}})
+        showStamp()
+    }
+    /** A copy of the stamp put where the mouse is at (x, y), turned as it is. */
+    function stampAt(x, y, close) {
+        if (!terrain?.ready || !stamp) return
+        const {origin, dir} = rayAt(x, y)
+        send(encode.paste(origin, dir, meets(close), stamp.turn))
     }
     /** The things picked taken away. */
     function deletePicked() {
@@ -971,7 +1050,7 @@
     function paste(x, y, close = false) {
         if (!terrain?.ready) return
         const {origin, dir} = rayAt(x, y)
-        send(encode.paste(origin, dir, meets(close)))
+        send(encode.paste(origin, dir, meets(close), stamp?.turn ?? 0))
     }
     function pathingBox(p) {
         const n = brush.pathingSize
@@ -1014,6 +1093,19 @@
         send(encode.brush(stroke.first, origin, dir, wireBrush()))
         stroke.first = false
     }
+    // The stamp held: a click puts a copy (before any other use of the click), the mouse moves its ghosts.
+    canvas.addEventListener('mousedown', e => {
+        if (!stamp || e.button !== 0) return
+        e.stopImmediatePropagation()
+        e.preventDefault()
+        suppressClick = true
+        stampAt(e.clientX, e.clientY, e.shiftKey)
+    }, true)
+    canvas.addEventListener('mousemove', e => {
+        if (!stamp) return
+        Object.assign(mouse, {x: e.clientX, y: e.clientY})
+        showStamp()
+    })
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || NO_BRUSH.includes(brush.tool) || !terrain?.ready) return
         stroke = {first: true, pending: false, queued: false, cellKey: ''}
@@ -1196,10 +1288,12 @@
             const add = iconButton('plus', 'Add Picked', 'The things picked put in it', () => groupEdit(1, i, '', picks()))
             const remove = iconButton('minus', 'Remove Picked', 'The things picked taken out of it (they stay on the map)', () => groupEdit(2, i, '', picks()))
             add.disabled = remove.disabled = !any
+            const toStamp = iconButton('stamp', 'To Stamp', 'Its things held by the mouse: a click puts a copy, Q/E turn it, Esc lets it go', () => holdStamp(g.things))
+            toStamp.disabled = !g.things.length
             const rename = iconButton('pen', 'Rename', '', () => groupRename(i, row))
             const del = iconButton('trash', groupDeleting === i ? 'Click again to delete' : 'Delete Group', 'The group goes, its things stay on the map', () => groupDelete(i), groupDeleting === i ? ' Delete?' : '')
             del.classList.toggle('on', groupDeleting === i)
-            row.append(name, add, remove, rename, del)
+            row.append(name, toStamp, add, remove, rename, del)
             return row
         }))
         if (!groups.length) list.append(Object.assign(document.createElement('span'), {className: 'region-bounds', textContent: 'None: pick things (a box, Shift and a click), then New of picked'}))
@@ -2608,8 +2702,9 @@
             showGroups()
             vscode.postMessage({type: 'groups', groups})
         } else if (msg.kind === 'pasted') {
-            // The things pasted picked, the first the one whose fields show.
-            pickThings(msg.things)
+            // The things pasted picked, the first the one whose fields show
+            // (not while a stamp's held: its next copy goes on).
+            if (!stamp) pickThings(msg.things)
             vscode.postMessage({type: 'pasted', pasted: msg.things})
         } else if (msg.kind === 'mapFound') {
             showFound(msg)
@@ -2759,6 +2854,18 @@
             else if (msg.action === 'delete') {
                 groupDelete(msg.group)
                 groupDelete(msg.group)
+            }
+        } else if (msg.type === 'stamp') {
+            // The stamp brush, as the keys and the mouse do (`action`: hold the things picked, or a group's; turn by `angle`; at a point of the view; drop): for the tests.
+            if (msg.action === 'hold') holdStamp(msg.group !== undefined ? groups[msg.group]?.things ?? [] : picks())
+            else if (msg.action === 'turn' && stamp) turnStamp(msg.angle)
+            else if (msg.action === 'drop') dropStamp()
+            else if (msg.action === 'at') {
+                const r = canvas.getBoundingClientRect()
+                const [x, y] = [r.left + (msg.x + 1) / 2 * r.width, r.top + (1 - msg.y) / 2 * r.height]
+                Object.assign(mouse, {x, y})
+                showStamp()
+                if (msg.put) stampAt(x, y, !!msg.close)
             }
         } else if (msg.type === 'pickKinds') {
             // What a click and a box pick (bits: 1 doodads, 2 destructables, 4 units, 8 items): for the tests.

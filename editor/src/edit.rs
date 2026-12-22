@@ -192,6 +192,35 @@ pub enum Snapshot {
     Book(crate::constants::Book, Option<String>),
 }
 
+impl Snapshot {
+    /// What it's of, said: the files it changes.
+    pub fn about(&self) -> String {
+        match self {
+            Snapshot::Terrain(..) => "terrain".into(),
+            Snapshot::Whole(_) => "the whole terrain".into(),
+            Snapshot::Doodads(_) => "doodads and destructables".into(),
+            Snapshot::Units(_) => "units and items".into(),
+            Snapshot::Regions(_) => "regions".into(),
+            Snapshot::Cameras(_) => "cameras".into(),
+            Snapshot::Sounds(_) => "sounds".into(),
+            Snapshot::Objects(kind, _) => format!("object data ({kind:?})"),
+            Snapshot::Strings(_) => "strings".into(),
+            Snapshot::Info(_) => "the map's info".into(),
+            Snapshot::Many(all) => {
+                let mut said: Vec<String> = Vec::new();
+                for a in all.iter().map(Snapshot::about) {
+                    if !said.contains(&a) {
+                        said.push(a);
+                    }
+                }
+                said.join(" + ")
+            }
+            Snapshot::Pathing(_) => "pathing".into(),
+            Snapshot::Book(b, _) => format!("{b:?}"),
+        }
+    }
+}
+
 /// Which files have changes not saved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Dirty {
@@ -253,6 +282,37 @@ impl Edits {
 
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// How many undos there are (a stroke going on ended first).
+    pub fn depth(&mut self) -> usize {
+        self.end();
+        self.undo.len()
+    }
+
+    /// The undos recorded since there were `depth` joined into one, undone
+    /// together (the last first).
+    pub fn join(&mut self, depth: usize) {
+        self.end();
+        if self.undo.len() > depth + 1 {
+            let all = self.undo.split_off(depth);
+            self.undo.push(Snapshot::Many(all));
+        }
+    }
+
+    /// The history: what each undo takes back, the next last (a stroke
+    /// going on the next), and each redo, the next last.
+    pub fn history(&self) -> (Vec<String>, Vec<String>) {
+        let mut undo: Vec<String> = self.undo.iter().map(Snapshot::about).collect();
+        undo.extend(self.stroke.as_ref().map(|s| s.before.about()));
+        (undo, self.redo.iter().map(Snapshot::about).collect())
+    }
+
+    /// What the next undo (or redo) takes back: the files it's of, said
+    /// (`None`: nothing to take back); a stroke going on is the next.
+    pub fn next(&self, redo: bool) -> Option<String> {
+        let s = if redo { self.redo.last() } else { self.stroke.as_ref().map(|s| &s.before).or(self.undo.last()) };
+        s.map(Snapshot::about)
     }
 
     /// Lays `brush` at `(x, y)` (cells) on `t`, a step of the stroke

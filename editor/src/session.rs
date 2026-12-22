@@ -3559,8 +3559,10 @@ impl Session {
     /// what it lies on there too), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
     /// they are. On the grid and only where there's room, as when moved
-    /// (`meet`: how it's asked).
-    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet) -> Vec<ServerMsg> {
+    /// (`meet`: how it's asked). `turn` (radians, counter-clockwise): all
+    /// of them turned so around their middle, each its facing too (the
+    /// stamp brush's Q/E).
+    pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet, turn: f32) -> Vec<ServerMsg> {
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
@@ -3572,12 +3574,20 @@ impl Session {
         };
         let n = self.clipboard.len() as f32;
         let (mx, my) = self.clipboard.iter().map(at).fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+        // Turned around their middle: where each is, its facing.
+        let (sin, cos) = turn.sin_cos();
+        let turned = |x: f32, y: f32| (mx + (x - mx) * cos - (y - my) * sin, my + (x - mx) * sin + (y - my) * cos);
+        let facing = |a: f32| (a + turn).rem_euclid(std::f32::consts::TAU);
         let was: Vec<(u8, String, f32, f32, f32)> = self
             .clipboard
             .iter()
-            .map(|c| match c {
-                Copied::Doodad(d, _) => (0, d.placement.id.to_string(), d.placement.angle, d.placement.x, d.placement.y),
-                Copied::Unit(u) => (1, u.placement.id.to_string(), u.placement.angle, u.placement.x, u.placement.y),
+            .map(|c| {
+                let (file, p) = match c {
+                    Copied::Doodad(d, _) => (0, &d.placement),
+                    Copied::Unit(u) => (1, &u.placement),
+                };
+                let (x, y) = turned(p.x, p.y);
+                (file, p.id.to_string(), facing(p.angle), x, y)
             })
             .collect();
         let prints: Vec<_> = was.iter().map(|(file, id, angle, ..)| self.footprint(*file, id, *angle)).collect();
@@ -3610,6 +3620,7 @@ impl Session {
                     Copied::Doodad(mut d, _) => {
                         let list = &mut f.doodads.as_mut().unwrap().doodads;
                         (d.placement.x, d.placement.y, d.placement.z) = (x, y, z);
+                        d.placement.angle = facing(d.placement.angle);
                         d.number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
                         list.push(d);
                         made.push((0, list.len() as u32 - 1));
@@ -3617,6 +3628,7 @@ impl Session {
                     Copied::Unit(mut u) => {
                         let list = &mut f.units.as_mut().unwrap().units;
                         (u.placement.x, u.placement.y, u.placement.z) = (x, y, z);
+                        u.placement.angle = facing(u.placement.angle);
                         u.number = list.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
                         list.push(u);
                         made.push((1, list.len() as u32 - 1));
