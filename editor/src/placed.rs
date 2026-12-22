@@ -584,6 +584,55 @@ impl Objects {
         }
     }
 
+    /// What the Place tool's type `id` (of `kind`: doodad, destructable,
+    /// unit, item) looks like under the mouse: its model (read now if it
+    /// isn't yet) and an instance of it at (0, 0, 0) facing `angle`, as big
+    /// and tinted as one placed, in `player`'s colour, picked (drawn
+    /// lit); `None` when the game's files haven't its model.
+    pub fn ghost(&mut self, game: &Game, types: &Types, kind: u8, id: &str, player: u32, angle: f32) -> Option<(usize, [f32; INSTANCE])> {
+        let code = Rawcode::parse(id)?;
+        let found = model_of(types, code, 0, kind >= 2)?;
+        let paths = found.paths?;
+        let key = (paths[0].to_ascii_lowercase(), found.replaceable.clone());
+        let model = match self.model_of.get(&key) {
+            Some(m) => (*m)?,
+            None => {
+                let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
+                    let m = load_model(&path, &bytes, found.replaceable.as_ref(), game, &mut self.textures, &mut self.texture_of);
+                    self.models.push(m);
+                    self.models.len() - 1
+                });
+                self.model_of.insert(key, m);
+                self.reaches();
+                m?
+            }
+        };
+        let k = found.kind;
+        let scale = match k {
+            Kind::Doodad => [types.number(k, id, "defScale").unwrap_or(1.0); 3],
+            Kind::Unit => [types.number(k, id, "modelScale").unwrap_or(1.0); 3],
+            Kind::Item => [types.number(k, id, "scale").unwrap_or(1.0); 3],
+            _ => [1.0; 3],
+        };
+        let c = |key: &str| types.number(k, id, key).unwrap_or(255.0) / 255.0;
+        let tint = match k {
+            Kind::Doodad => [c("vertR01"), c("vertG01"), c("vertB01")],
+            Kind::Destructable => [c("colorR"), c("colorG"), c("colorB")],
+            Kind::Unit => [c("red"), c("green"), c("blue")],
+            _ => [1.0; 3],
+        };
+        let team = if k == Kind::Unit {
+            *self.colors.entry(player).or_insert_with(|| {
+                crate::textures::average(game, &format!("ReplaceableTextures\\TeamColor\\TeamColor{player:02}.blp")).map_or([0.5; 3], |c| c.map(|v| v as f32 / 255.0))
+            })
+        } else {
+            [1.0; 3]
+        };
+        let code = PLACED_CODES.iter().position(|c| *c == k).unwrap_or(0) as f32;
+        let s = scale.map(|v| v / 128.0);
+        Some((model, [0.0, 0.0, 0.0, angle, s[0], s[1], s[2], tint[0], tint[1], tint[2], team[0], team[1], team[2], code, u32::MAX as f32, 1.0, 0.0, 0.0, 0.0, 0.0]))
+    }
+
     /// The click helpers' model, read the first time (none: the game's
     /// files haven't it).
     fn helper_model(&mut self, game: &Game) -> Option<usize> {

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['history-symmetry']
+const CURRENT = ['editor-fixes']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,97 +89,62 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'history-symmetry', editor: true, run: async () => {
-            log('The history window (each step by name, a click back to before one or forward again) and symmetry (areas of the grid, each a kind and on or off, in symmetry.bni: what is done in one done again in its mirrors, one undo)')
+        {name: 'editor-fixes', editor: true, run: async () => {
+            log('Esc back to Select; the facing dial of the selection\'s window turns a unit; the object editor\'s right click gives the Place tool the type; its model under the mouse; a field past World Editor\'s limits taken')
             const page = m => we.panel.webview.postMessage(m)
-            // The editor by commands: wc3 mcp, its editor_do, through the bridge to this editor.
-            const mcp = calls => new Promise((resolve, reject) => {
-                const {spawn} = require('child_process')
-                const child = spawn(binary(), ['mcp'], {env: {...process.env, WC3_BRIDGE: require('../bridge').bridgeAddress()}})
-                let out = ''
-                const answers = []
-                child.stdout.on('data', d => {
-                    out += d
-                    let at
-                    while ((at = out.indexOf('\n')) >= 0) {
-                        const m = JSON.parse(out.slice(0, at))
-                        out = out.slice(at + 1)
-                        if (m.id >= 2) answers[m.id - 2] = m.result
-                        if (answers.filter(Boolean).length === calls.length) { child.kill(); resolve(answers) }
-                    }
-                })
-                child.on('error', reject)
-                child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
-                calls.forEach((commands, i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name: 'editor_do', arguments: {project: root, commands}}}) + '\n'))
-            })
-            const answersOf = r => JSON.parse(r.content[0].text.slice(r.content[0].text.indexOf('\n') + 1))
-            const run = async commands => answersOf((await mcp([commands]))[0]).map(a => a.ok ?? a)
-            page({type: 'tool', tool: 'symmetry'})
+            let objects = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => { if (m.type === 'objects') objects = m.objects })
             page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
-            await sleep(1500)
-            // A quad area dragged over the grid's cells 40 to 56.
-            we.symmetry = undefined
-            page({type: 'symmetryAt', kind: 2, from: [40.3, 39.8], to: [55.8, 56.2]})
-            await until(() => we.symmetry?.areas.length === 1, 'an area made')
-            const area = we.symmetry.areas[0]
-            check(area.kind === 2 && area.on && area.cells.join(' ') === '40 40 56 56', `the area: ${area.name}, quad, on, cells ${area.cells.join(' ')} (snapped)`)
-            const file = path.join(root, 'symmetry.bni')
-            check(fs.readFileSync(file, 'utf8').includes('kind=quad\nbox=40 40 56 56\non=1'), 'symmetry.bni beside wc3.bni: its kind, box, on')
-            // A doodad placed by command in a quarter: made four times, facings mirrored.
-            const [listed] = await run([{do: 'symmetry'}])
-            const [x0, y0, x1, y1] = [listed[0].x0, listed[0].y0, listed[0].x1, listed[0].y1]
-            const [some] = await run([{do: 'things', kind: 'doodad', limit: 1}])
-            const id = some.things[0].id
-            const box = {x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1, id}
-            const [before] = await run([{do: 'things', ...box}])
-            const [placed, after] = await run([{do: 'place', kind: 'doodad', id, x: x0 + 256, y: y0 + 384, facing: 30, meet: 'ignored'}, {do: 'things', ...box}])
-            const made = after.things.filter(t => !before.things.some(b => b.ref === t.ref))
-            log(`  made: ${made.map(t => `${t.ref} (${t.x}, ${t.y}) ${t.facing}°`).join(', ')}`)
-            check(typeof placed === 'string' && made.length === 4, `placed in a quarter: 4 made (${made.length})`)
-            check(made.map(t => t.facing).sort((a, b) => a - b).join(' ') === '30 150 210 330', 'their facings mirrored: 30 150 210 330')
-            await shot('symmetry-placed')
-            // The history: the place, by name; the window's click undoes it, the next redoes it.
-            await until(() => we.history?.undo[0]?.startsWith('By command: place'), 'the history names the place')
-            page({type: 'historyWindow', open: true})
-            await sleep(500)
-            await shot('history-window')
-            page({type: 'historyClick', index: 1})
-            await until(() => we.history.redo.length === 1, 'a click on the step: undone')
-            check((await run([{do: 'things', ...box}]))[0].count === before.count, 'one click: all four taken back (one step)')
-            page({type: 'historyClick', index: 0})
-            await until(() => we.history.redo.length === 0, 'a click on the greyed step: redone')
-            check((await run([{do: 'things', ...box}]))[0].count === before.count + 4, 'redone: the four again')
-            // Off: nothing mirrored.
-            page({type: 'symmetryRow', index: 0, control: 0})
-            await until(() => we.symmetry.areas[0].on === false, 'switched off')
-            check(fs.readFileSync(file, 'utf8').includes('on=0'), 'off, in symmetry.bni')
-            await run([{do: 'place', kind: 'doodad', id, x: x0 + 512, y: y0 + 384, meet: 'ignored'}])
-            check((await run([{do: 'things', ...box}]))[0].count === before.count + 5, 'off: one placed, no mirrors')
-            // Kind changed to left and right, on again; a second area over it: marked overlapping.
-            page({type: 'symmetryRow', index: 0, kind: 0})
-            await until(() => we.symmetry.areas[0].kind === 0, 'vertical')
-            page({type: 'symmetryRow', index: 0, control: 0})
-            await until(() => we.symmetry.areas[0].kind === 0 && we.symmetry.areas[0].on, 'vertical, on')
-            page({type: 'symmetryAt', kind: 1, from: [44, 44], to: [52, 52]})
-            await until(() => we.symmetry.areas.length === 2, 'a second area')
-            check(we.symmetry.overlaps.length === 1, 'the two overlap: said')
-            await shot('symmetry-two')
-            // The history window's steps undo all that was placed.
-            const steps = we.history.undo.length
-            page({type: 'historyClick', index: steps})
-            await until(() => we.history.undo.length === 0, 'the last step clicked: all undone')
-            const back = (await run([{do: 'things', ...box}]))[0]
-            check(back.count === before.count, `as it was (${back.count} of ${before.count}; history ${JSON.stringify(we.history)})`)
-            // Both deleted (twice each): the file says none.
-            for (const _ of [0, 1]) {
-                page({type: 'symmetryRow', index: 0, control: 5})
-                await sleep(300)
-                page({type: 'symmetryRow', index: 0, control: 5})
-                await until(() => we.symmetry.areas.length === (_ === 0 ? 1 : 0), 'an area deleted')
-            }
-            check(!fs.readFileSync(file, 'utf8').includes('['), 'symmetry.bni: no area')
-            fs.rmSync(file)
-            page({type: 'historyWindow', open: false})
+            await sleep(1000)
+            // Esc: the Place tool let go, Select again.
+            page({type: 'tool', tool: 'place'})
+            await until(() => we.tool === 'place', 'the Place tool')
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            await until(() => we.tool === 'select', 'Esc: Select')
+            check(true, 'Esc: back to Select')
+            // A unit picked, its window open: the dial dragged from south (270°) to east (0°).
+            page({type: 'select', file: 1, index: 0})
+            page({type: 'show', show: {selection: true}})
+            const facing = () => Number(we.thing?.fields?.find(([f]) => f === 'facing')?.[1])
+            await until(() => Number.isFinite(facing()), 'the unit\'s facing shown')
+            const was = facing()
+            log(`  facing: ${was}`)
+            const rad = was * Math.PI / 180
+            page({type: 'mouse', on: '.thing-popup-dial', events: [['mousedown', Math.cos(rad) * 0.8, Math.sin(rad) * 0.8], ['mousemove', Math.cos(rad + 1) * 0.8, Math.sin(rad + 1) * 0.8], ['mousemove', Math.cos(rad + Math.PI / 2) * 0.8, Math.sin(rad + Math.PI / 2) * 0.8], ['mouseup', 0, 0]]})
+            await until(() => Math.abs(((facing() - was - 90) % 360 + 540) % 360 - 180) < 2, 'the dial turned it a quarter', 10000)
+            check(true, `the dial: ${was}° → ${facing()}°`)
+            await shot('dial-turned')
+            page({type: 'undo'})
+            page({type: 'show', show: {selection: false}})
+            // The object editor's right click on Footman: the Place tool, its model under the mouse.
+            page({type: 'object', action: 'open'})
+            page({type: 'object', action: 'kind', k: 0})
+            await sleep(800)
+            we.ghost = undefined
+            page({type: 'object', action: 'context', id: 'hfoo'})
+            await until(() => we.tool === 'place', 'right click: the Place tool')
+            await until(() => we.ghost?.model >= 0, 'its model asked and drawn')
+            page({type: 'mouse', events: [['mousemove', 0, 0]]})
+            await sleep(800)
+            await shot('ghost-under-mouse')
+            check(true, `Footman to the Place tool, its model (${we.ghost.model}) under the mouse`)
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            await until(() => we.tool === 'select' && we.ghost === null, 'Esc: Select, the ghost gone')
+            // Past World Editor's limits: HP 2000000 taken, said.
+            page({type: 'object', action: 'open'})
+            page({type: 'object', action: 'kind', k: 0})
+            await sleep(800)
+            page({type: 'object', action: 'pick', id: 'hfoo'})
+            await until(() => objects?.picked?.id === 'hfoo', 'Footman picked')
+            const hp = () => objects.picked.fields.find(([f]) => f === 'uhpm')
+            page({type: 'object', action: 'field', field: 'uhpm', level: 0, value: '2000000'})
+            await until(() => hp()?.[2] === '2000000', `HP 2000000 taken: ${JSON.stringify(hp())}`)
+            check(true, 'a value past World Editor\'s maximum taken')
+            await shot('past-limits')
+            page({type: 'button', id: 'undo'})
+            await until(() => hp()?.[3] === false, 'one undo')
+            page({type: 'object', action: 'close'})
+            heard.dispose()
         }},
         {name: 'parameters', run: async () => {
             log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')

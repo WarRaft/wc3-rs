@@ -286,6 +286,7 @@ impl Editor {
                     ClientMsg::StrokeEnd => s.stroke_end(),
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::HistoryGo { redo, steps } => s.history_go(redo, steps),
+                    ClientMsg::GhostAsk { kind, id, player } => s.ghost(kind, &id, player),
                     ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => s.symmetry_edit(op, index, &name, kind, on, cells),
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),

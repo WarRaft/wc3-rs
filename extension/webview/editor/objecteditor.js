@@ -351,7 +351,18 @@ const EditorObjectEditor = (() => {
                     row = el('div', {className: `obj-row ${STATES[o.state]}${on}`, textContent: named, title: o.group})
                     rows.push(row)
                 }
+                row.dataset.id = o.id
                 row.onclick = () => this.pick(o.id)
+                // A right click: the World Editor's Place tool takes it
+                // (units, items, destructables, doodads).
+                if (this.kind < 4) {
+                    row.oncontextmenu = e => {
+                        e.preventDefault()
+                        this.pick(o.id)
+                        this.onPlace?.(this.kind, o.id)
+                    }
+                    row.title = `${row.title}${row.title ? ' · ' : ''}Right click: place it`
+                }
             }
             this.list.replaceChildren(...rows)
             this.newButton.disabled = this.deleteButton.disabled = this.copyButton.disabled = !this.picked

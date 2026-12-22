@@ -342,13 +342,10 @@ pub fn to_value(text: &str, f: Option<&FieldMeta>) -> Result<Value, String> {
     if !n.is_finite() {
         return Err(format!("a number, not {text:?}"));
     }
-    if let Some(f) = f {
-        let (min, max) = (f.min.unwrap_or(f64::MIN), f.max.unwrap_or(f64::MAX));
-        // A bool's limits aren't in the table: 0 or 1.
-        let (min, max) = if f.ty == "bool" { (0.0, 1.0) } else { (min, max) };
-        if (n < min || n > max) && !f.fixed_turn(n) {
-            return Err(format!("{} to {}, not {n}", fmt(min), fmt(max)));
-        }
+    // A flag is 0 or 1; past World Editor's limits a number is the game's
+    // all the same (World Editor takes it with Shift): [`beyond`] says so.
+    if f.is_some_and(|f| f.ty == "bool") && n != 0.0 && n != 1.0 {
+        return Err(format!("0 or 1, not {n}"));
     }
     Ok(match storage {
         Some(Storage::Real) => Value::Real(n as f32),
@@ -357,6 +354,18 @@ pub fn to_value(text: &str, f: Option<&FieldMeta>) -> Result<Value, String> {
         Some(Storage::Int) => return Err(format!("a whole number, not {n}")),
         _ => Value::Real(n as f32),
     })
+}
+
+/// Why `text` is past World Editor's limits of `f` (the game takes it):
+/// none when it isn't, or isn't a number.
+pub fn beyond(text: &str, f: Option<&FieldMeta>) -> Option<String> {
+    let f = f?;
+    let n: f64 = text.trim().parse().ok()?;
+    if f.ty == "bool" || f.fixed_turn(n) {
+        return None;
+    }
+    let (min, max) = (f.min.unwrap_or(f64::MIN), f.max.unwrap_or(f64::MAX));
+    (n < min || n > max).then(|| format!("past World Editor's {} to {} (the game takes it)", fmt(min), fmt(max)))
 }
 
 fn fmt(n: f64) -> String {

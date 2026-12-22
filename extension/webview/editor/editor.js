@@ -313,6 +313,14 @@
             return
         }
         if (mod || typing) return
+        // Esc: back to Select (the place, a brush, a region ... tool let go).
+        if (e.code === 'Escape' && brush.tool !== 'select') {
+            e.preventDefault()
+            brush.tool = 'select'
+            keep()
+            showTools()
+            return
+        }
         if (brush.tool === 'regions' && selectedRegion !== null && (e.code === 'Delete' || e.code === 'Backspace')) {
             $('region-delete').onclick()
             return
@@ -585,6 +593,9 @@
         }
         if (brush.tool !== 'place') terrain?.setSpot(null)
         if (brush.tool !== 'select') dropStamp()
+        // (Not before the page's state is all declared.)
+        if (usedByReady) askGhost()
+        vscode.postMessage({type: 'tool', tool: brush.tool})
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -961,6 +972,22 @@
     }
     showWindows()
     $('reload').onclick = () => send(encode.reload())
+    // The object editor's right click: the type to the Place tool, its
+    // palette shown, the cursor placing it.
+    objectsPanel.onPlace = (kind, id) => {
+        placing.kind = [2, 3, 1, 0][kind]
+        placing.id = id
+        placing.filter = ''
+        $('object-search').value = ''
+        keepPlacing()
+        brush.tool = 'place'
+        keep()
+        if (!toolsPanel.isOpen) toggle(toolsPanel)
+        showTools()
+        showObjectList()
+        $('object-list').querySelector('.object.on')?.scrollIntoView({block: 'nearest'})
+        $('status').textContent = `Placing ${id}: click on the map (Esc: Select)`
+    }
     showTools()
 
     function showPalette(p) {
@@ -1129,10 +1156,48 @@
         stampAt(e.clientX, e.clientY, e.shiftKey)
     }, true)
     canvas.addEventListener('mousemove', e => {
+        if (placeGhost) {
+            Object.assign(mouse, {x: e.clientX, y: e.clientY})
+            showPlaceGhost()
+        }
         if (!stamp) return
         Object.assign(mouse, {x: e.clientX, y: e.clientY})
         showStamp()
     })
+    canvas.addEventListener('mouseleave', () => {
+        if (placeGhost) objects?.setGhosts(null)
+    })
+
+    // The Place tool's type under the mouse: its model (the editor's
+    // process reads it, `Ghost`) drawn lit where it would go.
+    let placeGhost = null
+    let ghostAsked = ''
+    function askGhost() {
+        const key = brush.tool === 'place' && placing.id ? `${placing.kind}:${placing.id}:${placing.player}` : ''
+        if (key === ghostAsked) return
+        ghostAsked = key
+        if (!key) {
+            placeGhost = null
+            objects?.setGhosts(null)
+            vscode.postMessage({type: 'ghost', ghost: null})
+            return
+        }
+        send(encode.ghostAsk(placing.kind, placing.id, placing.player))
+    }
+    function showPlaceGhost() {
+        if (!placeGhost || !objects || !terrain?.ready || brush.tool !== 'place') return
+        const {origin, dir} = rayAt(mouse.x, mouse.y)
+        const p = terrain.groundHit(origin, dir)
+        if (!p) {
+            objects.setGhosts(null)
+            return
+        }
+        const f = Float32Array.from(placeGhost.floats)
+        f[0] = p[0]
+        f[1] = p[1]
+        f[2] = terrain.heightAt(p[0], p[1])
+        objects.setGhosts(new Map([[placeGhost.model, f]]))
+    }
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || NO_BRUSH.includes(brush.tool) || !terrain?.ready) return
         stroke = {first: true, pending: false, queued: false, cellKey: ''}
@@ -1362,6 +1427,7 @@
     $('object-player').onchange = () => {
         placing.player = Number($('object-player').value)
         keepPlacing()
+        askGhost()
     }
     for (const b of $('object-random').children) {
         b.onclick = () => {
@@ -1418,6 +1484,7 @@
                 placing.id = e.id
                 keepPlacing()
                 showObjectList()
+                askGhost()
             }
             return row
         }))
@@ -2614,7 +2681,11 @@
             return say('Can\'t read what the editor sent', e.message)
         }
         if (!msg) return
-        if (msg.kind === 'map') showMap(msg)
+        if (msg.kind === 'map') {
+            showMap(msg)
+            // (A map opened again: its process asked anew.)
+            ghostAsked = ''
+        }
         else if (msg.kind === 'ground' && terrain) {
             terrain.setGround(msg)
             for (const t of msg.textures) if (t.error) mapNotes.push(`Ground ${t.id}: ${t.error}`)
@@ -2658,6 +2729,7 @@
             objects.set(msg)
             showNotes()
         } else if (msg.kind === 'instances' && objects) {
+            askGhost()
             objects.setInstances(msg.models)
             setLamps()
             // What's picked, where it is now (an edit moves the instances).
@@ -2849,6 +2921,10 @@
             if (groupDeleting !== null && groupDeleting >= groups.length) groupDeleting = null
             showGroups()
             vscode.postMessage({type: 'groups', groups})
+        } else if (msg.kind === 'ghost') {
+            placeGhost = msg.model >= 0 && ghostAsked ? {model: msg.model, floats: msg.floats} : null
+            if (placeGhost) showPlaceGhost()
+            vscode.postMessage({type: 'ghost', ghost: placeGhost && {model: placeGhost.model}})
         } else if (msg.kind === 'symmetry') {
             symmetry = {areas: msg.areas, overlaps: msg.overlaps}
             lines?.set('symmetry', new Float32Array(msg.lines))
@@ -3155,6 +3231,8 @@
             else if (msg.action === 'pickId') objectsPanel.pickId(msg.field, msg.level, msg.id)
             else if (msg.action === 'delete') objectsPanel.deleteButton.onclick()
             else if (msg.action === 'close') objectsPanel.close()
+            // A right click on an object of the list (`id`).
+            else if (msg.action === 'context') objectsPanel.list.querySelector(`[data-id="${msg.id}"]`)?.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))
             else if (msg.action === 'raw') objectsPanel.setRaw(!!msg.on)
             // A filter's button pressed (`token`), the icon view's (`view`).
             else if (msg.action === 'filter') objectsPanel.filterBar.querySelector(`[data-token="${msg.token}"]`)?.onclick()

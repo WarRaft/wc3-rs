@@ -330,6 +330,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Bin, twice</dt><dd>Delete the group: its things stay on the map</dd>
     <dt>Kept</dt><dd>In groups.bni beside wc3.bni (not in the map), at once, no Save; by the things' numbers: a thing deleted and brought back by undo is in it again</dd>
     <dt class="help-part">Placing (the Place tool)</dt><dd class="help-part"></dd>
+    <dt>Under the mouse</dt><dd>The type picked, its model lit where it would go</dd>
+    <dt>Object editor: right click</dt><dd>A unit, item, destructable or doodad of its list to the Place tool</dd>
+    <dt>Esc</dt><dd>Any tool but Select let go: Select again</dd>
     <dt>Click</dt><dd>One of the type picked in the palette</dd>
     <dt>Held</dt><dd>One at every free spot the mouse goes over</dd>
     <dt>Shift</dt><dd>Doodads may go on others (dragging and pasting them too)</dd>
@@ -718,6 +721,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 else editor.constants = msg.constants
             } else if (msg.type === 'pasted') {
                 editor.pasted = msg.pasted
+            } else if (msg.type === 'tool') {
+                editor.tool = msg.tool
+            } else if (msg.type === 'ghost') {
+                editor.ghost = msg.ghost
             } else if (msg.type === 'symmetry') {
                 editor.symmetry = msg.symmetry
             } else if (msg.type === 'history') {

@@ -79,6 +79,8 @@ const EditorProtocol = (() => {
         HISTORY: 166,
         SYMMETRY_EDIT: 68,
         SYMMETRY: 167,
+        GHOST_ASK: 69,
+        GHOST: 168,
         FOOTPRINTS: 162,
         SPOT: 163,
         MAP_FOUND: 158,
@@ -458,7 +460,7 @@ const EditorProtocol = (() => {
          * Things shifted by numbers: `by` (x, y, a doodad's z), `turn` radians, a
          * doodad's scale times `scale`, a destructable's one times `one`, `around` their common centre or each in place; from where they were at the `start`.
          */
-        groupShift(start, things, by, turn, around, scale, one) {
+        groupShift(start, things, by, turn, around, scale, one = 1) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             writeThings(w, things)
@@ -481,6 +483,14 @@ const EditorProtocol = (() => {
             w.string(name)
             writeThings(w, things)
             return w.frame(KIND.GROUP_EDIT)
+        },
+        /** The Place tool's type picked (`kind` 0 doodad, 1 destructable, 2 unit, 3 item): what it looks like asked. */
+        ghostAsk(kind, id, player) {
+            const w = new Writer()
+            w.u8(kind)
+            w.string(id)
+            w.u32(player)
+            return w.frame(KIND.GHOST_ASK)
         },
         /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
         symmetryEdit(op, index, name, kind, on, cells) {
@@ -736,6 +746,10 @@ const EditorProtocol = (() => {
                 return {kind: 'spot', x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32(), cells: r.bytes(), why: r.string()}
             case KIND.GROUPS:
                 return {kind: 'groups', groups: r.list(r => ({name: r.string(), things: r.list(r => ({file: r.u8(), index: r.u32()})), missing: r.u32()}))}
+            case KIND.GHOST: {
+                const model = r.u32()
+                return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s()}
+            }
             case KIND.SYMMETRY:
                 return {
                     kind: 'symmetry',

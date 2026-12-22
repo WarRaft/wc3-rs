@@ -701,20 +701,47 @@ impl Session {
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let objects = self.objects.get_or_insert_with(Default::default);
         objects.place(&self.game, types, &draw, &self.placed);
-        let (models, textures) = self.sent.unwrap_or((0, 0));
-        let mut out = Vec::new();
-        if objects.models.len() > models || objects.textures.len() > textures || self.sent.is_none() {
-            out.push(ServerMsg::Objects(ObjectsMsg {
-                first_texture: textures as u32,
-                first_model: models as u32,
-                textures: objects.textures[textures..].to_vec(),
-                models: objects.models[models..].iter().map(|m| crate::placed::Model { instances: Vec::new(), ..m.clone() }).collect(),
-                notes: objects.notes.clone(),
-            }));
-            self.sent = Some((objects.models.len(), objects.textures.len()));
-        }
+        let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
+        let objects = self.objects.as_ref().expect("placed");
         out.push(ServerMsg::Instances(objects.models.iter().map(|m| m.instances.clone()).collect()));
         out.push(self.groups_msg());
+        out
+    }
+
+    /// The models and textures read since the page was last told (all
+    /// the first time), to tell it.
+    fn new_models(&mut self) -> Option<ServerMsg> {
+        let objects = self.objects.as_ref()?;
+        let (models, textures) = self.sent.unwrap_or((0, 0));
+        if objects.models.len() <= models && objects.textures.len() <= textures && self.sent.is_some() {
+            return None;
+        }
+        let msg = ServerMsg::Objects(ObjectsMsg {
+            first_texture: textures as u32,
+            first_model: models as u32,
+            textures: objects.textures[textures..].to_vec(),
+            models: objects.models[models..].iter().map(|m| crate::placed::Model { instances: Vec::new(), ..m.clone() }).collect(),
+            notes: objects.notes.clone(),
+        });
+        self.sent = Some((objects.models.len(), objects.textures.len()));
+        Some(msg)
+    }
+
+    /// What the Place tool's type looks like under the mouse: its model
+    /// told the page (read now if need be) and an instance of it facing as
+    /// one placed would (`Ghost`; model -1: none to draw).
+    pub fn ghost(&mut self, kind: u8, id: &str, player: u32) -> Vec<ServerMsg> {
+        let k = if kind == 1 { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
+        self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let angle = if kind < 2 { self.doodad_facing(k, id, 270f32.to_radians()) } else { 270f32.to_radians() };
+        let types = self.types.as_ref().expect("loaded");
+        let objects = self.objects.get_or_insert_with(Default::default);
+        let found = objects.ghost(&self.game, types, kind, id, player, angle);
+        let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
+        out.push(match found {
+            Some((model, floats)) => ServerMsg::Ghost { model: model as i32, floats: floats.to_vec() },
+            None => ServerMsg::Ghost { model: -1, floats: Vec::new() },
+        });
         out
     }
 
@@ -2550,7 +2577,7 @@ impl Session {
             let name = f.map_or(field_id.to_string(), |f| wc3_server::names::plain(&f.name));
             let v = if value.is_empty() { None } else { Some(crate::objdata::to_value(&value, f).map_err(|e| format!("{id}'s {name}: {e}."))?) };
             crate::objdata::set(data, code, field_id, level, column, v);
-            Ok(String::new())
+            Ok(crate::objdata::beyond(&value, f).map(|why| format!("{id}'s {name}: {value}, {why}.")).unwrap_or_default())
         })
     }
 

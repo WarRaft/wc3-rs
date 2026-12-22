@@ -3086,6 +3086,13 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   mirrored again; a point in several areas is mirrored by the last on (⚠
   in the panel). Not yet: dragging things moves no twins. e2e
   `history-symmetry`.
+- **Fixes after the landscaper's try** (e2e `editor-fixes`): Esc lets any
+  tool go (Select); the facing dial, Q/E and Alt+drag turned nothing (the
+  page's `groupShift` sent no `one`: NaN, refused); the object editor's
+  right click gives the Place tool its type; the Place tool's type drawn
+  under the mouse (`GhostAsk`/`Ghost`: `Objects::ghost` reads its model);
+  a field past World Editor's limits taken, said (`objdata::beyond`; WE
+  takes it with Shift, the game always).
 - **The controls** (F1: the command `wc3.editor.controls`, so VS Code's
   palette doesn't open over it): every key and what's done unseen, by
   part (history, picking, the things picked, the stamp, symmetry, groups, placing, brushes, the view,

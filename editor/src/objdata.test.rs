@@ -45,12 +45,17 @@ fn a_field_set_and_taken_out_new_ids_and_values_in_limits() {
     // A file's path as the game finds it; a text as it is.
     assert_eq!(to_value("Building/House.mdx", f(b"umdl")), Ok(Value::Str("Building\\House.mdx".into())));
     assert_eq!(to_value("1/2", f(b"unam")), Ok(Value::Str("1/2".into())));
-    assert!(to_value("0", f(b"uhpm")).unwrap_err().contains("1 to 100000"));
+    // Past World Editor's limits: the game's all the same, said.
+    assert_eq!(to_value("200000", f(b"uhpm")), Ok(Value::Int(200000)));
+    assert!(beyond("200000", f(b"uhpm")).unwrap().contains("1 to 100000"));
+    assert_eq!(beyond("250", f(b"uhpm")), None);
+    assert!(to_value("2", f(b"ucol")).unwrap_err().contains("0 or 1"));
     assert!(to_value("2.5", f(b"uhpm")).unwrap_err().contains("whole"));
     assert_eq!(to_value("300.5", f(b"umvs")), Ok(Value::Unreal(300.5)));
     // A tilt below 0: the game's fixed turn, in radians, past World Editor's limit.
     assert_eq!(to_value("-1.5", f(b"umxr")), Ok(Value::Unreal(-1.5)));
-    assert!(to_value("-1.5", f(b"umvs")).unwrap_err().contains("0 to 522"));
+    assert_eq!(beyond("-1.5", f(b"umxr")), None, "a fixed turn isn't past it");
+    assert!(beyond("-1.5", f(b"umvs")).unwrap().contains("0 to 522"));
     assert!(to_value("2", f(b"ucol")).is_err());
     assert_eq!(to_value("hi", None), Ok(Value::Str("hi".into())));
     assert_eq!(shown(&Value::Real(2.0)), "2");

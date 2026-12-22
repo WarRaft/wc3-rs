@@ -985,8 +985,9 @@ fn objects_listed_their_fields_set_reset_made_deleted_undone_saved_and_in_step_w
     assert_eq!(ids(&fields(&mut s, "htow")), "uabi uhpm ubdg unam", "a building's");
     assert_eq!((row(&f, "uhpm").value.as_str(), row(&f, "uhpm").changed), ("420", false));
     // Set in its limits, an undo each; empty: the game's again.
+    // Past World Editor's limits: set, said (the game takes it).
+    assert!(said(&s.object_set(0, "hfoo", "uhpm", 0, 0, "0")).contains("past World Editor's 1 to 100000"));
     assert_eq!(said(&s.object_set(0, "hfoo", "uhpm", 0, 0, "500")), "");
-    assert!(said(&s.object_set(0, "hfoo", "uhpm", 0, 0, "0")).contains("1 to 100000"));
     assert_eq!(said(&s.object_set(0, "hfoo", "unam", 0, 0, "Swordsman")), "");
     let f = fields(&mut s, "hfoo");
     assert_eq!((row(&f, "uhpm").value.as_str(), row(&f, "uhpm").default.as_str(), row(&f, "uhpm").changed), ("500", "420", true));
