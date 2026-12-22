@@ -75,6 +75,10 @@ const EditorProtocol = (() => {
         PLACE_SPOT: 64,
         GROUP_EDIT: 65,
         GROUPS: 164,
+        HISTORY_GO: 67,
+        HISTORY: 166,
+        SYMMETRY_EDIT: 68,
+        SYMMETRY: 167,
         FOOTPRINTS: 162,
         SPOT: 163,
         MAP_FOUND: 158,
@@ -478,6 +482,24 @@ const EditorProtocol = (() => {
             writeThings(w, things)
             return w.frame(KIND.GROUP_EDIT)
         },
+        /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
+        symmetryEdit(op, index, name, kind, on, cells) {
+            const w = new Writer()
+            w.u8(op)
+            w.u32(index)
+            w.string(name)
+            w.u8(kind)
+            w.u8(on ? 1 : 0)
+            for (const v of cells) w.u32(v >>> 0)
+            return w.frame(KIND.SYMMETRY_EDIT)
+        },
+        /** The history window's click: `steps` undone (or redone, `redo`) at once. */
+        historyGo(redo, steps) {
+            const w = new Writer()
+            w.u8(redo ? 1 : 0)
+            w.u32(steps)
+            return w.frame(KIND.HISTORY_GO)
+        },
         /** The things copied placed anew where the ray meets the ground, `turn` radians around their middle. */
         paste(origin, dir, meet, turn = 0) {
             const w = new Writer()
@@ -714,6 +736,15 @@ const EditorProtocol = (() => {
                 return {kind: 'spot', x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32(), cells: r.bytes(), why: r.string()}
             case KIND.GROUPS:
                 return {kind: 'groups', groups: r.list(r => ({name: r.string(), things: r.list(r => ({file: r.u8(), index: r.u32()})), missing: r.u32()}))}
+            case KIND.SYMMETRY:
+                return {
+                    kind: 'symmetry',
+                    areas: r.list(r => ({name: r.string(), kind: r.u8(), on: r.u8() !== 0, cells: [r.u32() | 0, r.u32() | 0, r.u32() | 0, r.u32() | 0]})),
+                    lines: r.f32s(),
+                    overlaps: r.list(r => [r.u32(), r.u32()]),
+                }
+            case KIND.HISTORY:
+                return {kind: 'history', undo: r.list(r => r.string()), redo: r.list(r => r.string())}
             case KIND.PASTED:
                 return {kind: 'pasted', things: r.list(r => ({file: r.u8(), index: r.u32()}))}
             case KIND.MAP_FOUND:

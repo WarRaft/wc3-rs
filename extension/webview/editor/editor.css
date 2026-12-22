@@ -1828,3 +1828,63 @@ kbd {
 .help-keys dd.help-part {
     display: none;
 }
+/* The history: the steps undo goes back through, redo's greyed above. */
+.history[hidden] {
+    display: none;
+}
+.history {
+    position: absolute;
+    z-index: 15;
+    top: 8px;
+    right: 8px;
+    width: 260px;
+    max-height: calc(100% - 16px);
+    box-sizing: border-box;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-editorWidget-border, #555);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, .5));
+}
+.history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.history .window-close {
+    position: static;
+}
+.history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow-y: auto;
+}
+.history-step {
+    text-align: left;
+    padding: 3px 6px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.history-step.redone {
+    opacity: .5;
+}
+.history-now {
+    padding: 2px 6px;
+    font-size: 11px;
+    opacity: .8;
+    border-top: 1px solid var(--vscode-focusBorder, #07f);
+    border-bottom: 1px solid var(--vscode-focusBorder, #07f);
+}
+/* Symmetry: an area's row, its switch lit when on. */
+.region-panel .symmetry-row select {
+    max-width: 92px;
+}
+.region-panel .symmetry-row button.on-area {
+    color: var(--vscode-charts-green, #3c9);
+}

@@ -21,6 +21,7 @@ pub mod extents;
 pub mod console;
 pub mod frames;
 pub mod groups;
+pub mod symmetry;
 pub mod light;
 pub mod lock;
 pub mod minimap;
@@ -229,6 +230,9 @@ impl Editor {
                         for msg in s.draw() {
                             write(output, &msg)?;
                         }
+                        // The history window's list (kept over a page's reload).
+                        write(output, &s.history_msg())?;
+                        write(output, &s.symmetry_msg())?;
                         *session = Some(s);
                     }
                     Err(message) => {
@@ -274,10 +278,15 @@ impl Editor {
                     }
                     return Ok(());
                 };
+                // The name of the step it records, for the history.
+                s.edits.label = label_of(&edit);
+                let generation = s.edits.generation;
                 let answers = match edit {
                     ClientMsg::Brush { start, origin, dir, brush } => s.brush(origin, dir, &brush, start),
                     ClientMsg::StrokeEnd => s.stroke_end(),
                     ClientMsg::Undo => s.undo(false),
+                    ClientMsg::HistoryGo { redo, steps } => s.history_go(redo, steps),
+                    ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => s.symmetry_edit(op, index, &name, kind, on, cells),
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),
                     ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
@@ -349,12 +358,74 @@ impl Editor {
                 // A command's answer the last: the page has all it changed by then.
                 let (answer, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|m| matches!(m, ServerMsg::Answer { .. }));
                 let covered = s.footprints_msg();
-                for msg in rest.iter().chain(&covered).chain(&synced).chain(&state).chain(&answer) {
+                // The history told again when it changed.
+                s.edits.label.clear();
+                let history = (s.edits.generation != generation).then(|| s.history_msg());
+                for msg in rest.iter().chain(&covered).chain(&synced).chain(&history).chain(&state).chain(&answer) {
                     write(output, msg)?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// The name in the history of the step `msg` records (empty: by what
+/// it changes; commands name their own).
+fn label_of(msg: &ClientMsg) -> String {
+    let things = |n: usize, what: &str| if n == 1 { format!("{what} a thing") } else { format!("{what} {n} things") };
+    match msg {
+        ClientMsg::Brush { brush, .. } => {
+            // RaiseLower → "Raise lower": the tool's name, said.
+            let name = format!("{:?}", brush.tool);
+            let mut said = String::new();
+            for (i, c) in name.chars().enumerate() {
+                if c.is_uppercase() && i > 0 {
+                    said.push(' ');
+                    said.extend(c.to_lowercase());
+                } else {
+                    said.push(c);
+                }
+            }
+            match brush.texture {
+                Some(t) if brush.tool == crate::edit::Tool::Texture => format!("Texture {t}"),
+                _ => said,
+            }
+        }
+        ClientMsg::Place { id, .. } => format!("Place {id}"),
+        ClientMsg::Move { .. } => "Move a thing".into(),
+        ClientMsg::Rotate { .. } => "Turn a thing".into(),
+        ClientMsg::Delete { .. } => "Delete a thing".into(),
+        ClientMsg::Paste { turn, .. } if *turn != 0.0 => format!("Paste turned {:.0}°", turn.to_degrees()),
+        ClientMsg::Paste { .. } => "Paste".into(),
+        ClientMsg::GroupMove { things: t, .. } => things(t.len(), "Move"),
+        ClientMsg::GroupShift { things: t, turn, scale, .. } => {
+            let what = if *turn != 0.0 { "Turn" } else if *scale != [1.0; 3] && *scale != [0.0; 3] { "Scale" } else { "Move" };
+            things(t.len(), what)
+        }
+        ClientMsg::GroupDelete { things: t } => things(t.len(), "Delete"),
+        ClientMsg::ThingSet { things: t, field, .. } | ClientMsg::ThingSetText { things: t, field, .. } => format!("{} of {}", field, things(t.len(), "").trim_start()),
+        ClientMsg::Region { .. } => "Region".into(),
+        ClientMsg::RegionRename { name, .. } => format!("Rename a region {name}"),
+        ClientMsg::RegionDelete { .. } => "Delete a region".into(),
+        ClientMsg::Camera { .. } | ClientMsg::CameraView { .. } | ClientMsg::CameraSet { .. } => "Camera".into(),
+        ClientMsg::CameraRename { name, .. } => format!("Rename a camera {name}"),
+        ClientMsg::CameraDelete { .. } => "Delete a camera".into(),
+        ClientMsg::ObjectSet { id, field, .. } => format!("{id}: {field}"),
+        ClientMsg::ObjectNew { base, .. } => format!("New object of {base}"),
+        ClientMsg::ObjectDelete { id, .. } => format!("Delete object {id}"),
+        ClientMsg::ObjectImport { .. } => "Import object data".into(),
+        ClientMsg::SoundNew { file } => format!("New sound {file}"),
+        ClientMsg::SoundSet { field, .. } => format!("Sound: {field}"),
+        ClientMsg::SoundDelete { .. } => "Delete a sound".into(),
+        ClientMsg::InfoSet { field, .. } => format!("Map: {field}"),
+        ClientMsg::ConstantSet { id, .. } => format!("Constant {id}"),
+        ClientMsg::Text { path, .. } => format!("Text of {}", std::path::Path::new(path).file_name().map_or(path.as_str(), |n| n.to_str().unwrap_or(path))),
+        ClientMsg::Resize { .. } => "Resize the map".into(),
+        ClientMsg::Tiles { .. } => "Tile setter".into(),
+        ClientMsg::TilePathing { .. } => "Tile pathing".into(),
+        ClientMsg::PathingImport { .. } => "Import pathing".into(),
+        _ => String::new(),
     }
 }
 

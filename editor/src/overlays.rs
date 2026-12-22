@@ -94,7 +94,7 @@ fn line(a: [f32; 3], b: [f32; 3], color: [f32; 4], out: &mut Vec<f32>) {
 }
 
 /// A rectangle (cells) on the ground.
-fn rectangle(draw: &Draw, r: [f32; 4], color: [f32; 4], out: &mut Vec<f32>) {
+pub(crate) fn rectangle(draw: &Draw, r: [f32; 4], color: [f32; 4], out: &mut Vec<f32>) {
     let [l, b, rt, t] = r;
     for (p, q) in [([l, b], [rt, b]), ([rt, b], [rt, t]), ([rt, t], [l, t]), ([l, t], [l, b])] {
         on_ground(draw, p, q, color, 0.08, out);

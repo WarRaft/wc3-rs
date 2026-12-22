@@ -53,7 +53,10 @@ pub fn run(s: &mut Session, commands: &Value) -> (Value, Vec<ServerMsg>) {
         // One command, one undo (a place with its facing, a stamp): what
         // it recorded joined (not undo and redo themselves).
         let depth = s.edits.depth();
+        // Its step named by it (by an assistant: "place hfoo").
+        s.edits.label = command_label(c);
         let result = one(s, c, &mut msgs);
+        s.edits.label.clear();
         if !matches!(text(c, "do"), Some("undo" | "redo")) {
             s.edits.join(depth);
         }
@@ -65,6 +68,83 @@ pub fn run(s: &mut Session, commands: &Value) -> (Value, Vec<ServerMsg>) {
         out.extend(msgs);
     }
     (Value::Array(answers), out)
+}
+
+/// A command's step in the history: what it does and to what, short.
+fn command_label(c: &Value) -> String {
+    let what = text(c, "do").unwrap_or("?");
+    let detail = match what {
+        "place" => text(c, "id").map(str::to_string),
+        "brush" => text(c, "tool").map(str::to_string),
+        "set" => text(c, "field").map(str::to_string),
+        "group" | "symmetry" => text(c, "op").map(str::to_string),
+        "move" | "delete" | "stamp" => c.get("things").and_then(Value::as_array).map(|t| if t.len() == 1 { "a thing".to_string() } else { format!("{} things", t.len()) }),
+        _ => None,
+    };
+    let mut said = String::from("By command: ");
+    said += what;
+    if let Some(d) = detail {
+        said += " ";
+        said += &d;
+    }
+    said
+}
+
+/// The symmetry's areas: each its name, kind, on, its box in the game's
+/// units (`x0 y0 x1 y1`, on the grid).
+fn symmetry_list(s: &Session) -> Value {
+    let (ox, oy) = (s.terrain.offset_x, s.terrain.offset_y);
+    json!(s.symmetry.iter().map(|a| {
+        let [l, b, r, t] = a.cells.map(|v| v as f32 * 128.0);
+        json!({"name": a.name, "kind": crate::symmetry::Kind::NAMES[a.kind.index() as usize], "on": a.on, "x0": ox + l, "y0": oy + b, "x1": ox + r, "y1": oy + t})
+    }).collect::<Vec<_>>())
+}
+
+/// `symmetry`: op new (name, kind, x0 y0 x1 y1), set (area: its name or
+/// place; kind, on, name, the box: what's given), delete, up, down, list;
+/// the areas after (`symmetry.bni`).
+fn symmetry(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {
+    let op = text(c, "op").unwrap_or("list");
+    if op == "list" {
+        return Ok(symmetry_list(s));
+    }
+    let (ox, oy) = (s.terrain.offset_x, s.terrain.offset_y);
+    let found = match c.get("area") {
+        Some(Value::String(name)) => s.symmetry.iter().position(|a| a.name.eq_ignore_ascii_case(name)).ok_or(format!("no symmetry area {name}")).map(Some),
+        Some(v) => v.as_u64().map(|i| Some(i as usize)).filter(|i| i.is_some_and(|i| i < s.symmetry.len())).ok_or(format!("no symmetry area {v}")),
+        None => Ok(None),
+    }?;
+    let was = found.map(|i| s.symmetry[i].clone());
+    let kind = match text(c, "kind") {
+        Some(k) => crate::symmetry::Kind::NAMES.iter().position(|n| *n == k).ok_or(format!("no kind {k}: vertical (left and right), horizontal (top and bottom), quad (the four quarters)"))? as u8,
+        None => was.as_ref().map_or(0, |a| a.kind.index()),
+    };
+    let cell = |k: &str, o: f32, i: usize| num(c, k).map(|v| ((v - o) / 128.0).round() as i32).or(was.as_ref().map(|a| a.cells[i]));
+    let cells = [cell("x0", ox, 0), cell("y0", oy, 1), cell("x1", ox, 2), cell("y1", oy, 3)];
+    let name = text(c, "name").map(str::to_string).or(was.as_ref().map(|a| a.name.clone())).unwrap_or_default();
+    let on = c.get("on").and_then(Value::as_bool).or(was.as_ref().map(|a| a.on)).unwrap_or(true);
+    let n = match op {
+        "new" => 0,
+        "set" => 1,
+        "delete" => 2,
+        "up" => 3,
+        "down" => 4,
+        other => return Err(format!("no op {other}: new, set, delete, up, down, list")),
+    };
+    if n != 0 && found.is_none() {
+        return Err("`area` (its name or place) is missing".into());
+    }
+    let cells = match cells {
+        [Some(l), Some(b), Some(r), Some(t)] => [l, b, r, t],
+        _ if n == 0 => return Err("a new area's box: x0, y0, x1, y1".into()),
+        _ => [0; 4],
+    };
+    let before = s.symmetry.clone();
+    msgs.extend(s.symmetry_edit(n, found.unwrap_or(0) as u32, &name, kind, on, cells));
+    if s.symmetry == before && n != 3 && n != 4 {
+        return Err(said(msgs));
+    }
+    Ok(symmetry_list(s))
 }
 
 /// What the last `State` of `msgs` said (an edit's refusal, a save's
@@ -237,6 +317,7 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
         }
         "brush" => brush(s, c, msgs),
         "group" => group(s, c, msgs),
+        "symmetry" => symmetry(s, c, msgs),
         "picture" => picture(s, c),
         "undo" | "redo" => {
             // `steps` of them (1), each said: what it took back.
@@ -290,6 +371,7 @@ fn info(s: &Session) -> Value {
         "bounds": {"x0": o[0], "y0": o[1], "x1": o[0] + (t.width - 1) as f32 * 128.0, "y1": o[1] + (t.height - 1) as f32 * 128.0},
         "things": {"doodads": kinds[0], "destructables": kinds[1], "units": kinds[2], "items": kinds[3], "all": seen},
         "groups": groups.iter().map(|g| json!({"name": g.name, "things": g.things.len(), "deleted": g.missing})).collect::<Vec<_>>(),
+        "symmetry": symmetry_list(s),
         "changed": s.state(String::new()).dirty,
     })
 }

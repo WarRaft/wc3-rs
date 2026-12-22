@@ -68,6 +68,8 @@
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s), `f32` radians all turned around their middle (each its facing too: the stamp brush); answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
+//! | 68 | `SymmetryEdit` | a symmetry area changed (`symmetry.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the area, a name, `u8` kind, `u8` on, `u32` ×4 its box; answered by `Symmetry` and `State` |
+//! | 67 | `HistoryGo` | the history window's click: `u8` 1 redo (0 undo), `u32` steps; answered as undo is, each step |
 //! | 65 | `GroupEdit` | a group of things changed (`groups`): `u8` what (0 a new one of the things, named; 1 the things added to group `u32`; 2 taken out of it; 3 it renamed; 4 it deleted, its things left as they are), `u32` the group, a name, the things; answered by `Groups` and `State` |
 //! | 66 | `Command` | commands for an assistant (`commands`): `u32` an id, the commands as JSON text; answered by what they changed, then `Answer` |
 //! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is, `f32` the times a destructable's one; each from where they were at the first; answered the same |
@@ -120,6 +122,8 @@
 //! | 162 | `Footprints` | what's placed having changed (a drag: when it's done): the pathing and the destructables' as `Overlays` has them |
 //! | 163 | `Spot` | what a thing would cover: see [`SpotMsg`] |
 //! | 164 | `Groups` | the groups of things (`groups`), as they are now: a list of (name, the things there: a list of (`u8` file, `u32` index), `u32` how many of its are deleted); after `Map` and every change to what's placed |
+//! | 167 | `Symmetry` | the symmetry's areas (`u32` count; each a name, `u8` kind 0 left and right, 1 top and bottom, 2 the four quarters, `u8` on, `u32` ×4 its box: the grid's corners left, bottom, right, top), their lines (`u32` bytes, `f32`s, `overlays::POINT` a point), the pairs that overlap (`u32` count, `u32` pairs): on opening and after each change |
+//! | 166 | `History` | the steps undo goes back through, then redo's, the next of each first (`u32` count, names): after every change of them |
 //! | 165 | `Answer` | a `Command`'s answers: `u32` its id, JSON text (a list, a `{ok}` or `{error}` a command); the extension gives it to who asked, not to the page |
 //! | 159 | `Pasted` | the things a `Paste` made: a list of (`u8` file, `u32` index) |
 //! | 141 | `Icons` | a list of (`u8` kind, id, `u32` width, height, RGBA; 0 by 0 for none) |
@@ -211,6 +215,10 @@ pub(crate) mod kind {
     pub const GROUPS: u8 = 164;
     pub const COMMAND: u8 = 66;
     pub const ANSWER: u8 = 165;
+    pub const HISTORY_GO: u8 = 67;
+    pub const HISTORY: u8 = 166;
+    pub const SYMMETRY_EDIT: u8 = 68;
+    pub const SYMMETRY: u8 = 167;
     pub const FOOTPRINTS: u8 = 162;
     pub const SPOT: u8 = 163;
     pub const MISSING: u8 = 161;
@@ -326,6 +334,10 @@ pub enum ClientMsg {
     Command { id: u32, json: String },
     /// Kind 65.
     GroupEdit { op: u8, group: u32, name: String, things: Vec<(u8, u32)> },
+    /// Kind 67.
+    HistoryGo { redo: bool, steps: u32 },
+    /// Kind 68.
+    SymmetryEdit { op: u8, index: u32, name: String, kind: u8, on: bool, cells: [i32; 4] },
     /// Kind 57.
     ObjectExport { kind: u8, path: String },
     /// Kind 58.
@@ -671,6 +683,17 @@ pub struct GroupMsg {
     pub missing: u32,
 }
 
+/// A symmetry area: its name, kind (0 left and right, 1 top and
+/// bottom, 2 the four quarters), whether it's on, its box (the grid's
+/// corners left, bottom, right, top).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AreaMsg {
+    pub name: String,
+    pub kind: u8,
+    pub on: bool,
+    pub cells: [i32; 4],
+}
+
 /// Editor → page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMsg {
@@ -705,6 +728,12 @@ pub enum ServerMsg {
     Groups(Vec<GroupMsg>),
     /// Kind 165.
     Answer { id: u32, json: String },
+    /// Kind 166: the steps undo goes back through and redo again, the
+    /// next of each first.
+    History { undo: Vec<String>, redo: Vec<String> },
+    /// Kind 167: the symmetry's areas, their lines on the ground
+    /// (`overlays::POINT` floats a point), the pairs that overlap.
+    Symmetry { areas: Vec<AreaMsg>, lines: Vec<f32>, overlaps: Vec<(u32, u32)> },
     /// Kind 162.
     Footprints { pathing: crate::overlays::Grid, destructables: crate::overlays::Grid },
     /// Kind 163.
@@ -879,6 +908,8 @@ impl ClientMsg {
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?), turn: r.f32()? }),
             kind::COMMAND => Some(ClientMsg::Command { id: r.u32()?, json: r.string()? }),
+            kind::SYMMETRY_EDIT => Some(ClientMsg::SymmetryEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }),
+            kind::HISTORY_GO => Some(ClientMsg::HistoryGo { redo: r.u8()? != 0, steps: r.u32()? }),
             kind::GROUP_EDIT => Some(ClientMsg::GroupEdit { op: r.u8()?, group: r.u32()?, name: r.string()?, things: r.things()? }),
             kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { meet: crate::pathing::Meet::from_byte(r.u8()?), kind: r.u8()?, id: r.string()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
@@ -1045,6 +1076,20 @@ impl ClientMsg {
                 w.u32(*id);
                 w.string(json);
                 kind::COMMAND
+            }
+            ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => {
+                w.u8(*op);
+                w.u32(*index);
+                w.string(name);
+                w.u8(*kind);
+                w.u8(*on as u8);
+                cells.iter().for_each(|v| w.u32(*v as u32));
+                kind::SYMMETRY_EDIT
+            }
+            ClientMsg::HistoryGo { redo, steps } => {
+                w.u8(*redo as u8);
+                w.u32(*steps);
+                kind::HISTORY_GO
             }
             ClientMsg::GroupEdit { op, group, name, things } => {
                 w.u8(*op);
@@ -1391,6 +1436,29 @@ impl ServerMsg {
                 w.u32(*id);
                 w.string(json);
                 kind::ANSWER
+            }
+            ServerMsg::Symmetry { areas, lines, overlaps } => {
+                w.u32(areas.len() as u32);
+                for a in areas {
+                    w.string(&a.name);
+                    w.u8(a.kind);
+                    w.u8(a.on as u8);
+                    a.cells.iter().for_each(|v| w.u32(*v as u32));
+                }
+                w.f32s(lines);
+                w.u32(overlaps.len() as u32);
+                overlaps.iter().for_each(|(a, b)| {
+                    w.u32(*a);
+                    w.u32(*b);
+                });
+                kind::SYMMETRY
+            }
+            ServerMsg::History { undo, redo } => {
+                for list in [undo, redo] {
+                    w.u32(list.len() as u32);
+                    list.iter().for_each(|l| w.string(l));
+                }
+                kind::HISTORY
             }
             ServerMsg::Groups(groups) => {
                 w.u32(groups.len() as u32);
@@ -1766,6 +1834,12 @@ impl ServerMsg {
             kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),
             kind::ANSWER => ServerMsg::Answer { id: r.u32()?, json: r.string()? },
+            kind::SYMMETRY => ServerMsg::Symmetry {
+                areas: r.list(|r| Ok(AreaMsg { name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }))?,
+                lines: r.f32s()?,
+                overlaps: r.list(|r| Ok((r.u32()?, r.u32()?)))?,
+            },
+            kind::HISTORY => ServerMsg::History { undo: r.list(|r| r.string())?, redo: r.list(|r| r.string())? },
             kind::GROUPS => ServerMsg::Groups(r.list(|r| Ok(GroupMsg { name: r.string()?, things: r.things()?, missing: r.u32()? }))?),
             kind::CONSTANTS => ServerMsg::Constants {
                 book: r.u8()?,

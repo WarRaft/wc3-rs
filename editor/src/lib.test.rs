@@ -41,13 +41,15 @@ fn hello_is_answered_with_the_map_each_time() {
             ServerMsg::Follow(_) => "follow",
             ServerMsg::Light(_) => "light",
             ServerMsg::Groups(_) => "groups",
+            ServerMsg::History { .. } => "history",
+            ServerMsg::Symmetry { .. } => "symmetry",
             ServerMsg::Terrain(t) if t.width == 3 => "terrain",
             _ => "?",
         })
         .collect();
     assert_eq!(kinds, [
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry",
     ]);
 }
 
@@ -63,4 +65,25 @@ fn a_pick_before_the_map_is_open_meets_nothing() {
     let dir = TestDir::new("serve-pick");
     let msgs = answers(dir.path(), &ClientMsg::Pick { origin: [0.0; 3], dir: [0.0, 0.0, -1.0], helpers: true, after: None, pose: Default::default(), kinds: 15 }.encode());
     assert_eq!(msgs, [ServerMsg::Picked(protocol::PickedMsg::default())]);
+}
+
+#[test]
+fn each_step_named_in_the_history_by_what_was_done_and_gone_back_to_in_one_go() {
+    let dir = TestDir::new("serve-history");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let brush = |tool| edit::Brush { tool, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: edit::Shape::Circle };
+    let down = ([1.0, 0.5, 1000.0], [0.0, 0.0, -1.0]);
+    let mut input = ClientMsg::Hello.encode();
+    for tool in [edit::Tool::Raise, edit::Tool::CliffUp] {
+        input.extend(ClientMsg::Brush { start: true, origin: down.0, dir: down.1, brush: brush(tool) }.encode());
+        input.extend(ClientMsg::StrokeEnd.encode());
+    }
+    input.extend(ClientMsg::HistoryGo { redo: false, steps: 2 }.encode());
+    let histories: Vec<(Vec<String>, Vec<String>)> = answers(dir.path(), &input).into_iter().filter_map(|m| if let ServerMsg::History { undo, redo } = m { Some((undo, redo)) } else { None }).collect();
+    // Empty at first; each stroke's step named by its tool, the next first.
+    assert_eq!(histories.first().unwrap(), &(vec![], vec![]));
+    assert!(histories.iter().any(|(u, _)| u == &["Cliff up", "Raise"]), "{histories:?}");
+    // Both undone by one click: both redo's.
+    assert_eq!(histories.last().unwrap(), &(vec![], vec!["Raise".to_string(), "Cliff up".to_string()]));
 }

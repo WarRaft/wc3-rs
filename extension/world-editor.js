@@ -143,7 +143,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <link rel="stylesheet" href="${asset('editor.css')}">
 </head><body>
 <div class="bar title-bar"><span id="name" class="name">Opening…</span><span id="meta" class="meta"></span></div>
-<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
+<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="history-open" class="toggle" data-tip="History" data-key="Ctrl+H (⌘Y)" data-more="Every step undo goes back through, by name: a click goes back to before it, or forward again"><i class="fa-solid fa-clock-rotate-left"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
 <div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden>
   <div class="thing-popup-head">
     <span id="thing-popup-icon" class="thing-popup-icon"><canvas class="icon" hidden></canvas><i></i></span>
@@ -153,6 +153,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <div id="thing-popup-fields" class="thing-popup-fields"></div>
   <div id="thing-popup-where" class="thing-popup-where"></div>
   <button id="thing-popup-object"><i class="fa-solid fa-pen-to-square"></i> Object Editor</button>
+</div>
+<div id="history" class="history" hidden>
+  <div class="history-head"><b>History</b><button id="history-close" class="window-close" data-tip="Close"><i class="fa-solid fa-xmark"></i></button></div>
+  <div id="history-list" class="history-list"></div>
 </div>
 <div id="tools" class="tools" hidden>
   <div id="tool-buttons" class="tool-buttons"></div>
@@ -227,6 +231,17 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <button id="sound-play" disabled title="Plays its file">Play</button>
     <button id="sound-delete" disabled>Delete sound</button>
   </div>
+  <div id="symmetry-panel" class="region-panel" hidden>
+    <div class="pathing-head">A new area: drag on the ground, of the kind</div>
+    <div id="symmetry-kinds" class="object-random pick-kinds">
+      <button data-kind="0" data-tip="Vertical" data-more="Left and right: what's done on one side done again on the other, over the upright middle line"><i class="fa-solid fa-left-right"></i></button>
+      <button data-kind="1" data-tip="Horizontal" data-more="Top and bottom: over the level middle line"><i class="fa-solid fa-up-down"></i></button>
+      <button data-kind="2" data-tip="Quad" data-more="The four quarters: what's done in one done again in the one beside, the one above or below, and the one across"><i class="fa-solid fa-table-cells-large"></i></button>
+    </div>
+    <div class="pathing-head">Areas</div>
+    <div id="symmetry-list" class="group-list"></div>
+    <span id="symmetry-hint" class="region-bounds"></span>
+  </div>
   <div id="thing-panel" class="region-panel" hidden>
     <div class="pathing-head">Picked by a click and a box</div>
     <div id="pick-kinds" class="object-random pick-kinds">
@@ -271,6 +286,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <button id="help-close" class="window-close" data-tip="Close" data-key="Esc"><i class="fa-solid fa-xmark"></i></button>
   <div class="help-head"><h2 id="help-title">Controls</h2></div>
   <dl class="help-keys">
+    <dt class="help-part">History</dt><dd class="help-part"></dd>
+    <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>Undo, redo a step</dd>
+    <dt>Ctrl + H (⌘Y), the clock</dt><dd>The history: each step by what was done, the next undo at the top under Now, redo's greyed above; a click goes back to before a step, or forward through it</dd>
+    <dt>A step</dt><dd>A stroke, a placing stroke, a paste, a set; a command of an assistant (By command: …) one step however much it does</dd>
     <dt class="help-part">Picking (the Select tool)</dt><dd class="help-part"></dd>
     <dt>Click</dt><dd>Pick what's under it</dd>
     <dt>Click again</dt><dd>At the same place, the camera not moved: the next thing there, from the inner to the outer (the bar says 2 of 5 here)</dd>
@@ -295,6 +314,13 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Q / E</dt><dd>Turn it by 15° around its middle (Shift: 90°)</dd>
     <dt>Esc, another tool</dt><dd>Let it go (what's copied stays, for Ctrl + V)</dd>
     <dt>Each copy</dt><dd>One undo; placed by the rules of a paste: the grid, room, doodads on what's walked on</dd>
+    <dt class="help-part">Symmetry (the Symmetry tool)</dt><dd class="help-part"></dd>
+    <dt>Drag</dt><dd>An area on the grid, of the kind picked: vertical (left and right), horizontal (top and bottom), quad (the four quarters)</dd>
+    <dt>In an area on</dt><dd>What's done is done again in its mirrors: a brush's stroke, a thing placed (facing mirrored), a paste or stamp, a thing deleted with its twins (of its type where the mirror puts it), a facing or scale set on it; one undo for all</dd>
+    <dt>Not mirrored</dt><dd>A copy (never mirrored again: no cycle); a point on a middle line (it's its own mirror); things dragged (move them, then pick the twins)</dd>
+    <dt>Areas over each other</dt><dd>A point in several is mirrored by the lowest of the list that's on (marked ⚠); ↑ ↓ change the order</dd>
+    <dt>Switch, kind, bin twice</dt><dd>On or off, how it mirrors, deleted (what was mirrored stays); the name: look at it, double click: rename</dd>
+    <dt>Kept</dt><dd>In symmetry.bni beside wc3.bni (not in the map), at once, no Save</dd>
     <dt class="help-part">Groups</dt><dd class="help-part"></dd>
     <dt>New of picked</dt><dd>A group of the things picked (the Select tool's panel): picked again by one click, however much stands around them</dd>
     <dt>A group's name</dt><dd>Select: its things picked, to move, turn around their centre, copy, delete</dd>
@@ -692,6 +718,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 else editor.constants = msg.constants
             } else if (msg.type === 'pasted') {
                 editor.pasted = msg.pasted
+            } else if (msg.type === 'symmetry') {
+                editor.symmetry = msg.symmetry
+            } else if (msg.type === 'history') {
+                editor.history = msg.history
             } else if (msg.type === 'stamp') {
                 editor.stamp = msg.stamp
             } else if (msg.type === 'help') {
@@ -819,6 +849,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         commands.registerCommand('wc3.editor.gameView', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'gameView'})),
         // F1 in the editor: its controls, not VS Code's command palette (a key the page has goes on to VS Code too).
         commands.registerCommand('wc3.editor.controls', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'controls'})),
+        commands.registerCommand('wc3.editor.history', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'historyWindow'})),
         // An object by its id (a link on a rawcode in code): the World
         // Editor of the file's project opened, its object editor showing
         // the object, of the first of `kinds` (unit, item ...; none: any)

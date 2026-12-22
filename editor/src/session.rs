@@ -90,6 +90,8 @@ pub struct Session {
     clipboard: Vec<Copied>,
     /// The groups of things (`groups.bni` beside `wc3.bni`).
     groups: Vec<crate::groups::Group>,
+    /// The symmetry's areas (`symmetry.bni` beside `wc3.bni`).
+    pub symmetry: Vec<crate::symmetry::Area>,
     /// The gameplay constants' fields and the game's values, once asked.
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
@@ -297,6 +299,7 @@ impl Session {
             enums_sent: false,
             clipboard: Vec::new(),
             groups: Vec::new(),
+            symmetry: Vec::new(),
             group_shifted: None,
             group_drag: None,
             group_room: None,
@@ -309,6 +312,9 @@ impl Session {
         session.look_sent = session.look();
         if let Ok(text) = std::fs::read_to_string(session.groups_path()) {
             session.groups = crate::groups::read(&text);
+        }
+        if let Ok(text) = std::fs::read_to_string(session.symmetry_path()) {
+            session.symmetry = crate::symmetry::read(&text);
         }
         Ok(session)
     }
@@ -712,6 +718,124 @@ impl Session {
         out
     }
 
+    /// Where the symmetry's areas are kept: beside `wc3.bni`.
+    fn symmetry_path(&self) -> PathBuf {
+        self.project.root.join("symmetry.bni")
+    }
+
+    /// The symmetry's areas, their lines on the ground (each box, its
+    /// middle lines; an area off dim) and which overlap.
+    pub fn symmetry_msg(&self) -> ServerMsg {
+        let mut lines = Vec::new();
+        if let Some(d) = self.drawn.as_ref() {
+            for a in &self.symmetry {
+                let [l, b, r, t] = a.cells.map(|v| v as f32);
+                let (color, axis) = if a.on { ([0.3, 1.0, 0.8, 1.0], [0.3, 1.0, 0.8, 1.0]) } else { ([0.45, 0.5, 0.5, 1.0], [0.35, 0.4, 0.4, 1.0]) };
+                crate::overlays::rectangle(d, [l, b, r, t], color, &mut lines);
+                let (mx, my) = ((l + r) / 2.0, (b + t) / 2.0);
+                if matches!(a.kind, crate::symmetry::Kind::Vertical | crate::symmetry::Kind::Quad) {
+                    crate::overlays::rectangle(d, [mx, b, mx, t], axis, &mut lines);
+                }
+                if matches!(a.kind, crate::symmetry::Kind::Horizontal | crate::symmetry::Kind::Quad) {
+                    crate::overlays::rectangle(d, [l, my, r, my], axis, &mut lines);
+                }
+            }
+        }
+        ServerMsg::Symmetry {
+            areas: self.symmetry.iter().map(|a| crate::protocol::AreaMsg { name: a.name.clone(), kind: a.kind.index(), on: a.on, cells: a.cells }).collect(),
+            lines,
+            overlaps: crate::symmetry::overlaps(&self.symmetry),
+        }
+    }
+
+    /// A symmetry area changed (`op`: 0 a new one, named `name`, of
+    /// `kind` over `cells`; 1 area `index` set to all of them and `on`;
+    /// 2 it deleted; 3 moved a place up the list, 4 down), written to
+    /// `symmetry.bni` at once (no undo, no save, as the groups).
+    pub fn symmetry_edit(&mut self, op: u8, index: u32, name: &str, kind: u8, on: bool, cells: [i32; 4]) -> Vec<ServerMsg> {
+        let i = index as usize;
+        let (w, h) = (self.terrain.width as i32 - 1, self.terrain.height as i32 - 1);
+        // On the map's grid, a cell across at least.
+        let [l, b, r, t] = cells;
+        let cells = [l.min(r).clamp(0, w), b.min(t).clamp(0, h), l.max(r).clamp(0, w), b.max(t).clamp(0, h)];
+        let small = cells[0] >= cells[2] || cells[1] >= cells[3];
+        let names = |but: Option<usize>| -> Vec<String> { self.symmetry.iter().enumerate().filter(|(j, _)| Some(*j) != but).map(|(_, a)| a.name.clone()).collect() };
+        let named = |wanted: &str, taken: Vec<String>| {
+            let wanted = if wanted.trim().is_empty() { "Symmetry" } else { wanted };
+            crate::groups::name(wanted, &taken.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let kind = crate::symmetry::Kind::of(kind);
+        let said = match op {
+            0 if small => return vec![ServerMsg::State(self.state("A symmetry area is a cell across at least.".into()))],
+            0 => {
+                let name = named(name, names(None));
+                let said = format!("Symmetry {name}: {} over {} by {} cells.", crate::symmetry::Kind::NAMES[kind.index() as usize], cells[2] - cells[0], cells[3] - cells[1]);
+                self.symmetry.push(crate::symmetry::Area { name, kind, on: true, cells });
+                said
+            }
+            1..=4 if i >= self.symmetry.len() => return vec![ServerMsg::State(self.state(format!("no symmetry area {index}")))],
+            1 => {
+                let name = named(name, names(Some(i)));
+                let a = &mut self.symmetry[i];
+                if !small {
+                    a.cells = cells;
+                }
+                (a.name, a.kind, a.on) = (name, kind, on);
+                format!("Symmetry {}: {}, {}.", a.name, crate::symmetry::Kind::NAMES[a.kind.index() as usize], if a.on { "on" } else { "off" })
+            }
+            2 => format!("Symmetry {} deleted.", self.symmetry.remove(i).name),
+            3 | 4 => {
+                let j = if op == 3 { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < self.symmetry.len()) };
+                let Some(j) = j else { return vec![self.symmetry_msg()] };
+                self.symmetry.swap(i, j);
+                format!("Symmetry {} moved {}.", self.symmetry[j].name, if op == 3 { "up" } else { "down" })
+            }
+            _ => return Vec::new(),
+        };
+        let path = self.symmetry_path();
+        let written = if self.symmetry.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::symmetry::write(&self.symmetry)) };
+        let said = match written {
+            Ok(()) => said,
+            Err(e) => format!("{said} Not written to {}: {e}", path.display()),
+        };
+        vec![self.symmetry_msg(), ServerMsg::State(self.state(said))]
+    }
+
+    /// Where the thing at `(x, y)` (the game's units) is made again by the
+    /// symmetry: each place, its mirror.
+    fn thing_images(&self, x: f32, y: f32) -> Vec<((f32, f32), crate::symmetry::Flip)> {
+        let (ox, oy) = (self.terrain.offset_x, self.terrain.offset_y);
+        crate::symmetry::images(&self.symmetry, (x - ox) / 128.0, (y - oy) / 128.0).into_iter().map(|((cx, cy), f)| ((ox + cx * 128.0, oy + cy * 128.0), f)).collect()
+    }
+
+    /// The twins of the things `things` (file, index): of the same type,
+    /// where the symmetry mirrors each (a half cell off at most).
+    fn twins(&self, things: &[(u8, u32)]) -> Vec<(u8, u32)> {
+        self.twins_mirrored(things).into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// [`twins`](Self::twins), each with the mirror it's in.
+    fn twins_mirrored(&self, things: &[(u8, u32)]) -> Vec<((u8, u32), crate::symmetry::Flip)> {
+        let mut out: Vec<((u8, u32), crate::symmetry::Flip)> = Vec::new();
+        for &(file, index) in things {
+            let list: Vec<(&doo_rs::Placement, usize)> = match file {
+                0 => self.placed.doodads.as_ref().map(|d| d.doodads.iter().enumerate().map(|(i, d)| (&d.placement, i)).collect()).unwrap_or_default(),
+                _ => self.placed.units.as_ref().map(|u| u.units.iter().enumerate().map(|(i, u)| (&u.placement, i)).collect()).unwrap_or_default(),
+            };
+            let Some((p, _)) = list.get(index as usize) else { continue };
+            for ((x, y), flip) in self.thing_images(p.x, p.y) {
+                let near = list.iter().filter(|(q, i)| q.id == p.id && *i != index as usize).map(|(q, i)| (((q.x - x).powi(2) + (q.y - y).powi(2)).sqrt(), *i)).filter(|(d, _)| *d <= 64.0).min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, i)) = near {
+                    let t = (file, i as u32);
+                    if !things.contains(&t) && !out.iter().any(|(o, _)| *o == t) {
+                        out.push((t, flip));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Where the groups of things are kept: beside `wc3.bni`.
     fn groups_path(&self) -> PathBuf {
         self.project.root.join("groups.bni")
@@ -885,10 +1009,19 @@ impl Session {
                 return vec![ServerMsg::State(self.state("The map has no war3map.wpm to paint.".into()))];
             };
             self.edits.pathing(pathing, x, y, brush, start);
+            // The symmetry's mirrors, in the same stroke.
+            for ((mx, my), _) in crate::symmetry::images(&self.symmetry, x, y) {
+                self.edits.pathing(pathing, mx, my, brush, false);
+            }
             return vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(String::new()))];
         }
         match self.edits.apply(&mut self.terrain, x, y, brush, start) {
             Ok(()) => {
+                // The symmetry's mirrors, in the same stroke (a copy isn't
+                // mirrored again).
+                for ((mx, my), _) in crate::symmetry::images(&self.symmetry, x, y) {
+                    let _ = self.edits.apply(&mut self.terrain, mx, my, brush, false);
+                }
                 self.terrain_stroke = true;
                 let mut out = self.terrain_msgs(false);
                 // What stands on the ground stands on it as it is now.
@@ -929,6 +1062,28 @@ impl Session {
             return all;
         }
         out.push(ServerMsg::State(self.state(String::new())));
+        out
+    }
+
+    /// The history window's list: the steps undo goes back through, then
+    /// redo's, the next of each first.
+    pub fn history_msg(&self) -> ServerMsg {
+        let (undo, redo) = self.edits.history();
+        ServerMsg::History { undo: undo.into_iter().rev().collect(), redo: redo.into_iter().rev().collect() }
+    }
+
+    /// `steps` undone (or redone) at once: the history window's click.
+    pub fn history_go(&mut self, redo: bool, steps: u32) -> Vec<ServerMsg> {
+        let mut out = Vec::new();
+        for _ in 0..steps.max(1) {
+            if self.edits.next(redo).is_none() {
+                break;
+            }
+            out.extend(self.undo(redo));
+        }
+        if out.is_empty() {
+            out.push(ServerMsg::State(self.state(String::new())));
+        }
         out
     }
 
@@ -3366,6 +3521,22 @@ impl Session {
             // (On the way it's not said: there's room further on.)
             return done(self, if start { why } else { "" });
         }
+        // The symmetry's mirrors of each, as high over the ground there
+        // (a copy isn't mirrored again; one there of the type already isn't
+        // made twice).
+        let mirrored: Vec<doo_rs::Placement> = made
+            .iter()
+            .flat_map(|p| {
+                let lift = p.z - self.ground_z(p.x, p.y).unwrap_or(0.0);
+                self.thing_images(p.x, p.y).into_iter().map(move |((x, y), f)| (p.clone(), x, y, f, lift))
+            })
+            .filter_map(|(mut p, x, y, f, lift)| {
+                (p.x, p.y, p.angle) = (x, y, crate::symmetry::facing(p.angle, f));
+                p.z = self.ground_z(x, y)? + lift;
+                Some(p)
+            })
+            .collect();
+        made.extend(mirrored);
         let first = going.is_none_or(|s| s.spots.is_empty());
         if file == 0 {
             let from = self.placed.doodads.as_ref().map_or(0, |d| d.doodads.len()) as u32;
@@ -3612,6 +3783,24 @@ impl Session {
                 (c, nx, ny, z)
             })
             .collect();
+        // The symmetry's mirrors of each pasted (as high over the ground;
+        // facing set so that the turn below makes it the mirror's).
+        let mirrored: Vec<(Copied, f32, f32, f32)> = placed
+            .iter()
+            .flat_map(|(c, x, y, z)| {
+                let lift = z - self.ground_z(*x, *y).unwrap_or(0.0);
+                self.thing_images(*x, *y).into_iter().filter_map(move |((mx, my), f)| {
+                    let mut c = c.clone();
+                    let p = match &mut c {
+                        Copied::Doodad(d, _) => &mut d.placement,
+                        Copied::Unit(u) => &mut u.placement,
+                    };
+                    p.angle = crate::symmetry::facing(facing(p.angle), f) - turn;
+                    Some((c, mx, my, lift))
+                })
+            })
+            .collect();
+        let placed: Vec<(Copied, f32, f32, f32)> = placed.into_iter().chain(mirrored.into_iter().filter_map(|(c, x, y, lift)| Some((c, x, y, self.ground_z(x, y)? + lift)))).collect();
         let files: Vec<u8> = placed.iter().map(|(c, ..)| if matches!(c, Copied::Doodad(..)) { 0 } else { 1 }).collect();
         let mut made = Vec::new();
         let mut out = self.group_edit(&files, |f| {
@@ -3926,8 +4115,10 @@ impl Session {
 
     /// Things taken away (those after each move up); one undo.
     pub fn group_delete(&mut self, things: &[(u8, u32)]) -> Vec<ServerMsg> {
-        let files: Vec<u8> = things.iter().map(|t| t.0).collect();
+        // Their twins by the symmetry with them.
         let mut things = things.to_vec();
+        things.extend(self.twins(&things));
+        let files: Vec<u8> = things.iter().map(|t| t.0).collect();
         // The last first, so the indices before stay.
         things.sort_unstable_by(|a, b| b.cmp(a));
         things.dedup();
@@ -4316,8 +4507,18 @@ impl Session {
             return vec![ServerMsg::State(self.state(why))];
         }
         let said = (fit.len() < things.len()).then(|| format!("Set on {} of {}. {why}", fit.len(), things.len()));
-        let files: Vec<u8> = fit.iter().map(|t| t.0).collect();
-        let mut out = self.group_edit(&files, |files| fit.iter().try_for_each(|&(file, index)| set_field(files, file, index, field, value)));
+        // Their twins by the symmetry too: a facing as mirrored, a scale,
+        // variation and the like as it is (a place is a move's).
+        let twins: Vec<((u8, u32), f32)> = if matches!(field, "x" | "y" | "z") {
+            Vec::new()
+        } else {
+            self.twins_mirrored(&fit).into_iter().map(|(t, f)| (t, if field == "facing" { crate::symmetry::facing(value.to_radians(), f).to_degrees() } else { value })).collect()
+        };
+        let files: Vec<u8> = fit.iter().chain(twins.iter().map(|(t, _)| t)).map(|t| t.0).collect();
+        let mut out = self.group_edit(&files, |files| {
+            fit.iter().try_for_each(|&(file, index)| set_field(files, file, index, field, value))?;
+            twins.iter().try_for_each(|&((file, index), v)| set_field(files, file, index, field, v))
+        });
         if let Some(said) = said {
             out.push(ServerMsg::State(self.state(said)));
         }
@@ -4365,6 +4566,10 @@ impl Session {
 
     /// Thing `index` of `file` taken away: the ones after it move up.
     pub fn delete(&mut self, file: u8, index: u32) -> Vec<ServerMsg> {
+        // With its twins by the symmetry: all of them, as one.
+        if !self.twins(&[(file, index)]).is_empty() {
+            return self.group_delete(&[(file, index)]);
+        }
         self.things_edit(file, |files| {
             let i = index as usize;
             let len = if file == 0 { files.doodads.as_ref().map_or(0, |d| d.doodads.len()) } else { files.units.as_ref().map_or(0, |u| u.units.len()) };

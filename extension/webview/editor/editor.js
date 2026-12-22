@@ -80,7 +80,7 @@
             const {right, up} = camera.basis()
             drawnTime = now / 1000
             objects?.draw(mvp, drawnTime, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
-            lines?.draw(mvp, {...show, cameraPicked: show.cameras})
+            lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true})
         }
     }
 
@@ -558,6 +558,7 @@
         {tool: 'dry', label: 'Dry'},
         {tool: 'place', label: 'Place'},
         {tool: 'regions', label: 'Regions'},
+        {tool: 'symmetry', label: 'Symmetry'},
         {tool: 'cameras', label: 'Cameras'},
         {tool: 'sounds', label: 'Sounds'},
         {tool: 'pathing', label: 'Pathing'},
@@ -565,7 +566,7 @@
     const PATHING_OPS = ['pathingReplace', 'pathingOn', 'pathingOff']
     const isPathing = tool => PATHING_OPS.includes(tool)
     /** The tools that lay no brush. */
-    const NO_BRUSH = ['select', 'place', 'regions', 'cameras', 'sounds']
+    const NO_BRUSH = ['select', 'place', 'regions', 'symmetry', 'cameras', 'sounds']
     const savedBrush = vscode.getState()?.brush ?? {}
     const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...savedBrush}
     if (isPathing(brush.tool)) brush.pathingOp = brush.tool
@@ -601,6 +602,7 @@
         $('objects-palette').hidden = brush.tool !== 'place'
         $('pathing-panel').hidden = !pathing
         $('region-panel').hidden = brush.tool !== 'regions'
+        $('symmetry-panel').hidden = brush.tool !== 'symmetry'
         $('camera-panel').hidden = brush.tool !== 'cameras'
         $('thing-panel').hidden = brush.tool !== 'select'
         $('sound-panel').hidden = brush.tool !== 'sounds'
@@ -714,6 +716,31 @@
     $('pathing-import').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'import'})
     $('pathing-export').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'export'})
     $('undo').onclick = () => send(encode.undo())
+
+    // The history: every step undo goes back through (the next first),
+    // and redo's above them, greyed; a click on one goes back to before
+    // it, or forward again through it.
+    let history = {undo: [], redo: []}
+    function showHistory() {
+        const open = !$('history').hidden
+        $('history-open').classList.toggle('on', open)
+        if (!open) return
+        const row = (label, cls, click, tip) => {
+            const b = el('button', {className: `history-step ${cls}`, textContent: label, title: tip})
+            b.onclick = click
+            return b
+        }
+        const redo = history.redo.map((label, i) => row(label, 'redone', () => send(encode.historyGo(true, i + 1)), 'Redo up to here')).reverse()
+        const now = el('div', {className: 'history-now', textContent: history.undo.length || history.redo.length ? 'Now' : 'Nothing done yet'})
+        const undo = history.undo.map((label, i) => row(label, '', () => send(encode.historyGo(false, i + 1)), 'Undo back to before this'))
+        $('history-list').replaceChildren(...redo, now, ...undo)
+    }
+    function toggleHistory(open = $('history').hidden) {
+        $('history').hidden = !open
+        showHistory()
+    }
+    $('history-open').onclick = () => toggleHistory()
+    $('history-close').onclick = () => toggleHistory(false)
     $('redo').onclick = () => send(encode.redo())
     /** The map's files saved, and the triggers' documents (war3map.wtg, war3map.wct: VS Code's) with them. */
     function save() {
@@ -2248,6 +2275,127 @@
     })
     let selectNewRegion = false
 
+    // Symmetry: areas of the grid where what's done is done again in their
+    // mirrors (by the editor's process: brushes, placing, pasting,
+    // deleting). A drag on the ground with the tool makes one, of the kind
+    // picked; each in the list turned on and off, its kind changed, moved
+    // up and down (the lowest on mirrors a point in several), deleted
+    // (twice). Kept in symmetry.bni beside wc3.bni.
+    let symmetry = {areas: [], overlaps: []}
+    let symmetryKind = vscode.getState()?.symmetryKind ?? 2
+    let symmetryDrag = null
+    let symmetryDeleting = -1
+    const SYMMETRY_KINDS = ['Vertical', 'Horizontal', 'Quad']
+    const symmetrySend = (op, i, a) => send(encode.symmetryEdit(op, i, a.name, a.kind, a.on, a.cells))
+    function showSymmetry() {
+        for (const b of $('symmetry-kinds').querySelectorAll('[data-kind]')) b.classList.toggle('on', Number(b.dataset.kind) === symmetryKind)
+        const over = new Set(symmetry.overlaps.flat())
+        const rows = symmetry.areas.map((a, i) => {
+            const on = iconButton(a.on ? 'toggle-on' : 'toggle-off', a.on ? 'On' : 'Off', a.on ? 'What\'s done in it is mirrored (click: off)' : 'Nothing mirrored (click: on)', () => symmetrySend(1, i, {...a, on: !a.on}))
+            on.classList.toggle('on-area', a.on)
+            const name = el('button', {className: 'group-select', title: 'Look at it; double click: rename'}, el('span', {textContent: a.name}), el('span', {className: 'group-count', textContent: `${a.cells[2] - a.cells[0]}×${a.cells[3] - a.cells[1]}${over.has(i) ? ' ⚠' : ''}`}))
+            name.onclick = () => {
+                const [x, y] = [(a.cells[0] + a.cells[2]) / 2, (a.cells[1] + a.cells[3]) / 2]
+                camera.position = [x, y, camera.heightAt(x, y)]
+                camera.pinned = false
+            }
+            name.ondblclick = () => {
+                const input = el('input', {className: 'group-name-input', value: a.name})
+                const done = () => {
+                    if (input.value.trim() && input.value !== a.name) symmetrySend(1, i, {...a, name: input.value})
+                    else showSymmetry()
+                }
+                input.onkeydown = e => {
+                    if (e.key === 'Enter') done()
+                    if (e.key === 'Escape') showSymmetry()
+                    e.stopPropagation()
+                }
+                input.onblur = done
+                name.replaceWith(input)
+                input.focus()
+                input.select()
+            }
+            const kind = el('select', {title: 'How it mirrors'}, ...SYMMETRY_KINDS.map((k, j) => el('option', {value: String(j), textContent: k})))
+            kind.value = String(a.kind)
+            kind.onchange = () => symmetrySend(1, i, {...a, kind: Number(kind.value)})
+            const up = iconButton('arrow-up', 'Up', 'Up the list', () => symmetrySend(3, i, a))
+            const down = iconButton('arrow-down', 'Down', 'Down the list: the lowest on mirrors a point in several', () => symmetrySend(4, i, a))
+            const del = iconButton('trash', symmetryDeleting === i ? 'Again: delete it' : 'Delete', 'Pressed twice: the area deleted (what was mirrored stays)', () => {
+                if (symmetryDeleting === i) {
+                    symmetryDeleting = -1
+                    symmetrySend(2, i, a)
+                } else {
+                    symmetryDeleting = i
+                    setTimeout(() => {
+                        if (symmetryDeleting === i) {
+                            symmetryDeleting = -1
+                            showSymmetry()
+                        }
+                    }, 3000)
+                    showSymmetry()
+                }
+            })
+            del.classList.toggle('on', symmetryDeleting === i)
+            return el('div', {className: 'group-row symmetry-row'}, on, name, kind, up, down, del)
+        })
+        $('symmetry-list').replaceChildren(...rows)
+        $('symmetry-hint').textContent = !symmetry.areas.length
+            ? 'Drag on the ground to make an area: what\'s done in it (brushes, placing, pasting, deleting) is done again in its mirrors'
+            : symmetry.overlaps.length
+                ? 'Areas marked ⚠ overlap: a point in several is mirrored by the lowest of them on; a mirror\'s copy is never mirrored again'
+                : 'A mirror\'s copy is never mirrored again'
+    }
+    for (const b of $('symmetry-kinds').querySelectorAll('[data-kind]')) {
+        b.onclick = () => {
+            symmetryKind = Number(b.dataset.kind)
+            vscode.setState({...(vscode.getState() ?? {}), symmetryKind})
+            showSymmetry()
+        }
+    }
+    /** The cells between two ground hits, snapped to the grid's corners. */
+    const symmetryCells = (a, b) => [Math.round(Math.min(a[0], b[0])), Math.round(Math.min(a[1], b[1])), Math.round(Math.max(a[0], b[0])), Math.round(Math.max(a[1], b[1]))]
+    /** The draft's lines: its box on the ground as it's dragged. */
+    function symmetryDraft(cells) {
+        const pts = []
+        if (cells && terrain?.terrain) {
+            const [l, b, r, t] = cells
+            const z = (x, y) => (terrain.heightAt(x, y) ?? 0) + 0.08
+            const edge = (x0, y0, x1, y1) => {
+                const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2))
+                for (let k = 0; k < n; k++) {
+                    const [ax, ay] = [x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]
+                    const [bx, by] = [x0 + (x1 - x0) * (k + 1) / n, y0 + (y1 - y0) * (k + 1) / n]
+                    pts.push(ax, ay, z(ax, ay), 1, 1, 1, 1, bx, by, z(bx, by), 1, 1, 1, 1)
+                }
+            }
+            edge(l, b, r, b), edge(r, b, r, t), edge(r, t, l, t), edge(l, t, l, b)
+        }
+        lines?.set('symmetryDraft', new Float32Array(pts))
+    }
+    canvas.addEventListener('mousedown', e => {
+        if (e.button !== 0 || brush.tool !== 'symmetry' || !terrain?.ready) return
+        const from = rayAt(e.clientX, e.clientY)
+        const hit = terrain.groundHit(from.origin, from.dir)
+        if (hit) symmetryDrag = {from: hit, cells: null}
+    })
+    canvas.addEventListener('mousemove', e => {
+        if (!symmetryDrag) return
+        const at = rayAt(e.clientX, e.clientY)
+        const hit = terrain.groundHit(at.origin, at.dir)
+        if (!hit) return
+        symmetryDrag.cells = symmetryCells(symmetryDrag.from, hit)
+        symmetryDraft(symmetryDrag.cells)
+    })
+    window.addEventListener('mouseup', () => {
+        const d = symmetryDrag
+        if (!d) return
+        symmetryDrag = null
+        symmetryDraft(null)
+        if (d.cells && d.cells[2] > d.cells[0] && d.cells[3] > d.cells[1]) {
+            send(encode.symmetryEdit(0, 0, SYMMETRY_KINDS[symmetryKind], symmetryKind, true, d.cells))
+        }
+    })
+
     // Cameras: a click picks the one whose target (or eye) is nearest on
     // the screen, a drag from it moves its target over the ground; New
     // from view makes one looking as the view does, Set to view sets the
@@ -2701,6 +2849,15 @@
             if (groupDeleting !== null && groupDeleting >= groups.length) groupDeleting = null
             showGroups()
             vscode.postMessage({type: 'groups', groups})
+        } else if (msg.kind === 'symmetry') {
+            symmetry = {areas: msg.areas, overlaps: msg.overlaps}
+            lines?.set('symmetry', new Float32Array(msg.lines))
+            showSymmetry()
+            vscode.postMessage({type: 'symmetry', symmetry})
+        } else if (msg.kind === 'history') {
+            history = {undo: msg.undo, redo: msg.redo}
+            showHistory()
+            vscode.postMessage({type: 'history', history})
         } else if (msg.kind === 'pasted') {
             // The things pasted picked, the first the one whose fields show
             // (not while a stamp's held: its next copy goes on).
@@ -2749,6 +2906,25 @@
             if (msg.vertical !== undefined) camera.vertical = msg.vertical
         } else if (msg.type === 'controls') {
             showHelp($('help').hidden)
+        } else if (msg.type === 'historyClick') {
+            // (The tests: a step of the history window clicked, by its place.)
+            $('history-list').children[msg.index]?.click()
+        } else if (msg.type === 'symmetryAt') {
+            // (The tests: a drag of the Symmetry tool from one ground point to another, cells.)
+            symmetryKind = msg.kind ?? symmetryKind
+            send(encode.symmetryEdit(0, 0, SYMMETRY_KINDS[symmetryKind], symmetryKind, true, symmetryCells(msg.from, msg.to)))
+        } else if (msg.type === 'symmetryRow') {
+            // (The tests: a control of an area's row: 0 on/off, 3 up, 4 down, 5 delete; kind: its select set.)
+            const row = $('symmetry-list').children[msg.index]
+            if (msg.kind !== undefined) {
+                const sel = row?.querySelector('select')
+                if (sel) {
+                    sel.value = String(msg.kind)
+                    sel.onchange()
+                }
+            } else row?.children[msg.control]?.click()
+        } else if (msg.type === 'historyWindow') {
+            toggleHistory(msg.open ?? $('history').hidden)
         } else if (msg.type === 'gameView') {
             camera.gameView()
         } else if (msg.type === 'tools') {

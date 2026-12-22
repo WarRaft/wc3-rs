@@ -161,6 +161,7 @@ impl Brush {
 #[derive(Debug, Clone)]
 struct Stroke {
     before: Snapshot,
+    label: String,
     /// The height (Plateau) or layer (Cliff) the stroke started on.
     start: Option<i32>,
 }
@@ -261,9 +262,15 @@ pub struct Target<'a> {
 /// The changes: undo and redo, what's unsaved.
 #[derive(Debug, Default)]
 pub struct Edits {
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    /// Each step with its name (the history window's).
+    undo: Vec<(Snapshot, String)>,
+    redo: Vec<(Snapshot, String)>,
     stroke: Option<Stroke>,
+    /// The name of the next step recorded (what's being done, set by the
+    /// dispatcher from the message); empty: by what it changes.
+    pub label: String,
+    /// Grows at each change of the history: told again when it has.
+    pub generation: u64,
     /// Changes since the last save (or the files as read).
     pub dirty: Dirty,
     seed: u32,
@@ -296,23 +303,27 @@ impl Edits {
         self.end();
         if self.undo.len() > depth + 1 {
             let all = self.undo.split_off(depth);
-            self.undo.push(Snapshot::Many(all));
+            let label = all[0].1.clone();
+            self.undo.push((Snapshot::Many(all.into_iter().map(|(s, _)| s).collect()), label));
         }
     }
 
     /// The history: what each undo takes back, the next last (a stroke
     /// going on the next), and each redo, the next last.
     pub fn history(&self) -> (Vec<String>, Vec<String>) {
-        let mut undo: Vec<String> = self.undo.iter().map(Snapshot::about).collect();
-        undo.extend(self.stroke.as_ref().map(|s| s.before.about()));
-        (undo, self.redo.iter().map(Snapshot::about).collect())
+        let mut undo: Vec<String> = self.undo.iter().map(|(_, l)| l.clone()).collect();
+        undo.extend(self.stroke.as_ref().map(|s| s.label.clone()));
+        (undo, self.redo.iter().map(|(_, l)| l.clone()).collect())
     }
 
     /// What the next undo (or redo) takes back: the files it's of, said
     /// (`None`: nothing to take back); a stroke going on is the next.
     pub fn next(&self, redo: bool) -> Option<String> {
-        let s = if redo { self.redo.last() } else { self.stroke.as_ref().map(|s| &s.before).or(self.undo.last()) };
-        s.map(Snapshot::about)
+        if redo {
+            self.redo.last().map(|(_, l)| l.clone())
+        } else {
+            self.stroke.as_ref().map(|s| s.label.clone()).or(self.undo.last().map(|(_, l)| l.clone()))
+        }
     }
 
     /// Lays `brush` at `(x, y)` (cells) on `t`, a step of the stroke
@@ -321,7 +332,7 @@ impl Edits {
     pub fn apply(&mut self, t: &mut Terrain, x: f32, y: f32, brush: &Brush, start: bool) -> Result<(), String> {
         if start || self.stroke.is_none() {
             self.end();
-            self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), start: None });
+            self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None });
         }
         let v = t.flags_version();
         let (w, h) = (t.width as i64, t.height as i64);
@@ -531,8 +542,16 @@ impl Edits {
     pub fn record(&mut self, before: Snapshot) {
         self.end();
         self.mark(&before);
-        self.undo.push(before);
+        let label = self.take_label(&before);
+        self.undo.push((before, label));
         self.redo.clear();
+        self.generation += 1;
+    }
+
+    /// The name of a step of `before`: the label set, else what it changes.
+    fn take_label(&mut self, before: &Snapshot) -> String {
+        let label = std::mem::take(&mut self.label);
+        if label.is_empty() { before.about() } else { label }
     }
 
     /// The files `s` changes have changes not saved.
@@ -561,7 +580,7 @@ impl Edits {
     pub fn pathing(&mut self, p: &mut wpm_rs::Pathing, x: f32, y: f32, brush: &Brush, start: bool) {
         if start || self.stroke.is_none() {
             self.end();
-            self.stroke = Some(Stroke { before: Snapshot::Pathing(p.cells.clone()), start: None });
+            self.stroke = Some(Stroke { before: Snapshot::Pathing(p.cells.clone()), label: std::mem::take(&mut self.label), start: None });
         }
         let n = (brush.size * 4.0).round().max(1.0) as i64;
         let x0 = (x * 4.0 - n as f32 / 2.0 + 0.5).floor() as i64;
@@ -614,13 +633,16 @@ impl Edits {
         self.stroke = None;
         self.undo.clear();
         self.redo.clear();
+        self.generation += 1;
     }
 
     /// The stroke done: it can be undone.
     pub fn end(&mut self) {
         if let Some(s) = self.stroke.take() {
-            self.undo.push(s.before);
+            let label = if s.label.is_empty() { s.before.about() } else { s.label };
+            self.undo.push((s.before, label));
             self.redo.clear();
+            self.generation += 1;
         }
     }
 
@@ -628,17 +650,19 @@ impl Edits {
     /// the state undone, for redo), or `None` with nothing to undo.
     pub fn undo(&mut self, target: Target) -> Option<Snapshot> {
         self.end();
-        let before = self.undo.pop()?;
+        let (before, label) = self.undo.pop()?;
         let now = self.swap(before, target);
-        self.redo.push(now.clone());
+        self.redo.push((now.clone(), label));
+        self.generation += 1;
         Some(now)
     }
 
     pub fn redo(&mut self, target: Target) -> Option<Snapshot> {
         self.end();
-        let after = self.redo.pop()?;
+        let (after, label) = self.redo.pop()?;
         let now = self.swap(after, target);
-        self.undo.push(now.clone());
+        self.undo.push((now.clone(), label));
+        self.generation += 1;
         Some(now)
     }
 
@@ -687,8 +711,9 @@ impl Edits {
                 Snapshot::Objects(kind, before)
             }
             Snapshot::Many(all) => {
-                let mut back: Vec<Snapshot> = all.into_iter().rev().map(|s| self.swap(s, Target { terrain: &mut *t.terrain, files: &mut *t.files, info: &mut *t.info })).collect();
-                back.reverse();
+                // Put back the last first; what each held, in that order: put
+                // back the last first again (redo), the state they were made to.
+                let back: Vec<Snapshot> = all.into_iter().rev().map(|s| self.swap(s, Target { terrain: &mut *t.terrain, files: &mut *t.files, info: &mut *t.info })).collect();
                 Snapshot::Many(back)
             }
             Snapshot::Info(info) => {

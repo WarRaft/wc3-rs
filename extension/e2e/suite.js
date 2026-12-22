@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['stamp-commands']
+const CURRENT = ['history-symmetry']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,13 +89,9 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'stamp-commands', editor: true, run: async () => {
-            log('The stamp brush (as Factorio\'s blueprints): things copied held by the mouse, their ghosts drawn, Q/E turn, a click a copy, again and again, Esc lets go; and the editor by commands (MCP editor_do through wc3 mcp and the bridge): placed, found, stamped, a picture, undone, the page showing each')
+        {name: 'history-symmetry', editor: true, run: async () => {
+            log('The history window (each step by name, a click back to before one or forward again) and symmetry (areas of the grid, each a kind and on or off, in symmetry.bni: what is done in one done again in its mirrors, one undo)')
             const page = m => we.panel.webview.postMessage(m)
-            page({type: 'tool', tool: 'select'})
-            page({type: 'show', show: {collisions: false}})
-            page({type: 'look', x: we.map.width / 2, y: we.map.height / 2, distance: 25, vertical: -1.2, horizontal: 0})
-            await sleep(1500)
             // The editor by commands: wc3 mcp, its editor_do, through the bridge to this editor.
             const mcp = calls => new Promise((resolve, reject) => {
                 const {spawn} = require('child_process')
@@ -117,67 +113,73 @@ async function steps(only) {
                 calls.forEach((commands, i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name: 'editor_do', arguments: {project: root, commands}}}) + '\n'))
             })
             const answersOf = r => JSON.parse(r.content[0].text.slice(r.content[0].text.indexOf('\n') + 1))
-            const historyNow = async () => answersOf((await mcp([[{do: 'history'}]]))[0])[0].ok.undo
-            check((await historyNow()).length === 0, 'nothing to undo yet')
-            // Three doodads picked, held as the stamp.
-            for (const index of [0, 1, 2]) page({type: 'select', file: 0, index, adds: index > 0})
-            we.stamp = undefined
-            page({type: 'stamp', action: 'hold'})
-            await until(() => we.stamp?.count === 3, 'three held')
-            page({type: 'stamp', action: 'turn', angle: Math.PI / 2})
-            await until(() => Math.abs(we.stamp.turn - Math.PI / 2) < 1e-6, 'turned a quarter')
-            page({type: 'stamp', action: 'at', x: 0.2, y: 0})
-            await sleep(800)
-            await shot('stamp-ghosts')
-            for (const [x, n] of [[0.2, 1], [-0.3, 2]]) {
-                we.pasted = undefined
-                page({type: 'stamp', action: 'at', x, y: 0, put: true})
-                const made = await until(() => we.pasted, `copy ${n} stamped`)
-                check(made.length === 3 && made.every(t => t.file === 0), `copy ${n}: 3 doodads made, the stamp still held (${we.stamp?.count})`)
-            }
-            await shot('stamped')
-            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
-            await until(() => we.stamp === null, 'Esc lets it go')
-            check((await historyNow()).length === 2, 'the history: one step each stamp')
-            check(true, 'Esc: the stamp let go')
-            page({type: 'undo'})
-            page({type: 'undo'})
-            page({type: 'show', show: {collisions: true}})
+            const run = async commands => answersOf((await mcp([commands]))[0]).map(a => a.ok ?? a)
+            page({type: 'tool', tool: 'symmetry'})
+            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
             await sleep(1500)
-            check((await historyNow()).length === 0, 'two undos: both stamps taken back')
-            const [first] = await mcp([[{do: 'info'}, {do: 'things', kind: 'doodad', limit: 1}]])
-            log(`  ${first.content[0].text.slice(0, 400)}`)
-            check(!first.isError && first.content[0].text.startsWith('Done in the World Editor open in VS Code'), 'run in the editor open, through the bridge')
-            const [info, some] = answersOf(first).map(a => a.ok)
-            check([we.map.width, we.map.width - 1].includes(info.cells[0]) && info.things.doodads > 0, `info: ${info.cells.join(' by ')} cells, ${info.things.doodads} doodads`)
+            // A quad area dragged over the grid's cells 40 to 56.
+            we.symmetry = undefined
+            page({type: 'symmetryAt', kind: 2, from: [40.3, 39.8], to: [55.8, 56.2]})
+            await until(() => we.symmetry?.areas.length === 1, 'an area made')
+            const area = we.symmetry.areas[0]
+            check(area.kind === 2 && area.on && area.cells.join(' ') === '40 40 56 56', `the area: ${area.name}, quad, on, cells ${area.cells.join(' ')} (snapped)`)
+            const file = path.join(root, 'symmetry.bni')
+            check(fs.readFileSync(file, 'utf8').includes('kind=quad\nbox=40 40 56 56\non=1'), 'symmetry.bni beside wc3.bni: its kind, box, on')
+            // A doodad placed by command in a quarter: made four times, facings mirrored.
+            const [listed] = await run([{do: 'symmetry'}])
+            const [x0, y0, x1, y1] = [listed[0].x0, listed[0].y0, listed[0].x1, listed[0].y1]
+            const [some] = await run([{do: 'things', kind: 'doodad', limit: 1}])
             const id = some.things[0].id
-            const [cx, cy] = [(info.bounds.x0 + info.bounds.x1) / 2, (info.bounds.y0 + info.bounds.y1) / 2]
-            we.pasted = undefined
-            const [second] = await mcp([[
-                {do: 'place', kind: 'doodad', id, x: cx, y: cy, facing: 45, meet: 'ignored'},
-                {do: 'things', x0: cx - 1, y0: cy - 1, x1: cx + 1, y1: cy + 1, id},
-                {do: 'history'},
-            ]])
-            const [placed, found, placedHistory] = answersOf(second)
-            log(`  ${JSON.stringify(placed)} ${JSON.stringify(found).slice(0, 300)}`)
-            check(typeof placed.ok === 'string' && found.ok.things.some(t => t.ref === placed.ok && t.facing === 45), `placed ${id} as ${placed.ok}, found there facing 45°`)
-            check(placedHistory.ok.undo.length === 1, 'placed facing a way: one undo (a command, a step)')
-            const [third] = await mcp([[
-                {do: 'stamp', things: [placed.ok], x: cx + 256, y: cy, turn: 90, meet: 'ignored'},
-                {do: 'picture', scale: 4},
-                {do: 'info'},
-            ]])
-            const [stamped, , after] = answersOf(third)
-            check(stamped.ok?.length === 1 && after.ok.changed === true, `stamped: ${stamped.ok}; the map changed, not saved`)
-            await until(() => we.pasted?.length === 1, 'the page told of the stamp')
-            check(third.content.some(c => c.type === 'image'), 'a picture of the map shown')
-            await shot('by-commands')
-            // The history: what each undo takes back, the next first; two undos at once.
-            const [fourth] = await mcp([[{do: 'history'}, {do: 'undo', steps: 2}, {do: 'info'}]])
-            const [history, took, back] = answersOf(fourth).map(a => a.ok ?? a)
-            log(`  history: ${JSON.stringify(history)}; took back: ${JSON.stringify(took)}`)
-            check(history.undo.length === 2 && history.undo.every(h => h === 'doodads and destructables'), 'the history: the stamp and the place, doodads both')
-            check(took.length === 2 && back.things.doodads === info.things.doodads, `undo of 2 steps: as it was (${back.things.doodads} doodads)`)
+            const box = {x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1, id}
+            const [before] = await run([{do: 'things', ...box}])
+            const [placed, after] = await run([{do: 'place', kind: 'doodad', id, x: x0 + 256, y: y0 + 384, facing: 30, meet: 'ignored'}, {do: 'things', ...box}])
+            const made = after.things.filter(t => !before.things.some(b => b.ref === t.ref))
+            log(`  made: ${made.map(t => `${t.ref} (${t.x}, ${t.y}) ${t.facing}°`).join(', ')}`)
+            check(typeof placed === 'string' && made.length === 4, `placed in a quarter: 4 made (${made.length})`)
+            check(made.map(t => t.facing).sort((a, b) => a - b).join(' ') === '30 150 210 330', 'their facings mirrored: 30 150 210 330')
+            await shot('symmetry-placed')
+            // The history: the place, by name; the window's click undoes it, the next redoes it.
+            await until(() => we.history?.undo[0]?.startsWith('By command: place'), 'the history names the place')
+            page({type: 'historyWindow', open: true})
+            await sleep(500)
+            await shot('history-window')
+            page({type: 'historyClick', index: 1})
+            await until(() => we.history.redo.length === 1, 'a click on the step: undone')
+            check((await run([{do: 'things', ...box}]))[0].count === before.count, 'one click: all four taken back (one step)')
+            page({type: 'historyClick', index: 0})
+            await until(() => we.history.redo.length === 0, 'a click on the greyed step: redone')
+            check((await run([{do: 'things', ...box}]))[0].count === before.count + 4, 'redone: the four again')
+            // Off: nothing mirrored.
+            page({type: 'symmetryRow', index: 0, control: 0})
+            await until(() => we.symmetry.areas[0].on === false, 'switched off')
+            check(fs.readFileSync(file, 'utf8').includes('on=0'), 'off, in symmetry.bni')
+            await run([{do: 'place', kind: 'doodad', id, x: x0 + 512, y: y0 + 384, meet: 'ignored'}])
+            check((await run([{do: 'things', ...box}]))[0].count === before.count + 5, 'off: one placed, no mirrors')
+            // Kind changed to left and right, on again; a second area over it: marked overlapping.
+            page({type: 'symmetryRow', index: 0, kind: 0})
+            await until(() => we.symmetry.areas[0].kind === 0, 'vertical')
+            page({type: 'symmetryRow', index: 0, control: 0})
+            await until(() => we.symmetry.areas[0].kind === 0 && we.symmetry.areas[0].on, 'vertical, on')
+            page({type: 'symmetryAt', kind: 1, from: [44, 44], to: [52, 52]})
+            await until(() => we.symmetry.areas.length === 2, 'a second area')
+            check(we.symmetry.overlaps.length === 1, 'the two overlap: said')
+            await shot('symmetry-two')
+            // The history window's steps undo all that was placed.
+            const steps = we.history.undo.length
+            page({type: 'historyClick', index: steps})
+            await until(() => we.history.undo.length === 0, 'the last step clicked: all undone')
+            const back = (await run([{do: 'things', ...box}]))[0]
+            check(back.count === before.count, `as it was (${back.count} of ${before.count}; history ${JSON.stringify(we.history)})`)
+            // Both deleted (twice each): the file says none.
+            for (const _ of [0, 1]) {
+                page({type: 'symmetryRow', index: 0, control: 5})
+                await sleep(300)
+                page({type: 'symmetryRow', index: 0, control: 5})
+                await until(() => we.symmetry.areas.length === (_ === 0 ? 1 : 0), 'an area deleted')
+            }
+            check(!fs.readFileSync(file, 'utf8').includes('['), 'symmetry.bni: no area')
+            fs.rmSync(file)
+            page({type: 'historyWindow', open: false})
         }},
         {name: 'parameters', run: async () => {
             log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')

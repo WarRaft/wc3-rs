@@ -3069,10 +3069,26 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   back, history lists the steps. Through the bridge (`editor.do`,
   `editors.command`) into the editor open on the project, the page showing
   each change, not saved; with none open, wc3-mcp opens a session of its
-  own under the project's lock and saves. e2e `stamp-commands`.
+  own under the project's lock and saves.
+- **History** (`Edits`' steps named: `edits.label` set by the dispatcher
+  from the message, `label_of` in `lib.rs`, commands "By command: …";
+  `History`, `HistoryGo`): the clock button or Ctrl+H (⌘Y) opens the list,
+  the next undo under Now, redo's greyed above; a click goes back to
+  before a step or forward through it. A step of several snapshots of
+  one file (`Many`) is redone in their order.
+- **Symmetry** (`symmetry.rs`, `SymmetryEdit`, `Symmetry`; MCP
+  `editor_do`'s `symmetry`): areas of the grid (the Symmetry tool's drag),
+  each vertical (left and right), horizontal (top and bottom) or quad (the
+  four quarters), on or off, kept in `symmetry.bni` beside `wc3.bni`.
+  Mirrored: brush strokes (same stroke), placing (facing mirrored), paste
+  and stamp, deleting with twins (same type within half a cell of the
+  mirror), facing and scale sets; one undo. No cycle: a copy is never
+  mirrored again; a point in several areas is mirrored by the last on (⚠
+  in the panel). Not yet: dragging things moves no twins. e2e
+  `history-symmetry`.
 - **The controls** (F1: the command `wc3.editor.controls`, so VS Code's
   palette doesn't open over it): every key and what's done unseen, by
-  part (picking, the things picked, the stamp, groups, placing, brushes, the view,
+  part (history, picking, the things picked, the stamp, symmetry, groups, placing, brushes, the view,
   the map); a new key or a hidden rule goes there too.
 - **Start locations** (`place_start`, `starts_follow`): first of the
   palette's units, put for the player picked there (1 to 12, 24 since

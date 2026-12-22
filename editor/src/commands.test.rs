@@ -78,8 +78,8 @@ fn a_place_and_a_stamp_by_commands_undone_one_undo_each() {
     assert_eq!(count(&s), 2);
     // The history: two steps, the next first.
     let h = &ok(&mut s, json!({"do": "history"}))[0];
-    assert_eq!(h["undo"], json!(["doodads and destructables", "doodads and destructables"]), "{h}");
-    assert_eq!(ok(&mut s, json!({"do": "undo"}))[0], json!(["doodads and destructables"]));
+    assert_eq!(h["undo"], json!(["By command: stamp a thing", "By command: place LTrc"]), "{h}");
+    assert_eq!(ok(&mut s, json!({"do": "undo"}))[0], json!(["By command: stamp a thing"]));
     assert_eq!(count(&s), 1);
     ok(&mut s, json!({"do": "undo"}));
     assert_eq!(count(&s), 0);
@@ -88,4 +88,65 @@ fn a_place_and_a_stamp_by_commands_undone_one_undo_each() {
     assert_eq!(count(&s), 2);
     let (answers, _) = run(&mut s, &json!({"do": "redo"}));
     assert_eq!(answers[0]["error"], "nothing to redo");
+}
+
+/// A 9 by 9 corners map from (0, 0): x and y 0 to 1024.
+fn square(name: &str) -> (TestDir, Session) {
+    let dir = TestDir::new(name);
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let point = w3e_rs::Point { height: 0x2000, water: 0x1F00, flags: 0, variation: 0, layer: 2 };
+    let t = w3e_rs::Terrain { version: 11, tileset: b'L', custom_tilesets: 0, ground: vec![parser_rs::bin::Rawcode(*b"Ldrt")], cliffs: vec![parser_rs::bin::Rawcode(*b"CLdi")], width: 9, height: 9, offset_x: 0.0, offset_y: 0.0, points: vec![point; 81] };
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let s = Session::open(dir.path()).unwrap();
+    (dir, s)
+}
+
+#[test]
+fn what_is_done_in_a_symmetry_area_done_again_in_its_mirrors_one_undo_and_kept_beside_wc3_bni() {
+    let (dir, mut s) = square("symmetry");
+    s.draw();
+    // Four quarters over the whole map: the middle lines at 512.
+    let areas = ok(&mut s, json!({"do": "symmetry", "op": "new", "name": "Middle", "kind": "quad", "x0": 0, "y0": 0, "x1": 1024, "y1": 1000}))[0].clone();
+    assert_eq!(areas[0]["y1"], 1024.0, "on the grid: {areas}");
+    assert!(std::fs::read_to_string(dir.path().join("symmetry.bni")).unwrap().contains("[Middle]\nkind=quad\nbox=0 0 8 8\non=1"));
+    let at = |s: &Session| -> Vec<(i32, i32, i32)> {
+        let mut v: Vec<_> = s.placed.doodads.as_ref().map(|d| d.doodads.iter().map(|d| (d.placement.x.round() as i32, d.placement.y.round() as i32, d.placement.angle.to_degrees().round() as i32)).collect()).unwrap_or_default();
+        v.sort();
+        v
+    };
+    // A rock placed facing 30°: its three mirrors, facing as mirrored.
+    ok(&mut s, json!({"do": "place", "kind": "doodad", "id": "LTrc", "x": 128, "y": 256, "facing": 30, "meet": "ignored"}));
+    assert_eq!(at(&s), [(128, 256, 30), (128, 768, 330), (896, 256, 150), (896, 768, 210)]);
+    // One undo takes all four back.
+    ok(&mut s, json!({"do": "undo"}));
+    assert!(at(&s).is_empty());
+    ok(&mut s, json!({"do": "redo"}));
+    // Redone as it was made, its facings too (a step of two edits of one file).
+    assert_eq!(at(&s), [(128, 256, 30), (128, 768, 330), (896, 256, 150), (896, 768, 210)]);
+    ok(&mut s, json!({"do": "undo"}));
+    assert!(at(&s).is_empty());
+    ok(&mut s, json!({"do": "redo"}));
+    // Deleted with its twins.
+    let first = s.placed.doodads.as_ref().unwrap().doodads.iter().position(|d| d.placement.x < 200.0 && d.placement.y < 300.0).unwrap();
+    let r = format!("d{}", s.placed.doodads.as_ref().unwrap().doodads[first].number);
+    ok(&mut s, json!({"do": "delete", "things": [r]}));
+    assert!(at(&s).is_empty());
+    // On a middle line: no copy of it there.
+    s.symmetry_edit(1, 0, "Middle", 0, true, [0, 0, 8, 8]);
+    ok(&mut s, json!({"do": "place", "kind": "doodad", "id": "LTrc", "x": 512, "y": 256, "facing": 0, "meet": "ignored"}));
+    assert_eq!(at(&s).len(), 1);
+    // A brush raised at one side: the other side raised as much.
+    let h = |s: &Session, x: usize, y: usize| s.terrain.points[y * 9 + x].height;
+    ok(&mut s, json!({"do": "brush", "tool": "raise", "x": 128, "y": 512, "size": 1}));
+    assert!(h(&s, 1, 4) > 0x2000);
+    assert_eq!(h(&s, 1, 4), h(&s, 7, 4));
+    // Off: nothing mirrored.
+    ok(&mut s, json!({"do": "symmetry", "op": "set", "area": "Middle", "on": false}));
+    ok(&mut s, json!({"do": "place", "kind": "doodad", "id": "LTrc", "x": 128, "y": 128, "meet": "ignored"}));
+    assert_eq!(at(&s).len(), 2);
+    // Deleted: the file too goes on saying none.
+    let said = s.symmetry_edit(2, 0, "", 0, false, [0; 4]);
+    assert!(matches!(&said[0], ServerMsg::Symmetry { areas, .. } if areas.is_empty()));
+    assert!(!std::fs::read_to_string(dir.path().join("symmetry.bni")).unwrap().contains("[Middle]"));
 }

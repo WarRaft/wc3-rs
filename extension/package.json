@@ -374,6 +374,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.editor.history",
+        "title": "World Editor: History",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.editors.refresh",
         "title": "Refresh",
         "category": "WC3",
@@ -730,6 +735,10 @@
         },
         {
           "command": "wc3.editor.controls",
+          "when": "activeWebviewPanelId == wc3.worldEditor"
+        },
+        {
+          "command": "wc3.editor.history",
           "when": "activeWebviewPanelId == wc3.worldEditor"
         },
         {
@@ -2686,6 +2695,12 @@
       {
         "command": "wc3.editor.controls",
         "key": "f1",
+        "when": "activeWebviewPanelId == wc3.worldEditor"
+      },
+      {
+        "command": "wc3.editor.history",
+        "key": "ctrl+h",
+        "mac": "cmd+y",
         "when": "activeWebviewPanelId == wc3.worldEditor"
       },
       {
