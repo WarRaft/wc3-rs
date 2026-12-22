@@ -1773,3 +1773,58 @@ kbd {
     opacity: .5;
     cursor: default;
 }
+
+/* The Select tool's filter and groups of things. */
+.groups-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+}
+.group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+.group-row {
+    display: flex;
+    gap: 2px;
+}
+.region-panel .group-row button {
+    padding: 2px 5px;
+}
+.region-panel .group-row .group-select {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    text-align: left;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.group-count {
+    color: var(--vscode-descriptionForeground);
+}
+.region-panel button:disabled {
+    opacity: .45;
+}
+.region-panel .group-row button.on {
+    background: var(--vscode-inputValidation-errorBackground, #5a1d1d);
+}
+.group-name-input {
+    flex: 1;
+    min-width: 0;
+}
+.help-keys .help-part {
+    grid-column: 1 / -1;
+    margin-top: 8px;
+    font-weight: 600;
+    color: var(--vscode-foreground);
+    border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, #454545));
+}
+.help-keys dd.help-part {
+    display: none;
+}

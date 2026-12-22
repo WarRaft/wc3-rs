@@ -69,7 +69,7 @@ fn the_terrain_drawn_with_the_tables_of_the_roots() {
     dir.write("map/T/Dirt.blp", &testdir::tga(8, 4, |_, _| [9, 9, 9, 255]));
     let mut s = Session::open(dir.path()).unwrap();
     let msgs = s.draw();
-    let [ServerMsg::Ground(g), ServerMsg::Water(w), ServerMsg::Cliffs(c), ServerMsg::Terrain(t), ServerMsg::Objects(o), ServerMsg::Instances(_), ServerMsg::Overlays(v), ServerMsg::Palette(_), ServerMsg::ObjectPalette(_), ServerMsg::Sounds(_), ServerMsg::Follow(f), ServerMsg::Light(l), ServerMsg::State(st)] = &msgs[..] else { panic!("{} messages", msgs.len()) };
+    let [ServerMsg::Ground(g), ServerMsg::Water(w), ServerMsg::Cliffs(c), ServerMsg::Terrain(t), ServerMsg::Objects(o), ServerMsg::Instances(_), ServerMsg::Groups(_), ServerMsg::Overlays(v), ServerMsg::Palette(_), ServerMsg::ObjectPalette(_), ServerMsg::Sounds(_), ServerMsg::Follow(f), ServerMsg::Light(l), ServerMsg::State(st)] = &msgs[..] else { panic!("{} messages", msgs.len()) };
     assert_eq!(st, &StateMsg::default());
     // No game: no day and night (the view's own light), said.
     assert!(l.terrain.is_empty() && l.notes.iter().any(|n| n.contains("TerrainLights")), "{:?}", l.notes);
@@ -156,7 +156,7 @@ fn a_brush_then_undo_then_save_where_the_terrain_came_from() {
     let msgs = raise(&mut s, true);
     // The terrain again (no new ground textures), and the state.
     // (and what's placed, on it as it is now).
-    assert!(matches!(&msgs[..], [ServerMsg::Cliffs(c), ServerMsg::Terrain(t), ServerMsg::Instances(_), ServerMsg::State(st)] if c.textures.count == 0 && t.heights[1] > 0.0 && st.dirty && !st.undo), "{msgs:?}");
+    assert!(matches!(&msgs[..], [ServerMsg::Cliffs(c), ServerMsg::Terrain(t), ServerMsg::Instances(_), ServerMsg::Groups(_), ServerMsg::State(st)] if c.textures.count == 0 && t.heights[1] > 0.0 && st.dirty && !st.undo), "{msgs:?}");
     s.stroke_end();
     let msgs = s.undo(false);
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if st.redo && !st.undo));
@@ -306,7 +306,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     s.region_rename(0, "Spawn");
     assert!(matches!(s.region_rename(0, " ").last(), Some(ServerMsg::State(st)) if st.message.contains("needs a name")));
     // A click on the ground in it says it.
-    let picked = s.pick([1.0, 0.5, 9.0], down, &Default::default(), true, None);
+    let picked = s.pick([1.0, 0.5, 9.0], down, &Default::default(), true, None, 15);
     assert_eq!(picked.region, Some(0));
     assert!(picked.text.contains("in Spawn"), "{}", picked.text);
     // Pathing: no building painted where the brush is.
@@ -1485,6 +1485,51 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     assert_eq!((at(&s).0.len(), at(&s).1.len()), (0, 0));
     s.undo(false);
     assert_eq!((at(&s).0.len(), at(&s).1.len()), (2, 2));
+}
+
+#[test]
+fn groups_of_things_kept_by_their_numbers_beside_wc3_bni_a_deleted_one_in_it_again_by_undo() {
+    let dir = TestDir::new("session-groups");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    s.place_step(true, Meet::Ignored, 0, "LTrc", 0, Default::default(), [0.5, 0.5, 10.0], down);
+    s.place_step(true, Meet::Ignored, 0, "LTrc", 0, Default::default(), [1.5, 0.5, 10.0], down);
+    s.place_step(true, Meet::Ignored, 2, "hfoo", 0, Default::default(), [2.0, 1.0, 10.0], down);
+    let groups = |msgs: &[ServerMsg]| msgs.iter().find_map(|m| if let ServerMsg::Groups(g) = m { Some(g.clone()) } else { None }).unwrap();
+    // A new one of a doodad and the footman; the name a section holds.
+    let g = groups(&s.group_edit_named(0, 0, "Tower [north]", &[(0, 1), (1, 0), (1, 0)]));
+    assert_eq!((g[0].name.as_str(), g[0].things.clone(), g[0].missing), ("Tower north", vec![(0, 1), (1, 0)], 0));
+    let file = dir.path().join("groups.bni");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().skip(2).collect::<Vec<_>>(), ["[Tower north]", "doodads=1", "units=0"]);
+    // The other doodad added, the footman taken out.
+    s.group_edit_named(1, 0, "", &[(0, 0)]);
+    let g = groups(&s.group_edit_named(2, 0, "", &[(1, 0)]));
+    assert_eq!(g[0].things, vec![(0, 1), (0, 0)]);
+    // The first doodad deleted: the other one's index moves, it's still in it, the deleted one counted; undo: in it again.
+    let g = groups(&s.delete(0, 0));
+    assert_eq!((g[0].things.clone(), g[0].missing), (vec![(0, 0)], 1));
+    let g = groups(&s.undo(false));
+    assert_eq!((g[0].things.len(), g[0].missing), (2, 0));
+    save(&mut s);
+    // Read again as the map opens; a second of the same name numbered; renamed; deleted.
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let ServerMsg::Groups(g) = s.groups_msg() else { panic!() };
+    assert_eq!(g[0].things.len(), 2);
+    let g = groups(&s.group_edit_named(0, 0, "tower NORTH", &[(1, 0)]));
+    assert_eq!(g[1].name, "tower NORTH 2");
+    let g = groups(&s.group_edit_named(3, 1, "Wall", &[]));
+    assert_eq!(g[1].name, "Wall");
+    s.group_edit_named(4, 0, "", &[]);
+    let g = groups(&s.group_edit_named(4, 0, "", &[]));
+    assert!(g.is_empty());
+    assert!(!std::fs::read_to_string(&file).unwrap().contains('['));
+    // Nothing of the map changed: nothing to save.
+    assert!(!s.state(String::new()).dirty);
 }
 
 #[test]

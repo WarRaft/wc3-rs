@@ -88,6 +88,8 @@ pub struct Session {
     enums_sent: bool,
     /// The things copied (`Copy`), as they were then, for `Paste`.
     clipboard: Vec<Copied>,
+    /// The groups of things (`groups.bni` beside `wc3.bni`).
+    groups: Vec<crate::groups::Group>,
     /// The gameplay constants' fields and the game's values, once asked.
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
@@ -118,6 +120,18 @@ const SUNK: f32 = 32.0;
 /// up onto what's there (steps, a platform); what's higher is over it: a
 /// bridge, a cliff's layer (128) up.
 const STEP_UP: f32 = 96.0;
+
+/// A kind's bit in a pick's filter: 1 doodads, 2 destructables, 4 units
+/// (start locations among them), 8 items.
+fn kind_bit(kind: w3abdhqtu_rs::Kind) -> u8 {
+    use w3abdhqtu_rs::Kind;
+    match kind {
+        Kind::Doodad => 1,
+        Kind::Destructable => 2,
+        Kind::Item => 8,
+        _ => 4,
+    }
+}
 
 /// The doodads (`war3map.doo`) among `things` (file, index).
 fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
@@ -282,6 +296,7 @@ impl Session {
             object_tables: Default::default(),
             enums_sent: false,
             clipboard: Vec::new(),
+            groups: Vec::new(),
             group_shifted: None,
             group_drag: None,
             group_room: None,
@@ -292,6 +307,9 @@ impl Session {
             constants: [None, None],
         };
         session.look_sent = session.look();
+        if let Ok(text) = std::fs::read_to_string(session.groups_path()) {
+            session.groups = crate::groups::read(&text);
+        }
         Ok(session)
     }
 
@@ -690,7 +708,108 @@ impl Session {
             self.sent = Some((objects.models.len(), objects.textures.len()));
         }
         out.push(ServerMsg::Instances(objects.models.iter().map(|m| m.instances.clone()).collect()));
+        out.push(self.groups_msg());
         out
+    }
+
+    /// Where the groups of things are kept: beside `wc3.bni`.
+    fn groups_path(&self) -> PathBuf {
+        self.project.root.join("groups.bni")
+    }
+
+    /// The groups as they are now: each its things there (file, index)
+    /// and how many of its aren't (deleted).
+    pub fn groups_msg(&self) -> ServerMsg {
+        let numbers = |file: u8| -> std::collections::HashMap<i32, u32> {
+            let list: Vec<i32> = match file {
+                0 => self.placed.doodads.as_ref().map(|d| d.doodads.iter().map(|d| d.number).collect()).unwrap_or_default(),
+                _ => self.placed.units.as_ref().map(|u| u.units.iter().map(|u| u.number).collect()).unwrap_or_default(),
+            };
+            // The first of a number, as the script's name finds it.
+            let mut m = std::collections::HashMap::new();
+            for (i, n) in list.into_iter().enumerate() {
+                m.entry(n).or_insert(i as u32);
+            }
+            m
+        };
+        let at = [numbers(0), numbers(1)];
+        ServerMsg::Groups(
+            self.groups
+                .iter()
+                .map(|g| {
+                    let things: Vec<(u8, u32)> = g.things.iter().filter_map(|&(f, n)| at[f as usize].get(&n).map(|&i| (f, i))).collect();
+                    crate::protocol::GroupMsg { name: g.name.clone(), missing: (g.things.len() - things.len()) as u32, things }
+                })
+                .collect(),
+        )
+    }
+
+    /// A group changed (`op`: 0 a new one of `things` named `name`, 1
+    /// `things` added to group `group`, 2 taken out of it, 3 it renamed,
+    /// 4 it deleted, its things left as they are), written to
+    /// `groups.bni` at once (the map's files aren't changed: no undo, no
+    /// save); answered by `Groups` and `State`.
+    pub fn group_edit_named(&mut self, op: u8, group: u32, name: &str, things: &[(u8, u32)]) -> Vec<ServerMsg> {
+        let numbered: Vec<(u8, i32)> = things
+            .iter()
+            .filter_map(|&(file, index)| {
+                let n = match file {
+                    0 => self.placed.doodads.as_ref()?.doodads.get(index as usize)?.number,
+                    _ => self.placed.units.as_ref()?.units.get(index as usize)?.number,
+                };
+                Some((file.min(1), n))
+            })
+            .collect();
+        let g = group as usize;
+        let taken = |groups: &[crate::groups::Group], but: Option<usize>| -> Vec<String> { groups.iter().enumerate().filter(|(i, _)| Some(*i) != but).map(|(_, g)| g.name.clone()).collect() };
+        let said = match op {
+            0 => {
+                let names = taken(&self.groups, None);
+                let name = crate::groups::name(name, &names.iter().map(String::as_str).collect::<Vec<_>>());
+                let mut list = Vec::new();
+                for t in numbered {
+                    if !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+                let said = format!("Group {name}: {} things.", list.len());
+                self.groups.push(crate::groups::Group { name, things: list });
+                said
+            }
+            1..=4 if g >= self.groups.len() => return vec![ServerMsg::State(self.state(format!("no group {group}")))],
+            1 => {
+                let list = &mut self.groups[g].things;
+                let before = list.len();
+                for t in numbered {
+                    if !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+                format!("{} added to {}: {} things.", list.len() - before, self.groups[g].name, self.groups[g].things.len())
+            }
+            2 => {
+                let list = &mut self.groups[g].things;
+                let before = list.len();
+                list.retain(|t| !numbered.contains(t));
+                format!("{} taken out of {}: {} things.", before - list.len(), self.groups[g].name, self.groups[g].things.len())
+            }
+            3 => {
+                let names = taken(&self.groups, Some(g));
+                let name = crate::groups::name(name, &names.iter().map(String::as_str).collect::<Vec<_>>());
+                let said = format!("Group {} renamed {name}.", self.groups[g].name);
+                self.groups[g].name = name;
+                said
+            }
+            4 => format!("Group {} deleted (its things are where they were).", self.groups.remove(g).name),
+            _ => return Vec::new(),
+        };
+        let path = self.groups_path();
+        let written = if self.groups.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::groups::write(&self.groups)) };
+        let said = match written {
+            Ok(()) => said,
+            Err(e) => format!("{said} Not written to {}: {e}", path.display()),
+        };
+        vec![self.groups_msg(), ServerMsg::State(self.state(said))]
     }
 
     /// The light through the day (the tileset's whose light the map uses:
@@ -4368,11 +4487,14 @@ impl Session {
     /// What a ray from the camera picks, said: the first of
     /// [`hits`](crate::placed::Objects::hits) (with the click `helpers` if
     /// they're shown), or the one after thing `after` (its file, index)
-    /// when that's there, the first again after the last.
-    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], pose: &crate::placed::Pose, helpers: bool, after: Option<(u8, u32)>) -> PickedMsg {
+    /// when that's there, the first again after the last. Only of the
+    /// `kinds` asked (bits: 1 doodads, 2 destructables, 4 units, 8 items:
+    /// the selection's filter).
+    pub fn pick(&self, origin: [f32; 3], dir: [f32; 3], pose: &crate::placed::Pose, helpers: bool, after: Option<(u8, u32)>, kinds: u8) -> PickedMsg {
         let ground = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir));
         let file_of = |t: &crate::placed::Thing| !matches!(t.kind, w3abdhqtu_rs::Kind::Doodad | w3abdhqtu_rs::Kind::Destructable) as u8;
-        let met = self.objects.as_ref().map(|o| o.hits(origin, dir, pose, helpers)).unwrap_or_default();
+        let mut met = self.objects.as_ref().map(|o| o.hits(origin, dir, pose, helpers)).unwrap_or_default();
+        met.retain(|t| kinds & kind_bit(t.kind) != 0);
         let nth = after.and_then(|a| met.iter().position(|t| (file_of(t), t.index as u32) == a)).map_or(0, |i| (i + 1) % met.len());
         let Some(t) = met.get(nth) else {
             // The ground: its point in the game's units, its regions.

@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['extract-local-inline']
+const CURRENT = ['thing-groups']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,81 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'thing-groups', editor: true, run: async () => {
+            log('Groups of things (a landscaper\'s ask): made of those picked, picked again by Select, things added and taken out, renamed, deleted; kept in groups.bni beside wc3.bni by number (a thing deleted, back by undo, in it again); what a click and a box pick filtered by kind; the controls\' window')
+            const page = m => we.panel.webview.postMessage(m)
+            const file = path.join(root, 'groups.bni')
+            check(!fs.existsSync(file), 'no groups.bni before')
+            page({type: 'tool', tool: 'select'})
+            page({type: 'button', id: 'tools-open'})
+            page({type: 'look', x: we.map.width / 2, y: we.map.height / 2, distance: 60, vertical: -1.5, horizontal: 0})
+            await sleep(1500)
+            const made = async (name, count) => {
+                page({type: 'group', action: 'new', name})
+                return await until(() => we.groups?.length === count && we.groups, `group ${name} made`)
+            }
+            // Units alone, then doodads and destructables alone, by the filter.
+            page({type: 'pickKinds', kinds: 4})
+            page({type: 'box', x0: -1, y0: -1, x1: 1, y1: 1})
+            let groups = await made('Units', 1)
+            const units = groups[0].things.length
+            check(units > 0 && groups[0].things.every(t => t.file === 1), `the filter's units alone in a box (${units})`)
+            page({type: 'pickKinds', kinds: 3})
+            page({type: 'box', x0: -1, y0: -1, x1: 1, y1: 1})
+            groups = await made('Rocks', 2)
+            const doodads = groups[1].things.length
+            check(doodads > 0 && groups[1].things.every(t => t.file === 0), `doodads and destructables alone (${doodads})`)
+            check(/^\[Units\]\nunits=\d+(,\d+)*\n\n\[Rocks\]\ndoodads=/m.test(fs.readFileSync(file, 'utf8')), 'groups.bni written beside wc3.bni at once, by number')
+            // A click with no kind let through: nothing picked.
+            page({type: 'pickKinds', kinds: 0})
+            we.picked = undefined
+            page({type: 'click', x: 0, y: 0})
+            check((await until(() => we.picked !== undefined && {text: we.picked}, 'the click answered')).text === '', 'a click with no kind on picks nothing (what\'s there passed over)')
+            page({type: 'pickKinds', kinds: 15})
+            // Select, add, remove.
+            we.picked = undefined
+            page({type: 'group', action: 'select', group: 0})
+            await until(() => we.picked, 'the group picked')
+            check(we.picked.startsWith(`Units: ${units} picked`), we.picked)
+            await shot('groups-panel')
+            const rock = groups[1].things[0]
+            page({type: 'select', file: rock.file, index: rock.index})
+            page({type: 'group', action: 'add', group: 0})
+            await until(() => we.groups[0].things.length === units + 1, 'a doodad added to Units')
+            page({type: 'group', action: 'remove', group: 0})
+            await until(() => we.groups[0].things.length === units, 'taken out again')
+            check(true, `+ and − of the thing picked (${units + 1}, ${units})`)
+            // Renamed: a name a section holds, a taken one numbered.
+            page({type: 'group', action: 'rename', group: 1, name: 'Units'})
+            await until(() => we.groups[1].name === 'Units 2', 'renamed, numbered')
+            page({type: 'group', action: 'rename', group: 1, name: 'Tower [north]'})
+            await until(() => we.groups[1].name === 'Tower north', 'renamed')
+            check(fs.readFileSync(file, 'utf8').includes('[Tower north]'), 'renamed in groups.bni')
+            // A thing of it deleted: counted; undo: in it again.
+            page({type: 'select', file: rock.file, index: rock.index})
+            page({type: 'delete'})
+            await until(() => we.groups[1].missing === 1, 'the deleted one counted')
+            check(we.groups[1].things.length === doodads - 1, `${doodads - 1} there, 1 deleted`)
+            page({type: 'undo'})
+            await until(() => we.groups[1].missing === 0 && we.groups[1].things.length === doodads, 'back by undo, in it again')
+            check(true, 'a thing deleted is in its group again by undo')
+            // The controls' window: the groups and what's done unseen.
+            we.help = undefined
+            page({type: 'key', key: 'F1', code: 'F1', ms: 1})
+            await until(() => we.help === true, 'F1: the controls shown')
+            await sleep(500)
+            check(true, 'F1 in the editor: its controls (the command wc3.editor.controls, not VS Code\'s palette)')
+            await shot('controls')
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            await until(() => we.help === false, 'Esc: closed')
+            // Deleted: groups.bni has none.
+            page({type: 'group', action: 'delete', group: 1})
+            await until(() => we.groups.length === 1, 'Tower deleted')
+            page({type: 'group', action: 'delete', group: 0})
+            await until(() => we.groups.length === 0, 'Units deleted')
+            check(!fs.readFileSync(file, 'utf8').includes('['), 'groups.bni has no group left')
+            fs.rmSync(file)
+        }},
         {name: 'parameters', run: async () => {
             log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')
             const file = path.join(root, 'triggers', 'params.j')

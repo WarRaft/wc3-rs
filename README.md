@@ -3041,7 +3041,24 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   else as it was (not start locations: a player has one). Several: Shift
   click toggles, a drag of nothing or with Shift draws a box
   (`objects.inside`); move, turn each in place, delete, copy and paste
-  around the mouse, each one undo across files.
+  around the mouse, each one undo across files. **What a click and a box
+  pick** (the Select tool's panel, kept with the view: `show.pickKinds`):
+  doodads, destructables, units (start locations too), items, each on or
+  off; a click passes over what's off to what's behind (`Pick`'s kinds).
+- **Groups of things** (asked by a landscaper: a building of many pieces
+  picked again in a crowded place; `groups.rs`, `GroupEdit`, `Groups`):
+  the Select tool's panel: New of picked, a group's name picks its things
+  (Select), + and − the things picked added and taken out, rename, delete
+  (pressed twice; its things stay). Kept in `groups.bni` beside `wc3.bni`
+  (a section a group, `doodads=` and `units=` its things' numbers in
+  `war3map.doo` and `war3mapUnits.doo`), never in the map; written at
+  once, no undo, no Save. By number, not place: a thing deleted is
+  counted in its group, back by undo it's in it again; told again after
+  every change of what's placed. e2e `thing-groups`.
+- **The controls** (F1: the command `wc3.editor.controls`, so VS Code's
+  palette doesn't open over it): every key and what's done unseen, by
+  part (picking, the things picked, groups, placing, brushes, the view,
+  the map); a new key or a hidden rule goes there too.
 - **Start locations** (`place_start`, `starts_follow`): first of the
   palette's units, put for the player picked there (1 to 12, 24 since
   1.32): the one it has moves; a player the map hasn't is added to

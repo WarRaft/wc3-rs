@@ -23,7 +23,7 @@
 //! | kind | message | body |
 //! |------|---------|------|
 //! | 1 | `Hello` | nothing: the page (re)loaded; answered by `Map` or `Error` |
-//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index, a pose ([`Pose`](crate::placed::Pose): `f32` time, `u8` still, `f32` the camera's right, up, forward x, y, z each); answered by `Picked` |
+//! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index, a pose ([`Pose`](crate::placed::Pose): `f32` time, `u8` still, `f32` the camera's right, up, forward x, y, z each), `u8` the kinds it picks (bits: 1 doodads, 2 destructables, 4 units, 8 items; none of them: nothing); answered by `Picked` |
 //! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` shape (0 circle, 1 square, 2 diamond); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
 //! | 4 | `StrokeEnd` | the mouse let go; answered by `State` |
 //! | 5 | `Undo` | answered by what changed and `State` |
@@ -68,6 +68,7 @@
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
+//! | 65 | `GroupEdit` | a group of things changed (`groups`): `u8` what (0 a new one of the things, named; 1 the things added to group `u32`; 2 taken out of it; 3 it renamed; 4 it deleted, its things left as they are), `u32` the group, a name, the things; answered by `Groups` and `State` |
 //! | 63 | `GroupShift` | things shifted by numbers: `u8` a typing's first (the next ones are in its undo), the things, `f32` x, y, z (the game's units; z a doodad's only), `f32` radians turned, `u8` turned and scaled around their common centre (else each in place), `f32` x, y, z the times a doodad's scale is, `f32` the times a destructable's one; each from where they were at the first; answered the same |
 //! | 54 | `GroupDelete` | things taken away: the things; answered the same |
 //! | 57 | `ObjectExport` | `u8` kind, a path on disk: the kind's object data written there; answered by `State` |
@@ -117,6 +118,7 @@
 //! | 160 | `Constants` | the gameplay constants or the game interface: `u8` which, `u8` the map's own (`war3mapMisc.txt`, `war3mapSkin.txt`), a list of (id, name, key, type, value, the game's value, min, max), all text |
 //! | 162 | `Footprints` | what's placed having changed (a drag: when it's done): the pathing and the destructables' as `Overlays` has them |
 //! | 163 | `Spot` | what a thing would cover: see [`SpotMsg`] |
+//! | 164 | `Groups` | the groups of things (`groups`), as they are now: a list of (name, the things there: a list of (`u8` file, `u32` index), `u32` how many of its are deleted); after `Map` and every change to what's placed |
 //! | 159 | `Pasted` | the things a `Paste` made: a list of (`u8` file, `u32` index) |
 //! | 141 | `Icons` | a list of (`u8` kind, id, `u32` width, height, RGBA; 0 by 0 for none) |
 //!
@@ -203,6 +205,8 @@ pub(crate) mod kind {
     pub const PATHING_EXPORT: u8 = 61;
     pub const PATHING_IMPORT: u8 = 62;
     pub const PLACE_SPOT: u8 = 64;
+    pub const GROUP_EDIT: u8 = 65;
+    pub const GROUPS: u8 = 164;
     pub const FOOTPRINTS: u8 = 162;
     pub const SPOT: u8 = 163;
     pub const MISSING: u8 = 161;
@@ -234,7 +238,7 @@ pub enum ClientMsg {
     /// Kind 1.
     Hello,
     /// Kind 2.
-    Pick { origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)>, pose: crate::placed::Pose },
+    Pick { origin: [f32; 3], dir: [f32; 3], helpers: bool, after: Option<(u8, u32)>, pose: crate::placed::Pose, kinds: u8 },
     /// Kind 3.
     Brush { start: bool, origin: [f32; 3], dir: [f32; 3], brush: crate::edit::Brush },
     /// Kind 4.
@@ -314,6 +318,8 @@ pub enum ClientMsg {
     GroupShift { start: bool, things: Vec<(u8, u32)>, by: [f32; 3], turn: f32, around: bool, scale: [f32; 3], one: f32 },
     /// Kind 54.
     GroupDelete { things: Vec<(u8, u32)> },
+    /// Kind 65.
+    GroupEdit { op: u8, group: u32, name: String, things: Vec<(u8, u32)> },
     /// Kind 57.
     ObjectExport { kind: u8, path: String },
     /// Kind 58.
@@ -650,6 +656,15 @@ pub struct LightMsg {
     pub notes: Vec<String>,
 }
 
+/// A group of things (`Groups`): its name, its things there (file,
+/// index), how many of its are deleted.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GroupMsg {
+    pub name: String,
+    pub things: Vec<(u8, u32)>,
+    pub missing: u32,
+}
+
 /// Editor → page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMsg {
@@ -680,6 +695,8 @@ pub enum ServerMsg {
     MapFound { name: String, what: u8, file: u8, index: u32, at: [f32; 3], said: String },
     /// Kind 159: the things a paste made, each its file and index.
     Pasted(Vec<(u8, u32)>),
+    /// Kind 164.
+    Groups(Vec<GroupMsg>),
     /// Kind 162.
     Footprints { pathing: crate::overlays::Grid, destructables: crate::overlays::Grid },
     /// Kind 163.
@@ -764,7 +781,7 @@ impl ClientMsg {
             kind::PICK => {
                 let (origin, dir) = ([r.f32()?, r.f32()?, r.f32()?], [r.f32()?, r.f32()?, r.f32()?]);
                 let (flags, file, index) = (r.u8()?, r.u8()?, r.u32()?);
-                Some(ClientMsg::Pick { origin, dir, helpers: flags & 1 != 0, after: (flags & 2 != 0).then_some((file, index)), pose: pose(&mut r)? })
+                Some(ClientMsg::Pick { origin, dir, helpers: flags & 1 != 0, after: (flags & 2 != 0).then_some((file, index)), pose: pose(&mut r)?, kinds: r.u8()? })
             }
             kind::BRUSH => {
                 let start = r.u8()? != 0;
@@ -853,6 +870,7 @@ impl ClientMsg {
             kind::OBJECT_IMPORT => Some(ClientMsg::ObjectImport { kind: r.u8()?, path: r.string()? }),
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?) }),
+            kind::GROUP_EDIT => Some(ClientMsg::GroupEdit { op: r.u8()?, group: r.u32()?, name: r.string()?, things: r.things()? }),
             kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { meet: crate::pathing::Meet::from_byte(r.u8()?), kind: r.u8()?, id: r.string()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
@@ -882,13 +900,14 @@ impl ClientMsg {
         let mut w = Writer::default();
         let kind = match self {
             ClientMsg::Hello => kind::HELLO,
-            ClientMsg::Pick { origin, dir, helpers, after, pose } => {
+            ClientMsg::Pick { origin, dir, helpers, after, pose, kinds } => {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 w.u8(*helpers as u8 | (after.is_some() as u8) << 1);
                 let (file, index) = after.unwrap_or_default();
                 w.u8(file);
                 w.u32(index);
                 write_pose(&mut w, pose);
+                w.u8(*kinds);
                 kind::PICK
             }
             ClientMsg::Brush { start, origin, dir, brush } => {
@@ -1011,6 +1030,13 @@ impl ClientMsg {
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 w.u8(*meet as u8);
                 kind::PASTE
+            }
+            ClientMsg::GroupEdit { op, group, name, things } => {
+                w.u8(*op);
+                w.u32(*group);
+                w.string(name);
+                w.things(things);
+                kind::GROUP_EDIT
             }
             ClientMsg::PlaceSpot { meet, kind, id, origin, dir } => {
                 w.u8(*meet as u8);
@@ -1345,6 +1371,15 @@ impl ServerMsg {
             ServerMsg::Pasted(things) => {
                 w.things(things);
                 kind::PASTED
+            }
+            ServerMsg::Groups(groups) => {
+                w.u32(groups.len() as u32);
+                for g in groups {
+                    w.string(&g.name);
+                    w.things(&g.things);
+                    w.u32(g.missing);
+                }
+                kind::GROUPS
             }
             ServerMsg::MapFound { name, what, file, index, at, said } => {
                 w.string(name);
@@ -1710,6 +1745,7 @@ impl ServerMsg {
             }
             kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),
+            kind::GROUPS => ServerMsg::Groups(r.list(|r| Ok(GroupMsg { name: r.string()?, things: r.things()?, missing: r.u32()? }))?),
             kind::CONSTANTS => ServerMsg::Constants {
                 book: r.u8()?,
                 custom: r.u8()? != 0,

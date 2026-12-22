@@ -221,7 +221,7 @@
         // Clicked again: as it was at the first click, though all moves.
         if (!after) lastPick = {nx, ny, camera: cameraNow(), time: drawnTime}
         pickAdds = adds
-        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after))
+        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after, show.pickKinds))
     }
     canvas.addEventListener('mousedown', e => {
         if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
@@ -265,9 +265,10 @@
             showSelection(false)
             return
         }
+        // F1: the command `wc3.editor.controls` (VS Code has the key: its
+        // palette else), which says `controls`.
         if (e.code === 'F1') {
             e.preventDefault()
-            showHelp($('help').hidden)
             return
         }
         // The trigger editor's keys are its own (Delete, Ctrl+Z ... there
@@ -371,7 +372,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -423,6 +424,7 @@
         $('help').hidden = !open
         $('help-open').classList.toggle('on', open)
         if (open) $('help-close').focus()
+        vscode.postMessage({type: 'help', open})
     }
     $('help-open').onclick = () => showHelp($('help').hidden)
     $('help-close').onclick = () => showHelp(false)
@@ -1095,8 +1097,116 @@
             showThing()
         }
         $('status').textContent = group.length ? `${list.length} picked together` : ''
+        showGroups()
     }
     const pickNone = () => pickThings([])
+
+    // What a click and a box pick: doodads, destructables, units, items
+    // (`show.pickKinds`, a bit each), kept with the view.
+    function showPickKinds() {
+        for (const b of $('pick-kinds').children) b.classList.toggle('on', !!(show.pickKinds & (1 << Number(b.dataset.kind))))
+    }
+    for (const b of $('pick-kinds').children) {
+        b.onclick = () => {
+            show.pickKinds ^= 1 << Number(b.dataset.kind)
+            showPickKinds()
+            applyShow()
+        }
+    }
+
+    // Groups of things (the editor's, `groups.bni` beside wc3.bni): a new
+    // one of those picked; each picked again by its name (Select), the
+    // things picked added (+) or taken out (−), renamed, deleted (its
+    // things stay). The editor says them as they are after every change.
+    let groups = []
+    /** A group whose Delete was pressed once: pressed again (in 3 s), it's deleted. */
+    let groupDeleting = null
+    let groupDeleteTimer = 0
+    const groupEdit = (op, group, name = '', things = []) => send(encode.groupEdit(op, group, name, things))
+    const groupNew = name => picks().length && groupEdit(0, 0, name ?? `Group ${groups.length + 1}`, picks())
+    function groupSelect(i) {
+        const g = groups[i]
+        if (!g) return
+        pickThings(g.things)
+        const gone = g.missing ? ` (${g.missing} deleted)` : ''
+        $('status').textContent = `${g.name}: ${g.things.length} picked${gone}`
+        vscode.postMessage({type: 'picked', text: $('status').textContent})
+    }
+    function groupRename(i, row) {
+        const g = groups[i]
+        const input = Object.assign(document.createElement('input'), {type: 'text', value: g.name, className: 'group-name-input'})
+        let done = false
+        const end = keep => {
+            if (done) return
+            done = true
+            if (keep && input.value.trim() && input.value !== g.name) groupEdit(3, i, input.value)
+            else showGroups()
+        }
+        input.onkeydown = e => {
+            e.stopPropagation()
+            if (e.key === 'Enter') end(true)
+            else if (e.key === 'Escape') end(false)
+        }
+        input.onblur = () => end(true)
+        row.querySelector('.group-select').replaceWith(input)
+        input.focus()
+        input.select()
+    }
+    function groupDelete(i) {
+        if (groupDeleting !== i) {
+            groupDeleting = i
+            clearTimeout(groupDeleteTimer)
+            groupDeleteTimer = setTimeout(() => {
+                groupDeleting = null
+                showGroups()
+            }, 3000)
+            showGroups()
+            return
+        }
+        groupDeleting = null
+        groupEdit(4, i)
+    }
+    const iconButton = (icon, tip, more, onclick, text = '') => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.dataset.tip = tip
+        if (more) b.dataset.more = more
+        b.innerHTML = `<i class="fa-solid fa-${icon}"></i>${text}`
+        b.onclick = onclick
+        return b
+    }
+    function showGroups() {
+        const any = picks().length > 0
+        $('group-new').disabled = !any
+        const list = $('group-list')
+        if (list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return
+        list.replaceChildren(...groups.map((g, i) => {
+            const row = document.createElement('div')
+            row.className = 'group-row'
+            const name = document.createElement('button')
+            name.type = 'button'
+            name.className = 'group-select'
+            name.dataset.tip = 'Select'
+            name.dataset.more = 'Pick its things (double click: rename)'
+            name.textContent = g.name
+            const count = Object.assign(document.createElement('span'), {className: 'group-count', textContent: g.missing ? `${g.things.length} + ${g.missing} deleted` : String(g.things.length)})
+            name.append(count)
+            name.onclick = () => groupSelect(i)
+            name.ondblclick = () => groupRename(i, row)
+            const add = iconButton('plus', 'Add Picked', 'The things picked put in it', () => groupEdit(1, i, '', picks()))
+            const remove = iconButton('minus', 'Remove Picked', 'The things picked taken out of it (they stay on the map)', () => groupEdit(2, i, '', picks()))
+            add.disabled = remove.disabled = !any
+            const rename = iconButton('pen', 'Rename', '', () => groupRename(i, row))
+            const del = iconButton('trash', groupDeleting === i ? 'Click again to delete' : 'Delete Group', 'The group goes, its things stay on the map', () => groupDelete(i), groupDeleting === i ? ' Delete?' : '')
+            del.classList.toggle('on', groupDeleting === i)
+            row.append(name, add, remove, rename, del)
+            return row
+        }))
+        if (!groups.length) list.append(Object.assign(document.createElement('span'), {className: 'region-bounds', textContent: 'None: pick things (a box, Shift and a click), then New of picked'}))
+    }
+    $('group-new').onclick = () => groupNew()
+    showPickKinds()
+    showGroups()
     let objectEntries = []
     const KINDS = ['Doodads', 'Destructables', 'Units', 'Items']
     // The doodad palette's Random Rotation and Random Scale (symmetric, Z
@@ -1407,7 +1517,8 @@
     function pickBox(box, adds) {
         if (!objects) return
         const r = canvas.getBoundingClientRect()
-        const inside = objects.inside(camera.matrix(r.width / r.height), box)
+        // Of the kinds the filter lets through.
+        const inside = objects.inside(camera.matrix(r.width / r.height), box).filter(t => show.pickKinds & (1 << t.kind)).map(({file, index}) => ({file, index}))
         const had = adds ? picks() : []
         const key = t => `${t.file}:${t.index}`
         const seen = new Set(had.map(key))
@@ -2491,6 +2602,11 @@
             }
             if (selectedSound !== null && selectedSound >= sounds.length) selectedSound = null
             showSounds()
+        } else if (msg.kind === 'groups') {
+            groups = msg.groups
+            if (groupDeleting !== null && groupDeleting >= groups.length) groupDeleting = null
+            showGroups()
+            vscode.postMessage({type: 'groups', groups})
         } else if (msg.kind === 'pasted') {
             // The things pasted picked, the first the one whose fields show.
             pickThings(msg.things)
@@ -2536,6 +2652,8 @@
             if (msg.distance) camera.distance = msg.distance
             if (msg.horizontal !== undefined) camera.horizontal = msg.horizontal
             if (msg.vertical !== undefined) camera.vertical = msg.vertical
+        } else if (msg.type === 'controls') {
+            showHelp($('help').hidden)
         } else if (msg.type === 'gameView') {
             camera.gameView()
         } else if (msg.type === 'tools') {
@@ -2631,6 +2749,22 @@
             send(encode.groupMove(true, picks(), from.origin, from.dir, meets(msg.close)))
             send(encode.groupMove(false, picks(), origin, dir, meets(msg.close)))
             send(encode.strokeEnd())
+        } else if (msg.type === 'group') {
+            // A group's button pressed (`action`: new, add, remove, select, rename, delete; `group` its index), as the mouse would: for the tests.
+            if (msg.action === 'new') groupNew(msg.name)
+            else if (msg.action === 'add') groupEdit(1, msg.group, '', picks())
+            else if (msg.action === 'remove') groupEdit(2, msg.group, '', picks())
+            else if (msg.action === 'select') groupSelect(msg.group)
+            else if (msg.action === 'rename') groupEdit(3, msg.group, msg.name)
+            else if (msg.action === 'delete') {
+                groupDelete(msg.group)
+                groupDelete(msg.group)
+            }
+        } else if (msg.type === 'pickKinds') {
+            // What a click and a box pick (bits: 1 doodads, 2 destructables, 4 units, 8 items): for the tests.
+            show.pickKinds = msg.kinds
+            showPickKinds()
+            applyShow()
         } else if (msg.type === 'box') {
             // What stands in a box of the view (x0, y0, x1, y1: -1 to 1, y up) picked,
             // with Shift (`adds`) added: for the tests.

@@ -531,7 +531,7 @@ void main() {
             return counts
         }
 
-        /** The things whose place `mvp` puts inside the box of clip space [x0, y0, x1, y1]: (file, index) each. */
+        /** The things whose place `mvp` puts inside the box of clip space [x0, y0, x1, y1]: (file, index, kind: 0 doodad, 1 destructable, 2 unit, 3 item) each. */
         inside(mvp, [x0, y0, x1, y1]) {
             const out = []
             for (const data of this.instanceData ?? []) {
@@ -543,7 +543,7 @@ void main() {
                     if (w <= 0) continue
                     const cx = (mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12]) / w
                     const cy = (mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13]) / w
-                    if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) out.push({file: data[at + 13] < 2 ? 0 : 1, index: data[at + 14]})
+                    if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) out.push({file: data[at + 13] % 4 < 2 ? 0 : 1, index: data[at + 14], kind: data[at + 13] % 4})
                 }
             }
             return out

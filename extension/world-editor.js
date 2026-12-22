@@ -228,6 +228,15 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <button id="sound-delete" disabled>Delete sound</button>
   </div>
   <div id="thing-panel" class="region-panel" hidden>
+    <div class="pathing-head">Picked by a click and a box</div>
+    <div id="pick-kinds" class="object-random pick-kinds">
+      <button data-kind="0" data-tip="Doodads" data-more="A click and a box pick doodads (off: they're passed over, what's behind them is picked)"><i class="fa-solid fa-mountain-sun"></i></button>
+      <button data-kind="1" data-tip="Destructables" data-more="A click and a box pick destructables: trees, gates, bridges"><i class="fa-solid fa-tree"></i></button>
+      <button data-kind="2" data-tip="Units" data-more="A click and a box pick units (start locations too)"><i class="fa-solid fa-person"></i></button>
+      <button data-kind="3" data-tip="Items" data-more="A click and a box pick items"><i class="fa-solid fa-gem"></i></button>
+    </div>
+    <div class="pathing-head groups-head"><span>Groups</span><button type="button" id="group-new" data-tip="New Group" data-more="A group of the things picked: picked again by its name, however much stands around them. Kept in groups.bni beside wc3.bni, not in the map"><i class="fa-solid fa-plus"></i> New of picked</button></div>
+    <div id="group-list" class="group-list"></div>
     <span id="thing-hint" class="region-bounds"></span>
     <div id="thing-fields" class="camera-fields"></div>
     <div id="thing-lists" class="thing-lists"></div>
@@ -262,34 +271,57 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <button id="help-close" class="window-close" data-tip="Close" data-key="Esc"><i class="fa-solid fa-xmark"></i></button>
   <div class="help-head"><h2 id="help-title">Controls</h2></div>
   <dl class="help-keys">
+    <dt class="help-part">Picking (the Select tool)</dt><dd class="help-part"></dd>
     <dt>Click</dt><dd>Pick what's under it</dd>
-    <dt>Click again</dt><dd>The next thing at the same place, from the inner to the outer</dd>
-    <dt>Shift + click</dt><dd>Pick more</dd>
-    <dt>Drag</dt><dd>A box (of nothing picked, or with Shift); the things picked: move them</dd>
-    <dt>Alt + drag</dt><dd>Turn the things picked after the mouse (with Shift: by 15°); several: around their common centre, or each in place (chosen in the selection's window, I)</dd>
-    <dt>With Place, held</dt><dd>One at every free spot the mouse goes over</dd>
-    <dt>With Place, Shift</dt><dd>Doodads may go on others (the same dragging and pasting them)</dd>
-    <dt>I, double click</dt><dd>What's picked, in a window: one thing, or several moved, turned, scaled together</dd>
+    <dt>Click again</dt><dd>At the same place, the camera not moved: the next thing there, from the inner to the outer (the bar says 2 of 5 here)</dd>
+    <dt>Shift + click</dt><dd>Pick one more, or let one of those picked go</dd>
+    <dt>Drag</dt><dd>Of nothing picked: a box, what stands in it picked; of the things picked: move them</dd>
+    <dt>Shift + drag</dt><dd>A box, what's in it added to those picked</dd>
+    <dt>Picked by a click and a box</dt><dd>Doodads, destructables, units, items: each on or off in the Select tool's panel; off, a click passes over them to what's behind</dd>
+    <dt>I, double click</dt><dd>What's picked, in a window: one thing (where, facing, scale, its type in the object editor), or several moved, turned, scaled together by numbers (what's typed is added to each)</dd>
+    <dt>Esc</dt><dd>Close this window, or the selection's</dd>
+    <dt class="help-part">The things picked</dt><dd class="help-part"></dd>
+    <dt>Alt + drag</dt><dd>Turn them after the mouse (with Shift: by 15°)</dd>
     <dt>Q / E</dt><dd>Turn them by 15°</dd>
+    <dt>Several turned and scaled</dt><dd>Around their common centre (a building of many pieces turned as one, the pieces moving round it), or each in place: the choice in the selection's window (I), kept</dd>
     <dt>Delete</dt><dd>Delete them</dd>
-    <dt>Ctrl + C / X / V</dt><dd>Copy, cut, paste</dd>
-    <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>Undo, redo</dd>
-    <dt>Ctrl + S</dt><dd>Save</dd>
+    <dt>Ctrl + C / X / V</dt><dd>Copy, cut; paste under the mouse, each as far from it as from their middle, and the pasted ones picked</dd>
+    <dt>Ctrl + Shift + V</dt><dd>Paste, doodads on other doodads</dd>
+    <dt>Moved, pasted</dt><dd>What has a pathing texture on the grid; doodads on what's walked on under them (stairs, bridges), as high over it as before</dd>
+    <dt class="help-part">Groups</dt><dd class="help-part"></dd>
+    <dt>New of picked</dt><dd>A group of the things picked (the Select tool's panel): picked again by one click, however much stands around them</dd>
+    <dt>A group's name</dt><dd>Select: its things picked, to move, turn around their centre, copy, delete</dd>
+    <dt>+ / −</dt><dd>The things picked added to it, taken out of it (they stay on the map)</dd>
+    <dt>Double click, pen</dt><dd>Rename it</dd>
+    <dt>Bin, twice</dt><dd>Delete the group: its things stay on the map</dd>
+    <dt>Kept</dt><dd>In groups.bni beside wc3.bni (not in the map), at once, no Save; by the things' numbers: a thing deleted and brought back by undo is in it again</dd>
+    <dt class="help-part">Placing (the Place tool)</dt><dd class="help-part"></dd>
+    <dt>Click</dt><dd>One of the type picked in the palette</dd>
+    <dt>Held</dt><dd>One at every free spot the mouse goes over</dd>
+    <dt>Shift</dt><dd>Doodads may go on others (dragging and pasting them too)</dd>
+    <dt>Under the mouse</dt><dd>What it would cover: green, room for it; red, none</dd>
+    <dt>J</dt><dd>Collisions off: what's placed, moved or pasted may stand on anything (on the grid still)</dd>
+    <dt class="help-part">Brushes</dt><dd class="help-part"></dd>
+    <dt>− / =</dt><dd>Smaller or larger brush</dd>
+    <dt>A stroke</dt><dd>One undo, however long</dd>
+    <dt class="help-part">The view</dt><dd class="help-part"></dd>
     <dt>Right drag</dt><dd>Move the view</dd>
-    <dt>Ctrl + right drag</dt><dd>Turn the view</dd>
+    <dt>Ctrl + right drag, middle drag</dt><dd>Turn the view</dd>
     <dt>Wheel, pinch</dt><dd>Zoom (Ctrl + two fingers too)</dd>
     <dt>Two fingers</dt><dd>Move the view (trackpad; the setting wc3.view.scroll)</dd>
     <dt>Alt + two fingers</dt><dd>Turn the view</dd>
     <dt>W A S D, arrows</dt><dd>Move the view</dd>
     <dt>Page Up / Page Down</dt><dd>Raise or lower the camera</dd>
-    <dt>− / =</dt><dd>Smaller or larger brush</dd>
-    <dt>G</dt><dd>The grid</dd>
     <dt>Home</dt><dd>All of the map</dd>
     <dt>Ctrl + Shift + C</dt><dd>The game's view of the same place: its angle, turn and distance</dd>
-    <dt>P O R C B M N K H L F T</dt><dd>The layers over the map (the buttons above)</dd>
-    <dt>J</dt><dd>Collisions: off, what's placed, moved or pasted may stand on anything (on the grid still)</dd>
     <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
-  </dl>
+    <dt>Minimap</dt><dd>Left button held: the camera there; right drag: the minimap moved about the view</dd>
+    <dt>G</dt><dd>The grid</dd>
+    <dt>P O R C B M I N K H L J F T V</dt><dd>The layers over the map (the buttons above; hover one for what it is)</dd>
+    <dt class="help-part">The map</dt><dd class="help-part"></dd>
+    <dt>Ctrl + Z / Ctrl + Shift + Z, Ctrl + Y</dt><dd>Undo, redo</dd>
+    <dt>Ctrl + S</dt><dd>Save</dd>
+    <dt>F1</dt><dd>This window</dd>
 </div></div>
 <script type="application/json" id="view-state">${JSON.stringify(view ?? {}).replace(/</g, '\\u003c')}</script>
 <script nonce="${nonce}" src="${asset('protocol.js')}"></script>
@@ -646,6 +678,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 else editor.constants = msg.constants
             } else if (msg.type === 'pasted') {
                 editor.pasted = msg.pasted
+            } else if (msg.type === 'help') {
+                editor.help = msg.open
+            } else if (msg.type === 'groups') {
+                editor.groups = msg.groups
             } else if (msg.type === 'mapFound') {
                 editor.mapFound = msg.mapFound
             } else if (msg.type === 'mapPick') {
@@ -765,6 +801,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         // Ctrl+Shift+C, as World Editor's: a command, as VS Code gives the
         // key to its external terminal otherwise.
         commands.registerCommand('wc3.editor.gameView', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'gameView'})),
+        // F1 in the editor: its controls, not VS Code's command palette (a key the page has goes on to VS Code too).
+        commands.registerCommand('wc3.editor.controls', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'controls'})),
         // An object by its id (a link on a rawcode in code): the World
         // Editor of the file's project opened, its object editor showing
         // the object, of the first of `kinds` (unit, item ...; none: any)

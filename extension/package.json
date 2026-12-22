@@ -369,6 +369,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.editor.controls",
+        "title": "World Editor: Controls",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.editors.refresh",
         "title": "Refresh",
         "category": "WC3",
@@ -721,6 +726,10 @@
         },
         {
           "command": "wc3.editor.gameView",
+          "when": "activeWebviewPanelId == wc3.worldEditor"
+        },
+        {
+          "command": "wc3.editor.controls",
           "when": "activeWebviewPanelId == wc3.worldEditor"
         },
         {
@@ -2672,6 +2681,11 @@
         "command": "wc3.editor.gameView",
         "key": "ctrl+shift+c",
         "mac": "cmd+shift+c",
+        "when": "activeWebviewPanelId == wc3.worldEditor"
+      },
+      {
+        "command": "wc3.editor.controls",
+        "key": "f1",
         "when": "activeWebviewPanelId == wc3.worldEditor"
       },
       {

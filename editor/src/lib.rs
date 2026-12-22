@@ -19,6 +19,7 @@ pub mod edit;
 pub mod extents;
 pub mod console;
 pub mod frames;
+pub mod groups;
 pub mod light;
 pub mod lock;
 pub mod minimap;
@@ -256,8 +257,8 @@ impl Editor {
                     }
                 }
             }
-            ClientMsg::Pick { origin, dir, helpers, after, pose } => {
-                let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after)).unwrap_or_default();
+            ClientMsg::Pick { origin, dir, helpers, after, pose, kinds } => {
+                let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after, kinds)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
             ClientMsg::PlaceSpot { meet, kind, id, origin, dir } => {
@@ -302,6 +303,7 @@ impl Editor {
                     ClientMsg::GroupMove { start, things, origin, dir, meet } => s.group_move(start, &things, origin, dir, meet),
                     ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
+                    ClientMsg::GroupEdit { op, group, name, things } => s.group_edit_named(op, group, &name, &things),
                     ClientMsg::ObjectExport { kind, path } => s.objects_export(kind, &path),
                     ClientMsg::ObjectImport { kind, path } => s.objects_import(kind, &path),
                     ClientMsg::PathingExport { path } => s.pathing_export(&path),

@@ -73,6 +73,8 @@ const EditorProtocol = (() => {
         PATHING_IMPORT: 62,
         PASTED: 159,
         PLACE_SPOT: 64,
+        GROUP_EDIT: 65,
+        GROUPS: 164,
         FOOTPRINTS: 162,
         SPOT: 163,
         MAP_FOUND: 158,
@@ -228,14 +230,15 @@ const EditorProtocol = (() => {
 
     const encode = {
         hello: () => new Writer().frame(KIND.HELLO),
-        /** A ray from the camera: origin and direction (cells, layers); `pose`: how things are drawn (`writePose`); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first. */
-        pick(origin, dir, pose, helpers, after = null) {
+        /** A ray from the camera: origin and direction (cells, layers); `pose`: how things are drawn (`writePose`); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first; `kinds`: the kinds it picks (bits: 1 doodads, 2 destructables, 4 units, 8 items). */
+        pick(origin, dir, pose, helpers, after = null, kinds = 15) {
             const w = new Writer()
             for (const v of [...origin, ...dir]) w.f32(v)
             w.u8((helpers ? 1 : 0) | (after ? 2 : 0))
             w.u8(after?.file ?? 0)
             w.u32(after?.index ?? 0)
             writePose(w, pose)
+            w.u8(kinds)
             return w.frame(KIND.PICK)
         },
         /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), shape ('circle' | 'square' | 'diamond')}. */
@@ -465,6 +468,15 @@ const EditorProtocol = (() => {
             const w = new Writer()
             writeThings(w, things)
             return w.frame(KIND.GROUP_DELETE)
+        },
+        /** A group of things changed (`op`: 0 a new one of `things` named `name`, 1 `things` added to group `group`, 2 taken out, 3 renamed `name`, 4 deleted). */
+        groupEdit(op, group, name, things) {
+            const w = new Writer()
+            w.u8(op)
+            w.u32(group)
+            w.string(name)
+            writeThings(w, things)
+            return w.frame(KIND.GROUP_EDIT)
         },
         /** The thing copied placed anew where the ray meets the ground. */
         paste(origin, dir, meet) {
@@ -699,6 +711,8 @@ const EditorProtocol = (() => {
             }
             case KIND.SPOT:
                 return {kind: 'spot', x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32(), cells: r.bytes(), why: r.string()}
+            case KIND.GROUPS:
+                return {kind: 'groups', groups: r.list(r => ({name: r.string(), things: r.list(r => ({file: r.u8(), index: r.u32()})), missing: r.u32()}))}
             case KIND.PASTED:
                 return {kind: 'pasted', things: r.list(r => ({file: r.u8(), index: r.u32()}))}
             case KIND.MAP_FOUND:

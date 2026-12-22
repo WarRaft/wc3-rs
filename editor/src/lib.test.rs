@@ -40,13 +40,14 @@ fn hello_is_answered_with_the_map_each_time() {
             ServerMsg::Sounds(_) => "sounds",
             ServerMsg::Follow(_) => "follow",
             ServerMsg::Light(_) => "light",
+            ServerMsg::Groups(_) => "groups",
             ServerMsg::Terrain(t) if t.width == 3 => "terrain",
             _ => "?",
         })
         .collect();
     assert_eq!(kinds, [
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state",
     ]);
 }
 
@@ -60,6 +61,6 @@ fn a_map_that_cant_open_is_an_error_message() {
 #[test]
 fn a_pick_before_the_map_is_open_meets_nothing() {
     let dir = TestDir::new("serve-pick");
-    let msgs = answers(dir.path(), &ClientMsg::Pick { origin: [0.0; 3], dir: [0.0, 0.0, -1.0], helpers: true, after: None, pose: Default::default() }.encode());
+    let msgs = answers(dir.path(), &ClientMsg::Pick { origin: [0.0; 3], dir: [0.0, 0.0, -1.0], helpers: true, after: None, pose: Default::default(), kinds: 15 }.encode());
     assert_eq!(msgs, [ServerMsg::Picked(protocol::PickedMsg::default())]);
 }
