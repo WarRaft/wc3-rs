@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['tool-strip']
+const CURRENT = ['hide-kinds']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,43 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'hide-kinds', editor: true, run: async () => {
+            log('Ctrl+D and Ctrl+U: doodads (destructables too) and units (items too) hidden and not picked, their pathing still drawn')
+            const page = m => we.panel.webview.postMessage(m)
+            const key = args => vscode.commands.executeCommand('wc3.editor.key', args)
+            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
+            await sleep(1500)
+            await until(() => { page({type: 'drawnKinds'}); return we.drawnKinds?.drawn > 0 }, `things drawn: ${JSON.stringify(we.drawnKinds)}`)
+            const all = we.drawnKinds.drawn
+            await key({what: 'layer', value: 'units'})
+            await until(() => we.drawnKinds?.units === false, 'Ctrl+U: units hidden')
+            const noUnits = we.drawnKinds.drawn
+            await key({what: 'layer', value: 'doodads'})
+            await until(() => we.drawnKinds?.doodads === false, 'Ctrl+D: doodads hidden')
+            const none = we.drawnKinds.drawn
+            log(`  drawn: ${all}, units hidden ${noUnits}, doodads too ${none}`)
+            check(all > noUnits && noUnits > none, 'fewer drawn each time')
+            // The pathing on: the doodads' still there.
+            if (!we.drawnKinds.pathing) page({type: 'mouse', events: [['click', 0, 0]], on: '[data-show="pathing"]'})
+            await until(() => we.drawnKinds?.pathing, 'the pathing shown')
+            await sleep(800)
+            await shot('hidden-pathing-kept')
+            // A box over all of the view: nothing picked.
+            page({type: 'tool', tool: 'select'})
+            page({type: 'mouse', events: [['mousedown', -0.9, 0.9], ['mousemove', 0, 0], ['mousemove', 0.9, -0.9], ['mouseup', 0.9, -0.9]]})
+            await sleep(800)
+            check(!we.picked || !/\d+ (things|doodads|units)/.test(we.picked), `none picked: ${we.picked}`)
+            // Placing a doodad shows them again.
+            page({type: 'tool', tool: 'place'})
+            await key({what: 'tool', value: 'select'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#tool-strip [data-tool="place"][data-kind="0"]'})
+            await until(() => we.drawnKinds?.doodads === true, 'placing doodads shows them')
+            await key({what: 'layer', value: 'units'})
+            await until(() => we.drawnKinds?.units === true && we.drawnKinds.drawn === all, 'all drawn again')
+            page({type: 'mouse', events: [['click', 0, 0]], on: '[data-show="pathing"]'})
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            check(true, 'shown again')
+        }},
         {name: 'tool-strip', editor: true, run: async () => {
             log('The tools on a strip under the bar (the cursor first, a button a kind to place), World Editor\'s keys, brushes saved beside wc3.bni and taken by their number keys')
             const page = m => we.panel.webview.postMessage(m)

@@ -35,7 +35,7 @@
     if (gl && !shaderError) light.lamps = new EditorLight.Lamps(gl)
     /** The models' lights anew: where they stand, or the ground, changed. */
     function setLamps() {
-        if (objects && terrain?.terrain) light.lamps?.set(objects.models, objects.instanceData ?? [], EditorObjects.INSTANCE, terrain.terrain, (x, y) => terrain.heightAt(x, y))
+        if (objects && terrain?.terrain) light.lamps?.set(objects.models, (objects.instanceData ?? []).map(d => objects.shown(d)), EditorObjects.INSTANCE, terrain.terrain, (x, y) => terrain.heightAt(x, y))
     }
     /** Where the camera was before `focusEffect`. */
     let focusedFrom = null
@@ -221,7 +221,7 @@
         // Clicked again: as it was at the first click, though all moves.
         if (!after) lastPick = {nx, ny, camera: cameraNow(), time: drawnTime}
         pickAdds = adds
-        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after, show.pickKinds))
+        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after, show.pickKinds & shownKinds()))
     }
     canvas.addEventListener('mousedown', e => {
         if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
@@ -395,6 +395,8 @@
     const TOGGLES = [
         {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm)'},
         {key: 'destructables', label: 'Destructables', icon: 'tree', code: 'KeyO', title: 'The destructables\' pathing over it, as the game lays it (not in war3map.wpm): blockers, a bridge\'s deck walked on'},
+        {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: 'Ctrl+D', title: 'Doodads and destructables drawn (hidden: not picked either); their pathing stays, as the terrain\'s'},
+        {key: 'units', label: 'Units', icon: 'person', keys: 'Ctrl+U', title: 'Units and items drawn (hidden: not picked either)'},
         {key: 'regions', label: 'Regions', icon: 'vector-square', keys: 'Ctrl+R'},
         {key: 'cameras', label: 'Cameras', icon: 'video', keys: 'Ctrl+M'},
         {key: 'bounds', label: 'Bounds', icon: 'expand', code: 'KeyB', title: 'The camera\'s bounds and the playable area'},
@@ -417,7 +419,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -425,13 +427,19 @@
     let selectionAt = saved.selectionAt && Number.isFinite(saved.selectionAt.x) && Number.isFinite(saved.selectionAt.y) ? saved.selectionAt : null
     /** How what's placed or moved meets what stands there (`pathing::Meet`): 0 not on it, 1 Shift held, 2 Collisions off. */
     const meets = shift => !show.collisions ? 2 : shift ? 1 : 0
+    /** The kinds drawn, a bit each (hidden ones aren't picked). */
+    const shownKinds = () => (show.doodads === false ? 0 : 3) | (show.units === false ? 0 : 12)
     /** The selection's window filled, once the page has all it shows. */
     let selectionShown = () => {}
     const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt}})
     const toggles = $('toggles')
+    /** How many things are drawn, which kinds shown: for the tests. */
+    const reportDrawn = () => vscode.postMessage({type: 'drawnKinds', drawn: objects?.models.reduce((n, m) => n + (m.instances ?? 0), 0) ?? 0, doodads: show.doodads, units: show.units, pathing: show.pathing})
     function applyShow() {
         if (terrain) terrain.show = {pathing: show.pathing, regions: show.regions, destructables: show.destructables}
         if (objects) {
+            if (objects.setHidden((show.doodads ? 0 : 3) | (show.units ? 0 : 12))) setLamps()
+            reportDrawn()
             objects.animate = show.animate
             objects.helpers = show.helpers
         }
@@ -689,7 +697,11 @@
         for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) b.classList.toggle('on', b.dataset.shape === brush.shape)
         $('pathing-size').value = String(brush.pathingSize)
         if (document.activeElement !== $('pathing-size-num')) $('pathing-size-num').value = String(brush.pathingSize)
-        // A tool of a layer shows the layer.
+        // A tool of a layer shows the layer (placing, its kind's things).
+        if (brush.tool === 'place' && !show[placing.kind < 2 ? 'doodads' : 'units']) {
+            show[placing.kind < 2 ? 'doodads' : 'units'] = true
+            applyShow()
+        }
         if ((pathing && !show.pathing) || (brush.tool === 'regions' && !show.regions) || (brush.tool === 'cameras' && !show.cameras)) {
             if (pathing) show.pathing = true
             else if (brush.tool === 'regions') show.regions = true
@@ -1908,7 +1920,7 @@
         if (!objects) return
         const r = canvas.getBoundingClientRect()
         // Of the kinds the filter lets through.
-        const inside = objects.inside(camera.matrix(r.width / r.height), box).filter(t => show.pickKinds & (1 << t.kind)).map(({file, index}) => ({file, index}))
+        const inside = objects.inside(camera.matrix(r.width / r.height), box).filter(t => show.pickKinds & shownKinds() & (1 << t.kind)).map(({file, index}) => ({file, index}))
         const had = adds ? picks() : []
         const key = t => `${t.file}:${t.index}`
         const seen = new Set(had.map(key))
@@ -3205,6 +3217,8 @@
                     sel.onchange()
                 }
             } else row?.children[msg.control]?.click()
+        } else if (msg.type === 'drawnKinds') {
+            reportDrawn()
         } else if (msg.type === 'editorKey') {
             // World Editor's keys VS Code has (package.json gives them here):
             // a layer shown or hidden, the brush's size, Test Map, a window, a tool.

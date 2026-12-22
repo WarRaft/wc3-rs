@@ -3102,6 +3102,11 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Ctrl+F9 Test Map, F4 triggers, F5 sounds, F6 the object editor (the
   Ctrl and F ones bound in package.json over the editor: VS Code has them).
   WASD no longer moves the view (World Editor's letters; the arrows do).
+- **Doodads and units hidden** (e2e `hide-kinds`): Ctrl+D doodads with
+  destructables, Ctrl+U units with items (World Editor's), a layer button
+  each: not drawn (`Objects::setHidden` leaves them out of the instance
+  buffers, their lights too), not picked by a click or a box; their pathing
+  is the terrain's overlays, drawn all the same. Placing a kind shows it.
 - **Fixes after the landscaper's try** (e2e `editor-fixes`): Esc lets any
   tool go (Select); the facing dial, Q/E and Alt+drag turned nothing (the
   page's `groupShift` sent no `one`: NaN, refused); the object editor's

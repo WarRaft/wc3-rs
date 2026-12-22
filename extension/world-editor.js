@@ -371,6 +371,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>G</dt><dd>The grid</dd>
     <dt>P O B I N K S L J F C</dt><dd>The layers over the map (the buttons above; hover one for what it is)</dd>
     <dt>Ctrl + R / Ctrl + M</dt><dd>The regions / the cameras shown or hidden</dd>
+    <dt>Ctrl + D / Ctrl + U</dt><dd>Doodads and destructables / units and items shown or hidden (World Editor's); hidden, not picked, their pathing still drawn; placing a kind shows it again</dd>
     <dt class="help-part">The map</dt><dd class="help-part"></dd>
     <dt>Ctrl + Z / Ctrl + Shift + Z, Ctrl + Y</dt><dd>Undo, redo</dd>
     <dt>Ctrl + S</dt><dd>Save</dd>
@@ -740,6 +741,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
             } else if (msg.type === 'tool') {
                 editor.tool = msg.tool
                 editor.toolAt = msg
+            } else if (msg.type === 'drawnKinds') {
+                editor.drawnKinds = msg
             } else if (msg.type === 'brushes') {
                 editor.brushes = msg.brushes
             } else if (msg.type === 'ghost') {

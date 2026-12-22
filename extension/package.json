@@ -2724,6 +2724,26 @@
       },
       {
         "command": "wc3.editor.key",
+        "key": "ctrl+d",
+        "mac": "cmd+d",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "layer",
+          "value": "doodads"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+u",
+        "mac": "cmd+u",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "layer",
+          "value": "units"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
         "key": "ctrl+m",
         "mac": "cmd+m",
         "when": "activeWebviewPanelId == wc3.worldEditor",

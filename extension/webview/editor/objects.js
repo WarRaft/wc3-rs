@@ -434,6 +434,25 @@ void main() {
             this.particles.set(msg, this.models.map(m => m.instanceBuffer))
         }
 
+        /** The kinds not drawn (a bit each: 0 doodads, 1 destructables, 2 units, 3 items); their pathing is the terrain's, drawn all the same. */
+        setHidden(mask) {
+            if (mask === (this.hiddenKinds ?? 0)) return false
+            this.hiddenKinds = mask
+            ;(this.instanceData ?? []).forEach((_, i) => this.upload(i))
+            return true
+        }
+
+        /** `data`'s instances but the kinds hidden (their click helpers too). */
+        shown(data) {
+            if (!this.hiddenKinds || !data.length) return data
+            const kept = []
+            for (let at = 0; at < data.length; at += INSTANCE) if (!(this.hiddenKinds & (1 << (data[at + 13] % 4)))) kept.push(data.subarray(at, at + INSTANCE))
+            if (kept.length * INSTANCE === data.length) return data
+            const out = new Float32Array(kept.length * INSTANCE)
+            kept.forEach((k, j) => out.set(k, j * INSTANCE))
+            return out
+        }
+
         /** Where every model stands: a list, a model each, of its instances. */
         setInstances(list) {
             this.instanceData = list
@@ -453,7 +472,7 @@ void main() {
             const gl = this.gl
             const m = this.models[i]
             if (!m?.instanceBuffer) return
-            const data = this.instanceData?.[i] ?? new Float32Array(0)
+            const data = this.shown(this.instanceData?.[i] ?? new Float32Array(0))
             const ghost = this.ghosts?.get(i)
             let all = data
             if (ghost?.length) {
@@ -576,6 +595,7 @@ void main() {
                     if (w <= 0) continue
                     const cx = (mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12]) / w
                     const cy = (mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13]) / w
+                    if (this.hiddenKinds & (1 << (data[at + 13] % 4))) continue
                     if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) out.push({file: data[at + 13] % 4 < 2 ? 0 : 1, index: data[at + 14], kind: data[at + 13] % 4})
                 }
             }
