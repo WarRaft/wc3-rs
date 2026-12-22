@@ -190,6 +190,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
       <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
       <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
+      <button type="button" data-shape="mask" data-tip="Drawn" data-more="A shape drawn by cells (below): a click or drag paints, on a painted cell clears"><i class="fa-solid fa-table-cells"></i></button>
     </div>
     <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
   </div>
@@ -223,6 +224,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
       <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
       <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
+      <button type="button" data-shape="mask" data-tip="Drawn" data-more="A shape drawn by cells (below): a click or drag paints, on a painted cell clears"><i class="fa-solid fa-table-cells"></i></button>
     </div>
     <div class="pathing-files">
       <button type="button" id="pathing-import" data-tip="Import Pathing" data-more="Read pathing from a PNG, TGA or BMP picture (red no walking, green no flying, blue no building) or war3map.wpm"><i class="fa-solid fa-file-import"></i> Import…</button>
@@ -294,6 +296,11 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     </div>
     <div id="object-list" class="object-list"></div>
     <button id="object-hidden" class="object-hidden" hidden></button>
+  </div>
+  <div id="mask-panel" class="terrain-panel mask-panel" hidden>
+    <div class="pathing-head">The shape, by cells (north up)</div>
+    <div class="mask-row"><label>Cells <select id="mask-n"></select></label><button type="button" id="mask-clear">Clear</button><button type="button" id="mask-fill">Fill</button><button type="button" id="mask-invert">Invert</button></div>
+    <canvas id="mask-grid" class="mask-grid" width="256" height="256"></canvas>
   </div>
   <div class="region-panel brush-panel">
     <div class="pathing-head">Brushes saved</div>
@@ -383,6 +390,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Save brush, +</dt><dd>The tool and its settings kept under a name (a texture and its size, a cliff type, the pathing's types, a type to place and its player …): a button on the strip</dd>
     <dt>1 … 9</dt><dd>The brushes saved, in the list's order (↑ ↓ change it)</dd>
     <dt>Kept</dt><dd>In brushes.bni beside wc3.bni (not in the map), at once, no Save; double click a name: rename; the disk: set to what's picked now; bin twice: delete</dd>
+    <dt>The drawn shape (the grid button)</dt><dd>A brush of your own cells: paint them on the grid below (a click or drag; on a painted cell it clears), 1 to 16 across, stretched over the brush's size, every cell laid alike; terrain and pathing both; kept with a brush saved</dd>
     <dt>A stroke</dt><dd>One undo, however long; laid all along the way the mouse went, however quick; held still, laid again and again (the ground goes on rising, as World Editor's)</dd>
     <dt class="help-part">The view</dt><dd class="help-part"></dd>
     <dt>Right drag</dt><dd>Move the view</dd>

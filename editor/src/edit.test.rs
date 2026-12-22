@@ -10,7 +10,7 @@ fn flat(n: u32) -> Terrain {
 }
 
 fn brush(tool: Tool) -> Brush {
-    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: Shape::Circle }
+    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: Shape::Circle, mask: Vec::new() }
 }
 
 #[test]
@@ -346,4 +346,27 @@ fn pathing_brush_replace_add_remove_shapes_and_126a_amphibious_bit() {
     assert_eq!(count_of(Shape::Square), 49);
     assert_eq!(count_of(Shape::Circle), 29);
     assert_eq!(count_of(Shape::Diamond), 25);
+}
+
+#[test]
+fn a_brush_drawn_by_cells_lays_its_cells_alike_and_nothing_beside() {
+    // An L of 2 by 2 cells (rows from the south): the south-west three on.
+    let l = Brush { size: 4.0, shape: Shape::Mask, mask: vec![1, 1, 1, 0], ..brush(Tool::Raise) };
+    let mut t = flat(11);
+    let mut e = Edits::default();
+    e.apply(&mut t, 5.0, 5.0, &l, true).unwrap();
+    let h = |t: &Terrain, x: u32, y: u32| t.point(x, y).unwrap().height as i32 - 0x2000;
+    // Its cells (2 corners a cell: x 3..=4 west, 5..=7 east) raised alike; the north-east quarter not.
+    assert_eq!((h(&t, 3, 3), h(&t, 4, 4), h(&t, 6, 3), h(&t, 3, 6)), (512, 512, 512, 512));
+    assert_eq!(h(&t, 6, 6), 0, "the cell off");
+    assert_eq!(h(&t, 8, 5), 0, "out of the brush");
+    assert_eq!(l.reach(1.9, -1.9, 2.0), Some(0.0));
+    assert_eq!(l.reach(1.0, 1.0, 2.0), None);
+    // Drawn on the pathing: stretched over its n by n cells.
+    let mut p = wpm_rs::Pathing { version: 0, width: 16, height: 16, cells: vec![0; 256] };
+    e.end();
+    e.pathing(&mut p, 2.0, 2.0, &Brush { tool: Tool::PathingOn, size: 1.0, flags: wpm_rs::NO_BUILD, ..l.clone() }, true);
+    let on = |x: usize, y: usize| p.cells[y * 16 + x] & wpm_rs::NO_BUILD != 0;
+    assert!(on(6, 6) && on(9, 6) && on(6, 9), "three quarters");
+    assert!(!on(9, 9), "the north-east quarter");
 }

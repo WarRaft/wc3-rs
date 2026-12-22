@@ -20,7 +20,7 @@
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
 //! | `stamp` | `things` (else what's copied), `x`, `y`, `turn` (degrees), `meet` | copied and put with their middle there, turned: the stamp brush; the refs made |
-//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `shape`; `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
+//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
 //! | `brushes` | `op` (list, save, delete), `brush` (its name or place), `name`, `settings` (an object: `tool` and the rest, as `brush`'s or `place`'s) | the brushes saved (`brushes.bni`), the page's buttons and number keys |
 //! | `group` | `op` (new, add, remove, rename, delete), `group` (its name), `name`, `things` | the groups of things (`groups.bni`) |
 //! | `picture` | `scale` (pixels a corner), `things` (false: the ground alone) | the map from above, north up, what's placed as dots (doodads grey, destructables brown, units their player's colour, items yellow): a PNG's path |
@@ -484,6 +484,30 @@ fn brushes(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Valu
     Ok(brushes_list(s))
 }
 
+/// A drawn shape (`shape` mask): `mask`'s rows, the north first, `#`
+/// (or `x`, `1`) a cell on; its cells as the editor has them (rows from
+/// the south, square, 16 across at most). A string of rows: split by `/`.
+fn mask_of(c: &Value) -> Result<Vec<u8>, String> {
+    let rows: Vec<String> = match c.get("mask") {
+        None => return Ok(Vec::new()),
+        Some(Value::String(t)) => t.split('/').map(str::to_string).collect(),
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string).ok_or("`mask`: rows of text")).collect::<Result<_, _>>()?,
+        Some(_) => return Err("`mask`: rows of text, # a cell on".into()),
+    };
+    let n = rows.len().max(rows.iter().map(|r| r.chars().count()).max().unwrap_or(0));
+    if n == 0 || n > crate::edit::MASK_MAX {
+        return Err(format!("`mask`: 1 to {} cells across, not {n}", crate::edit::MASK_MAX));
+    }
+    let mut cells = vec![0u8; n * n];
+    for (k, row) in rows.iter().enumerate() {
+        let y = n - 1 - k;
+        for (x, ch) in row.chars().enumerate() {
+            cells[y * n + x] = u8::from(matches!(ch, '#' | 'x' | 'X' | '1'));
+        }
+    }
+    Ok(cells)
+}
+
 fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {
     use crate::edit::{Brush, Shape, Tool};
     let name = text(c, "tool").ok_or("`tool` is missing")?;
@@ -523,8 +547,10 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
         shape: match text(c, "shape") {
             Some("square") => Shape::Square,
             Some("diamond") => Shape::Diamond,
+            Some("mask") => Shape::Mask,
             _ => Shape::Circle,
         },
+        mask: mask_of(c)?,
     };
     let points: Vec<(f32, f32)> = match c.get("points").and_then(Value::as_array) {
         Some(list) => list

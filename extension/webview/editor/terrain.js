@@ -81,6 +81,8 @@ float shadowed(vec2 pos) {
 uniform bool u_grid;
 uniform vec4 u_brush;
 uniform ivec4 u_pathingBrush;
+uniform uint u_mask[16];
+uniform int u_maskN;
 vec3 drawBrush(vec3 c, vec2 pos) {
     if (u_pathingBrush.z > 0) {
         ivec2 cell = ivec2(floor(pos * 4.0));
@@ -90,8 +92,22 @@ vec3 drawBrush(vec3 c, vec2 pos) {
             float mid = float(n - 1) * 0.5;
             vec2 d = abs(vec2(rel) - vec2(mid));
             float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
-            if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+            if (u_pathingBrush.w == 3) {
+                ivec2 m = rel * u_maskN / n;
+                if (u_maskN > 0 && ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+            } else if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
         }
+    } else if (u_brush.z > 0.0 && u_brush.w > 2.5) {
+        // A drawn brush: its cells on tinted, its edge a square.
+        vec2 rel = (pos - u_brush.xy + u_brush.z) / (2.0 * u_brush.z);
+        if (all(greaterThanEqual(rel, vec2(0.0))) && all(lessThan(rel, vec2(1.0))) && u_maskN > 0) {
+            ivec2 m = ivec2(floor(rel * float(u_maskN)));
+            if (((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.2, 1.0, 0.4), 0.35);
+        }
+        vec2 off = abs(pos - u_brush.xy);
+        float dist = max(off.x, off.y);
+        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
+        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.6);
     } else if (u_brush.z > 0.0) {
         vec2 off = abs(pos - u_brush.xy);
         float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
@@ -228,6 +244,8 @@ float shadowed(vec2 pos) {
 }
 uniform vec4 u_brush;
 uniform ivec4 u_pathingBrush;
+uniform uint u_mask[16];
+uniform int u_maskN;
 vec3 drawBrush(vec3 c, vec2 pos) {
     if (u_pathingBrush.z > 0) {
         ivec2 cell = ivec2(floor(pos * 4.0));
@@ -237,8 +255,22 @@ vec3 drawBrush(vec3 c, vec2 pos) {
             float mid = float(n - 1) * 0.5;
             vec2 d = abs(vec2(rel) - vec2(mid));
             float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
-            if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+            if (u_pathingBrush.w == 3) {
+                ivec2 m = rel * u_maskN / n;
+                if (u_maskN > 0 && ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+            } else if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
         }
+    } else if (u_brush.z > 0.0 && u_brush.w > 2.5) {
+        // A drawn brush: its cells on tinted, its edge a square.
+        vec2 rel = (pos - u_brush.xy + u_brush.z) / (2.0 * u_brush.z);
+        if (all(greaterThanEqual(rel, vec2(0.0))) && all(lessThan(rel, vec2(1.0))) && u_maskN > 0) {
+            ivec2 m = ivec2(floor(rel * float(u_maskN)));
+            if (((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.2, 1.0, 0.4), 0.35);
+        }
+        vec2 off = abs(pos - u_brush.xy);
+        float dist = max(off.x, off.y);
+        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
+        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.6);
     } else if (u_brush.z > 0.0) {
         vec2 off = abs(pos - u_brush.xy);
         float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
@@ -507,6 +539,9 @@ void main() {
             this.brush = [0, 0, 0, 0]
             /** The pathing brush's grid cells: x0, y0, size (pathing cells), shape (0 circle, 1 square, 2 diamond); size 0 none. */
             this.pathingBrush = [0, 0, 0, 0]
+            /** A drawn brush's cells (`mask`: n, rows from the south, a byte each), as bits a row. */
+            this.maskRows = new Uint32Array(16)
+            this.maskN = 0
             this.vao = gl.createVertexArray()
             this.terrain = null
             this.layers = null
@@ -714,6 +749,13 @@ void main() {
             return null
         }
 
+        /** The drawn brush's cells (n by n bytes, rows from the south) for its outline on the ground. */
+        setMask(n, cells) {
+            this.maskN = n
+            this.maskRows.fill(0)
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (cells[y * n + x]) this.maskRows[y] |= 1 << x
+        }
+
         get ready() {
             return !!(this.terrain && this.layers)
         }
@@ -743,6 +785,8 @@ void main() {
             gl.uniform1i(g.uniforms.u_grid, this.grid ? 1 : 0)
             gl.uniform4fv(g.uniforms.u_brush, this.brush)
             gl.uniform4iv(g.uniforms.u_pathingBrush, this.pathingBrush)
+            gl.uniform1uiv(g.uniforms.u_mask, this.maskRows)
+            gl.uniform1i(g.uniforms.u_maskN, this.maskN)
             bind(0, gl.TEXTURE_2D, t.textures.heights, g.uniforms.u_heights)
             bind(1, gl.TEXTURE_2D, t.textures.ground, g.uniforms.u_ground)
             bind(2, gl.TEXTURE_2D, t.textures.tiles, g.uniforms.u_tiles)
@@ -761,6 +805,8 @@ void main() {
                 gl.uniform3fv(c.uniforms.u_light, LIGHT)
                 gl.uniform4fv(c.uniforms.u_brush, this.brush)
                 gl.uniform4iv(c.uniforms.u_pathingBrush, this.pathingBrush)
+                gl.uniform1uiv(c.uniforms.u_mask, this.maskRows)
+                gl.uniform1i(c.uniforms.u_maskN, this.maskN)
                 bind(0, gl.TEXTURE_2D, t.textures.ground, c.uniforms.u_ground)
                 bind(1, gl.TEXTURE_2D_ARRAY, this.cliffTextures, c.uniforms.u_cliffs)
                 this.bindOverlays(c)

@@ -107,6 +107,8 @@ pub enum Shape {
     Circle = 0,
     Square = 1,
     Diamond = 2,
+    /// Drawn by cells (`Brush::mask`), stretched over its size.
+    Mask = 3,
 }
 
 impl Shape {
@@ -114,6 +116,7 @@ impl Shape {
         match b {
             1 => Shape::Square,
             2 => Shape::Diamond,
+            3 => Shape::Mask,
             _ => Shape::Circle,
         }
     }
@@ -124,6 +127,8 @@ impl Shape {
             Shape::Circle => (dx * dx + dy * dy).sqrt(),
             Shape::Square => dx.abs().max(dy.abs()),
             Shape::Diamond => dx.abs() + dy.abs(),
+            // (A drawn one's reach is `Brush::reach`'s; as wide as a square.)
+            Shape::Mask => dx.abs().max(dy.abs()),
         }
     }
 }
@@ -147,13 +152,35 @@ pub struct Brush {
     pub variation: i32,
     /// Its shape, `size` across.
     pub shape: Shape,
+    /// A drawn shape's cells (`Shape::Mask`): `n` by `n`, a byte each (0
+    /// off), rows from the south; empty: none drawn.
+    pub mask: Vec<u8>,
 }
+
+/// The most cells a drawn brush is across.
+pub const MASK_MAX: usize = 16;
 
 impl Brush {
     /// How far `(dx, dy)` is from the brush's middle, by its shape: a
     /// circle's distance, a square's larger of the two, a diamond's sum.
     pub fn distance(&self, dx: f32, dy: f32) -> f32 {
         self.shape.distance(dx, dy)
+    }
+
+    /// How far `(dx, dy)` is from the middle if the brush (`r` from its
+    /// middle to its edge) reaches it: a drawn one's cells all as the
+    /// middle (laid alike), the rest by their shape.
+    pub fn reach(&self, dx: f32, dy: f32, r: f32) -> Option<f32> {
+        if self.shape != Shape::Mask {
+            let d = self.distance(dx, dy);
+            return (d <= r).then_some(d);
+        }
+        let n = (self.mask.len() as f64).sqrt() as usize;
+        if n == 0 || n * n != self.mask.len() || dx.abs() > r || dy.abs() > r {
+            return None;
+        }
+        let cell = |v: f32| (((v + r) / (2.0 * r).max(1e-6) * n as f32).floor() as usize).min(n - 1);
+        (self.mask[cell(dy) * n + cell(dx)] != 0).then_some(0.0)
     }
 }
 
@@ -390,7 +417,7 @@ impl Edits {
             // The cells whose middle is under the brush.
             for py in y0..h - 1 {
                 for px in x0..w - 1 {
-                    if py > y1 || px > x1 || brush.distance(px as f32 + 0.5 - x, py as f32 + 0.5 - y) > r {
+                    if py > y1 || px > x1 || brush.reach(px as f32 + 0.5 - x, py as f32 + 0.5 - y, r).is_none() {
                         continue;
                     }
                     t.points[at(px, py)].set_boundary(v, brush.tool == Tool::BoundaryOn);
@@ -404,7 +431,7 @@ impl Edits {
             // brush's middle.
             for py in y0..=y1 {
                 for px in x0..=x1 {
-                    if brush.distance(px as f32 - x, py as f32 - y) > r {
+                    if brush.reach(px as f32 - x, py as f32 - y, r).is_none() {
                         continue;
                     }
                     let sign = |d: f32| if d > 0.0 { 1 } else if d < 0.0 { -1 } else { 0 };
@@ -416,10 +443,7 @@ impl Edits {
         }
         for py in y0..=y1 {
             for px in x0..=x1 {
-                let d = brush.distance(px as f32 - x, py as f32 - y);
-                if d > r {
-                    continue;
-                }
+                let Some(d) = brush.reach(px as f32 - x, py as f32 - y, r) else { continue };
                 let falloff = 0.5 + 0.5 * (std::f32::consts::PI * d / r).cos();
                 let i = at(px, py);
                 let p = &mut t.points[i];
@@ -599,7 +623,14 @@ impl Edits {
                 if px < 0 || px >= w {
                     continue;
                 }
-                if brush.distance(i as f32 - c, j as f32 - c) > limit {
+                // A drawn shape stretched over the n by n cells; the rest by theirs.
+                let off = if brush.shape == Shape::Mask {
+                    let m = (brush.mask.len() as f64).sqrt() as i64;
+                    m == 0 || m * m != brush.mask.len() as i64 || brush.mask[((j * m / n) * m + i * m / n) as usize] == 0
+                } else {
+                    brush.distance(i as f32 - c, j as f32 - c) > limit
+                };
+                if off {
                     continue;
                 }
                 let cell = &mut p.cells[(py * w + px) as usize];

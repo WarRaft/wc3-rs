@@ -259,8 +259,12 @@ const EditorProtocol = (() => {
             w.u32(brush.cliff ?? -1)
             w.u8(brush.flags ?? 0)
             w.u32(brush.variation ?? -1)
-            const shape = brush.shape === 'diamond' ? 2 : brush.shape === 'square' ? 1 : 0
+            const shape = brush.shape === 'mask' ? 3 : brush.shape === 'diamond' ? 2 : brush.shape === 'square' ? 1 : 0
             w.u8(shape)
+            // A drawn shape's cells: n, n × n bytes, rows from the south.
+            const n = shape === 3 ? brush.mask?.n ?? 0 : 0
+            w.u8(n)
+            for (let i = 0; i < n * n; i++) w.u8(brush.mask.cells[i] ? 1 : 0)
             return w.frame(KIND.BRUSH)
         },
         strokeEnd: () => new Writer().frame(KIND.STROKE_END),

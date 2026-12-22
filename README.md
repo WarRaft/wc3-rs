@@ -3109,6 +3109,14 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   a slider, shape buttons). A stroke laid along the way the mouse went (a
   step a quarter of the brush on, toward the mouse, the rest when the
   button is let go), the 50 ms tick laying it again where the mouse stays.
+- **A brush drawn by cells** (e2e `mask-brush`): the fourth shape, a grid
+  of 1 to 16 cells across painted in the terrain window, stretched over the
+  brush's size (`Shape::Mask`, `Brush::mask`, rows from the south; on the
+  wire `u8` n and n × n bytes); its cells laid alike, no falloff (`Brush::reach`);
+  the pathing brush stretches it over its n by n cells; shown on the ground
+  by the shader (`u_mask`, a row a `uint`); saved in brushes.bni as
+  `mask=` rows, the north first, `#` on, `/` between (the `brush` command
+  and `w3e_brush` take the same).
 - **Doodads and units hidden** (e2e `hide-kinds`): Ctrl+D doodads with
   destructables, Ctrl+U units with items (World Editor's), a layer button
   each: not drawn (`Objects::setHidden` leaves them out of the instance

@@ -644,7 +644,12 @@
     const savedBrush = vscode.getState()?.brush ?? {}
     const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...savedBrush}
     if (isPathing(brush.tool)) brush.pathingOp = brush.tool
-    const shapeCode = s => s === 'diamond' ? 2 : s === 'square' ? 1 : 0
+    const shapeCode = s => s === 'mask' ? 3 : s === 'diamond' ? 2 : s === 'square' ? 1 : 0
+    // The drawn shape: n by n cells, rows from the south (a circle at first).
+    if (!brush.mask || !(brush.mask.n >= 1 && brush.mask.n <= 16) || brush.mask.cells?.length !== brush.mask.n ** 2) {
+        const n = 8
+        brush.mask = {n, cells: Array.from({length: n * n}, (_, i) => Math.hypot(i % n - (n - 1) / 2, Math.floor(i / n) - (n - 1) / 2) <= n / 2 ? 1 : 0)}
+    }
     const wireBrush = () => ({...brush, size: isPathing(brush.tool) ? brush.pathingSize / 4 : brush.size, shape: brush.shape})
     // The pathing grid last sent (for the status bar and the tests).
     let lastPathing = null
@@ -700,6 +705,9 @@
         for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) b.classList.toggle('on', (brush.flags & Number(b.dataset.flag)) !== 0)
         for (const b of $('pathing-sizes').querySelectorAll('[data-size]')) b.classList.toggle('on', Number(b.dataset.size) === brush.pathingSize)
         for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) b.classList.toggle('on', b.dataset.shape === brush.shape)
+        $('mask-panel').hidden = brush.shape !== 'mask' || !(pathing || TERRAIN_TOOLS.includes(brush.tool))
+        if (!$('mask-panel').hidden) drawMask()
+        terrain?.setMask(brush.mask.n, brush.mask.cells)
         $('pathing-size').value = String(brush.pathingSize)
         if (document.activeElement !== $('pathing-size-num')) $('pathing-size-num').value = String(brush.pathingSize)
         // A tool of a layer shows the layer (placing, its kind's things).
@@ -788,6 +796,94 @@
             refreshBrushOverlay()
         }
     }
+    // The drawn shape's grid: a click or drag paints (on a painted cell,
+    // clears), north up; its size 1 to 16 cells across, stretched over the brush.
+    $('mask-n').replaceChildren(...Array.from({length: 16}, (_, i) => Object.assign(document.createElement('option'), {value: i + 1, textContent: `${i + 1} × ${i + 1}`})))
+    function drawMask() {
+        const c = $('mask-grid')
+        const g = c.getContext('2d')
+        const {n, cells} = brush.mask
+        const k = c.width / n
+        $('mask-n').value = String(n)
+        g.fillStyle = '#1e1e1e'
+        g.fillRect(0, 0, c.width, c.height)
+        for (let y = 0; y < n; y++) {
+            for (let x = 0; x < n; x++) {
+                if (cells[y * n + x]) {
+                    g.fillStyle = '#3aa0d8'
+                    g.fillRect(x * k + 1, (n - 1 - y) * k + 1, k - 2, k - 2)
+                }
+            }
+        }
+        g.strokeStyle = 'rgba(255,255,255,.15)'
+        for (let i = 0; i <= n; i++) {
+            g.beginPath(); g.moveTo(i * k, 0); g.lineTo(i * k, c.height); g.stroke()
+            g.beginPath(); g.moveTo(0, i * k); g.lineTo(c.width, i * k); g.stroke()
+        }
+    }
+    const maskChanged = () => {
+        keep()
+        terrain?.setMask(brush.mask.n, brush.mask.cells)
+        drawMask()
+        showBrushes()
+        refreshBrushOverlay()
+    }
+    let maskPaint = null
+    let maskLast = null
+    const maskAt = e => {
+        const r = $('mask-grid').getBoundingClientRect()
+        const n = brush.mask.n
+        return [(e.clientX - r.left) / r.width * n, n - (e.clientY - r.top) / r.height * n]
+    }
+    // The cells under the way from a to b (however quick the mouse went).
+    const maskLine = (a, b) => {
+        const n = brush.mask.n
+        const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 4))
+        let changed = false
+        for (let k = 0; k <= steps; k++) {
+            const x = Math.floor(a[0] + (b[0] - a[0]) * k / steps)
+            const y = Math.floor(a[1] + (b[1] - a[1]) * k / steps)
+            if (x < 0 || y < 0 || x >= n || y >= n || brush.mask.cells[y * n + x] === maskPaint) continue
+            brush.mask.cells[y * n + x] = maskPaint
+            changed = true
+        }
+        if (changed) maskChanged()
+    }
+    $('mask-grid').addEventListener('mousedown', e => {
+        const p = maskAt(e)
+        const n = brush.mask.n
+        const [x, y] = p.map(Math.floor)
+        if (x < 0 || y < 0 || x >= n || y >= n) return
+        maskPaint = brush.mask.cells[y * n + x] ? 0 : 1
+        maskLast = p
+        maskLine(p, p)
+    })
+    $('mask-grid').addEventListener('mousemove', e => {
+        if (maskPaint === null || !(e.buttons & 1)) return
+        const p = maskAt(e)
+        maskLine(maskLast, p)
+        maskLast = p
+    })
+    window.addEventListener('mouseup', () => { maskPaint = null })
+    $('mask-n').onchange = () => {
+        // Resized: what was drawn kept where it fits (from the south-west).
+        const {n: was, cells} = brush.mask
+        const n = Number($('mask-n').value)
+        brush.mask = {n, cells: Array.from({length: n * n}, (_, i) => (i % n < was && Math.floor(i / n) < was) ? cells[Math.floor(i / n) * was + i % n] : 0)}
+        maskChanged()
+    }
+    $('mask-clear').onclick = () => { brush.mask.cells.fill(0); maskChanged() }
+    $('mask-fill').onclick = () => { brush.mask.cells.fill(1); maskChanged() }
+    $('mask-invert').onclick = () => { brush.mask.cells = brush.mask.cells.map(v => v ? 0 : 1); maskChanged() }
+    /** A drawn shape as brushes.bni keeps it: rows, the north first, # on, / between. */
+    const maskText = m => Array.from({length: m.n}, (_, k) => Array.from({length: m.n}, (_, x) => m.cells[(m.n - 1 - k) * m.n + x] ? '#' : '.').join('')).join('/')
+    const maskFrom = t => {
+        const rows = String(t).split('/')
+        const n = Math.min(16, Math.max(rows.length, ...rows.map(r => r.length)))
+        const cells = new Array(n * n).fill(0)
+        rows.slice(0, n).forEach((r, k) => [...r].slice(0, n).forEach((ch, x) => { if (ch === '#') cells[(n - 1 - k) * n + x] = 1 }))
+        return {n, cells}
+    }
     // The brushes saved (`brushes.bni` beside wc3.bni): each a button on
     // the strip (1 to 9 its key) and a row of the panel's list.
     let savedBrushes = []
@@ -801,7 +897,8 @@
     /** What the tool picked has to keep: its settings, or null (Select, Regions …: nothing). */
     function brushFields() {
         const t = brush.tool
-        if (isPathing(t)) return [['tool', 'pathing'], ['op', PATHING_NAMES[t]], ['flags', brush.flags], ['size', brush.pathingSize], ['shape', brush.shape]]
+        const drawn = brush.shape === 'mask' ? [['mask', maskText(brush.mask)]] : []
+        if (isPathing(t)) return [['tool', 'pathing'], ['op', PATHING_NAMES[t]], ['flags', brush.flags], ['size', brush.pathingSize], ['shape', brush.shape], ...drawn]
         if (t === 'place') {
             if (!placing.id) return null
             const f = [['tool', 'place'], ['kind', PLACE_KINDS[placing.kind]], ['id', placing.id]]
@@ -810,7 +907,7 @@
             return f
         }
         if (!TERRAIN_TOOLS.includes(t)) return null
-        const f = [['tool', SNAKE[t] ?? t], ['size', brush.size], ['shape', brush.shape]]
+        const f = [['tool', SNAKE[t] ?? t], ['size', brush.size], ['shape', brush.shape], ...drawn]
         if (!$('strength-label').hidden) f.push(['strength', brush.strength])
         if (t === 'texture') f.push(['texture', brush.texture])
         if (t.startsWith('cliff')) f.push(['cliff', brush.cliff])
@@ -829,6 +926,7 @@
         if (!b) return
         const f = Object.fromEntries(b.fields)
         const n = (k, d) => Number.isFinite(Number(f[k])) && f[k] !== '' ? Number(f[k]) : d
+        if (f.mask) brush.mask = maskFrom(f.mask)
         if (f.tool === 'place') {
             const kind = PLACE_KINDS.indexOf(f.kind)
             if (kind < 0) return
@@ -3281,8 +3379,15 @@
         } else if (msg.type === 'heights') {
             // The ground's height at points along the view's middle row (x: -1 to 1): for the tests.
             const r = canvas.getBoundingClientRect()
-            vscode.postMessage({type: 'heights', heights: msg.xs.map(x => {
-                const {origin, dir} = rayAt(r.left + (x + 1) / 2 * r.width, r.top + r.height / 2)
+            if (msg.around) {
+                // Or at cells from the ground under the view's middle (terrain cells).
+                const {origin, dir} = rayAt(r.left + r.width / 2, r.top + r.height / 2)
+                const p = terrain?.groundHit(origin, dir)
+                vscode.postMessage({type: 'heights', heights: msg.around.map(([dx, dy]) => p ? terrain.heightAt(p[0] + dx, p[1] + dy) : null)})
+                return
+            }
+            vscode.postMessage({type: 'heights', heights: (msg.points ?? msg.xs.map(x => [x, 0])).map(([x, y]) => {
+                const {origin, dir} = rayAt(r.left + (x + 1) / 2 * r.width, r.top + (1 - y) / 2 * r.height)
                 const p = terrain?.groundHit(origin, dir)
                 return p ? p[2] : null
             })})
