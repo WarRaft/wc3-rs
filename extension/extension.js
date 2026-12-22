@@ -170,7 +170,7 @@ const bniEdit = require('./manifest-edit')
 /** A project's settings: `wc3.bni`, `wc3.local.bni`. */
 const SETTINGS_PATTERN = '**/{wc3,wc3.local}.bni'
 const disk = require('./disk')
-const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor, applyText} = require('./project')
+const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor, applyText, addText} = require('./project')
 const {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript,
@@ -1412,8 +1412,9 @@ function registerFixes(context) {
 
 /**
  * The Refactor menu (`refactor.*` code actions, Ctrl+Shift+R): Extract
- * to Function (the lines selected, `refactor.extract.function`), Move to
- * File, a declaration of a file's top (a function, a global, a struct, a
+ * to Function (the lines selected, `refactor.extract.function`), Extract
+ * to Local (an expression, `refactor.extract.local`), Inline (a local, a
+ * call, a function's every call: `refactor.inline`), Move to File, a declaration of a file's top (a function, a global, a struct, a
  * library ...) into another file of the project's code, as the MCP
  * server's `code_move` (both the server's `refactor`). Where nothing
  * moves, the menu (asked for, not the light bulb's own look) shows it
@@ -1457,6 +1458,77 @@ function registerRefactors(context) {
             return [action]
         },
     }, {providedCodeActionKinds: [EXTRACT]}))
+    // Extract to Local: the expression selected.
+    const LOCAL = CodeActionKind.RefactorExtract.append('local')
+    const INLINE = CodeActionKind.RefactorInline
+    const ask = async (doc, at, q, timeout) => JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line: at.line, character: at.character}, q, timeout))?.text || '{"error": "the language server did not answer"}')
+    context.subscriptions.push(languages.registerCodeActionsProvider({language: 'jass'}, {
+        async provideCodeActions(doc, range, ctx) {
+            if (asPiece(doc) || !hasPath(doc.uri)) return []
+            const out = []
+            if (!range.isEmpty && (!ctx.only || ctx.only.intersects(LOCAL))) {
+                const v = await ask(doc, range.start, `extractable local\n${range.end.line} ${range.end.character}`)
+                const action = new CodeAction('Extract to Local…', LOCAL)
+                if (v.error) action.disabled = {reason: v.error}
+                else action.command = {command: 'wc3.refactor.extractLocal', title: 'Extract to Local', arguments: [doc.uri, range, v.name]}
+                out.push(action)
+            }
+            if (range.isSingleLine && (!ctx.only || ctx.only.intersects(INLINE))) {
+                const v = await ask(doc, range.start, 'inlinable')
+                const title = v.error ? 'Inline' : v.kind === 'local' ? `Inline Local '${v.name}'` : v.kind === 'call' ? `Inline Call of '${v.name}'` : `Inline All Calls of '${v.name}'`
+                const action = new CodeAction(title, INLINE)
+                if (v.error) action.disabled = {reason: v.error}
+                else action.command = {command: 'wc3.refactor.inline', title, arguments: [doc.uri, range.start]}
+                out.push(action)
+            }
+            return out
+        },
+    }, {providedCodeActionKinds: [LOCAL, INLINE]}))
+    // `given` (the tests): the name, asked of no one. Gives what the server said, or null.
+    context.subscriptions.push(commands.registerCommand('wc3.refactor.extractLocal', async (uri, range, name, given) => {
+        const editor = window.activeTextEditor
+        const doc = await workspace.openTextDocument(uri ?? editor?.document.uri)
+        range ??= editor?.selection
+        if (!range || range.isEmpty) return void window.showWarningMessage('Extract to Local: select an expression first'), null
+        await settled(doc)
+        if (!given) {
+            const probe = await ask(doc, range.start, `extractable local\n${range.end.line} ${range.end.character}`)
+            if (probe.error) return void window.showWarningMessage(`Extract to Local: ${probe.error}`), probe
+            given = await window.showInputBox({
+                title: 'Extract to Local',
+                prompt: `The local's name (${probe.type})`,
+                value: name ?? probe.name,
+                validateInput: n => /^[A-Za-z][A-Za-z0-9_]*$/.test(n) ? null : 'a name: a letter, then letters, digits, _',
+            })
+            if (!given) return null
+        }
+        const v = await ask(doc, range.start, `extract local\n${range.end.line} ${range.end.character}\n${given}`, FIX_TIMEOUT_MS)
+        if (v.error) return void window.showWarningMessage(`Extract to Local: ${v.error}`), v
+        if (!await applyText(doc, v.text)) return void window.showWarningMessage('Extract to Local: the file was not changed'), null
+        const shown = window.visibleTextEditors.find(e => e.document === doc)
+        if (shown) {
+            const at = doc.lineAt(v.line).text.lastIndexOf(given)
+            const n = new Range(v.line, Math.max(at, 0), v.line, Math.max(at, 0) + given.length)
+            shown.selection = new Selection(n.start, n.end)
+            shown.revealRange(n, TextEditorRevealType.InCenterIfOutsideViewport)
+        }
+        return v
+    }))
+    // Every file it changes in one edit (one undo). Gives what the server said, or null.
+    context.subscriptions.push(commands.registerCommand('wc3.refactor.inline', async (uri, position) => {
+        const editor = window.activeTextEditor
+        const doc = await workspace.openTextDocument(uri ?? editor?.document.uri)
+        position ??= editor?.selection.active
+        if (!position) return null
+        await settled(doc)
+        const v = await ask(doc, position, 'inline', FIX_TIMEOUT_MS)
+        if (v.error) return void window.showWarningMessage(`Inline: ${v.error}`), v
+        const e = new WorkspaceEdit()
+        for (const f of v.files) addText(e, await workspace.openTextDocument(Uri.file(f.path)), f.text)
+        if (!await workspace.applyEdit(e, {isRefactoring: true})) return void window.showWarningMessage('Inline: nothing was changed'), null
+        if (v.kept.length) window.showWarningMessage(`Inline: ${v.count} inlined, ${v.kept.length} kept (${v.kept.join('; ')})${v.removed ? '' : `; '${v.name}' stays`}`)
+        return v
+    }))
     // `name` given (the tests): asked of no one. Gives what the server said, or null.
     context.subscriptions.push(commands.registerCommand('wc3.refactor.extractFunction', async (uri, first, last, name, given) => {
         const editor = window.activeTextEditor

@@ -106,19 +106,28 @@ async function saveFiles(root) {
 
 /** `doc`'s text made `after`, by the smallest edit (`lineDiff`): a cursor elsewhere stays. */
 async function applyText(doc, after) {
+    const e = new WorkspaceEdit()
+    if (!addText(e, doc, after)) return true
+    return workspace.applyEdit(e)
+}
+
+/**
+ * `doc`'s text made `after` by its lines that changed, added to edit `e`
+ * (several documents, one edit: one undo). False when nothing changes.
+ */
+function addText(e, doc, after) {
     const before = doc.getText()
-    if (before === after) return true
+    if (before === after) return false
     const nl = before.includes('\r\n') ? '\r\n' : '\n'
     const {start, end, lines} = edit.lineDiff(before, after)
     // The line ends alone: the document's stay.
-    if (start === end && !lines.length) return true
+    if (start === end && !lines.length) return false
     const count = doc.lineCount
-    const e = new WorkspaceEdit()
     if (start >= count) e.insert(doc.uri, doc.lineAt(count - 1).range.end, nl + lines.join(nl))
     else if (end < count) e.replace(doc.uri, new Range(new Position(start, 0), new Position(end, 0)), lines.map(l => l + nl).join(''))
     else if (!lines.length && start > 0) e.delete(doc.uri, new Range(doc.lineAt(start - 1).range.end, doc.lineAt(count - 1).range.end))
     else e.replace(doc.uri, new Range(new Position(start, 0), doc.lineAt(count - 1).range.end), lines.join(nl))
-    return workspace.applyEdit(e)
+    return true
 }
 
 /**
@@ -151,4 +160,4 @@ function runWc3(binary, args, o = {}) {
     })
 }
 
-module.exports = {MANIFEST, LOCAL, LOCAL_HEAD, localOf, isSettings, textOf, settingsText, fileFor, writeSettings, ignore, manifestOf, manifests, relative, saveFiles, applyText, runWc3}
+module.exports = {MANIFEST, LOCAL, LOCAL_HEAD, localOf, isSettings, textOf, settingsText, fileFor, writeSettings, ignore, manifestOf, manifests, relative, saveFiles, applyText, addText, runWc3}

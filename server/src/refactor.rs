@@ -8,6 +8,17 @@
 //! read after returned), above it, called where they were; its name one
 //! nothing of the project or the game declares.
 //!
+//! Extract Local: an expression selected made a local of its function
+//! (`jass_rs::extract::extract_local`: its type the expression's, the
+//! project's declarations seen), named for what it is (`x` of `GetUnitX`
+//! ..., else `value`) with a number when that's taken.
+//!
+//! Inline (`jass_rs::inline_at`): a local's reads made its value; a call
+//! made the function's value or lines (the function in any file of the
+//! project); at a function's name every call of it in the project's code,
+//! and the function taken away when no use of it is left (a `function F`,
+//! a string of its name: kept).
+//!
 //! Move to File: a declaration of a file's top (a function, a global, a
 //! struct, a library or scope, a native, a type ...: `jass_rs::fix::tops`)
 //! into another file of the project's code, its name and every use as
@@ -20,7 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::document::{Document, Language};
+use crate::document::{Document, Language, Position};
 use crate::workspace::Workspace;
 use jass_rs::lexer::Dialect;
 
@@ -167,6 +178,197 @@ pub fn extract_function(ws: &Workspace, id: &str, first: usize, last: usize, nam
     Ok(e)
 }
 
+/// The expression `from` to `to` (lines and columns from 1) of `id` made
+/// a local, named `name` (None: one made of what it is, free): the
+/// result, and the name.
+pub fn extract_local(ws: &Workspace, id: &str, from: (usize, usize), to: (usize, usize), name: Option<&str>) -> Result<(jass_rs::extract::Local, String), String> {
+    let doc = code_file(ws, id)?;
+    let seen = ws.types_seen(id);
+    let try_name = |n: &str| jass_rs::extract::extract_local(&doc.text, Dialect::VJass, from, to, n, &seen);
+    let (l, n) = match name {
+        Some(n) => (try_name(n)?, n.to_string()),
+        None => {
+            let base = local_name(&doc.text, from, to);
+            let mut found = None;
+            for k in 1..100 {
+                let n = if k == 1 { base.clone() } else { format!("{base}{k}") };
+                match try_name(&n) {
+                    Ok(l) => {
+                        found = Some((l, n));
+                        break;
+                    }
+                    Err(e) if e.contains("is taken") => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            found.ok_or("no free name")?
+        }
+    };
+    let lost = lost_comments(&doc.text, &l.text);
+    if !lost.is_empty() {
+        return Err(format!("not extracted: comments would be lost: {}", lost.join(" | ")));
+    }
+    Ok((l, n))
+}
+
+/// A local's name for the expression `from`..`to`: a call's name without
+/// its `Get` (`GetUnitX(u)`: `unitX`), a name's own (lower first), else
+/// `value`.
+fn local_name(src: &str, from: (usize, usize), to: (usize, usize)) -> String {
+    let text = jass_rs::walk::text(src, parser_rs::Span::new(from.0, from.1, to.0, to.1));
+    let t = text.trim().trim_start_matches('(');
+    let word: String = t.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let rest = t[word.len()..].trim_start();
+    // A name alone, or a call (an element) that's the whole expression.
+    let closes_at_end = |open: char, close: char| {
+        let mut depth = 0;
+        for (i, c) in rest.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == rest.len();
+                }
+            }
+        }
+        false
+    };
+    let simple = rest.is_empty() || (rest.starts_with('(') && closes_at_end('(', ')')) || (rest.starts_with('[') && closes_at_end('[', ']'));
+    if word.is_empty() || !simple || word.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return "value".into();
+    }
+    let word = word.strip_prefix("Get").filter(|w| w.chars().next().is_some_and(|c| c.is_ascii_uppercase())).unwrap_or(&word);
+    let mut c = word.chars();
+    let first: String = c.next().map(|f| f.to_lowercase().collect()).unwrap_or_default();
+    let n = format!("{first}{}", c.as_str());
+    if n == word && rest.is_empty() { format!("{n}Value") } else { n }
+}
+
+/// What an Inline changed: each file's text after (before, too).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inlined {
+    pub name: String,
+    /// `local`, `call` or `function` (all its calls).
+    pub kind: &'static str,
+    pub files: Vec<(PathBuf, String, String)>,
+    pub count: usize,
+    /// Calls left, each with its file and why.
+    pub kept: Vec<String>,
+    /// The function taken away (all its calls inlined, no use left).
+    pub removed: bool,
+}
+
+/// What Inline does at line `line`, column `col` (from 1) of `id`: its
+/// kind and name, or why nothing inlines there.
+pub fn inlinable(ws: &Workspace, id: &str, line: usize, col: usize) -> Result<(&'static str, String), String> {
+    let doc = code_file(ws, id)?;
+    let (kind, name) = match jass_rs::inline_at::target(&doc.text, Dialect::VJass, line, col)? {
+        jass_rs::inline_at::Target::Local(n) => ("local", n),
+        jass_rs::inline_at::Target::Call(n) => ("call", n),
+        jass_rs::inline_at::Target::Function(n) => ("function", n),
+    };
+    if kind != "local" {
+        let (_, home) = declaring(ws, &name)?;
+        jass_rs::inline_at::callee(&home.text, Dialect::VJass, &name)?;
+    }
+    Ok((kind, name))
+}
+
+/// The project file declaring function `name` (refused: the game's, none).
+fn declaring<'a>(ws: &'a Workspace, name: &str) -> Result<(&'a str, &'a Document), String> {
+    let (id, doc, _) = ws.all_files().find(|(_, d, occ)| d.language == Language::Jass && occ.iter().any(|o| o.declaration && o.name == name)).ok_or(format!("'{name}' is declared nowhere in the project"))?;
+    if ws.is_game(id) {
+        return Err(format!("'{name}' is the game's: not inlined"));
+    }
+    code_file(ws, id).map_err(|e| format!("'{name}': {e}"))?;
+    Ok((id, doc))
+}
+
+/// Inline at line `line`, column `col` (from 1) of `id`: the files' texts
+/// after, or why not.
+pub fn inline(ws: &Workspace, id: &str, line: usize, col: usize) -> Result<Inlined, String> {
+    use jass_rs::inline_at as ia;
+    let dialect = Dialect::VJass;
+    let doc = code_file(ws, id)?;
+    let path = doc.path.clone().ok_or("a file without a path")?;
+    let (kind, name) = inlinable(ws, id, line, col)?;
+    let check = |before: &str, after: &str, allowed: &[String]| -> Result<(), String> {
+        let mut lost = lost_comments(before, after);
+        for a in allowed {
+            if let Some(i) = lost.iter().position(|l| l == a) {
+                lost.remove(i);
+            }
+        }
+        if lost.is_empty() { Ok(()) } else { Err(format!("not inlined: comments would be lost: {}", lost.join(" | "))) }
+    };
+    match kind {
+        "local" => {
+            let i = ia::inline_local(&doc.text, dialect, line, col)?;
+            check(&doc.text, &i.text, &[])?;
+            Ok(Inlined { name, kind, files: vec![(path, doc.text.clone(), i.text)], count: i.count, kept: Vec::new(), removed: false })
+        }
+        "call" => {
+            let (_, home) = declaring(ws, &name)?;
+            let c = ia::callee(&home.text, dialect, &name)?;
+            let i = ia::inline_call(&doc.text, dialect, Some((line, col)), &c)?;
+            check(&doc.text, &i.text, &[])?;
+            Ok(Inlined { name, kind, files: vec![(path, doc.text.clone(), i.text)], count: 1, kept: Vec::new(), removed: false })
+        }
+        _ => {
+            let (home_id, home) = declaring(ws, &name)?;
+            let c = ia::callee(&home.text, dialect, &name)?;
+            let mut files = Vec::new();
+            let (mut count, mut kept) = (0, Vec::new());
+            // Each file of the project's code that names it.
+            let mut ids: Vec<&str> = ws.all_files().filter(|(i, d, occ)| d.language == Language::Jass && occ.iter().any(|o| o.name == name) && code_file(ws, i).is_ok()).map(|(i, _, _)| i).collect();
+            ids.sort();
+            for i in ids {
+                let (d, _) = ws.file(i).ok_or("a file went away")?;
+                let r = ia::inline_call(&d.text, dialect, None, &c)?;
+                let shown = d.path.as_deref().and_then(|p| p.file_name()).map_or(i.to_string(), |n| n.to_string_lossy().into_owned());
+                kept.extend(r.kept.iter().map(|k| format!("{shown} {k}")));
+                count += r.count;
+                if r.count > 0 || i == home_id {
+                    files.push((i.to_string(), d.path.clone().unwrap_or_else(|| PathBuf::from(i)), d.text.clone(), r.text));
+                }
+            }
+            // Taken away when nothing names it but its declaration.
+            let mentions = |t: &str| {
+                let lexed = parser_rs::tokenize_lossy(t, dialect.spec());
+                lexed.tokens.iter().filter(|k| match &k.kind {
+                    jass_rs::token::TokenKind::Ident(n) => *n == name,
+                    jass_rs::token::TokenKind::Str(s) => *s == name,
+                    _ => false,
+                }).count()
+            };
+            let left: usize = files.iter().map(|(_, _, _, t)| mentions(t)).sum::<usize>()
+                + ws.all_files().filter(|(i, d, occ)| d.language == Language::Jass && !files.iter().any(|f| f.0 == *i) && occ.iter().any(|o| o.name == name && !o.declaration)).count();
+            let mut removed = false;
+            let mut allowed = Vec::new();
+            if kept.is_empty() && left == 1 {
+                let f = files.iter_mut().find(|f| f.0 == home_id).ok_or("its file went away")?;
+                let (out, gone) = ia::remove_function(&f.3, dialect, &name)?;
+                allowed = jass_rs::lexer::Lexer::comments(&gone, dialect);
+                f.3 = out;
+                removed = true;
+            }
+            if count == 0 && !removed {
+                return Err(if kept.is_empty() { format!("'{name}' isn't called (given as code, function {name}, it isn't inlined)") } else { format!("no call of '{name}' inlines: {}", kept.join("; ")) });
+            }
+            let mut out = Vec::new();
+            for (i, p, before, after) in files {
+                if before == after {
+                    continue;
+                }
+                check(&before, &after, if i == home_id { &allowed } else { &[] })?;
+                out.push((p, before, after));
+            }
+            Ok(Inlined { name, kind, files: out, count, kept, removed })
+        }
+    }
+}
+
 /// The file of the project or the game that declares `name`, if any.
 fn declared(ws: &Workspace, name: &str) -> Option<String> {
     ws.all_files().find(|(_, _, occ)| occ.iter().any(|o| o.declaration && o.name.eq_ignore_ascii_case(name))).map(|(id, _, _)| Path::new(id).file_name().map_or(id.to_string(), |n| n.to_string_lossy().into_owned()))
@@ -204,9 +406,17 @@ pub fn lost_comments(before: &str, after: &str) -> Vec<String> {
 /// to, to_text, made, lines}` or `{error}`); `extractable\n<last line>`
 /// (lines from the position's to it, 0-based: `{name, params, returns}`,
 /// the name one that's free, or `{error}`), `extract\n<last line>\n<name>`
-/// (`{text, line, params, returns}` or `{error}`), as JSON.
-pub fn answer(ws: &Workspace, id: &str, line: u32, query: &str) -> Option<String> {
+/// (`{text, line, params, returns}` or `{error}`); `extractable
+/// local\n<line> <character>` (the expression from the position to that
+/// one: `{name, type}`, a free name, or `{error}`), `extract
+/// local\n<line> <character>\n<name>` (`{text, line, type, name}`);
+/// `inlinable` (at the position: `{kind, name}`, kind `local`, `call`,
+/// `function`, or `{error}`), `inline` (`{kind, name, count, kept,
+/// removed, files: [{path, text}]}` or `{error}`), as JSON.
+pub fn answer(ws: &Workspace, id: &str, pos: Position, query: &str) -> Option<String> {
     use serde_json::json;
+    let line = pos.line;
+    let column = |p: Position| ws.file(id).map_or(p.character as usize + 1, |(d, _)| d.lines().column(&d.text, p));
     let v = if query == "movable" {
         match movable(ws, id, line as usize + 1) {
             Ok(e) => json!({"name": e.name, "first": e.first - 1, "last": e.last - 1}),
@@ -233,6 +443,29 @@ pub fn answer(ws: &Workspace, id: &str, line: u32, query: &str) -> Option<String
         let name = parts.next().unwrap_or("").trim();
         match extract_function(ws, id, line as usize + 1, last + 1, name) {
             Ok(e) => json!({"text": e.text, "line": e.line - 1, "params": e.params, "returns": e.returns}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if let Some(rest) = query.strip_prefix("extract local\n").or_else(|| query.strip_prefix("extractable local\n")) {
+        // From the position to the query's end (0-based line, character).
+        let mut parts = rest.splitn(2, '\n');
+        let end: Vec<u32> = parts.next().unwrap_or("").split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let name = parts.next().map(str::trim).filter(|n| !n.is_empty());
+        let to = Position::new(end.first().copied().unwrap_or(line), end.get(1).copied().unwrap_or(pos.character));
+        let probe = query.starts_with("extractable");
+        match extract_local(ws, id, (line as usize + 1, column(pos)), (to.line as usize + 1, column(to)), if probe { None } else { name }) {
+            Ok((l, n)) if probe => json!({"name": n, "type": l.type_name}),
+            Ok((l, n)) => json!({"text": l.text, "line": l.line - 1, "type": l.type_name, "name": n}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if query == "inlinable" {
+        match inlinable(ws, id, line as usize + 1, column(pos)) {
+            Ok((kind, name)) => json!({"kind": kind, "name": name}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if query == "inline" {
+        match inline(ws, id, line as usize + 1, column(pos)) {
+            Ok(i) => json!({"kind": i.kind, "name": i.name, "count": i.count, "kept": i.kept, "removed": i.removed,
+                "files": i.files.iter().map(|(p, _, t)| json!({"path": p, "text": t})).collect::<Vec<_>>()}),
             Err(e) => json!({"error": e}),
         }
     } else {

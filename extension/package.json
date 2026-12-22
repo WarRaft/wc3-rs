@@ -87,6 +87,16 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.refactor.extractLocal",
+        "title": "Extract to Local…",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.refactor.inline",
+        "title": "Inline",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.project.fromMap",
         "title": "New Project from Map…",
         "category": "WC3",
@@ -752,6 +762,14 @@
         {
           "command": "wc3.refactor.extractFunction",
           "when": "editorLangId == jass && editorHasSelection"
+        },
+        {
+          "command": "wc3.refactor.extractLocal",
+          "when": "editorLangId == jass && editorHasSelection"
+        },
+        {
+          "command": "wc3.refactor.inline",
+          "when": "editorLangId == jass"
         }
       ],
       "view/title": [

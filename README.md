@@ -156,7 +156,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
-| Refactorings (Move to File: a declaration of a file's top, a function, global, struct, library ..., into another file of the project's code; Extract to Function: lines selected made a function) | `server/src/refactor.rs` (what moves where the cursor is: `jass_rs::fix::top_at`/`tops`; the extraction itself `jass_rs::extract`); the editor's Refactor menu (`registerRefactors`: `refactor.move.file`, a file picked, one edit; `refactor.extract.function`, a name asked), MCP `code_move`, `code_extract` |
+| Refactorings (Move to File: a declaration of a file's top, a function, global, struct, library ..., into another file of the project's code; Extract to Function: lines selected made a function; Extract to Local: an expression made a local; Inline: a local, a call, a function's every call) | `server/src/refactor.rs` (what moves where the cursor is: `jass_rs::fix::top_at`/`tops`; the extractions `jass_rs::extract`; inlining `jass_rs::inline_at`); the editor's Refactor menu (`registerRefactors`: `refactor.move.file`, a file picked, one edit; `refactor.extract.function`, `refactor.extract.local`, a name asked; `refactor.inline`, several files one edit), MCP `code_move`, `code_extract`, `code_extract_local`, `code_inline` |
 | What the original World Editor makes of a map (the reference) | `../wc3-we`: `wc3-we save <game> <map> <to>` runs worldedit.exe itself, no window |
 | Our tools against it: files read and written, made anew, the built script | `wc3 check-we`, MCP `map_check_we`: `editor/src/check_we.rs` (scripts: wc3-build `compare.rs`) |
 
@@ -363,9 +363,20 @@ Open, in priority order (details in the sections below):
     moved in; a name asked, `<function>Part` offered; greyed with why: a
     return, an exitwhen of a loop around, a local array, two values back;
     e2e `extract-function`; MCP `code_extract`; Cursed-War: 199 of 375
-    random spans extract, 12 applied, no new error). Next: extract a
-    local or a constant, inline a function or a
-    local, change a signature (every call, `ExecuteFunc` strings said),
+    random spans extract, 12 applied, no new error); Extract to Local
+    (`refactor.extract.local`, jass-rs `extract_local`: an expression
+    made a local, its type the expression's, set right above its
+    statement; refused when it'd be made at another time: an and/or's
+    right, after a call of its statement, an elseif, debug); Inline
+    (`refactor.inline`, jass-rs `inline_at`: a local's reads made its
+    value; a call made the function's value, `return e` alone, or its
+    lines; at a function's name every call in the project and the
+    function taken away; refused when meaning would change; parentheses
+    by the operators' order, `and` looser than `or`; e2e
+    `extract-local-inline`; MCP `code_extract_local`, `code_inline`;
+    Cursed-War: 59 locals, 693 expressions, 76 calls, 238 functions
+    inline or extract, 28 applied, no new error). Next: extract a
+    constant, change a signature (every call, `ExecuteFunc` strings said),
     wrap in a library or scope with its `requires` worked out, Call
     Hierarchy (`code_calls`).
   - *Lint:* done 2026-12-21: `array-bounds` (an index written as a

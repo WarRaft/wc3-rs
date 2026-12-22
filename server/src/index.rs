@@ -573,9 +573,9 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             return Answer { locations: Vec::new(), text: v.to_string() };
         }
-        // Move to File, Extract Function (`refactor`).
-        QueryKind::Content if query == "movable" || query.starts_with("move") || query.starts_with("extract") => {
-            return Answer { locations: Vec::new(), text: crate::refactor::answer(ws, id, pos.line, query).unwrap_or_default() };
+        // Move to File, Extract Function, Extract Local, Inline (`refactor`).
+        QueryKind::Content if query == "movable" || query.starts_with("move") || query.starts_with("extract") || query.starts_with("inline") || query == "inlinable" => {
+            return Answer { locations: Vec::new(), text: crate::refactor::answer(ws, id, pos, query).unwrap_or_default() };
         }
         QueryKind::Content => {
             let text = match ws.file(id) {

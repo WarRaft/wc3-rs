@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['extract-function']
+const CURRENT = ['extract-local-inline']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1507,6 +1507,64 @@ async function steps(only) {
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
             heard.dispose()
+        }},
+        {name: 'extract-local-inline', run: async () => {
+            log('Refactor > Extract to Local, then Inline: an expression made a local and put back; a function inlined at its every call in two files and taken away')
+            const dir = path.join(root, 'code')
+            const bni = fs.readFileSync(manifest.fsPath, 'utf8')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(manifest.fsPath, `${bni}\n[code]\nsources=code\n`)
+            const fa = path.join(dir, 'area.j'), fb = path.join(dir, 'use.j')
+            const A = 'function Twice takes integer n returns integer\n    return n * 2\nendfunction\nfunction Area takes integer w, integer h returns integer\n    return Twice(w) * h + 1\nendfunction\n'
+            fs.writeFileSync(fa, A)
+            fs.writeFileSync(fb, 'function UseTwice takes nothing returns integer\n    return Twice(3)\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(fa)
+            const editor = await vscode.window.showTextDocument(doc)
+            const actions = async (range, kind) => {
+                try { return await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, kind) ?? [] } catch { await sleep(500); return [] }
+            }
+            const expr = new vscode.Range(4, 11, 4, 23)
+            const local = await until(async () => (await actions(expr, 'refactor.extract')).find(x => x.title === 'Extract to Local…'), 'Extract to Local offered', 60000)
+            check(local.command?.arguments?.[2] === 'value', `offered, named ${local.command?.arguments?.[2]}`)
+            editor.selection = new vscode.Selection(expr.start, expr.end)
+            await vscode.commands.executeCommand('editor.action.refactor')
+            await sleep(1200)
+            await shot('refactor-menu-local')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            const v = await vscode.commands.executeCommand('wc3.refactor.extractLocal', doc.uri, expr, undefined, 'area')
+            check(v && !v.error && v.type === 'integer', `extracted: ${JSON.stringify(v && {type: v.type, error: v.error})}`)
+            const made = 'function Area takes integer w, integer h returns integer\n    local integer area\n    set area = Twice(w) * h\n    return area + 1\nendfunction\n'
+            check(doc.getText().includes(made), 'the local above, set before its statement')
+            check(doc.getText(editor.selection) === 'area', `the cursor on its name: ${JSON.stringify(doc.getText(editor.selection))}`)
+            // Inline it back.
+            const at = new vscode.Range(6, 12, 6, 12)
+            const back = await until(async () => (await actions(at, 'refactor.inline')).find(x => x.title === "Inline Local 'area'"), 'Inline Local offered', 30000)
+            const r = await vscode.commands.executeCommand(back.command.command, ...back.command.arguments)
+            check(r && !r.error && r.count === 1, `inlined: ${JSON.stringify(r && {count: r.count, error: r.error})}`)
+            check(doc.getText() === A, 'as it was')
+            // Every call of Twice, in both files, and Twice gone.
+            const name = new vscode.Range(0, 11, 0, 11)
+            editor.selection = new vscode.Selection(name.start, name.end)
+            const all = await until(async () => (await actions(name, 'refactor.inline')).find(x => x.title === "Inline All Calls of 'Twice'"), 'Inline All Calls offered', 30000)
+            await vscode.commands.executeCommand('editor.action.refactor')
+            await sleep(1200)
+            await shot('refactor-menu-inline')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            const w = await vscode.commands.executeCommand(all.command.command, ...all.command.arguments)
+            check(w && !w.error && w.count === 2 && w.removed, `all inlined: ${JSON.stringify(w && {count: w.count, removed: w.removed, kept: w.kept, error: w.error})}`)
+            check(doc.getText() === 'function Area takes integer w, integer h returns integer\n    return w * 2 * h + 1\nendfunction\n', `area.j: ${JSON.stringify(doc.getText())}`)
+            const other = await vscode.workspace.openTextDocument(fb)
+            check(other.getText() === 'function UseTwice takes nothing returns integer\n    return 3 * 2\nendfunction\n', `use.j: ${JSON.stringify(other.getText())}`)
+            await sleep(1500)
+            const errors = () => [doc, other].flatMap(d => vscode.languages.getDiagnostics(d.uri)).filter(d => d.severity === vscode.DiagnosticSeverity.Error)
+            await until(() => errors().length === 0 || null, 'no errors', 20000).catch(() => {})
+            check(errors().length === 0, `no errors: ${JSON.stringify(errors().map(d => d.message))}`)
+            await shot('inlined')
+            await vscode.commands.executeCommand('workbench.action.files.revertAll').then(() => {}, () => {})
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.writeFileSync(manifest.fsPath, bni)
         }},
         {name: 'extract-function', run: async () => {
             log('Refactor > Extract to Function: lines selected made a function above, what they read its parameters, a value set and read after returned; a return among them greyed')
