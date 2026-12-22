@@ -50,7 +50,7 @@ fn symmetry_bni_read_back_as_written() {
     a.name = "Middle".into();
     let b = Area { name: "Left side".into(), kind: Kind::Horizontal, on: false, cells: [0, 0, 8, 64] };
     let text = write(&[a.clone(), b.clone()]);
-    assert!(text.contains("[Middle]\nkind=quad\nbox=2 4 34 36\non=1\n"), "{text}");
+    assert!(text.starts_with("[Middle]\nkind=quad\nbox=2 4 34 36\non=1\n\n[Left side]"), "the sections alone: {text}");
     assert_eq!(read(&text), [a, b]);
     // Corners in any order; a box of nothing isn't an area.
     assert_eq!(read("[X]\nbox=10 10 0 0\n[Y]\nbox=3 3 3 9\n")[..], [Area { name: "X".into(), kind: Kind::Vertical, on: true, cells: [0, 0, 10, 10] }]);

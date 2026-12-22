@@ -1512,7 +1512,7 @@ fn groups_of_things_kept_by_their_numbers_beside_wc3_bni_a_deleted_one_in_it_aga
     let g = groups(&s.group_edit_named(0, 0, "Tower [north]", &[(0, 1), (1, 0), (1, 0)]));
     assert_eq!((g[0].name.as_str(), g[0].things.clone(), g[0].missing), ("Tower north", vec![(0, 1), (1, 0)], 0));
     let file = dir.path().join("groups.bni");
-    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().skip(2).collect::<Vec<_>>(), ["[Tower north]", "doodads=1", "units=0"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[Tower north]\ndoodads=1\nunits=0\n", "no comment, the sections alone");
     // The other doodad added, the footman taken out.
     s.group_edit_named(1, 0, "", &[(0, 0)]);
     let g = groups(&s.group_edit_named(2, 0, "", &[(1, 0)]));

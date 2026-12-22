@@ -155,10 +155,13 @@ pub fn read(text: &str) -> Vec<Area> {
 
 /// `symmetry.bni`'s text of `areas`.
 pub fn write(areas: &[Area]) -> String {
-    let mut out = String::from("; The World Editor's symmetry: what's done in an area is done again in its mirrors.\n; kind: vertical (left and right), horizontal (top and bottom), quad (the four quarters);\n; box: the grid's corners left bottom right top; on: 1 or 0. The last area on that has a point mirrors it.\n");
+    let mut out = String::new();
     for a in areas {
         let [l, b, r, t] = a.cells;
-        out += &format!("\n[{}]\nkind={}\nbox={l} {b} {r} {t}\non={}\n", a.name, Kind::NAMES[a.kind.index() as usize], u8::from(a.on));
+        if !out.is_empty() {
+            out += "\n";
+        }
+        out += &format!("[{}]\nkind={}\nbox={l} {b} {r} {t}\non={}\n", a.name, Kind::NAMES[a.kind.index() as usize], u8::from(a.on));
     }
     out
 }

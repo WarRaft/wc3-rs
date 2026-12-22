@@ -59,9 +59,12 @@ pub fn read(text: &str) -> Vec<Group> {
 
 /// `groups` as a `groups.bni`'s text.
 pub fn write(groups: &[Group]) -> String {
-    let mut out = String::from("; Groups of things placed (the World Editor's): each a file's numbers.\n");
+    let mut out = String::new();
     for g in groups {
-        out += &format!("\n[{}]\n", g.name);
+        if !out.is_empty() {
+            out += "\n";
+        }
+        out += &format!("[{}]\n", g.name);
         for (file, key) in KEYS.iter().enumerate() {
             let numbers: Vec<String> = g.things.iter().filter(|t| t.0 as usize == file).map(|t| t.1.to_string()).collect();
             if !numbers.is_empty() {
