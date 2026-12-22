@@ -161,12 +161,38 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 </div>
 <div id="tools" class="tools" hidden>
   <div class="tools-head"><b id="tools-head"></b><button type="button" id="brush-save" data-tip="Save brush" data-more="The tool and its settings kept under a name: a button on the strip, its number key"><i class="fa-solid fa-floppy-disk"></i> Save brush</button></div>
-  <label id="shape-label">Shape <select id="shape"><option value="circle">Circle</option><option value="square">Square</option><option value="diamond">Diamond</option></select></label>
-  <label id="size-label">Size <span id="size-value"></span><input id="size" type="range" min="1" max="32" step="1"></label>
-  <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
-  <div id="textures" class="textures" hidden></div>
-  <select id="cliff-types" hidden></select>
-  <label id="variation-label" hidden>Variation <select id="variation"></select></label>
+  <div id="terrain-panel" class="terrain-panel" hidden>
+    <div class="pathing-head">Height</div>
+    <div id="terrain-height" class="terrain-tools"></div>
+    <div class="pathing-head">Cliffs and water</div>
+    <div id="terrain-cliffs" class="terrain-tools"></div>
+    <select id="cliff-types" hidden aria-label="Cliff type"></select>
+    <div class="pathing-head">Texture</div>
+    <div id="terrain-texture" class="terrain-tools"></div>
+    <div id="textures" class="textures" hidden></div>
+    <label id="variation-label" hidden>Variation <select id="variation"></select></label>
+    <div class="pathing-head">Other</div>
+    <div id="terrain-other" class="terrain-tools"></div>
+    <div class="pathing-head">Brush</div>
+    <div id="terrain-sizes" class="pathing-sizes">
+      <button type="button" data-size="1">1</button>
+      <button type="button" data-size="2">2</button>
+      <button type="button" data-size="3">3</button>
+      <button type="button" data-size="5">5</button>
+      <button type="button" data-size="8">8</button>
+      <button type="button" data-size="12">12</button>
+    </div>
+    <div class="pathing-size-row">
+      <input id="size-num" type="number" min="1" max="32" step="1" aria-label="Brush size">
+      <input id="size" type="range" min="1" max="32" step="1" aria-label="Brush size slider">
+    </div>
+    <div id="terrain-shapes" class="pathing-shapes">
+      <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
+      <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
+      <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
+    </div>
+    <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
+  </div>
   <div id="pathing-panel" class="pathing-panel" hidden>
     <div class="pathing-head">Brush Operation Type</div>
     <div id="pathing-ops" class="pathing-ops">
@@ -269,9 +295,11 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="object-list" class="object-list"></div>
     <button id="object-hidden" class="object-hidden" hidden></button>
   </div>
-  <div class="pathing-head">Brushes saved</div>
-  <div id="brush-list" class="group-list"></div>
-  <span id="brush-hint" class="region-bounds"></span>
+  <div class="region-panel brush-panel">
+    <div class="pathing-head">Brushes saved</div>
+    <div id="brush-list" class="group-list"></div>
+    <span id="brush-hint" class="region-bounds"></span>
+  </div>
   <div id="used-by" class="used-by" hidden></div>
 </div>
 <div id="map-panel" class="map-panel" hidden></div>
@@ -291,7 +319,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <dl class="help-keys">
     <dt class="help-part">Tools (the strip under the bar; World Editor's keys)</dt><dd class="help-part"></dd>
     <dt>Space, Esc</dt><dd>Select (Esc: from any tool)</dd>
-    <dt>T</dt><dd>The terrain's tool used last (Texture at first)</dd>
+    <dt>T, the mountain</dt><dd>The terrain's window, as World Editor's palette: height (raise, lower, plateau, smooth, noise, ripple), cliffs and water, textures, blight and boundary, the brush's size (its buttons, number, slider) and shape; the tool used last picked</dd>
     <dt>D / U</dt><dd>Place doodads / units (destructables and items: their buttons)</dd>
     <dt>R / M / F5</dt><dd>Regions / Cameras / Sounds</dd>
     <dt>A</dt><dd>The palette (the tool's settings) shown or hidden; a tool picked on the strip shows it</dd>
@@ -355,7 +383,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Save brush, +</dt><dd>The tool and its settings kept under a name (a texture and its size, a cliff type, the pathing's types, a type to place and its player …): a button on the strip</dd>
     <dt>1 … 9</dt><dd>The brushes saved, in the list's order (↑ ↓ change it)</dd>
     <dt>Kept</dt><dd>In brushes.bni beside wc3.bni (not in the map), at once, no Save; double click a name: rename; the disk: set to what's picked now; bin twice: delete</dd>
-    <dt>A stroke</dt><dd>One undo, however long</dd>
+    <dt>A stroke</dt><dd>One undo, however long; laid all along the way the mouse went, however quick; held still, laid again and again (the ground goes on rising, as World Editor's)</dd>
     <dt class="help-part">The view</dt><dd class="help-part"></dd>
     <dt>Right drag</dt><dd>Move the view</dd>
     <dt>Ctrl + right drag, middle drag</dt><dd>Turn the view</dd>
@@ -741,6 +769,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
             } else if (msg.type === 'tool') {
                 editor.tool = msg.tool
                 editor.toolAt = msg
+            } else if (msg.type === 'heights') {
+                editor.heights = msg.heights
             } else if (msg.type === 'drawnKinds') {
                 editor.drawnKinds = msg
             } else if (msg.type === 'brushes') {

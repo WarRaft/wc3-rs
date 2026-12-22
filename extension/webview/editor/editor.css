@@ -443,13 +443,13 @@ button:hover {
     height: 20px;
     flex: none;
 }
-.pathing-panel, .region-panel {
+.pathing-panel, .region-panel, .terrain-panel {
     display: flex;
     flex-direction: column;
     gap: 5px;
 }
 
-.pathing-panel[hidden], .region-panel[hidden] {
+.pathing-panel[hidden], .region-panel[hidden], .terrain-panel[hidden] {
     display: none;
 }
 
@@ -479,7 +479,7 @@ button:hover {
     gap: 2px;
 }
 
-.pathing-panel button {
+.pathing-panel button, .terrain-panel button {
     background: transparent;
     color: var(--vscode-foreground);
     border: 1px solid var(--vscode-panel-border, #555);
@@ -491,14 +491,40 @@ button:hover {
     gap: 4px;
 }
 
-.pathing-panel button:hover {
+.pathing-panel button:hover, .terrain-panel button:hover {
     background: var(--vscode-toolbar-hoverBackground);
 }
 
-.pathing-panel button.on {
+.pathing-panel button.on, .terrain-panel button.on {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
     border-color: var(--vscode-button-background);
+}
+
+/* The terrain's window: wider, its tools an icon over its name, 4 a row. */
+.tools.wide {
+    width: 320px;
+}
+
+.tools.wide .textures {
+    grid-template-columns: repeat(6, 1fr);
+}
+
+.terrain-tools {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+}
+
+.terrain-tool {
+    flex-direction: column;
+    padding: 5px 2px !important;
+    gap: 3px !important;
+    font-size: .85em !important;
+}
+
+.terrain-tool i {
+    font-size: 1.3em;
 }
 
 .pathing-type {

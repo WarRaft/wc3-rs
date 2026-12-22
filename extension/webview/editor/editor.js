@@ -590,9 +590,8 @@
     // The tools: a strip of their own under the bar, the cursor first,
     // then what draws (the terrain's, the pathing's), then placing (a
     // button a kind), then the rest; World Editor's keys where it has one.
-    const TOOL_STRIP = [
-        [{tool: 'select', icon: 'arrow-pointer', label: 'Select', key: 'Space, Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
-        [
+    const TERRAIN_GROUPS = {
+        'terrain-height': [
             {tool: 'raise', icon: 'arrow-up', label: 'Raise'},
             {tool: 'lower', icon: 'arrow-down', label: 'Lower'},
             {tool: 'plateau', icon: 'minus', label: 'Plateau', more: 'The ground to the height where the stroke began'},
@@ -600,24 +599,26 @@
             {tool: 'noise', icon: 'braille', label: 'Noise'},
             {tool: 'ripple', icon: 'wave-square', label: 'Ripple'},
         ],
-        [{tool: 'texture', icon: 'fill-drip', label: 'Texture', more: 'The tileset\'s ground, a variation or at random'}],
-        [
+        'terrain-cliffs': [
             {tool: 'cliffUp', icon: 'arrow-up-wide-short', label: 'Cliff +', more: 'A cliff level up, of the cliff type picked'},
             {tool: 'cliffDown', icon: 'arrow-down-wide-short', label: 'Cliff −', more: 'A cliff level down'},
             {tool: 'ramp', icon: 'stairs', label: 'Ramp', more: 'A ramp between cliff levels'},
-        ],
-        [
-            {tool: 'shallowWater', icon: 'droplet', label: 'Shallow water'},
-            {tool: 'deepWater', icon: 'water', label: 'Deep water'},
+            {tool: 'shallowWater', icon: 'droplet', label: 'Shallow'},
+            {tool: 'deepWater', icon: 'water', label: 'Deep'},
             {tool: 'water', icon: 'house-flood-water', label: 'Water', more: 'Water at the ground\'s level'},
             {tool: 'dry', icon: 'droplet-slash', label: 'Dry', more: 'The water taken away'},
         ],
-        [
+        'terrain-texture': [{tool: 'texture', icon: 'fill-drip', label: 'Texture', more: 'The tileset\'s ground, a variation or at random'}],
+        'terrain-other': [
             {tool: 'blight', icon: 'skull', label: 'Blight'},
             {tool: 'boundaryOn', icon: 'border-all', label: 'Boundary +', more: 'The map\'s boundary laid: no walking, no building'},
             {tool: 'boundaryOff', icon: 'border-none', label: 'Boundary −'},
-            {tool: 'pathing', icon: 'shoe-prints', label: 'Pathing', more: 'The pathing map (war3map.wpm) by a brush: no walking, flying, building'},
         ],
+    }
+    const TOOL_STRIP = [
+        [{tool: 'select', icon: 'arrow-pointer', label: 'Select', key: 'Space, Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
+        [{tool: 'terrain', icon: 'mountain', label: 'Terrain', key: 'T', more: 'The terrain\'s window: height, cliffs and water, textures, blight and boundary; the brush\'s size and shape'}],
+        [{tool: 'pathing', icon: 'shoe-prints', label: 'Pathing', more: 'The pathing map (war3map.wpm) by a brush: no walking, flying, building'}],
         [
             {tool: 'place', kind: 2, icon: 'person', label: 'Units', key: 'U', more: 'Place units of the palette (start locations too), for the player picked'},
             {tool: 'place', kind: 3, icon: 'gem', label: 'Items', more: 'Place items'},
@@ -631,11 +632,11 @@
             {tool: 'symmetry', icon: 'arrows-left-right-to-line', label: 'Symmetry', more: 'Areas on the grid where what\'s done is done again in the mirrors'},
         ],
     ]
-    const TOOL_LIST = TOOL_STRIP.flat()
+    const TOOL_LIST = [...TOOL_STRIP.flat(), ...Object.values(TERRAIN_GROUPS).flat()]
     /** A tool's name in the panel's head and the status bar. */
     const toolLabel = () => isPathing(brush.tool) ? 'Pathing' : brush.tool === 'place' ? ['Doodads', 'Destructables', 'Units', 'Items'][placing.kind] : TOOL_LIST.find(t => t.tool === brush.tool)?.label ?? brush.tool
     /** The terrain's tools (T takes the last of them again). */
-    const TERRAIN_TOOLS = TOOL_STRIP.slice(1, 6).flat().map(t => t.tool).filter(t => t !== 'pathing')
+    const TERRAIN_TOOLS = Object.values(TERRAIN_GROUPS).flat().map(t => t.tool)
     const PATHING_OPS = ['pathingReplace', 'pathingOn', 'pathingOff']
     const isPathing = tool => PATHING_OPS.includes(tool)
     /** The tools that lay no brush. */
@@ -653,9 +654,13 @@
     const tools = $('tools')
     function showTools() {
         const pathing = isPathing(brush.tool)
-        for (const b of $('tool-strip').querySelectorAll('[data-tool]')) {
-            b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool && (b.dataset.kind === undefined || Number(b.dataset.kind) === placing.kind))
+        for (const b of document.querySelectorAll('#tool-strip [data-tool], #terrain-panel [data-tool]')) {
+            const t = b.dataset.tool
+            b.classList.toggle('on', t === 'pathing' ? pathing : t === 'terrain' ? TERRAIN_TOOLS.includes(brush.tool) : t === brush.tool && (b.dataset.kind === undefined || Number(b.dataset.kind) === placing.kind))
         }
+        const terrainTool = TERRAIN_TOOLS.includes(brush.tool)
+        $('terrain-panel').hidden = !terrainTool
+        tools.classList.toggle('wide', terrainTool)
         if (TERRAIN_TOOLS.includes(brush.tool)) brush.terrain = brush.tool
         $('tools-head').textContent = toolLabel()
         showBrushes()
@@ -663,7 +668,7 @@
         if (brush.tool !== 'select') dropStamp()
         // (Not before the page's state is all declared.)
         if (usedByReady) askGhost()
-        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, palette: !tools.hidden})
+        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, shape: brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden})
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -687,9 +692,9 @@
         $('sound-panel').hidden = brush.tool !== 'sounds'
         // (Not before the page's state is all declared: its first showing.)
         if (usedByReady) refreshUsedBy()
-        $('size-label').hidden = NO_BRUSH.includes(brush.tool) || pathing
-        $('shape-label').hidden = NO_BRUSH.includes(brush.tool) || pathing
-        $('shape').value = brush.shape
+        for (const b of $('terrain-sizes').children) b.classList.toggle('on', Number(b.dataset.size) === brush.size)
+        for (const b of $('terrain-shapes').children) b.classList.toggle('on', b.dataset.shape === brush.shape)
+        if (document.activeElement !== $('size-num')) $('size-num').value = String(brush.size)
         $('strength-label').hidden = NO_BRUSH.includes(brush.tool) || pathing || ['ramp', 'cliffUp', 'cliffDown', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff'].includes(brush.tool)
         for (const b of $('pathing-ops').querySelectorAll('[data-op]')) b.classList.toggle('on', b.dataset.op === brush.tool)
         for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) b.classList.toggle('on', (brush.flags & Number(b.dataset.flag)) !== 0)
@@ -710,7 +715,6 @@
         }
         for (const b of $('textures').children) b.classList.toggle('on', b.dataset.id === brush.texture)
         $('size').value = String(brush.size)
-        $('size-value').textContent = brush.size
         $('strength-value').textContent = brush.strength.toFixed(2)
         canvas.style.cursor = brush.tool === 'select' ? '' : 'crosshair'
         if (NO_BRUSH.includes(brush.tool) && terrain) {
@@ -723,6 +727,7 @@
     }
     /** A tool picked (a place tool's `kind` with it): its panel shown, but Select's. */
     function pickTool(tool, kind) {
+        if (tool === 'terrain') tool = brush.terrain || 'texture'
         brush.tool = tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : tool
         if (kind !== undefined) {
             placing.kind = kind
@@ -750,6 +755,38 @@
             g.append(b)
         }
         $('tool-strip').append(g)
+    }
+    // The terrain's window, as World Editor's palette: its tools by part, each an icon and its name.
+    for (const [id, list] of Object.entries(TERRAIN_GROUPS)) {
+        for (const t of list) {
+            const b = document.createElement('button')
+            b.type = 'button'
+            b.className = 'terrain-tool'
+            b.dataset.tool = t.tool
+            b.dataset.tip = t.label
+            if (t.more) b.dataset.more = t.more
+            b.innerHTML = `<i class="fa-solid fa-${t.icon}"></i><span>${t.label}</span>`
+            b.onclick = () => pickTool(t.tool)
+            $(id).append(b)
+        }
+    }
+    // The brush: a size by its button, its number or the slider; a shape by its button (the pathing's kind).
+    const setSize = n => {
+        if (!Number.isFinite(n)) return
+        brush.size = Math.max(1, Math.min(32, Math.round(n)))
+        keep()
+        showTools()
+        refreshBrushOverlay()
+    }
+    for (const b of $('terrain-sizes').children) b.onclick = () => setSize(Number(b.dataset.size))
+    $('size-num').oninput = () => setSize(Number($('size-num').value))
+    for (const b of $('terrain-shapes').children) {
+        b.onclick = () => {
+            brush.shape = b.dataset.shape
+            keep()
+            showTools()
+            refreshBrushOverlay()
+        }
     }
     // The brushes saved (`brushes.bni` beside wc3.bni): each a button on
     // the strip (1 to 9 its key) and a row of the panel's list.
@@ -844,12 +881,14 @@
             row.className = 'group-row'
             row.classList.toggle('on', i === same)
             const name = document.createElement('button')
-            name.className = 'group-name'
-            name.textContent = `${i < 9 ? `${i + 1}  ` : ''}${b.name}`
+            name.type = 'button'
+            name.className = 'group-select'
+            name.textContent = b.name
+            if (i < 9) name.append(Object.assign(document.createElement('span'), {className: 'group-count', textContent: String(i + 1)}))
             name.title = 'Take it (its number key too); double click: rename'
             name.onclick = () => useBrush(i)
             name.ondblclick = () => {
-                const input = Object.assign(document.createElement('input'), {type: 'text', value: b.name, className: 'group-rename'})
+                const input = Object.assign(document.createElement('input'), {type: 'text', value: b.name, className: 'group-name-input'})
                 const done = ok => {
                     if (ok && input.value.trim() && input.value !== b.name) send(encode.brushEdit(1, i, input.value, b.fields))
                     else showBrushes()
@@ -866,6 +905,7 @@
             }
             const button = (icon, tip, run) => {
                 const x = document.createElement('button')
+                x.type = 'button'
                 x.className = 'group-op'
                 x.dataset.tip = tip
                 x.innerHTML = `<i class="fa-solid fa-${icon}"></i>`
@@ -875,9 +915,9 @@
             const set = button('floppy-disk', 'Set to what\'s picked now', () => { if (fields) send(encode.brushEdit(1, i, b.name, fields)) })
             set.disabled = !fields
             const del = button('trash', 'Delete (click twice)', () => {
-                if (del.classList.contains('armed')) send(encode.brushEdit(2, i, '', []))
+                if (del.classList.contains('on')) send(encode.brushEdit(2, i, '', []))
                 else {
-                    del.classList.add('armed')
+                    del.classList.add('on')
                     del.dataset.tip = 'Click again: delete'
                 }
             })
@@ -893,17 +933,7 @@
     $('brush-save').onclick = saveBrush
     $('brush-save-strip').onclick = saveBrush
     $('size').value = brush.size
-    // World Editor's and HiveWE's brush shape: circle, square or diamond.
-    $('shape').onchange = () => {
-        brush.shape = $('shape').value
-        keep()
-        showTools()
-    }
-    $('size').oninput = () => {
-        brush.size = Number($('size').value)
-        keep()
-        showTools()
-    }
+    $('size').oninput = () => setSize(Number($('size').value))
     $('strength').value = brush.strength
     $('strength').oninput = () => {
         brush.strength = Number($('strength').value)
@@ -1374,6 +1404,24 @@
         } else if (isPathing(brush.tool) && terrain?.ready) {
             const p = terrain.groundHit(origin, dir)
             stroke.cellKey = p ? pathingBox(p).slice(0, 2).join(',') : ''
+        } else if (terrain?.ready) {
+            // Along the way the mouse went, not only where each tick finds
+            // it: a step a quarter of the brush on from the last, toward
+            // the mouse, until it's caught up (held still, the ticks lay it
+            // there again: the ground goes on rising, as World Editor's).
+            const p = terrain.groundHit(origin, dir)
+            const last = stroke.last
+            const d = p && last ? Math.hypot(p[0] - last[0], p[1] - last[1]) : 0
+            const gap = Math.max(0.5, brush.size / 4)
+            if (!stroke.first && d > gap) {
+                const q = [last[0] + (p[0] - last[0]) * gap / d, last[1] + (p[1] - last[1]) * gap / d]
+                stroke.last = q
+                stroke.pending = true
+                stroke.queued = true
+                send(encode.brush(false, [q[0], q[1], terrain.heightAt(q[0], q[1]) + 10], [0, 0, -1], wireBrush()))
+                return
+            }
+            if (p) stroke.last = p
         }
         stroke.pending = true
         stroke.queued = false
@@ -1439,6 +1487,19 @@
     })
     window.addEventListener('mouseup', e => {
         if (e.button !== 0 || !stroke) return
+        // The way not laid yet, to where the button was let go, then the end.
+        if (!isPathing(brush.tool) && terrain?.ready && stroke.last) {
+            const {origin, dir} = rayAt(e.clientX ?? mouse.x, e.clientY ?? mouse.y)
+            const p = terrain.groundHit(origin, dir)
+            const gap = Math.max(0.5, brush.size / 4)
+            for (let last = stroke.last; p;) {
+                const d = Math.hypot(p[0] - last[0], p[1] - last[1])
+                if (d <= gap / 2) break
+                const k = Math.min(1, gap / d)
+                last = [last[0] + (p[0] - last[0]) * k, last[1] + (p[1] - last[1]) * k]
+                send(encode.brush(false, [last[0], last[1], terrain.heightAt(last[0], last[1]) + 10], [0, 0, -1], wireBrush()))
+            }
+        }
         stroke = null
         send(encode.strokeEnd())
     })
@@ -3217,6 +3278,14 @@
                     sel.onchange()
                 }
             } else row?.children[msg.control]?.click()
+        } else if (msg.type === 'heights') {
+            // The ground's height at points along the view's middle row (x: -1 to 1): for the tests.
+            const r = canvas.getBoundingClientRect()
+            vscode.postMessage({type: 'heights', heights: msg.xs.map(x => {
+                const {origin, dir} = rayAt(r.left + (x + 1) / 2 * r.width, r.top + r.height / 2)
+                const p = terrain?.groundHit(origin, dir)
+                return p ? p[2] : null
+            })})
         } else if (msg.type === 'drawnKinds') {
             reportDrawn()
         } else if (msg.type === 'editorKey') {

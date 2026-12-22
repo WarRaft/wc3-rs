@@ -3102,6 +3102,13 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Ctrl+F9 Test Map, F4 triggers, F5 sounds, F6 the object editor (the
   Ctrl and F ones bound in package.json over the editor: VS Code has them).
   WASD no longer moves the view (World Editor's letters; the arrows do).
+- **The terrain window** (e2e `terrain-window`): the terrain's tools out of
+  the strip (one button there, T) into one window as World Editor's
+  palette: height, cliffs and water, texture, other, each an icon over its
+  name; the brush the pathing's kind (size buttons 1 2 3 5 8 12, a number,
+  a slider, shape buttons). A stroke laid along the way the mouse went (a
+  step a quarter of the brush on, toward the mouse, the rest when the
+  button is let go), the 50 ms tick laying it again where the mouse stays.
 - **Doodads and units hidden** (e2e `hide-kinds`): Ctrl+D doodads with
   destructables, Ctrl+U units with items (World Editor's), a layer button
   each: not drawn (`Objects::setHidden` leaves them out of the instance

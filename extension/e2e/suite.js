@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['hide-kinds']
+const CURRENT = ['terrain-window']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,43 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'terrain-window', editor: true, run: async () => {
+            log('One terrain window as World Editor\'s: its tools by part, the pathing\'s kind of brush (sizes, shapes); a quick stroke laid all along the way')
+            const page = m => we.panel.webview.postMessage(m)
+            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.5, horizontal: 0})
+            await sleep(1200)
+            page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
+            await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, `T: the terrain window: ${JSON.stringify(we.toolAt)}`)
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-panel [data-tool="raise"]'})
+            await until(() => we.tool === 'raise', 'Raise in it')
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-sizes [data-size="3"]'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-shapes [data-shape="square"]'})
+            await until(() => we.toolAt?.size === 3 && we.toolAt.shape === 'square', `size 3, square: ${JSON.stringify(we.toolAt)}`)
+            check(true, 'the window, Raise, size 3, square')
+            await shot('terrain-window')
+            // A quick stroke across the view: every point on the way raised.
+            const xs = [-0.5, -0.3, -0.1, 0.1, 0.3, 0.5]
+            const heights = async () => {
+                we.heights = undefined
+                page({type: 'heights', xs})
+                return until(() => we.heights, 'the heights')
+            }
+            const before = await heights()
+            page({type: 'mouse', events: [['mousedown', -0.6, 0], ['mousemove', 0.6, 0]]})
+            await sleep(1500)
+            page({type: 'mouse', events: [['mouseup', 0.6, 0]]})
+            await sleep(1500)
+            const after = await heights()
+            log(`  before ${before.map(h => h?.toFixed(2)).join(' ')}`)
+            log(`  after  ${after.map(h => h?.toFixed(2)).join(' ')}`)
+            check(after.every((h, i) => h > before[i] + 0.05), 'raised all along the way')
+            await shot('stroke-along')
+            page({type: 'button', id: 'undo'})
+            await sleep(800)
+            const back = await heights()
+            check(back.every((h, i) => Math.abs(h - before[i]) < 0.01), 'one undo')
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+        }},
         {name: 'hide-kinds', editor: true, run: async () => {
             log('Ctrl+D and Ctrl+U: doodads (destructables too) and units (items too) hidden and not picked, their pathing still drawn')
             const page = m => we.panel.webview.postMessage(m)
