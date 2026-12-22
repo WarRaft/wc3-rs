@@ -3,6 +3,11 @@
 //! files' new texts, and the caller writes them (the editor as one undo,
 //! with its preview; MCP to disk).
 //!
+//! Extract Function: lines of a function made a function of their own
+//! (`jass_rs::extract`: what they read its parameters, a value set and
+//! read after returned), above it, called where they were; its name one
+//! nothing of the project or the game declares.
+//!
 //! Move to File: a declaration of a file's top (a function, a global, a
 //! struct, a library or scope, a native, a type ...: `jass_rs::fix::tops`)
 //! into another file of the project's code, its name and every use as
@@ -146,6 +151,33 @@ pub fn move_to_file(ws: &Workspace, id: &str, name: &str, to: &Path) -> Result<M
     Ok(Moved { name: extent.name, from, from_text: left, to, to_was, to_text: into, lines: extent.last - extent.first + 1 })
 }
 
+/// Lines `first` to `last` (from 1) of `id` made the function `name`
+/// (`jass_rs::extract`), a name nothing of the project or the game
+/// declares: the file's text after, or why not.
+pub fn extract_function(ws: &Workspace, id: &str, first: usize, last: usize, name: &str) -> Result<jass_rs::extract::Extracted, String> {
+    let doc = code_file(ws, id)?;
+    if let Some(at) = declared(ws, name) {
+        return Err(format!("'{name}' is taken: {at} declares it"));
+    }
+    let e = jass_rs::extract::extract_function(&doc.text, Dialect::VJass, first, last, name)?;
+    let lost = lost_comments(&doc.text, &e.text);
+    if !lost.is_empty() {
+        return Err(format!("not extracted: comments would be lost: {}", lost.join(" | ")));
+    }
+    Ok(e)
+}
+
+/// The file of the project or the game that declares `name`, if any.
+fn declared(ws: &Workspace, name: &str) -> Option<String> {
+    ws.all_files().find(|(_, _, occ)| occ.iter().any(|o| o.declaration && o.name.eq_ignore_ascii_case(name))).map(|(id, _, _)| Path::new(id).file_name().map_or(id.to_string(), |n| n.to_string_lossy().into_owned()))
+}
+
+/// A name for the function lines of `from` become: `<from>Part`, else
+/// with a number, one nothing declares.
+pub fn free_name(ws: &Workspace, from: &str) -> String {
+    (1..).map(|n| if n == 1 { format!("{from}Part") } else { format!("{from}Part{n}") }).find(|n| declared(ws, n).is_none()).unwrap_or_default()
+}
+
 /// The comments `before` has that `after` hasn't (each as often as it's
 /// missing), by their words: what an operation moving lines dropped.
 pub fn lost_comments(before: &str, after: &str) -> Vec<String> {
@@ -169,7 +201,10 @@ pub fn lost_comments(before: &str, after: &str) -> Vec<String> {
 /// The editor's queries (`Content`): `movable` (what moves from the
 /// position's line: `{name, first, last}` from 0, or `{error}`), `move
 /// targets` (`{root, files}`), `move\n<name>\n<file>` (`{from, from_text,
-/// to, to_text, made, lines}` or `{error}`), as JSON.
+/// to, to_text, made, lines}` or `{error}`); `extractable\n<last line>`
+/// (lines from the position's to it, 0-based: `{name, params, returns}`,
+/// the name one that's free, or `{error}`), `extract\n<last line>\n<name>`
+/// (`{text, line, params, returns}` or `{error}`), as JSON.
 pub fn answer(ws: &Workspace, id: &str, line: u32, query: &str) -> Option<String> {
     use serde_json::json;
     let v = if query == "movable" {
@@ -183,6 +218,21 @@ pub fn answer(ws: &Workspace, id: &str, line: u32, query: &str) -> Option<String
         let (name, to) = rest.split_once('\n').unwrap_or((rest, ""));
         match move_to_file(ws, id, name, Path::new(to)) {
             Ok(m) => json!({"name": m.name, "from": m.from, "from_text": m.from_text, "to": m.to, "to_text": m.to_text, "made": m.to_was.is_none(), "lines": m.lines}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if let Some(rest) = query.strip_prefix("extractable\n") {
+        // Lines `line` to the query's (0-based): whether they extract, and a name for it.
+        let last = rest.trim().parse::<usize>().unwrap_or(line as usize).max(line as usize);
+        match extract_function(ws, id, line as usize + 1, last + 1, "WC3_EXTRACT_PROBE") {
+            Ok(e) => json!({"name": free_name(ws, &e.from), "params": e.params, "returns": e.returns}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if let Some(rest) = query.strip_prefix("extract\n") {
+        let mut parts = rest.splitn(2, '\n');
+        let last = parts.next().and_then(|l| l.trim().parse::<usize>().ok()).unwrap_or(line as usize);
+        let name = parts.next().unwrap_or("").trim();
+        match extract_function(ws, id, line as usize + 1, last + 1, name) {
+            Ok(e) => json!({"text": e.text, "line": e.line - 1, "params": e.params, "returns": e.returns}),
             Err(e) => json!({"error": e}),
         }
     } else {

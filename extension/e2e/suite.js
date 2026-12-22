@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['move-to-file']
+const CURRENT = ['extract-function']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1507,6 +1507,46 @@ async function steps(only) {
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
             heard.dispose()
+        }},
+        {name: 'extract-function', run: async () => {
+            log('Refactor > Extract to Function: lines selected made a function above, what they read its parameters, a value set and read after returned; a return among them greyed')
+            const dir = path.join(root, 'code')
+            const bni = fs.readFileSync(manifest.fsPath, 'utf8')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(manifest.fsPath, `${bni}\n[code]\nsources=code\n`)
+            const file = path.join(dir, 'extract.j')
+            fs.writeFileSync(file, 'globals\n    integer ExtractTotal = 0\nendglobals\nfunction ExtractScore takes integer kills, integer deaths returns integer\n    local integer score = 0\n    set score = kills * 3\n    set score = score - deaths\n    set ExtractTotal = ExtractTotal + score\n    return score\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(file)
+            const editor = await vscode.window.showTextDocument(doc)
+            const EXTRACT = vscode.CodeActionKind.RefactorExtract
+            const actions = async (a, b) => {
+                try { return await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, new vscode.Range(a, 0, b + 1, 0), EXTRACT.value) ?? [] } catch { await sleep(500); return [] }
+            }
+            const offered = await until(async () => (await actions(5, 7)).find(x => x.title === 'Extract to Function…'), 'Extract to Function offered', 60000)
+            check(offered.command?.command === 'wc3.refactor.extractFunction' && offered.command.arguments[3] === 'ExtractScorePart', `offered, named ${offered.command?.arguments?.[3]}`)
+            check(!(await actions(7, 8)).some(x => x.title === 'Extract to Function…'), 'with the return: not offered')
+            editor.selection = new vscode.Selection(5, 0, 8, 0)
+            await vscode.commands.executeCommand('editor.action.refactor')
+            await sleep(1200)
+            await shot('refactor-menu-extract')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            const v = await vscode.commands.executeCommand('wc3.refactor.extractFunction', doc.uri, 5, 7, undefined, 'Tally')
+            check(v && !v.error, `extracted: ${JSON.stringify(v && {params: v.params, returns: v.returns, error: v.error})}`)
+            check(JSON.stringify(v.params) === '["kills","deaths"]' && v.returns === 'integer', 'takes kills and deaths, gives the score')
+            const text = doc.getText()
+            check(text.includes('function Tally takes integer kills, integer deaths returns integer\n    local integer score\n    set score = kills * 3\n    set score = score - deaths\n    set ExtractTotal = ExtractTotal + score\n    return score\nendfunction\n'), 'the function above')
+            check(text.includes('    set score = Tally(kills, deaths)\n    return score\n'), 'called where the lines were')
+            check(doc.getText(editor.selection) === 'Tally', `the cursor on the new name: ${JSON.stringify(doc.getText(editor.selection))}`)
+            await sleep(1500)
+            const errors = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error)
+            await until(() => errors().length === 0 || null, 'no errors', 20000).catch(() => {})
+            check(errors().length === 0, `no errors: ${JSON.stringify(errors().map(d => d.message))}`)
+            await shot('extracted')
+            await vscode.commands.executeCommand('workbench.action.files.revert')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.writeFileSync(manifest.fsPath, bni)
         }},
         {name: 'move-to-file', run: async () => {
             log('Refactor > Move to File: a function, a global moved into another file of the project (one made too), what uses them as it was; inside a library, greyed with why')

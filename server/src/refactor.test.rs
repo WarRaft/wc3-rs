@@ -74,3 +74,17 @@ fn the_editors_unsaved_text_is_what_moves() {
     assert_eq!(m.to_text, "function New takes nothing returns nothing\nendfunction\n");
     assert_eq!(m.from_text, A);
 }
+
+#[test]
+fn lines_extracted_into_a_function_with_a_free_name() {
+    let src = "function Up takes integer n returns nothing\n    call BJDebugMsg(I2S(n))\n    call BJDebugMsg(I2S(n + 1))\nendfunction\nfunction UpPart takes nothing returns nothing\nendfunction\n";
+    let (tmp, ws) = workspace("refactor-extract", &[("a.j", src)]);
+    let a = id(&tmp, "a.j");
+    let v: serde_json::Value = serde_json::from_str(&answer(&ws, &a, 1, "extractable\n2").unwrap()).unwrap();
+    assert_eq!(v, serde_json::json!({"name": "UpPart2", "params": ["n"], "returns": null}));
+    let e = extract_function(&ws, &a, 2, 3, "Show").unwrap();
+    assert!(e.text.starts_with("function Show takes integer n returns nothing\n    call BJDebugMsg(I2S(n))\n"), "{}", e.text);
+    assert!(extract_function(&ws, &a, 2, 3, "UpPart").unwrap_err().contains("'UpPart' is taken: a.j"));
+    let bad: serde_json::Value = serde_json::from_str(&answer(&ws, &a, 0, "extractable\n0").unwrap()).unwrap();
+    assert!(bad["error"].is_string(), "{bad}");
+}

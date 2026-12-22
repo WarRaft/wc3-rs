@@ -82,6 +82,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.refactor.extractFunction",
+        "title": "Extract to Function…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.project.fromMap",
         "title": "New Project from Map…",
         "category": "WC3",
@@ -743,6 +748,10 @@
         {
           "command": "wc3.refactor.moveToFile",
           "when": "editorLangId == jass"
+        },
+        {
+          "command": "wc3.refactor.extractFunction",
+          "when": "editorLangId == jass && editorHasSelection"
         }
       ],
       "view/title": [

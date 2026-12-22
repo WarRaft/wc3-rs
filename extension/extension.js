@@ -170,7 +170,7 @@ const bniEdit = require('./manifest-edit')
 /** A project's settings: `wc3.bni`, `wc3.local.bni`. */
 const SETTINGS_PATTERN = '**/{wc3,wc3.local}.bni'
 const disk = require('./disk')
-const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor} = require('./project')
+const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor, applyText} = require('./project')
 const {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript,
@@ -1411,7 +1411,8 @@ function registerFixes(context) {
 }
 
 /**
- * The Refactor menu (`refactor.*` code actions, Ctrl+Shift+R): Move to
+ * The Refactor menu (`refactor.*` code actions, Ctrl+Shift+R): Extract
+ * to Function (the lines selected, `refactor.extract.function`), Move to
  * File, a declaration of a file's top (a function, a global, a struct, a
  * library ...) into another file of the project's code, as the MCP
  * server's `code_move` (both the server's `refactor`). Where nothing
@@ -1439,6 +1440,58 @@ function registerRefactors(context) {
             return [action]
         },
     }, {providedCodeActionKinds: [MOVE]}))
+    // Extract Function: the lines selected (a selection ending at a
+    // line's start leaves that line out).
+    const EXTRACT = CodeActionKind.RefactorExtract.append('function')
+    const linesOf = range => [range.start.line, range.end.character === 0 && range.end.line > range.start.line ? range.end.line - 1 : range.end.line]
+    context.subscriptions.push(languages.registerCodeActionsProvider({language: 'jass'}, {
+        async provideCodeActions(doc, range, ctx) {
+            if (range.isEmpty || asPiece(doc) || !hasPath(doc.uri)) return []
+            if (ctx.only && !ctx.only.intersects(EXTRACT)) return []
+            const [first, last] = linesOf(range)
+            const answer = await query(QUERY.CONTENT, idOf(doc), {line: first, character: 0}, `extractable\n${last}`)
+            const v = JSON.parse(answer?.text || '{"error": "the language server did not answer"}')
+            const action = new CodeAction('Extract to Function…', EXTRACT)
+            if (v.error) action.disabled = {reason: v.error}
+            else action.command = {command: 'wc3.refactor.extractFunction', title: 'Extract to Function', arguments: [doc.uri, first, last, v.name]}
+            return [action]
+        },
+    }, {providedCodeActionKinds: [EXTRACT]}))
+    // `name` given (the tests): asked of no one. Gives what the server said, or null.
+    context.subscriptions.push(commands.registerCommand('wc3.refactor.extractFunction', async (uri, first, last, name, given) => {
+        const editor = window.activeTextEditor
+        const doc = await workspace.openTextDocument(uri ?? editor?.document.uri)
+        if (first === undefined) {
+            if (!editor || editor.selection.isEmpty) return void window.showWarningMessage('Extract to Function: select the lines first'), null
+            ;[first, last] = linesOf(editor.selection)
+        }
+        await settled(doc)
+        if (!given) {
+            const probe = JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line: first, character: 0}, `extractable\n${last}`))?.text || '{}')
+            if (probe.error) return void window.showWarningMessage(`Extract to Function: ${probe.error}`), probe
+            const takes = probe.params.length ? `takes ${probe.params.join(', ')}` : 'takes nothing'
+            given = await window.showInputBox({
+                title: 'Extract to Function',
+                prompt: `The new function's name (${takes}, returns ${probe.returns ?? 'nothing'})`,
+                value: name ?? probe.name,
+                validateInput: n => /^[A-Za-z][A-Za-z0-9_]*$/.test(n) ? null : 'a name: a letter, then letters, digits, _',
+            })
+            if (!given) return null
+        }
+        const v = JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line: first, character: 0}, `extract\n${last}\n${given}`, FIX_TIMEOUT_MS))?.text || '{"error": "the language server did not answer"}')
+        if (v.error) return void window.showWarningMessage(`Extract to Function: ${v.error}`), v
+        // The lines that changed only (the new function to the call).
+        if (!await applyText(doc, v.text)) return void window.showWarningMessage('Extract to Function: the file was not changed'), null
+        // The cursor on the new function's name.
+        const shown = window.visibleTextEditors.find(e => e.document === doc)
+        if (shown) {
+            const at = doc.lineAt(v.line).text.indexOf(given)
+            const name = new Range(v.line, Math.max(at, 0), v.line, Math.max(at, 0) + given.length)
+            shown.selection = new Selection(name.start, name.end)
+            shown.revealRange(name, TextEditorRevealType.InCenterIfOutsideViewport)
+        }
+        return v
+    }))
     // `to`: the file, asked of no one (the tests). Gives what the server
     // said, or null.
     context.subscriptions.push(commands.registerCommand('wc3.refactor.moveToFile', async (uri, name, to) => {
