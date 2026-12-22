@@ -20,7 +20,8 @@
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
 //! | `stamp` | `things` (else what's copied), `x`, `y`, `turn` (degrees), `meet` | copied and put with their middle there, turned: the stamp brush; the refs made |
-//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `shape` | a terrain brush's stroke, one undo |
+//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `shape`; `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
+//! | `brushes` | `op` (list, save, delete), `brush` (its name or place), `name`, `settings` (an object: `tool` and the rest, as `brush`'s or `place`'s) | the brushes saved (`brushes.bni`), the page's buttons and number keys |
 //! | `group` | `op` (new, add, remove, rename, delete), `group` (its name), `name`, `things` | the groups of things (`groups.bni`) |
 //! | `picture` | `scale` (pixels a corner), `things` (false: the ground alone) | the map from above, north up, what's placed as dots (doodads grey, destructables brown, units their player's colour, items yellow): a PNG's path |
 //! | `undo`, `redo` | | |
@@ -315,7 +316,14 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                 None => Err(said(msgs)),
             }
         }
-        "brush" => brush(s, c, msgs),
+        "brush" => match text(c, "saved") {
+            Some(name) => {
+                let c = saved(s, name, c)?;
+                brush(s, &c, msgs)
+            }
+            None => brush(s, c, msgs),
+        },
+        "brushes" => brushes(s, c, msgs),
         "group" => group(s, c, msgs),
         "symmetry" => symmetry(s, c, msgs),
         "picture" => picture(s, c),
@@ -349,7 +357,7 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
             }
             Ok(json!(said(msgs)))
         }
-        other => Err(format!("no command {other}: info, things, place, set, move, delete, stamp, brush, group, picture, history, undo, redo, save")),
+        other => Err(format!("no command {other}: info, things, place, set, move, delete, stamp, brush, brushes, group, symmetry, picture, history, undo, redo, save")),
     }
 }
 
@@ -413,6 +421,67 @@ fn list(s: &Session, c: &Value) -> Result<Value, String> {
         out.push(row);
     }
     Ok(json!({"count": total, "things": out}))
+}
+
+/// The brushes saved: each its name and settings (numbers as numbers).
+fn brushes_list(s: &Session) -> Value {
+    json!(s.brushes.iter().map(|b| json!({"name": b.name, "settings": settings(b)})).collect::<Vec<_>>())
+}
+
+/// A brush's settings as JSON: a number's value a number.
+fn settings(b: &crate::brushes::Brush) -> serde_json::Map<String, Value> {
+    b.fields.iter().map(|(k, v)| (k.clone(), v.parse::<f64>().ok().filter(|n| n.is_finite()).map_or_else(|| json!(v), |n| json!(n)))).collect()
+}
+
+/// The brush saved named `name` (any case), its settings with `c`'s over
+/// them: a terrain brush's (a placing one is `place`'s).
+fn saved(s: &Session, name: &str, c: &Value) -> Result<Value, String> {
+    let b = s.brushes.iter().find(|b| b.name.eq_ignore_ascii_case(name)).ok_or(format!("no brush saved {name}"))?;
+    if b.get("tool") == Some("place") {
+        return Err(format!("brush {} places things: `place` with its kind ({}) and id ({})", b.name, b.get("kind").unwrap_or("?"), b.get("id").unwrap_or("?")));
+    }
+    let mut all = settings(b);
+    if let Value::Object(given) = c {
+        all.extend(given.iter().filter(|(k, _)| *k != "saved").map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Ok(Value::Object(all))
+}
+
+/// `brushes`: op list, save (`name`, `settings`: a new one, or the one of
+/// that name set), delete (`brush`); the brushes after (`brushes.bni`).
+fn brushes(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {
+    let op = text(c, "op").unwrap_or("list");
+    let found = |s: &Session, v: Option<&Value>| -> Result<usize, String> {
+        match v {
+            Some(Value::String(name)) => s.brushes.iter().position(|b| b.name.eq_ignore_ascii_case(name)).ok_or(format!("no brush saved {name}")),
+            Some(v) => v.as_u64().map(|i| i as usize).filter(|i| *i < s.brushes.len()).ok_or(format!("no brush saved {v}")),
+            None => Err("`brush` (its name or place) is missing".into()),
+        }
+    };
+    match op {
+        "list" => return Ok(brushes_list(s)),
+        "save" => {
+            let name = text(c, "name").ok_or("`name` is missing")?;
+            let given = c.get("settings").and_then(Value::as_object).ok_or("`settings` (an object: tool, size ...) is missing")?;
+            if !given.contains_key("tool") {
+                return Err("`settings` has no `tool`".into());
+            }
+            // `tool` first, the rest as given (JSON's: by name).
+            let mut fields: Vec<(String, String)> = given.iter().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect();
+            fields.sort_by_key(|(k, _)| k != "tool");
+            let at = s.brushes.iter().position(|b| b.name.eq_ignore_ascii_case(name));
+            msgs.extend(match at {
+                Some(i) => s.brush_edit(1, i as u32, name, fields),
+                None => s.brush_edit(0, 0, name, fields),
+            });
+        }
+        "delete" => {
+            let i = found(s, c.get("brush"))?;
+            msgs.extend(s.brush_edit(2, i as u32, "", Vec::new()));
+        }
+        other => return Err(format!("no op {other}: list, save, delete")),
+    }
+    Ok(brushes_list(s))
 }
 
 fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {

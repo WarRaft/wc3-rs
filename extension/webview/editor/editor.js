@@ -152,8 +152,8 @@
         last = now
         const speed = 40 * dt
         const k = key => held.has(key)
-        const dx = (k('ArrowRight') || k('KeyD') ? 1 : 0) - (k('ArrowLeft') || k('KeyA') ? 1 : 0)
-        const dy = (k('ArrowDown') || k('KeyS') ? 1 : 0) - (k('ArrowUp') || k('KeyW') ? 1 : 0)
+        const dx = (k('ArrowRight') ? 1 : 0) - (k('ArrowLeft') ? 1 : 0)
+        const dy = (k('ArrowDown') ? 1 : 0) - (k('ArrowUp') ? 1 : 0)
         const dz = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0)
         if (dx || dy) camera.move(dx * speed, dy * speed)
         if (dz) camera.elevate(dz * speed)
@@ -321,6 +321,32 @@
             showTools()
             return
         }
+        // World Editor's keys: Space the selection brush; T, D, U, R, M its
+        // palettes (the terrain's last tool, doodads, units, regions,
+        // cameras); A the palette shown or hidden; Enter what's picked, in
+        // its window. 1 to 9: the brushes saved (ours).
+        const WE_TOOLS = {Space: ['select'], KeyT: [brush.terrain || 'texture'], KeyD: ['place', 0], KeyU: ['place', 2], KeyR: ['regions'], KeyM: ['cameras']}
+        if (WE_TOOLS[e.code] && !e.shiftKey && !e.altKey) {
+            e.preventDefault()
+            if (stamp) dropStamp()
+            pickTool(...WE_TOOLS[e.code])
+            return
+        }
+        if (e.code === 'KeyA' && !e.shiftKey && !e.altKey) {
+            e.preventDefault()
+            toggle(toolsPanel)
+            return
+        }
+        if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && !e.altKey) {
+            e.preventDefault()
+            useBrush(Number(e.code.slice(5)) - 1)
+            return
+        }
+        if ((e.code === 'Enter' || e.code === 'NumpadEnter') && selected && !show.selection) {
+            e.preventDefault()
+            showSelection(true)
+            return
+        }
         if (brush.tool === 'regions' && selectedRegion !== null && (e.code === 'Delete' || e.code === 'Backspace')) {
             $('region-delete').onclick()
             return
@@ -337,10 +363,10 @@
             turnPicked((e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12)
             return
         }
-        const toggle = TOGGLES.find(t => t.code === e.code)
+        const layer = TOGGLES.find(t => t.code && t.code === e.code)
         const nav = navKey(e)
-        if (toggle) {
-            show[toggle.key] = !show[toggle.key]
+        if (layer) {
+            show[layer.key] = !show[layer.key]
             applyShow()
         } else if ((e.code === 'Equal' || e.code === 'Minus' || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract') && !NO_BRUSH.includes(brush.tool)) {
             const delta = (e.code === 'Equal' || e.code === 'NumpadAdd') ? 2 : -2
@@ -369,19 +395,19 @@
     const TOGGLES = [
         {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm)'},
         {key: 'destructables', label: 'Destructables', icon: 'tree', code: 'KeyO', title: 'The destructables\' pathing over it, as the game lays it (not in war3map.wpm): blockers, a bridge\'s deck walked on'},
-        {key: 'regions', label: 'Regions', icon: 'vector-square', code: 'KeyR'},
-        {key: 'cameras', label: 'Cameras', icon: 'video', code: 'KeyC'},
+        {key: 'regions', label: 'Regions', icon: 'vector-square', keys: 'Ctrl+R'},
+        {key: 'cameras', label: 'Cameras', icon: 'video', keys: 'Ctrl+M'},
         {key: 'bounds', label: 'Bounds', icon: 'expand', code: 'KeyB', title: 'The camera\'s bounds and the playable area'},
-        {key: 'minimap', label: 'Minimap', icon: 'map', code: 'KeyM'},
+        {key: 'minimap', label: 'Minimap', icon: 'map'},
         {key: 'selection', label: 'Selection', icon: 'arrow-pointer', code: 'KeyI', title: 'What\'s picked: where it stands, its facing and scale; several things: moved, turned, scaled together'},
         {key: 'animate', label: 'Animate', icon: 'film', code: 'KeyN', title: 'What stands on the map moving'},
         {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
-        {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyH'},
+        {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyS'},
         {key: 'lamps', label: 'Lights', icon: 'lightbulb', code: 'KeyL', title: 'The lights of the models placed: torches, lamps, light sources'},
         {key: 'collisions', label: 'Collisions', icon: 'object-ungroup', code: 'KeyJ', title: 'What\'s placed, moved or pasted not on others, as in World Editor (with Shift: doodads on doodads); off, anything on anything, on the grid all the same: a tree growing out of a rock'},
         {key: 'fog', label: 'Fog', icon: 'smog', code: 'KeyF'},
-        {key: 'cycle', label: 'Day cycle', icon: 'sun', code: 'KeyT', title: 'The time of day going round'},
-        {key: 'gameCamera', label: 'Game camera', icon: 'mountain', code: 'KeyV', title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
+        {key: 'cycle', label: 'Day cycle', icon: 'sun', title: 'The time of day going round'},
+        {key: 'gameCamera', label: 'Game camera', icon: 'mountain', code: 'KeyC', title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
     ]
     // A map's view (the layers, the time of day), kept by the extension
     // between runs: what it was when the map was last open.
@@ -423,7 +449,8 @@
         b.className = 'toggle'
         b.dataset.show = t.key
         b.dataset.tip = t.label
-        b.dataset.key = t.code.slice(3)
+        // (World Editor's Ctrl ones are VS Code's keys: package.json.)
+        if (t.code || t.keys) b.dataset.key = t.keys ?? t.code.slice(3)
         if (t.title) b.dataset.more = t.title
         b.setAttribute('aria-label', t.label)
         b.innerHTML = `<i class="fa-solid fa-${t.icon}"></i>`
@@ -545,32 +572,62 @@
     // The terrain palette: a tool, its brush; the editor lays it where
     // the mouse's ray meets the ground, a step at a time while the left
     // button is held (the next once the last is answered).
-    const TOOL_LIST = [
-        {tool: 'select', label: 'Select'},
-        {tool: 'raise', label: 'Raise'},
-        {tool: 'lower', label: 'Lower'},
-        {tool: 'plateau', label: 'Plateau'},
-        {tool: 'smooth', label: 'Smooth'},
-        {tool: 'noise', label: 'Noise'},
-        {tool: 'ripple', label: 'Ripple'},
-        {tool: 'texture', label: 'Texture'},
-        {tool: 'cliffUp', label: 'Cliff +'},
-        {tool: 'cliffDown', label: 'Cliff −'},
-        {tool: 'ramp', label: 'Ramp'},
-        {tool: 'shallowWater', label: 'Shallow water'},
-        {tool: 'deepWater', label: 'Deep water'},
-        {tool: 'water', label: 'Water'},
-        {tool: 'blight', label: 'Blight'},
-        {tool: 'boundaryOn', label: 'Boundary +'},
-        {tool: 'boundaryOff', label: 'Boundary −'},
-        {tool: 'dry', label: 'Dry'},
-        {tool: 'place', label: 'Place'},
-        {tool: 'regions', label: 'Regions'},
-        {tool: 'symmetry', label: 'Symmetry'},
-        {tool: 'cameras', label: 'Cameras'},
-        {tool: 'sounds', label: 'Sounds'},
-        {tool: 'pathing', label: 'Pathing'},
+    // The Place tool's: the kind and type picked, the player, the doodad
+    // palette's Random Rotation and Random Scale (symmetric, Z only, XY
+    // only: one of them at most), as World Editor's. `hidden`: the types
+    // World Editor's palette hides shown too.
+    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, ...(vscode.getState()?.placing ?? {})}
+    const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
+    const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
+    // The tools: a strip of their own under the bar, the cursor first,
+    // then what draws (the terrain's, the pathing's), then placing (a
+    // button a kind), then the rest; World Editor's keys where it has one.
+    const TOOL_STRIP = [
+        [{tool: 'select', icon: 'arrow-pointer', label: 'Select', key: 'Space, Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
+        [
+            {tool: 'raise', icon: 'arrow-up', label: 'Raise'},
+            {tool: 'lower', icon: 'arrow-down', label: 'Lower'},
+            {tool: 'plateau', icon: 'minus', label: 'Plateau', more: 'The ground to the height where the stroke began'},
+            {tool: 'smooth', icon: 'wind', label: 'Smooth'},
+            {tool: 'noise', icon: 'braille', label: 'Noise'},
+            {tool: 'ripple', icon: 'wave-square', label: 'Ripple'},
+        ],
+        [{tool: 'texture', icon: 'fill-drip', label: 'Texture', more: 'The tileset\'s ground, a variation or at random'}],
+        [
+            {tool: 'cliffUp', icon: 'arrow-up-wide-short', label: 'Cliff +', more: 'A cliff level up, of the cliff type picked'},
+            {tool: 'cliffDown', icon: 'arrow-down-wide-short', label: 'Cliff −', more: 'A cliff level down'},
+            {tool: 'ramp', icon: 'stairs', label: 'Ramp', more: 'A ramp between cliff levels'},
+        ],
+        [
+            {tool: 'shallowWater', icon: 'droplet', label: 'Shallow water'},
+            {tool: 'deepWater', icon: 'water', label: 'Deep water'},
+            {tool: 'water', icon: 'house-flood-water', label: 'Water', more: 'Water at the ground\'s level'},
+            {tool: 'dry', icon: 'droplet-slash', label: 'Dry', more: 'The water taken away'},
+        ],
+        [
+            {tool: 'blight', icon: 'skull', label: 'Blight'},
+            {tool: 'boundaryOn', icon: 'border-all', label: 'Boundary +', more: 'The map\'s boundary laid: no walking, no building'},
+            {tool: 'boundaryOff', icon: 'border-none', label: 'Boundary −'},
+            {tool: 'pathing', icon: 'shoe-prints', label: 'Pathing', more: 'The pathing map (war3map.wpm) by a brush: no walking, flying, building'},
+        ],
+        [
+            {tool: 'place', kind: 2, icon: 'person', label: 'Units', key: 'U', more: 'Place units of the palette (start locations too), for the player picked'},
+            {tool: 'place', kind: 3, icon: 'gem', label: 'Items', more: 'Place items'},
+            {tool: 'place', kind: 0, icon: 'mountain-sun', label: 'Doodads', key: 'D', more: 'Place doodads: rocks, plants, buildings\' pieces'},
+            {tool: 'place', kind: 1, icon: 'tree', label: 'Destructables', more: 'Place destructables: trees, gates, bridges'},
+        ],
+        [
+            {tool: 'regions', icon: 'vector-square', label: 'Regions', key: 'R'},
+            {tool: 'cameras', icon: 'video', label: 'Cameras', key: 'M'},
+            {tool: 'sounds', icon: 'volume-high', label: 'Sounds', key: 'F5'},
+            {tool: 'symmetry', icon: 'arrows-left-right-to-line', label: 'Symmetry', more: 'Areas on the grid where what\'s done is done again in the mirrors'},
+        ],
     ]
+    const TOOL_LIST = TOOL_STRIP.flat()
+    /** A tool's name in the panel's head and the status bar. */
+    const toolLabel = () => isPathing(brush.tool) ? 'Pathing' : brush.tool === 'place' ? ['Doodads', 'Destructables', 'Units', 'Items'][placing.kind] : TOOL_LIST.find(t => t.tool === brush.tool)?.label ?? brush.tool
+    /** The terrain's tools (T takes the last of them again). */
+    const TERRAIN_TOOLS = TOOL_STRIP.slice(1, 6).flat().map(t => t.tool).filter(t => t !== 'pathing')
     const PATHING_OPS = ['pathingReplace', 'pathingOn', 'pathingOff']
     const isPathing = tool => PATHING_OPS.includes(tool)
     /** The tools that lay no brush. */
@@ -588,14 +645,17 @@
     const tools = $('tools')
     function showTools() {
         const pathing = isPathing(brush.tool)
-        for (const b of tools.querySelectorAll('[data-tool]')) {
-            b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool)
+        for (const b of $('tool-strip').querySelectorAll('[data-tool]')) {
+            b.classList.toggle('on', b.dataset.tool === 'pathing' ? pathing : b.dataset.tool === brush.tool && (b.dataset.kind === undefined || Number(b.dataset.kind) === placing.kind))
         }
+        if (TERRAIN_TOOLS.includes(brush.tool)) brush.terrain = brush.tool
+        $('tools-head').textContent = toolLabel()
+        showBrushes()
         if (brush.tool !== 'place') terrain?.setSpot(null)
         if (brush.tool !== 'select') dropStamp()
         // (Not before the page's state is all declared.)
         if (usedByReady) askGhost()
-        vscode.postMessage({type: 'tool', tool: brush.tool})
+        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, palette: !tools.hidden})
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
         const n = variations(brush.tool)
@@ -649,17 +709,177 @@
             else terrain.pathingBrush = [0, 0, 0, 0]
         }
     }
-    for (const t of TOOL_LIST) {
-        const b = document.createElement('button')
-        b.dataset.tool = t.tool
-        b.textContent = t.label
-        b.onclick = () => {
-            brush.tool = t.tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : t.tool
-            keep()
-            showTools()
+    /** A tool picked (a place tool's `kind` with it): its panel shown, but Select's. */
+    function pickTool(tool, kind) {
+        brush.tool = tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : tool
+        if (kind !== undefined) {
+            placing.kind = kind
+            keepPlacing()
+            showObjectList()
         }
-        $('tool-buttons').append(b)
+        keep()
+        if (tool !== 'select' && !toolsPanel.isOpen) toggle(toolsPanel)
+        showTools()
     }
+    for (const group of TOOL_STRIP) {
+        const g = document.createElement('span')
+        g.className = 'group'
+        for (const t of group) {
+            const b = document.createElement('button')
+            b.className = 'toggle'
+            b.dataset.tool = t.tool
+            if (t.kind !== undefined) b.dataset.kind = t.kind
+            b.dataset.tip = t.label
+            if (t.key) b.dataset.key = t.key
+            if (t.more) b.dataset.more = t.more
+            b.setAttribute('aria-label', t.label)
+            b.innerHTML = `<i class="fa-solid fa-${t.icon}"></i>`
+            b.onclick = () => pickTool(t.tool, t.kind)
+            g.append(b)
+        }
+        $('tool-strip').append(g)
+    }
+    // The brushes saved (`brushes.bni` beside wc3.bni): each a button on
+    // the strip (1 to 9 its key) and a row of the panel's list.
+    let savedBrushes = []
+    const brushChips = Object.assign(document.createElement('span'), {className: 'group brush-chips', id: 'brush-chips'})
+    $('tool-strip').append(brushChips)
+    /** The tool's names in brushes.bni: the `brush` command's. */
+    const SNAKE = {cliffUp: 'cliff_up', cliffDown: 'cliff_down', shallowWater: 'shallow_water', deepWater: 'deep_water', boundaryOn: 'boundary_on', boundaryOff: 'boundary_off'}
+    const CAMEL = Object.fromEntries(Object.entries(SNAKE).map(([k, v]) => [v, k]))
+    const PLACE_KINDS = ['doodad', 'destructable', 'unit', 'item']
+    const PATHING_NAMES = {pathingReplace: 'replace', pathingOn: 'add', pathingOff: 'remove'}
+    /** What the tool picked has to keep: its settings, or null (Select, Regions …: nothing). */
+    function brushFields() {
+        const t = brush.tool
+        if (isPathing(t)) return [['tool', 'pathing'], ['op', PATHING_NAMES[t]], ['flags', brush.flags], ['size', brush.pathingSize], ['shape', brush.shape]]
+        if (t === 'place') {
+            if (!placing.id) return null
+            const f = [['tool', 'place'], ['kind', PLACE_KINDS[placing.kind]], ['id', placing.id]]
+            if (placing.kind === 2) f.push(['player', placing.player])
+            if (placing.kind < 2) f.push(['rotation', placing.rotation ? 1 : 0], ['scale', placing.scale])
+            return f
+        }
+        if (!TERRAIN_TOOLS.includes(t)) return null
+        const f = [['tool', SNAKE[t] ?? t], ['size', brush.size], ['shape', brush.shape]]
+        if (!$('strength-label').hidden) f.push(['strength', brush.strength])
+        if (t === 'texture') f.push(['texture', brush.texture])
+        if (t.startsWith('cliff')) f.push(['cliff', brush.cliff])
+        if (variations(t)) f.push(['variation', brush.variation])
+        return f
+    }
+    /** A name for what's picked: the tool, the type or texture, the size. */
+    function brushName() {
+        if (brush.tool === 'place') return objectEntries.find(e => e.kind === placing.kind && e.id === placing.id)?.name ?? placing.id
+        const texture = brush.tool === 'texture' ? ($('textures').querySelector(`[data-id="${brush.texture}"]`)?.dataset.name ?? brush.texture) : ''
+        return `${texture || toolLabel()} ${isPathing(brush.tool) ? brush.pathingSize : brush.size}`
+    }
+    /** A brush saved taken: its tool and settings, as they were. */
+    function useBrush(i) {
+        const b = savedBrushes[i]
+        if (!b) return
+        const f = Object.fromEntries(b.fields)
+        const n = (k, d) => Number.isFinite(Number(f[k])) && f[k] !== '' ? Number(f[k]) : d
+        if (f.tool === 'place') {
+            const kind = PLACE_KINDS.indexOf(f.kind)
+            if (kind < 0) return
+            Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), filter: ''})
+            $('object-search').value = ''
+            $('object-player').value = String(placing.player)
+            keepPlacing()
+            showObjectList()
+            brush.tool = 'place'
+        } else if (f.tool === 'pathing') {
+            brush.tool = brush.pathingOp = Object.keys(PATHING_NAMES).find(k => PATHING_NAMES[k] === f.op) ?? 'pathingReplace'
+            Object.assign(brush, {flags: n('flags', brush.flags), pathingSize: n('size', brush.pathingSize), shape: f.shape ?? brush.shape})
+        } else {
+            const tool = CAMEL[f.tool] ?? f.tool
+            if (!TERRAIN_TOOLS.includes(tool)) return
+            Object.assign(brush, {tool, size: n('size', brush.size), shape: f.shape ?? brush.shape, strength: n('strength', brush.strength), cliff: n('cliff', brush.cliff), variation: n('variation', -1)})
+            if (f.texture) brush.texture = f.texture
+            $('size').value = String(brush.size)
+            $('strength').value = String(brush.strength)
+            $('cliff-types').value = String(brush.cliff)
+        }
+        keep()
+        if (!toolsPanel.isOpen) toggle(toolsPanel)
+        showTools()
+        $('status').textContent = `Brush ${b.name}: ${b.fields.map(([k, v]) => `${k} ${v}`).join(', ')}`
+    }
+    /** The brushes saved, on the strip and in the panel's list. */
+    function showBrushes() {
+        const fields = brushFields()
+        $('brush-save').disabled = !fields
+        $('brush-save').dataset.more = fields ? `Kept as a brush: ${fields.map(([k, v]) => `${k} ${v}`).join(', ')}` : 'Select, Regions, Cameras, Sounds, Symmetry keep nothing; placing, a type picked first'
+        const same = fields && savedBrushes.findIndex(b => JSON.stringify(b.fields) === JSON.stringify(fields.map(([k, v]) => [k, String(v)])))
+        brushChips.replaceChildren(...savedBrushes.map((b, i) => {
+            const c = document.createElement('button')
+            c.className = 'toggle brush-chip'
+            c.classList.toggle('on', i === same)
+            c.dataset.brush = i
+            c.dataset.tip = b.name
+            if (i < 9) c.dataset.key = String(i + 1)
+            c.dataset.more = b.fields.map(([k, v]) => `${k} ${v}`).join(', ')
+            const icon = (Object.fromEntries(b.fields).tool === 'place' ? TOOL_LIST.find(t => t.kind === PLACE_KINDS.indexOf(Object.fromEntries(b.fields).kind)) : TOOL_LIST.find(t => t.tool === (CAMEL[Object.fromEntries(b.fields).tool] ?? Object.fromEntries(b.fields).tool)))?.icon ?? 'paintbrush'
+            c.innerHTML = `<i class="fa-solid fa-${icon}"></i><span>${i < 9 ? i + 1 : ''}</span>`
+            c.onclick = () => useBrush(i)
+            return c
+        }), $('brush-save-strip'))
+        $('brush-save-strip').disabled = !fields
+        const list = $('brush-list')
+        list.replaceChildren(...savedBrushes.map((b, i) => {
+            const row = document.createElement('div')
+            row.className = 'group-row'
+            row.classList.toggle('on', i === same)
+            const name = document.createElement('button')
+            name.className = 'group-name'
+            name.textContent = `${i < 9 ? `${i + 1}  ` : ''}${b.name}`
+            name.title = 'Take it (its number key too); double click: rename'
+            name.onclick = () => useBrush(i)
+            name.ondblclick = () => {
+                const input = Object.assign(document.createElement('input'), {type: 'text', value: b.name, className: 'group-rename'})
+                const done = ok => {
+                    if (ok && input.value.trim() && input.value !== b.name) send(encode.brushEdit(1, i, input.value, b.fields))
+                    else showBrushes()
+                }
+                input.onkeydown = e => {
+                    e.stopPropagation()
+                    if (e.key === 'Enter') done(true)
+                    else if (e.key === 'Escape') done(false)
+                }
+                input.onblur = () => done(true)
+                name.replaceWith(input)
+                input.focus()
+                input.select()
+            }
+            const button = (icon, tip, run) => {
+                const x = document.createElement('button')
+                x.className = 'group-op'
+                x.dataset.tip = tip
+                x.innerHTML = `<i class="fa-solid fa-${icon}"></i>`
+                x.onclick = run
+                return x
+            }
+            const set = button('floppy-disk', 'Set to what\'s picked now', () => { if (fields) send(encode.brushEdit(1, i, b.name, fields)) })
+            set.disabled = !fields
+            const del = button('trash', 'Delete (click twice)', () => {
+                if (del.classList.contains('armed')) send(encode.brushEdit(2, i, '', []))
+                else {
+                    del.classList.add('armed')
+                    del.dataset.tip = 'Click again: delete'
+                }
+            })
+            row.append(name, set, button('arrow-up', 'Up', () => send(encode.brushEdit(3, i, '', []))), button('arrow-down', 'Down', () => send(encode.brushEdit(4, i, '', []))), del)
+            return row
+        }))
+        $('brush-hint').textContent = savedBrushes.length ? '' : 'None: set a tool up, then Save brush'
+    }
+    const saveBrush = () => {
+        const fields = brushFields()
+        if (fields) send(encode.brushEdit(0, 0, brushName(), fields))
+    }
+    $('brush-save').onclick = saveBrush
+    $('brush-save-strip').onclick = saveBrush
     $('size').value = brush.size
     // World Editor's and HiveWE's brush shape: circle, square or diamond.
     $('shape').onchange = () => {
@@ -997,6 +1217,7 @@
             b.className = 'texture'
             b.dataset.id = g.id
             b.title = `${g.name} (${g.id})`
+            b.dataset.name = g.name
             if (g.icon.width) {
                 const c = document.createElement('canvas')
                 c.width = g.icon.width
@@ -1394,24 +1615,6 @@
     showPickKinds()
     showGroups()
     let objectEntries = []
-    const KINDS = ['Doodads', 'Destructables', 'Units', 'Items']
-    // The doodad palette's Random Rotation and Random Scale (symmetric, Z
-    // only, XY only: one of them at most), as World Editor's.
-    // `hidden`: the types World Editor's palette hides shown too.
-    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, ...(vscode.getState()?.placing ?? {})}
-    const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
-    const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
-    for (const [k, label] of KINDS.entries()) {
-        const b = document.createElement('button')
-        b.textContent = label
-        b.dataset.kind = k
-        b.onclick = () => {
-            placing.kind = k
-            keepPlacing()
-            showObjectList()
-        }
-        $('object-kinds').append(b)
-    }
     $('object-search').value = placing.filter
     $('object-search').oninput = () => {
         placing.filter = $('object-search').value
@@ -1443,7 +1646,6 @@
         showObjectList()
     }
     function showObjectList() {
-        for (const b of $('object-kinds').children) b.classList.toggle('on', Number(b.dataset.kind) === placing.kind)
         $('object-player').hidden = placing.kind !== 2
         $('object-random').hidden = placing.kind > 1
         for (const b of $('object-random').children) {
@@ -2925,6 +3127,10 @@
             placeGhost = msg.model >= 0 && ghostAsked ? {model: msg.model, floats: msg.floats} : null
             if (placeGhost) showPlaceGhost()
             vscode.postMessage({type: 'ghost', ghost: placeGhost && {model: placeGhost.model}})
+        } else if (msg.kind === 'brushes') {
+            savedBrushes = msg.brushes
+            showBrushes()
+            vscode.postMessage({type: 'brushes', brushes: msg.brushes})
         } else if (msg.kind === 'symmetry') {
             symmetry = {areas: msg.areas, overlaps: msg.overlaps}
             lines?.set('symmetry', new Float32Array(msg.lines))
@@ -2999,6 +3205,24 @@
                     sel.onchange()
                 }
             } else row?.children[msg.control]?.click()
+        } else if (msg.type === 'editorKey') {
+            // World Editor's keys VS Code has (package.json gives them here):
+            // a layer shown or hidden, the brush's size, Test Map, a window, a tool.
+            if (msg.what === 'layer') {
+                show[msg.value] = !show[msg.value]
+                applyShow()
+            } else if (msg.what === 'size' && !NO_BRUSH.includes(brush.tool)) {
+                if (isPathing(brush.tool)) brush.pathingSize = msg.value
+                else brush.size = msg.value
+                $('size').value = String(brush.size)
+                keep()
+                showTools()
+                refreshBrushOverlay()
+            } else if (msg.what === 'testMap') $('test-map').click()
+            else if (msg.what === 'window') $(msg.value).click()
+            else if (msg.what === 'tool') pickTool(msg.value)
+            else if (msg.what === 'brush') useBrush(msg.value)
+            else if (msg.what === 'saveBrush') saveBrush()
         } else if (msg.type === 'historyWindow') {
             toggleHistory(msg.open ?? $('history').hidden)
         } else if (msg.type === 'gameView') {

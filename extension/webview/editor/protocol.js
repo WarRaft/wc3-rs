@@ -81,6 +81,8 @@ const EditorProtocol = (() => {
         SYMMETRY: 167,
         GHOST_ASK: 69,
         GHOST: 168,
+        BRUSH_EDIT: 70,
+        BRUSHES: 169,
         FOOTPRINTS: 162,
         SPOT: 163,
         MAP_FOUND: 158,
@@ -493,6 +495,19 @@ const EditorProtocol = (() => {
             return w.frame(KIND.GHOST_ASK)
         },
         /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
+        /** A brush saved changed (`brushes.bni`): `op` 0 new (`name`, `fields`: [key, value]s), 1 set, 2 deleted, 3 up, 4 down. */
+        brushEdit(op, index, name, fields) {
+            const w = new Writer()
+            w.u8(op)
+            w.u32(index)
+            w.string(name)
+            w.u32(fields.length)
+            for (const [k, v] of fields) {
+                w.string(k)
+                w.string(String(v))
+            }
+            return w.frame(KIND.BRUSH_EDIT)
+        },
         symmetryEdit(op, index, name, kind, on, cells) {
             const w = new Writer()
             w.u8(op)
@@ -746,6 +761,8 @@ const EditorProtocol = (() => {
                 return {kind: 'spot', x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32(), cells: r.bytes(), why: r.string()}
             case KIND.GROUPS:
                 return {kind: 'groups', groups: r.list(r => ({name: r.string(), things: r.list(r => ({file: r.u8(), index: r.u32()})), missing: r.u32()}))}
+            case KIND.BRUSHES:
+                return {kind: 'brushes', brushes: r.list(r => ({name: r.string(), fields: r.list(r => [r.string(), r.string()])}))}
             case KIND.GHOST: {
                 const model = r.u32()
                 return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s()}

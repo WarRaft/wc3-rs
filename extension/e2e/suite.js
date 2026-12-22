@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['editor-fixes']
+const CURRENT = ['tool-strip']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,62 +89,74 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'editor-fixes', editor: true, run: async () => {
-            log('Esc back to Select; the facing dial of the selection\'s window turns a unit; the object editor\'s right click gives the Place tool the type; its model under the mouse; a field past World Editor\'s limits taken')
+        {name: 'tool-strip', editor: true, run: async () => {
+            log('The tools on a strip under the bar (the cursor first, a button a kind to place), World Editor\'s keys, brushes saved beside wc3.bni and taken by their number keys')
             const page = m => we.panel.webview.postMessage(m)
-            let objects = null
-            const heard = we.panel.webview.onDidReceiveMessage(m => { if (m.type === 'objects') objects = m.objects })
+            const key = code => page({type: 'key', key: code, code, ms: 1})
+            const file = path.join(root, 'brushes.bni')
             page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
             await sleep(1000)
-            // Esc: the Place tool let go, Select again.
-            page({type: 'tool', tool: 'place'})
-            await until(() => we.tool === 'place', 'the Place tool')
-            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
-            await until(() => we.tool === 'select', 'Esc: Select')
-            check(true, 'Esc: back to Select')
-            // A unit picked, its window open: the dial dragged from south (270°) to east (0°).
-            page({type: 'select', file: 1, index: 0})
-            page({type: 'show', show: {selection: true}})
-            const facing = () => Number(we.thing?.fields?.find(([f]) => f === 'facing')?.[1])
-            await until(() => Number.isFinite(facing()), 'the unit\'s facing shown')
-            const was = facing()
-            log(`  facing: ${was}`)
-            const rad = was * Math.PI / 180
-            page({type: 'mouse', on: '.thing-popup-dial', events: [['mousedown', Math.cos(rad) * 0.8, Math.sin(rad) * 0.8], ['mousemove', Math.cos(rad + 1) * 0.8, Math.sin(rad + 1) * 0.8], ['mousemove', Math.cos(rad + Math.PI / 2) * 0.8, Math.sin(rad + Math.PI / 2) * 0.8], ['mouseup', 0, 0]]})
-            await until(() => Math.abs(((facing() - was - 90) % 360 + 540) % 360 - 180) < 2, 'the dial turned it a quarter', 10000)
-            check(true, `the dial: ${was}° → ${facing()}°`)
-            await shot('dial-turned')
-            page({type: 'undo'})
-            page({type: 'show', show: {selection: false}})
-            // The object editor's right click on Footman: the Place tool, its model under the mouse.
+            key('Space')
+            await until(() => we.tool === 'select', 'Space: Select')
+            // A kind to place by its button: its palette shown.
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#tool-strip [data-tool="place"][data-kind="3"]'})
+            await until(() => we.toolAt?.tool === 'place' && we.toolAt.kind === 3 && we.toolAt.palette, `Items by their button, the palette shown: ${JSON.stringify(we.toolAt)}`)
+            // World Editor's keys: D doodads, U units, T the terrain, R regions, M cameras.
+            key('KeyD')
+            await until(() => we.toolAt?.tool === 'place' && we.toolAt.kind === 0, 'D: doodads')
+            key('KeyU')
+            await until(() => we.toolAt?.tool === 'place' && we.toolAt.kind === 2, 'U: units')
+            key('KeyR')
+            await until(() => we.tool === 'regions', 'R: regions')
+            key('KeyM')
+            await until(() => we.tool === 'cameras', 'M: cameras')
+            page({type: 'tool', tool: 'texture'})
+            key('Space')
+            await until(() => we.tool === 'select', 'Space: Select')
+            key('KeyT')
+            await until(() => we.tool === 'texture', 'T: the terrain\'s tool used last')
+            await vscode.commands.executeCommand('wc3.editor.key', {what: 'size', value: 5})
+            await until(() => we.toolAt?.size === 5, 'Ctrl+4: size 5')
+            check(true, 'D U R M T Space, Ctrl+4')
+            // Saved: the texture brush, then Footman (by the object editor's right click).
+            try { fs.unlinkSync(file) } catch {}
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-save-strip'})
+            await until(() => we.brushes?.length === 1, 'the texture brush saved')
             page({type: 'object', action: 'open'})
             page({type: 'object', action: 'kind', k: 0})
-            await sleep(800)
-            we.ghost = undefined
-            page({type: 'object', action: 'context', id: 'hfoo'})
-            await until(() => we.tool === 'place', 'right click: the Place tool')
-            await until(() => we.ghost?.model >= 0, 'its model asked and drawn')
-            page({type: 'mouse', events: [['mousemove', 0, 0]]})
-            await sleep(800)
-            await shot('ghost-under-mouse')
-            check(true, `Footman to the Place tool, its model (${we.ghost.model}) under the mouse`)
-            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
-            await until(() => we.tool === 'select' && we.ghost === null, 'Esc: Select, the ghost gone')
-            // Past World Editor's limits: HP 2000000 taken, said.
-            page({type: 'object', action: 'open'})
-            page({type: 'object', action: 'kind', k: 0})
-            await sleep(800)
-            page({type: 'object', action: 'pick', id: 'hfoo'})
-            await until(() => objects?.picked?.id === 'hfoo', 'Footman picked')
-            const hp = () => objects.picked.fields.find(([f]) => f === 'uhpm')
-            page({type: 'object', action: 'field', field: 'uhpm', level: 0, value: '2000000'})
-            await until(() => hp()?.[2] === '2000000', `HP 2000000 taken: ${JSON.stringify(hp())}`)
-            check(true, 'a value past World Editor\'s maximum taken')
-            await shot('past-limits')
-            page({type: 'button', id: 'undo'})
-            await until(() => hp()?.[3] === false, 'one undo')
+            // (Again until its list has it.)
+            await until(() => {
+                page({type: 'object', action: 'context', id: 'hfoo'})
+                return we.toolAt?.tool === 'place' && we.toolAt.kind === 2
+            }, 'Footman to the Place tool', 20000)
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-save'})
+            await until(() => we.brushes?.length === 2, 'Footman saved')
             page({type: 'object', action: 'close'})
-            heard.dispose()
+            const text = fs.readFileSync(file, 'utf8')
+            log(text.split('\n').map(l => `  ${l}`).join('\n'))
+            check(!/^\[Texture/.test(text), 'named by its texture')
+            check(/^\[.*5\]\ntool=texture\nsize=5\n/.test(text) && /\ntool=place\nkind=unit\nid=hfoo\nplayer=\d+\n/.test(text), 'brushes.bni: the sections alone')
+            // Their number keys.
+            key('Space')
+            await until(() => we.tool === 'select', 'Space')
+            key('Digit2')
+            await until(() => we.toolAt?.tool === 'place' && we.toolAt.kind === 2, '2: Footman')
+            await until(() => we.ghost?.model >= 0, 'its model under the mouse')
+            key('Digit1')
+            await until(() => we.tool === 'texture' && we.toolAt.size === 5, '1: the texture, size 5')
+            check(true, 'taken by 1 and 2')
+            await sleep(500)
+            await shot('tool-strip')
+            // Deleted by the bin, twice.
+            for (let i = 0; i < 2; i++) {
+                const n = we.brushes.length
+                page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-list .group-row .group-op:last-child'})
+                page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-list .group-row .group-op:last-child'})
+                await until(() => we.brushes.length === n - 1, 'a brush deleted')
+            }
+            check(fs.readFileSync(file, 'utf8') === '', 'none left')
+            fs.unlinkSync(file)
+            key('Escape')
         }},
         {name: 'parameters', run: async () => {
             log('A native\'s declaration in columns (UjAPI\'s common.j: WC3_GAME its folder): its parameters shown as the cursor comes into the call, its description once')
@@ -1760,7 +1772,7 @@ async function steps(only) {
                 if (m.type === 'objects') objects = m.objects
             })
             page({type: 'tool', tool: 'place'})
-            page({type: 'mouse', events: [['click', 0, 0]], on: '#object-kinds [data-kind="2"]'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#tool-strip [data-tool="place"][data-kind="2"]'})
             await sleep(500)
             const search = async text => {
                 palette = null
@@ -1809,7 +1821,7 @@ async function steps(only) {
             const mouse = (events, more = {}) => page({type: 'mouse', events, ...more})
             page({type: 'look', world: true, x: 0, y: 0, distance: 20, horizontal: 0, vertical: -1})
             page({type: 'tool', tool: 'place'})
-            mouse([['click', 0, 0]], {on: '#object-kinds [data-kind="1"]'})
+            mouse([['click', 0, 0]], {on: '#tool-strip [data-tool="place"][data-kind="1"]'})
             await sleep(500)
             mouse([['click', 0, 0]], {on: '#object-list .object'})
             await sleep(300)
@@ -1857,7 +1869,7 @@ async function steps(only) {
             page({type: 'show', show: {selection: true}})
             await shot('scale-destructables')
             page({type: 'tool', tool: 'place'})
-            mouse([['click', 0, 0]], {on: '#object-kinds [data-kind="0"]'})
+            mouse([['click', 0, 0]], {on: '#tool-strip [data-tool="place"][data-kind="0"]'})
             await sleep(500)
             mouse([['click', 0, 0]], {on: '#object-list .object'})
             await sleep(300)

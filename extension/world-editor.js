@@ -143,7 +143,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <link rel="stylesheet" href="${asset('editor.css')}">
 </head><body>
 <div class="bar title-bar"><span id="name" class="name">Opening…</span><span id="meta" class="meta"></span></div>
-<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="history-open" class="toggle" data-tip="History" data-key="Ctrl+H (⌘Y)" data-more="Every step undo goes back through, by name: a click goes back to before it, or forward again"><i class="fa-solid fa-clock-rotate-left"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Tools" data-more="The terrain's brushes, placing things, regions, cameras, sounds, pathing; what's picked"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
+<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-key="Ctrl+Z" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-key="Ctrl+Shift+Z" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="history-open" class="toggle" data-tip="History" data-key="Ctrl+H (⌘Y)" data-more="Every step undo goes back through, by name: a click goes back to before it, or forward again"><i class="fa-solid fa-clock-rotate-left"></i></button><button id="save" class="toggle" data-tip="Save" data-key="Ctrl+S" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Palette" data-key="A" data-more="The tool's settings: a brush's size and shape, the textures, the types to place, the regions, cameras, sounds; what's picked; the brushes saved"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-key="F1"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
+<div id="tool-strip" class="bar tool-strip"><button id="brush-save-strip" class="toggle" data-tip="Save brush" data-more="The tool and its settings kept under a name (brushes.bni beside wc3.bni): a button here, its number key 1 to 9"><i class="fa-solid fa-plus"></i></button></div>
 <div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden>
   <div class="thing-popup-head">
     <span id="thing-popup-icon" class="thing-popup-icon"><canvas class="icon" hidden></canvas><i></i></span>
@@ -159,7 +160,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <div id="history-list" class="history-list"></div>
 </div>
 <div id="tools" class="tools" hidden>
-  <div id="tool-buttons" class="tool-buttons"></div>
+  <div class="tools-head"><b id="tools-head"></b><button type="button" id="brush-save" data-tip="Save brush" data-more="The tool and its settings kept under a name: a button on the strip, its number key"><i class="fa-solid fa-floppy-disk"></i> Save brush</button></div>
   <label id="shape-label">Shape <select id="shape"><option value="circle">Circle</option><option value="square">Square</option><option value="diamond">Diamond</option></select></label>
   <label id="size-label">Size <span id="size-value"></span><input id="size" type="range" min="1" max="32" step="1"></label>
   <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
@@ -257,7 +258,6 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="thing-lists" class="thing-lists"></div>
   </div>
   <div id="objects-palette" class="objects-palette" hidden>
-    <div id="object-kinds" class="object-kinds"></div>
     <input id="object-search" type="search" placeholder="Search">
     <select id="object-player"></select>
     <div id="object-random" class="object-random">
@@ -269,6 +269,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="object-list" class="object-list"></div>
     <button id="object-hidden" class="object-hidden" hidden></button>
   </div>
+  <div class="pathing-head">Brushes saved</div>
+  <div id="brush-list" class="group-list"></div>
+  <span id="brush-hint" class="region-bounds"></span>
   <div id="used-by" class="used-by" hidden></div>
 </div>
 <div id="map-panel" class="map-panel" hidden></div>
@@ -286,6 +289,14 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <button id="help-close" class="window-close" data-tip="Close" data-key="Esc"><i class="fa-solid fa-xmark"></i></button>
   <div class="help-head"><h2 id="help-title">Controls</h2></div>
   <dl class="help-keys">
+    <dt class="help-part">Tools (the strip under the bar; World Editor's keys)</dt><dd class="help-part"></dd>
+    <dt>Space, Esc</dt><dd>Select (Esc: from any tool)</dd>
+    <dt>T</dt><dd>The terrain's tool used last (Texture at first)</dd>
+    <dt>D / U</dt><dd>Place doodads / units (destructables and items: their buttons)</dd>
+    <dt>R / M / F5</dt><dd>Regions / Cameras / Sounds</dd>
+    <dt>A</dt><dd>The palette (the tool's settings) shown or hidden; a tool picked on the strip shows it</dd>
+    <dt>F4 / F6</dt><dd>The triggers / the object editor</dd>
+    <dt>Ctrl + F9</dt><dd>Test map</dd>
     <dt class="help-part">History</dt><dd class="help-part"></dd>
     <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>Undo, redo a step</dd>
     <dt>Ctrl + H (⌘Y), the clock</dt><dd>The history: each step by what was done, the next undo at the top under Now, redo's greyed above; a click goes back to before a step, or forward through it</dd>
@@ -297,7 +308,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Drag</dt><dd>Of nothing picked: a box, what stands in it picked; of the things picked: move them</dd>
     <dt>Shift + drag</dt><dd>A box, what's in it added to those picked</dd>
     <dt>Picked by a click and a box</dt><dd>Doodads, destructables, units, items: each on or off in the Select tool's panel; off, a click passes over them to what's behind</dd>
-    <dt>I, double click</dt><dd>What's picked, in a window: one thing (where, facing, scale, its type in the object editor), or several moved, turned, scaled together by numbers (what's typed is added to each)</dd>
+    <dt>I, Enter, double click</dt><dd>What's picked, in a window: one thing (where, facing, scale, its type in the object editor), or several moved, turned, scaled together by numbers (what's typed is added to each)</dd>
     <dt>Esc</dt><dd>Close this window, or the selection's</dd>
     <dt class="help-part">The things picked</dt><dd class="help-part"></dd>
     <dt>Alt + drag</dt><dd>Turn them after the mouse (with Shift: by 15°)</dd>
@@ -340,6 +351,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>J</dt><dd>Collisions off: what's placed, moved or pasted may stand on anything (on the grid still)</dd>
     <dt class="help-part">Brushes</dt><dd class="help-part"></dd>
     <dt>− / =</dt><dd>Smaller or larger brush</dd>
+    <dt>Ctrl + 1 … 5</dt><dd>Size 1, 2, 3, 5, 8 (World Editor's)</dd>
+    <dt>Save brush, +</dt><dd>The tool and its settings kept under a name (a texture and its size, a cliff type, the pathing's types, a type to place and its player …): a button on the strip</dd>
+    <dt>1 … 9</dt><dd>The brushes saved, in the list's order (↑ ↓ change it)</dd>
+    <dt>Kept</dt><dd>In brushes.bni beside wc3.bni (not in the map), at once, no Save; double click a name: rename; the disk: set to what's picked now; bin twice: delete</dd>
     <dt>A stroke</dt><dd>One undo, however long</dd>
     <dt class="help-part">The view</dt><dd class="help-part"></dd>
     <dt>Right drag</dt><dd>Move the view</dd>
@@ -347,14 +362,15 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Wheel, pinch</dt><dd>Zoom (Ctrl + two fingers too)</dd>
     <dt>Two fingers</dt><dd>Move the view (trackpad; the setting wc3.view.scroll)</dd>
     <dt>Alt + two fingers</dt><dd>Turn the view</dd>
-    <dt>W A S D, arrows</dt><dd>Move the view</dd>
+    <dt>Arrows</dt><dd>Move the view</dd>
     <dt>Page Up / Page Down</dt><dd>Raise or lower the camera</dd>
     <dt>Home</dt><dd>All of the map</dd>
     <dt>Ctrl + Shift + C</dt><dd>The game's view of the same place: its angle, turn and distance</dd>
-    <dt>V</dt><dd>The game's camera (follows the ground) or the developer's</dd>
+    <dt>C</dt><dd>The game's camera (follows the ground) or the developer's</dd>
     <dt>Minimap</dt><dd>Left button held: the camera there; right drag: the minimap moved about the view</dd>
     <dt>G</dt><dd>The grid</dd>
-    <dt>P O R C B M I N K H L J F T V</dt><dd>The layers over the map (the buttons above; hover one for what it is)</dd>
+    <dt>P O B I N K S L J F C</dt><dd>The layers over the map (the buttons above; hover one for what it is)</dd>
+    <dt>Ctrl + R / Ctrl + M</dt><dd>The regions / the cameras shown or hidden</dd>
     <dt class="help-part">The map</dt><dd class="help-part"></dd>
     <dt>Ctrl + Z / Ctrl + Shift + Z, Ctrl + Y</dt><dd>Undo, redo</dd>
     <dt>Ctrl + S</dt><dd>Save</dd>
@@ -723,6 +739,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 editor.pasted = msg.pasted
             } else if (msg.type === 'tool') {
                 editor.tool = msg.tool
+                editor.toolAt = msg
+            } else if (msg.type === 'brushes') {
+                editor.brushes = msg.brushes
             } else if (msg.type === 'ghost') {
                 editor.ghost = msg.ghost
             } else if (msg.type === 'symmetry') {
@@ -857,6 +876,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         // F1 in the editor: its controls, not VS Code's command palette (a key the page has goes on to VS Code too).
         commands.registerCommand('wc3.editor.controls', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'controls'})),
         commands.registerCommand('wc3.editor.history', () => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'historyWindow'})),
+        // World Editor's keys that are VS Code's too (package.json: only over the editor).
+        commands.registerCommand('wc3.editor.key', args => [...editors.values()].find(e => e.panel.active)?.panel.webview.postMessage({type: 'editorKey', ...args})),
         // An object by its id (a link on a rawcode in code): the World
         // Editor of the file's project opened, its object editor showing
         // the object, of the first of `kinds` (unit, item ...; none: any)

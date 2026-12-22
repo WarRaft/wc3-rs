@@ -150,3 +150,29 @@ fn what_is_done_in_a_symmetry_area_done_again_in_its_mirrors_one_undo_and_kept_b
     assert!(matches!(&said[0], ServerMsg::Symmetry { areas, .. } if areas.is_empty()));
     assert!(!std::fs::read_to_string(dir.path().join("symmetry.bni")).unwrap().contains("[Middle]"));
 }
+
+#[test]
+fn a_brush_saved_beside_wc3_bni_laid_by_its_name_its_settings_given_over_them() {
+    let (dir, mut s) = session("brushes");
+    let list = ok(&mut s, json!({"do": "brushes", "op": "save", "name": "Hill", "settings": {"tool": "raise", "size": 2, "strength": 1}}))[0].clone();
+    assert_eq!(list, json!([{"name": "Hill", "settings": {"tool": "raise", "size": 2.0, "strength": 1.0}}]));
+    assert_eq!(std::fs::read_to_string(dir.path().join("brushes.bni")).unwrap(), "[Hill]\ntool=raise\nsize=2\nstrength=1\n", "tool first");
+    // Laid by its name; a setting given over its.
+    let sum = |s: &Session| s.terrain.points.iter().map(|c| c.height as f32).sum::<f32>();
+    let before = sum(&s);
+    ok(&mut s, json!({"do": "brush", "saved": "hill", "x": 0, "y": 0}));
+    assert!(sum(&s) > before, "raised by its settings");
+    let (answers, _) = run(&mut s, &json!({"do": "brush", "saved": "nope", "x": 0, "y": 0}));
+    assert!(answers[0]["error"].as_str().unwrap().contains("no brush saved nope"));
+    // A placing one isn't a terrain brush; saved again by its name: set.
+    ok(&mut s, json!({"do": "brushes", "op": "save", "name": "Rocks", "settings": {"tool": "place", "kind": "doodad", "id": "LTrc"}}));
+    let (answers, _) = run(&mut s, &json!({"do": "brush", "saved": "Rocks", "x": 0, "y": 0}));
+    assert!(answers[0]["error"].as_str().unwrap().contains("`place` with its kind (doodad) and id (LTrc)"), "{answers}");
+    let list = ok(&mut s, json!({"do": "brushes", "op": "save", "name": "HILL", "settings": {"tool": "lower"}}))[0].clone();
+    assert_eq!((list[0]["name"].clone(), list[0]["settings"]["tool"].clone(), list.as_array().unwrap().len()), (json!("HILL"), json!("lower"), 2));
+    ok(&mut s, json!({"do": "brushes", "op": "delete", "brush": 0}));
+    assert_eq!(std::fs::read_to_string(dir.path().join("brushes.bni")).unwrap(), "[Rocks]\ntool=place\nid=LTrc\nkind=doodad\n");
+    // Read again on opening.
+    let s = Session::open(dir.path()).unwrap();
+    assert_eq!(s.brushes[0].get("id"), Some("LTrc"));
+}

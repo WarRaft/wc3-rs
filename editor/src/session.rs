@@ -92,6 +92,8 @@ pub struct Session {
     groups: Vec<crate::groups::Group>,
     /// The symmetry's areas (`symmetry.bni` beside `wc3.bni`).
     pub symmetry: Vec<crate::symmetry::Area>,
+    /// The brushes saved (`brushes.bni` beside `wc3.bni`).
+    pub brushes: Vec<crate::brushes::Brush>,
     /// The gameplay constants' fields and the game's values, once asked.
     constants: [Option<crate::constants::Constants>; 2],
     /// A group's drag: where it started on the ground and where each
@@ -300,6 +302,7 @@ impl Session {
             clipboard: Vec::new(),
             groups: Vec::new(),
             symmetry: Vec::new(),
+            brushes: Vec::new(),
             group_shifted: None,
             group_drag: None,
             group_room: None,
@@ -315,6 +318,9 @@ impl Session {
         }
         if let Ok(text) = std::fs::read_to_string(session.symmetry_path()) {
             session.symmetry = crate::symmetry::read(&text);
+        }
+        if let Ok(text) = std::fs::read_to_string(session.brushes_path()) {
+            session.brushes = crate::brushes::read(&text);
         }
         Ok(session)
     }
@@ -743,6 +749,58 @@ impl Session {
             None => ServerMsg::Ghost { model: -1, floats: Vec::new() },
         });
         out
+    }
+
+    /// Where the brushes saved are kept: beside `wc3.bni`.
+    fn brushes_path(&self) -> PathBuf {
+        self.project.root.join("brushes.bni")
+    }
+
+    /// The brushes saved, in their order.
+    pub fn brushes_msg(&self) -> ServerMsg {
+        ServerMsg::Brushes(self.brushes.iter().map(|b| crate::protocol::BrushMsg { name: b.name.clone(), fields: b.fields.clone() }).collect())
+    }
+
+    /// A brush saved changed (`op`: 0 a new one, named `name`, of `fields`;
+    /// 1 brush `index` set to them; 2 it deleted; 3 moved a place up the
+    /// list, 4 down), written to `brushes.bni` at once (no undo, no save,
+    /// as the groups). Keys not the file's are left out, a value's comma.
+    pub fn brush_edit(&mut self, op: u8, index: u32, name: &str, fields: Vec<(String, String)>) -> Vec<ServerMsg> {
+        let i = index as usize;
+        let fields: Vec<(String, String)> = fields.into_iter().filter(|(k, _)| crate::brushes::key_ok(k)).map(|(k, v)| (k, crate::brushes::value(&v))).collect();
+        let named = |wanted: &str, but: Option<usize>| {
+            let taken: Vec<&str> = self.brushes.iter().enumerate().filter(|(j, _)| Some(*j) != but).map(|(_, b)| b.name.as_str()).collect();
+            crate::groups::name(if wanted.trim().is_empty() { "Brush" } else { wanted }, &taken)
+        };
+        let said = match op {
+            0 => {
+                let name = named(name, None);
+                let said = format!("Brush {name} saved: key {} takes it.", self.brushes.len() + 1);
+                self.brushes.push(crate::brushes::Brush { name, fields });
+                said
+            }
+            1..=4 if i >= self.brushes.len() => return vec![ServerMsg::State(self.state(format!("no brush {index}")))],
+            1 => {
+                let name = named(name, Some(i));
+                self.brushes[i] = crate::brushes::Brush { name, fields };
+                format!("Brush {} saved.", self.brushes[i].name)
+            }
+            2 => format!("Brush {} deleted.", self.brushes.remove(i).name),
+            3 | 4 => {
+                let j = if op == 3 { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < self.brushes.len()) };
+                let Some(j) = j else { return vec![self.brushes_msg()] };
+                self.brushes.swap(i, j);
+                format!("Brush {} moved {}.", self.brushes[j].name, if op == 3 { "up" } else { "down" })
+            }
+            _ => return Vec::new(),
+        };
+        let path = self.brushes_path();
+        let written = if self.brushes.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::brushes::write(&self.brushes)) };
+        let said = match written {
+            Ok(()) => said,
+            Err(e) => format!("{said} Not written to {}: {e}", path.display()),
+        };
+        vec![self.brushes_msg(), ServerMsg::State(self.state(said))]
     }
 
     /// Where the symmetry's areas are kept: beside `wc3.bni`.

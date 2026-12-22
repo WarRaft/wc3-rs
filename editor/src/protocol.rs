@@ -68,6 +68,7 @@
 //! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s), `f32` radians all turned around their middle (each its facing too: the stamp brush); answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
+//! | 70 | `BrushEdit` | a brush saved changed (`brushes.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the brush, a name, `u32` count of its settings (each a key, a value); answered by `Brushes` and `State` |
 //! | 69 | `GhostAsk` | the Place tool's type picked: `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its id, `u32` player; answered by `Ghost` |
 //! | 68 | `SymmetryEdit` | a symmetry area changed (`symmetry.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the area, a name, `u8` kind, `u8` on, `u32` ×4 its box; answered by `Symmetry` and `State` |
 //! | 67 | `HistoryGo` | the history window's click: `u8` 1 redo (0 undo), `u32` steps; answered as undo is, each step |
@@ -123,6 +124,7 @@
 //! | 162 | `Footprints` | what's placed having changed (a drag: when it's done): the pathing and the destructables' as `Overlays` has them |
 //! | 163 | `Spot` | what a thing would cover: see [`SpotMsg`] |
 //! | 164 | `Groups` | the groups of things (`groups`), as they are now: a list of (name, the things there: a list of (`u8` file, `u32` index), `u32` how many of its are deleted); after `Map` and every change to what's placed |
+//! | 169 | `Brushes` | the brushes saved (`u32` count; each a name, `u32` count of its settings, each a key, a value): on opening and after each change |
 //! | 168 | `Ghost` | the Place tool's type under the mouse: `u32` its model (`u32::MAX`: none; its model told before by `Objects`), its instance at (0, 0, 0) (`u32` bytes, `f32`s) |
 //! | 167 | `Symmetry` | the symmetry's areas (`u32` count; each a name, `u8` kind 0 left and right, 1 top and bottom, 2 the four quarters, `u8` on, `u32` ×4 its box: the grid's corners left, bottom, right, top), their lines (`u32` bytes, `f32`s, `overlays::POINT` a point), the pairs that overlap (`u32` count, `u32` pairs): on opening and after each change |
 //! | 166 | `History` | the steps undo goes back through, then redo's, the next of each first (`u32` count, names): after every change of them |
@@ -223,6 +225,8 @@ pub(crate) mod kind {
     pub const SYMMETRY: u8 = 167;
     pub const GHOST_ASK: u8 = 69;
     pub const GHOST: u8 = 168;
+    pub const BRUSH_EDIT: u8 = 70;
+    pub const BRUSHES: u8 = 169;
     pub const FOOTPRINTS: u8 = 162;
     pub const SPOT: u8 = 163;
     pub const MISSING: u8 = 161;
@@ -342,6 +346,7 @@ pub enum ClientMsg {
     HistoryGo { redo: bool, steps: u32 },
     /// Kind 69.
     GhostAsk { kind: u8, id: String, player: u32 },
+    BrushEdit { op: u8, index: u32, name: String, fields: Vec<(String, String)> },
     /// Kind 68.
     SymmetryEdit { op: u8, index: u32, name: String, kind: u8, on: bool, cells: [i32; 4] },
     /// Kind 57.
@@ -689,6 +694,13 @@ pub struct GroupMsg {
     pub missing: u32,
 }
 
+/// A brush saved (`Brushes`): its name, its settings (key, value).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BrushMsg {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
+}
+
 /// A symmetry area: its name, kind (0 left and right, 1 top and
 /// bottom, 2 the four quarters), whether it's on, its box (the grid's
 /// corners left, bottom, right, top).
@@ -740,6 +752,7 @@ pub enum ServerMsg {
     /// Kind 168: the Place tool's type under the mouse: its model (-1:
     /// none) and an instance of it at (0, 0, 0).
     Ghost { model: i32, floats: Vec<f32> },
+    Brushes(Vec<BrushMsg>),
     /// Kind 167: the symmetry's areas, their lines on the ground
     /// (`overlays::POINT` floats a point), the pairs that overlap.
     Symmetry { areas: Vec<AreaMsg>, lines: Vec<f32>, overlaps: Vec<(u32, u32)> },
@@ -918,6 +931,7 @@ impl ClientMsg {
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?), turn: r.f32()? }),
             kind::COMMAND => Some(ClientMsg::Command { id: r.u32()?, json: r.string()? }),
             kind::GHOST_ASK => Some(ClientMsg::GhostAsk { kind: r.u8()?, id: r.string()?, player: r.u32()? }),
+            kind::BRUSH_EDIT => Some(ClientMsg::BrushEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, fields: r.list(|r| Ok((r.string()?, r.string()?)))? }),
             kind::SYMMETRY_EDIT => Some(ClientMsg::SymmetryEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }),
             kind::HISTORY_GO => Some(ClientMsg::HistoryGo { redo: r.u8()? != 0, steps: r.u32()? }),
             kind::GROUP_EDIT => Some(ClientMsg::GroupEdit { op: r.u8()?, group: r.u32()?, name: r.string()?, things: r.things()? }),
@@ -1086,6 +1100,17 @@ impl ClientMsg {
                 w.u32(*id);
                 w.string(json);
                 kind::COMMAND
+            }
+            ClientMsg::BrushEdit { op, index, name, fields } => {
+                w.u8(*op);
+                w.u32(*index);
+                w.string(name);
+                w.u32(fields.len() as u32);
+                fields.iter().for_each(|(k, v)| {
+                    w.string(k);
+                    w.string(v);
+                });
+                kind::BRUSH_EDIT
             }
             ClientMsg::GhostAsk { kind, id, player } => {
                 w.u8(*kind);
@@ -1452,6 +1477,18 @@ impl ServerMsg {
                 w.u32(*id);
                 w.string(json);
                 kind::ANSWER
+            }
+            ServerMsg::Brushes(list) => {
+                w.u32(list.len() as u32);
+                for b in list {
+                    w.string(&b.name);
+                    w.u32(b.fields.len() as u32);
+                    b.fields.iter().for_each(|(k, v)| {
+                        w.string(k);
+                        w.string(v);
+                    });
+                }
+                kind::BRUSHES
             }
             ServerMsg::Ghost { model, floats } => {
                 w.u32(*model as u32);
@@ -1855,6 +1892,7 @@ impl ServerMsg {
             kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),
             kind::ANSWER => ServerMsg::Answer { id: r.u32()?, json: r.string()? },
+            kind::BRUSHES => ServerMsg::Brushes(r.list(|r| Ok(BrushMsg { name: r.string()?, fields: r.list(|r| Ok((r.string()?, r.string()?)))? }))?),
             kind::GHOST => ServerMsg::Ghost { model: r.u32()? as i32, floats: r.f32s()? },
             kind::SYMMETRY => ServerMsg::Symmetry {
                 areas: r.list(|r| Ok(AreaMsg { name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }))?,

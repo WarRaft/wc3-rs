@@ -21,6 +21,7 @@ pub mod extents;
 pub mod console;
 pub mod frames;
 pub mod groups;
+pub mod brushes;
 pub mod symmetry;
 pub mod light;
 pub mod lock;
@@ -233,6 +234,7 @@ impl Editor {
                         // The history window's list (kept over a page's reload).
                         write(output, &s.history_msg())?;
                         write(output, &s.symmetry_msg())?;
+                        write(output, &s.brushes_msg())?;
                         *session = Some(s);
                     }
                     Err(message) => {
@@ -287,6 +289,7 @@ impl Editor {
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::HistoryGo { redo, steps } => s.history_go(redo, steps),
                     ClientMsg::GhostAsk { kind, id, player } => s.ghost(kind, &id, player),
+                    ClientMsg::BrushEdit { op, index, name, fields } => s.brush_edit(op, index, &name, fields),
                     ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => s.symmetry_edit(op, index, &name, kind, on, cells),
                     ClientMsg::Redo => s.undo(true),
                     ClientMsg::Save => s.save(),

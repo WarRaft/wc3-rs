@@ -45,6 +45,31 @@ body {
     padding: 3px 12px;
 }
 
+/* The tools under the bar: the cursor, what draws, placing, the rest, the
+   brushes saved (each its number key in the corner). */
+.tool-strip {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    gap: .6em;
+    padding: 3px 12px;
+}
+
+.brush-chips {
+    flex-wrap: wrap;
+}
+
+.brush-chip {
+    position: relative;
+}
+
+.brush-chip span {
+    position: absolute;
+    right: 1px;
+    bottom: 0;
+    font-size: .62em;
+    line-height: 1;
+}
+
 .name {
     font-weight: 600;
     flex: none;
@@ -272,23 +297,25 @@ button:hover {
     font-size: .9em;
 }
 
-.tool-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2px;
+/* The panel's head: the tool's name, Save brush. */
+.tools-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-right: 22px;
 }
 
-.tool-buttons button {
+.tools-head button {
     background: transparent;
     color: var(--vscode-foreground);
     border: 1px solid var(--vscode-panel-border, #555);
-    padding: 2px 4px;
-    font-size: .95em;
+    border-radius: 3px;
+    padding: 2px 6px;
 }
 
-.tool-buttons button.on {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
+.tools-head button:disabled {
+    opacity: .4;
 }
 
 .tools label {
@@ -337,13 +364,7 @@ button:hover {
     display: none;
 }
 
-.object-kinds {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2px;
-}
-
-.object-kinds button, .object-random button {
+.object-random button {
     background: transparent;
     color: var(--vscode-foreground);
     border: 1px solid var(--vscode-panel-border, #555);
@@ -360,7 +381,7 @@ button:hover {
     display: none;
 }
 
-.object-kinds button.on, .object-random button.on {
+.object-random button.on {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
 }

@@ -3086,6 +3086,22 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   mirrored again; a point in several areas is mirrored by the last on (⚠
   in the panel). Not yet: dragging things moves no twins. e2e
   `history-symmetry`.
+- **The tool strip and brushes saved** (e2e `tool-strip`): the tools on a
+  strip under the bar, the cursor first, then what draws (height, texture,
+  cliffs, water, blight, boundary, pathing), placing a button a kind
+  (units, items, doodads, destructables), regions, cameras, sounds,
+  symmetry; the panel (A) only the tool's settings. A brush saved (Save
+  brush, +): the tool and its settings under a name, a button on the strip,
+  1 to 9 its key, in `brushes.bni` beside wc3.bni (`brushes.rs`, `BrushEdit`
+  / `Brushes`; the command `brushes`, `brush`'s `saved`). World Editor
+  1.26a's keys, read from worldedit.exe's table (28-byte records at file
+  offset 0x3afc20: command, 1, key, modifiers 1 Shift 2 Ctrl): Space
+  select, T D U R M its palettes (terrain, doodads, units, regions,
+  cameras), A the palette, Enter the properties, P S L F B G C its layers,
+  Ctrl+R / Ctrl+M regions / cameras shown, Ctrl+1…5 brush size 1 2 3 5 8,
+  Ctrl+F9 Test Map, F4 triggers, F5 sounds, F6 the object editor (the
+  Ctrl and F ones bound in package.json over the editor: VS Code has them).
+  WASD no longer moves the view (World Editor's letters; the arrows do).
 - **Fixes after the landscaper's try** (e2e `editor-fixes`): Esc lets any
   tool go (Select); the facing dial, Q/E and Alt+drag turned nothing (the
   page's `groupShift` sent no `one`: NaN, refused); the object editor's

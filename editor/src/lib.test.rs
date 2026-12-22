@@ -43,13 +43,14 @@ fn hello_is_answered_with_the_map_each_time() {
             ServerMsg::Groups(_) => "groups",
             ServerMsg::History { .. } => "history",
             ServerMsg::Symmetry { .. } => "symmetry",
+            ServerMsg::Brushes(_) => "brushes",
             ServerMsg::Terrain(t) if t.width == 3 => "terrain",
             _ => "?",
         })
         .collect();
     assert_eq!(kinds, [
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry",
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry", "brushes",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry", "brushes",
     ]);
 }
 

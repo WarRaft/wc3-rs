@@ -379,6 +379,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.editor.key",
+        "title": "World Editor: Key",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.editors.refresh",
         "title": "Refresh",
         "category": "WC3",
@@ -740,6 +745,10 @@
         {
           "command": "wc3.editor.history",
           "when": "activeWebviewPanelId == wc3.worldEditor"
+        },
+        {
+          "command": "wc3.editor.key",
+          "when": "false"
         },
         {
           "command": "wc3.editors.refresh",
@@ -2702,6 +2711,115 @@
         "key": "ctrl+h",
         "mac": "cmd+y",
         "when": "activeWebviewPanelId == wc3.worldEditor"
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+r",
+        "mac": "cmd+r",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "layer",
+          "value": "regions"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+m",
+        "mac": "cmd+m",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "layer",
+          "value": "cameras"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+1",
+        "mac": "cmd+1",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 1
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+2",
+        "mac": "cmd+2",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 2
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+3",
+        "mac": "cmd+3",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 3
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+4",
+        "mac": "cmd+4",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 5
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+5",
+        "mac": "cmd+5",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 8
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+f9",
+        "mac": "cmd+f9",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "testMap"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "f4",
+        "mac": "f4",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "window",
+          "value": "triggers-open"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "f5",
+        "mac": "f5",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "tool",
+          "value": "sounds"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "f6",
+        "mac": "f6",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "window",
+          "value": "objects-open"
+        }
       },
       {
         "command": "wc3.txt2.preview",
