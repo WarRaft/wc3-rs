@@ -141,6 +141,7 @@ const {
     Disposable,
     CodeAction,
     CodeActionKind,
+    QuickPickItemKind,
     InlayHint,
     InlayHintKind,
     Position,
@@ -1407,6 +1408,84 @@ function registerFixes(context) {
             return [...fromDiagnostics, ...offered, all]
         },
     }, {providedCodeActionKinds: [CodeActionKind.QuickFix]}))
+}
+
+/**
+ * The Refactor menu (`refactor.*` code actions, Ctrl+Shift+R): Move to
+ * File, a declaration of a file's top (a function, a global, a struct, a
+ * library ...) into another file of the project's code, as the MCP
+ * server's `code_move` (both the server's `refactor`). Where nothing
+ * moves, the menu (asked for, not the light bulb's own look) shows it
+ * greyed with why.
+ *
+ * @param {import('vscode').ExtensionContext} context
+ */
+function registerRefactors(context) {
+    const MOVE = CodeActionKind.RefactorMove.append('file')
+    context.subscriptions.push(languages.registerCodeActionsProvider({language: 'jass'}, {
+        async provideCodeActions(doc, range, ctx) {
+            if (asPiece(doc) || !hasPath(doc.uri)) return []
+            if (ctx.only && !ctx.only.intersects(MOVE)) return []
+            const answer = await query(QUERY.CONTENT, idOf(doc), {line: range.start.line, character: 0}, 'movable')
+            const v = JSON.parse(answer?.text || '{"error": "the language server did not answer"}')
+            // Greyed in the Refactor menu, with why; VS Code leaves it out of the light bulb's own look.
+            if (v.error) {
+                const action = new CodeAction('Move to File…', MOVE)
+                action.disabled = {reason: v.error}
+                return [action]
+            }
+            const action = new CodeAction(`Move '${v.name}' to File…`, MOVE)
+            action.command = {command: 'wc3.refactor.moveToFile', title: 'Move to File', arguments: [doc.uri, v.name]}
+            return [action]
+        },
+    }, {providedCodeActionKinds: [MOVE]}))
+    // `to`: the file, asked of no one (the tests). Gives what the server
+    // said, or null.
+    context.subscriptions.push(commands.registerCommand('wc3.refactor.moveToFile', async (uri, name, to) => {
+        const doc = await workspace.openTextDocument(uri ?? window.activeTextEditor?.document.uri)
+        if (!name) {
+            const line = window.activeTextEditor?.selection.active.line ?? 0
+            const v = JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line, character: 0}, 'movable'))?.text || '{}')
+            if (!v.name) return void window.showWarningMessage(`Move to File: ${v.error ?? 'nothing moves here'}`), null
+            name = v.name
+        }
+        if (!to) {
+            const t = JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, 'move targets'))?.text || '{"files": []}')
+            const root = t.root ?? path.dirname(pathOf(doc.uri))
+            const NEW = '$(new-file) New file…'
+            const PICK = '$(folder-opened) Choose a file…'
+            const items = [
+                ...t.files.map(f => ({label: path.relative(root, f), file: f})),
+                {label: '', kind: QuickPickItemKind.Separator},
+                {label: NEW}, {label: PICK},
+            ]
+            const chosen = await window.showQuickPick(items, {title: `Move '${name}' to File`, placeHolder: 'The file of the project\'s code it goes to', matchOnDescription: true})
+            if (!chosen) return null
+            if (chosen.label === NEW) {
+                const at = await window.showSaveDialog({title: `Move '${name}' to a new file`, defaultUri: Uri.file(path.join(path.dirname(pathOf(doc.uri)), `${name}.j`)), filters: {JASS: ['j']}})
+                if (!at) return null
+                to = pathOf(at)
+            } else if (chosen.label === PICK) {
+                const at = await window.showOpenDialog({title: `Move '${name}' to`, defaultUri: Uri.file(root), canSelectMany: false, filters: {JASS: ['j']}})
+                if (!at?.length) return null
+                to = pathOf(at[0])
+            } else to = chosen.file
+        }
+        await settled(doc)
+        const v = JSON.parse((await query(QUERY.CONTENT, idOf(doc), {line: 0, character: 0}, `move\n${name}\n${to}`, FIX_TIMEOUT_MS))?.text || '{"error": "the language server did not answer"}')
+        if (v.error) return void window.showWarningMessage(`Move to File: ${v.error}`), v
+        // One edit, one undo: the target made or changed, the source after.
+        const edit = new WorkspaceEdit()
+        const target = Uri.file(v.to)
+        const whole = d => new Range(0, 0, d.lineCount, 0)
+        if (v.made) {
+            edit.createFile(target, {ignoreIfExists: true})
+            edit.insert(target, new Position(0, 0), v.to_text)
+        } else edit.replace(target, whole(await workspace.openTextDocument(target)), v.to_text)
+        edit.replace(doc.uri, whole(doc), v.from_text)
+        if (!await workspace.applyEdit(edit, {isRefactoring: true})) return void window.showWarningMessage('Move to File: the files were not changed'), null
+        return v
+    }))
 }
 
 /** The command a path link runs: reveals a folder. */
@@ -4369,6 +4448,7 @@ module.exports = {
         registerQueries(context)
         registerFormatting(context)
         registerFixes(context)
+        registerRefactors(context)
         registerManifestPaths(context)
         const mapList = registerMaps(context)
         const games = require('./game-folder').gameFolders(context, command)

@@ -18,7 +18,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     `wc3_server`, also a library for wc3-mcp): `workspace.rs` (files,
     checks, reports), `facts.rs` (each file's part of the checks of the
     whole project), `index.rs` (symbols, hover, rawcodes),
-    `analysis.rs`, `rename.rs`, `format.rs`, `fix.rs`, `hints.rs`, `project.rs`
+    `analysis.rs`, `rename.rs`, `refactor.rs`, `format.rs`, `fix.rs`, `hints.rs`, `project.rs`
     (`wc3.bni`), `game.rs` (layers, `Lookup`), `paths.rs`, `build.rs`,
     `map.rs`, `mapfs.rs`, `objects.rs`, `triggers.rs`, `ai.rs`,
     `angelscript.rs` + `as_worker.rs` (AngelScript's compiler in a worker
@@ -156,6 +156,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
+| Refactorings (Move to File: a declaration of a file's top, a function, global, struct, library ..., into another file of the project's code) | `server/src/refactor.rs` (what moves where the cursor is: `jass_rs::fix::top_at`/`tops`); the editor's Refactor menu (`registerRefactors`, `refactor.move.file`, a file picked, one edit), MCP `code_move` |
 | What the original World Editor makes of a map (the reference) | `../wc3-we`: `wc3-we save <game> <map> <to>` runs worldedit.exe itself, no window |
 | Our tools against it: files read and written, made anew, the built script | `wc3 check-we`, MCP `map_check_we`: `editor/src/check_we.rs` (scripts: wc3-build `compare.rs`) |
 
@@ -348,6 +349,18 @@ Open, in priority order (details in the sections below):
     `lost_comments`; `wc3 install` copies the extension's `bin/wc3-<system>`
     too (it copied only a program named `wc3`: `.mcp.json` named a
     `~/.wc3/bin/wc3` no one made), e2e `mcp-json`.
+  - *Refactoring in the editor and MCP alike* (2026-12-22, plan: each
+    refactoring once in `server/src/refactor.rs`, the Refactor menu
+    (`refactor.*` code actions) and an MCP tool over it). Done: Move to
+    File (`refactor.move.file`: a function, global, struct, interface,
+    module, library or scope, native, type; a file of the code picked,
+    or one made; greyed with why inside a library; refused outside
+    `[code] sources=`; e2e `move-to-file`; MCP `code_move` the same).
+    Next: extract a function (lines selected, the locals they read its
+    parameters), extract a local or a constant, inline a function or a
+    local, change a signature (every call, `ExecuteFunc` strings said),
+    wrap in a library or scope with its `requires` worked out, Call
+    Hierarchy (`code_calls`).
   - *Lint:* done 2026-12-21: `array-bounds` (an index written as a
     number or worked out of constants), `hidden-field`, `memhack`,
     `network-address` (off), unused private library/scope members (a

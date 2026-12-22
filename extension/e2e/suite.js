@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['mcp-json']
+const CURRENT = ['move-to-file']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1507,6 +1507,61 @@ async function steps(only) {
             check(Math.abs(at.over - over) < 0.5, `the game's height over the ground: ${at.over.toFixed(2)} cells of ${over.toFixed(2)}`)
             await shot('game-view')
             heard.dispose()
+        }},
+        {name: 'move-to-file', run: async () => {
+            log('Refactor > Move to File: a function, a global moved into another file of the project (one made too), what uses them as it was; inside a library, greyed with why')
+            // The project's code: a folder of its own ([code] sources=), put back after.
+            const dir = path.join(root, 'code')
+            const bni = fs.readFileSync(manifest.fsPath, 'utf8')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.mkdirSync(dir, {recursive: true})
+            fs.writeFileSync(manifest.fsPath, `${bni}\n[code]\nsources=code\n`)
+            const a = path.join(dir, 'move-a.j')
+            const b = path.join(dir, 'move-b.j')
+            const made = path.join(dir, 'moved', 'made.j')
+            fs.writeFileSync(a, 'globals\n    integer MoveCount = 0\nendglobals\n// Counts one more.\nfunction MoveUp takes nothing returns nothing\n    set MoveCount = MoveCount + 1\nendfunction\nfunction MoveUser takes nothing returns nothing\n    call MoveUp()\nendfunction\nlibrary MoveLib\n    function MoveInLib takes nothing returns nothing\n    endfunction\nendlibrary\n')
+            fs.writeFileSync(b, 'function MoveB takes nothing returns nothing\nendfunction\n')
+            const doc = await vscode.workspace.openTextDocument(a)
+            const editor = await vscode.window.showTextDocument(doc)
+            const MOVE = vscode.CodeActionKind.RefactorMove
+            // Asked again while the project loads: VS Code cancels one that waits too long.
+            const actions = async line => {
+                try { return await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, new vscode.Range(line, 0, line, 0), MOVE.value) ?? [] } catch { await sleep(500); return [] }
+            }
+            const at5 = await until(async () => (await actions(5)).find(x => x.title.startsWith('Move \'')), 'Move to File offered on MoveUp', 60000)
+            check(at5.title === "Move 'MoveUp' to File…" && at5.command?.command === 'wc3.refactor.moveToFile', `offered: ${at5.title}`)
+            // Greyed there (executeCodeActionProvider gives only those that can be done: the menu's picture shows it).
+            check((await actions(11)).every(x => !x.title.startsWith('Move \'')), 'inside the library: nothing to move')
+            editor.selection = new vscode.Selection(11, 10, 11, 10)
+            await vscode.commands.executeCommand('editor.action.refactor')
+            await sleep(1200)
+            await shot('refactor-menu-in-library')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            editor.selection = new vscode.Selection(4, 10, 4, 10)
+            await vscode.commands.executeCommand('editor.action.refactor')
+            await sleep(1200)
+            await shot('refactor-menu')
+            await vscode.commands.executeCommand('hideCodeActionWidget')
+            const v = await vscode.commands.executeCommand('wc3.refactor.moveToFile', doc.uri, 'MoveUp', b)
+            check(v && !v.error && v.lines === 4, `moved: ${JSON.stringify(v && {lines: v.lines, error: v.error})}`)
+            const bDoc = await vscode.workspace.openTextDocument(b)
+            check(bDoc.getText().endsWith('\n// Counts one more.\nfunction MoveUp takes nothing returns nothing\n    set MoveCount = MoveCount + 1\nendfunction\n'), 'into move-b.j with its comment')
+            check(!doc.getText().includes('function MoveUp') && doc.getText().includes('call MoveUp()'), 'out of move-a.j, its call kept')
+            const out = await vscode.commands.executeCommand('wc3.refactor.moveToFile', doc.uri, 'MoveCount', path.join(root, 'triggers', 'out.j'))
+            check(out?.error?.includes('[code] sources='), `not out of the project's code: ${out?.error}`)
+            const g = await vscode.commands.executeCommand('wc3.refactor.moveToFile', doc.uri, 'MoveCount', made)
+            check(g && g.made && !g.error, `the global into a file made: ${JSON.stringify(g && {made: g.made, error: g.error})}`)
+            await vscode.commands.executeCommand('workbench.action.files.saveAll')
+            check(fs.readFileSync(made, 'utf8') === 'globals\n    integer MoveCount = 0\nendglobals\n', 'moved/made.j on disk')
+            await vscode.window.showTextDocument(doc)
+            await sleep(1500)
+            const errors = () => [a, b, made].flatMap(f => vscode.languages.getDiagnostics(vscode.Uri.file(f))).filter(d => d.severity === vscode.DiagnosticSeverity.Error)
+            await until(() => errors().length === 0 || null, `no errors: ${JSON.stringify(errors().map(d => d.message))}`, 20000).catch(() => {})
+            check(errors().length === 0, `no errors in the three files (names found across them): ${JSON.stringify(errors().map(d => d.message))}`)
+            await shot('moved')
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            fs.rmSync(dir, {recursive: true, force: true})
+            fs.writeFileSync(manifest.fsPath, bni)
         }},
         {name: 'mcp-json', run: async () => {
             log('Write .mcp.json for AI Agents: the project\'s .mcp.json names wc3 where no update moves it (~/.wc3/bin), the program is there, and it answers as the MCP server')

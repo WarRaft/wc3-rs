@@ -573,6 +573,10 @@ pub fn answer(ws: &Workspace, kind: QueryKind, id: &str, pos: Position, query: &
             };
             return Answer { locations: Vec::new(), text: v.to_string() };
         }
+        // Move to File (`refactor`): what moves, where to, the move.
+        QueryKind::Content if query == "movable" || query.starts_with("move") => {
+            return Answer { locations: Vec::new(), text: crate::refactor::answer(ws, id, pos.line, query).unwrap_or_default() };
+        }
         QueryKind::Content => {
             let text = match ws.file(id) {
                 Some((doc, _)) => doc.text.clone(),

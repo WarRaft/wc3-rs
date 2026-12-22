@@ -77,6 +77,7 @@ pub mod project;
 pub mod protocol;
 pub mod asset_upload;
 pub mod assets;
+pub mod refactor;
 pub mod rename;
 pub mod server;
 pub mod sheet;

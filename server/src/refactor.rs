@@ -1,0 +1,196 @@
+//! Refactorings of a project's code, one way in for the editor (its
+//! Refactor menu) and the MCP server (`code_move` ...): each gives the
+//! files' new texts, and the caller writes them (the editor as one undo,
+//! with its preview; MCP to disk).
+//!
+//! Move to File: a declaration of a file's top (a function, a global, a
+//! struct, a library or scope, a native, a type ...: `jass_rs::fix::tops`)
+//! into another file of the project's code, its name and every use as
+//! they were. A block goes to the file's end, its comment lines right
+//! above it with it; a global into the file's first globals block (one
+//! made at its top when it has none). Only from a file's top: what's in a
+//! library or scope stays (moved out, what sees it would change). The
+//! target's line endings kept; nothing moved if either file wouldn't parse
+//! after, or a comment would be lost.
+
+use std::path::{Path, PathBuf};
+
+use crate::document::{Document, Language};
+use crate::workspace::Workspace;
+use jass_rs::lexer::Dialect;
+
+/// A move worked out: both files' texts after it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    pub name: String,
+    pub from: PathBuf,
+    pub from_text: String,
+    pub to: PathBuf,
+    /// The target's text before (None: the file is made).
+    pub to_was: Option<String>,
+    pub to_text: String,
+    /// The lines that moved.
+    pub lines: usize,
+}
+
+/// The project's JASS code `id` is (its text as the editor has it), or
+/// why it isn't code that moves.
+fn code_file<'a>(ws: &'a Workspace, id: &str) -> Result<&'a Document, String> {
+    let (doc, _) = ws.file(id).ok_or("not a file of a project")?;
+    if doc.language != Language::Jass {
+        return Err("only JASS (vJASS) moves".into());
+    }
+    if ws.is_strict(id) || ws.is_generated(id) {
+        return Err("a map's script (strict JASS) is the game's: its code doesn't move".into());
+    }
+    Ok(doc)
+}
+
+/// What moves from line `line` (from 1) of `id`, or why nothing does.
+pub fn movable(ws: &Workspace, id: &str, line: usize) -> Result<jass_rs::fix::Extent, String> {
+    let doc = code_file(ws, id)?;
+    jass_rs::fix::top_at(&doc.text, Dialect::VJass, line)
+}
+
+/// The files of `id`'s project a move can go to: its JASS code but `id`,
+/// by path.
+pub fn targets(ws: &Workspace, id: &str) -> Vec<PathBuf> {
+    let root = ws.settings(id).map(|p| p.root.clone());
+    let mut out: Vec<PathBuf> = ws
+        .all_files()
+        .filter(|(i, d, _)| *i != id && d.language == Language::Jass && !ws.is_game(i) && !ws.is_strict(i) && !ws.is_generated(i))
+        .filter_map(|(_, d, _)| d.path.clone())
+        .filter(|p| root.as_ref().is_none_or(|r| p.starts_with(r)) && ws.settings(id).is_some_and(|s| s.contains(p)))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `name` (a declaration of `id`'s top) moved into `to` (a file of the
+/// project; made when it isn't there): both texts, or why not.
+pub fn move_to_file(ws: &Workspace, id: &str, name: &str, to: &Path) -> Result<Moved, String> {
+    let doc = code_file(ws, id)?;
+    let from = doc.path.clone().ok_or("a file without a path")?;
+    let root = ws.settings(id).map(|p| p.root.clone()).ok_or("a file of no project")?;
+    let to = if to.is_absolute() { to.to_path_buf() } else { root.join(to) };
+    let to = std::path::absolute(&to).unwrap_or(to);
+    if to == from {
+        return Err("it's in that file already".into());
+    }
+    if !to.starts_with(&root) {
+        return Err(format!("{} isn't in the project ({})", to.display(), root.display()));
+    }
+    // Code the build and every check see: else what moved would drop out of the map.
+    if !ws.settings(id).is_some_and(|p| p.contains(&to)) {
+        return Err(format!("{} isn't the project's code ([code] sources=): moved there, nothing would see it", to.display()));
+    }
+    let to_id = to.to_string_lossy().into_owned();
+    if ws.file(&to_id).is_some() {
+        code_file(ws, &to_id).map_err(|e| format!("{}: {e}", to.display()))?;
+    } else if to.extension().is_none_or(|e| !e.eq_ignore_ascii_case("j")) {
+        return Err(format!("{}: a new file of JASS code ends in .j", to.display()));
+    }
+    let dialect = Dialect::VJass;
+    let src = &doc.text;
+    let extent = jass_rs::fix::top_extent(src, dialect, name)?;
+    let lines: Vec<&str> = parser_rs::lines::split_inclusive(src).collect();
+    let moved: String = lines[extent.first - 1..extent.last].concat();
+    let left: String = lines[..extent.first - 1].iter().chain(&lines[extent.last..]).copied().collect();
+
+    // The target as the editor has it (unsaved too), else as on disk.
+    let to_was = match ws.file(&to_id) {
+        Some((d, _)) => Some(d.text.clone()),
+        None => match std::fs::read(&to) {
+            Ok(b) => Some(String::from_utf8(b).map_err(|_| format!("{} isn't UTF-8 text", to.display()))?),
+            Err(_) => None,
+        },
+    };
+    let target = to_was.clone().unwrap_or_default();
+    let crlf = if target.is_empty() { src.contains("\r\n") } else { target.contains("\r\n") };
+    let nl = if crlf { "\r\n" } else { "\n" };
+    let norm = |t: &str| -> String {
+        let t = t.replace("\r\n", "\n");
+        if crlf { t.replace('\n', "\r\n") } else { t }
+    };
+    let moved = norm(&moved);
+    let sep = if target.is_empty() || target.ends_with('\n') { "" } else { nl };
+    let into = if extent.block {
+        let moved = if moved.ends_with('\n') { moved } else { format!("{moved}{nl}") };
+        format!("{target}{sep}{}{moved}", if target.trim().is_empty() { "" } else { nl })
+    } else {
+        let line = format!("    {}{nl}", moved.trim());
+        // Into the first globals block at the top, else one made there.
+        let tl: Vec<&str> = parser_rs::lines::split_inclusive(&target).collect();
+        let block = jass_rs::parse_with(&target, dialect).ok().and_then(|p| {
+            p.items.iter().find_map(|i| match i {
+                jass_rs::ast::TopLevel::Globals(gs) if !gs.is_empty() => Some(gs[gs.len() - 1].line),
+                _ => None,
+            })
+        });
+        let end = block.and_then(|last| (last..=tl.len()).find(|n| tl.get(n - 1).is_some_and(|l| l.trim().eq_ignore_ascii_case("endglobals"))));
+        match end {
+            Some(n) => format!("{}{line}{}", tl[..n - 1].concat(), tl[n - 1..].concat()),
+            None => format!("globals{nl}{line}endglobals{nl}{target}"),
+        }
+    };
+    let lost = lost_comments(&format!("{src}\n{target}"), &format!("{left}\n{into}"));
+    if !lost.is_empty() {
+        return Err(format!("nothing moved: comments would be lost: {}", lost.join(" | ")));
+    }
+    for (what, text) in [(&from, &left), (&to, &into)] {
+        if let Err(e) = jass_rs::parse_with(text, dialect) {
+            return Err(format!("nothing moved: {} wouldn't parse ({}:{}: {})", what.display(), e.line, e.col, e.message));
+        }
+    }
+    Ok(Moved { name: extent.name, from, from_text: left, to, to_was, to_text: into, lines: extent.last - extent.first + 1 })
+}
+
+/// The comments `before` has that `after` hasn't (each as often as it's
+/// missing), by their words: what an operation moving lines dropped.
+pub fn lost_comments(before: &str, after: &str) -> Vec<String> {
+    let dialect = Dialect::VJass;
+    let mut left: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for c in jass_rs::lexer::Lexer::comments(after, dialect) {
+        *left.entry(c).or_default() += 1;
+    }
+    jass_rs::lexer::Lexer::comments(before, dialect)
+        .into_iter()
+        .filter(|c| match left.get_mut(c) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// The editor's queries (`Content`): `movable` (what moves from the
+/// position's line: `{name, first, last}` from 0, or `{error}`), `move
+/// targets` (`{root, files}`), `move\n<name>\n<file>` (`{from, from_text,
+/// to, to_text, made, lines}` or `{error}`), as JSON.
+pub fn answer(ws: &Workspace, id: &str, line: u32, query: &str) -> Option<String> {
+    use serde_json::json;
+    let v = if query == "movable" {
+        match movable(ws, id, line as usize + 1) {
+            Ok(e) => json!({"name": e.name, "first": e.first - 1, "last": e.last - 1}),
+            Err(e) => json!({"error": e}),
+        }
+    } else if query == "move targets" {
+        json!({"root": ws.settings(id).map(|p| p.root.clone()), "files": targets(ws, id)})
+    } else if let Some(rest) = query.strip_prefix("move\n") {
+        let (name, to) = rest.split_once('\n').unwrap_or((rest, ""));
+        match move_to_file(ws, id, name, Path::new(to)) {
+            Ok(m) => json!({"name": m.name, "from": m.from, "from_text": m.from_text, "to": m.to, "to_text": m.to_text, "made": m.to_was.is_none(), "lines": m.lines}),
+            Err(e) => json!({"error": e}),
+        }
+    } else {
+        return None;
+    };
+    Some(v.to_string())
+}
+
+#[cfg(test)]
+#[path = "refactor.test.rs"]
+mod tests;

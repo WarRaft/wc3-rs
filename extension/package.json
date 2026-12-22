@@ -77,6 +77,11 @@
         "category": "WC3"
       },
       {
+        "command": "wc3.refactor.moveToFile",
+        "title": "Move to File…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.project.fromMap",
         "title": "New Project from Map…",
         "category": "WC3",
@@ -734,6 +739,10 @@
         {
           "command": "wc3.mergeMade",
           "when": "wc3.mergeable"
+        },
+        {
+          "command": "wc3.refactor.moveToFile",
+          "when": "editorLangId == jass"
         }
       ],
       "view/title": [
