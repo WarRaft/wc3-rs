@@ -3430,8 +3430,9 @@ The tools are [wc3-mcp](../wc3-mcp/README.md)'s, run as `wc3 mcp`.
   `code_references`, `code_symbols` by `index::at` / `index::matches`).
 - **Releases** (`server/publish.sh`): binaries built, the version bumped
   a patch in `extension/package.json`, one package per platform with its
-  binary alone (`win32-x64`, `linux-x64`, `darwin-x64`, `darwin-arm64`:
-  the Macs' the same universal file), its page `extension/MARKETPLACE.md`
+  binary alone (`win32-x64`, `win32-arm64`: the same x64 file, which
+  Windows 11 on ARM runs; `linux-x64`; `darwin-x64`, `darwin-arm64`: the
+  same universal file; no `linux-arm64` yet), its page `extension/MARKETPLACE.md`
   (pictures `extension/images/screens` from GitHub, made by e2e `screens`
   with `E2E_ZOOM=2`); the bump committed and pushed as `v<version>`, a
   GitHub release of it with the three binaries for MCP clients without the

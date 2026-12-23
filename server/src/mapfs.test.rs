@@ -53,6 +53,23 @@ fn writes_add_replace_and_keep_the_rest() {
     assert!(!map.with_file_name(".Test.w3x.wc3-saving").exists());
 }
 
+/// More files than the map's table of names had places: it grows.
+#[test]
+fn as_many_files_as_wanted_are_put_in() {
+    let (_tmp, map, mut fs) = setup("mapfs-many");
+    let places = MpqArchive::open(&map).unwrap().hash_table.len();
+    let name = |i: usize| map.join(format!("war3mapImported/{i}.mdx"));
+    for i in 0..places + 8 {
+        fs.write(&name(i), i.to_string().into_bytes(), true, false).unwrap();
+    }
+    assert!(MpqArchive::open(&map).unwrap().hash_table.len() > places);
+    let mut fs = MapFs::default();
+    for i in 0..places + 8 {
+        assert_eq!(fs.read(&name(i)).unwrap(), i.to_string().as_bytes());
+    }
+    assert_eq!(fs.read(&map.join("UI/Sub/b.txt")).unwrap(), b"b");
+}
+
 #[test]
 fn delete_and_rename_files_and_folders() {
     let (_tmp, map, mut fs) = setup("mapfs-delete");

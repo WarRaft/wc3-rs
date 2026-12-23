@@ -6,6 +6,7 @@ set -euo pipefail
 # with its own binary alone (VS Code downloads the one for its system):
 #
 #   win32-x64      bin/wc3-windows.exe
+#   win32-arm64    bin/wc3-windows.exe (x64: Windows 11 on ARM runs it)
 #   linux-x64      bin/wc3-linux
 #   darwin-x64     bin/wc3-macos (universal: the same file for both Macs)
 #   darwin-arm64   bin/wc3-macos
@@ -62,7 +63,7 @@ msg "🔨 Building server binaries…"
 (cd "$SERVER_DIR" && ./build.sh)
 
 # A package per platform: bin/ holds its binary alone while it's made.
-TARGETS=(win32-x64:wc3-windows.exe linux-x64:wc3-linux darwin-x64:wc3-macos darwin-arm64:wc3-macos)
+TARGETS=(win32-x64:wc3-windows.exe win32-arm64:wc3-windows.exe linux-x64:wc3-linux darwin-x64:wc3-macos darwin-arm64:wc3-macos)
 for pair in "${TARGETS[@]}"; do
   target="${pair%%:*}"
   binary="${pair#*:}"

@@ -42,8 +42,11 @@ const {window, workspace, commands, Uri, ProgressLocation, FileType} = require('
 const CATALOG = require('./rmbg-models.json')
 const {withExtension, pathOf} = require('./uris')
 
-/** This system's key in the catalog's runtimes. */
-const PLATFORM = `${process.platform}-${process.arch}`
+/**
+ * This system's key in the catalog's runtimes: the one our binary loads. On
+ * Windows on ARM it's the x64 one, which Windows runs, and so is its runtime.
+ */
+const PLATFORM = process.platform === 'win32' ? 'win32-x64' : `${process.platform}-${process.arch}`
 
 /** Every picture Remove Background reads. */
 const PICTURE = /\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i
