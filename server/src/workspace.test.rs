@@ -1845,6 +1845,9 @@ fn angelscript_built_by_its_compiler() {
         }
         found
     };
+    // Its `#include`: a link to the file.
+    let links = crate::index::answer(&ws, crate::index::QueryKind::PathLinks, &path_id(&tmp.0.join("root/war3map.as")), crate::document::Position::new(0, 0), "").locations;
+    assert_eq!(links.iter().map(|l| (l.id.clone(), l.range.start.character, l.range.end.character)).collect::<Vec<_>>(), [(path_id(&tmp.0.join("root/AS/a.as")), 10, 18)]);
     let a = compiler(&mut ws, "root/AS/a.as");
     assert_eq!(a.len(), 1, "{a:?}");
     assert_eq!(a[0].0, 3);
@@ -1859,6 +1862,30 @@ fn angelscript_built_by_its_compiler() {
     ws.disk_changed(std::slice::from_ref(&common));
     let a = compiler(&mut ws, "root/AS/a.as");
     assert!(a.iter().any(|(line, m)| *line == 2 && m.contains("GetUnitX")), "{a:?}");
+}
+
+/// The author's own map (UjAPI's example, beside the repo), a file open
+/// from inside it: `#include "acf.as"` a link to the map's file, the
+/// root's names from `Scripts\\` none.
+#[test]
+fn an_include_inside_a_map() {
+    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../WC3_AngelScript-main/Maps/Anime Character Fight v3.1d_Rework.w3x");
+    if !map.is_file() {
+        return;
+    }
+    let map = std::fs::canonicalize(map).unwrap();
+    let tmp = project("ws-as-map", &[]);
+    let mut ws = init(&tmp.0);
+    let mut links = |file: &str| -> Vec<String> {
+        let path = map.join(file);
+        let text = crate::document::decode(crate::map::bytes(&path).unwrap());
+        ws.open(path_id(&path), Some(path.clone()), Language::AngelScript, 1, text);
+        crate::index::answer(&ws, crate::index::QueryKind::PathLinks, &path_id(&path), crate::document::Position::new(0, 0), "").locations.into_iter().filter(|l| l.name.ends_with(".as")).map(|l| l.id).collect()
+    };
+    assert_eq!(links("war3map.as"), [path_id(&map.join("acf.as"))]);
+    assert_eq!(links("acf.as").len(), 20);
+    assert_eq!(links("Scripts/Characters/Character.as"), ["General", "SpellInstance", "Trigger"].map(|n| path_id(&map.join(format!("Scripts/API/{n}.as")))));
+    assert!(links("Scripts/war3map.as").is_empty());
 }
 
 /// as-rs reads a map's AngelScript knowing its types (its natives', the

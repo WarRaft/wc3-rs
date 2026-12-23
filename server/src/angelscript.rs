@@ -1,4 +1,4 @@
-//! A map's AngelScript (`war3map.as`, else `Scripts\war3map.as`) built by
+//! A map's AngelScript (`Scripts\war3map.as`, else `war3map.as`) built by
 //! AngelScript's own compiler (as-cpp, in a worker: `as_worker`), as UjAPI
 //! builds it: its `#include "AS\\x.as"`s the map's files (its roots, then
 //! the game), JASS's natives and globals in `Jass::` (`[as] natives=`, the
@@ -15,8 +15,9 @@ use crate::document::LineIndex;
 /// The rule the compiler's problems go by.
 pub const RULE: &str = "as-compiler";
 
-/// The map's scripts: where AngelScript (UjAPI) looks for them, in order.
-pub const SCRIPTS: [&str; 2] = ["war3map.as", "Scripts\\war3map.as"];
+/// The map's scripts, the first there is the one run (UjAPI's
+/// AngelScript.dll 2.1.0.90: `Scripts\`'s, the root's only without it).
+pub const SCRIPTS: [&str; 2] = ["Scripts\\war3map.as", "war3map.as"];
 
 /// The natives' JASS files when `[as] natives=` names none: the game's
 /// (UjAPI has both in `Jass::`).
@@ -27,31 +28,24 @@ pub fn include_name(include: &str) -> String {
     include.replace("\\\\", "\\").replace('/', "\\")
 }
 
-/// Where an `#include` written in the map's file `from` is looked for, in
-/// order: beside `from` (as AngelScript's script builder has it: UjAPI's
-/// examples include `Character.as` beside them and `..\API\General.as`),
-/// then from the map's root. Names in the map, `.` and `..` gone.
-pub fn include_places(include: &str, from: &str) -> Vec<String> {
-    let inc = include_name(include);
+/// The map's file an `#include` written in the map's file `from` means:
+/// beside `from`, `.` and `..` gone, as UjAPI's AngelScript.dll
+/// (2.1.0.90) looks for it, nowhere else in the map (then on disk, in the
+/// game's folder: an author's own files, not the map's). None above the map's root.
+pub fn include_place(include: &str, from: &str) -> Option<String> {
     let folder = from.rfind('\\').map_or("", |i| &from[..i]);
-    let mut out: Vec<String> = Vec::new();
-    for joined in [if folder.is_empty() { inc.clone() } else { format!("{folder}\\{inc}") }, inc.clone()] {
-        let mut parts: Vec<&str> = Vec::new();
-        for p in joined.split('\\') {
-            match p {
-                "" | "." => {}
-                ".." => {
-                    parts.pop();
-                }
-                p => parts.push(p),
+    let mut parts: Vec<&str> = folder.split('\\').filter(|p| !p.is_empty()).collect();
+    let include = include_name(include);
+    for p in include.split('\\') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
             }
-        }
-        let name = parts.join("\\");
-        if !name.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&name)) {
-            out.push(name);
+            p => parts.push(p),
         }
     }
-    out
+    (!parts.is_empty()).then(|| parts.join("\\"))
 }
 
 /// The compiler's messages in the file whose section is `section`, as
@@ -97,12 +91,16 @@ fn same_section(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod include_tests {
-    use super::include_places;
+    use super::include_place;
 
     #[test]
-    fn beside_the_file_then_the_root() {
-        assert_eq!(include_places("Character.as", "Scripts\\Characters\\Saber.as"), ["Scripts\\Characters\\Character.as", "Character.as"]);
-        assert_eq!(include_places("..\\\\API\\\\General.as", "Scripts\\Characters\\Character.as"), ["Scripts\\API\\General.as", "API\\General.as"]);
-        assert_eq!(include_places("Scripts/a.as", "war3map.as"), ["Scripts\\a.as"]);
+    fn beside_the_file() {
+        let at = |include, from| include_place(include, from);
+        assert_eq!(at("Character.as", "Scripts\\Characters\\Saber.as").as_deref(), Some("Scripts\\Characters\\Character.as"));
+        assert_eq!(at("..\\\\API\\\\General.as", "Scripts\\Characters\\Character.as").as_deref(), Some("Scripts\\API\\General.as"));
+        assert_eq!(at("Scripts/a.as", "war3map.as").as_deref(), Some("Scripts\\a.as"));
+        // Not from the map's root.
+        assert_eq!(at("Scripts\\\\a.as", "Scripts\\war3map.as").as_deref(), Some("Scripts\\Scripts\\a.as"));
+        assert_eq!(at("..\\a.as", "war3map.as"), None);
     }
 }

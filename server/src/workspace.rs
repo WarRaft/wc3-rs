@@ -1780,6 +1780,24 @@ impl Workspace {
         self.scope(id).map(|(fid, _, _)| fid).filter(|fid| norm(fid).ends_with(&tail)).min_by_key(|fid| self.is_game(fid))
     }
 
+    /// The file an `#include` of the AngelScript file `id` means: beside
+    /// it (`angelscript::include_place`), in its map or folder, or at that
+    /// place in another of its project's roots. Its id.
+    pub fn as_included(&self, id: &str, include: &str) -> Option<String> {
+        let entry = self.files.get(id)?;
+        let path = entry.doc.path.as_deref()?;
+        let there = |p: &Path| self.files.contains_key(&path_id(p)) || p.is_file() || crate::map::bytes(p).is_some();
+        let include = crate::angelscript::include_name(include).replace('\\', "/");
+        let beside = crate::project::normalize(&path.parent()?.join(include.trim_start_matches('/')));
+        if there(&beside) {
+            return Some(path_id(&beside));
+        }
+        let project = entry.settings.as_deref()?;
+        let name = Project::map_name(Some(project), path)?;
+        let place = crate::angelscript::include_place(&include, &name)?.replace('\\', "/");
+        project.roots.iter().rev().map(|r| r.join(&place)).find(|p| there(p)).map(|p| path_id(&p))
+    }
+
     /// The frame files `ids` (FDF) and their lists (`.toc`), checked
     /// against what the files each one sees (its project's and the
     /// game's): each frame an FDF block inherits (`INHERITS "Template"`)

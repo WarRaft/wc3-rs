@@ -188,6 +188,18 @@ fn file_links(ws: &Workspace, id: &str) -> Answer {
             })
         })
         .collect();
+    // The files an AngelScript file includes.
+    if doc.language == Language::AngelScript {
+        locations.extend(as_rs::includes(text).into_iter().filter_map(|(name, at)| {
+            Some(Location { block: None,
+                id: ws.as_included(id, &name)?,
+                range: lines.range(text, at.start_line, at.start_col, at.end_col),
+                name,
+                kind: SymbolKind::Namespace,
+                container: "file".into(),
+            })
+        }));
+    }
     // An object's id where a declaration says one goes: to the object
     // (the World Editor's object editor): its id the name, its kinds
     // (`unit,item`; none: any) after `object:`.

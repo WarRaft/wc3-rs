@@ -4,6 +4,7 @@
     "scopeName": "source.angelscript",
     "patterns": [
         { "include": "#comment" },
+        { "include": "#directive" },
         { "include": "#heredoc" },
         { "include": "#string" },
         { "include": "#number" },
@@ -13,6 +14,13 @@
         { "include": "#operator" }
     ],
     "repository": {
+        "directive": {
+            "name": "meta.preprocessor.angelscript",
+            "begin": "^\\s*(#\\s*[A-Za-z]+)",
+            "beginCaptures": { "1": { "name": "keyword.control.directive.angelscript" } },
+            "end": "$",
+            "patterns": [{ "name": "string.quoted.double.angelscript", "match": "\"[^\"]*\"" }]
+        },
         "comment": {
             "patterns": [
                 { "name": "comment.line.double-slash.angelscript", "match": "//.*$" },

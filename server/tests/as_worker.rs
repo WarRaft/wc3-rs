@@ -75,10 +75,11 @@ fn a_worker_that_dies_is_said_and_another_started() {
 }
 
 /// An include is looked for beside the file it's in (`..` a folder up),
-/// then from the map's root, as UjAPI's examples have it: `AS\a.as`
-/// includes `b.as` beside it and `..\c.as`; `d.as` only the root has.
+/// not from the map's root, as UjAPI's AngelScript.dll does: `AS\a.as`
+/// includes `b.as` beside it and `..\c.as`; `d.as`, only the root's, is
+/// said missing.
 #[test]
-fn includes_beside_the_file_then_the_root() {
+fn includes_beside_the_file() {
     let mut w = Workers::default();
     w.set_spawn(worker());
     let files: &[(&str, &str)] = &[
@@ -95,5 +96,7 @@ fn includes_beside_the_file_then_the_root() {
         read: Box::new(move |name| files.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, t)| (format!("/map/{}", n.replace('\\', "/")), t.clone()))),
     };
     w.submit(&Lookup::default(), job);
-    assert_eq!(errors(&w.wait()[0]), Vec::new());
+    let said = errors(&w.wait()[0]);
+    assert!(said.iter().any(|(_, t)| t.contains("\"d.as\"")), "{said:?}");
+    assert!(!said.iter().any(|(_, t)| t.contains("b.as") || t.contains("c.as")), "{said:?}");
 }
