@@ -749,7 +749,7 @@ by frame (`UiEditor.gesture`).
     the game loads Vulkan, Wayland and X11 as it starts. It needs glibc
     alone, so the language backend starts in a container or over SSH too:
     ALSA's functions find libasound.so.2 at their first call
-    (`server/linux/asound.c`), and `build.sh` checks what's needed.
+    (`server/linux/asound.c`), and `package-linux.sh` checks what's needed.
 - **A game configuration** (`.wgc`, `wgc.rs`; ChiefOfGxBxL's
   WC3MapSpecification `GameConfiguration/1.md`, XGM's "wgc file format"):
   with any of `player<N>`, `speed`, `fog`, `victory`, Test Map writes
@@ -3428,15 +3428,22 @@ The tools are [wc3-mcp](../wc3-mcp/README.md)'s, run as `wc3 mcp`.
   `Workspace::lookup`); the code tools use `wc3_server` in process
   (`code_check`, `jass_rename`, `jass_natives`, `code_definition`,
   `code_references`, `code_symbols` by `index::at` / `index::matches`).
-- **Releases** (`server/publish.sh`): binaries built, the version bumped
-  a patch in `extension/package.json`, one package per platform with its
+- **Releases** (`server/publish.sh`): the version a patch up in
+  `extension/package.json`, committed, tagged and pushed;
+  `.github/workflows/release.yml` builds and publishes. Each system's
+  binary by its `server/package-*.sh` on its own runner (Linux in
+  manylinux_2_28, x86-64 and ARM64), a package per platform with its
   binary alone (`win32-x64`, `win32-arm64`: the same x64 file, which
-  Windows 11 on ARM runs; `linux-x64`; `darwin-x64`, `darwin-arm64`: the
-  same universal file; no `linux-arm64` yet), its page `extension/MARKETPLACE.md`
-  (pictures `extension/images/screens` from GitHub, made by e2e `screens`
-  with `E2E_ZOOM=2`); the bump committed and pushed as `v<version>`, a
-  GitHub release of it with the three binaries for MCP clients without the
-  extension (`releases/latest/download/wc3-{macos,linux,windows.exe}`).
+  Windows 11 on ARM runs; `linux-x64`, `linux-arm64`; `darwin-x64`,
+  `darwin-arm64`: the same universal file), its page
+  `extension/MARKETPLACE.md` (pictures `extension/images/screens` from
+  GitHub, made by e2e `screens` with `E2E_ZOOM=2`); a GitHub release with
+  the binaries for MCP clients without the extension
+  (`releases/latest/download/wc3-{macos,linux,linux-arm64,windows.exe}`).
+  The Marketplace's token is the repository's secret `VSCE_PAT`. GitHub
+  builds with the other crates' main: `publish.sh` refuses while one isn't
+  pushed. Every push to main builds the packages too, published nowhere
+  (the run's artifacts).
 
 ## String tables
 

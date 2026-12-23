@@ -5,7 +5,7 @@
 // start there. Without the library each call answers -ENOSYS: the game is
 // silent.
 //
-// build.sh makes it into the libasound.a that alsa-sys links, `names.h` one
+// package-linux.sh makes it into the libasound.a that alsa-sys links, `names.h` one
 // `X(name)` for each function alsa-sys declares.
 
 #include <dlfcn.h>
@@ -30,6 +30,7 @@ __attribute__((used, visibility("hidden"))) void *asound_find(const char *name, 
     return f;
 }
 
+#if defined(__x86_64__)
 // The arguments kept (six in registers, eight in xmm, al: how many of
 // those a variadic call has), the function found, then called as it was.
 __asm__(
@@ -58,5 +59,37 @@ __asm__(
             "  jmp asound_first\n"                                               \
             ".section .rodata\n.Lname_" #name ": .asciz \"" #name "\"\n"         \
             ".data\n.balign 8\n.Lslot_" #name ": .quad .Lfirst_" #name "\n.text\n");
+#elif defined(__aarch64__)
+// The same: eight in x0-x7, x8, eight in q0-q7; the name and the slot in
+// x16 and x17, which a call may change.
+__asm__(
+    ".text\n"
+    ".type asound_first,%function\n"
+    "asound_first:\n"
+    "  stp x29, x30, [sp, #-224]!\n  mov x29, sp\n"
+    "  stp x0, x1, [sp, #16]\n  stp x2, x3, [sp, #32]\n  stp x4, x5, [sp, #48]\n  stp x6, x7, [sp, #64]\n  str x8, [sp, #80]\n"
+    "  stp q0, q1, [sp, #96]\n  stp q2, q3, [sp, #128]\n  stp q4, q5, [sp, #160]\n  stp q6, q7, [sp, #192]\n"
+    "  mov x0, x16\n  mov x1, x17\n"
+    "  bl asound_find\n"
+    "  mov x16, x0\n"
+    "  ldp q0, q1, [sp, #96]\n  ldp q2, q3, [sp, #128]\n  ldp q4, q5, [sp, #160]\n  ldp q6, q7, [sp, #192]\n"
+    "  ldp x0, x1, [sp, #16]\n  ldp x2, x3, [sp, #32]\n  ldp x4, x5, [sp, #48]\n  ldp x6, x7, [sp, #64]\n  ldr x8, [sp, #80]\n"
+    "  ldp x29, x30, [sp], #224\n"
+    "  br x16\n");
+
+#define X(name)                                                                  \
+    __asm__(".text\n.globl " #name "\n.type " #name ",%function\n" #name ":\n"   \
+            "  adrp x16, .Lslot_" #name "\n"                                     \
+            "  ldr x16, [x16, :lo12:.Lslot_" #name "]\n"                         \
+            "  br x16\n"                                                         \
+            ".Lfirst_" #name ":\n"                                               \
+            "  adrp x16, .Lname_" #name "\n"                                     \
+            "  add x16, x16, :lo12:.Lname_" #name "\n"                           \
+            "  adrp x17, .Lslot_" #name "\n"                                     \
+            "  add x17, x17, :lo12:.Lslot_" #name "\n"                           \
+            "  b asound_first\n"                                                 \
+            ".section .rodata\n.Lname_" #name ": .asciz \"" #name "\"\n"         \
+            ".data\n.balign 8\n.Lslot_" #name ": .quad .Lfirst_" #name "\n.text\n");
+#endif
 #include "names.h"
-__asm__(".section .note.GNU-stack,\"\",@progbits\n.text\n");
+__asm__(".section .note.GNU-stack,\"\",%progbits\n.text\n");

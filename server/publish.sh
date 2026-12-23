@@ -1,101 +1,56 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Release: cross-compiles `wc3` for all platforms (build.sh), publishes the
-# extension to the VS Code Marketplace as one package per platform, each
-# with its own binary alone (VS Code downloads the one for its system):
-#
-#   win32-x64      bin/wc3-windows.exe
-#   win32-arm64    bin/wc3-windows.exe (x64: Windows 11 on ARM runs it)
-#   linux-x64      bin/wc3-linux
-#   darwin-x64     bin/wc3-macos (universal: the same file for both Macs)
-#   darwin-arm64   bin/wc3-macos
-#
-# The version in extension/package.json goes a patch up first; that change
-# is committed and pushed as `v<version>`, then a GitHub release
-# `v<that version>` is made on that commit with all three binaries, for
-# running `wc3 mcp` without the extension (MCP registries, other clients):
-# https://github.com/WarRaft/wc3-rs/releases/latest/download/wc3-<os>.
-# The marketplace page is extension/MARKETPLACE.md (its pictures from
-# GitHub, extension/images/screens); README.md stays the repository's.
-# Extra arguments go to `vsce package` (e.g. `./publish.sh --pre-release`).
+# A release: the version in extension/package.json a patch up, committed
+# (with cli/Cargo.lock, what it's built from), tagged v<version> and
+# pushed; GitHub builds every system's binary and publishes the extension
+# to the VS Code Marketplace and a GitHub release
+# (../.github/workflows/release.yml). Waits for it and says where it is, or
+# what failed. The marketplace page is extension/MARKETPLACE.md (its
+# pictures from GitHub, extension/images/screens).
 
-need() { command -v "$1" >/dev/null 2>&1 || { echo "❌ Missing: $1"; exit 1; }; }
-msg()  { echo -e "$*"; }
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+die() { echo "❌ $*" >&2; exit 1; }
+for c in gh jq cargo; do command -v "$c" >/dev/null || die "Missing: $c"; done
 
-need vsce
-need gh
-need jq
+[[ "$(git branch --show-current)" == main ]] || die "not on main"
+git fetch --quiet origin main
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main differs from GitHub's: pull or push first"
+CHANGED="$(git status --porcelain --untracked-files=no | grep -v ' [a-z]*/Cargo\.lock$' || true)"
+[[ -z "$CHANGED" ]] || die "uncommitted changes:"$'\n'"$CHANGED"
+gh secret list --json name -q '.[].name' | grep -qx VSCE_PAT || die "GitHub has no Marketplace token: gh secret set VSCE_PAT"
 
-SERVER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EXT_DIR="$SERVER_DIR/../extension"
-BIN_DIR="$EXT_DIR/bin"
+# GitHub builds with the other crates as GitHub has them.
+cargo metadata --format-version 1 --manifest-path cli/Cargo.toml </dev/null 2>/dev/null \
+  | jq -r '.packages[] | select(.source == null) | .manifest_path' \
+  | while read -r manifest; do git -C "$(dirname "$manifest")" rev-parse --show-toplevel; done | sort -u \
+  | while read -r repo; do
+      [[ "$repo" != "$PWD" ]] || continue
+      [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no | grep -v 'Cargo\.lock$' || true)" ]] || die "$repo has uncommitted changes"
+      [[ -z "$(git -C "$repo" log --oneline '@{upstream}..HEAD')" ]] || die "$repo isn't pushed"
+    done
 
-# Checked before anything is published: the version's commit goes on top of
-# HEAD and is pushed, so GitHub must already have HEAD, and package.json must
-# have no changes of its own (they'd go into that commit).
-gh auth status >/dev/null 2>&1 || { echo "❌ gh isn't logged in: gh auth login"; exit 1; }
-git -C "$SERVER_DIR" fetch --quiet
-HEAD_SHA="$(git -C "$SERVER_DIR" rev-parse HEAD)"
-git -C "$SERVER_DIR" branch -r --contains "$HEAD_SHA" | grep -q . \
-  || { echo "❌ HEAD ($HEAD_SHA) isn't pushed: push it first"; exit 1; }
-git -C "$EXT_DIR" diff --quiet HEAD -- package.json \
-  || { echo "❌ extension/package.json has uncommitted changes"; exit 1; }
-
-# The version a patch up: every platform's package is the same version.
-VERSION="$(jq -r .version "$EXT_DIR/package.json" | awk -F. -v OFS=. '{$3 += 1; print}')"
+VERSION="$(jq -r .version extension/package.json | awk -F. -v OFS=. '{$3 += 1; print}')"
 TAG="v$VERSION"
-PACKAGES="$(mktemp -d)"
-STASH="$(mktemp -d)"
-# Whatever happens, bin/ as it was; package.json too unless published.
-PUBLISHED=0
-restore() {
-  mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
-  [[ $PUBLISHED == 1 ]] || git -C "$EXT_DIR" checkout --quiet -- package.json
-  rm -rf "$PACKAGES" "$STASH"
-}
-trap restore EXIT
-jq --arg v "$VERSION" '.version = $v' "$EXT_DIR/package.json" > "$PACKAGES/package.json"
-mv "$PACKAGES/package.json" "$EXT_DIR/package.json"
+! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "$TAG exists"
+NEW="$(jq --arg v "$VERSION" '.version = $v' extension/package.json)"
+echo "$NEW" > extension/package.json
+git commit --quiet -m "$TAG" -- extension/package.json cli/Cargo.lock
+git tag "$TAG"
+git push --quiet origin main "$TAG"
+echo "🚀 $TAG pushed; GitHub builds it"
 
-# After the version is up: the binaries say it (`wc3 version`, ../cli/build.rs).
-msg "🔨 Building server binaries…"
-(cd "$SERVER_DIR" && ./build.sh)
-
-# A package per platform: bin/ holds its binary alone while it's made.
-TARGETS=(win32-x64:wc3-windows.exe win32-arm64:wc3-windows.exe linux-x64:wc3-linux darwin-x64:wc3-macos darwin-arm64:wc3-macos)
-for pair in "${TARGETS[@]}"; do
-  target="${pair%%:*}"
-  binary="${pair#*:}"
-  [[ -f "$BIN_DIR/$binary" || -f "$STASH/$binary" ]] || { echo "❌ Missing: $binary"; exit 1; }
-  mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
-  for f in "$BIN_DIR"/*; do [[ "$(basename "$f")" == "$binary" ]] || mv "$f" "$STASH"/; done
-  msg "\n📦 $target ($binary)…"
-  (cd "$EXT_DIR" && vsce package "$@" --readme-path MARKETPLACE.md --target "$target" --out "$PACKAGES/wc3-$target.vsix")
+# The release's run (it appears a little after the push).
+for _ in $(seq 30); do
+  ID="$(gh run list --workflow release.yml --branch "$TAG" --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
+  [[ -z "$ID" ]] || break
+  sleep 2
 done
-mv "$STASH"/* "$BIN_DIR"/ 2>/dev/null || true
-
-msg "\n🚀 Publishing ${TAG}…"
-(cd "$EXT_DIR" && vsce publish --packagePath "$PACKAGES"/*.vsix)
-PUBLISHED=1
-
-# The bumped version is committed (that file alone) and pushed, so the tag
-# names the commit whose package.json says $VERSION.
-msg "\n📝 Committing ${TAG}…"
-git -C "$EXT_DIR" commit --quiet -m "$TAG" -- package.json
-git -C "$EXT_DIR" push --quiet
-HEAD_SHA="$(git -C "$EXT_DIR" rev-parse HEAD)"
-ASSETS=("$BIN_DIR/wc3-macos" "$BIN_DIR/wc3-linux" "$BIN_DIR/wc3-windows.exe")
-for f in "${ASSETS[@]}"; do [[ -f "$f" ]] || { echo "❌ Missing: $f"; exit 1; }; done
-
-msg "\n🏷  GitHub release ${TAG}…"
-if gh release view "$TAG" >/dev/null 2>&1; then
-  gh release upload "$TAG" "${ASSETS[@]}" --clobber
+[[ -n "$ID" ]] || die "no release run for $TAG"
+if gh run watch "$ID" --exit-status --interval 30 >/dev/null; then
+  gh release view "$TAG" --json url,assets -q '.url, (.assets[] | "  " + .name)'
+  echo "✅ Published $TAG"
 else
-  gh release create "$TAG" "${ASSETS[@]}" \
-    --target "$HEAD_SHA" \
-    --title "$TAG" \
-    --notes "\`wc3\` $VERSION, one binary per system: \`wc3 mcp\` is the MCP server (stdio), \`wc3 server\` the language backend, \`wc3 run\` the game (Warcraft III 1.26a by wc3-run). macOS (universal): \`wc3-macos\`, Linux (x86_64, glibc 2.26 or newer): \`wc3-linux\`, Windows (x86_64): \`wc3-windows.exe\`."
+  gh run view "$ID" --log-failed 2>/dev/null | tail -30 >&2
+  die "the build failed: $(gh run view "$ID" --json url -q .url)"
 fi
-
-msg "\n✅ Published ${TAG}"
