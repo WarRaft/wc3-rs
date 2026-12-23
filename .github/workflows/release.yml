@@ -19,7 +19,20 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
+  # The crates by path, each at its default branch's commit of now: every system
+  # builds the same, and so does a job run again later (this one isn't).
+  crates:
+    runs-on: ubuntu-latest
+    outputs: { at: "${{ steps.at.outputs.at }}" }
+    steps:
+      - id: at
+        shell: bash
+        run: |
+          at=$(echo as-cpp as-rs blp-rs bni-rs casc-rs doo-rs fdf-rs imp-rs jass-rs jass-state jass-vm lua-rs mdx-rs mmp-rs parser-rs rmbg-rs shd-rs slk-rs storm-rs txt2-rs w3abdhqtu-rs w3c-rs w3e-rs w3g-rs w3i-rs w3o-rs w3r-rs w3s-rs wai-rs wc3-build wc3-mcp wc3-run wct-rs wpm-rs wtg-rs wts-rs zinc-rs | xargs -n1 -P8 sh -c 'sha=$(git ls-remote "https://github.com/WarRaft/$0" HEAD | cut -f1); test -n "$sha" && echo "$0 $sha"')
+          printf 'at<<END\n%s\nEND\n' "$at" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: crates
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +61,9 @@ jobs:
       - uses: actions/checkout@v7
         with: { path: wc3-rs }
       # The crates by path, side by side as in the developer's folder.
-      - run: echo as-cpp as-rs blp-rs bni-rs casc-rs doo-rs fdf-rs imp-rs jass-rs jass-state jass-vm lua-rs mdx-rs mmp-rs parser-rs rmbg-rs shd-rs slk-rs storm-rs txt2-rs w3abdhqtu-rs w3c-rs w3e-rs w3g-rs w3i-rs w3o-rs w3r-rs w3s-rs wai-rs wc3-build wc3-mcp wc3-run wct-rs wpm-rs wtg-rs wts-rs zinc-rs | xargs -n1 -P8 sh -c 'git clone -q --depth 1 "https://github.com/WarRaft/$0" "$0"'
+      - run: |
+          xargs -P8 -L1 sh -c 'git init -q "$0" && git -C "$0" fetch -q --depth 1 "https://github.com/WarRaft/$0" "$1" && git -C "$0" checkout -q FETCH_HEAD' <<< "$CRATES"
+        env: { CRATES: "${{ needs.crates.outputs.at }}" }
       - if: matrix.name == 'windows'
         run: ./wc3-run/.github/apt.sh gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - uses: ./wc3-run/.github/actions/cargo-cache
