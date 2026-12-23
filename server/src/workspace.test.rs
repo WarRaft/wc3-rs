@@ -1866,7 +1866,7 @@ fn angelscript_built_by_its_compiler() {
 
 /// The author's own map (UjAPI's example, beside the repo), a file open
 /// from inside it: `#include "acf.as"` a link to the map's file, the
-/// root's names from `Scripts\\` none.
+/// root's names from `Scripts\\` too.
 #[test]
 fn an_include_inside_a_map() {
     let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../WC3_AngelScript-main/Maps/Anime Character Fight v3.1d_Rework.w3x");
@@ -1885,7 +1885,7 @@ fn an_include_inside_a_map() {
     assert_eq!(links("war3map.as"), [path_id(&map.join("acf.as"))]);
     assert_eq!(links("acf.as").len(), 20);
     assert_eq!(links("Scripts/Characters/Character.as"), ["General", "SpellInstance", "Trigger"].map(|n| path_id(&map.join(format!("Scripts/API/{n}.as")))));
-    assert!(links("Scripts/war3map.as").is_empty());
+    assert_eq!(links("Scripts/war3map.as"), links("acf.as"));
 }
 
 /// as-rs reads a map's AngelScript knowing its types (its natives', the

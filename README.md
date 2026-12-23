@@ -983,9 +983,8 @@ token's source), wc3-build's `preprocess`, `cjass`, `cjass_syntax`,
 | `[cjass]` | a feature (below) | file, project | `enable`'s value | that feature on or off |
 | `[lint]` | a rule or group | file, project | the rule's | [Lint](#lint) |
 
-**AngelScript's checks.** `Scripts\war3map.as` (else `war3map.as`: the
-order of UjAPI's AngelScript.dll, one script run) is
-built by AngelScript's own compiler ([as-cpp](../as-cpp), 2.40, the same
+**AngelScript's checks.** `war3map.as` (else `Scripts\war3map.as`; one
+script run, the order wc3-run gives UjAPI's AngelScript.dll) is built by AngelScript's own compiler ([as-cpp](../as-cpp), 2.40, the same
 on every system) as its files are edited, unsaved text too: problems in
 each file (rule `as-compiler`). as-rs's lint beside them at once, told the
 map's types (natives', add-ons', its files') where AngelScript's parser
@@ -997,10 +996,10 @@ flycheck): natives kept registered while their files stay the same
 (~0.2 s for UjAPI's 3900), registered again when one changes; killed and
 restarted when a newer text comes; a crash said in `war3map.as`; results
 come as an event, the server not kept waiting. An `#include` is the map's
-file beside the one it's in (`..` a folder up), never from the map's root
-(`angelscript::include_place`), as AngelScript.dll has it: a script moved
-to `Scripts\` with the root's includes doesn't build. It's a link to the
-file, highlighted as a directive. What's
+file beside the one it's in (`..` a folder up), else from the map's root
+(`angelscript::include_places`): AngelScript.dll has the first alone,
+wc3-run's fix of it both. It's a link to the file, highlighted as a
+directive. What's
 registered is UjAPI's, held against its parser (as-cpp README, "Held
 against UjAPI").
 

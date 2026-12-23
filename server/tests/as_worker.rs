@@ -75,15 +75,14 @@ fn a_worker_that_dies_is_said_and_another_started() {
 }
 
 /// An include is looked for beside the file it's in (`..` a folder up),
-/// not from the map's root, as UjAPI's AngelScript.dll does: `AS\a.as`
-/// includes `b.as` beside it and `..\c.as`; `d.as`, only the root's, is
-/// said missing.
+/// then from the map's root, as wc3-run has it: `AS\a.as` includes `b.as`
+/// beside it and `..\c.as`; `d.as` only the root has, `e.as` none.
 #[test]
-fn includes_beside_the_file() {
+fn includes_beside_the_file_then_the_root() {
     let mut w = Workers::default();
     w.set_spawn(worker());
     let files: &[(&str, &str)] = &[
-        ("AS\\a.as", "#include \"b.as\"\n#include \"..\\\\c.as\"\n#include \"d.as\"\nint A() { return B() + C() + D(); }\n"),
+        ("AS\\a.as", "#include \"b.as\"\n#include \"..\\\\c.as\"\n#include \"d.as\"\n#include \"e.as\"\nint A() { return B() + C() + D(); }\n"),
         ("AS\\b.as", "int B() { return 1; }\n"),
         ("c.as", "int C() { return 2; }\n"),
         ("d.as", "int D() { return 3; }\n"),
@@ -97,6 +96,6 @@ fn includes_beside_the_file() {
     };
     w.submit(&Lookup::default(), job);
     let said = errors(&w.wait()[0]);
-    assert!(said.iter().any(|(_, t)| t.contains("\"d.as\"")), "{said:?}");
-    assert!(!said.iter().any(|(_, t)| t.contains("b.as") || t.contains("c.as")), "{said:?}");
+    assert!(said.iter().any(|(_, t)| t.contains("\"e.as\"")), "{said:?}");
+    assert!(!said.iter().any(|(_, t)| ["b.as", "c.as", "d.as", "matching"].iter().any(|n| t.contains(n))), "{said:?}");
 }

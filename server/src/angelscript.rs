@@ -1,4 +1,4 @@
-//! A map's AngelScript (`Scripts\war3map.as`, else `war3map.as`) built by
+//! A map's AngelScript (`war3map.as`, else `Scripts\war3map.as`) built by
 //! AngelScript's own compiler (as-cpp, in a worker: `as_worker`), as UjAPI
 //! builds it: its `#include "AS\\x.as"`s the map's files (its roots, then
 //! the game), JASS's natives and globals in `Jass::` (`[as] natives=`, the
@@ -15,9 +15,10 @@ use crate::document::LineIndex;
 /// The rule the compiler's problems go by.
 pub const RULE: &str = "as-compiler";
 
-/// The map's scripts, the first there is the one run (UjAPI's
-/// AngelScript.dll 2.1.0.90: `Scripts\`'s, the root's only without it).
-pub const SCRIPTS: [&str; 2] = ["Scripts\\war3map.as", "war3map.as"];
+/// The map's scripts, the first there is the one run: the root's, as
+/// the game has `war3map.j` and wc3-run's fix of UjAPI's AngelScript.dll
+/// (which has `Scripts\`'s first itself).
+pub const SCRIPTS: [&str; 2] = ["war3map.as", "Scripts\\war3map.as"];
 
 /// The natives' JASS files when `[as] natives=` names none: the game's
 /// (UjAPI has both in `Jass::`).
@@ -28,11 +29,18 @@ pub fn include_name(include: &str) -> String {
     include.replace("\\\\", "\\").replace('/', "\\")
 }
 
-/// The map's file an `#include` written in the map's file `from` means:
-/// beside `from`, `.` and `..` gone, as UjAPI's AngelScript.dll
-/// (2.1.0.90) looks for it, nowhere else in the map (then on disk, in the
-/// game's folder: an author's own files, not the map's). None above the map's root.
-pub fn include_place(include: &str, from: &str) -> Option<String> {
+/// The map's files an `#include` written in the map's file `from` may
+/// mean, the first there is: beside `from`, `.` and `..` gone, as UjAPI's
+/// AngelScript.dll (2.1.0.90) has it, then from the map's root, as
+/// wc3-run's fix of it adds (its `ujapi_fixes.rs`).
+pub fn include_places(include: &str, from: &str) -> Vec<String> {
+    let mut places: Vec<String> = [from, ""].into_iter().filter_map(|f| include_place(include, f)).collect();
+    places.dedup();
+    places
+}
+
+/// Its place beside `from`; none above the map's root.
+fn include_place(include: &str, from: &str) -> Option<String> {
     let folder = from.rfind('\\').map_or("", |i| &from[..i]);
     let mut parts: Vec<&str> = folder.split('\\').filter(|p| !p.is_empty()).collect();
     let include = include_name(include);
@@ -91,7 +99,7 @@ fn same_section(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod include_tests {
-    use super::include_place;
+    use super::{include_place, include_places};
 
     #[test]
     fn beside_the_file() {
@@ -99,8 +107,14 @@ mod include_tests {
         assert_eq!(at("Character.as", "Scripts\\Characters\\Saber.as").as_deref(), Some("Scripts\\Characters\\Character.as"));
         assert_eq!(at("..\\\\API\\\\General.as", "Scripts\\Characters\\Character.as").as_deref(), Some("Scripts\\API\\General.as"));
         assert_eq!(at("Scripts/a.as", "war3map.as").as_deref(), Some("Scripts\\a.as"));
-        // Not from the map's root.
         assert_eq!(at("Scripts\\\\a.as", "Scripts\\war3map.as").as_deref(), Some("Scripts\\Scripts\\a.as"));
         assert_eq!(at("..\\a.as", "war3map.as"), None);
+    }
+
+    #[test]
+    fn then_from_the_root() {
+        assert_eq!(include_places("Scripts\\\\a.as", "Scripts\\war3map.as"), ["Scripts\\Scripts\\a.as", "Scripts\\a.as"]);
+        assert_eq!(include_places("a.as", "war3map.as"), ["a.as"]);
+        assert_eq!(include_places("..\\a.as", "Scripts\\b.as"), ["a.as"]);
     }
 }

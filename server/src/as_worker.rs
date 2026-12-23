@@ -42,7 +42,7 @@ pub type Read = Box<dyn Fn(&str) -> Option<(String, String)> + Send>;
 /// What to build: the natives' JASS files (name, text), the map's script
 /// (name, text) and its name in the map, and how the map's files are read
 /// (a name in the map → the section's name and text): its includes, each
-/// beside the file it's in (`include_place`).
+/// beside the file it's in, else from the root (`include_places`).
 pub struct Job {
     pub natives: Vec<(String, String)>,
     pub script: (String, String),
@@ -271,7 +271,7 @@ fn build(conn: &mut Option<Conn>, registered: &mut Option<u64>, spawn: &Spawn, c
         let v: Value = serde_json::from_str(&line).ok()?;
         if let Some(name) = v.get("include").and_then(Value::as_str) {
             let from = v.get("from").and_then(Value::as_str).and_then(|f| in_map.get(f)).cloned().unwrap_or_default();
-            let found = crate::angelscript::include_place(name, &from).and_then(|at| (job.read)(&at).map(|f| (at, f)));
+            let found = crate::angelscript::include_places(name, &from).into_iter().find_map(|at| (job.read)(&at).map(|f| (at, f)));
             let file = match found {
                 Some((at, (n, t))) => {
                     in_map.insert(n.clone(), at);

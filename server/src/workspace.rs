@@ -1781,8 +1781,8 @@ impl Workspace {
     }
 
     /// The file an `#include` of the AngelScript file `id` means: beside
-    /// it (`angelscript::include_place`), in its map or folder, or at that
-    /// place in another of its project's roots. Its id.
+    /// it, else from the map's root (`angelscript::include_places`), in its
+    /// map or folder or another of its project's roots. Its id.
     pub fn as_included(&self, id: &str, include: &str) -> Option<String> {
         let entry = self.files.get(id)?;
         let path = entry.doc.path.as_deref()?;
@@ -1792,10 +1792,17 @@ impl Workspace {
         if there(&beside) {
             return Some(path_id(&beside));
         }
-        let project = entry.settings.as_deref()?;
-        let name = Project::map_name(Some(project), path)?;
-        let place = crate::angelscript::include_place(&include, &name)?.replace('\\', "/");
-        project.roots.iter().rev().map(|r| r.join(&place)).find(|p| there(p)).map(|p| path_id(&p))
+        let project = entry.settings.as_deref();
+        // The map a file is inside of, then the project's roots.
+        let map = path.ancestors().skip(1).find(|a| a.is_file());
+        let mut roots: Vec<&Path> = project.into_iter().flat_map(|p| p.roots.iter().rev().map(|r| r.as_path())).collect();
+        let within = map.or_else(|| roots.iter().copied().find(|r| path.starts_with(r)))?;
+        let name = path.strip_prefix(within).ok()?.to_string_lossy().replace('/', "\\");
+        if let Some(m) = map {
+            roots.insert(0, m);
+        }
+        let places = crate::angelscript::include_places(&include, &name);
+        places.iter().flat_map(|at| roots.iter().map(move |r| r.join(at.replace('\\', "/")))).find(|p| there(p)).map(|p| path_id(&p))
     }
 
     /// The frame files `ids` (FDF) and their lists (`.toc`), checked
