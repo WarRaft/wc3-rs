@@ -396,9 +396,9 @@
     // The layers over the map: each a button and a key, what's shown kept
     // with the page's state.
     const TOGGLES = [
-        {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm)'},
-        {key: 'destructables', label: 'Destructables\' pathing', icon: 'road-barrier', code: 'KeyO', title: 'Only the destructables\' pathing (Ctrl+D hides them) over it, as the game lays it (not in war3map.wpm): blockers, a bridge\'s deck walked on'},
-        {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: 'Ctrl+D', title: 'Doodads and destructables drawn (hidden: not picked either); their pathing stays, as the terrain\'s'},
+        {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm) and the destructables\' over it, as the game lays it: blockers, a bridge\'s deck walked on; of what\'s hidden too'},
+        {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: 'Ctrl+D', title: 'Doodads drawn (hidden: not picked either); their pathing still shown with the pathing'},
+        {key: 'destructableModels', label: 'Destructables', icon: 'tree', code: 'KeyO', title: 'Destructables drawn: trees, gates, bridges (hidden: not picked either); their pathing still shown with the pathing'},
         {key: 'units', label: 'Units', icon: 'person', keys: 'Ctrl+U', title: 'Units and items drawn (hidden: not picked either)'},
         {key: 'regions', label: 'Regions', icon: 'vector-square', keys: 'Ctrl+R'},
         {key: 'cameras', label: 'Cameras', icon: 'video', keys: 'Ctrl+M'},
@@ -422,7 +422,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructables: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructableModels: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -431,17 +431,18 @@
     /** How what's placed or moved meets what stands there (`pathing::Meet`): 0 not on it, 1 Shift held, 2 Collisions off. */
     const meets = shift => !show.collisions ? 2 : shift ? 1 : 0
     /** The kinds drawn, a bit each (hidden ones aren't picked). */
-    const shownKinds = () => (show.doodads === false ? 0 : 3) | (show.units === false ? 0 : 12)
+    const shownKinds = () => (show.doodads === false ? 0 : 1) | (show.destructableModels === false ? 0 : 2) | (show.units === false ? 0 : 12)
     /** The selection's window filled, once the page has all it shows. */
     let selectionShown = () => {}
     const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt}})
     const toggles = $('toggles')
     /** How many things are drawn, which kinds shown: for the tests. */
-    const reportDrawn = () => vscode.postMessage({type: 'drawnKinds', drawn: objects?.models.reduce((n, m) => n + (m.instances ?? 0), 0) ?? 0, doodads: show.doodads, units: show.units, pathing: show.pathing})
+    const reportDrawn = () => vscode.postMessage({type: 'drawnKinds', drawn: objects?.models.reduce((n, m) => n + (m.instances ?? 0), 0) ?? 0, doodads: show.doodads, destructables: show.destructableModels, units: show.units, pathing: show.pathing})
     function applyShow() {
-        if (terrain) terrain.show = {pathing: show.pathing, regions: show.regions, destructables: show.destructables}
+        // (The destructables' pathing is the pathing's: shown with it, hidden ones' too.)
+        if (terrain) terrain.show = {pathing: show.pathing, regions: show.regions, destructables: true}
         if (objects) {
-            if (objects.setHidden((show.doodads ? 0 : 3) | (show.units ? 0 : 12))) setLamps()
+            if (objects.setHidden(15 & ~shownKinds())) setLamps()
             reportDrawn()
             objects.animate = show.animate
             objects.helpers = show.helpers
@@ -714,8 +715,9 @@
         $('pathing-size').value = String(brush.pathingSize)
         if (document.activeElement !== $('pathing-size-num')) $('pathing-size-num').value = String(brush.pathingSize)
         // A tool of a layer shows the layer (placing, its kind's things).
-        if (brush.tool === 'place' && !show[placing.kind < 2 ? 'doodads' : 'units']) {
-            show[placing.kind < 2 ? 'doodads' : 'units'] = true
+        const placedLayer = ['doodads', 'destructableModels', 'units', 'units'][placing.kind]
+        if (brush.tool === 'place' && !show[placedLayer]) {
+            show[placedLayer] = true
             applyShow()
         }
         if ((pathing && !show.pathing) || (brush.tool === 'regions' && !show.regions) || (brush.tool === 'cameras' && !show.cameras)) {

@@ -2999,8 +2999,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   cell, filled and outlined) laid on ground and cliffs; bounds (camera,
   playable) and cameras (eye → target) as lines; the minimap
   (`picture::paint`, units in owners' colours); `ground_hit`. Keys P, R,
-  C, B, M; Destructables' pathing (O; a road barrier, not a tree: it hides
-  nothing, Ctrl+D hides them) puts their pathing over the pathing shown.
+  C, B, M; the pathing (P) has the destructables' over it, of the hidden
+  ones too (no layer of its own).
   Both follow what's placed, once a drag is done (`Footprints`): the
   pathing shown is the one a save would write (`pathing_now`).
 
@@ -3123,11 +3123,12 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   by the shader (`u_mask`, a row a `uint`); saved in brushes.bni as
   `mask=` rows, the north first, `#` on, `/` between (the `brush` command
   and `w3e_brush` take the same).
-- **Doodads and units hidden** (e2e `hide-kinds`): Ctrl+D doodads with
-  destructables, Ctrl+U units with items (World Editor's), a layer button
-  each: not drawn (`Objects::setHidden` leaves them out of the instance
+- **Doodads, destructables and units hidden** (e2e `hide-kinds`): Ctrl+D
+  doodads, O destructables, Ctrl+U units with items, a layer button each
+  (the pathing apart, P): not drawn (`Objects::setHidden` leaves them out of the instance
   buffers, their lights too), not picked by a click or a box; their pathing
-  is the terrain's overlays, drawn all the same. Placing a kind shows it.
+  is the terrain's overlays, drawn all the same with the pathing (a pile of
+  rocks hidden to see what it blocks). Placing a kind shows it.
 - **Fixes after the landscaper's try** (e2e `editor-fixes`): Esc lets any
   tool go (Select); the facing dial, Q/E and Alt+drag turned nothing (the
   page's `groupShift` sent no `one`: NaN, refused); the object editor's

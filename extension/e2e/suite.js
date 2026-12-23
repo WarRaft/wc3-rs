@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['mask-brush']
+const CURRENT = ['hide-kinds']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -177,7 +177,7 @@ async function steps(only) {
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
         }},
         {name: 'hide-kinds', editor: true, run: async () => {
-            log('Ctrl+D and Ctrl+U: doodads (destructables too) and units (items too) hidden and not picked, their pathing still drawn')
+            log('Ctrl+D, O and Ctrl+U: doodads, destructables and units (items too) hidden and not picked, their pathing still drawn')
             const page = m => we.panel.webview.postMessage(m)
             const key = args => vscode.commands.executeCommand('wc3.editor.key', args)
             page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
@@ -189,9 +189,13 @@ async function steps(only) {
             const noUnits = we.drawnKinds.drawn
             await key({what: 'layer', value: 'doodads'})
             await until(() => we.drawnKinds?.doodads === false, 'Ctrl+D: doodads hidden')
+            const noDoodads = we.drawnKinds.drawn
+            await key({what: 'layer', value: 'destructableModels'})
+            await until(() => we.drawnKinds?.destructables === false, 'O: destructables hidden')
             const none = we.drawnKinds.drawn
-            log(`  drawn: ${all}, units hidden ${noUnits}, doodads too ${none}`)
-            check(all > noUnits && noUnits > none, 'fewer drawn each time')
+            log(`  drawn: ${all}, units hidden ${noUnits}, doodads too ${noDoodads}, destructables too ${none}`)
+            // (A map may place no units: Diablo Tristram's.)
+            check(all >= noUnits && noUnits > noDoodads && noDoodads > none, 'fewer drawn each time')
             // The pathing on: the doodads' still there.
             if (!we.drawnKinds.pathing) page({type: 'mouse', events: [['click', 0, 0]], on: '[data-show="pathing"]'})
             await until(() => we.drawnKinds?.pathing, 'the pathing shown')
@@ -207,8 +211,12 @@ async function steps(only) {
             await key({what: 'tool', value: 'select'})
             page({type: 'mouse', events: [['click', 0, 0]], on: '#tool-strip [data-tool="place"][data-kind="0"]'})
             await until(() => we.drawnKinds?.doodads === true, 'placing doodads shows them')
-            await key({what: 'layer', value: 'units'})
-            await until(() => we.drawnKinds?.units === true && we.drawnKinds.drawn === all, 'all drawn again')
+            // (Placing destructables, the tool's first kind here, may have shown them.)
+            page({type: 'drawnKinds'})
+            await sleep(300)
+            if (we.drawnKinds.destructables === false) await key({what: 'layer', value: 'destructableModels'})
+            if (we.drawnKinds.units === false) await key({what: 'layer', value: 'units'})
+            await until(() => we.drawnKinds?.units === true && we.drawnKinds.drawn === all, `all drawn again: ${all} ${JSON.stringify(we.drawnKinds)}`)
             page({type: 'mouse', events: [['click', 0, 0]], on: '[data-show="pathing"]'})
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
             check(true, 'shown again')
