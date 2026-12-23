@@ -45,12 +45,12 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           git config --global --add safe.directory '*'
-      - if: matrix.name == 'windows'
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - uses: actions/checkout@v7
         with: { path: wc3-rs }
       # The crates by path, side by side as in the developer's folder.
       - run: echo as-cpp as-rs blp-rs bni-rs casc-rs doo-rs fdf-rs imp-rs jass-rs jass-state jass-vm lua-rs mdx-rs mmp-rs parser-rs rmbg-rs shd-rs slk-rs storm-rs txt2-rs w3abdhqtu-rs w3c-rs w3e-rs w3g-rs w3i-rs w3o-rs w3r-rs w3s-rs wai-rs wc3-build wc3-mcp wc3-run wct-rs wpm-rs wtg-rs wts-rs zinc-rs | xargs -n1 -P8 sh -c 'git clone -q --depth 1 "https://github.com/WarRaft/$0" "$0"'
+      - if: matrix.name == 'windows'
+        run: ./wc3-run/.github/apt.sh gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - uses: ./wc3-run/.github/actions/cargo-cache
         with: { name: "${{ matrix.name }}", project: wc3-rs/cli, target: wc3-rs/cli/target }
       - run: wc3-rs/server/${{ matrix.script }}
