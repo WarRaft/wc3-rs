@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['doodad-height']
+const CURRENT = ['brush-window']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -117,7 +117,54 @@ async function steps(only) {
             await until(() => we.toolAt?.variation === -1, 'Random picked')
             click('#terrain-panel [data-tool="cliffUp"]')
             await until(() => we.tool === 'cliffUp' && we.toolAt.variations === 9, `a cliff's: ${JSON.stringify(we.toolAt)}`)
-            check(true, 'a cliff\'s 8 and Random')
+            check(we.toolAt.pictures === 8 && we.toolAt.pull === true, `a cliff's 8, each its picture; the neighbours pulled at first: ${JSON.stringify(we.toolAt)}`)
+            await shot('cliff-variations')
+            // Four levels up at one corner: those around pulled along; the pull off, left as they were.
+            const corners = async () => {
+                const out = []
+                for (const x of [48, 49, 50]) {
+                    we.corner = undefined
+                    page({type: 'corner', x, y: 48})
+                    out.push((await until(() => we.corner, 'a corner')).height)
+                }
+                return out
+            }
+            const rise = async () => {
+                const before = await corners()
+                for (let i = 0; i < 4; i++) {
+                    page({type: 'brush', brush: {tool: 'cliffUp', size: 1}, cells: [[48, 48]]})
+                    await sleep(500)
+                }
+                await shot(we.toolAt.pull ? 'cliff-pulled' : 'cliff-alone')
+                const after = await corners()
+                for (let i = 0; i < 4; i++) {
+                    page({type: 'button', id: 'undo'})
+                    await sleep(300)
+                }
+                return after.map((h, i) => h - before[i])
+            }
+            const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.01)
+            const pulled = await rise()
+            log(`  four up, pulled: ${pulled.map(d => d.toFixed(2)).join(' ')}`)
+            check(near(pulled, [4, 2, 0]), 'the corners around within two levels')
+            click('#cliff-pull')
+            await until(() => we.toolAt?.pull === false, 'the pull off')
+            const alone = await rise()
+            log(`  four up, alone: ${alone.map(d => d.toFixed(2)).join(' ')}`)
+            check(near(alone, [4, 0, 0]), 'the pull off: only its own corner')
+            click('#cliff-pull')
+            await until(() => we.toolAt?.pull, 'on again')
+            // Its own window: beside Select's narrow one, the map's, and by itself.
+            page({type: 'key', key: 'Space', code: 'Space', ms: 1})
+            await until(() => we.tool === 'select' && we.toolAt.brushWindow && we.toolAt.beside, `left of Select's: ${JSON.stringify(we.toolAt)}`)
+            await shot('beside-select')
+            click('#map-open')
+            await sleep(500)
+            await shot('beside-map')
+            click('#map-open')
+            await sleep(500)
+            await shot('by-itself')
+            check(true, 'the brush\'s window stays, left of the one open')
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
         }},
         {name: 'mask-brush', editor: true, run: async () => {
@@ -283,7 +330,7 @@ async function steps(only) {
             check(true, 'D U R M T Space, Ctrl+4')
             // Saved: the texture brush, then Footman (by the object editor's right click).
             try { fs.unlinkSync(file) } catch {}
-            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-save-strip'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-save'})
             await until(() => we.brushes?.length === 1, 'the texture brush saved')
             page({type: 'object', action: 'open'})
             page({type: 'object', action: 'kind', k: 0})

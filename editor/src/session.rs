@@ -1069,13 +1069,17 @@ impl Session {
                 PaletteEntry { id: g.id.clone(), name: self.names.ground.get(&g.id).cloned().unwrap_or_else(|| g.id.clone()), icon: crate::textures::icon(&layers, full, 32), variations }
             })
             .collect();
+        let (cliff_textures, _) = self.cliff_textures();
         let cliffs = self
             .terrain
             .cliffs
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(i, c)| {
                 let id = c.to_string();
-                PaletteEntry { name: self.names.cliffs.get(&id).cloned().unwrap_or_else(|| id.clone()), id, icon: Default::default(), variations: Vec::new() }
+                let dir = self.tileset.cliffs.as_ref().and_then(|t| t.get(&id, "cliffModelDir")).unwrap_or("Cliffs");
+                let variations = crate::cliffs::pictures(&mut |path| self.game.read(path).map(|(b, _)| b), dir, &cliff_textures, i as u32, 64);
+                PaletteEntry { name: self.names.cliffs.get(&id).cloned().unwrap_or_else(|| id.clone()), id, icon: Default::default(), variations }
             })
             .collect();
         PaletteMsg { grounds, cliffs }

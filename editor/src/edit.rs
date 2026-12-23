@@ -150,6 +150,10 @@ pub struct Brush {
     /// Texture: the ground variation (0-17); Cliff, water: the cliff
     /// variation (0-7); -1 at random, as World Editor's.
     pub variation: i32,
+    /// Cliff, water: the corners around pulled to within two layers of the
+    /// brush's (World Editor's); off, only the brush's own change, and a
+    /// step of three layers or more has no cliff model: a hole.
+    pub pull: bool,
     /// Its shape, `size` across.
     pub shape: Shape,
     /// A drawn shape's cells (`Shape::Mask`): `n` by `n`, a byte each (0
@@ -538,7 +542,7 @@ impl Edits {
         }
         if !seeds.is_empty() {
             let cliff = (brush.cliff >= 0 && (brush.cliff as usize) < t.cliffs.len()).then_some(brush.cliff as u8);
-            pull_nearby(t, &seeds, cliff);
+            pull_nearby(t, &seeds, cliff, brush.pull);
             // The brush's own variation on the corners around too: a cliff's
             // piece has its cell's bottom left corner's, often outside it.
             if brush.variation >= 0 {
@@ -833,8 +837,9 @@ pub fn ground_variation(roll: u32) -> u8 {
 /// two layers of them, and those around them in turn, as HiveWE's
 /// `CliffOperator::check_nearby`: a step of three layers has no model.
 /// Those pulled are no ramp's; they and the seeds' neighbours take the
-/// brush's cliff type (`cliff`), when it has one.
-fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u8>) {
+/// brush's cliff type (`cliff`), when it has one. Without `pull` (the
+/// brush's, off) only that type is set, no layer.
+fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u8>, pull: bool) {
     const MAX: i64 = 2;
     let v = t.flags_version();
     let (w, h) = (t.width as i64, t.height as i64);
@@ -854,7 +859,7 @@ fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u8>) {
                     if let Some(c) = cliff {
                         t.points[i].set_cliff_texture(c);
                     }
-                    if brushed[i] || direction * (t.points[i].layer_height() as i64 - target) >= 0 {
+                    if !pull || brushed[i] || direction * (t.points[i].layer_height() as i64 - target) >= 0 {
                         continue;
                     }
                     let p = &mut t.points[i];

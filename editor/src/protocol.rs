@@ -24,7 +24,7 @@
 //! |------|---------|------|
 //! | 1 | `Hello` | nothing: the page (re)loaded; answered by `Map` or `Error` |
 //! | 2 | `Pick` | a ray from the camera: `f32` origin x, y, z, direction x, y, z (cells, layers), `u8` 1 the click helpers shown, 2 the next one after the thing that follows: `u8` its file, `u32` its index, a pose ([`Pose`](crate::placed::Pose): `f32` time, `u8` still, `f32` the camera's right, up, forward x, y, z each), `u8` the kinds it picks (bits: 1 doodads, 2 destructables, 4 units, 8 items; none of them: nothing); answered by `Picked` |
-//! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` shape (0 circle, 1 square, 2 diamond, 3 drawn), `u8` n and n × n bytes (a drawn shape's cells, rows from the south; 0: none); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
+//! | 3 | `Brush` | a step of a stroke: `u8` its first, `u8` tool (`edit::TOOLS`), the ray (six `f32`), `f32` size, strength, the texture's tile id (empty for none), `i32` cliff, `u8` pathing flags, `i32` variation (-1 at random), `u8` the corners around a cliff pulled to within two layers, `u8` shape (0 circle, 1 square, 2 diamond, 3 drawn), `u8` n and n × n bytes (a drawn shape's cells, rows from the south; 0: none); answered by what changed (`Ground`, `Cliffs`, `Terrain`, or `Overlays`) and `State` |
 //! | 4 | `StrokeEnd` | the mouse let go; answered by `State` |
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
@@ -626,7 +626,7 @@ pub struct SpotMsg {
 
 /// A palette's entry: id, name, a picture (`u32` width, height, RGBA),
 /// then a list of pictures, one a variation (a ground's: the cell of its
-/// texture a whole tile of that variation shows; a cliff's none).
+/// texture a whole tile of that variation shows; a cliff's: [`cliffs::pictures`](crate::cliffs::pictures)).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PaletteEntry {
     pub id: String,
@@ -855,12 +855,13 @@ impl ClientMsg {
                 let cliff = r.u32()? as i32;
                 let flags = r.u8()?;
                 let variation = r.u32()? as i32;
+                let pull = r.u8()? != 0;
                 let shape = crate::edit::Shape::from_byte(r.u8()?);
                 // A drawn shape's cells: `u8` n, n × n bytes (rows from the south).
                 let n = (r.u8()? as usize).min(crate::edit::MASK_MAX);
                 let mask = (0..n * n).map(|_| r.u8()).collect::<Result<Vec<_>, _>>()?;
                 let texture = parser_rs::bin::Rawcode::parse(&texture);
-                Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, shape, mask } })
+                Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, pull, shape, mask } })
             }
             kind::STROKE_END => Some(ClientMsg::StrokeEnd),
             kind::UNDO => Some(ClientMsg::Undo),
@@ -990,6 +991,7 @@ impl ClientMsg {
                 w.u32(brush.cliff as u32);
                 w.u8(brush.flags);
                 w.u32(brush.variation as u32);
+                w.u8(brush.pull as u8);
                 w.u8(brush.shape as u8);
                 let n = (brush.mask.len() as f64).sqrt() as usize;
                 w.u8(n as u8);

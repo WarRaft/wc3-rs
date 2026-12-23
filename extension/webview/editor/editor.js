@@ -651,7 +651,7 @@
     /** The tools that lay no brush. */
     const NO_BRUSH = ['select', 'place', 'regions', 'symmetry', 'cameras', 'sounds']
     const savedBrush = vscode.getState()?.brush ?? {}
-    const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, ...savedBrush}
+    const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, pull: true, ...savedBrush}
     if (isPathing(brush.tool)) brush.pathingOp = brush.tool
     const shapeCode = s => s === 'mask' ? 3 : s === 'diamond' ? 2 : s === 'square' ? 1 : 0
     // The drawn shape: n by n cells, rows from the south (a circle at first).
@@ -666,6 +666,8 @@
     const variations = tool => tool === 'texture' ? 18 : ['cliffUp', 'cliffDown', 'shallowWater', 'deepWater'].includes(tool) ? 8 : 0
     /** The palette's grounds by id (their variations' pictures). */
     let paletteGrounds = new Map()
+    /** Its cliff types, in the terrain's order (theirs too). */
+    let paletteCliffs = []
     /** A picture (RGBA) on a canvas. */
     const iconCanvas = icon => {
         const c = document.createElement('canvas')
@@ -679,7 +681,9 @@
     function showVariations() {
         const n = variations(brush.tool)
         if (n && brush.variation >= n) brush.variation = -1
-        const ground = brush.tool === 'texture' ? paletteGrounds.get(brush.texture) : null
+        const ground = brush.tool === 'texture' ? paletteGrounds.get(brush.texture) : paletteCliffs[Math.min(brush.cliff, paletteCliffs.length - 1)]
+        $('cliff-pull-row').hidden = !n || brush.tool === 'texture'
+        $('cliff-pull').checked = brush.pull
         for (const [id, on] of [['texture-variations', brush.tool === 'texture'], ['cliff-variations', n > 0 && brush.tool !== 'texture']]) {
             const box = $(id)
             box.hidden = !on
@@ -708,11 +712,19 @@
             for (const b of box.children) b.classList.toggle('on', Number(b.dataset.variation) === brush.variation)
         }
     }
-    // The brush's window: beside the tools' (to its left), while they're open.
+    // The brush's window, its own: at the right, or left of the window that's
+    // there (the tools', the map's, the history), however wide that is.
+    const BESIDE = ['tools', 'map-panel', 'history']
     function showBrushWindow() {
-        const on = show.brushWindow !== false && !tools.hidden
-        $('brush-window').hidden = !on
-        $('brush-window').classList.toggle('by-wide', tools.classList.contains('wide'))
+        const box = $('brush-window')
+        const on = show.brushWindow ?? !tools.hidden
+        box.hidden = !on
+        if (on) {
+            const stage = box.parentElement.getBoundingClientRect()
+            const lefts = BESIDE.map($).filter(w => !w.hidden).map(w => w.getBoundingClientRect().left)
+            const right = lefts.length ? stage.right - Math.min(...lefts) + 8 : 12
+            box.style.right = `${Math.max(0, Math.min(right, stage.width - box.offsetWidth))}px`
+        }
         $('brush-open')?.classList.toggle('on', on)
     }
     const keep = () => vscode.setState({...(vscode.getState() ?? {}), brush})
@@ -787,7 +799,7 @@
         // What's shown, for the tests: the windows, the variations' squares (with a picture).
         const squares = [...document.querySelectorAll('.variations:not([hidden]) .variation')]
         vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, shape: brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden,
-            brushWindow: !$('brush-window').hidden, beside: !$('brush-window').hidden && $('brush-window').getBoundingClientRect().right <= tools.getBoundingClientRect().left, variations: squares.length, pictures: squares.filter(b => b.querySelector('canvas')).length, variation: brush.variation})
+            brushWindow: !$('brush-window').hidden, beside: !$('brush-window').hidden && $('brush-window').getBoundingClientRect().right <= tools.getBoundingClientRect().left, variations: squares.length, pictures: squares.filter(b => b.querySelector('canvas')).length, variation: brush.variation, pull: brush.pull, brushRight: $('brush-window').getBoundingClientRect().right})
     }
     /** A tool picked (a place tool's `kind` with it): its panel shown, but Select's. */
     function pickTool(tool, kind) {
@@ -828,13 +840,12 @@
         b.className = 'toggle'
         b.id = 'brush-open'
         b.dataset.tip = 'Brush'
-        b.dataset.more = 'The brush\'s window, beside the tools\': its size, shape and strength, a shape drawn by cells, the brushes saved'
+        b.dataset.more = 'The brush\'s window, left of the window open: its size, shape and strength, a shape drawn by cells, the brushes saved'
         b.setAttribute('aria-label', 'Brush')
         b.innerHTML = '<i class="fa-solid fa-paintbrush"></i>'
         b.onclick = () => {
             const open = !$('brush-window').hidden
             show.brushWindow = !open
-            if (!open && !toolsPanel.isOpen) toggle(toolsPanel)
             keepView()
             showTools()
         }
@@ -988,6 +999,7 @@
         if (t === 'texture') f.push(['texture', brush.texture])
         if (t.startsWith('cliff')) f.push(['cliff', brush.cliff])
         if (variations(t)) f.push(['variation', brush.variation])
+        if (variations(t) === 8) f.push(['pull', brush.pull ? 1 : 0])
         return f
     }
     /** A name for what's picked: the tool, the type or texture, the size. */
@@ -1018,7 +1030,7 @@
         } else {
             const tool = CAMEL[f.tool] ?? f.tool
             if (!TERRAIN_TOOLS.includes(tool)) return
-            Object.assign(brush, {tool, size: n('size', brush.size), shape: f.shape ?? brush.shape, strength: n('strength', brush.strength), cliff: n('cliff', brush.cliff), variation: n('variation', -1)})
+            Object.assign(brush, {tool, size: n('size', brush.size), shape: f.shape ?? brush.shape, strength: n('strength', brush.strength), cliff: n('cliff', brush.cliff), variation: n('variation', -1), pull: n('pull', 1) !== 0})
             if (f.texture) brush.texture = f.texture
             $('size').value = String(brush.size)
             $('strength').value = String(brush.strength)
@@ -1047,8 +1059,8 @@
             c.innerHTML = `<i class="fa-solid fa-${icon}"></i><span>${i < 9 ? i + 1 : ''}</span>`
             c.onclick = () => useBrush(i)
             return c
-        }), $('brush-save-strip'))
-        $('brush-save-strip').disabled = !fields
+        }))
+        brushChips.style.display = savedBrushes.length ? '' : 'none'
         const list = $('brush-list')
         list.replaceChildren(...savedBrushes.map((b, i) => {
             const row = document.createElement('div')
@@ -1105,7 +1117,11 @@
         if (fields) send(encode.brushEdit(0, 0, brushName(), fields))
     }
     $('brush-save').onclick = saveBrush
-    $('brush-save-strip').onclick = saveBrush
+    $('brush-close').onclick = () => {
+        show.brushWindow = false
+        keepView()
+        showTools()
+    }
     $('size').value = brush.size
     $('size').oninput = () => setSize(Number($('size').value))
     $('strength').value = brush.strength
@@ -1117,6 +1133,12 @@
     $('cliff-types').onchange = () => {
         brush.cliff = Number($('cliff-types').value)
         keep()
+        showTools()
+    }
+    $('cliff-pull').onchange = () => {
+        brush.pull = $('cliff-pull').checked
+        keep()
+        showTools()
     }
     for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) {
         b.onclick = () => {
@@ -1389,6 +1411,9 @@
         for (const p of panels()) if (p.isOpen) p.close()
     }
     showWindows()
+    // Any of them opened, closed or of another width: the brush's moved with it.
+    const watchSizes = new ResizeObserver(() => showBrushWindow())
+    for (const w of [$('brush-window').parentElement, ...BESIDE.map($)]) watchSizes.observe(w)
     $('reload').onclick = () => send(encode.reload())
     // The object editor's right click: the type to the Place tool, its
     // palette shown, the cursor placing it.
@@ -1411,6 +1436,7 @@
     function showPalette(p) {
         const list = $('textures')
         paletteGrounds = new Map(p.grounds.map(g => [g.id, g]))
+        paletteCliffs = p.cliffs
         list.replaceChildren(...p.grounds.map(g => {
             const b = document.createElement('button')
             b.className = 'texture'

@@ -73,7 +73,7 @@ fn each_step_named_in_the_history_by_what_was_done_and_gone_back_to_in_one_go() 
     let dir = TestDir::new("serve-history");
     dir.write("wc3.bni", b"[map]\nroot=map\n");
     dir.write("map/war3map.w3e", &testdir::terrain());
-    let brush = |tool| edit::Brush { tool, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: edit::Shape::Circle, mask: Vec::new() };
+    let brush = |tool| edit::Brush { tool, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: edit::Shape::Circle, mask: Vec::new() };
     let down = ([1.0, 0.5, 1000.0], [0.0, 0.0, -1.0]);
     let mut input = ClientMsg::Hello.encode();
     for tool in [edit::Tool::Raise, edit::Tool::CliffUp] {

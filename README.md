@@ -3042,7 +3042,9 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   corner toward the middle, down a layer; WE's `CliffTrans<ABCD>0`); a
   cliff brush removes a corner's ramp when it changes layer and pulls
   neighbours to within two layers (`check_nearby`, `edit::pull_nearby`: a
-  three-layer step has no model). Shallow/deep water as HiveWE's: the
+  three-layer step has no model; `Brush::pull`, the terrain window's
+  Neighbours within two levels, on at first: off, only the brush's own
+  change, holes where a step has no model). Shallow/deep water as HiveWE's: the
   cliff one or two layers down, the surface one/two over the ground layer;
   raising a corner over water dries it. Blight only where no cliff is in
   the 3×3 (`edit::cliff_corner`); a texture removes it. Boundary +/− (a
@@ -3117,7 +3119,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   cliffs, water, blight, boundary, pathing), placing a button a kind
   (units, items, doodads, destructables), regions, cameras, sounds,
   symmetry; the panel (A) only the tool's settings. A brush saved (Save
-  brush, +): the tool and its settings under a name, a button on the strip,
+  brush, in the brush's window): the tool and its settings under a name, a button on the strip,
   1 to 9 its key, in `brushes.bni` beside wc3.bni (`brushes.rs`, `BrushEdit`
   / `Brushes`; the command `brushes`, `brush`'s `saved`). World Editor
   1.26a's keys, read from worldedit.exe's table (28-byte records at file
@@ -3136,15 +3138,17 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   step a quarter of the brush on, toward the mouse, the rest when the
   button is let go), the 50 ms tick laying it again where the mouse stays.
 - **The brush's window** (e2e `brush-window`): the button after Select's
-  opens it left of the tools' window (`show.brushWindow`, kept with the
-  view; shown while the tools' is): the size (the terrain's or the
+  opens it, a window of its own (`show.brushWindow`, kept with the view):
+  at the right, or left of the tools', the map's or the history's while
+  one's open (`showBrushWindow` measures them); in it the size (the terrain's or the
   pathing's buttons, number, slider), shape, strength, the shape drawn by
   cells, Save brush and the brushes saved. The pathing tool left the strip:
   Replace, Add, Remove are the terrain window's (a Pathing part, Walk, Fly,
   Build under them while one's picked, Import/Export); the textures its
   last part, each variation a square, Random first (a ground's: the cell
   of its texture that variation shows, `PaletteEntry::variations`, 18 of
-  24 px by `terrain::variation`; a cliff's 8 numbers).
+  24 px by `terrain::variation`; a cliff's 8: the game's piece of that number seen from its low side, the
+  highest below where it has none, `cliffs::pictures`).
 - **A brush drawn by cells** (e2e `mask-brush`): the fourth shape, a grid
   of 1 to 16 cells across painted in the brush's window, stretched over the
   brush's size (`Shape::Mask`, `Brush::mask`, rows from the south; on the

@@ -114,7 +114,7 @@ fn the_ramp_brush_on_a_cliffs_edge_makes_world_editors_ramp() {
     let (game, tileset) = setup(&dir);
     let mut t = terrain(100, 100, |_, _, _| {});
     let mut e = crate::edit::Edits::default();
-    let b = |tool, size| crate::edit::Brush { tool, size, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let b = |tool, size| crate::edit::Brush { tool, size, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     e.apply(&mut t, 60.0, 60.0, &b(crate::edit::Tool::CliffDown, 21.0), true).unwrap();
     e.end();
     e.apply(&mut t, 70.0, 60.5, &b(crate::edit::Tool::Ramp, 3.0), true).unwrap();
@@ -124,4 +124,21 @@ fn the_ramp_brush_on_a_cliffs_edge_makes_world_editors_ramp() {
     let c = Cliffs::of(&game, &t, &tileset);
     let pieces: Vec<_> = c.placed.iter().filter(|p| c.models[p.model].0.contains("CliffTrans")).map(|p| (p.x, p.y)).collect();
     assert_eq!(pieces, [(69, 59), (69, 61)]);
+}
+
+#[test]
+fn a_cliffs_variations_pictures_the_highest_below_where_the_game_has_none() {
+    let dir = TestDir::new("cliffs-pictures");
+    dir.write("Doodads/Terrain/Cliffs/CliffsBBAA0.mdx", &triangle());
+    dir.write("Doodads/Terrain/Cliffs/CliffsABAA2.mdx", &triangle());
+    let (game, _) = setup(&dir);
+    let red = crate::textures::Layers { size: 1, count: 1, rgba: vec![255, 0, 0, 255] };
+    let all = pictures(&mut |p| game.read(p).map(|(b, _)| b), "Cliffs", &red, 0, 8);
+    assert_eq!(all.len(), 8);
+    assert!(all.iter().all(|i| i.width == 8 && i.rgba.len() == 8 * 8 * 4));
+    // Some of it covered, and red; a corner of the square not.
+    assert!(all[0].rgba.chunks_exact(4).any(|p| p[3] == 255 && p[0] > 100 && p[1] == 0));
+    assert!(all[0].rgba.chunks_exact(4).any(|p| p[3] == 0));
+    // No models: empty ones.
+    assert!(pictures(&mut |_| None, "Cliffs", &red, 0, 8).iter().all(|i| i.width == 0));
 }

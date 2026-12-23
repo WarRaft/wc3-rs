@@ -1963,17 +1963,42 @@ kbd {
     color: var(--vscode-charts-green, #3c9);
 }
 
-/* The brush's window: left of the tools' (as wide as they are). */
+/* The brush's window (the page puts it left of the one open). */
 .brush-window {
     width: 240px;
-    right: 240px;
 }
 
-.brush-window.by-wide {
-    right: 340px;
+.brush-window .tools-head {
+    padding-right: 0;
 }
 
-/* The variations, a square each: Random first, then a ground's cells (or a cliff's numbers). */
+.brush-window .window-close {
+    position: static;
+    padding: 0;
+    border-radius: 50%;
+}
+
+.brush-window #brush-save {
+    margin-left: auto;
+}
+
+.tools .check-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    color: var(--vscode-foreground);
+}
+
+/* A cliff's pieces, larger than a ground's cells. */
+#cliff-variations {
+    grid-template-columns: repeat(5, 1fr);
+}
+
+#cliff-variations button.variation canvas {
+    width: 48px;
+}
+
+/* The variations, a square each: Random first, then a ground's cells (or a cliff's pieces). */
 .variations {
     display: grid;
     grid-template-columns: repeat(6, 1fr);

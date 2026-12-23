@@ -10,7 +10,7 @@ fn flat(n: u32) -> Terrain {
 }
 
 fn brush(tool: Tool) -> Brush {
-    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: Shape::Circle, mask: Vec::new() }
+    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: Shape::Circle, mask: Vec::new() }
 }
 
 #[test]
@@ -145,6 +145,20 @@ fn a_cliff_brush_pulls_the_corners_around_to_within_two_layers() {
         e.end();
     }
     assert_eq!((layer(&t, 7, 7), layer(&t, 8, 7), layer(&t, 9, 7)), (0, 2, 2));
+}
+
+#[test]
+fn a_cliff_brush_that_pulls_nothing_leaves_the_corners_around() {
+    let mut t = flat(15);
+    let mut e = Edits::default();
+    for _ in 0..4 {
+        e.apply(&mut t, 7.0, 7.0, &Brush { size: 1.0, cliff: 0, pull: false, ..brush(Tool::CliffUp) }, true).unwrap();
+        e.end();
+    }
+    let at = |x: u32, y: u32| *t.point(x, y).unwrap();
+    assert_eq!((at(7, 7).layer_height(), at(8, 7).layer_height(), at(6, 6).layer_height()), (6, 2, 2));
+    // The cliff's type on them all the same: a piece has its corner's.
+    assert_eq!(at(6, 6).cliff_texture(), 0);
 }
 
 #[test]

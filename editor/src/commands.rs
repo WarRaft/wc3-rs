@@ -20,7 +20,7 @@
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
 //! | `stamp` | `things` (else what's copied), `x`, `y`, `turn` (degrees), `meet` | copied and put with their middle there, turned: the stamp brush; the refs made |
-//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
+//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `pull` (false: a cliff doesn't pull the corners around to within two layers), `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
 //! | `brushes` | `op` (list, save, delete), `brush` (its name or place), `name`, `settings` (an object: `tool` and the rest, as `brush`'s or `place`'s) | the brushes saved (`brushes.bni`), the page's buttons and number keys |
 //! | `group` | `op` (new, add, remove, rename, delete), `group` (its name), `name`, `things` | the groups of things (`groups.bni`) |
 //! | `picture` | `scale` (pixels a corner), `things` (false: the ground alone) | the map from above, north up, what's placed as dots (doodads grey, destructables brown, units their player's colour, items yellow): a PNG's path |
@@ -544,6 +544,8 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
         cliff: c.get("cliff").and_then(Value::as_i64).unwrap_or(-1) as i32,
         flags: 0,
         variation: c.get("variation").and_then(Value::as_i64).unwrap_or(-1) as i32,
+        // (1 or 0 in brushes.bni.)
+        pull: c.get("pull").is_none_or(|v| v.as_bool().unwrap_or(v.as_f64() != Some(0.0))),
         shape: match text(c, "shape") {
             Some("square") => Shape::Square,
             Some("diamond") => Shape::Diamond,
