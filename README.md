@@ -2762,7 +2762,16 @@ panels: `mapinfo.js`, `constants.js`, `objecteditor.js`,
   gather wait their turn.
 - **World Editor's derived files are made again on every save** that
   changes their inputs: `war3map.wpm`, `war3mapMap.blp`, `war3map.mmp`
-  (MCP `map_derive` the same). **`war3map.shd` is not made**: how WE bakes
+  (MCP `map_derive` the same). **What can be made of the map's files
+  lives in `.generated` alone** (`project::GENERATED`, beside `wc3.bni`,
+  put in its `.gitignore`): the minimap's picture and icons now, converted
+  icons and textures later (`build::GENERATED_NAMES`). The editor writes
+  them there, nothing asked (a new map, a repository with none); a build
+  makes them anew there each time (`build::DERIVED`, the editor's code
+  given by the one binary) and never reads a root's copy (a map saved by
+  World Editor has one: it may show what's no more). `.generated` is a
+  layer over the roots. The pathing isn't one of them: a
+  brush paints it, it's the map's own (a root's `war3map.wpm`). **`war3map.shd` is not made**: how WE bakes
   it isn't known, and a guess would be wrong on every save; left as it
   is.
 - **Heights the camera looks at depend only on where and how far,** never

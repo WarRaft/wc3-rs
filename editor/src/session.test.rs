@@ -145,6 +145,34 @@ fn raise(s: &mut Session, start: bool) -> Vec<ServerMsg> {
     s.brush([1.0, 0.5, 10.0], [0.0, 0.0, -1.0], &brush, start)
 }
 
+/// The terrain saved where it came from, the minimap in none of the
+/// roots (a new map, a repository's sources): into `.generated`, in the
+/// `.gitignore`, nothing asked; a build puts it in the map.
+#[test]
+fn the_minimap_no_root_has_goes_into_generated() {
+    let dir = TestDir::new("session-minimap-generated");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/war3map.w3i", &testdir::info());
+    // The pathing a brush paints is the map's own: it has its file.
+    dir.write("map/war3map.wpm", &wpm_rs::Pathing { version: 0, width: 8, height: 4, cells: vec![0; 32] }.to_bytes().unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    raise(&mut s, true);
+    s.stroke_end();
+    let msgs = s.save();
+    assert!(!msgs.iter().any(|m| matches!(m, ServerMsg::Missing(_))), "{msgs:?}");
+    assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if !st.dirty && st.message.contains("war3mapMap.blp")), "{:?}", msgs.last());
+    assert!(dir.path().join(".generated/war3mapMap.blp").exists() && dir.path().join(".generated/war3map.mmp").exists());
+    assert!(!dir.path().join("map/war3mapMap.blp").exists());
+    assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), ".generated/\n");
+    // Saved again: the .gitignore keeps one line.
+    raise(&mut s, true);
+    s.stroke_end();
+    s.save();
+    assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), ".generated/\n");
+}
+
 #[test]
 fn a_brush_then_undo_then_save_where_the_terrain_came_from() {
     let dir = TestDir::new("session-edit");
@@ -273,7 +301,7 @@ fn things_placed_moved_turned_deleted_undone_and_saved() {
     let back = doo_rs::parse_doodads_any(&std::fs::read(dir.path().join("map/war3map.doo")).unwrap()).unwrap();
     assert_eq!(back.doodads.len(), 1);
     // The minimap's picture made again with them: 256 by 256.
-    let blp = wc3_server::texture::decode(&std::fs::read(dir.path().join("map/war3mapMap.blp")).unwrap());
+    let blp = wc3_server::texture::decode(&std::fs::read(dir.path().join(".generated/war3mapMap.blp")).unwrap());
     assert_eq!((blp.version.as_str(), blp.width, blp.height), ("BLP1", 256, 256));
     assert_eq!(back.doodads[0].placement.x, 128.0);
 }

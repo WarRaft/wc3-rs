@@ -270,11 +270,15 @@ pub struct Dirty {
     pub shadows: bool,
     /// `war3mapMisc.txt`, `war3mapSkin.txt` (`constants::BOOKS`).
     pub books: [bool; 2],
+    /// The minimap's picture and icons to be made again: what they show
+    /// changed and they aren't written yet into `.generated` (one that
+    /// couldn't be stays due).
+    pub minimap: bool,
 }
 
 impl Dirty {
     pub fn any(self) -> bool {
-        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.info || self.shadows || self.books.iter().any(|b| *b)
+        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.info || self.shadows || self.books.iter().any(|b| *b) || self.minimap
     }
 }
 

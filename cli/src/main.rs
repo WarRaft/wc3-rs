@@ -64,6 +64,8 @@ fn main() {
     if let Ok(me) = std::env::current_exe() {
         wc3_server::test_map::own_run(me);
     }
+    // What a build makes that World Editor makes on save: the editor's.
+    let _ = wc3_server::build::DERIVED.set(wc3_editor::derived);
     let mode = std::env::args().nth(1).unwrap_or_default();
     match mode.as_str() {
         "server" => wc3_server::server::run_stdio(),

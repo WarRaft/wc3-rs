@@ -229,6 +229,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         if let Some(text) = project.run_file(&b) {
             kept.push(("war3map.bni".into(), text.into_bytes()));
         }
+        errors.extend(derived(project, &files, &mut kept, &mut notes));
         errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
@@ -276,6 +277,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         made.push(("war3map.bni".into(), text.into_bytes()));
     }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);
+    errors.extend(derived(project, &files, &mut made, &mut notes));
     errors.extend(assets(&b, &files, &mut made, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
@@ -385,6 +387,61 @@ fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Ga
         notes.push(format!("{} icons made of their sources", out.len()));
     }
     if errors.is_empty() { Ok(out) } else { Err(errors) }
+}
+
+/// What can be made of the map's files: World Editor makes it on save,
+/// the build makes it anew each time. Its one place is the project's
+/// `.generated` (`project::GENERATED`): a root's copy (a map saved by
+/// World Editor has one) is never read, as it may show what's no more.
+pub const GENERATED_NAMES: [&str; 2] = ["war3mapMap.blp", "war3map.mmp"];
+
+/// Is `name` (a map's path) one of [`GENERATED_NAMES`]?
+pub fn is_generated_name(name: &str) -> bool {
+    GENERATED_NAMES.iter().any(|g| g.eq_ignore_ascii_case(name))
+}
+
+/// What makes [`GENERATED_NAMES`]: the minimap's picture
+/// (`war3mapMap.blp`) and icons (`war3map.mmp`) of the map of the project
+/// at a folder, World Editor's code (`wc3_editor::derived`), which the
+/// one binary puts here. A program without it (a library user) takes
+/// what `.generated` has.
+pub type Derive = fn(&Path, &[&str]) -> Vec<(String, Result<Vec<u8>, String>)>;
+pub static DERIVED: std::sync::OnceLock<Derive> = std::sync::OnceLock::new();
+
+/// [`GENERATED_NAMES`] made anew into `.generated` and put in `made`
+/// (`files` has them from `.generated` alone, [`map_files`]); why one
+/// couldn't be (a warning: the map is built with `.generated`'s, or
+/// without it, a black minimap).
+fn derived(project: &Project, files: &Files, made: &mut Vec<(String, Vec<u8>)>, notes: &mut Vec<String>) -> Vec<String> {
+    let Some(derive) = DERIVED.get() else { return Vec::new() };
+    let names: Vec<&str> = GENERATED_NAMES.into_iter().filter(|n| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(n))).collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut errors = Vec::new();
+    let mut done = Vec::new();
+    let dir = crate::project::generated_folder(&project.root);
+    for (name, bytes) in derive(&project.root, &names) {
+        match bytes {
+            Ok(b) => {
+                if let Ok(dir) = &dir
+                    && let Err(e) = std::fs::write(dir.join(&name), &b)
+                {
+                    errors.push(format!("{}: {e}", dir.join(&name).display()));
+                }
+                done.push(name.clone());
+                made.push((name, b));
+            }
+            Err(e) => errors.push(format!("{name}: not made{}: {e}", if files.contains_key(&name.to_ascii_lowercase()) { " (.generated's put in)" } else { "" })),
+        }
+    }
+    if let Err(e) = dir {
+        errors.push(format!("{}: {e}", project.root.join(crate::project::GENERATED).display()));
+    }
+    if !done.is_empty() {
+        notes.push(format!("made anew into {}: {}", crate::project::GENERATED, done.join(", ")));
+    }
+    errors
 }
 
 /// What the map's `assets.bni` makes (`crate::assets`) is made by wc3-run
@@ -738,6 +795,19 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
         let _ = layers.push(root);
     }
     let known = layers.names();
+    // What's made of the project's files (`.generated`): its one place
+    // (the roots' copies of `GENERATED_NAMES` are skipped below).
+    let generated = project.root.join(crate::project::GENERATED);
+    if generated.is_dir() {
+        match folder_files(&generated) {
+            Ok(list) => {
+                for (path, name) in list {
+                    files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));
+                }
+            }
+            Err(e) => errors.push(format!("{}: {e}", generated.display())),
+        }
+    }
     for (i, root) in project.roots.iter().enumerate() {
         if crate::map::is_map_name(root) && root.is_file() {
             match MpqArchive::open(root) {
@@ -747,7 +817,7 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
                     let mut seen = std::collections::HashSet::new();
                     names.retain(|n| seen.insert(n.to_ascii_lowercase().replace('/', "\\")));
                     for name in names {
-                        if !left_out(&name) {
+                        if !left_out(&name) && !is_generated_name(&name) {
                             files.insert(name.to_ascii_lowercase().replace('/', "\\"), (name.replace('/', "\\"), From::Archive(i, name)));
                         }
                     }
@@ -764,7 +834,7 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
                         // code (`left_out`).
                         // The icons' sources make the map's icons; they're
                         // never in it.
-                        if hidden || path == out || crate::map::is_map_name(&path) || left_out(&name) || path.starts_with(&project.icons.source) {
+                        if hidden || path == out || crate::map::is_map_name(&path) || left_out(&name) || is_generated_name(&name) || path.starts_with(&project.icons.source) {
                             continue;
                         }
                         files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));
@@ -775,7 +845,7 @@ fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), 
         } else if root.is_file() {
             // A file is a layer of itself, under its name.
             let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if !left_out(&name) {
+            if !left_out(&name) && !is_generated_name(&name) {
                 files.insert(name.to_ascii_lowercase(), (name, From::Disk(root.clone())));
             }
         } else {

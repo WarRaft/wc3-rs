@@ -60,6 +60,30 @@ pub const EXIT_LOCKED: i32 = 3;
 
 /// Runs the editor of the project at `root` on stdio until stdin closes;
 /// the process's exit code: 0, [`EXIT_LOCKED`], or 1 when stdio fails.
+/// What World Editor makes of a map on save that the build makes when
+/// none of the project's roots has it (`wc3_server::build::DERIVED`):
+/// the minimap's picture (`war3mapMap.blp`) and icons (`war3map.mmp`) of
+/// the map of the project at `root`, those of `names` asked.
+pub fn derived(root: &Path, names: &[&str]) -> Vec<(String, Result<Vec<u8>, String>)> {
+    let mut s = match session::Session::open(root) {
+        Ok(s) => s,
+        Err(e) => return names.iter().map(|n| (n.to_string(), Err(e.clone()))).collect(),
+    };
+    // The ground's pictures the minimap is painted of.
+    s.draw();
+    names
+        .iter()
+        .map(|n| {
+            let made = match *n {
+                "war3mapMap.blp" => s.minimap_blp(),
+                "war3map.mmp" => s.minimap_icons(),
+                _ => Err("not one the editor makes".to_string()),
+            };
+            (n.to_string(), made)
+        })
+        .collect()
+}
+
 pub fn run(root: &Path) -> i32 {
     // Absolute: it's said to the page and in messages.
     let root = std::path::absolute(root).map_or_else(|_| root.to_path_buf(), |p| wc3_server::project::normalize(&p));

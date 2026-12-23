@@ -1299,11 +1299,11 @@ impl Session {
         }
         if minimap {
             let b = self.minimap_blp().map_err(|e| format!("war3mapMap.blp: {e}"))?;
-            out.push(self.write_file("war3mapMap.blp", b)?.display().to_string());
+            out.push(self.write_derived("war3mapMap.blp", b)?.display().to_string());
         }
         if icons {
             let b = self.minimap_icons().map_err(|e| format!("war3map.mmp: {e}"))?;
-            out.push(self.write_file("war3map.mmp", b)?.display().to_string());
+            out.push(self.write_derived("war3map.mmp", b)?.display().to_string());
         }
         Ok(out)
     }
@@ -1339,6 +1339,9 @@ impl Session {
             self.placed.pathing = Some(now);
             self.pathing_made = Some(made);
             self.edits.dirty.pathing = true;
+        }
+        if d.terrain || d.doodads || d.units || d.info {
+            self.edits.dirty.minimap = true;
         }
         let dirty = self.edits.dirty;
         // The pieces with a text form open: VS Code saves them.
@@ -1380,13 +1383,21 @@ impl Session {
         }
         // The minimap's picture and icons, as World Editor makes them
         // again on save: what they show changed (the terrain, the doodads,
-        // the units, the playable area).
-        if dirty.terrain || dirty.doodads || dirty.units || dirty.info {
+        // the units, the playable area), now or at a save that couldn't
+        // write them. Into `.generated` (`write_derived`), nothing asked.
+        if dirty.minimap {
+            let mut done = true;
             for (name, bytes) in [("war3mapMap.blp", self.minimap_blp()), ("war3map.mmp", self.minimap_icons())] {
-                match bytes.and_then(|b| self.write_file(name, b)) {
+                match bytes.and_then(|b| self.write_derived(name, b)) {
                     Ok(to) => saved.push(to.display().to_string()),
-                    Err(e) => failed.push(format!("{name}: {e}")),
+                    Err(e) => {
+                        done = false;
+                        failed.push(format!("{name}: {e}"))
+                    }
                 }
+            }
+            if done {
+                self.edits.dirty.minimap = false;
             }
         }
         // The gameplay constants and the game interface: the map's own
@@ -1481,6 +1492,17 @@ impl Session {
     /// folder's file, or into the root map; one only the game has (or
     /// none has) into the root `SaveInto` named, else nowhere: it's noted
     /// (`missing`) for the editor to ask where. Where it went.
+    /// A file World Editor makes on save (the minimap's) written: into
+    /// the project's `.generated`, the one place of what's made of the
+    /// project's files (a root's copy is never read by the build), kept
+    /// out of the repository; nothing asked.
+    fn write_derived(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
+        let dir = project::generated_folder(&self.project.root).map_err(|e| format!("{}: {e}", self.project.root.join(project::GENERATED).display()))?;
+        let path = dir.join(name);
+        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
+    }
+
     fn write_file(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
         let source = self.game.read(name).map(|(_, s)| s);

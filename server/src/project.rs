@@ -50,6 +50,36 @@ pub const MANIFEST: &str = "wc3.bni";
 /// makes no project.
 pub const LOCAL: &str = "wc3.local.bni";
 
+/// What's made of the project's files and kept out of the repository
+/// (a folder beside the manifest, in its `.gitignore`): what World Editor
+/// makes on save that no root has (the minimap's picture and icons),
+/// later converted icons and textures. A layer over the roots (a root's
+/// copy of what can be made is never what's read); the build puts its
+/// files in the map.
+pub const GENERATED: &str = ".generated";
+
+/// The project at `root`'s [`GENERATED`] folder, made if it isn't (and
+/// put in the `.gitignore` beside the manifest, made if there's none).
+pub fn generated_folder(root: &Path) -> std::io::Result<PathBuf> {
+    let dir = root.join(GENERATED);
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir)?;
+    }
+    let ignore = root.join(".gitignore");
+    let text = std::fs::read_to_string(&ignore).unwrap_or_default();
+    let listed = text.lines().any(|l| matches!(l.trim().trim_start_matches('/').trim_end_matches('/'), GENERATED));
+    if !listed {
+        let mut t = text;
+        if !t.is_empty() && !t.ends_with('\n') {
+            t.push('\n');
+        }
+        t.push_str(GENERATED);
+        t.push_str("/\n");
+        std::fs::write(&ignore, t)?;
+    }
+    Ok(dir)
+}
+
 /// A project's settings, read from its manifest.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Project {

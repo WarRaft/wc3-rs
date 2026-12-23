@@ -232,6 +232,9 @@ pub struct Lookup {
     /// jvm's declarations among the game's scripts (`crate::jvm`): the
     /// folder of a project that builds for it, where they're written.
     pub jvm: Option<PathBuf>,
+    /// The project's `.generated` folder (`project::GENERATED`): over
+    /// the roots (what can be made is read from it alone).
+    pub generated: Option<PathBuf>,
 }
 
 impl Lookup {
@@ -245,6 +248,7 @@ impl Lookup {
             locale: project.locale.clone(),
             icons: Some((project.root.clone(), project.icons.clone())),
             jvm: crate::jvm::wanted(project).then(|| project.root.clone()),
+            generated: Some(project.root.join(crate::project::GENERATED)),
         }
     }
 
@@ -258,7 +262,7 @@ impl Lookup {
         // By the path, so it holds for a map the project names nowhere.
         let map = path.ancestors().skip(1).find(|a| crate::map::is_map_name(a));
         match map.filter(|m| !project.roots.iter().any(|r| r == m)) {
-            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None, jvm: crate::jvm::wanted(project).then(|| project.root.clone()) },
+            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None, jvm: crate::jvm::wanted(project).then(|| project.root.clone()), generated: None },
             None => Lookup::of(project),
         }
     }
@@ -300,6 +304,11 @@ impl Lookup {
                 errors.push(e);
             }
         }
+        if let Some(g) = self.generated.as_ref().filter(|g| g.is_dir())
+            && let Err(e) = game.layers.push(g)
+        {
+            errors.push(e);
+        }
         (game, errors)
     }
 
@@ -326,7 +335,7 @@ impl Lookup {
     /// anything (the root map itself, or a file under a root folder); in
     /// the icons' folder, anything (what icons it makes).
     pub fn affected_by(&self, path: &Path, in_game: impl Fn(&Path, &Path) -> bool) -> bool {
-        self.game.iter().any(|folder| in_game(folder, path)) || self.roots.iter().any(|root| path.starts_with(root)) || self.icons.as_ref().is_some_and(|(_, icons)| path.starts_with(&icons.source))
+        self.game.iter().any(|folder| in_game(folder, path)) || self.roots.iter().any(|root| path.starts_with(root)) || self.icons.as_ref().is_some_and(|(_, icons)| path.starts_with(&icons.source)) || self.generated.as_ref().is_some_and(|g| path.starts_with(g))
     }
 }
 
