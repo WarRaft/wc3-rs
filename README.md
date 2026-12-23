@@ -2999,7 +2999,8 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   cell, filled and outlined) laid on ground and cliffs; bounds (camera,
   playable) and cameras (eye → target) as lines; the minimap
   (`picture::paint`, units in owners' colours); `ground_hit`. Keys P, R,
-  C, B, M; Destructables (O) puts their pathing over the pathing shown.
+  C, B, M; Destructables' pathing (O; a road barrier, not a tree: it hides
+  nothing, Ctrl+D hides them) puts their pathing over the pathing shown.
   Both follow what's placed, once a drag is done (`Footprints`): the
   pathing shown is the one a save would write (`pathing_now`).
 

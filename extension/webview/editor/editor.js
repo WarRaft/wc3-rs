@@ -397,7 +397,7 @@
     // with the page's state.
     const TOGGLES = [
         {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm)'},
-        {key: 'destructables', label: 'Destructables', icon: 'tree', code: 'KeyO', title: 'The destructables\' pathing over it, as the game lays it (not in war3map.wpm): blockers, a bridge\'s deck walked on'},
+        {key: 'destructables', label: 'Destructables\' pathing', icon: 'road-barrier', code: 'KeyO', title: 'Only the destructables\' pathing (Ctrl+D hides them) over it, as the game lays it (not in war3map.wpm): blockers, a bridge\'s deck walked on'},
         {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: 'Ctrl+D', title: 'Doodads and destructables drawn (hidden: not picked either); their pathing stays, as the terrain\'s'},
         {key: 'units', label: 'Units', icon: 'person', keys: 'Ctrl+U', title: 'Units and items drawn (hidden: not picked either)'},
         {key: 'regions', label: 'Regions', icon: 'vector-square', keys: 'Ctrl+R'},
