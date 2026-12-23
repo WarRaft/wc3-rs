@@ -39,7 +39,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
     `ai-editor.js`, `storage-explorer.js`, `uris.js`, `game-folder.js`, `webview/`, `syntaxes/`,
     `e2e/` (`run.js`, `suite.js`), `bin/` (the built `wc3-*`).
 - **Build:** `server/build-mac.sh` (this Mac only, quick),
-  `server/build.sh` (macOS universal, Linux, Windows into
+  `server/build.sh` (macOS universal, Linux x86-64 and ARM64, Windows into
   `extension/bin/`), `server/build-conf.sh` (one-time toolchain setup),
   `server/publish.sh` (Marketplace, one package per platform).
 - **Test:** `cargo test` in `server/` and `editor/`; e2e in real VS Code:
@@ -3414,7 +3414,7 @@ The tools are [wc3-mcp](../wc3-mcp/README.md)'s, run as `wc3 mcp`.
 ### Rules
 
 - **One binary** per system, `wc3` (`cli/`, over `wc3_server` and
-  `wc3_mcp`): `server/build.sh` puts `wc3-{macos,linux,windows.exe}` in
+  `wc3_mcp`): `server/build.sh` puts `wc3-{macos,linux,linux-arm64,windows.exe}` in
   `extension/bin/`. The extension registers `wc3 mcp` with VS Code
   (`contributes.mcpServerDefinitionProviders`, id `wc3`, `registerMcp` in
   `extension.js`), started in the first workspace folder; without a
@@ -3432,22 +3432,23 @@ The tools are [wc3-mcp](../wc3-mcp/README.md)'s, run as `wc3 mcp`.
   `Workspace::lookup`); the code tools use `wc3_server` in process
   (`code_check`, `jass_rename`, `jass_natives`, `code_definition`,
   `code_references`, `code_symbols` by `index::at` / `index::matches`).
-- **Releases** (`server/publish.sh`): the version a patch up in
-  `extension/package.json`, committed, tagged and pushed;
-  `.github/workflows/release.yml` builds and publishes. Each system's
-  binary by its `server/package-*.sh` on its own runner (Linux in
-  manylinux_2_28, x86-64 and ARM64), a package per platform with its
-  binary alone (`win32-x64`, `win32-arm64`: the same x64 file, which
-  Windows 11 on ARM runs; `linux-x64`, `linux-arm64`; `darwin-x64`,
-  `darwin-arm64`: the same universal file), its page
-  `extension/MARKETPLACE.md` (pictures `extension/images/screens` from
-  GitHub, made by e2e `screens` with `E2E_ZOOM=2`); a GitHub release with
+- **Releases** (`server/publish.sh`), all from the developer's Mac (GitHub's
+  Mac runners were waited for, or never came): the version a patch up in
+  `extension/package.json`, committed and tagged (put back if anything
+  fails before publishing), every system's binary by `build.sh` (its
+  `package-*.sh`: Linux x86-64 and ARM64 by messense's cross toolchains),
+  a package per platform with its binary alone, from the commit's files
+  (`win32-x64`, `win32-arm64`: the same x64 file, which Windows 11 on ARM
+  runs; `linux-x64`, `linux-arm64`; `darwin-x64`, `darwin-arm64`: the same
+  universal file), its page `extension/MARKETPLACE.md` (pictures
+  `extension/images/screens` from GitHub, made by e2e `screens` with
+  `E2E_ZOOM=2`); then the push, the Marketplace and a GitHub release with
   the binaries for MCP clients without the extension
   (`releases/latest/download/wc3-{macos,linux,linux-arm64,windows.exe}`).
-  The Marketplace's token is the repository's secret `VSCE_PAT`. GitHub
-  builds with the other crates' main: `publish.sh` refuses while one isn't
-  pushed. Every push to main builds the packages too, published nowhere
-  (the run's artifacts).
+  The Marketplace's token is `vsce login warraft`'s. It refuses while a
+  crate it's built from has changes or isn't pushed.
+  `.github/workflows/build.yml` only checks every push to main: Linux (in
+  manylinux_2_28, both started there) and Windows build.
 
 ## String tables
 
