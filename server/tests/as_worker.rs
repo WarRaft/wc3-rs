@@ -23,6 +23,7 @@ fn job(natives: &str, script: &str) -> Job {
     Job {
         natives: vec![("common.j".into(), natives.into())],
         script: ("war3map.as".into(), script.into()),
+        script_name: "war3map.as".into(),
         read: Box::new(|_| None),
     }
 }
@@ -71,4 +72,28 @@ fn a_worker_that_dies_is_said_and_another_started() {
     w2.set_spawn(worker());
     w2.submit(&lookup, job("", "void main() { int a = missing; }\n"));
     assert!(errors(&w2.wait()[0]).iter().any(|(_, t)| t.contains("missing")));
+}
+
+/// An include is looked for beside the file it's in (`..` a folder up),
+/// then from the map's root, as UjAPI's examples have it: `AS\a.as`
+/// includes `b.as` beside it and `..\c.as`; `d.as` only the root has.
+#[test]
+fn includes_beside_the_file_then_the_root() {
+    let mut w = Workers::default();
+    w.set_spawn(worker());
+    let files: &[(&str, &str)] = &[
+        ("AS\\a.as", "#include \"b.as\"\n#include \"..\\\\c.as\"\n#include \"d.as\"\nint A() { return B() + C() + D(); }\n"),
+        ("AS\\b.as", "int B() { return 1; }\n"),
+        ("c.as", "int C() { return 2; }\n"),
+        ("d.as", "int D() { return 3; }\n"),
+    ];
+    let files: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+    let job = Job {
+        natives: vec![("common.j".into(), String::new())],
+        script: ("/map/war3map.as".into(), "#include \"AS\\\\a.as\"\nvoid main() { int x = A(); }\n".into()),
+        script_name: "war3map.as".into(),
+        read: Box::new(move |name| files.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, t)| (format!("/map/{}", n.replace('\\', "/")), t.clone()))),
+    };
+    w.submit(&Lookup::default(), job);
+    assert_eq!(errors(&w.wait()[0]), Vec::new());
 }

@@ -259,7 +259,8 @@ Open, in priority order (details in the sections below):
 - **AngelScript (UjAPI) in the editor:** as-rs and AngelScript's own
   compiler (as-cpp, a worker per map) both check `war3map.as`; a compiler
   error on a line as-rs flags is hidden, one alone is a case as-rs misses.
-  `int` → handle is an error until tested in the game (as-cpp README).
+  Registration and messages held against UjAPI's own parser
+  (2026-12-23: the same on its examples and the map SSD).
   UjAPI otherwise has the lowest priority (2026-12-02): our own JASS VM
   and host bot give what it gives, inside a sandbox.
 - **Refactoring a map with the tools** (an agent took Cursed-War-Reborn's
@@ -993,7 +994,11 @@ compiler runs in a process per map (`wc3 as-worker`, as rust-analyzer's
 flycheck): natives kept registered while their files stay the same
 (~0.2 s for UjAPI's 3900), registered again when one changes; killed and
 restarted when a newer text comes; a crash said in `war3map.as`; results
-come as an event, the server not kept waiting.
+come as an event, the server not kept waiting. An `#include` is the map's
+file beside the one it's in (`..` a folder up), else from the map's root
+(`angelscript::include_places`), as UjAPI's examples have it. What's
+registered is UjAPI's, held against its parser (as-cpp README, "Held
+against UjAPI").
 
 ### Reference: the editor and macros
 

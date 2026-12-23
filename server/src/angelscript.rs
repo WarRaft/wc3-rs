@@ -27,6 +27,33 @@ pub fn include_name(include: &str) -> String {
     include.replace("\\\\", "\\").replace('/', "\\")
 }
 
+/// Where an `#include` written in the map's file `from` is looked for, in
+/// order: beside `from` (as AngelScript's script builder has it: UjAPI's
+/// examples include `Character.as` beside them and `..\API\General.as`),
+/// then from the map's root. Names in the map, `.` and `..` gone.
+pub fn include_places(include: &str, from: &str) -> Vec<String> {
+    let inc = include_name(include);
+    let folder = from.rfind('\\').map_or("", |i| &from[..i]);
+    let mut out: Vec<String> = Vec::new();
+    for joined in [if folder.is_empty() { inc.clone() } else { format!("{folder}\\{inc}") }, inc.clone()] {
+        let mut parts: Vec<&str> = Vec::new();
+        for p in joined.split('\\') {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                p => parts.push(p),
+            }
+        }
+        let name = parts.join("\\");
+        if !name.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// The compiler's messages in the file whose section is `section`, as
 /// diagnostics: each error or warning at the name (or character) it's at;
 /// what it adds ("Rejected due to ...") on its message's next lines; its
@@ -66,4 +93,16 @@ pub fn diagnostics(messages: &[as_cpp::Message], section: &str, text: &str) -> V
 /// file however it's written).
 fn same_section(a: &str, b: &str) -> bool {
     a == b || crate::workspace::path_id(Path::new(a)) == crate::workspace::path_id(Path::new(b))
+}
+
+#[cfg(test)]
+mod include_tests {
+    use super::include_places;
+
+    #[test]
+    fn beside_the_file_then_the_root() {
+        assert_eq!(include_places("Character.as", "Scripts\\Characters\\Saber.as"), ["Scripts\\Characters\\Character.as", "Character.as"]);
+        assert_eq!(include_places("..\\\\API\\\\General.as", "Scripts\\Characters\\Character.as"), ["Scripts\\API\\General.as", "API\\General.as"]);
+        assert_eq!(include_places("Scripts/a.as", "war3map.as"), ["Scripts\\a.as"]);
+    }
 }

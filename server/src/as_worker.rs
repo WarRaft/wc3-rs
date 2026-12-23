@@ -40,10 +40,13 @@ pub enum Spawn {
 pub type Read = Box<dyn Fn(&str) -> Option<(String, String)> + Send>;
 
 /// What to build: the natives' JASS files (name, text), the map's script
-/// (name, text), and how its includes are read.
+/// (name, text) and its name in the map, and how the map's files are read
+/// (a name in the map → the section's name and text): its includes, each
+/// beside the file it's in, then from the root (`include_places`).
 pub struct Job {
     pub natives: Vec<(String, String)>,
     pub script: (String, String),
+    pub script_name: String,
     pub read: Read,
 }
 
@@ -258,6 +261,8 @@ fn build(conn: &mut Option<Conn>, registered: &mut Option<u64>, spawn: &Spawn, c
         *registered = Some(key);
     }
     send(to, &json!({ "build": [job.script.0, job.script.1] }))?;
+    // Each section's name in the map, for what it includes.
+    let mut in_map: HashMap<String, String> = HashMap::from([(job.script.0.clone(), job.script_name.clone())]);
     loop {
         let mut line = String::new();
         if from.read_line(&mut line).ok()? == 0 {
@@ -265,7 +270,15 @@ fn build(conn: &mut Option<Conn>, registered: &mut Option<u64>, spawn: &Spawn, c
         }
         let v: Value = serde_json::from_str(&line).ok()?;
         if let Some(name) = v.get("include").and_then(Value::as_str) {
-            let file = (job.read)(name).map(|(n, t)| json!([n, t])).unwrap_or(Value::Null);
+            let from = v.get("from").and_then(Value::as_str).and_then(|f| in_map.get(f)).cloned().unwrap_or_default();
+            let found = crate::angelscript::include_places(name, &from).into_iter().find_map(|at| (job.read)(&at).map(|f| (at, f)));
+            let file = match found {
+                Some((at, (n, t))) => {
+                    in_map.insert(n.clone(), at);
+                    json!([n, t])
+                }
+                None => Value::Null,
+            };
             send(to, &json!({ "file": file }))?;
         } else if let Some(said) = v.get("messages").and_then(Value::as_array) {
             return Some(said.iter().filter_map(message).collect());
@@ -340,8 +353,8 @@ pub fn serve(input: impl BufRead, mut output: impl Write) {
         let messages = {
             let out = &mut output;
             let lines = &mut lines;
-            let mut include = |inc: &str, _from: &str| -> Option<(String, Vec<u8>)> {
-                writeln!(out, "{}", json!({ "include": inc })).ok()?;
+            let mut include = |inc: &str, from: &str| -> Option<(String, Vec<u8>)> {
+                writeln!(out, "{}", json!({ "include": inc, "from": from })).ok()?;
                 out.flush().ok()?;
                 let answer: Value = serde_json::from_str(&lines.next()?.ok()?).ok()?;
                 let file = answer.get("file")?;

@@ -1048,9 +1048,9 @@ impl Workspace {
         }
         for (lookup, first) in lookups {
             let read = self.as_reader(&lookup);
-            let Some(script) = crate::angelscript::SCRIPTS.iter().find_map(|n| read(n)) else { continue };
+            let Some((script_name, script)) = crate::angelscript::SCRIPTS.iter().find_map(|n| read(n).map(|s| (n.to_string(), s))) else { continue };
             let natives = self.as_natives(&first, &read);
-            self.as_workers.submit(&lookup, crate::as_worker::Job { natives, script, read: Box::new(include_reader(read)) });
+            self.as_workers.submit(&lookup, crate::as_worker::Job { natives, script, script_name, read: Box::new(read) });
         }
     }
 
@@ -2961,11 +2961,6 @@ fn is_built_script(doc: &Document, in_map: bool) -> bool {
 #[cfg(test)]
 #[path = "workspace.test.rs"]
 mod tests;
-
-/// An include's reader: `read` of its name in the map.
-fn include_reader(read: impl Fn(&str) -> Option<(String, String)> + Send) -> impl Fn(&str) -> Option<(String, String)> + Send {
-    move |inc| read(&crate::angelscript::include_name(inc))
-}
 
 /// A project's roots and what a build makes of them.
 type MadeOf = (Vec<PathBuf>, Arc<Made>);
