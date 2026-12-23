@@ -14,7 +14,8 @@
 //!    `%c.mpq` at priority 6, War3.mpq at 2, War3x.mpq at 3, War3Patch.mpq
 //!    at 8): the tileset's water, cliffs, splats
 //! 5. `War3Patch.mpq`
-//! 6. the folder (`<folder>/Scripts/common.j`)
+//! 6. `UjAPI.mpq` (UjAPI's folder, `UjAPIFiles`, as one of `game=`)
+//! 7. the folder (`<folder>/Scripts/common.j`)
 //!
 //! A Reforged install (a CASC storage: `.build.info`, `Data`) is a game
 //! folder too: its storage one layer, its mods inside it as the game
@@ -340,8 +341,12 @@ impl Lookup {
 }
 
 /// The game's archives, in the order it opens them: each one over the
-/// ones before.
-pub const ARCHIVES: [&str; 4] = storm_rs::archive::WAR3_ARCHIVES;
+/// ones before; UjAPI's over them (its `common.j` with its natives).
+pub const ARCHIVES: [&str; 5] = {
+    let [a, b, c, d] = storm_rs::archive::WAR3_ARCHIVES;
+    [a, b, c, d, UJAPI]
+};
+const UJAPI: &str = "UjAPI.mpq";
 
 pub use storm_rs::archive::Source;
 
@@ -414,9 +419,14 @@ impl Game {
             // The tileset's archive (`C.mpq` in War3x.mpq: its water,
             // cliffs, splats) under War3Patch.mpq, as the game opens it.
             let inner = tileset.map(|t| format!("{}.mpq", t.to_ascii_uppercase()));
-            let (l, e) = storm_rs::archive::Layers::open_with_inner(std::slice::from_ref(folder), &ARCHIVES, inner.as_deref());
+            let (l, e) = storm_rs::archive::Layers::open_with_inner(std::slice::from_ref(folder), &storm_rs::archive::WAR3_ARCHIVES, inner.as_deref());
             layers.extend(l);
             errors.extend(e);
+            // UjAPI's over them, under the folder (its layer again, on top).
+            let ujapi = folder.join(UJAPI);
+            if ujapi.is_file() {
+                errors.extend([&ujapi, folder].into_iter().filter_map(|p| layers.push(p).err()));
+            }
             // (The folder itself its last layer.)
             tops.push(layers.len() - folder.is_dir() as usize);
         }

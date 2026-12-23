@@ -11,6 +11,8 @@
 //! `WC3_RUN`: a developer's own). It needs no `War3.exe`: `Game.dll` and
 //! `Storm.dll` beside the game's archives. Another version: on Windows it
 //! runs itself (`War3.exe -loadfile`), elsewhere it's said, not run.
+//! `[test] ujapi=1`: 1.26a with UjAPI's original DLL ([`ujapi_beside`]),
+//! which wc3-run loads (`-mod`).
 //!
 //! Reforged (1.32 and on: a folder with `_retail_/x86_64/`) runs on macOS
 //! and Windows itself: its program (`Warcraft III.app` on macOS, `Warcraft
@@ -127,6 +129,20 @@ fn wc3_run() -> Option<Vec<String>> {
     }
 }
 
+/// UjAPI.dll as the extension ships it: `ujapi/UjAPI.dll` (its `UjAPI.mpq`
+/// beside it) next to the `bin` folder `program` is in; `WC3_UJAPI`, a
+/// developer's folder, before it.
+fn ujapi_beside(program: &Path) -> Option<PathBuf> {
+    let shipped = program.parent().and_then(Path::parent).map(|d| d.join("ujapi"));
+    std::env::var_os("WC3_UJAPI").map(PathBuf::from).into_iter().chain(shipped).map(|d| d.join("UjAPI.dll")).find(|f| f.is_file())
+}
+
+/// The folder of the UjAPI this program has with it (its `UjAPI.mpq`: the
+/// natives' `common.j`), if it has.
+pub fn ujapi_folder() -> Option<PathBuf> {
+    ujapi_beside(OWN.get()?)?.parent().map(Path::to_path_buf)
+}
+
 /// What runs the game in `game` with the test map: `[test] command`
 /// filled in; Reforged itself; else wc3-run (1.26a), in a window unless
 /// `window=0`. On Windows another version of the classic game runs itself.
@@ -206,7 +222,12 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
             return Err(format!("{}: {version}; Test Map runs Warcraft III 1.26a (wc3-run)", game.display()));
         }
         let mut argv = run.ok_or("no wc3-run in this program (`wc3`, the VS Code extension's, has it): give its path in WC3_RUN")?;
+        let ujapi = match project.test.ujapi {
+            true => Some(ujapi_beside(Path::new(&argv[0])).ok_or("[test] ujapi=1: this program has no UjAPI with it (WC3_UJAPI: its folder)")?),
+            false => None,
+        };
         argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
+        argv.extend(ujapi.into_iter().flat_map(|f| ["-mod".into(), f.to_string_lossy().into_owned()]));
         argv
     };
     if project.test.window.unwrap_or(!windows || wc3_run_knows(game)) {

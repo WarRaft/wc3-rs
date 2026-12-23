@@ -20,6 +20,7 @@ git fetch --quiet origin main
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main differs from GitHub's: pull or push first"
 CHANGED="$(git status --porcelain --untracked-files=no | grep -v ' [a-z]*/Cargo\.lock$' || true)"
 [[ -z "$CHANGED" ]] || die "uncommitted changes:"$'\n'"$CHANGED"
+for f in UjAPI.dll UjAPI.mpq; do [[ -f "../UjAPI/UjAPIFiles/$f" ]] || die "no ../UjAPI/UjAPIFiles/$f"; done
 gh auth status >/dev/null 2>&1 || die "gh isn't logged in: gh auth login"
 vsce verify-pat warraft >/dev/null 2>&1 || die "the Marketplace's token is missing or out of date: vsce login warraft"
 
@@ -62,6 +63,10 @@ server/build.sh
 # commit's files.
 git archive HEAD extension | tar -x -C "$WORK"
 mkdir "$WORK/packages" "$WORK/extension/bin"
+# UjAPI for `[test] ujapi=1` (its author agreed): not in git, taken from
+# beside the repo. Without these lines the extension goes without it.
+mkdir "$WORK/extension/ujapi"
+cp ../UjAPI/UjAPIFiles/UjAPI.dll ../UjAPI/UjAPIFiles/UjAPI.mpq "$WORK/extension/ujapi/"
 pack() {
   # $1 = VS Code's name of the system, $2 = its binary, $3 = its name there
   find "$WORK/extension/bin" -type f -delete

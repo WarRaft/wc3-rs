@@ -4,6 +4,7 @@ node_modules/
 /cli/target/
 /editor/target/
 /extension/bin/
+/extension/ujapi
 /extension/.idea/
 
 # OS / IDE

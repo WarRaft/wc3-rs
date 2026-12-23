@@ -159,6 +159,7 @@ pub const SECTIONS: &[Section] = &[
             key("build", Kind::Text, "the default build", "Which build is tested."),
             key("game", Kind::Folder, "the last game folder with the game", "The game's folder the map is copied into and the game run in: Warcraft III 1.26a, or Reforged."),
             key("window", Kind::Flag, "1 (0 on Windows for Reforged and a version other than 1.26a)", "The game in a window (`-window`), else the whole screen."),
+            key("ujapi", Kind::Flag, "0", "The game with UjAPI (its author's own DLL, an experiment): its natives work, the game's own JASS VM runs the script. Warcraft III 1.26a."),
             key(
                 "command",
                 Kind::Command,

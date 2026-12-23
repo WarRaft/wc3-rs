@@ -220,6 +220,8 @@ pub struct Test {
     /// `-windowmode windowed`); left out, a window on macOS and Linux (wc3-run,
     /// Reforged on a Mac), the whole screen on Windows.
     pub window: Option<bool>,
+    /// `ujapi=1|0`: the game with UjAPI (wc3-run's `-mod`; 0 when left out).
+    pub ujapi: bool,
     /// `command="program","arg",...`: what runs the game, its `{game}`
     /// (the game's folder), `{exe}` (its `War3.exe`) and `{map}` (the map
     /// as the game's folder has it: `Maps\Test\WorldEditTestMap.w3x`)
@@ -761,6 +763,10 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
                             Some("0") => project.test.window = Some(false),
                             _ => issues.push(at_name(key, Level::Error, "'window' is 1 or 0".into())),
                         },
+                        "ujapi" => match one().as_deref() {
+                            Some(v @ ("1" | "0")) => project.test.ujapi = v == "1",
+                            _ => issues.push(at_name(key, Level::Error, "'ujapi' is 1 or 0".into())),
+                        },
                         "command" => {
                             let argv: Vec<String> = item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect();
                             if argv.first().is_none_or(|p| p.is_empty()) {
@@ -869,6 +875,14 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
         if let Some(message) = project.out_problem(b) {
             issues.push(Issue { level: Level::Error, message, line: *line, col: *col, end_col: *end_col, local: local_builds });
         }
+    }
+    // With UjAPI: its natives' common.j over the game's, unless the project
+    // has an UjAPI of its own.
+    if project.test.ujapi
+        && !project.game.iter().any(|g| g.join("UjAPI.mpq").is_file())
+        && let Some(own) = crate::test_map::ujapi_folder()
+    {
+        project.game.push(own);
     }
     (project, issues)
 }

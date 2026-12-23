@@ -229,6 +229,23 @@ fn the_maps_tileset_archive_lies_under_war3patch() {
     assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("base"));
 }
 
+/// UjAPI's archive in a game folder: over the game's, under the folder's
+/// own files.
+#[test]
+fn ujapis_archive_lies_over_the_games() {
+    let tmp = TempDir::new("game-ujapi");
+    let (wc3, uj) = (tmp.0.join("wc3"), tmp.0.join("ujapi"));
+    std::fs::create_dir_all(&wc3).unwrap();
+    std::fs::create_dir_all(uj.join("Scripts")).unwrap();
+    mpq(&wc3.join("War3Patch.mpq"), &[("Scripts\\common.j", "patch"), ("Scripts\\Blizzard.j", "patch")]);
+    mpq(&uj.join("UjAPI.mpq"), &[("Scripts\\common.j", "ujapi"), ("Scripts\\DefaultScript.j", "ujapi")]);
+    std::fs::write(uj.join("Scripts").join("DefaultScript.j"), "folder").unwrap();
+    let (game, errors) = Game::open(&[wc3, uj]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let all = ["common.j", "Blizzard.j", "DefaultScript.j"].map(|n| text(&game, &format!("Scripts\\{n}")));
+    assert_eq!(all.each_ref().map(|t| t.as_deref()), [Some("ujapi"), Some("patch"), Some("folder")]);
+}
+
 /// A custom map's tables are its data set's (`Custom_V1`), the map's own
 /// file over them, a file the set hasn't the game's.
 #[test]

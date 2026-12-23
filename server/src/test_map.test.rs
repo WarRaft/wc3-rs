@@ -109,6 +109,19 @@ fn the_classic_game_run_by_wc3_run() {
         let l = launch_with(&project, &game, windows, macos, &home, run()).unwrap();
         assert_eq!((l.program.as_str(), l.args), ("wc3", vec!["run".into(), exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
     }
+    // With UjAPI: only when asked, its files beside the program's folder.
+    let own = dir.join("extension/bin/wc3").to_string_lossy().into_owned();
+    let with = |project: &Project| launch_with(project, &game, false, true, &home, Some(vec![own.clone(), "run".into()]));
+    let (uj, issues) = crate::project::load(&dir, &format!("{src}[test]\nujapi=1\n"));
+    assert!(issues.iter().all(|i| i.level != parser_rs::Level::Error), "{issues:?}");
+    if std::env::var_os("WC3_UJAPI").is_none() {
+        assert!(with(&uj).unwrap_err().contains("no UjAPI"));
+        let dll = dir.join("extension/ujapi/UjAPI.dll");
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, b"").unwrap();
+        assert_eq!(with(&uj).unwrap().args, ["run", &exe, "-loadfile", TEST_MAP, "-mod", &dll.to_string_lossy(), "-window"]);
+    }
+    assert!(!with(&project).unwrap().args.contains(&"-mod".to_string()));
     // With no War3.exe too.
     std::fs::remove_file(game.join("War3.exe")).unwrap();
     assert!(game_folder(&project).is_some());
