@@ -2065,4 +2065,13 @@ fn doodads_go_up_and_down_with_the_ground_under_them() {
     assert!((z(&s) - was).abs() < 0.01 && (ground(&s) - was).abs() < 0.01);
     s.undo(true);
     assert!((z(&s) - ground(&s)).abs() < 0.01);
+    // A height given fixes it (the game keeps it then, else it puts the
+    // doodad on the ground); the ground raised under it leaves it there.
+    let flags = |s: &Session| s.placed.doodads.as_ref().unwrap().doodads[0].flags;
+    assert_eq!(flags(&s), 2);
+    s.thing_set(&[(0, 0)], "z", 0.0);
+    assert_eq!(flags(&s), 6);
+    raise(&mut s, true);
+    s.stroke_end();
+    assert_eq!(z(&s), 0.0);
 }

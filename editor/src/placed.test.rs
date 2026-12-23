@@ -61,7 +61,9 @@ fn doodads_and_units_with_their_models_and_what_a_ray_meets() {
     };
     let mut rock = doodad(b"LTrc", 256.0, 128.0);
     rock.placement.variation = 1;
+    // Its height fixed: without the flag the game puts it on the ground.
     rock.placement.z = 64.0;
+    rock.flags = 2 | crate::placed::FIXED_Z;
     let doo = doo_rs::Doodads {
         version: 8,
         subversion: 11,
@@ -82,7 +84,7 @@ fn doodads_and_units_with_their_models_and_what_a_ray_meets() {
     let o = Objects::load(&game, &types, &draw);
     assert_eq!(o.notes, ["Not drawn, types the game's tables and the map's object data don't have: XXXX"]);
     assert_eq!(o.models.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(), ["Doodads\\Rock\\Rock1.mdx", "Units\\Footman.mdx"]);
-    // The rock: at (2, 1) cells, 0.5 up, tinted by its
+    // The rock: at (2, 1) cells, 0.5 up (its z), tinted by its
     // variation's vertR (its number one more than the variation); its texture decoded.
     let rock = &o.models[0].instances;
     assert_eq!(&rock[..4], [2.0, 1.0, 0.5, 0.0]);

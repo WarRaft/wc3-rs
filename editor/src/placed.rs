@@ -248,6 +248,10 @@ struct Place {
     replaceable: Option<(u32, String)>,
     world: [f32; 3],
     on_ground: bool,
+    /// A doodad or destructable without the "fixed height" flag (4): the
+    /// game puts it on the ground, whatever z the file has (tried in it:
+    /// on a hill, in a hollow under water, one z 300 over flat ground).
+    on_terrain: bool,
     angle: f32,
     scale: [f32; 3],
     tint: [f32; 3],
@@ -418,6 +422,7 @@ impl Objects {
                 replaceable: found.replaceable,
                 world: [p.x, p.y, p.z],
                 on_ground: false,
+                on_terrain: d.flags & FIXED_Z == 0,
                 angle: p.angle,
                 scale,
                 tint,
@@ -443,6 +448,7 @@ impl Objects {
                     replaceable: None,
                     world: [p.x, p.y, p.z],
                     on_ground: true,
+                    on_terrain: false,
                     angle: p.angle,
                     scale: [1.0; 3],
                     tint: [1.0; 3],
@@ -467,6 +473,7 @@ impl Objects {
                     replaceable: None,
                     world: [p.x, p.y, p.z],
                     on_ground: true,
+                    on_terrain: false,
                     angle: p.angle,
                     scale: [art.scale(r.kind); 3],
                     tint: [1.0; 3],
@@ -493,6 +500,7 @@ impl Objects {
                 replaceable: None,
                 world: [p.x, p.y, p.z],
                 on_ground: true,
+                on_terrain: false,
                 angle: p.angle,
                 scale: [scale; 3],
                 tint,
@@ -533,7 +541,14 @@ impl Objects {
                 })
             });
             let [x, y] = [(place.world[0] - draw.offset[0]) / 128.0, (place.world[1] - draw.offset[1]) / 128.0];
-            let z = if place.on_ground { self.standing_at(draw, x, y) } else { place.world[2] / 128.0 };
+            let z = if place.on_ground {
+                self.standing_at(draw, x, y)
+            } else if place.on_terrain {
+                // The ground's, under the water.
+                terrain_at(draw, x, y)
+            } else {
+                place.world[2] / 128.0
+            };
             let team = match place.player {
                 Some(player) => *self.colors.entry(player).or_insert_with(|| {
                     crate::textures::average(game, &format!("ReplaceableTextures\\TeamColor\\TeamColor{player:02}.blp"))
@@ -1210,6 +1225,10 @@ fn triangles_hit(m: &Model, textures: Option<&[Texture]>, posed: Option<&Posed>,
 
 /// The kinds by their code in an instance.
 pub const PLACED_CODES: [Kind; 4] = [Kind::Doodad, Kind::Destructable, Kind::Unit, Kind::Item];
+
+/// A doodad's flag: its z is its height (else the game puts it on the
+/// ground).
+pub const FIXED_Z: u8 = 4;
 
 /// The ground's height (or the water's, over it) at `(x, y)` cells,
 /// between its corners.

@@ -1114,7 +1114,7 @@ impl Session {
                 self.terrain_stroke = true;
                 let mut out = self.terrain_msgs(false);
                 // Raised or lowered with the ground under them (as World
-                // Editor's and HiveWE's), their height over it kept.
+                // Editor's and HiveWE's): those the game puts on the ground.
                 self.doodads_follow(&near);
                 // What stands on the ground stands on it as it is now.
                 out.extend(self.place_objects());
@@ -1148,7 +1148,12 @@ impl Session {
         let moved: Vec<(usize, f32)> = near
             .iter()
             .filter_map(|&(i, was)| {
-                let p = &self.placed.doodads.as_ref()?.doodads.get(i)?.placement;
+                let d = self.placed.doodads.as_ref()?.doodads.get(i)?;
+                // A fixed height stays, as in the game.
+                if d.flags & crate::placed::FIXED_Z != 0 {
+                    return None;
+                }
+                let p = &d.placement;
                 let by = self.ground_z(p.x, p.y)? - was;
                 (by.abs() > 0.001).then_some((i, by))
             })
@@ -3672,11 +3677,22 @@ impl Session {
             let from = self.placed.doodads.as_ref().map_or(0, |d| d.doodads.len()) as u32;
             stroke.made.extend(from..from + made.len() as u32);
         }
+        // On something (a bridge, a wall) or lifted: its height fixed, as
+        // the game puts one without the flag on the ground.
+        let fixed: Vec<bool> = made.iter().map(|p| file == 0 && self.off_ground(p.x, p.y, p.z)).collect();
         let put = |files: &mut crate::placed::Files| {
             if file == 0 {
                 let list = &mut files.doodads.as_mut().unwrap().doodads;
                 let number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
-                list.extend(made.into_iter().zip(number..).map(|(placement, number)| doo_rs::Doodad { placement, flags: 2, life: 100, item_table: -1, item_sets: Vec::new(), number, reforged: Default::default() }));
+                list.extend(made.into_iter().zip(fixed).zip(number..).map(|((placement, fixed), number)| doo_rs::Doodad {
+                    placement,
+                    flags: if fixed { 2 | crate::placed::FIXED_Z } else { 2 },
+                    life: 100,
+                    item_table: -1,
+                    item_sets: Vec::new(),
+                    number,
+                    reforged: Default::default(),
+                }));
             } else {
                 let list = &mut files.units.as_mut().unwrap().units;
                 let number = list.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
@@ -4015,6 +4031,15 @@ impl Session {
         let lift = p.z - on.unwrap_or(p.z);
         // The file's rounding, not a height.
         if lift.abs() < 0.01 { 0.0 } else { lift }
+    }
+
+    /// Is height `z` at `(x, y)` neither the ground's nor the water's
+    /// over it (a doodad there needs its height fixed)?
+    fn off_ground(&self, x: f32, y: f32, z: f32) -> bool {
+        let Some(d) = self.drawn.as_ref() else { return false };
+        let (cx, cy) = ((x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0);
+        let terrain = crate::placed::terrain_at(d, cx, cy) * 128.0;
+        (z - terrain).abs() > 0.5 && self.ground_z(x, y).is_none_or(|g| (z - g).abs() > 0.5)
     }
 
     /// The ground's height at `(x, y)` (the game's units).
@@ -4594,7 +4619,7 @@ impl Session {
         let types = self.types.as_ref();
         if file == 0 {
             let d = &self.placed.doodads.as_ref()?.doodads[i];
-            out.extend([("variation", d.placement.variation as f32), ("state", d.flags as f32)]);
+            out.extend([("variation", d.placement.variation as f32), ("state", (d.flags & !crate::placed::FIXED_Z) as f32)]);
             if types.is_some_and(|t| t.has(w3abdhqtu_rs::Kind::Destructable, &id)) {
                 out.extend([("life", d.life as f32), ("item_table", d.item_table as f32)]);
             }
@@ -4960,7 +4985,14 @@ fn set_field(files: &mut crate::placed::Files, file: u8, index: u32, field: &str
     match field {
         "x" => p.x = value,
         "y" => p.y = value,
-        "z" => p.z = value,
+        "z" => {
+            p.z = value;
+            // A height given: kept in the game (without the flag it puts
+            // a doodad on the ground).
+            if file == 0 {
+                files.doodads.as_mut().unwrap().doodads[i].flags |= crate::placed::FIXED_Z;
+            }
+        }
         "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
         "scale" | "scale_xyz" => p.scale = [value; 3],
         "scale_x" => p.scale[0] = value,
@@ -4970,7 +5002,8 @@ fn set_field(files: &mut crate::placed::Files, file: u8, index: u32, field: &str
         _ if file == 0 => {
             let d = &mut files.doodads.as_mut().unwrap().doodads[i];
             match field {
-                "state" => d.flags = value as u8,
+                // (The height fixed or not kept: its z says it.)
+                "state" => d.flags = value as u8 | (d.flags & crate::placed::FIXED_Z),
                 "item_table" => d.item_table = value as i32,
                 _ => d.life = value as u8,
             }
