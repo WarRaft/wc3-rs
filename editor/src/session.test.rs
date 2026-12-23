@@ -2038,3 +2038,31 @@ fn a_destructable_scaled_all_ways_alike() {
     s.thing_set(&all, "scale", 0.5);
     assert_eq!(scales(&s), [[1.0, 1.0, 4.0], [0.5; 3], [0.5; 3]]);
 }
+
+#[test]
+fn doodads_go_up_and_down_with_the_ground_under_them() {
+    use crate::session::Random;
+    let dir = TestDir::new("session-doodad-ground");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "fixedRot", "minScale", "maxScale", "pathTex", "defScale", "canPlaceRandScale"], &["LTrc", "Doodads\\Rock", "1", "-1", "1", "1", "", "1", "0"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Random::default(), [1.0, 0.5, 10.0], [0.0, 0.0, -1.0]);
+    s.stroke_end();
+    let z = |s: &Session| s.placed.doodads.as_ref().unwrap().doodads[0].placement.z;
+    let ground = |s: &Session| { let p = &s.placed.doodads.as_ref().unwrap().doodads[0].placement; s.ground_z(p.x, p.y).unwrap() };
+    let was = z(&s);
+    assert!((was - ground(&s)).abs() < 0.01);
+    // Raised with the ground: on it still (the game puts it at its z).
+    raise(&mut s, true);
+    raise(&mut s, false);
+    s.stroke_end();
+    assert!(z(&s) > was + 100.0, "{} {was}", z(&s));
+    assert!((z(&s) - ground(&s)).abs() < 0.01, "{} {}", z(&s), ground(&s));
+    // One undo: the ground and the doodad as they were.
+    s.undo(false);
+    assert!((z(&s) - was).abs() < 0.01 && (ground(&s) - was).abs() < 0.01);
+    s.undo(true);
+    assert!((z(&s) - ground(&s)).abs() < 0.01);
+}

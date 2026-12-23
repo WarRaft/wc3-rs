@@ -1100,6 +1100,10 @@ impl Session {
             }
             return vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(String::new()))];
         }
+        // The doodads near the brush (and its mirrors) and the ground
+        // under each, to move them with it.
+        let spots: Vec<(f32, f32)> = std::iter::once((x, y)).chain(crate::symmetry::images(&self.symmetry, x, y).into_iter().map(|(p, _)| p)).collect();
+        let near = self.doodads_near(&spots, brush.size / 2.0 + 1.0);
         match self.edits.apply(&mut self.terrain, x, y, brush, start) {
             Ok(()) => {
                 // The symmetry's mirrors, in the same stroke (a copy isn't
@@ -1109,12 +1113,53 @@ impl Session {
                 }
                 self.terrain_stroke = true;
                 let mut out = self.terrain_msgs(false);
+                // Raised or lowered with the ground under them (as World
+                // Editor's and HiveWE's), their height over it kept.
+                self.doodads_follow(&near);
                 // What stands on the ground stands on it as it is now.
                 out.extend(self.place_objects());
                 out.push(ServerMsg::State(self.state(String::new())));
                 out
             }
             Err(message) => vec![ServerMsg::State(self.state(message))],
+        }
+    }
+
+    /// The doodads within `reach` cells of one of `spots` (cells), each
+    /// with the ground's height under it now.
+    fn doodads_near(&self, spots: &[(f32, f32)], reach: f32) -> Vec<(usize, f32)> {
+        let (Some(d), Some(doodads)) = (self.drawn.as_ref(), self.placed.doodads.as_ref()) else { return Vec::new() };
+        doodads
+            .doodads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| {
+                let p = &o.placement;
+                let (cx, cy) = ((p.x - d.offset[0]) / 128.0, (p.y - d.offset[1]) / 128.0);
+                let near = spots.iter().any(|&(x, y)| (cx - x).abs() <= reach && (cy - y).abs() <= reach);
+                near.then(|| Some((i, self.ground_z(p.x, p.y)?))).flatten()
+            })
+            .collect()
+    }
+
+    /// The doodads of `near` moved by as much as the ground under each
+    /// has (the stroke undoes it with the terrain).
+    fn doodads_follow(&mut self, near: &[(usize, f32)]) {
+        let moved: Vec<(usize, f32)> = near
+            .iter()
+            .filter_map(|&(i, was)| {
+                let p = &self.placed.doodads.as_ref()?.doodads.get(i)?.placement;
+                let by = self.ground_z(p.x, p.y)? - was;
+                (by.abs() > 0.001).then_some((i, by))
+            })
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let Some(doodads) = self.placed.doodads.as_mut() else { return };
+        self.edits.stroke_doodads(&doodads.doodads);
+        for (i, by) in moved {
+            doodads.doodads[i].placement.z += by;
         }
     }
 

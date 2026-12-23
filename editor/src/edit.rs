@@ -667,6 +667,18 @@ impl Edits {
         self.generation += 1;
     }
 
+    /// The doodads as they were before the stroke going on moved them
+    /// (with the ground under them): undone with it. Only the first
+    /// call of a stroke counts (later ones are the stroke's own moves).
+    pub fn stroke_doodads(&mut self, before: &[doo_rs::Doodad]) {
+        let Some(stroke) = self.stroke.as_mut() else { return };
+        if let Snapshot::Terrain(..) = stroke.before {
+            let terrain = std::mem::replace(&mut stroke.before, Snapshot::Many(Vec::new()));
+            stroke.before = Snapshot::Many(vec![terrain, Snapshot::Doodads(before.to_vec())]);
+            self.dirty.doodads = true;
+        }
+    }
+
     /// The stroke done: it can be undone.
     pub fn end(&mut self) {
         if let Some(s) = self.stroke.take() {

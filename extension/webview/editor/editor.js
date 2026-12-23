@@ -157,7 +157,10 @@
         const dz = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0)
         if (dx || dy) camera.move(dx * speed, dy * speed)
         if (dz) camera.elevate(dz * speed)
-        camera.update()
+        // The ground being raised or lowered under it: the camera's height
+        // kept till the stroke's done (else it rises with the ground and
+        // the rest seems to sink); then on the ground, as the game's.
+        if (!stroke || isPathing(brush.tool) || dx || dy || dz) camera.update()
         draw(now)
         if (flicker) flickerFrame()
         drawMinimap()
