@@ -617,7 +617,7 @@ uglify=1
 | `[test]` | `build` | a build's name | what Test Map builds; the default without |
 | `[test]` | `game` | a path | Test Map's game folder; the last `[project] game` with `War3.exe` without |
 | `[test]` | `window` | `1`/`0` | `-window` (Reforged `-windowmode windowed`); default: a window on macOS/Linux, full screen on Windows |
-| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`), put in the package by `publish.sh` from `../UjAPI`, never in git; `WC3_UJAPI` a developer's folder |
+| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM; with a build of `script=as` its AngelScript module too, which runs the map's `war3map.as`. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`, `Modules/AngelScript.dll`), put in the package by `publish.sh` from `../UjAPI`, never in git; `WC3_UJAPI` a developer's folder |
 | `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: 1.26a by wc3-run) |
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |

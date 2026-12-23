@@ -137,6 +137,20 @@ fn ujapi_beside(program: &Path) -> Option<PathBuf> {
     std::env::var_os("WC3_UJAPI").map(PathBuf::from).into_iter().chain(shipped).map(|d| d.join("UjAPI.dll")).find(|f| f.is_file())
 }
 
+/// The mods a Test Map with UjAPI runs with: UjAPI.dll (`ujapi`) and, when
+/// a build of the project writes AngelScript, its module.
+fn ujapi_mods(project: &Project, ujapi: PathBuf) -> Result<Vec<PathBuf>, String> {
+    let mut mods = vec![ujapi];
+    if project.builds.iter().any(|b| b.script == wc3_build::jass::Script::AngelScript) {
+        let module = mods[0].with_file_name("Modules").join("AngelScript.dll");
+        if !module.is_file() {
+            return Err(format!("[build] script=as: no {}", module.display()));
+        }
+        mods.push(module);
+    }
+    Ok(mods)
+}
+
 /// The folder of the UjAPI this program has with it (its `UjAPI.mpq`: the
 /// natives' `common.j`), if it has.
 pub fn ujapi_folder() -> Option<PathBuf> {
@@ -223,8 +237,8 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         }
         let mut argv = run.ok_or("no wc3-run in this program (`wc3`, the VS Code extension's, has it): give its path in WC3_RUN")?;
         let ujapi = match project.test.ujapi {
-            true => Some(ujapi_beside(Path::new(&argv[0])).ok_or("[test] ujapi=1: this program has no UjAPI with it (WC3_UJAPI: its folder)")?),
-            false => None,
+            true => ujapi_mods(project, ujapi_beside(Path::new(&argv[0])).ok_or("[test] ujapi=1: this program has no UjAPI with it (WC3_UJAPI: its folder)")?)?,
+            false => Vec::new(),
         };
         argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
         argv.extend(ujapi.into_iter().flat_map(|f| ["-mod".into(), f.to_string_lossy().into_owned()]));

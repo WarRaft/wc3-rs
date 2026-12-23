@@ -120,6 +120,13 @@ fn the_classic_game_run_by_wc3_run() {
         std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
         std::fs::write(&dll, b"").unwrap();
         assert_eq!(with(&uj).unwrap().args, ["run", &exe, "-loadfile", TEST_MAP, "-mod", &dll.to_string_lossy(), "-window"]);
+        // A build in AngelScript: its module too.
+        let (script, _) = crate::project::load(&dir, &format!("{src}[build]\nscript=as\n[test]\nujapi=1\n"));
+        assert!(with(&script).unwrap_err().contains("AngelScript.dll"));
+        let module = dir.join("extension/ujapi/Modules/AngelScript.dll");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        std::fs::write(&module, b"").unwrap();
+        assert_eq!(with(&script).unwrap().args, ["run", &exe, "-loadfile", TEST_MAP, "-mod", &dll.to_string_lossy(), "-mod", &module.to_string_lossy(), "-window"]);
     }
     assert!(!with(&project).unwrap().args.contains(&"-mod".to_string()));
     // With no War3.exe too.
