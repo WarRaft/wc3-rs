@@ -1958,3 +1958,40 @@ kbd {
 .region-panel .symmetry-row button.on-area {
     color: var(--vscode-charts-green, #3c9);
 }
+
+/* The brush's window: left of the tools' (as wide as they are). */
+.brush-window {
+    width: 240px;
+    right: 240px;
+}
+
+.brush-window.by-wide {
+    right: 340px;
+}
+
+/* The variations, a square each: Random first, then a ground's cells (or a cliff's numbers). */
+.variations {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 2px;
+}
+
+.variations[hidden], .brush-window [hidden], .terrain-panel [hidden] {
+    display: none !important;
+}
+
+/* As the textures' squares: the same size, a row of them as long. */
+.variations button.variation {
+    padding: 0;
+    min-height: 32px;
+    border: 2px solid transparent;
+    line-height: 0;
+}
+
+.variations button.variation canvas {
+    width: 28px;
+}
+
+.variations button.variation.on {
+    border-color: var(--vscode-focusBorder, var(--vscode-button-background));
+}

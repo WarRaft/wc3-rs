@@ -159,21 +159,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <div class="history-head"><b>History</b><button id="history-close" class="window-close" data-tip="Close"><i class="fa-solid fa-xmark"></i></button></div>
   <div id="history-list" class="history-list"></div>
 </div>
-<div id="tools" class="tools" hidden>
-  <div class="tools-head"><b id="tools-head"></b><button type="button" id="brush-save" data-tip="Save brush" data-more="The tool and its settings kept under a name: a button on the strip, its number key"><i class="fa-solid fa-floppy-disk"></i> Save brush</button></div>
-  <div id="terrain-panel" class="terrain-panel" hidden>
-    <div class="pathing-head">Height</div>
-    <div id="terrain-height" class="terrain-tools"></div>
-    <div class="pathing-head">Cliffs and water</div>
-    <div id="terrain-cliffs" class="terrain-tools"></div>
-    <select id="cliff-types" hidden aria-label="Cliff type"></select>
-    <div class="pathing-head">Texture</div>
-    <div id="terrain-texture" class="terrain-tools"></div>
-    <div id="textures" class="textures" hidden></div>
-    <label id="variation-label" hidden>Variation <select id="variation"></select></label>
-    <div class="pathing-head">Other</div>
-    <div id="terrain-other" class="terrain-tools"></div>
-    <div class="pathing-head">Brush</div>
+<div id="brush-window" class="tools brush-window" hidden>
+  <div class="tools-head"><b>Brush</b><button type="button" id="brush-save" data-tip="Save brush" data-more="The tool and its settings kept under a name: a button on the strip, its number key"><i class="fa-solid fa-floppy-disk"></i> Save brush</button></div>
+  <div id="brush-settings" class="terrain-panel">
     <div id="terrain-sizes" class="pathing-sizes">
       <button type="button" data-size="1">1</button>
       <button type="button" data-size="2">2</button>
@@ -182,32 +170,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <button type="button" data-size="8">8</button>
       <button type="button" data-size="12">12</button>
     </div>
-    <div class="pathing-size-row">
+    <div id="terrain-size-row" class="pathing-size-row">
       <input id="size-num" type="number" min="1" max="32" step="1" aria-label="Brush size">
       <input id="size" type="range" min="1" max="32" step="1" aria-label="Brush size slider">
     </div>
-    <div id="terrain-shapes" class="pathing-shapes">
-      <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
-      <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
-      <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
-      <button type="button" data-shape="mask" data-tip="Drawn" data-more="A shape drawn by cells (below): a click or drag paints, on a painted cell clears"><i class="fa-solid fa-table-cells"></i></button>
-    </div>
-    <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
-  </div>
-  <div id="pathing-panel" class="pathing-panel" hidden>
-    <div class="pathing-head">Brush Operation Type</div>
-    <div id="pathing-ops" class="pathing-ops">
-      <button type="button" data-op="pathingReplace" data-tip="Replace" data-more="Replaces the existing pathing when the brush is used">Replace</button>
-      <button type="button" data-op="pathingOn" data-tip="Add" data-more="Adds to the existing pathing any brush types selected">Add</button>
-      <button type="button" data-op="pathingOff" data-tip="Remove" data-more="Removes from the existing pathing all brush types selected">Remove</button>
-    </div>
-    <div class="pathing-head">Brush Type</div>
-    <div id="pathing-flags" class="pathing-types">
-      <button type="button" class="pathing-type pathing-walk" data-flag="2" data-tip="Unwalkable" data-more="Applies no walking (red)"><span class="pathing-icon"><i class="fa-solid fa-person-walking"></i></span><span>Walk</span></button>
-      <button type="button" class="pathing-type pathing-fly" data-flag="4" data-tip="Unflyable" data-more="Applies no flying (green)"><span class="pathing-icon"><i class="fa-solid fa-feather"></i></span><span>Fly</span></button>
-      <button type="button" class="pathing-type pathing-build" data-flag="8" data-tip="Unbuildable" data-more="Applies no building (blue)"><span class="pathing-icon"><i class="fa-solid fa-house"></i></span><span>Build</span></button>
-    </div>
-    <div class="pathing-head">Brush</div>
     <div id="pathing-sizes" class="pathing-sizes">
       <button type="button" data-size="1">1</button>
       <button type="button" data-size="3">3</button>
@@ -216,20 +182,56 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <button type="button" data-size="9">9</button>
       <button type="button" data-size="11">11</button>
     </div>
-    <div class="pathing-size-row">
+    <div id="pathing-size-row" class="pathing-size-row">
       <input id="pathing-size-num" type="number" min="1" max="64" step="1" aria-label="Pathing brush size">
       <input id="pathing-size" type="range" min="1" max="64" step="1" aria-label="Pathing brush size slider">
     </div>
-    <div id="pathing-shapes" class="pathing-shapes">
+    <div id="brush-shapes" class="pathing-shapes">
       <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
       <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
       <button type="button" data-shape="diamond" data-tip="Diamond"><span class="shape-glyph shape-diamond"></span></button>
       <button type="button" data-shape="mask" data-tip="Drawn" data-more="A shape drawn by cells (below): a click or drag paints, on a painted cell clears"><i class="fa-solid fa-table-cells"></i></button>
     </div>
+    <label id="strength-label">Strength <span id="strength-value"></span><input id="strength" type="range" min="0.05" max="1" step="0.05"></label>
+    <div id="mask-panel" class="terrain-panel mask-panel" hidden>
+      <div class="pathing-head">The shape, by cells (north up)</div>
+      <div class="mask-row"><label>Cells <select id="mask-n"></select></label><button type="button" id="mask-clear">Clear</button><button type="button" id="mask-fill">Fill</button><button type="button" id="mask-invert">Invert</button></div>
+      <canvas id="mask-grid" class="mask-grid" width="256" height="256"></canvas>
+    </div>
+  </div>
+  <span id="brush-none" class="region-bounds">The tool picked lays no brush</span>
+  <div class="region-panel brush-panel">
+    <div class="pathing-head">Brushes saved</div>
+    <div id="brush-list" class="group-list"></div>
+    <span id="brush-hint" class="region-bounds"></span>
+  </div>
+</div>
+<div id="tools" class="tools" hidden>
+  <div class="tools-head"><b id="tools-head"></b></div>
+  <div id="terrain-panel" class="terrain-panel" hidden>
+    <div class="pathing-head">Height</div>
+    <div id="terrain-height" class="terrain-tools"></div>
+    <div class="pathing-head">Cliffs and water</div>
+    <div id="terrain-cliffs" class="terrain-tools"></div>
+    <select id="cliff-types" hidden aria-label="Cliff type"></select>
+    <div id="cliff-variations" class="variations" hidden></div>
+    <div class="pathing-head">Other</div>
+    <div id="terrain-other" class="terrain-tools"></div>
+    <div class="pathing-head">Pathing</div>
+    <div id="terrain-pathing" class="terrain-tools"></div>
+    <div id="pathing-flags" class="pathing-types" hidden>
+      <button type="button" class="pathing-type pathing-walk" data-flag="2" data-tip="Unwalkable" data-more="Applies no walking (red)"><span class="pathing-icon"><i class="fa-solid fa-person-walking"></i></span><span>Walk</span></button>
+      <button type="button" class="pathing-type pathing-fly" data-flag="4" data-tip="Unflyable" data-more="Applies no flying (green)"><span class="pathing-icon"><i class="fa-solid fa-feather"></i></span><span>Fly</span></button>
+      <button type="button" class="pathing-type pathing-build" data-flag="8" data-tip="Unbuildable" data-more="Applies no building (blue)"><span class="pathing-icon"><i class="fa-solid fa-house"></i></span><span>Build</span></button>
+    </div>
     <div class="pathing-files">
       <button type="button" id="pathing-import" data-tip="Import Pathing" data-more="Read pathing from a PNG, TGA or BMP picture (red no walking, green no flying, blue no building) or war3map.wpm"><i class="fa-solid fa-file-import"></i> Import…</button>
       <button type="button" id="pathing-export" data-tip="Export Pathing" data-more="Save war3map.wpm as a PNG picture"><i class="fa-solid fa-file-export"></i> Export…</button>
     </div>
+    <div class="pathing-head">Texture</div>
+    <div id="terrain-texture" class="terrain-tools"></div>
+    <div id="textures" class="textures" hidden></div>
+    <div id="texture-variations" class="variations" hidden></div>
   </div>
   <div id="region-panel" class="region-panel" hidden>
     <input id="region-name" type="text" placeholder="Region's name" disabled>
@@ -297,16 +299,6 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="object-list" class="object-list"></div>
     <button id="object-hidden" class="object-hidden" hidden></button>
   </div>
-  <div id="mask-panel" class="terrain-panel mask-panel" hidden>
-    <div class="pathing-head">The shape, by cells (north up)</div>
-    <div class="mask-row"><label>Cells <select id="mask-n"></select></label><button type="button" id="mask-clear">Clear</button><button type="button" id="mask-fill">Fill</button><button type="button" id="mask-invert">Invert</button></div>
-    <canvas id="mask-grid" class="mask-grid" width="256" height="256"></canvas>
-  </div>
-  <div class="region-panel brush-panel">
-    <div class="pathing-head">Brushes saved</div>
-    <div id="brush-list" class="group-list"></div>
-    <span id="brush-hint" class="region-bounds"></span>
-  </div>
   <div id="used-by" class="used-by" hidden></div>
 </div>
 <div id="map-panel" class="map-panel" hidden></div>
@@ -326,7 +318,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   <dl class="help-keys">
     <dt class="help-part">Tools (the strip under the bar; World Editor's keys)</dt><dd class="help-part"></dd>
     <dt>Space, Esc</dt><dd>Select (Esc: from any tool)</dd>
-    <dt>T, the mountain</dt><dd>The terrain's window, as World Editor's palette: height (raise, lower, plateau, smooth, noise, ripple), cliffs and water, textures, blight and boundary, the brush's size (its buttons, number, slider) and shape; the tool used last picked</dd>
+    <dt>The brush</dt><dd>The brush's window (the button after Select's), left of the tools': its size (its buttons, number, slider), shape and strength, a shape drawn by cells, the brushes saved</dd>
+    <dt>T, the mountain</dt><dd>The terrain's window, as World Editor's palette: height (raise, lower, plateau, smooth, noise, ripple), cliffs and water, blight and boundary, the pathing (replace, add, remove; walk, fly, build), textures last, each variation a square (Random first); the tool used last picked</dd>
     <dt>D / U</dt><dd>Place doodads / units (destructables and items: their buttons)</dd>
     <dt>R / M / F5</dt><dd>Regions / Cameras / Sounds</dd>
     <dt>A</dt><dd>The palette (the tool's settings) shown or hidden; a tool picked on the strip shows it</dd>

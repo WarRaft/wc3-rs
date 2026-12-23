@@ -3115,8 +3115,18 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   a slider, shape buttons). A stroke laid along the way the mouse went (a
   step a quarter of the brush on, toward the mouse, the rest when the
   button is let go), the 50 ms tick laying it again where the mouse stays.
+- **The brush's window** (e2e `brush-window`): the button after Select's
+  opens it left of the tools' window (`show.brushWindow`, kept with the
+  view; shown while the tools' is): the size (the terrain's or the
+  pathing's buttons, number, slider), shape, strength, the shape drawn by
+  cells, Save brush and the brushes saved. The pathing tool left the strip:
+  Replace, Add, Remove are the terrain window's (a Pathing part, Walk, Fly,
+  Build under them while one's picked, Import/Export); the textures its
+  last part, each variation a square, Random first (a ground's: the cell
+  of its texture that variation shows, `PaletteEntry::variations`, 18 of
+  24 px by `terrain::variation`; a cliff's 8 numbers).
 - **A brush drawn by cells** (e2e `mask-brush`): the fourth shape, a grid
-  of 1 to 16 cells across painted in the terrain window, stretched over the
+  of 1 to 16 cells across painted in the brush's window, stretched over the
   brush's size (`Shape::Mask`, `Brush::mask`, rows from the south; on the
   wire `u8` n and n × n bytes); its cells laid alike, no falloff (`Brush::reach`);
   the pathing brush stretches it over its n by n cells; shown on the ground

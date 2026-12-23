@@ -1063,7 +1063,10 @@ impl Session {
             .iter()
             .map(|g| {
                 let full = g.first + 15.min(g.count.saturating_sub(1));
-                PaletteEntry { id: g.id.clone(), name: self.names.ground.get(&g.id).cloned().unwrap_or_else(|| g.id.clone()), icon: crate::textures::icon(&layers, full, 32) }
+                // A variation's picture: the cell a whole tile of it shows (as the terrain draws it).
+                let cell = |v: u8| g.first + crate::terrain::variation(g.extended, v).min(g.count.saturating_sub(1));
+                let variations = (0..18).map(|v| crate::textures::icon(&layers, cell(v), 24)).collect();
+                PaletteEntry { id: g.id.clone(), name: self.names.ground.get(&g.id).cloned().unwrap_or_else(|| g.id.clone()), icon: crate::textures::icon(&layers, full, 32), variations }
             })
             .collect();
         let cliffs = self
@@ -1072,7 +1075,7 @@ impl Session {
             .iter()
             .map(|c| {
                 let id = c.to_string();
-                PaletteEntry { name: self.names.cliffs.get(&id).cloned().unwrap_or_else(|| id.clone()), id, icon: Default::default() }
+                PaletteEntry { name: self.names.cliffs.get(&id).cloned().unwrap_or_else(|| id.clone()), id, icon: Default::default(), variations: Vec::new() }
             })
             .collect();
         PaletteMsg { grounds, cliffs }

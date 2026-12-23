@@ -618,11 +618,16 @@
             {tool: 'boundaryOn', icon: 'border-all', label: 'Boundary +', more: 'The map\'s boundary laid: no walking, no building'},
             {tool: 'boundaryOff', icon: 'border-none', label: 'Boundary −'},
         ],
+        // The pathing map (war3map.wpm) by a brush, its kinds (Walk, Fly, Build) under them.
+        'terrain-pathing': [
+            {tool: 'pathingReplace', icon: 'right-left', label: 'Replace', more: 'The pathing: the kinds picked below laid, the others taken away'},
+            {tool: 'pathingOn', icon: 'plus', label: 'Add', more: 'The kinds picked below added to the pathing'},
+            {tool: 'pathingOff', icon: 'eraser', label: 'Remove', more: 'The kinds picked below taken from the pathing'},
+        ],
     }
     const TOOL_STRIP = [
         [{tool: 'select', icon: 'arrow-pointer', label: 'Select', key: 'Space, Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
-        [{tool: 'terrain', icon: 'mountain', label: 'Terrain', key: 'T', more: 'The terrain\'s window: height, cliffs and water, textures, blight and boundary; the brush\'s size and shape'}],
-        [{tool: 'pathing', icon: 'shoe-prints', label: 'Pathing', more: 'The pathing map (war3map.wpm) by a brush: no walking, flying, building'}],
+        [{tool: 'terrain', icon: 'mountain', label: 'Terrain', key: 'T', more: 'The terrain\'s window: height, cliffs and water, blight and boundary, the pathing, textures'}],
         [
             {tool: 'place', kind: 2, icon: 'person', label: 'Units', key: 'U', more: 'Place units of the palette (start locations too), for the player picked'},
             {tool: 'place', kind: 3, icon: 'gem', label: 'Items', more: 'Place items'},
@@ -659,13 +664,64 @@
     let lastPathing = null
     /** The tools that set a variation, and how many each has: the ground's 18, a cliff's 8. */
     const variations = tool => tool === 'texture' ? 18 : ['cliffUp', 'cliffDown', 'shallowWater', 'deepWater'].includes(tool) ? 8 : 0
+    /** The palette's grounds by id (their variations' pictures). */
+    let paletteGrounds = new Map()
+    /** A picture (RGBA) on a canvas. */
+    const iconCanvas = icon => {
+        const c = document.createElement('canvas')
+        c.width = icon.width
+        c.height = icon.height
+        c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(icon.rgba.buffer, icon.rgba.byteOffset, icon.rgba.byteLength), icon.width, icon.height), 0, 0)
+        return c
+    }
+    // The variations a square each, Random first: the ground's under the
+    // textures (each its cell of the texture), a cliff's under the cliff types.
+    function showVariations() {
+        const n = variations(brush.tool)
+        if (n && brush.variation >= n) brush.variation = -1
+        const ground = brush.tool === 'texture' ? paletteGrounds.get(brush.texture) : null
+        for (const [id, on] of [['texture-variations', brush.tool === 'texture'], ['cliff-variations', n > 0 && brush.tool !== 'texture']]) {
+            const box = $(id)
+            box.hidden = !on
+            if (!on) continue
+            const key = `${n} ${ground?.id ?? ''} ${ground?.variations?.length ?? 0}`
+            if (box.dataset.key !== key) {
+                box.dataset.key = key
+                box.replaceChildren(...[-1, ...Array.from({length: n}, (_, i) => i)].map(v => {
+                    const b = document.createElement('button')
+                    b.type = 'button'
+                    b.className = 'variation'
+                    b.dataset.variation = v
+                    b.dataset.tip = v < 0 ? 'Random' : `Variation ${v}`
+                    const icon = v >= 0 && ground?.variations?.[v]
+                    if (v < 0) b.innerHTML = '<i class="fa-solid fa-shuffle"></i>'
+                    else if (icon?.width) b.append(iconCanvas(icon))
+                    else b.textContent = String(v)
+                    b.onclick = () => {
+                        brush.variation = v
+                        keep()
+                        showTools()
+                    }
+                    return b
+                }))
+            }
+            for (const b of box.children) b.classList.toggle('on', Number(b.dataset.variation) === brush.variation)
+        }
+    }
+    // The brush's window: beside the tools' (to its left), while they're open.
+    function showBrushWindow() {
+        const on = show.brushWindow !== false && !tools.hidden
+        $('brush-window').hidden = !on
+        $('brush-window').classList.toggle('by-wide', tools.classList.contains('wide'))
+        $('brush-open')?.classList.toggle('on', on)
+    }
     const keep = () => vscode.setState({...(vscode.getState() ?? {}), brush})
     const tools = $('tools')
     function showTools() {
         const pathing = isPathing(brush.tool)
         for (const b of document.querySelectorAll('#tool-strip [data-tool], #terrain-panel [data-tool]')) {
             const t = b.dataset.tool
-            b.classList.toggle('on', t === 'pathing' ? pathing : t === 'terrain' ? TERRAIN_TOOLS.includes(brush.tool) : t === brush.tool && (b.dataset.kind === undefined || Number(b.dataset.kind) === placing.kind))
+            b.classList.toggle('on', t === 'terrain' ? TERRAIN_TOOLS.includes(brush.tool) : t === brush.tool && (b.dataset.kind === undefined || Number(b.dataset.kind) === placing.kind))
         }
         const terrainTool = TERRAIN_TOOLS.includes(brush.tool)
         $('terrain-panel').hidden = !terrainTool
@@ -677,23 +733,16 @@
         if (brush.tool !== 'select') dropStamp()
         // (Not before the page's state is all declared.)
         if (usedByReady) askGhost()
-        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, shape: brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden})
         $('textures').hidden = brush.tool !== 'texture'
         $('cliff-types').hidden = !brush.tool.startsWith('cliff')
-        const n = variations(brush.tool)
-        $('variation-label').hidden = n === 0
-        if (n && $('variation').options.length !== n + 1) {
-            $('variation').replaceChildren(
-                Object.assign(document.createElement('option'), {value: -1, textContent: 'Random'}),
-                ...Array.from({length: n}, (_, i) => Object.assign(document.createElement('option'), {value: i, textContent: String(i)})))
-        }
-        if (n) {
-            // A number past this tool's: at random.
-            if (brush.variation >= n) brush.variation = -1
-            $('variation').value = String(brush.variation)
-        }
+        showVariations()
         $('objects-palette').hidden = brush.tool !== 'place'
-        $('pathing-panel').hidden = !pathing
+        $('pathing-flags').hidden = !pathing
+        $('brush-settings').hidden = NO_BRUSH.includes(brush.tool)
+        $('brush-none').hidden = !NO_BRUSH.includes(brush.tool)
+        for (const id of ['terrain-sizes', 'terrain-size-row']) $(id).hidden = pathing
+        for (const id of ['pathing-sizes', 'pathing-size-row']) $(id).hidden = !pathing
+        showBrushWindow()
         $('region-panel').hidden = brush.tool !== 'regions'
         $('symmetry-panel').hidden = brush.tool !== 'symmetry'
         $('camera-panel').hidden = brush.tool !== 'cameras'
@@ -702,13 +751,11 @@
         // (Not before the page's state is all declared: its first showing.)
         if (usedByReady) refreshUsedBy()
         for (const b of $('terrain-sizes').children) b.classList.toggle('on', Number(b.dataset.size) === brush.size)
-        for (const b of $('terrain-shapes').children) b.classList.toggle('on', b.dataset.shape === brush.shape)
+        for (const b of $('brush-shapes').children) b.classList.toggle('on', b.dataset.shape === brush.shape)
         if (document.activeElement !== $('size-num')) $('size-num').value = String(brush.size)
         $('strength-label').hidden = NO_BRUSH.includes(brush.tool) || pathing || ['ramp', 'cliffUp', 'cliffDown', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff'].includes(brush.tool)
-        for (const b of $('pathing-ops').querySelectorAll('[data-op]')) b.classList.toggle('on', b.dataset.op === brush.tool)
         for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) b.classList.toggle('on', (brush.flags & Number(b.dataset.flag)) !== 0)
         for (const b of $('pathing-sizes').querySelectorAll('[data-size]')) b.classList.toggle('on', Number(b.dataset.size) === brush.pathingSize)
-        for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) b.classList.toggle('on', b.dataset.shape === brush.shape)
         $('mask-panel').hidden = brush.shape !== 'mask' || !(pathing || TERRAIN_TOOLS.includes(brush.tool))
         if (!$('mask-panel').hidden) drawMask()
         terrain?.setMask(brush.mask.n, brush.mask.cells)
@@ -737,11 +784,16 @@
             if (pathing) terrain.brush = [0, 0, 0, 0]
             else terrain.pathingBrush = [0, 0, 0, 0]
         }
+        // What's shown, for the tests: the windows, the variations' squares (with a picture).
+        const squares = [...document.querySelectorAll('.variations:not([hidden]) .variation')]
+        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, shape: brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden,
+            brushWindow: !$('brush-window').hidden, beside: !$('brush-window').hidden && $('brush-window').getBoundingClientRect().right <= tools.getBoundingClientRect().left, variations: squares.length, pictures: squares.filter(b => b.querySelector('canvas')).length, variation: brush.variation})
     }
     /** A tool picked (a place tool's `kind` with it): its panel shown, but Select's. */
     function pickTool(tool, kind) {
         if (tool === 'terrain') tool = brush.terrain || 'texture'
         brush.tool = tool === 'pathing' ? (brush.pathingOp || 'pathingReplace') : tool
+        if (isPathing(brush.tool)) brush.pathingOp = brush.tool
         if (kind !== undefined) {
             placing.kind = kind
             keepPlacing()
@@ -769,6 +821,25 @@
         }
         $('tool-strip').append(g)
     }
+    // The brush's window by the button after Select's: its size, shape,
+    // strength, the shape drawn, the brushes saved.
+    {
+        const b = document.createElement('button')
+        b.className = 'toggle'
+        b.id = 'brush-open'
+        b.dataset.tip = 'Brush'
+        b.dataset.more = 'The brush\'s window, beside the tools\': its size, shape and strength, a shape drawn by cells, the brushes saved'
+        b.setAttribute('aria-label', 'Brush')
+        b.innerHTML = '<i class="fa-solid fa-paintbrush"></i>'
+        b.onclick = () => {
+            const open = !$('brush-window').hidden
+            show.brushWindow = !open
+            if (!open && !toolsPanel.isOpen) toggle(toolsPanel)
+            keepView()
+            showTools()
+        }
+        $('tool-strip').querySelector('[data-tool="select"]').after(b)
+    }
     // The terrain's window, as World Editor's palette: its tools by part, each an icon and its name.
     for (const [id, list] of Object.entries(TERRAIN_GROUPS)) {
         for (const t of list) {
@@ -793,7 +864,7 @@
     }
     for (const b of $('terrain-sizes').children) b.onclick = () => setSize(Number(b.dataset.size))
     $('size-num').oninput = () => setSize(Number($('size-num').value))
-    for (const b of $('terrain-shapes').children) {
+    for (const b of $('brush-shapes').children) {
         b.onclick = () => {
             brush.shape = b.dataset.shape
             keep()
@@ -1043,21 +1114,9 @@
         keep()
         showTools()
     }
-    $('variation').onchange = () => {
-        brush.variation = Number($('variation').value)
-        keep()
-    }
     $('cliff-types').onchange = () => {
         brush.cliff = Number($('cliff-types').value)
         keep()
-    }
-    for (const b of $('pathing-ops').querySelectorAll('[data-op]')) {
-        b.onclick = () => {
-            brush.pathingOp = b.dataset.op
-            brush.tool = b.dataset.op
-            keep()
-            showTools()
-        }
     }
     for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) {
         b.onclick = () => {
@@ -1082,13 +1141,6 @@
         if ($('pathing-size-num').value !== '' && Number.isFinite(v)) setPathingSize(v)
     }
     $('pathing-size-num').onchange = () => setPathingSize($('pathing-size-num').value)
-    for (const b of $('pathing-shapes').querySelectorAll('[data-shape]')) {
-        b.onclick = () => {
-            brush.shape = b.dataset.shape
-            keep()
-            showTools()
-        }
-    }
     $('pathing-import').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'import'})
     $('pathing-export').onclick = () => vscode.postMessage({type: 'pathingFile', action: 'export'})
     $('undo').onclick = () => send(encode.undo())
@@ -1320,6 +1372,7 @@
         panel.open()
     }
     function showWindows() {
+        showBrushWindow()
         let any = false
         for (const [p, button] of WINDOWS) {
             $(button).classList.toggle('on', p.isOpen)
@@ -1357,19 +1410,15 @@
 
     function showPalette(p) {
         const list = $('textures')
+        paletteGrounds = new Map(p.grounds.map(g => [g.id, g]))
         list.replaceChildren(...p.grounds.map(g => {
             const b = document.createElement('button')
             b.className = 'texture'
             b.dataset.id = g.id
             b.title = `${g.name} (${g.id})`
             b.dataset.name = g.name
-            if (g.icon.width) {
-                const c = document.createElement('canvas')
-                c.width = g.icon.width
-                c.height = g.icon.height
-                c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(g.icon.rgba.buffer, g.icon.rgba.byteOffset, g.icon.rgba.byteLength), g.icon.width, g.icon.height), 0, 0)
-                b.append(c)
-            } else b.textContent = g.id
+            if (g.icon.width) b.append(iconCanvas(g.icon))
+            else b.textContent = g.id
             b.onclick = () => {
                 brush.texture = g.id
                 keep()

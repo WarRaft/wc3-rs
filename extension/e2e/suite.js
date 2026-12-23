@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['hide-kinds']
+const CURRENT = ['brush-window', 'mask-brush', 'terrain-window']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,6 +89,37 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
+        {name: 'brush-window', editor: true, run: async () => {
+            log('The brush\'s window left of the tools\' (the button after Select\'s); the pathing in the terrain window; textures last, a variation a square, Random first')
+            const page = m => we.panel.webview.postMessage(m)
+            const click = on => page({type: 'mouse', events: [['click', 0, 0]], on})
+            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
+            await sleep(1200)
+            page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
+            await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, 'the terrain window')
+            if (!we.toolAt.brushWindow) click('#brush-open')
+            await until(() => we.toolAt?.brushWindow && we.toolAt.beside, `the brush's window beside: ${JSON.stringify(we.toolAt)}`)
+            click('#brush-open')
+            await until(() => we.toolAt?.brushWindow === false && !we.toolAt.beside && we.toolAt.palette, 'closed by its button, the tools\' still open')
+            click('#brush-open')
+            await until(() => we.toolAt?.brushWindow, 'open again')
+            click('#terrain-panel [data-tool="pathingOn"]')
+            await until(() => we.tool === 'pathingOn' && we.toolAt.terrainWindow, `the pathing's Add in the terrain window: ${JSON.stringify(we.toolAt)}`)
+            await shot('pathing-in-terrain')
+            click('#terrain-panel [data-tool="texture"]')
+            await until(() => we.tool === 'texture' && we.toolAt.variations === 19, `the texture's variations: ${JSON.stringify(we.toolAt)}`)
+            log(`  squares ${we.toolAt.variations}, with a picture ${we.toolAt.pictures}`)
+            check(we.toolAt.pictures === 18, 'Random and 18, each its picture')
+            click('#texture-variations [data-variation="3"]')
+            await until(() => we.toolAt?.variation === 3, 'variation 3 picked')
+            await shot('texture-variations')
+            click('#texture-variations [data-variation="-1"]')
+            await until(() => we.toolAt?.variation === -1, 'Random picked')
+            click('#terrain-panel [data-tool="cliffUp"]')
+            await until(() => we.tool === 'cliffUp' && we.toolAt.variations === 9, `a cliff's: ${JSON.stringify(we.toolAt)}`)
+            check(true, 'a cliff\'s 8 and Random')
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+        }},
         {name: 'mask-brush', editor: true, run: async () => {
             log('A brush shape drawn by cells: a row painted, laid as a line; kept with a brush saved')
             const page = m => we.panel.webview.postMessage(m)
@@ -100,7 +131,7 @@ async function steps(only) {
             page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-panel [data-tool="raise"]'})
             await until(() => we.tool === 'raise', 'Raise')
             page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-sizes [data-size="8"]'})
-            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-shapes [data-shape="mask"]'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-shapes [data-shape="mask"]'})
             await until(() => we.toolAt?.shape === 'mask' && we.toolAt.size === 8, `drawn, 8: ${JSON.stringify(we.toolAt)}`)
             // Cleared, then the middle row painted by a drag (8 cells: row 4 from the north).
             page({type: 'mouse', events: [['click', 0, 0]], on: '#mask-clear'})
@@ -136,7 +167,7 @@ async function steps(only) {
             page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-list .group-row .group-op:last-child'})
             await until(() => we.brushes.length === 0, 'deleted')
             fs.unlinkSync(file)
-            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-shapes [data-shape="circle"]'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-shapes [data-shape="circle"]'})
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
         }},
         {name: 'terrain-window', editor: true, run: async () => {
@@ -149,7 +180,7 @@ async function steps(only) {
             page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-panel [data-tool="raise"]'})
             await until(() => we.tool === 'raise', 'Raise in it')
             page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-sizes [data-size="3"]'})
-            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-shapes [data-shape="square"]'})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-shapes [data-shape="square"]'})
             await until(() => we.toolAt?.size === 3 && we.toolAt.shape === 'square', `size 3, square: ${JSON.stringify(we.toolAt)}`)
             check(true, 'the window, Raise, size 3, square')
             await shot('terrain-window')

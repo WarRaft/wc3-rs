@@ -624,12 +624,15 @@ pub struct SpotMsg {
     pub why: String,
 }
 
-/// A palette's entry: id, name, a picture (`u32` width, height, RGBA).
+/// A palette's entry: id, name, a picture (`u32` width, height, RGBA),
+/// then a list of pictures, one a variation (a ground's: the cell of its
+/// texture a whole tile of that variation shows; a cliff's none).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PaletteEntry {
     pub id: String,
     pub name: String,
     pub icon: crate::textures::Icon,
+    pub variations: Vec<crate::textures::Icon>,
 }
 
 /// Kind 137's body: a list of ground textures, a list of cliff types
@@ -1627,6 +1630,11 @@ impl ServerMsg {
                         w.u32(e.icon.width);
                         w.u32(e.icon.height);
                         w.bytes(&e.icon.rgba);
+                        w.list(&e.variations, |w, v| {
+                            w.u32(v.width);
+                            w.u32(v.height);
+                            w.bytes(&v.rgba);
+                        });
                     });
                 }
                 kind::PALETTE
@@ -1958,6 +1966,7 @@ impl ServerMsg {
                         id: r.string()?,
                         name: r.string()?,
                         icon: crate::textures::Icon { width: r.u32()?, height: r.u32()?, rgba: r.bytes()? },
+                        variations: r.list(|r| Ok(crate::textures::Icon { width: r.u32()?, height: r.u32()?, rgba: r.bytes()? }))?,
                     })
                 };
                 ServerMsg::Palette(PaletteMsg { grounds: r.list(entry)?, cliffs: r.list(entry)? })

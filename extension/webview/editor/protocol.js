@@ -824,7 +824,8 @@ const EditorProtocol = (() => {
                 }
             }
             case KIND.PALETTE: {
-                const entry = r => ({id: r.string(), name: r.string(), icon: {width: r.u32(), height: r.u32(), rgba: r.bytes()}})
+                const icon = r => ({width: r.u32(), height: r.u32(), rgba: r.bytes()})
+                const entry = r => ({id: r.string(), name: r.string(), icon: icon(r), variations: r.list(icon)})
                 return {kind: 'palette', grounds: r.list(entry), cliffs: r.list(entry)}
             }
             case KIND.INSTANCES:

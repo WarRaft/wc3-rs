@@ -113,7 +113,7 @@ fn edits_round_trip() {
     round_trip(ServerMsg::Thing(ThingMsg { file: 1, index: 7, fields: vec![("x".into(), 64.0), ("hp".into(), -1.0)], texts: vec![("items".into(), "ratc,,,,,".into())] }));
     round_trip(ServerMsg::State(StateMsg { dirty: true, undo: true, redo: false, message: "Saved".into() }));
     round_trip(ServerMsg::Palette(PaletteMsg {
-        grounds: vec![PaletteEntry { id: "Ldrt".into(), name: "Dirt".into(), icon: crate::textures::Icon { width: 1, height: 1, rgba: vec![1, 2, 3, 4] } }],
-        cliffs: vec![PaletteEntry { id: "CLdi".into(), name: "Dirt Cliff".into(), icon: Default::default() }],
+        grounds: vec![PaletteEntry { id: "Ldrt".into(), name: "Dirt".into(), icon: crate::textures::Icon { width: 1, height: 1, rgba: vec![1, 2, 3, 4] }, variations: vec![crate::textures::Icon { width: 1, height: 1, rgba: vec![5, 6, 7, 8] }] }],
+        cliffs: vec![PaletteEntry { id: "CLdi".into(), name: "Dirt Cliff".into(), icon: Default::default(), variations: Vec::new() }],
     }));
 }
