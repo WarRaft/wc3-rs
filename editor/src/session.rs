@@ -96,11 +96,11 @@ pub struct Session {
     pub brushes: Vec<crate::brushes::Brush>,
     /// The gameplay constants' fields and the game's values, once asked.
     constants: [Option<crate::constants::Constants>; 2],
-    /// A group's drag: where it started on the ground and where each
-    /// thing (file, index) stood then.
-    /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first, each a doodad's [`lift`](Session::lift).
-    group_shifted: Option<Vec<(u8, u32, doo_rs::Placement, f32)>>,
-    group_drag: Option<([f32; 2], Vec<(u8, u32, f32, f32, f32)>)>,
+    /// Things shifted by numbers ([`group_shift`](Session::group_shift)): as they were at its first.
+    group_shifted: Option<Vec<Was>>,
+    /// A group's drag: where it started on the ground and how each thing
+    /// stood then.
+    group_drag: Option<([f32; 2], Vec<Was>)>,
     /// The drag's things' footprints, and the room among the others.
     group_room: Option<(Vec<Option<crate::pathing::Footprint>>, Option<crate::pathing::Room>)>,
     /// The room as it is now, kept while nothing of it changes (asked at
@@ -3588,7 +3588,7 @@ impl Session {
     /// doodad or destructable as the doodad palette's `random` buttons say
     /// (`Random`): facing anywhere, scaled by chance between its type's
     /// `minScale` and `maxScale` (where its `canPlaceRandScale` isn't 0;
-    /// else, and without the buttons, its `defScale`); its `fixedRot` kept
+    /// else, and without the buttons, 1); its `fixedRot` kept
     /// all the same.
     #[allow(clippy::too_many_arguments)]
     pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
@@ -3758,9 +3758,10 @@ impl Session {
         let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
         let (low, high) = (low.min(high), low.max(high));
         let by_chance = low + (high - low) * chance();
-        // Its own size: a doodad's `defScale` (a destructable has
-        // none); by chance only where its type allows it.
-        let own = types.number(k, id, "defScale").unwrap_or(1.0);
+        // Its own size: 1, as World Editor's (the game times it a doodad's
+        // `defScale`: not written, it would be twice), within its type's;
+        // by chance only where its type allows it.
+        let own = if k == w3abdhqtu_rs::Kind::Doodad { 1f32.max(low).min(high) } else { 1.0 };
         let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
         // A destructable's one scale is its x.
         let by = match random.scale {
@@ -3877,7 +3878,7 @@ impl Session {
         for &(file, index) in things {
             let c = match file {
                 0 => self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)).cloned().map(|d| {
-                    let lift = self.lift(&d.placement, &without);
+                    let lift = self.lift(&d.placement, d.flags & crate::placed::FIXED_Z != 0, &without);
                     Copied::Doodad(d, lift)
                 }),
                 _ => self.placed.units.as_ref().and_then(|u| u.units.get(index as usize)).cloned().map(Copied::Unit),
@@ -3897,8 +3898,8 @@ impl Session {
     }
 
     /// The things copied placed anew, their middle where the ray meets
-    /// the ground and each as far from it as it was (a doodad as far over
-    /// what it lies on there too), all else as it was (a unit's items, abilities, drops
+    /// the ground and each as far from it as it was (the doodads' heights:
+    /// `heights_together`), all else as it was (a unit's items, abilities, drops
     /// ...), a number no other has; an undo for all; then `Pasted`, which
     /// they are. On the grid and only where there's room, as when moved
     /// (`meet`: how it's asked). `turn` (radians, counter-clockwise): all
@@ -3941,6 +3942,16 @@ impl Session {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
+        let put: Vec<Put> = self
+            .clipboard
+            .iter()
+            .zip(&to)
+            .filter_map(|(c, &(x, y))| match c {
+                Copied::Doodad(d, lift) => Some(Put { was: d.placement.clone(), fixed: d.flags & crate::placed::FIXED_Z != 0, lift: *lift, x, y }),
+                Copied::Unit(_) => None,
+            })
+            .collect();
+        let mut heights = self.heights_together(&put, &[]).into_iter();
         let placed: Vec<(Copied, f32, f32, f32)> = self
             .clipboard
             .clone()
@@ -3948,10 +3959,10 @@ impl Session {
             .zip(to)
             .map(|(c, (nx, ny))| {
                 let z = match &c {
-                    Copied::Doodad(d, lift) => lift + if self.walked(&d.placement) { self.ground_z(nx, ny) } else { self.surface_z(nx, ny, None, &[]) }.unwrap_or(0.0),
-                    Copied::Unit(_) => self.ground_z(nx, ny).unwrap_or(0.0),
+                    Copied::Doodad(..) => heights.next(),
+                    Copied::Unit(_) => self.ground_z(nx, ny),
                 };
-                (c, nx, ny, z)
+                (c, nx, ny, z.unwrap_or(0.0))
             })
             .collect();
         // The symmetry's mirrors of each pasted (as high over the ground;
@@ -3973,9 +3984,12 @@ impl Session {
             .collect();
         let placed: Vec<(Copied, f32, f32, f32)> = placed.into_iter().chain(mirrored.into_iter().filter_map(|(c, x, y, lift)| Some((c, x, y, self.ground_z(x, y)? + lift)))).collect();
         let files: Vec<u8> = placed.iter().map(|(c, ..)| if matches!(c, Copied::Doodad(..)) { 0 } else { 1 }).collect();
+        // Off the ground (raised, on a bridge): its height fixed; on it: not,
+        // but one raised that a hill there just reaches.
+        let fixed: Vec<bool> = placed.iter().map(|(c, x, y, z)| matches!(c, Copied::Doodad(_, lift) if lift.abs() > 0.5) || self.off_ground(*x, *y, *z)).collect();
         let mut made = Vec::new();
         let mut out = self.group_edit(&files, |f| {
-            for (c, x, y, z) in placed {
+            for ((c, x, y, z), fixed) in placed.into_iter().zip(fixed) {
                 match c {
                     Copied::Doodad(mut d, _) => {
                         let list = &mut f.doodads.as_mut().unwrap().doodads;
@@ -3983,7 +3997,9 @@ impl Session {
                         d.placement.angle = facing(d.placement.angle);
                         d.number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
                         list.push(d);
-                        made.push((0, list.len() as u32 - 1));
+                        let index = list.len() as u32 - 1;
+                        fix_z(f, index, fixed);
+                        made.push((0, index));
                     }
                     Copied::Unit(mut u) => {
                         let list = &mut f.units.as_mut().unwrap().units;
@@ -4050,21 +4066,50 @@ impl Session {
 
     /// How far over what it lies on (under it: less than 0) a doodad was
     /// put (a lamp on a wall): kept when it's moved or pasted. `without`:
-    /// what's moved with it, not what it lies on.
-    fn lift(&self, p: &doo_rs::Placement, without: &[u32]) -> f32 {
+    /// what's moved with it, not what it lies on. 0 for one whose height
+    /// isn't `fixed`: it stands on the ground, whatever z its file has.
+    fn lift(&self, p: &doo_rs::Placement, fixed: bool, without: &[u32]) -> f32 {
+        if !fixed {
+            return 0.0;
+        }
         let on = if self.walked(p) { self.ground_z(p.x, p.y) } else { self.surface_z(p.x, p.y, Some(p.z), without) };
         let lift = p.z - on.unwrap_or(p.z);
         // The file's rounding, not a height.
         if lift.abs() < 0.01 { 0.0 } else { lift }
     }
 
+    /// Is doodad `index`'s height fixed (`placed::FIXED_Z`)?
+    fn fixed_z(&self, file: u8, index: u32) -> bool {
+        file == 0 && self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)).is_some_and(|d| d.flags & crate::placed::FIXED_Z != 0)
+    }
+
+    /// The heights of doodads put together at new places: one of no fixed
+    /// height on what it lies on there; those of a fixed one all up or
+    /// down by as much, as the lowest of them goes to be as far over what
+    /// it lies on as it was (a roof and its chimney stay one house on
+    /// uneven ground).
+    fn heights_together(&self, put: &[Put], without: &[u32]) -> Vec<f32> {
+        let floor = |p: &Put| if self.walked(&p.was) { self.ground_z(p.x, p.y) } else { self.surface_z(p.x, p.y, None, without) };
+        let by = put
+            .iter()
+            .filter(|p| p.fixed)
+            .min_by(|a, b| a.was.z.total_cmp(&b.was.z))
+            .map_or(0.0, |p| floor(p).map_or(0.0, |z| z + p.lift - p.was.z));
+        put.iter().map(|p| if p.fixed { p.was.z + by } else { floor(p).unwrap_or(p.was.z) }).collect()
+    }
+
     /// Is height `z` at `(x, y)` neither the ground's nor the water's
     /// over it (a doodad there needs its height fixed)?
     fn off_ground(&self, x: f32, y: f32, z: f32) -> bool {
-        let Some(d) = self.drawn.as_ref() else { return false };
-        let (cx, cy) = ((x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0);
-        let terrain = crate::placed::terrain_at(d, cx, cy) * 128.0;
+        let Some(terrain) = self.terrain_z(x, y) else { return false };
         (z - terrain).abs() > 0.5 && self.ground_z(x, y).is_none_or(|g| (z - g).abs() > 0.5)
+    }
+
+    /// The terrain's height at `(x, y)`, under the water too: where the
+    /// game puts a doodad whose height isn't fixed.
+    fn terrain_z(&self, x: f32, y: f32) -> Option<f32> {
+        let d = self.drawn.as_ref()?;
+        Some(crate::placed::terrain_at(d, (x - d.offset[0]) / 128.0, (y - d.offset[1]) / 128.0) * 128.0)
     }
 
     /// The ground's height at `(x, y)` (the game's units).
@@ -4142,7 +4187,9 @@ impl Session {
                 match placement(&mut self.placed, file, index) {
                     Ok(p) => {
                         let p = p.clone();
-                        was.push((file, index, p.x, p.y, if file == 0 { self.lift(&p, &without) } else { 0.0 }));
+                        let fixed = self.fixed_z(file, index);
+                        let lift = if file == 0 { self.lift(&p, fixed, &without) } else { 0.0 };
+                        was.push((file, index, p, lift, fixed));
                     }
                     Err(message) => return vec![ServerMsg::State(self.state(message))],
                 }
@@ -4154,7 +4201,8 @@ impl Session {
             self.group_room = Some((prints, room));
         }
         let ([fx, fy], was) = self.group_drag.clone().unwrap();
-        let from: Vec<(f32, f32)> = was.iter().map(|w| (w.2, w.3)).collect();
+        let from: Vec<(f32, f32)> = was.iter().map(|w| (w.2.x, w.2.y)).collect();
+        let mut still = false;
         let mut to = from.clone();
         let mut said = String::new();
         if let Some((prints, room)) = &self.group_room {
@@ -4164,23 +4212,27 @@ impl Session {
                 if !start {
                     return vec![ServerMsg::State(self.state(why.into()))];
                 }
-                (to, said) = (from, why.into());
+                (to, said, still) = (from, why.into(), true);
             }
         }
-        let mut heights: Vec<Option<f32>> = Vec::new();
-        for (&(file, index, _, _, lift), &(x, y)) in was.iter().zip(&to) {
-            let on = match self.placed.doodads.as_ref().and_then(|d| d.doodads.get(index as usize)) {
-                Some(d) if file == 0 => if self.walked(&d.placement) { self.ground_z(x, y) } else { self.surface_z(x, y, None, &without) },
-                _ => None,
-            };
-            heights.push(on.map(|z| z + lift));
-        }
+        let put: Vec<Put> = was.iter().zip(&to).filter(|(w, _)| w.0 == 0).map(|((_, _, p, lift, fixed), &(x, y))| Put { was: p.clone(), fixed: *fixed, lift: *lift, x, y }).collect();
+        let mut doodads = self.heights_together(&put, &without).into_iter();
+        let heights: Vec<Option<(f32, bool)>> = was
+            .iter()
+            .zip(&to)
+            .map(|((file, _, p, lift, fixed), &(x, y))| {
+                let z = if *file == 0 { doodads.next()? } else { return None };
+                // (No room: as they were.)
+                Some(if still { (p.z, *fixed) } else { (z, lift.abs() > 0.5 || self.off_ground(x, y, z)) })
+            })
+            .collect();
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
-            for ((&(file, index, ..), z), at) in was.iter().zip(&heights).zip(&to) {
-                let p = placement(files, file, index)?;
+            for (((file, index, ..), z), at) in was.iter().zip(&heights).zip(&to) {
+                let p = placement(files, *file, *index)?;
                 (p.x, p.y) = *at;
-                if let Some(z) = z {
+                if let Some((z, fixed)) = z {
                     p.z = *z;
+                    fix_z(files, *index, *fixed);
                 }
             }
             Ok(())
@@ -4221,9 +4273,14 @@ impl Session {
             for &(file, index) in things {
                 match placement(&mut self.placed, file, index) {
                     Ok(p) => {
-                        let p = p.clone();
-                        let lift = if file == 0 { self.lift(&p, &without) } else { 0.0 };
-                        was.push((file, index, p, lift));
+                        let mut p = p.clone();
+                        let fixed = self.fixed_z(file, index);
+                        // Not fixed: from where it stands, not its file's z.
+                        if file == 0 && !fixed {
+                            p.z = self.terrain_z(p.x, p.y).unwrap_or(p.z);
+                        }
+                        let lift = if file == 0 { self.lift(&p, fixed, &without) } else { 0.0 };
+                        was.push((file, index, p, lift, fixed));
                     }
                     Err(message) => return vec![ServerMsg::State(self.state(message))],
                 }
@@ -4236,13 +4293,13 @@ impl Session {
         let (cx, cy) = (mean(|p| p.x), mean(|p| p.y));
         let (sin, cos) = (turn as f64).sin_cos();
         // Each one's times.
-        let one_scale: Vec<bool> = was.iter().map(|(file, _, p, _)| *file == 0 && self.one_scale(p)).collect();
+        let one_scale: Vec<bool> = was.iter().map(|(file, _, p, ..)| *file == 0 && self.one_scale(p)).collect();
         let times: Vec<[f32; 3]> = one_scale.iter().map(|o| if *o { [one; 3] } else { scale }).collect();
         // Where each goes, and a doodad's height there.
-        let places: Vec<(f32, f32, f32)> = was
+        let places: Vec<(f32, f32, f32, bool)> = was
             .iter()
             .zip(&times)
-            .map(|((file, _, was, lift), scale)| {
+            .map(|((file, _, was, lift, fixed), scale)| {
                 let moved = around && (turn != 0.0 || *scale != [1.0; 3]);
                 let (x, y) = if moved {
                     let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
@@ -4254,14 +4311,18 @@ impl Session {
                     let floor = was.z - lift;
                     let new = if self.walked(was) { self.ground_z(x, y) } else { self.surface_z(x, y, Some(floor + STEP_UP - SUNK), &without) };
                     new.unwrap_or(floor) + lift * scale[2]
+                } else if *file == 0 && !fixed {
+                    // On the ground of its new place.
+                    self.terrain_z(x + by[0], y + by[1]).unwrap_or(was.z)
                 } else {
                     was.z
                 };
-                (x + by[0], y + by[1], z + by[2])
+                let (x, y, z) = (x + by[0], y + by[1], z + by[2]);
+                (x, y, z, (*fixed && !moved) || self.off_ground(x, y, z))
             })
             .collect();
         let set = move |f: &mut crate::placed::Files| -> Result<(), String> {
-            for (at, (((file, index, was, _), (x, y, z)), scale)) in was.into_iter().zip(places).zip(times).enumerate() {
+            for (at, (((file, index, was, ..), (x, y, z, fixed)), scale)) in was.into_iter().zip(places).zip(times).enumerate() {
                 let p = placement(f, file, index)?;
                 (p.x, p.y) = (x, y);
                 p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
@@ -4278,18 +4339,25 @@ impl Session {
                     if one_scale[at] && one != 1.0 {
                         p.scale = [was.scale[0] * one; 3];
                     }
+                    fix_z(f, index, fixed);
                 }
             }
             Ok(())
         };
+        let scaled = scale != [1.0; 3];
         if start {
-            return self.group_edit(&files, set);
+            let mut out = self.group_edit(&files, set);
+            if let Some(said) = self.past_scale(things).filter(|_| scaled) {
+                out.push(ServerMsg::State(self.state(said)));
+            }
+            return out;
         }
         if let Err(message) = set(&mut self.placed) {
             return vec![ServerMsg::State(self.state(message))];
         }
         let mut out = self.place_objects();
-        out.push(ServerMsg::State(self.state(String::new())));
+        let said = self.past_scale(things).filter(|_| scaled).unwrap_or_default();
+        out.push(ServerMsg::State(self.state(said)));
         out
     }
 
@@ -4330,7 +4398,7 @@ impl Session {
         // lifted as much.
         let lift = match (&doodad, self.thing_drag) {
             (Some(_), Some((of, lift))) if of == index && !start => lift,
-            (Some(p), _) => self.lift(p, &[]),
+            (Some(p), _) => self.lift(p, self.fixed_z(file, index), &[]),
             (None, _) => 0.0,
         };
         self.thing_drag = doodad.is_some().then_some((index, lift));
@@ -4351,11 +4419,13 @@ impl Session {
                 return vec![ServerMsg::State(self.state(why.into()))];
             }
         }
+        let fixed = self.off_ground(x, y, z + lift);
         let set = move |files: &mut crate::placed::Files| -> Result<(), String> {
             let p = placement(files, file, index)?;
             (p.x, p.y) = (x, y);
             if file == 0 {
                 p.z = z + lift;
+                fix_z(files, index, fixed);
             }
             Ok(())
         };
@@ -4380,7 +4450,8 @@ impl Session {
     }
 
     /// Thing `index` of `file`'s fields, as the panel shows them: where
-    /// (`x`, `y`, a doodad's `z`, the game's units), `facing` (degrees),
+    /// (`x`, `y`, a doodad's `z`, the game's units; `fixed_z` 1 when that
+    /// height was given, 0 when it stands on the ground), `facing` (degrees),
     /// `scale_x` ...; a doodad's `variation`, `state` (its flags: 0
     /// invisible and walkable, 1 visible and walkable, 2 normal), a
     /// destructable's `life` (percent); a unit's, building's or start
@@ -4629,7 +4700,10 @@ impl Session {
         let p = if file == 0 { &self.placed.doodads.as_ref()?.doodads.get(i)?.placement } else { &self.placed.units.as_ref()?.units.get(i)?.placement };
         let mut out = vec![("x", p.x), ("y", p.y)];
         if file == 0 {
-            out.push(("z", p.z));
+            // Not fixed: the height it stands at, not its file's.
+            let fixed = self.fixed_z(file, index);
+            out.push(("z", if fixed { p.z } else { self.terrain_z(p.x, p.y).unwrap_or(p.z) }));
+            out.push(("fixed_z", fixed as u8 as f32));
         }
         out.push(("facing", (p.angle.to_degrees() * 100.0).round() / 100.0 % 360.0));
         // A unit's and an item's file has one, but it's their type's.
@@ -4695,14 +4769,49 @@ impl Session {
             self.twins_mirrored(&fit).into_iter().map(|(t, f)| (t, if field == "facing" { crate::symmetry::facing(value.to_radians(), f).to_degrees() } else { value })).collect()
         };
         let files: Vec<u8> = fit.iter().chain(twins.iter().map(|(t, _)| t)).map(|t| t.0).collect();
+        if field == "fixed_z" {
+            // Fixed where it stands, or put on the ground again.
+            let all = fit.iter().copied().chain(twins.iter().map(|(t, _)| *t)).filter(|&(file, index)| self.fixed_z(file, index) != (value == 1.0));
+            let to: Vec<(u32, f32)> = all.filter_map(|(_, index)| {
+                let p = &self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement;
+                Some((index, self.terrain_z(p.x, p.y).unwrap_or(p.z)))
+            }).collect();
+            if to.is_empty() {
+                return vec![ServerMsg::State(self.state(if value == 1.0 { "Their heights are fixed already." } else { "On the ground already." }.into()))];
+            }
+            return self.group_edit(&[0], |files| {
+                for (index, z) in to {
+                    placement(files, 0, index)?.z = z;
+                    fix_z(files, index, value == 1.0);
+                }
+                Ok(())
+            });
+        }
         let mut out = self.group_edit(&files, |files| {
             fit.iter().try_for_each(|&(file, index)| set_field(files, file, index, field, value))?;
             twins.iter().try_for_each(|&((file, index), v)| set_field(files, file, index, field, v))
         });
-        if let Some(said) = said {
+        let limits = if field.starts_with("scale") { self.past_scale(&fit) } else { None };
+        if let Some(said) = said.or(limits) {
             out.push(ServerMsg::State(self.state(said)));
         }
         out
+    }
+
+    /// Said when a doodad of `things` has a scale past its type's: the game
+    /// keeps it within them (`placed::scale_limits`), and so it's drawn.
+    fn past_scale(&self, things: &[(u8, u32)]) -> Option<String> {
+        let types = self.types.as_ref()?;
+        things.iter().filter(|t| t.0 == 0).find_map(|&(_, index)| {
+            let p = &self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement;
+            let id = p.id.to_string();
+            if !types.has(w3abdhqtu_rs::Kind::Doodad, &id) {
+                return None;
+            }
+            let (low, high) = crate::placed::scale_limits(types, &id);
+            // (The file's rounding aside.)
+            p.scale.iter().any(|s| *s < low - 1e-4 || *s > high + 1e-4).then(|| format!("The game draws {id} no smaller than {low} and no bigger than {high}: its type's Minimum and Maximum Scale, set in the object editor."))
+        })
     }
 
     /// Whether thing `index` of `file` has `field` and may have `value` in
@@ -4722,6 +4831,7 @@ impl Session {
             && match field {
                 "scale" | "scale_xyz" | "scale_x" | "scale_y" | "scale_z" => value > 0.0,
                 "variation" => whole && value >= 0.0 && value < variations,
+                "fixed_z" => whole && (0.0..=1.0).contains(&value),
                 "state" => whole && (0.0..=2.0).contains(&value),
                 "life" => whole && (0.0..=100.0).contains(&value),
                 "player" => whole && (0.0..=27.0).contains(&value),
@@ -4988,6 +5098,29 @@ fn hash(bytes: &[u8]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     h.finish()
+}
+
+/// A doodad put at a new place with others ([`Session::heights_together`]):
+/// as it was, whether its height is fixed, how far over what it lay on
+/// (`lift`), where it goes.
+struct Put {
+    was: doo_rs::Placement,
+    fixed: bool,
+    lift: f32,
+    x: f32,
+    y: f32,
+}
+
+/// A thing as it was when a drag or a shift began: its file and index,
+/// how it stood, a doodad's [`lift`](Session::lift) and whether its height
+/// was fixed.
+type Was = (u8, u32, doo_rs::Placement, f32, bool);
+
+/// Doodad `index`'s height fixed or not (`placed::FIXED_Z`).
+fn fix_z(files: &mut crate::placed::Files, index: u32, fixed: bool) {
+    if let Some(d) = files.doodads.as_mut().and_then(|d| d.doodads.get_mut(index as usize)) {
+        d.flags = if fixed { d.flags | crate::placed::FIXED_Z } else { d.flags & !crate::placed::FIXED_Z };
+    }
 }
 
 /// What a thing is, for its lists ([`Session::thing_texts`]).

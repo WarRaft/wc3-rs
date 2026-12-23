@@ -2915,7 +2915,18 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   stands on the floor of its new place (as dragged: ground, steps, not the
   others picked; up to 96 over its floor, `STEP_UP`: under a bridge it stays
   under it), its height over it kept, or scaled; a scale's x and y are
-  the map's axes (taken into each doodad's own); units only move. e2e `thing-popup`. Start locations: WE's own model (`[WorldEditArt]
+  the map's axes (taken into each doodad's own); units only move. e2e `thing-popup`.
+  **A doodad's size** is the game's (tried in 1.26a): its file's scale
+  each way kept within its type's `minScale` to `maxScale` (object data's
+  too), times `defScale` (`placed::doodad_scale`); a scale past them stays
+  in the file, said. A destructable's isn't kept in its.
+  **A doodad's height** is given (`doo` flag 4, `placed::FIXED_Z`) or the
+  ground's, which it then follows; put, dragged, pasted or shifted, it's
+  given when it's off the ground there (`Session::off_ground`). Dragged or
+  pasted together, those with a height given go up or down all as one, by
+  the lowest of them (`heights_together`: a roof stays on its house on
+  uneven ground). Reset Height (beside Z, the window's and the panel's)
+  puts those picked on the ground: `ThingSet` `fixed_z` 0. Start locations: WE's own model (`[WorldEditArt]
   StartLocation`, `placed::world_edit_art`) in the player's colour
   (HiveWE omits them); random things WE's question mark ([Doodads and
   units](#doodads-and-units)). A `.mdx` not found is the `.mdl` of its
@@ -3048,7 +3059,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   request, ≤32 px, `names::plain` without colours); Place (facing 270°, a
   random doodad variation, a free number; a doodad as WE's palette: its
   `fixedRot` when ≥0, quarter turns when its pathing texture isn't square
-  or uniform, `defScale`; Random Rotation / Random Scale (symmetric, Z
+  or uniform, scale 1; Random Rotation / Random Scale (symmetric, Z
   only, XY only) between `minScale` and `maxScale` where
   `canPlaceRandScale`); drag to move, Alt and a drag turns after the mouse (with Shift by 15°; the
   drag one undo), Q/E turn, Delete; Ctrl+C (kept as

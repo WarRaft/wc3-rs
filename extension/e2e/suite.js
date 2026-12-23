@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['brush-window', 'mask-brush', 'terrain-window']
+const CURRENT = ['doodad-height']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1968,6 +1968,44 @@ async function steps(only) {
             page({type: 'button', id: 'undo'})
             await until(() => roll()?.[3] === false, 'one undo')
             page({type: 'object', action: 'close'})
+            heard.dispose()
+        }},
+        {name: 'doodad-height', editor: true, run: async () => {
+            log('A doodad\'s height: typed, kept by a copy of it (Ctrl+C, Ctrl+V), given up by Reset Height (beside Z); a scale past its type\'s drawn as the game draws it, said')
+            const page = m => we.panel.webview.postMessage(m)
+            let thing = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'thing') thing = m.thing
+            })
+            const field = name => thing?.fields.find(([n]) => n === name)?.[1]
+            page({type: 'look', world: true, x: 0, y: 0, distance: 12, horizontal: 0, vertical: -0.6})
+            page({type: 'place', kind: 0, id: 'CPms', x: -0.3, y: 0})
+            await sleep(700)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {selection: true}})
+            page({type: 'click', x: -0.3, y: 0.02})
+            await until(() => field('fixed_z') === 0, 'a doodad on the ground picked')
+            const ground = field('z')
+            page({type: 'thingField', field: 'z', value: ground + 200})
+            await until(() => field('fixed_z') === 1 && Math.abs(field('z') - ground - 200) < 0.1, 'its height given')
+            await shot('raised')
+            const first = thing.index
+            page({type: 'copy'})
+            await sleep(300)
+            // (Held, a copy put isn't picked.)
+            page({type: 'stamp', action: 'drop'})
+            page({type: 'paste', x: 0.3, y: 0})
+            await until(() => thing && thing.index !== first && field('fixed_z') === 1, 'its copy: its height given too')
+            await shot('copied')
+            page({type: 'resetHeight'})
+            await until(() => field('fixed_z') === 0, 'Reset Height: the copy on the ground')
+            await shot('reset')
+            page({type: 'thingField', field: 'scale_x', value: 3})
+            await until(() => field('scale_x') === 3, 'a scale past its type\'s kept')
+            await sleep(500)
+            await shot('scale-limit')
+            for (let i = 0; i < 5; i++) page({type: 'button', id: 'undo'})
+            await sleep(500)
             heard.dispose()
         }},
         {name: 'doodads', editor: true, run: async () => {

@@ -411,7 +411,7 @@ impl Objects {
             // A destructable has one scale: the game takes its x for all
             // three (tried in it: y and z change nothing).
             let scale = match kind {
-                Kind::Doodad => p.scale.map(|s| s * types.number(Kind::Doodad, &id, "defScale").unwrap_or(1.0)),
+                Kind::Doodad => doodad_scale(types, &id, p.scale),
                 _ => [p.scale[0]; 3],
             };
             places.push(Place {
@@ -624,7 +624,7 @@ impl Objects {
         };
         let k = found.kind;
         let scale = match k {
-            Kind::Doodad => [types.number(k, id, "defScale").unwrap_or(1.0); 3],
+            Kind::Doodad => doodad_scale(types, id, [1.0; 3]),
             Kind::Unit => [types.number(k, id, "modelScale").unwrap_or(1.0); 3],
             Kind::Item => [types.number(k, id, "scale").unwrap_or(1.0); 3],
             _ => [1.0; 3],
@@ -1225,6 +1225,23 @@ fn triangles_hit(m: &Model, textures: Option<&[Texture]>, posed: Option<&Posed>,
 
 /// The kinds by their code in an instance.
 pub const PLACED_CODES: [Kind; 4] = [Kind::Doodad, Kind::Destructable, Kind::Unit, Kind::Item];
+
+/// The scales a doodad's file may give it: its type's `minScale` to
+/// `maxScale` (the map's object data's), each way; none without them.
+pub fn scale_limits(types: &Types, id: &str) -> (f32, f32) {
+    let of = |key: &str| types.number(Kind::Doodad, id, key);
+    (of("minScale").unwrap_or(0.0), of("maxScale").unwrap_or(f32::INFINITY))
+}
+
+/// A doodad's size as the game draws it: each way its file's scale kept
+/// within [`scale_limits`], then times its type's `defScale` (tried in
+/// 1.26a: a cauldron, 1 to 1.4, of 0.5, 1, 1.2, 2.4 and of its three ways
+/// apart, custom ones of other limits; a destructable's isn't kept in its).
+fn doodad_scale(types: &Types, id: &str, scale: [f32; 3]) -> [f32; 3] {
+    let (low, high) = scale_limits(types, id);
+    let own = types.number(Kind::Doodad, id, "defScale").unwrap_or(1.0);
+    scale.map(|s| s.max(low).min(high) * own)
+}
 
 /// A doodad's flag: its z is its height (else the game puts it on the
 /// ground).

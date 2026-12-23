@@ -246,8 +246,9 @@ fn the_doodad_palettes_random_rotation_and_scale() {
     assert!(of("LTrc").all(|p| (0.8..=1.2).contains(&p.scale[0]) && p.scale[0] == p.scale[2] && (0.0..std::f32::consts::TAU).contains(&p.angle)));
     // By chance: not all alike.
     assert!(of("LTrc").map(|p| p.angle.to_bits()).collect::<std::collections::HashSet<_>>().len() > 1);
-    // A fixed rotation; its scale its own (`defScale`), no chance allowed.
-    assert!(of("LTfx").all(|p| (p.angle - quarter).abs() < 1e-5 && p.scale == [1.1; 3]));
+    // A fixed rotation; its scale 1 (its `defScale` the game's to times),
+    // no chance allowed.
+    assert!(of("LTfx").all(|p| (p.angle - quarter).abs() < 1e-5 && p.scale == [1.0; 3]));
     assert!(of("LTwl").all(|p| ((p.angle / quarter) - (p.angle / quarter).round()).abs() < 1e-4));
     // Without the buttons: 270°, its own size; Z alone and XY alone.
     s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Random::default(), [1.0, 0.5, 10.0], down);
@@ -787,8 +788,8 @@ fn a_things_fields_said_set_in_their_ranges_undone_and_saved() {
     let names = |s: &Session, file, index| s.thing(file, index).fields.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(" ");
     let value = |s: &Session, file, index, name: &str| s.thing(file, index).fields.into_iter().find(|(n, _)| n == name).map(|(_, v)| v);
     let common = "x y facing";
-    assert_eq!(names(&s, 0, 0), "x y z facing scale_x scale_y scale_z variation state");
-    assert_eq!(names(&s, 0, 1), "x y z facing scale variation state life item_table");
+    assert_eq!(names(&s, 0, 0), "x y z fixed_z facing scale_x scale_y scale_z variation state");
+    assert_eq!(names(&s, 0, 1), "x y z fixed_z facing scale variation state life item_table");
     assert_eq!(names(&s, 1, 0), format!("{common} player hp mana target_acquisition color item_table"));
     assert_eq!(names(&s, 1, 1), format!("{common} player hp mana target_acquisition color item_table level strength agility intelligence"));
     assert_eq!(names(&s, 1, 2), format!("{common} player hp mana target_acquisition color item_table gold"));
@@ -1303,6 +1304,92 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     s.copy(&[(0, 0)]);
     s.paste([1.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
+}
+
+/// A house of doodads with heights given (a wall, a roof over it), copied
+/// to uneven ground: the roof as far over the wall as it was, both fixed;
+/// one on the ground stays the ground's; the heights reset, on the ground
+/// all and up with it again.
+#[test]
+fn doodads_with_heights_go_together_and_are_put_on_the_ground_again() {
+    let dir = TestDir::new("session-heights");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &terrain_32());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    for (first, x) in [(true, 4.0), (true, 6.0), (true, 5.0)] {
+        s.place_step(first, Meet::Blocked, 0, "LTrc", 0, Default::default(), [x, 4.0, 10.0], down);
+        s.stroke_end();
+    }
+    let at = |s: &Session, i: usize| {
+        let d = &s.placed.doodads.as_ref().unwrap().doodads[i];
+        (d.placement.clone(), d.flags)
+    };
+    let ground = |s: &Session, i: usize| { let p = at(s, i).0; s.ground_z(p.x, p.y).unwrap() };
+    let g = ground(&s, 0);
+    s.thing_set(&[(0, 0)], "z", g + 32.0);
+    s.thing_set(&[(0, 1)], "z", g + 128.0);
+    // A hill under where the second goes.
+    let hill = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    s.brush([21.0, 20.0, 10.0], down, &hill, true);
+    s.stroke_end();
+    s.copy(&[(0, 0), (0, 1), (0, 2)]);
+    s.paste([20.0, 20.0, 10.0], down, Meet::Blocked, 0.0);
+    assert!((ground(&s, 4) - ground(&s, 3)).abs() > 16.0, "uneven ground");
+    let (wall, roof, stone) = (at(&s, 3), at(&s, 4), at(&s, 5));
+    assert_eq!((roof.0.z - wall.0.z).round(), 96.0);
+    assert_eq!((wall.0.z - ground(&s, 3)).round(), 32.0);
+    assert_eq!((wall.1, roof.1, stone.1), (6, 6, 2));
+    assert!((stone.0.z - ground(&s, 5)).abs() < 0.5);
+    // Moved together: the same.
+    let house = [(0, 3), (0, 4)];
+    s.group_move(true, &house, [20.0, 20.0, 10.0], down, Meet::Blocked);
+    s.group_move(false, &house, [21.0, 20.0, 10.0], down, Meet::Blocked);
+    s.stroke_end();
+    assert_eq!((at(&s, 4).0.z - at(&s, 3).0.z).round(), 96.0);
+    // Raised by a number: from where it stands, fixed.
+    s.group_shift(true, &[(0, 5)], [0.0, 0.0, 40.0], 0.0, false, [1.0; 3], 1.0);
+    s.stroke_end();
+    assert_eq!(((at(&s, 5).0.z - ground(&s, 5)).round(), at(&s, 5).1), (40.0, 6));
+    // Reset: on the ground, up with it again; one undo.
+    let field = |s: &Session, i: u32| s.thing(0, i).fields.into_iter().find(|(n, _)| n == "fixed_z").unwrap().1;
+    assert_eq!(field(&s, 4), 1.0);
+    s.thing_set(&[(0, 3), (0, 4), (0, 5)], "fixed_z", 0.0);
+    for i in 3..6 {
+        assert!((at(&s, i).0.z - ground(&s, i)).abs() < 0.5);
+        assert_eq!((at(&s, i).1, field(&s, i as u32)), (2, 0.0));
+    }
+    s.undo(false);
+    assert_eq!((at(&s, 4).1, (at(&s, 4).0.z - at(&s, 3).0.z).round()), (6, 96.0));
+}
+
+/// A doodad drawn as big as the game draws it: each way within its type's
+/// limits, times its `defScale`; a scale past them kept in the file, said.
+#[test]
+fn a_doodads_scale_drawn_within_its_types_limits() {
+    let dir = TestDir::new("session-scale-limits");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "minScale", "maxScale", "defScale"], &["LTrc", "Doodads\\Rock", "1", "0.8", "1.2", "1.5"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], [0.0, 0.0, -1.0]);
+    let drawn = |s: &Session| {
+        let o = s.objects.as_ref().unwrap();
+        let i = o.models.iter().find(|m| !m.instances.is_empty()).unwrap().instances.clone();
+        [4, 5, 6].map(|k| (i[k] * 128.0 * 100.0).round() / 100.0)
+    };
+    let said = |msgs: &[ServerMsg]| if let Some(ServerMsg::State(st)) = msgs.last() { st.message.clone() } else { panic!() };
+    assert_eq!(s.placed.doodads.as_ref().unwrap().doodads[0].placement.scale, [1.0; 3]);
+    assert_eq!(drawn(&s), [1.5; 3]);
+    assert_eq!(said(&s.thing_set(&[(0, 0)], "scale_x", 1.1)), "");
+    assert!(said(&s.thing_set(&[(0, 0)], "scale_z", 3.0)).contains("no bigger than 1.2"));
+    s.thing_set(&[(0, 0)], "scale_y", 0.5);
+    assert_eq!(drawn(&s), [1.65, 1.2, 1.8]);
+    assert_eq!(s.placed.doodads.as_ref().unwrap().doodads[0].placement.scale, [1.1, 0.5, 3.0]);
+    assert!(said(&s.group_shift(true, &[(0, 0)], [0.0; 3], 0.0, false, [2.0; 3], 1.0)).contains("no bigger than 1.2"));
 }
 
 /// Dragged onto a step a carpet lies on it, and back on the ground beside

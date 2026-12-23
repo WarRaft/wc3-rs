@@ -1459,9 +1459,14 @@
         const own = parts.filter(p => !p.helper)
         const n = own.length || 1
         const centre = [own.reduce((a, p) => a + p.floats[0], 0) / n, own.reduce((a, p) => a + p.floats[1], 0) / n]
-        // Each as far over the ground as it is now.
-        for (const p of parts) p.over = p.floats[2] - (terrain?.heightAt(p.floats[0], p.floats[1]) ?? 0)
-        stamp = {parts, centre, turn: 0, count: things.length}
+        // Each as far over the ground as it is now; the doodads off it (their
+        // heights fixed) as far from the lowest of them, as `Paste` puts them.
+        for (const p of parts) {
+            p.over = p.floats[2] - (terrain?.heightAt(p.floats[0], p.floats[1]) ?? 0)
+            p.fixed = p.floats[13] < 2 && Math.abs(p.over) > 0.5 / 128
+        }
+        const lowest = parts.filter(p => p.fixed).reduce((a, p) => !a || p.floats[2] < a.floats[2] ? p : a, null)
+        stamp = {parts, lowest, centre, turn: 0, count: things.length}
         $('status').textContent = `Stamp: ${things.length} things held · click puts a copy · Q/E turn (Shift: 90°) · Esc lets go`
         vscode.postMessage({type: 'stamp', stamp: {count: things.length, turn: 0}})
         showStamp()
@@ -1484,12 +1489,16 @@
         }
         const [sin, cos] = [Math.sin(stamp.turn), Math.cos(stamp.turn)]
         const ghosts = new Map()
+        const at = f => {
+            const [dx, dy] = [f[0] - stamp.centre[0], f[1] - stamp.centre[1]]
+            return [p[0] + dx * cos - dy * sin, p[1] + dx * sin + dy * cos]
+        }
+        const low = stamp.lowest
+        const by = low ? terrain.heightAt(...at(low.floats)) + low.over - low.floats[2] : 0
         for (const part of stamp.parts) {
             const f = part.floats.slice()
-            const [dx, dy] = [f[0] - stamp.centre[0], f[1] - stamp.centre[1]]
-            f[0] = p[0] + dx * cos - dy * sin
-            f[1] = p[1] + dx * sin + dy * cos
-            f[2] = terrain.heightAt(f[0], f[1]) + part.over
+            ;[f[0], f[1]] = at(f)
+            f[2] = part.fixed ? f[2] + by : terrain.heightAt(f[0], f[1]) + part.over
             f[3] += stamp.turn
             f[15] = 1
             const list = ghosts.get(part.model) ?? []
@@ -2186,6 +2195,27 @@
         {field: 'color', label: 'Colour (-1 its owner\'s)', step: 1},
         {field: 'item_table', label: 'Item table (-1 none)', step: 1},
     ]
+    // The heights of the doodads picked given up: on the ground again, up
+    // and down with it (`fixed_z` 0). One in the panel, one in the window.
+    const groundButtons = []
+    function groundButton() {
+        const button = Object.assign(document.createElement('button'), {type: 'button', className: 'thing-popup-link thing-ground'})
+        button.append(Object.assign(document.createElement('i'), {className: 'fa-solid fa-arrows-down-to-line'}))
+        button.dataset.tip = 'Reset Height'
+        button.dataset.more = 'Puts the doodads picked on the ground, which they then follow. A height typed fixes it'
+        button.onclick = e => {
+            e.preventDefault()
+            resetHeight()
+        }
+        groundButtons.push(button)
+        return button
+    }
+    function resetHeight() {
+        endShift()
+        document.activeElement?.blur()
+        const things = picks().filter(t => t.file === 0)
+        if (things.length) send(encode.thingSet(things, 'fixed_z', 0))
+    }
     for (const f of THING_FIELDS) {
         f.row = Object.assign(document.createElement('label'), {className: 'camera-field', textContent: f.label + ' ', hidden: true})
         if (f.options) {
@@ -2205,6 +2235,7 @@
             timer = setTimeout(() => send(encode.thingSet(things, f.field, v)), 250)
         }
         f.row.append(f.input)
+        if (f.field === 'z') f.row.append(groundButton())
         $('thing-fields').append(f.row)
     }
     function askThing() {
@@ -2231,6 +2262,8 @@
             }
             f.input.value = String(v)
         }
+        // (Of several, any may be off it.)
+        for (const b of groundButtons) b.disabled = group.length ? !(doodads + destructables) : values.get('fixed_z') !== 1
         showThingLists(t)
         fillThingPopup()
         usedBy(brush.tool === 'select' ? t?.texts.find(([k]) => k === 'script_name')?.[1] : undefined)
@@ -2329,7 +2362,7 @@
         $('thing-popup-fields').append(row)
         return row
     }
-    const positionRow = popupRow('Position', popupInput('x', 'X'), popupInput('y', 'Y'), popupInput('z', 'Z'))
+    const positionRow = popupRow('Position', popupInput('x', 'X'), popupInput('y', 'Y'), popupInput('z', 'Z'), groundButton())
     // The dial: which way it faces on the map (north up), turned by the mouse.
     const dial = el('div', {className: 'thing-popup-dial'}, el('i'))
     dial.dataset.tip = 'Drag to turn (with Shift: by 15°); on the map: Alt and a drag'
@@ -3759,6 +3792,8 @@
             const at = {clientX: r.left + (msg.x + 1) / 2 * r.width, clientY: r.top + (1 - msg.y) / 2 * r.height, bubbles: true}
             for (const detail of [1, 2]) canvas.dispatchEvent(new MouseEvent('click', {...at, detail}))
             canvas.dispatchEvent(new MouseEvent('dblclick', at))
+        } else if (msg.type === 'resetHeight') {
+            groundButtons.at(-1).click()
         } else if (msg.type === 'thingPopupObject') {
             // The thing's window's Object Editor button: for the tests.
             $('thing-popup-object').onclick?.()

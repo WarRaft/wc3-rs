@@ -1808,7 +1808,11 @@ kbd {
 .thing-popup-link.on {
     color: var(--vscode-foreground);
 }
-.thing-popup-link:hover {
+.thing-popup-link:disabled {
+    opacity: .4;
+    cursor: default;
+}
+.thing-popup-link:hover:not(:disabled) {
     background: var(--vscode-toolbar-hoverBackground);
 }
 .thing-popup-where {
