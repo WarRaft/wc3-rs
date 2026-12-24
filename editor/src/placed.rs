@@ -387,6 +387,7 @@ impl Objects {
         }
         let mut places = Vec::new();
         let mut unknown: HashMap<String, usize> = HashMap::new();
+        let mut facings = crate::pathing::Facings::default();
         for (index, d) in files.doodads.iter().flat_map(|d| d.doodads.iter().enumerate()) {
             let p = &d.placement;
             let id = p.id.to_string();
@@ -414,6 +415,9 @@ impl Objects {
                 Kind::Doodad => doodad_scale(types, &id, p.scale),
                 _ => [p.scale[0]; 3],
             };
+            // A destructable faces as the game has it face, whatever its
+            // file says.
+            let angle = if kind == Kind::Doodad { p.angle } else { facings.at(game, types, &id, p.angle) };
             places.push(Place {
                 kind,
                 id: p.id,
@@ -423,7 +427,7 @@ impl Objects {
                 world: [p.x, p.y, p.z],
                 on_ground: false,
                 on_terrain: d.flags & FIXED_Z == 0,
-                angle: p.angle,
+                angle,
                 scale,
                 tint,
                 player: None,

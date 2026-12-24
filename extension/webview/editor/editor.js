@@ -2059,7 +2059,8 @@
      */
     let turn = null
     /** The things picked turned by `angle` (radians): around their common centre, or each in place (`show.around`). */
-    const turnPicked = angle => send(encode.groupShift(true, picks(), [0, 0, 0], angle, show.around, [1, 1, 1]))
+    // (One alone: what turns by quarters by one, however small the step.)
+    const turnPicked = angle => send(picks().length === 1 ? encode.rotate(picks()[0].file, picks()[0].index, angle) : encode.groupShift(true, picks(), [0, 0, 0], angle, show.around, [1, 1, 1]))
     function startTurn(angle) {
         endShift()
         // (Several: the turn is from none.)

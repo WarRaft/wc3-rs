@@ -137,6 +137,9 @@ fn kind_bit(kind: w3abdhqtu_rs::Kind) -> u8 {
     }
 }
 
+/// Said of what has a `fixedRot`.
+const NOT_TURNED: &str = "It can't be turned: its type's facing is fixed (fixedRot).";
+
 /// The doodads (`war3map.doo`) among `things` (file, index).
 fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
     things.iter().filter(|t| t.0 == 0).map(|t| t.1).collect()
@@ -739,7 +742,7 @@ impl Session {
     pub fn ghost(&mut self, kind: u8, id: &str, player: u32) -> Vec<ServerMsg> {
         let k = if kind == 1 { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
         self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
-        let angle = if kind < 2 { self.doodad_facing(k, id, 270f32.to_radians()) } else { 270f32.to_radians() };
+        let angle = if kind < 2 { self.facing_of(k, id).at(270f32.to_radians()) } else { 270f32.to_radians() };
         let types = self.types.as_ref().expect("loaded");
         let objects = self.objects.get_or_insert_with(Default::default);
         let found = objects.ghost(&self.game, types, kind, id, player, angle);
@@ -3559,25 +3562,31 @@ impl Session {
         out
     }
 
-    /// A doodad's or destructable's facing as World Editor places it (as
-    /// HiveWE has it): its type's `fixedRot` when that's 0 or more; else
-    /// `wanted` (270° without the palette's Random Rotation), a quarter
-    /// turn at a time when its pathing texture isn't square or isn't one
-    /// colour all over (it can't lie at any angle).
-    fn doodad_facing(&mut self, kind: w3abdhqtu_rs::Kind, id: &str, wanted: f32) -> f32 {
+    /// How a doodad's or destructable's type lets it face.
+    fn facing_of(&mut self, kind: w3abdhqtu_rs::Kind, id: &str) -> crate::pathing::Facing {
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
-        if let Some(fixed) = types.number(kind, id, "fixedRot").filter(|r| *r >= 0.0) {
-            return fixed.to_radians();
+        crate::pathing::Facing::of(&self.game, types, kind, id)
+    }
+
+    /// How a thing of type `id` in `file` may face: a unit anyhow.
+    fn thing_facing(&mut self, file: u8, id: &str) -> crate::pathing::Facing {
+        use w3abdhqtu_rs::Kind;
+        if file != 0 {
+            return crate::pathing::Facing::Any;
         }
-        let quarters = types.get(kind, id, "pathTex").filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("none")).and_then(|p| crate::textures::capped(&self.game, p, 1 << 16).ok()).is_some_and(|(w, h, rgba)| {
-            let first = rgba.get(..4).unwrap_or(&[]);
-            w != h || rgba.chunks(4).any(|px| px != first)
-        });
-        if !quarters {
-            return wanted;
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let kind = if types.has(Kind::Doodad, id) { Kind::Doodad } else { Kind::Destructable };
+        self.facing_of(kind, id)
+    }
+
+    /// Where a thing at `(x, y)` stands turned from `was` to `angle`: what
+    /// lies the other way on the grid now, put on it anew.
+    fn turned_at(&mut self, file: u8, id: &str, was: f32, angle: f32, (x, y): (f32, f32)) -> (f32, f32) {
+        use crate::pathing::quarter;
+        if file != 0 || (quarter(was) - quarter(angle)) % 180 == 0 {
+            return (x, y);
         }
-        let quarter = std::f32::consts::FRAC_PI_2;
-        (((wanted + quarter / 2.0) / quarter).floor().rem_euclid(4.0)) * quarter
+        self.footprint(file, id, angle).map_or((x, y), |f| f.turned(&self.terrain, x, y))
     }
 
     /// A step of a stroke that places things of type `id` (`kind`: 0
@@ -3688,6 +3697,7 @@ impl Session {
         // The symmetry's mirrors of each, as high over the ground there
         // (a copy isn't mirrored again; one there of the type already isn't
         // made twice).
+        let faces = if made.is_empty() { crate::pathing::Facing::Any } else { self.thing_facing(file, id) };
         let mirrored: Vec<doo_rs::Placement> = made
             .iter()
             .flat_map(|p| {
@@ -3695,7 +3705,7 @@ impl Session {
                 self.thing_images(p.x, p.y).into_iter().map(move |((x, y), f)| (p.clone(), x, y, f, lift))
             })
             .filter_map(|(mut p, x, y, f, lift)| {
-                (p.x, p.y, p.angle) = (x, y, crate::symmetry::facing(p.angle, f));
+                (p.x, p.y, p.angle) = (x, y, faces.at(crate::symmetry::facing(p.angle, f)));
                 p.z = self.ground_z(x, y)? + lift;
                 Some(p)
             })
@@ -3757,7 +3767,7 @@ impl Session {
             return (angle, [1.0; 3]);
         }
         let wanted = if random.rotation { chance() * std::f32::consts::TAU } else { angle };
-        let angle = self.doodad_facing(k, id, wanted);
+        let angle = self.facing_of(k, id).at(wanted);
         let types = self.types.as_ref().expect("loaded");
         let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
         let (low, high) = (low.min(high), low.max(high));
@@ -3925,6 +3935,17 @@ impl Session {
         let (sin, cos) = turn.sin_cos();
         let turned = |x: f32, y: f32| (mx + (x - mx) * cos - (y - my) * sin, my + (x - mx) * sin + (y - my) * cos);
         let facing = |a: f32| (a + turn).rem_euclid(std::f32::consts::TAU);
+        // (Untouched when they aren't turned: a copy is as it was.)
+        let mut faces: std::collections::HashMap<parser_rs::bin::Rawcode, crate::pathing::Facing> = Default::default();
+        for id in self.clipboard.iter().filter_map(|c| if let Copied::Doodad(d, _) = c { Some(d.placement.id) } else { None }).collect::<Vec<_>>() {
+            if !faces.contains_key(&id) {
+                faces.insert(id, self.thing_facing(0, &id.to_string()));
+            }
+        }
+        let ruled = |c: &Copied, angle: f32| match c {
+            Copied::Doodad(d, _) => faces.get(&d.placement.id).map_or(angle, |f| f.at(angle)),
+            Copied::Unit(_) => angle,
+        };
         let was: Vec<(u8, String, f32, f32, f32)> = self
             .clipboard
             .iter()
@@ -3934,7 +3955,7 @@ impl Session {
                     Copied::Unit(u) => (1, &u.placement),
                 };
                 let (x, y) = turned(p.x, p.y);
-                (file, p.id.to_string(), facing(p.angle), x, y)
+                (file, p.id.to_string(), if turn == 0.0 { p.angle } else { ruled(c, facing(p.angle)) }, x, y)
             })
             .collect();
         let prints: Vec<_> = was.iter().map(|(file, id, angle, ..)| self.footprint(*file, id, *angle)).collect();
@@ -3969,19 +3990,36 @@ impl Session {
                 (c, nx, ny, z.unwrap_or(0.0))
             })
             .collect();
-        // The symmetry's mirrors of each pasted (as high over the ground;
-        // facing set so that the turn below makes it the mirror's).
+        // The symmetry's mirrors of each pasted (as high over the ground).
+        let turned = |c: &Copied| {
+            let a = match c {
+                Copied::Doodad(d, _) => d.placement.angle,
+                Copied::Unit(u) => u.placement.angle,
+            };
+            if turn == 0.0 { a } else { ruled(c, facing(a)) }
+        };
+        let placed: Vec<(Copied, f32, f32, f32)> = placed
+            .into_iter()
+            .map(|(mut c, x, y, z)| {
+                let angle = turned(&c);
+                match &mut c {
+                    Copied::Doodad(d, _) => d.placement.angle = angle,
+                    Copied::Unit(u) => u.placement.angle = angle,
+                }
+                (c, x, y, z)
+            })
+            .collect();
         let mirrored: Vec<(Copied, f32, f32, f32)> = placed
             .iter()
             .flat_map(|(c, x, y, z)| {
                 let lift = z - self.ground_z(*x, *y).unwrap_or(0.0);
                 self.thing_images(*x, *y).into_iter().filter_map(move |((mx, my), f)| {
                     let mut c = c.clone();
-                    let p = match &mut c {
-                        Copied::Doodad(d, _) => &mut d.placement,
-                        Copied::Unit(u) => &mut u.placement,
-                    };
-                    p.angle = crate::symmetry::facing(facing(p.angle), f) - turn;
+                    let angle = ruled(&c, crate::symmetry::facing(if let Copied::Doodad(d, _) = &c { d.placement.angle } else if let Copied::Unit(u) = &c { u.placement.angle } else { 0.0 }, f));
+                    match &mut c {
+                        Copied::Doodad(d, _) => d.placement.angle = angle,
+                        Copied::Unit(u) => u.placement.angle = angle,
+                    }
                     Some((c, mx, my, lift))
                 })
             })
@@ -3998,7 +4036,6 @@ impl Session {
                     Copied::Doodad(mut d, _) => {
                         let list = &mut f.doodads.as_mut().unwrap().doodads;
                         (d.placement.x, d.placement.y, d.placement.z) = (x, y, z);
-                        d.placement.angle = facing(d.placement.angle);
                         d.number = list.iter().map(|d| d.number).max().unwrap_or(-1) + 1;
                         list.push(d);
                         let index = list.len() as u32 - 1;
@@ -4008,7 +4045,6 @@ impl Session {
                     Copied::Unit(mut u) => {
                         let list = &mut f.units.as_mut().unwrap().units;
                         (u.placement.x, u.placement.y, u.placement.z) = (x, y, z);
-                        u.placement.angle = facing(u.placement.angle);
                         u.number = list.iter().map(|u| u.number).max().unwrap_or(-1) + 1;
                         list.push(u);
                         made.push((1, list.len() as u32 - 1));
@@ -4299,13 +4335,38 @@ impl Session {
         // Each one's times.
         let one_scale: Vec<bool> = was.iter().map(|(file, _, p, ..)| *file == 0 && self.one_scale(p)).collect();
         let times: Vec<[f32; 3]> = one_scale.iter().map(|o| if *o { [one; 3] } else { scale }).collect();
+        // How each faces then (as its type lets it).
+        let angles: Vec<f32> = was.iter().map(|(file, _, p, ..)| if turn == 0.0 { p.angle } else { self.thing_facing(*file, &p.id.to_string()).at((p.angle + turn).rem_euclid(std::f32::consts::TAU)) }).collect();
+        let fixed_all = turn != 0.0 && (!around || was.len() == 1) && was.iter().all(|(file, _, p, ..)| matches!(self.thing_facing(*file, &p.id.to_string()), crate::pathing::Facing::Fixed(_)));
+        // Where it stands on the grid, turned: around the centre the nearest
+        // place on it, in its own place `turned_at`.
+        let alone = was.len() == 1;
+        let on_grid: Vec<Option<(f32, f32)>> = was
+            .iter()
+            .zip(&angles)
+            .map(|((file, _, p, ..), &angle)| {
+                let id = p.id.to_string();
+                if turn == 0.0 || *file != 0 {
+                    None
+                } else if around && !alone {
+                    let (dx, dy) = ((p.x as f64 - cx) * scale[0] as f64, (p.y as f64 - cy) * scale[1] as f64);
+                    let (x, y) = ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32);
+                    self.footprint(*file, &id, angle).map(|f| f.snap(&self.terrain, x, y))
+                } else {
+                    Some(self.turned_at(*file, &id, p.angle, angle, (p.x, p.y)))
+                }
+            })
+            .collect();
         // Where each goes, and a doodad's height there.
         let places: Vec<(f32, f32, f32, bool)> = was
             .iter()
             .zip(&times)
-            .map(|((file, _, was, lift, fixed), scale)| {
+            .zip(&on_grid)
+            .map(|(((file, _, was, lift, fixed), scale), on_grid)| {
                 let moved = around && (turn != 0.0 || *scale != [1.0; 3]);
-                let (x, y) = if moved {
+                let (x, y) = if let Some(at) = on_grid {
+                    *at
+                } else if moved {
                     let (dx, dy) = ((was.x as f64 - cx) * scale[0] as f64, (was.y as f64 - cy) * scale[1] as f64);
                     ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32)
                 } else {
@@ -4329,7 +4390,7 @@ impl Session {
             for (at, (((file, index, was, ..), (x, y, z, fixed)), scale)) in was.into_iter().zip(places).zip(times).enumerate() {
                 let p = placement(f, file, index)?;
                 (p.x, p.y) = (x, y);
-                p.angle = if turn == 0.0 { was.angle } else { (was.angle + turn).rem_euclid(std::f32::consts::TAU) };
+                p.angle = angles[at];
                 if file == 0 {
                     p.z = z;
                     // The map's axes in the doodad's own, as it's turned.
@@ -4351,7 +4412,7 @@ impl Session {
         let scaled = scale != [1.0; 3];
         if start {
             let mut out = self.group_edit(&files, set);
-            if let Some(said) = self.past_scale(things).filter(|_| scaled) {
+            if let Some(said) = self.past_scale(things).filter(|_| scaled).or(fixed_all.then(|| NOT_TURNED.into())) {
                 out.push(ServerMsg::State(self.state(said)));
             }
             return out;
@@ -4360,7 +4421,7 @@ impl Session {
             return vec![ServerMsg::State(self.state(message))];
         }
         let mut out = self.place_objects();
-        let said = self.past_scale(things).filter(|_| scaled).unwrap_or_default();
+        let said = self.past_scale(things).filter(|_| scaled).or(fixed_all.then(|| NOT_TURNED.into())).unwrap_or_default();
         out.push(ServerMsg::State(self.state(said)));
         out
     }
@@ -4444,11 +4505,27 @@ impl Session {
         out
     }
 
-    /// Thing `index` of `file` turned by `delta` radians.
+    /// Thing `index` of `file` turned by `delta` radians; what turns by
+    /// quarters by one at least, what doesn't turn not (said).
     pub fn rotate(&mut self, file: u8, index: u32, delta: f32) -> Vec<ServerMsg> {
+        use crate::pathing::Facing;
+        let (id, was, at) = match placement(&mut self.placed, file, index) {
+            Ok(p) => (p.id.to_string(), p.angle, (p.x, p.y)),
+            Err(message) => return vec![ServerMsg::State(self.state(message))],
+        };
+        let faces = self.thing_facing(file, &id);
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let angle = match faces {
+            Facing::Quarters if delta != 0.0 && delta.abs() < quarter => faces.at(faces.at(was) + quarter * delta.signum()),
+            _ => faces.at((was + delta).rem_euclid(std::f32::consts::TAU)),
+        };
+        if matches!(faces, Facing::Fixed(_)) && (angle - was).abs() < 1e-3 {
+            return vec![ServerMsg::State(self.state(NOT_TURNED.into()))];
+        }
+        let (x, y) = self.turned_at(file, &id, was, angle, at);
         self.things_edit(file, |files| {
             let p = placement(files, file, index)?;
-            p.angle = (p.angle + delta).rem_euclid(std::f32::consts::TAU);
+            (p.x, p.y, p.angle) = (x, y, angle);
             Ok(())
         })
     }
@@ -4748,10 +4825,54 @@ impl Session {
         Some(out)
     }
 
+    /// Things turned to face `angle` (radians), each as its type lets it,
+    /// their twins by the symmetry as mirrored; one undo.
+    fn face(&mut self, things: &[(u8, u32)], angle: f32) -> Vec<ServerMsg> {
+        let angle = angle.rem_euclid(std::f32::consts::TAU);
+        let twins = self.twins_mirrored(things).into_iter().map(|(t, f)| (t, crate::symmetry::facing(angle, f)));
+        let all: Vec<((u8, u32), f32)> = things.iter().map(|t| (*t, angle)).chain(twins).collect();
+        let mut to = Vec::new();
+        let mut fixed = 0;
+        for ((file, index), wanted) in all {
+            let (id, was, at) = match placement(&mut self.placed, file, index) {
+                Ok(p) => (p.id.to_string(), p.angle, (p.x, p.y)),
+                Err(message) => return vec![ServerMsg::State(self.state(message))],
+            };
+            let faces = self.thing_facing(file, &id);
+            let angle = faces.at(wanted);
+            if matches!(faces, crate::pathing::Facing::Fixed(_)) && (angle - wanted).abs() > 1e-3 {
+                fixed += 1;
+                if (angle - was).abs() < 1e-3 {
+                    continue;
+                }
+            }
+            let (x, y) = self.turned_at(file, &id, was, angle, at);
+            to.push((file, index, x, y, angle));
+        }
+        if to.is_empty() {
+            return vec![ServerMsg::State(self.state(NOT_TURNED.into()))];
+        }
+        let files: Vec<u8> = to.iter().map(|t| t.0).collect();
+        let mut out = self.group_edit(&files, |f| {
+            for (file, index, x, y, angle) in to {
+                let p = placement(f, file, index)?;
+                (p.x, p.y, p.angle) = (x, y, angle);
+            }
+            Ok(())
+        });
+        if fixed > 0 {
+            out.push(ServerMsg::State(self.state(format!("{fixed} can't be turned: their types' facing is fixed (fixedRot)."))));
+        }
+        out
+    }
+
     /// The things' `field` ([`thing`](Self::thing)'s) set to `value`, of
     /// those that have it and for whom it's in its range (said when that's
     /// not all of them); an undo each.
     pub fn thing_set(&mut self, things: &[(u8, u32)], field: &str, value: f32) -> Vec<ServerMsg> {
+        if field == "facing" && value.is_finite() {
+            return self.face(things, value.to_radians());
+        }
         let mut why = String::new();
         let mut fit = Vec::new();
         for &(file, index) in things {
@@ -4765,12 +4886,12 @@ impl Session {
             return vec![ServerMsg::State(self.state(why))];
         }
         let said = (fit.len() < things.len()).then(|| format!("Set on {} of {}. {why}", fit.len(), things.len()));
-        // Their twins by the symmetry too: a facing as mirrored, a scale,
-        // variation and the like as it is (a place is a move's).
+        // Their twins by the symmetry too: a scale, variation and the like
+        // as it is (a place is a move's).
         let twins: Vec<((u8, u32), f32)> = if matches!(field, "x" | "y" | "z") {
             Vec::new()
         } else {
-            self.twins_mirrored(&fit).into_iter().map(|(t, f)| (t, if field == "facing" { crate::symmetry::facing(value.to_radians(), f).to_degrees() } else { value })).collect()
+            self.twins_mirrored(&fit).into_iter().map(|(t, _)| (t, value)).collect()
         };
         let files: Vec<u8> = fit.iter().chain(twins.iter().map(|(t, _)| t)).map(|t| t.0).collect();
         if field == "fixed_z" {
@@ -5155,7 +5276,6 @@ fn set_field(files: &mut crate::placed::Files, file: u8, index: u32, field: &str
                 files.doodads.as_mut().unwrap().doodads[i].flags |= crate::placed::FIXED_Z;
             }
         }
-        "facing" => p.angle = value.to_radians().rem_euclid(std::f32::consts::TAU),
         "scale" | "scale_xyz" => p.scale = [value; 3],
         "scale_x" => p.scale[0] = value,
         "scale_y" => p.scale[1] = value,

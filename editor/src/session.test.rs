@@ -2004,6 +2004,76 @@ fn a_start_location_put_moved_and_the_players_start_with_it() {
     assert_eq!((info.players[1].number, info.players[1].start_x), (2, -640.0));
 }
 
+/// As worldedit.exe 0x5395F0: `fixedRot` kept however it's turned, by
+/// quarters with a pathing texture that isn't the same all round, and the
+/// place on the grid then; the game draws destructables so whatever's in
+/// the file.
+#[test]
+fn things_turn_only_as_their_type_lets_them() {
+    let dir = TestDir::new("session-facing");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let plain = t.points[0].clone();
+    (t.width, t.height, t.offset_x, t.offset_y) = (17, 17, -1024.0, -1024.0);
+    t.points = vec![plain; 17 * 17];
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "fixedRot", "pathTex"], &["LTfl", "Doodads\\Flower", "1", "-1", "_"], &["LTho", "Doodads\\House", "1", "-1", "Long.tga"]]));
+    dir.write("map/Units/DestructableData.slk", &testdir::slk(&[&["DestructableID", "file", "numVar", "fixedRot", "pathTex"], &["LTwl", "Doodads\\Wall", "1", "270", "Long.tga"]]));
+    dir.write("map/Long.tga", &testdir::tga(6, 4, |_, _| [255; 4]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let ray = |x: f32, y: f32| [(x + 1024.0) / 128.0, (y + 1024.0) / 128.0, 10.0];
+    for (kind, id, x) in [(1, "LTwl", 0.0), (0, "LTho", 300.0), (0, "LTfl", -300.0)] {
+        s.place_step(true, Meet::Ignored, kind, id, 0, Random::default(), ray(x, 0.0), down);
+        s.stroke_end();
+    }
+    let is = |s: &Session, i: usize| {
+        let p = &s.placed.doodads.as_ref().unwrap().doodads[i].placement;
+        (p.angle.to_degrees().round(), p.x, p.y)
+    };
+    let said = |m: &[ServerMsg]| m.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap();
+    let step = 15f32.to_radians();
+    let wall = is(&s, 0);
+    let house = is(&s, 1);
+    assert_eq!((wall.0, house.0), (270.0, 270.0));
+    // The wall: not by a key, a drag, a number.
+    assert!(said(&s.rotate(0, 0, step)).contains("can't be turned"));
+    assert!(said(&s.group_shift(true, &[(0, 0)], [0.0; 3], 1.0, true, [1.0; 3], 1.0)).contains("can't be turned"));
+    s.stroke_end();
+    assert!(said(&s.thing_set(&[(0, 0)], "facing", 45.0)).contains("can't be turned"));
+    assert_eq!(is(&s, 0), wall);
+    // The house: a quarter a key, on the grid the other way; four are none.
+    s.rotate(0, 1, step);
+    let turned = is(&s, 1);
+    assert_eq!(turned.0, 0.0);
+    assert_ne!((turned.1, turned.2), (house.1, house.2), "the odd side is the other");
+    (0..3).for_each(|_| drop(s.rotate(0, 1, step)));
+    assert_eq!(is(&s, 1), house);
+    s.thing_set(&[(0, 1)], "facing", 100.0);
+    assert_eq!(is(&s, 1).0, 90.0);
+    // Dragged round: from where it was at the first, by the nearest quarter.
+    s.group_shift(true, &[(0, 1)], [0.0; 3], step, true, [1.0; 3], 1.0);
+    assert_eq!(is(&s, 1).0, 90.0);
+    s.group_shift(false, &[(0, 1)], [0.0; 3], 4.0 * step, true, [1.0; 3], 1.0);
+    assert_eq!(is(&s, 1).0, 180.0);
+    s.stroke_end();
+    // The flower: anyhow.
+    s.rotate(0, 2, step);
+    assert_eq!(is(&s, 2).0, 285.0);
+    // Stamped turned by 30: the wall and the house as they may.
+    s.copy(&[(0, 0), (0, 1), (0, 2)]);
+    s.paste(ray(0.0, 500.0), down, Meet::Ignored, 30f32.to_radians());
+    assert_eq!((is(&s, 3).0, is(&s, 4).0, is(&s, 5).0), (270.0, 180.0, 315.0));
+    // One turned in the file all the same is drawn, and lies, as the game has it.
+    s.placed.doodads.as_mut().unwrap().doodads[0].placement.angle = 0.0;
+    let types = crate::types::Types::load(&s.game);
+    assert_eq!(crate::pathing::Facings::default().at(&s.game, &types, "LTwl", 0.0).to_degrees().round(), 270.0);
+    let lies = crate::pathing::destructables(&s.game, &s.terrain, &types, &s.placed);
+    s.placed.doodads.as_mut().unwrap().doodads[0].placement.angle = 270f32.to_radians();
+    assert_eq!(lies, crate::pathing::destructables(&s.game, &s.terrain, &types, &s.placed));
+}
+
 /// As worldedit.exe 0x5395F0: a destructable is on the grid even with no
 /// pathing texture, a doodad only with one (a cliff's grid 128).
 #[test]

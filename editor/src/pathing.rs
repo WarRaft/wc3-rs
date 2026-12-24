@@ -127,6 +127,7 @@ pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, 
     // destructable has no terrain under it.
     let mut textures: Textures = Default::default();
     let mut added = vec![0u8; pw * ph];
+    let mut facings = Facings::default();
     for d in files.doodads.iter().flat_map(|d| &d.doodads) {
         let p = &d.placement;
         let id = p.id.to_string();
@@ -140,7 +141,7 @@ pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, 
         let key = if !doodad && d.life == 0 { "pathTexDeath" } else { "pathTex" };
         let Some(path) = texture_of(types, kind, &id, key) else { continue };
         let Some((tw, th, rgba)) = read(game, &mut textures, &path) else { continue };
-        let rotation = quarter(p.angle);
+        let rotation = quarter(if doodad { p.angle } else { facings.at(game, types, &id, p.angle) });
         let at = ((p.x - t.offset_x) / 32.0, (p.y - t.offset_y) / 32.0);
         if doodad {
             lay(&mut added, pw, ph, at, rotation, (*tw, *th, rgba), |px| {
@@ -181,6 +182,57 @@ fn read<'a>(game: &Game, textures: &'a mut Textures, path: &str) -> Option<&'a (
 /// texture a quarter on.
 pub(crate) fn quarter(angle: f32) -> i64 {
     (((angle.to_degrees() + 90.0) / 90.0).round() as i64).rem_euclid(4) * 90
+}
+
+/// How a doodad's or destructable's type lets it face (worldedit.exe
+/// 0x5395F0). The game holds destructables to it whatever their file says
+/// (tried in it), doodads not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Facing {
+    /// Its `fixedRot`, radians.
+    Fixed(f32),
+    /// By quarters: its pathing texture isn't square, or not one colour.
+    Quarters,
+    Any,
+}
+
+impl Facing {
+    pub fn of(game: &Game, types: &Types, kind: w3abdhqtu_rs::Kind, id: &str) -> Facing {
+        if let Some(fixed) = types.number(kind, id, "fixedRot").filter(|r| *r >= 0.0) {
+            return Facing::Fixed(fixed.to_radians());
+        }
+        let quarters = texture_of(types, kind, id, "pathTex").and_then(|p| crate::textures::capped(game, &p, 1 << 16).ok()).is_some_and(|(w, h, rgba)| {
+            let first = rgba.get(..4).unwrap_or(&[]);
+            w != h || rgba.chunks(4).any(|px| px != first)
+        });
+        if quarters { Facing::Quarters } else { Facing::Any }
+    }
+
+    /// The facing it takes, `wanted` (radians) asked for.
+    pub fn at(self, wanted: f32) -> f32 {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        match self {
+            Facing::Fixed(angle) => angle,
+            Facing::Quarters => (((wanted + quarter / 2.0) / quarter).floor().rem_euclid(4.0)) * quarter,
+            Facing::Any => wanted,
+        }
+    }
+}
+
+/// The destructables' facings by their types, each asked once.
+#[derive(Default)]
+pub struct Facings(std::collections::HashMap<String, Facing>);
+
+impl Facings {
+    /// The facing the game gives destructable `id`, `angle` in its file.
+    pub fn at(&mut self, game: &Game, types: &Types, id: &str, angle: f32) -> f32 {
+        if let Some(f) = self.0.get(id) {
+            return f.at(angle);
+        }
+        let f = Facing::of(game, types, w3abdhqtu_rs::Kind::Destructable, id);
+        self.0.insert(id.to_string(), f);
+        f.at(angle)
+    }
 }
 
 /// A destructable's pathing texture (rows top to bottom) onto `cells`
@@ -280,6 +332,22 @@ impl Footprint {
             (((v - from) / step + 0.5 - odd).floor() + odd) * step + from
         };
         (on(x, t.offset_x, w), on(y, t.offset_y, h))
+    }
+
+    /// Where it goes when turned in its place, from `(x, y)`: on the grid as
+    /// it's turned, a step back where one side alone is between the lines,
+    /// so that turning it on and on leaves it there (0x5395F0's `swap`).
+    pub fn turned(&self, t: &Terrain, x: f32, y: f32) -> (f32, f32) {
+        let (sx, sy) = self.snap(t, x, y);
+        let (w, h) = self.texture.as_ref().map_or((0, 0), |t| (t.0, t.1));
+        let (w, h) = if self.rotation % 180 != 0 { (h, w) } else { (w, h) };
+        let cells = if self.cliff { 4 } else { 2 };
+        let step = 32.0 * cells as f32;
+        match (w / cells % 2 == 1, h / cells % 2 == 1) {
+            (true, false) => (sx - step, sy),
+            (false, true) => (sx, sy - step),
+            _ => (sx, sy),
+        }
     }
 
     /// Whether it has a pathing texture (a building may have none, too).
@@ -468,6 +536,7 @@ pub fn destructables(game: &Game, t: &Terrain, types: &Types, files: &Files) -> 
     let (pw, ph) = ((t.width as usize).saturating_sub(1) * 4, (t.height as usize).saturating_sub(1) * 4);
     let mut cells = vec![0u8; pw * ph];
     let mut textures: Textures = Default::default();
+    let mut facings = Facings::default();
     let kind = w3abdhqtu_rs::Kind::Destructable;
     for d in files.doodads.iter().flat_map(|d| &d.doodads) {
         let p = &d.placement;
@@ -478,7 +547,7 @@ pub fn destructables(game: &Game, t: &Terrain, types: &Types, files: &Files) -> 
         let key = if d.life == 0 { "pathTexDeath" } else { "pathTex" };
         let Some(path) = texture_of(types, kind, &id, key) else { continue };
         let Some((tw, th, rgba)) = read(game, &mut textures, &path) else { continue };
-        let rotation = quarter(p.angle);
+        let rotation = quarter(facings.at(game, types, &id, p.angle));
         let at = ((p.x - t.offset_x) / 32.0, (p.y - t.offset_y) / 32.0);
         blit(&mut cells, pw, ph, at, rotation, (*tw, *th, rgba));
         if types.number(kind, &id, "walkable").is_some_and(|w| w != 0.0) && d.life != 0 {

@@ -3200,9 +3200,17 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   the buildings itself.) It's asked only where a thing is
   put: what stands on others stays, and a tree with its `pathTex` taken
   away, put there and given it back stands on them (map makers do so).
-  Numbers typed (x, y, Move by) and turns are taken as they are. Not done of World
+  Numbers typed (x, y, Move by) are taken as they are. Not done of World
   Editor's: units under a building, a town hall within 750 of a gold mine,
   doodads on cliffs and water (`onCliffs`, `onWater`).
+- **How a thing faces** (`pathing::Facing`; worldedit.exe 0x5395F0): a type
+  with a `fixedRot` of 0 or more (every tree, the walls, the gates) never
+  turns, said; one whose pathing texture isn't square and of one colour
+  turns by quarters (Q/E: one a press), put on the grid as it lies then; the
+  rest anyhow. So by keys, a drag, the facing typed, a stamp, a mirror. The
+  game holds destructables to the same whatever their file says, doodads not
+  (tried in it, 2026-12-24): a destructable is drawn, and its pathing laid,
+  as the game does it.
 - **Placing by a stroke** (`place_step`): the button down puts one, held
   it puts one at every free spot on the mouse's way (tried each 32), one
   undo; what has no footprint a cell from the stroke's others, a unit the
