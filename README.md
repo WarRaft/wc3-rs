@@ -3129,7 +3129,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   offset 0x3afc20: command, 1, key, modifiers 1 Shift 2 Ctrl): Space
   select, T D U R M its palettes (terrain, doodads, units, regions,
   cameras), A the palette, Enter the properties, P S L F B G C its layers,
-  Ctrl+R / Ctrl+M regions / cameras shown, Ctrl+1…5 brush size 1 2 3 5 8,
+  Ctrl+R / Ctrl+M regions / cameras shown, Ctrl+1…6 brush size 1 2 3 5 8 12 (12 and its key ours),
   Ctrl+F9 Test Map, F4 triggers, F5 sounds, F6 the object editor (the
   Ctrl and F ones bound in package.json over the editor: VS Code has them).
   WASD no longer moves the view (World Editor's letters; the arrows do).
@@ -3203,6 +3203,25 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Numbers typed (x, y, Move by) are taken as they are. Not done of World
   Editor's: units under a building, a town hall within 750 of a gold mine,
   doodads on cliffs and water (`onCliffs`, `onWater`).
+- **Special doodads** (`specials.rs`, its module doc has World Editor's
+  rules by address): the doodads of category C (a cliff's caves, collapses,
+  slides, ruined floors) are pieces of the terrain, kept by their cell in
+  `war3map.doo`'s second list; the main list never has them (nor has any of
+  Blizzard's 253 maps). A click puts one (`place_special`; a command's
+  `place` answers `{special, cell}`): the ground shaped to it by its pathing
+  texture's alpha, the cliffs around pulled within two layers, those it
+  covers gone; it goes when a corner's layer under it changes, and isn't
+  picked otherwise. Drawn with no ground nor cliff under it
+  (`terrain::tile::SPECIAL`), each vertex lifted by the ground, in its
+  cliff's texture. Seen in the game to stand alike (2026-12-24; e2e
+  `caves-and-brush`); its shape checked on every one of Blizzard's (the
+  ignored test `blizzards_caves_stand_on_their_shapes`). Not mirrored by the
+  symmetry. Those put before 0.0.49 are plain doodads of the main list.
+- **The brush drawn** (`drawBrush`, terrain.js): the squares it takes, by
+  the rule of `Brush::reach` (a square round each corner; the cells for the
+  boundary), not its ideal shape; size 1 is the nearest corner.
+- **A corner with no cliff texture (15)**: `terrain::cliff_texture_at`, as
+  worldedit.exe 0x577F90: its cell's, those around, else the first.
 - **How a thing faces** (`pathing::Facing`; worldedit.exe 0x5395F0): a type
   with a `fixedRot` of 0 or more (every tree, the walls, the gates) never
   turns, said; one whose pathing texture isn't square and of one colour
@@ -3369,7 +3388,7 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   (`wc3 check-we`). **No destructable lays its pathing** (the game does when
   they stand), but a walkable one (a bridge) takes the terrain's flags from
   under it; special doodads (a cliff's cave) are left out, as a map opened
-  and saved loses theirs. What a brush painted is kept over it (`pathing::Manual`, against
+  and saved loses theirs, till one is put or goes (`specials_laid`). What a brush painted is kept over it (`pathing::Manual`, against
   what the files made when in step): World Editor loses it.
   Destructables' own (HiveWE's "dynamic"), shown with O:
   `pathing::destructables` (`pathTex`, a dead one's `pathTexDeath`, a

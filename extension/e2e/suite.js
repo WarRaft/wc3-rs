@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['brush-window']
+const CURRENT = ['caves-and-brush']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -89,83 +89,33 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        {name: 'brush-window', editor: true, run: async () => {
-            log('The brush\'s window left of the tools\' (the button after Select\'s); the pathing in the terrain window; textures last, a variation a square, Random first')
+        // On a map of our own (the README's "Special doodads"): a cave, a
+        // ruined floor put by the commands, the cliffs around.
+        {name: 'caves-and-brush', editor: true, run: async () => {
+            log('Special doodads drawn as pieces of the terrain; the brush drawn as the squares it takes; Ctrl+6 its size 12')
             const page = m => we.panel.webview.postMessage(m)
-            const click = on => page({type: 'mouse', events: [['click', 0, 0]], on})
-            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.2, horizontal: 0})
-            await sleep(1200)
+            const look = (x, y, distance, vertical = -1, horizontal = 0) => page({type: 'look', x, y, distance, vertical, horizontal})
+            look(16, 15, 14)
+            await sleep(2000)
+            await shot('caves')
+            look(15.5, 17, 7, -0.5)
+            await sleep(1000)
+            await shot('cave-near')
             page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
-            await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, 'the terrain window')
-            if (!we.toolAt.brushWindow) click('#brush-open')
-            await until(() => we.toolAt?.brushWindow && we.toolAt.beside, `the brush's window beside: ${JSON.stringify(we.toolAt)}`)
-            click('#brush-open')
-            await until(() => we.toolAt?.brushWindow === false && !we.toolAt.beside && we.toolAt.palette, 'closed by its button, the tools\' still open')
-            click('#brush-open')
-            await until(() => we.toolAt?.brushWindow, 'open again')
-            click('#terrain-panel [data-tool="pathingOn"]')
-            await until(() => we.tool === 'pathingOn' && we.toolAt.terrainWindow, `the pathing's Add in the terrain window: ${JSON.stringify(we.toolAt)}`)
-            await shot('pathing-in-terrain')
-            click('#terrain-panel [data-tool="texture"]')
-            await until(() => we.tool === 'texture' && we.toolAt.variations === 19, `the texture's variations: ${JSON.stringify(we.toolAt)}`)
-            log(`  squares ${we.toolAt.variations}, with a picture ${we.toolAt.pictures}`)
-            check(we.toolAt.pictures === 18, 'Random and 18, each its picture')
-            click('#texture-variations [data-variation="3"]')
-            await until(() => we.toolAt?.variation === 3, 'variation 3 picked')
-            await shot('texture-variations')
-            click('#texture-variations [data-variation="-1"]')
-            await until(() => we.toolAt?.variation === -1, 'Random picked')
-            click('#terrain-panel [data-tool="cliffUp"]')
-            await until(() => we.tool === 'cliffUp' && we.toolAt.variations === 9, `a cliff's: ${JSON.stringify(we.toolAt)}`)
-            check(we.toolAt.pictures === 8 && we.toolAt.pull === true, `a cliff's 8, each its picture; the neighbours pulled at first: ${JSON.stringify(we.toolAt)}`)
-            await shot('cliff-variations')
-            // Four levels up at one corner: those around pulled along; the pull off, left as they were.
-            const corners = async () => {
-                const out = []
-                for (const x of [48, 49, 50]) {
-                    we.corner = undefined
-                    page({type: 'corner', x, y: 48})
-                    out.push((await until(() => we.corner, 'a corner')).height)
-                }
-                return out
-            }
-            const rise = async () => {
-                const before = await corners()
-                for (let i = 0; i < 4; i++) {
-                    page({type: 'brush', brush: {tool: 'cliffUp', size: 1}, cells: [[48, 48]]})
-                    await sleep(500)
-                }
-                await shot(we.toolAt.pull ? 'cliff-pulled' : 'cliff-alone')
-                const after = await corners()
-                for (let i = 0; i < 4; i++) {
-                    page({type: 'button', id: 'undo'})
-                    await sleep(300)
-                }
-                return after.map((h, i) => h - before[i])
-            }
-            const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.01)
-            const pulled = await rise()
-            log(`  four up, pulled: ${pulled.map(d => d.toFixed(2)).join(' ')}`)
-            check(near(pulled, [4, 2, 0]), 'the corners around within two levels')
-            click('#cliff-pull')
-            await until(() => we.toolAt?.pull === false, 'the pull off')
-            const alone = await rise()
-            log(`  four up, alone: ${alone.map(d => d.toFixed(2)).join(' ')}`)
-            check(near(alone, [4, 0, 0]), 'the pull off: only its own corner')
-            click('#cliff-pull')
-            await until(() => we.toolAt?.pull, 'on again')
-            // Its own window: beside Select's narrow one, the map's, and by itself.
-            page({type: 'key', key: 'Space', code: 'Space', ms: 1})
-            await until(() => we.tool === 'select' && we.toolAt.brushWindow && we.toolAt.beside, `left of Select's: ${JSON.stringify(we.toolAt)}`)
-            await shot('beside-select')
-            click('#map-open')
+            await until(() => we.toolAt?.terrainWindow, 'the terrain window')
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#terrain-panel [data-tool="texture"]'})
+            await until(() => we.tool === 'texture', 'the texture brush')
+            look(16, 10, 22, -1.2)
             await sleep(500)
-            await shot('beside-map')
-            click('#map-open')
-            await sleep(500)
-            await shot('by-itself')
-            check(true, 'the brush\'s window stays, left of the one open')
-            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            const keys = require(path.join(__dirname, '..', 'package.json')).contributes.keybindings.filter(k => k.command === 'wc3.editor.key' && k.args.what === 'size')
+            check(keys.map(k => `${k.key} ${k.args.value}`).join() === 'ctrl+1 1,ctrl+2 2,ctrl+3 3,ctrl+4 5,ctrl+5 8,ctrl+6 12', 'Ctrl+1 to 6: the six sizes')
+            for (const k of [keys[0], keys[4], keys[5]]) {
+                await vscode.commands.executeCommand('wc3.editor.key', k.args)
+                await sleep(300)
+                page({type: 'hover', x: 0.03, y: -0.1})
+                await sleep(500)
+                await shot(`brush-${k.args.value}`)
+            }
         }},
         {name: 'mask-brush', editor: true, run: async () => {
             log('A brush shape drawn by cells: a row painted, laid as a line; kept with a brush saved')

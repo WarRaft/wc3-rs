@@ -27,7 +27,10 @@
 //! Special doodads (`war3map.doo`'s second list: a cliff's cave, a
 //! waterfall) are left out: World Editor asks their textures only while the
 //! map they were put on stays open, and a map opened and saved loses it
-//! (0x5E99B0; Blizzard's files are of both kinds).
+//! (0x5E99B0; Blizzard's files are of both kinds). Once one is put or goes
+//! all are asked ([`Files::specials_laid`]): in a cell under one its
+//! texture's pixel alone says (red walking, water and land, green flying,
+//! blue building: 255 forbids), after the edge and the water.
 //!
 //! What a pathing brush changed is kept over it: [`Manual`], the cells'
 //! flags set and cleared against what the map's files make.
@@ -119,6 +122,32 @@ pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, 
                         }
                     }
                     cells[j * pw + i] = f;
+                }
+            }
+        }
+    }
+    if files.specials_laid {
+        let mut shapes = crate::specials::Shapes::default();
+        for s in files.doodads.iter().flat_map(|d| &d.specials) {
+            let Some(shape) = shapes.of(game, types, &s.id.to_string()) else { continue };
+            for j in 0..shape.h {
+                for i in 0..shape.w {
+                    let (x, y) = (s.x as usize * 4 + i, s.y as usize * 4 + j);
+                    let cell = at(x / 4, y / 4);
+                    if x >= pw || y >= ph || cell.edge() || cell.boundary(v) {
+                        continue;
+                    }
+                    let d = depth((x + 2) / 4, (y + 2) / 4);
+                    let (water, deep) = (d.is_some_and(|d| d >= 0.0), d.is_some_and(|d| d >= tileset.deep));
+                    let c = &mut cells[y * pw + x];
+                    *c &= BLIGHT;
+                    if water && impassable {
+                        *c |= NO_BUILD | NO_WALK | NO_WATER | UNWALKED;
+                        continue;
+                    }
+                    *c |= if water { NO_BUILD } else { 0 } | if deep { NO_WALK } else { 0 };
+                    let px = shape.pixel(i, j);
+                    *c |= if px[0] == 255 { NO_WALK | NO_WATER | UNWALKED } else { 0 } | if px[1] == 255 { NO_FLY } else { 0 } | if px[2] == 255 { NO_BUILD } else { 0 };
                 }
             }
         }

@@ -36,11 +36,13 @@ pub mod tile {
     pub const RAMP_ENTRANCE: u8 = 2;
     /// Under a ramp's model (`crate::cliffs`): no ground of its own.
     pub const ROMP: u8 = 4;
+    /// Under a special doodad (`crate::specials`): neither ground nor cliff.
+    pub const SPECIAL: u8 = 8;
 
     /// Is the ground of a tile of `flags` drawn? Not under a cliff or a
-    /// ramp, except at a ramp's foot.
+    /// ramp, except at a ramp's foot, nor under a special doodad.
     pub fn has_ground(flags: u8) -> bool {
-        flags & (CLIFF | ROMP) == 0 || flags & RAMP_ENTRANCE != 0
+        flags & SPECIAL == 0 && (flags & (CLIFF | ROMP) == 0 || flags & RAMP_ENTRANCE != 0)
     }
 }
 
@@ -204,6 +206,22 @@ pub fn tile_flags(t: &Terrain) -> Vec<u8> {
     flags
 }
 
+/// The cliff texture at corner `(x, y)`: its own, else (15, none) the
+/// first of its cell's corners that has one, then of those two around, west
+/// first; none of them has one: the first (worldedit.exe 0x577F90; the game
+/// too: a cliff on a new map is its first).
+pub fn cliff_texture_at(t: &Terrain, x: usize, y: usize) -> usize {
+    let (w, h) = (t.width as i64, t.height as i64);
+    let (x, y) = (x as i64, y as i64);
+    let own = |(x, y): (i64, i64)| {
+        let inside = x >= 0 && y >= 0 && x < w && y < h;
+        inside.then(|| t.points[(y * w + x) as usize].cliff_texture() as usize).filter(|c| *c != 15)
+    };
+    let cell = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+    let around = (x - 2..=x + 2).flat_map(|i| (y - 2..=y + 2).map(move |j| (i, j)));
+    cell.into_iter().chain(around).find_map(own).unwrap_or(0)
+}
+
 /// Each corner's ground texture as it's drawn (an index into `grounds`):
 /// next to a ramp's model, or a cliff (and not on a ramp), the cliff's
 /// ground; else blight's, or its own (HiveWE's `real_tile_texture`).
@@ -225,12 +243,14 @@ pub fn corner_textures(t: &Terrain, grounds: &Grounds, tile_flags: &[u8]) -> Vec
             near |= flag(x - 1, y - 1);
         }
         if near & tile::ROMP != 0 || (near & tile::CLIFF != 0 && !p.ramp(v)) {
-            let mut c = p.cliff_texture() as usize;
-            // 15: what the game writes for some; HiveWE's reading.
-            if c == 15 {
-                c = 1;
-            }
+            let c = cliff_texture_at(t, x, y);
             return grounds.cliff_ground.get(c).copied().unwrap_or(0);
+        }
+        // Beside a special doodad: its cliff's, where the corner has one.
+        if near & tile::SPECIAL != 0
+            && let Some(&g) = grounds.cliff_ground.get(p.cliff_texture() as usize)
+        {
+            return g;
         }
         if p.blight(v) { grounds.blight } else { p.texture(v) as usize }
     };

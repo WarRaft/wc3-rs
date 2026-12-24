@@ -203,6 +203,8 @@ struct Stroke {
 pub enum Snapshot {
     Terrain(Vec<Point>, Vec<Rawcode>),
     Doodads(Vec<doo_rs::Doodad>),
+    /// `war3map.doo`'s special doodads (`crate::specials`).
+    Specials(Vec<doo_rs::Special>),
     Units(Vec<doo_rs::Unit>),
     Regions(Vec<w3r_rs::Region>),
     Cameras(Vec<w3c_rs::Camera>),
@@ -231,6 +233,7 @@ impl Snapshot {
             Snapshot::Terrain(..) => "terrain".into(),
             Snapshot::Whole(_) => "the whole terrain".into(),
             Snapshot::Doodads(_) => "doodads and destructables".into(),
+            Snapshot::Specials(_) => "cliff doodads".into(),
             Snapshot::Units(_) => "units and items".into(),
             Snapshot::Regions(_) => "regions".into(),
             Snapshot::Cameras(_) => "cameras".into(),
@@ -372,6 +375,14 @@ impl Edits {
         let v = t.flags_version();
         let (w, h) = (t.width as i64, t.height as i64);
         let r = (brush.size / 2.0).max(0.5);
+        // The smallest is the corner (or the cell) nearest: a circle one
+        // cell across would have none between them.
+        let mouse = (x, y);
+        let (x, y) = match brush.tool {
+            _ if r > 0.5 || brush.shape == Shape::Mask => (x, y),
+            Tool::BoundaryOn | Tool::BoundaryOff => (x.floor() + 0.5, y.floor() + 0.5),
+            _ => ((x + 0.5).floor(), (y + 0.5).floor()),
+        };
         let at = |px: i64, py: i64| (py * w + px) as usize;
         let nearest = (x.round() as i64).clamp(0, w - 1);
         let nearest_y = (y.round() as i64).clamp(0, h - 1);
@@ -436,14 +447,14 @@ impl Edits {
         }
         if brush.tool == Tool::Ramp {
             // Each corner under the brush: a ramp down from it, toward the
-            // brush's middle.
+            // mouse.
             for py in y0..=y1 {
                 for px in x0..=x1 {
                     if brush.reach(px as f32 - x, py as f32 - y, r).is_none() {
                         continue;
                     }
                     let sign = |d: f32| if d > 0.0 { 1 } else if d < 0.0 { -1 } else { 0 };
-                    ramp_at(t, px, py, sign(x - px as f32), sign(y - py as f32));
+                    ramp_at(t, px, py, sign(mouse.0 - px as f32), sign(mouse.1 - py as f32));
                 }
             }
             self.dirty.terrain = true;
@@ -590,7 +601,7 @@ impl Edits {
     fn mark(&mut self, s: &Snapshot) {
         match s {
             Snapshot::Terrain(..) | Snapshot::Whole(_) => self.dirty.terrain = true,
-            Snapshot::Doodads(_) => self.dirty.doodads = true,
+            Snapshot::Doodads(_) | Snapshot::Specials(_) => self.dirty.doodads = true,
             Snapshot::Units(_) => self.dirty.units = true,
             Snapshot::Regions(_) => self.dirty.regions = true,
             Snapshot::Cameras(_) => self.dirty.cameras = true,
@@ -679,12 +690,34 @@ impl Edits {
     /// (with the ground under them): undone with it. Only the first
     /// call of a stroke counts (later ones are the stroke's own moves).
     pub fn stroke_doodads(&mut self, before: &[doo_rs::Doodad]) {
+        self.stroke_with(|s| matches!(s, Snapshot::Doodads(_)), || Snapshot::Doodads(before.to_vec()));
+    }
+
+    /// The special doodads as they were before the stroke going on, as
+    /// [`stroke_doodads`](Self::stroke_doodads).
+    pub fn stroke_specials(&mut self, before: &[doo_rs::Special]) {
+        self.stroke_with(|s| matches!(s, Snapshot::Specials(_)), || Snapshot::Specials(before.to_vec()));
+    }
+
+    /// `more` undone with a terrain stroke, unless one that `is` it already is.
+    fn stroke_with(&mut self, is: impl Fn(&Snapshot) -> bool, more: impl FnOnce() -> Snapshot) {
         let Some(stroke) = self.stroke.as_mut() else { return };
         if let Snapshot::Terrain(..) = stroke.before {
             let terrain = std::mem::replace(&mut stroke.before, Snapshot::Many(Vec::new()));
-            stroke.before = Snapshot::Many(vec![terrain, Snapshot::Doodads(before.to_vec())]);
+            stroke.before = Snapshot::Many(vec![terrain]);
+        }
+        let Snapshot::Many(all) = &mut stroke.before else { return };
+        if !all.iter().any(is) {
+            all.push(more());
             self.dirty.doodads = true;
         }
+    }
+
+    /// A stroke of the terrain begun, not by a brush.
+    pub fn begin(&mut self, t: &Terrain) {
+        self.end();
+        self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None });
+        self.dirty.terrain = true;
     }
 
     /// The stroke done: it can be undone.
@@ -732,6 +765,11 @@ impl Edits {
                 self.dirty.doodads = true;
                 let file = t.files.doodads.get_or_insert_with(|| new_doodads(t.files.layout));
                 Snapshot::Doodads(std::mem::replace(&mut file.doodads, d))
+            }
+            Snapshot::Specials(d) => {
+                self.dirty.doodads = true;
+                let file = t.files.doodads.get_or_insert_with(|| new_doodads(t.files.layout));
+                Snapshot::Specials(std::mem::replace(&mut file.specials, d))
             }
             Snapshot::Units(u) => {
                 self.dirty.units = true;
@@ -839,7 +877,7 @@ pub fn ground_variation(roll: u32) -> u8 {
 /// Those pulled are no ramp's; they and the seeds' neighbours take the
 /// brush's cliff type (`cliff`), when it has one. Without `pull` (the
 /// brush's, off) only that type is set, no layer.
-fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u8>, pull: bool) {
+pub(crate) fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u8>, pull: bool) {
     const MAX: i64 = 2;
     let v = t.flags_version();
     let (w, h) = (t.width as i64, t.height as i64);

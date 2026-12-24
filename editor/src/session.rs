@@ -110,6 +110,8 @@ pub struct Session {
     place_stroke: Option<PlaceStroke>,
     /// Whether what's placed changed since the page was told what it covers.
     footprints_stale: bool,
+    /// The special doodads' shapes read (`crate::specials`).
+    special_shapes: crate::specials::Shapes,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
@@ -312,6 +314,7 @@ impl Session {
             place_room: None,
             place_stroke: None,
             footprints_stale: false,
+            special_shapes: Default::default(),
             thing_drag: None,
             constants: [None, None],
         };
@@ -379,7 +382,13 @@ impl Session {
 
     /// The cliff types' textures, and each one's path and error.
     fn cliff_textures(&self) -> (crate::textures::Layers, Vec<(String, String)>) {
-        let paths: Vec<String> = self
+        let paths = self.cliff_paths();
+        let (layers, errors) = crate::textures::whole(&self.game, &paths);
+        (layers, paths.into_iter().zip(errors).collect())
+    }
+
+    fn cliff_paths(&self) -> Vec<String> {
+        self
             .terrain
             .cliffs
             .iter()
@@ -391,9 +400,84 @@ impl Session {
                     _ => format!("{id}: not in TerrainArt\\CliffTypes.slk"),
                 }
             })
-            .collect();
-        let (layers, errors) = crate::textures::whole(&self.game, &paths);
-        (layers, paths.into_iter().zip(errors).collect())
+            .collect()
+    }
+
+    /// The cells under the special doodads, and each as it's drawn.
+    fn specials(&mut self) -> (Vec<bool>, Vec<crate::specials::Drawn>) {
+        let paths = self.cliff_paths();
+        let (Some(types), Some(d)) = (self.types.as_ref(), self.placed.doodads.as_ref()) else { return Default::default() };
+        crate::specials::drawn(&self.game, types, &mut self.special_shapes, &self.terrain, &d.specials, &paths)
+    }
+
+    /// Whether each special doodad has the ground's shape under it.
+    fn specials_match(&mut self) -> Vec<bool> {
+        let (Some(types), Some(d)) = (self.types.as_ref(), self.placed.doodads.as_ref()) else { return Vec::new() };
+        d.specials.iter().map(|s| self.special_shapes.of(&self.game, types, &s.id.to_string()).is_some_and(|f| f.matches(&self.terrain, s.x, s.y))).collect()
+    }
+
+    /// The special doodads the stroke going on took the ground's shape from
+    /// (`had`: which had it before) gone, with it.
+    fn specials_follow(&mut self, had: &[bool]) {
+        let has = self.specials_match();
+        let gone: Vec<bool> = had.iter().zip(&has).map(|(had, has)| *had && !has).collect();
+        let Some(d) = self.placed.doodads.as_mut().filter(|_| gone.contains(&true)) else { return };
+        self.edits.stroke_specials(&d.specials);
+        let mut gone = gone.into_iter();
+        d.specials.retain(|_| !gone.next().unwrap_or(false));
+        self.placed.specials_laid = true;
+    }
+
+    /// Whether doodads of type `id` are special (`crate::specials`).
+    pub fn is_special(&mut self, id: &str) -> bool {
+        crate::specials::is(self.types.get_or_insert_with(|| crate::types::Types::load(&self.game)), id)
+    }
+
+    /// Special doodad `id` put with its middle at `(x, y)` (the game's
+    /// units): the ground shaped to it, those it covers gone, one undo.
+    fn place_special(&mut self, id: &str, x: f32, y: f32) -> Vec<ServerMsg> {
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let variations = types.number(w3abdhqtu_rs::Kind::Doodad, id, "numVar").unwrap_or(1.0).max(1.0) as u32;
+        let Some((shape, code)) = self.special_shapes.of(&self.game, types, id).zip(parser_rs::bin::Rawcode::parse(id)) else {
+            return vec![ServerMsg::State(self.state(format!("{id} has no pathing texture (pathTex), its shape: it can't be put.")))];
+        };
+        let (cx, cy) = ((x - self.terrain.offset_x) / 128.0, (y - self.terrain.offset_y) / 128.0);
+        let (x, y) = shape.origin(cx, cy);
+        let mut terrain = self.terrain.clone();
+        if let Err(why) = shape.lay(&mut terrain, x, y) {
+            return vec![ServerMsg::State(self.state(why.into()))];
+        }
+        let (nx, ny) = shape.cells();
+        let near = self.doodads_near(&[(cx, cy)], nx.max(ny) as f32 / 2.0 + 2.0);
+        let had = self.specials_match();
+        self.edits.begin(&self.terrain);
+        self.terrain = terrain;
+        let layout = self.placed.layout;
+        let list = &mut self.placed.doodads.get_or_insert_with(|| crate::edit::new_doodads(layout)).specials;
+        self.edits.stroke_specials(list);
+        // Those it covers, and those whose ground it changed.
+        let sizes: Vec<(i64, i64)> = {
+            let types = self.types.as_ref().expect("loaded");
+            list.iter().map(|s| self.special_shapes.of(&self.game, types, &s.id.to_string()).map_or((1, 1), |f| (f.cells().0 as i64, f.cells().1 as i64))).collect()
+        };
+        let has = self.specials_match();
+        let list = &mut self.placed.doodads.as_mut().expect("there now").specials;
+        let mut i = 0;
+        list.retain(|s| {
+            let (sx, sy, (w, h)) = (s.x as i64, s.y as i64, sizes[i]);
+            let covered = sx < x + nx as i64 && x < sx + w && sy < y + ny as i64 && y < sy + h;
+            let kept = !covered && (has[i] || !had[i]);
+            i += 1;
+            kept
+        });
+        list.push(doo_rs::Special { id: code, variation: (x as u32).wrapping_mul(31).wrapping_add(y as u32) % variations, x: x as u32, y: y as u32 });
+        self.placed.specials_laid = true;
+        self.terrain_stroke = true;
+        let mut out = self.terrain_msgs(false);
+        self.doodads_follow(&near);
+        out.extend(self.place_objects());
+        out.push(ServerMsg::State(self.state(String::new())));
+        out
     }
 
     /// The terrain worked out again: its ground textures (`Ground`, when
@@ -401,7 +485,9 @@ impl Session {
     /// the terrain.
     fn terrain_msgs(&mut self, all: bool) -> Vec<ServerMsg> {
         let changed = self.grounds() || all;
-        let cliffs = self.cliffs();
+        let mut cliffs = self.cliffs();
+        let (under, _) = self.specials();
+        cliffs.without(&under, self.terrain.width as usize);
         let (textures, texture_paths) = if all { self.cliff_textures() } else { Default::default() };
         let cliffs_msg = CliffsMsg { textures, texture_paths, meshes: crate::cliffs::meshes(&cliffs), notes: cliffs.notes.clone() };
         let (_, grounds, ground_textures, _) = self.ground_cache.as_ref().expect("read just now");
@@ -424,16 +510,17 @@ impl Session {
     /// what's placed; the overlays; the palette and the state.
     pub fn draw(&mut self) -> Vec<ServerMsg> {
         let water = self.water();
-        let mut terrain = self.terrain_msgs(true);
-        // Water before the cliffs and the terrain, after the ground.
-        terrain.insert(1, ServerMsg::Water(water));
-        let draw = self.drawn.clone().expect("drawn just now");
+        // (Before the terrain: what's under special doodads isn't drawn.)
         if self.types.is_none() {
             let (files, notes) = crate::placed::Files::read(&self.game);
             self.placed = files;
             self.notes.extend(notes);
             self.types = Some(crate::types::Types::load(&self.game));
         }
+        let mut terrain = self.terrain_msgs(true);
+        // Water before the cliffs and the terrain, after the ground.
+        terrain.insert(1, ServerMsg::Water(water));
+        let draw = self.drawn.clone().expect("drawn just now");
         if self.pathing_made.is_none() {
             self.pathing_made = Some(self.made_pathing());
         }
@@ -707,8 +794,13 @@ impl Session {
             self.starts_follow();
         }
         let draw = self.drawn.clone().expect("the terrain drawn first");
+        let paths = self.cliff_paths();
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let specials = self.placed.doodads.as_ref().map_or(&[][..], |d| &d.specials);
+        let (_, specials) = crate::specials::drawn(&self.game, types, &mut self.special_shapes, &self.terrain, specials, &paths);
         let objects = self.objects.get_or_insert_with(Default::default);
+        objects.specials = specials;
+        objects.cliff_texture = paths.into_iter().next();
         objects.place(&self.game, types, &draw, &self.placed);
         let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
         let objects = self.objects.as_ref().expect("placed");
@@ -1114,6 +1206,7 @@ impl Session {
         // under each, to move them with it.
         let spots: Vec<(f32, f32)> = std::iter::once((x, y)).chain(crate::symmetry::images(&self.symmetry, x, y).into_iter().map(|(p, _)| p)).collect();
         let near = self.doodads_near(&spots, brush.size / 2.0 + 1.0);
+        let shaped = self.specials_match();
         match self.edits.apply(&mut self.terrain, x, y, brush, start) {
             Ok(()) => {
                 // The symmetry's mirrors, in the same stroke (a copy isn't
@@ -1122,6 +1215,7 @@ impl Session {
                     let _ = self.edits.apply(&mut self.terrain, mx, my, brush, false);
                 }
                 self.terrain_stroke = true;
+                self.specials_follow(&shaped);
                 let mut out = self.terrain_msgs(false);
                 // Raised or lowered with the ground under them (as World
                 // Editor's and HiveWE's): those the game puts on the ground.
@@ -3609,6 +3703,13 @@ impl Session {
         const STEP: f32 = 32.0;
         let done = |s: &mut Self, why: &str| vec![ServerMsg::State(s.state(why.into()))];
         let file = if kind < 2 { 0 } else { 1 };
+        if kind == 0 && self.is_special(id) {
+            // One a click: a piece of the terrain.
+            return match self.place_point(On::Ground, origin, dir) {
+                Some([x, y, _]) if start => self.place_special(id, x, y),
+                _ => done(self, ""),
+            };
+        }
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let walked = self.types.as_ref().and_then(|t| t.number(k, id, "walkable")).is_some_and(|v| v != 0.0);
         // (A stroke all of which was refused goes on as one.)
@@ -4179,7 +4280,13 @@ impl Session {
     /// terrain as it is now with what a brush painted, and what stands on it.
     fn room(&mut self, without: &[(u8, u32)]) -> crate::pathing::Room {
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
-        let mut ground = crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &Default::default());
+        // (The special doodads are of the terrain.)
+        let specials = crate::placed::Files {
+            doodads: self.placed.doodads.as_ref().map(|d| doo_rs::Doodads { doodads: Vec::new(), ..d.clone() }),
+            specials_laid: self.placed.specials_laid,
+            ..Default::default()
+        };
+        let mut ground = crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &specials);
         if let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) {
             crate::pathing::Manual::of(before, painted).apply(&mut ground);
         }

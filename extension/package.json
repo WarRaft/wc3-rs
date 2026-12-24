@@ -2804,6 +2804,16 @@
       },
       {
         "command": "wc3.editor.key",
+        "key": "ctrl+6",
+        "mac": "cmd+6",
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "what": "size",
+          "value": 12
+        }
+      },
+      {
+        "command": "wc3.editor.key",
         "key": "ctrl+f9",
         "mac": "cmd+f9",
         "when": "activeWebviewPanelId == wc3.worldEditor",

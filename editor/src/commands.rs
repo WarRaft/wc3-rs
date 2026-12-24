@@ -266,6 +266,17 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
             let file = if k < 2 { 0 } else { 1 };
             let before = count(s, file);
             let (origin, dir) = down(s, x, y);
+            if k == 0 && s.is_special(id) {
+                msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, origin, dir));
+                msgs.extend(s.stroke_end());
+                let changed = s.placed.doodads.as_ref().and_then(|d| d.specials.last()).filter(|p| p.id.to_string() == id).map(|p| (p.x, p.y));
+                // (Why not is the last but the stroke's end's.)
+                let why = msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { (!st.message.is_empty()).then(|| st.message.clone()) } else { None });
+                return match (why, changed) {
+                    (None, Some((x, y))) => Ok(json!({"special": id, "cell": [x, y]})),
+                    (why, _) => Err(why.unwrap_or_else(|| format!("{id} not placed at ({x}, {y}): outside the map?"))),
+                };
+            }
             let player = num(c, "player").unwrap_or(0.0) as u32;
             msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, origin, dir));
             msgs.extend(s.stroke_end());

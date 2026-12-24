@@ -72,8 +72,7 @@ impl Cliffs {
         let ramp = |x: usize, y: usize| at(x, y).ramp(v);
         // A corner's cliff type: its texture's, the last when past them.
         let kind = |x: usize, y: usize| -> u32 {
-            let c = at(x, y).cliff_texture() as usize;
-            c.min(t.cliffs.len().saturating_sub(1)) as u32
+            terrain::cliff_texture_at(t, x, y).min(t.cliffs.len().saturating_sub(1)) as u32
         };
         let dir = |k: u32, column: &str, default: &str| -> String {
             let id = t.cliffs.get(k as usize).map(|c| c.to_string()).unwrap_or_default();
@@ -190,6 +189,19 @@ impl Cliffs {
         }
         out.tile_flags = tile_flags;
         out
+    }
+}
+
+impl Cliffs {
+    /// None on the cells `under` special doodads (`crate::specials`), nor
+    /// ground.
+    pub fn without(&mut self, under: &[bool], width: usize) {
+        self.placed.retain(|p| !under.get(p.y as usize * (width - 1) + p.x as usize).copied().unwrap_or(false));
+        for (f, u) in self.tile_flags.iter_mut().zip(under) {
+            if *u {
+                *f |= tile::SPECIAL;
+            }
+        }
     }
 }
 

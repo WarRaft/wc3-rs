@@ -2101,7 +2101,9 @@ fn destructables_are_always_on_the_grid() {
         s.place_step(true, Meet::Blocked, kind, id, 0, Random::default(), ray(x, 40.0), down);
         s.stroke_end();
     }
-    assert_eq!(at(&s), [(0.0, 64.0), (210.0, 40.0), (448.0, 64.0), (640.0, 0.0)]);
+    assert_eq!(at(&s), [(0.0, 64.0), (210.0, 40.0)]);
+    // The cliff's (special, `crate::specials`): by their cells, the middles at (448, 64) and (640, 0).
+    assert_eq!(s.placed.doodads.as_ref().unwrap().specials.iter().map(|s| (s.x, s.y)).collect::<Vec<_>>(), [(11, 8), (12, 7)]);
     // Dragged: the wall by the grid, the flower anywhere.
     for (i, x) in [(0, 10.0), (1, 210.0)] {
         s.group_move(true, &[(0, i)], ray(x, 40.0), down, Meet::Blocked);
@@ -2113,7 +2115,7 @@ fn destructables_are_always_on_the_grid() {
     s.place_step(true, Meet::Blocked, 1, "LTwl", 0, Random::default(), ray(-900.0, -500.0), down);
     s.place_step(false, Meet::Blocked, 1, "LTwl", 0, Random::default(), ray(-600.0, -500.0), down);
     s.stroke_end();
-    assert_eq!(at(&s)[4..], [(-896.0, -512.0), (-768.0, -512.0), (-640.0, -512.0)]);
+    assert_eq!(at(&s)[2..], [(-896.0, -512.0), (-768.0, -512.0), (-640.0, -512.0)]);
 }
 
 #[test]

@@ -82,7 +82,14 @@ pub struct Objects {
     /// What a doodad is laid on ([`surface_hit`](Self::surface_hit)): a
     /// model, its instance, its index in `war3map.doo`.
     surfaces: Vec<(usize, usize, u32)>,
+    /// The special doodads (`crate::specials`), set before what's placed
+    /// is ([`place`](Self::place)), and the terrain's first cliff's texture.
+    pub specials: Vec<crate::specials::Drawn>,
+    pub cliff_texture: Option<String>,
 }
+
+/// The replaceable texture that's a cliff's.
+const CLIFF_TEXTURE: u32 = 11;
 
 /// World Editor's click helper (`UI\WorldEditData.txt`): the cube by which
 /// a thing with nothing to click is picked and moved. Its model
@@ -284,6 +291,9 @@ pub struct Files {
     /// The layout the map's `war3map.w3i` says (1.32's skins), for new
     /// files.
     pub layout: doo_rs::Layout,
+    /// Whether the special doodads' pathing is laid (one put or gone since
+    /// the map was opened, as World Editor does: `crate::pathing`).
+    pub specials_laid: bool,
 }
 
 impl Files {
@@ -358,7 +368,7 @@ impl Files {
             (src.to_string(), bom)
         });
         let books = crate::constants::BOOKS.map(|b| game.read(b.file()).map(|(b, _)| String::from_utf8_lossy(&b).into_owned()));
-        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default() };
+        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default(), specials_laid: false };
         (files, notes)
     }
 }
@@ -597,6 +607,45 @@ impl Objects {
             });
             self.things.push(Thing { kind: place.kind, id: place.id, index: place.index, player: place.player, world: place.world, model, instance, helper });
         }
+        for s in std::mem::take(&mut self.specials) {
+            let id = s.id.to_string();
+            let replaceable = s.texture.clone().map(|t| (CLIFF_TEXTURE, t));
+            let Some(ModelOf { paths: Some(paths), .. }) = model_of(types, s.id, s.variation, false) else { continue };
+            // A model of its own: lifted by the ground under it.
+            let mut around = std::hash::DefaultHasher::new();
+            let reach = 8;
+            let (cx, cy) = (s.at[0] as i64, s.at[1] as i64);
+            for j in (cy - reach).max(0)..(cy + reach).min(draw.height as i64) {
+                for i in (cx - reach).max(0)..(cx + reach).min(draw.width as i64) {
+                    std::hash::Hash::hash(&draw.ground[(j * draw.width as i64 + i) as usize].to_bits(), &mut around);
+                }
+            }
+            let key = (format!("{}?{},{},{:x}", paths[0].to_ascii_lowercase(), s.at[0], s.at[1], std::hash::Hasher::finish(&around)), replaceable.clone());
+            let model = match self.model_of.get(&key) {
+                Some(m) => *m,
+                None => {
+                    let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
+                        let mut m = load_model(&path, &bytes, replaceable.as_ref(), game, &mut self.textures, &mut self.texture_of);
+                        crate::specials::lift(&mut m, draw, s.at);
+                        self.models.push(m);
+                        self.models.len() - 1
+                    });
+                    self.model_of.insert(key, m);
+                    m
+                }
+            };
+            let Some(model) = model else {
+                if !missing.contains(&paths[0]) {
+                    missing.push(paths[0].clone());
+                }
+                continue;
+            };
+            // Not a thing: nothing picks it.
+            let kind = PLACED_CODES.iter().position(|k| *k == Kind::Doodad).unwrap_or(0) as f32;
+            let c = |k: &str| types.number(Kind::Doodad, &id, k).unwrap_or(255.0) / 255.0;
+            let u = 1.0 / 128.0;
+            self.models[model].instances.extend([s.at[0], s.at[1], s.base, 270f32.to_radians(), u, u, u, c("vertR01"), c("vertG01"), c("vertB01"), 1.0, 1.0, 1.0, kind, u32::MAX as f32, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        }
         self.reaches();
         if !missing.is_empty() {
             self.notes.push(format!("Models not in the game's files or the roots: {}", missing.join(", ")));
@@ -610,7 +659,10 @@ impl Objects {
     /// lit); `None` when the game's files haven't its model.
     pub fn ghost(&mut self, game: &Game, types: &Types, kind: u8, id: &str, player: u32, angle: f32) -> Option<(usize, [f32; INSTANCE])> {
         let code = Rawcode::parse(id)?;
-        let found = model_of(types, code, 0, kind >= 2)?;
+        let mut found = model_of(types, code, 0, kind >= 2)?;
+        if kind < 2 && crate::specials::is(types, id) {
+            found.replaceable = self.cliff_texture.clone().map(|t| (CLIFF_TEXTURE, t));
+        }
         let paths = found.paths?;
         let key = (paths[0].to_ascii_lowercase(), found.replaceable.clone());
         let model = match self.model_of.get(&key) {

@@ -1560,6 +1560,14 @@
         const n = brush.pathingSize
         return [Math.floor(p[0] * 4 - n / 2 + 0.5), Math.floor(p[1] * 4 - n / 2 + 0.5), n, shapeCode(brush.shape)]
     }
+    /** What the terrain's brush at `p` takes (terrain.js): the cells for the
+     *  boundary, else the corners; the smallest the nearest (Edits::apply). */
+    function brushAt(p) {
+        const cells = brush.tool.startsWith('boundary')
+        const small = brush.size <= 1 && brush.shape !== 'mask'
+        const snap = v => !small ? v : cells ? Math.floor(v) + 0.5 : Math.floor(v + 0.5)
+        return [snap(p[0]), snap(p[1]), Math.max(0.5, brush.size / 2), shapeCode(brush.shape) + (cells ? 4 : 0)]
+    }
     function refreshBrushOverlay() {
         if (!terrain?.ready || NO_BRUSH.includes(brush.tool) || !hover) return
         const {origin, dir} = rayAt(hover.x, hover.y)
@@ -1572,7 +1580,7 @@
             terrain.pathingBrush = pathingBox(p)
         } else {
             terrain.pathingBrush = [0, 0, 0, 0]
-            terrain.brush = [p[0], p[1], brush.size / 2, shapeCode(brush.shape)]
+            terrain.brush = brushAt(p)
         }
     }
     /** A step of the stroke at the mouse, unless one is still unanswered. */
@@ -1705,7 +1713,7 @@
                 if (stroke) step()
             } else {
                 terrain.pathingBrush = [0, 0, 0, 0]
-                terrain.brush = [p[0], p[1], brush.size / 2, shapeCode(brush.shape)]
+                terrain.brush = brushAt(p)
             }
         }
     })

@@ -596,7 +596,8 @@ void main() {
                     const cx = (mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12]) / w
                     const cy = (mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13]) / w
                     if (this.hiddenKinds & (1 << (data[at + 13] % 4))) continue
-                    if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) out.push({file: data[at + 13] % 4 < 2 ? 0 : 1, index: data[at + 14], kind: data[at + 13] % 4})
+                    // (A cliff's cave has no index: it isn't picked.)
+                    if (data[at + 14] < 0xFFFFFFFF && cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) out.push({file: data[at + 13] % 4 < 2 ? 0 : 1, index: data[at + 14], kind: data[at + 13] % 4})
                 }
             }
             return out

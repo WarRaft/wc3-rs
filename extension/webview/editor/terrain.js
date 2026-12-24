@@ -14,6 +14,58 @@
  * colours, its texture animated.
  */
 const EditorTerrain = (() => {
+    // The brush under the mouse, over the ground and the cliffs.
+    const BRUSH_GLSL = `uniform vec4 u_brush;
+uniform ivec4 u_pathingBrush;
+uniform uint u_mask[16];
+uniform int u_maskN;
+bool brushTakes(vec2 off) {
+    int shape = int(u_brush.w + 0.5) % 4;
+    float r = u_brush.z;
+    vec2 a = abs(off);
+    if (shape == 0) return length(off) <= r + 1e-4;
+    if (shape == 2) return a.x + a.y <= r + 1e-4;
+    if (max(a.x, a.y) > r + 1e-4) return false;
+    if (shape == 1) return true;
+    if (u_maskN <= 0) return false;
+    ivec2 m = clamp(ivec2(floor((off + r) / (2.0 * r) * float(u_maskN))), ivec2(0), ivec2(u_maskN - 1));
+    return ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u;
+}
+vec3 drawBrush(vec3 c, vec2 pos) {
+    if (u_pathingBrush.z > 0) {
+        ivec2 cell = ivec2(floor(pos * 4.0));
+        ivec2 rel = cell - u_pathingBrush.xy;
+        int n = u_pathingBrush.z;
+        if (rel.x >= 0 && rel.y >= 0 && rel.x < n && rel.y < n) {
+            float mid = float(n - 1) * 0.5;
+            vec2 d = abs(vec2(rel) - vec2(mid));
+            float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
+            if (u_pathingBrush.w == 3) {
+                ivec2 m = rel * u_maskN / n;
+                if (u_maskN > 0 && ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+            } else if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
+        }
+    } else if (u_brush.z > 0.0) {
+        // What it takes (edit::Brush::reach): the corners in its reach, a
+        // square round each, or (4 added to its shape) the cells; their
+        // edge drawn, not the shape's.
+        float corner = u_brush.w < 3.5 ? 0.5 : 0.0;
+        vec2 q = pos + corner;
+        vec2 at = floor(q) + 0.5 - corner - u_brush.xy;
+        bool on = brushTakes(at);
+        if (on) c = mix(c, vec3(0.2, 1.0, 0.4), 0.12);
+        vec2 f = q - floor(q);
+        vec2 px = max(fwidth(pos), vec2(1e-4));
+        float d = 1e3;
+        if (brushTakes(at + vec2(-1.0, 0.0)) != on) d = min(d, f.x / px.x);
+        if (brushTakes(at + vec2(1.0, 0.0)) != on) d = min(d, (1.0 - f.x) / px.x);
+        if (brushTakes(at + vec2(0.0, -1.0)) != on) d = min(d, f.y / px.y);
+        if (brushTakes(at + vec2(0.0, 1.0)) != on) d = min(d, (1.0 - f.y) / px.y);
+        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
+    }
+    return c;
+}`
+
     const GROUND_VS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -54,7 +106,7 @@ void main() {
     // No ground under a cliff or a ramp, but at a ramp's foot
     // (terrain::tile::has_ground).
     uint tf = texelFetch(u_tileFlags, tile, 0).r;
-    bool ground = (tf & 5u) == 0u || (tf & 2u) != 0u;
+    bool ground = (tf & 8u) == 0u && ((tf & 5u) == 0u || (tf & 2u) != 0u);
     v_at = vec3(vec2(c), z);
     v_dist = distance(v_at, u_eye) * 128.0;
     gl_Position = ground ? u_mvp * vec4(vec2(c), z, 1.0) : vec4(2.0, 0.0, 0.0, 1.0);
@@ -79,43 +131,7 @@ float shadowed(vec2 pos) {
     return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
 }
 uniform bool u_grid;
-uniform vec4 u_brush;
-uniform ivec4 u_pathingBrush;
-uniform uint u_mask[16];
-uniform int u_maskN;
-vec3 drawBrush(vec3 c, vec2 pos) {
-    if (u_pathingBrush.z > 0) {
-        ivec2 cell = ivec2(floor(pos * 4.0));
-        ivec2 rel = cell - u_pathingBrush.xy;
-        int n = u_pathingBrush.z;
-        if (rel.x >= 0 && rel.y >= 0 && rel.x < n && rel.y < n) {
-            float mid = float(n - 1) * 0.5;
-            vec2 d = abs(vec2(rel) - vec2(mid));
-            float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
-            if (u_pathingBrush.w == 3) {
-                ivec2 m = rel * u_maskN / n;
-                if (u_maskN > 0 && ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
-            } else if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
-        }
-    } else if (u_brush.z > 0.0 && u_brush.w > 2.5) {
-        // A drawn brush: its cells on tinted, its edge a square.
-        vec2 rel = (pos - u_brush.xy + u_brush.z) / (2.0 * u_brush.z);
-        if (all(greaterThanEqual(rel, vec2(0.0))) && all(lessThan(rel, vec2(1.0))) && u_maskN > 0) {
-            ivec2 m = ivec2(floor(rel * float(u_maskN)));
-            if (((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.2, 1.0, 0.4), 0.35);
-        }
-        vec2 off = abs(pos - u_brush.xy);
-        float dist = max(off.x, off.y);
-        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
-        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.6);
-    } else if (u_brush.z > 0.0) {
-        vec2 off = abs(pos - u_brush.xy);
-        float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
-        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
-        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
-    }
-    return c;
-}
+${BRUSH_GLSL}
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;
@@ -242,43 +258,7 @@ float shadowed(vec2 pos) {
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) return 1.0;
     return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
 }
-uniform vec4 u_brush;
-uniform ivec4 u_pathingBrush;
-uniform uint u_mask[16];
-uniform int u_maskN;
-vec3 drawBrush(vec3 c, vec2 pos) {
-    if (u_pathingBrush.z > 0) {
-        ivec2 cell = ivec2(floor(pos * 4.0));
-        ivec2 rel = cell - u_pathingBrush.xy;
-        int n = u_pathingBrush.z;
-        if (rel.x >= 0 && rel.y >= 0 && rel.x < n && rel.y < n) {
-            float mid = float(n - 1) * 0.5;
-            vec2 d = abs(vec2(rel) - vec2(mid));
-            float dist = u_pathingBrush.w == 1 ? max(d.x, d.y) : u_pathingBrush.w == 2 ? d.x + d.y : length(d);
-            if (u_pathingBrush.w == 3) {
-                ivec2 m = rel * u_maskN / n;
-                if (u_maskN > 0 && ((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
-            } else if (dist <= float(n / 2) + 1e-4) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5);
-        }
-    } else if (u_brush.z > 0.0 && u_brush.w > 2.5) {
-        // A drawn brush: its cells on tinted, its edge a square.
-        vec2 rel = (pos - u_brush.xy + u_brush.z) / (2.0 * u_brush.z);
-        if (all(greaterThanEqual(rel, vec2(0.0))) && all(lessThan(rel, vec2(1.0))) && u_maskN > 0) {
-            ivec2 m = ivec2(floor(rel * float(u_maskN)));
-            if (((u_mask[m.y] >> uint(m.x)) & 1u) != 0u) c = mix(c, vec3(0.2, 1.0, 0.4), 0.35);
-        }
-        vec2 off = abs(pos - u_brush.xy);
-        float dist = max(off.x, off.y);
-        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
-        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.6);
-    } else if (u_brush.z > 0.0) {
-        vec2 off = abs(pos - u_brush.xy);
-        float dist = u_brush.w > 1.5 ? off.x + off.y : u_brush.w > 0.5 ? max(off.x, off.y) : length(off);
-        float d = abs(dist - u_brush.z) / max(fwidth(dist), 1e-4);
-        c = mix(c, vec3(0.2, 1.0, 0.4), (1.0 - clamp(d - 0.5, 0.0, 1.0)) * 0.9);
-    }
-    return c;
-}
+${BRUSH_GLSL}
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
 uniform bool u_showDestructables;

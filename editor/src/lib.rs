@@ -42,6 +42,7 @@ pub mod newmap;
 pub mod protocol;
 pub mod resize;
 pub mod session;
+pub mod specials;
 pub mod sprites;
 pub mod terrain;
 pub mod textures;
