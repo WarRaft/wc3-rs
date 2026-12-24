@@ -226,16 +226,19 @@ fn covered(pw: usize, ph: usize, at: (f32, f32), rotation: i64, (tw, th, rgba): 
     }
 }
 
-/// How a thing stands on World Editor's grid: what has a pathing texture, a
-/// building and a start location do. Its middle is on a line of the 64 grid,
-/// between two where half its texture's side is odd (worldedit.exe
-/// 0x53FED0; so are all but a few of the things on Blizzard's 501 maps).
+/// How a thing stands on World Editor's grid: any destructable, a doodad
+/// with a pathing texture, a building and a start location do. Its middle is
+/// on a line of the 64 grid, between two where half its texture's side is
+/// odd (worldedit.exe 0x53FED0, 0x5395F0; so are all but a few of the things
+/// on Blizzard's 501 maps); a cliff's grid is 128.
 #[derive(Debug, Clone, Default)]
 pub struct Footprint {
     /// The pathing texture: width, height, RGBA; none: only the grid.
     texture: Option<(u32, u32, Vec<u8>)>,
     rotation: i64,
     pub building: bool,
+    /// Of the doodads' category C (Cliff/Terrain).
+    cliff: bool,
     /// The ground's flags it can't stand on (0x53F830): a building's
     /// `preventPlace`, and always no flying (the map's edge).
     prevented: u8,
@@ -252,23 +255,36 @@ impl Footprint {
             return (id == crate::placed::START_LOCATION).then(Footprint::default);
         }
         let texture = texture_of(types, kind, id, if dead { "pathTexDeath" } else { "pathTex" }).and_then(|p| crate::textures::capped(game, &p, 1 << 16).ok());
-        if texture.is_none() && !building {
+        if texture.is_none() && !building && kind != w3abdhqtu_rs::Kind::Destructable {
             return None;
         }
         let prevents = |what: &str| types.get(kind, id, "preventPlace").is_some_and(|p| p.split(',').any(|w| w.trim().eq_ignore_ascii_case(what)));
         let prevented = if building { NO_FLY | if prevents("unbuildable") { NO_BUILD } else { 0 } | if prevents("unwalkable") { NO_WALK } else { 0 } } else { 0 };
-        Some(Footprint { texture, rotation: if building { 0 } else { quarter(angle) }, building, prevented })
+        // World Editor asks the doodads' table of a destructable's id too:
+        // what isn't in it, or has no category, has the id's third letter.
+        let cliff = !unit && {
+            let category = if kind == w3abdhqtu_rs::Kind::Doodad { types.get(kind, id, "category").and_then(|c| c.bytes().next()).filter(|&c| c != b'_') } else { None };
+            category.or(id.as_bytes().get(2).copied()) == Some(b'C')
+        };
+        Some(Footprint { texture, rotation: if building { 0 } else { quarter(angle) }, building, cliff, prevented })
     }
 
     /// `(x, y)` (the game's units) put on the grid of terrain `t`.
     pub fn snap(&self, t: &Terrain, x: f32, y: f32) -> (f32, f32) {
         let (w, h) = self.texture.as_ref().map_or((0, 0), |t| (t.0, t.1));
         let (w, h) = if self.rotation % 180 != 0 { (h, w) } else { (w, h) };
+        let cells = if self.cliff { 4 } else { 2 };
+        let step = 32.0 * cells as f32;
         let on = |v: f32, from: f32, side: u32| {
-            let odd = if side / 2 % 2 == 1 { 0.5 } else { 0.0 };
-            (((v - from) / 64.0 + 0.5 - odd).floor() + odd) * 64.0 + from
+            let odd = if side / cells % 2 == 1 { 0.5 } else { 0.0 };
+            (((v - from) / step + 0.5 - odd).floor() + odd) * step + from
         };
         (on(x, t.offset_x, w), on(y, t.offset_y, h))
+    }
+
+    /// Whether it has a pathing texture (a building may have none, too).
+    pub fn covers(&self) -> bool {
+        self.texture.is_some()
     }
 
     /// The cells it covers at `(x, y)` as a picture: its left and bottom

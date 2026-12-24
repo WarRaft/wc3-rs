@@ -3183,9 +3183,11 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   `war3map.w3i`, said, the same undo. A player's start in `war3map.w3i` (what
   the script is built of) follows its start location however that's moved.
 - **The grid and the room** (`pathing::Footprint`, `Room`; worldedit.exe
-  0x53FED0, 0x544510): placed, dragged or pasted, what has a `pathTex`, a
-  building and a start location stand on the 64 grid, between its lines
-  where half the texture's side is odd (Blizzard's 501 maps: all but a few);
+  0x53FED0, 0x5395F0, 0x544510): placed, dragged or pasted, any destructable
+  (with no `pathTex` too), a doodad with a `pathTex`, a building and a start
+  location stand on the 64 grid, between its lines where half the texture's
+  side is odd (Blizzard's 501 maps: all but a few); a doodad of category C
+  (Cliff/Terrain) with a `pathTex` on one of 128;
   what's dragged with them goes as far as the first of them. A building has
   no room on another, on a solid doodad or destructable (any colour of both
   textures), on ground its `preventPlace` names or out of the map's bounds;

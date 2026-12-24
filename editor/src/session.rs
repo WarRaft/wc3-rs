@@ -3638,7 +3638,7 @@ impl Session {
             let mut taken = None;
             if let Some(Some(f)) = &prints[quarter] {
                 (x, y) = f.snap(&self.terrain, x, y);
-                if stroke.spots.contains(&(x, y)) {
+                if stroke.spots.contains(&(x, y)) || !f.covers() && !f.building && stroke.spots.iter().any(|s| (s.0 - x).hypot(s.1 - y) < apart) {
                     continue;
                 }
                 if room.is_none() {

@@ -2004,6 +2004,48 @@ fn a_start_location_put_moved_and_the_players_start_with_it() {
     assert_eq!((info.players[1].number, info.players[1].start_x), (2, -640.0));
 }
 
+/// As worldedit.exe 0x5395F0: a destructable is on the grid even with no
+/// pathing texture, a doodad only with one (a cliff's grid 128).
+#[test]
+fn destructables_are_always_on_the_grid() {
+    let dir = TestDir::new("session-always-grid");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let plain = t.points[0].clone();
+    (t.width, t.height, t.offset_x, t.offset_y) = (17, 17, -1024.0, -1024.0);
+    t.points = vec![plain; 17 * 17];
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write(
+        "map/Doodads/Doodads.slk",
+        &testdir::slk(&[&["doodID", "category", "file", "numVar", "pathTex"], &["LTfl", "E", "Doodads\\Flower", "1", "_"], &["LTcl", "C", "Doodads\\Cliff", "1", "Four.tga"], &["LTce", "C", "Doodads\\Arch", "1", "Eight.tga"]]),
+    );
+    dir.write("map/Units/DestructableData.slk", &testdir::slk(&[&["DestructableID", "file", "numVar", "pathTex"], &["LTwl", "Doodads\\Wall", "1", "_"]]));
+    dir.write("map/Four.tga", &testdir::tga(4, 4, |_, _| [255; 4]));
+    dir.write("map/Eight.tga", &testdir::tga(8, 8, |_, _| [255; 4]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let ray = |x: f32, y: f32| [(x + 1024.0) / 128.0, (y + 1024.0) / 128.0, 10.0];
+    let at = |s: &Session| s.placed.doodads.as_ref().map_or(Vec::new(), |d| d.doodads.iter().map(|d| (d.placement.x, d.placement.y)).collect::<Vec<_>>());
+    for (kind, id, x) in [(1, "LTwl", 10.0), (0, "LTfl", 210.0), (0, "LTcl", 410.0), (0, "LTce", 700.0)] {
+        s.place_step(true, Meet::Blocked, kind, id, 0, Random::default(), ray(x, 40.0), down);
+        s.stroke_end();
+    }
+    assert_eq!(at(&s), [(0.0, 64.0), (210.0, 40.0), (448.0, 64.0), (640.0, 0.0)]);
+    // Dragged: the wall by the grid, the flower anywhere.
+    for (i, x) in [(0, 10.0), (1, 210.0)] {
+        s.group_move(true, &[(0, i)], ray(x, 40.0), down, Meet::Blocked);
+        s.group_move(false, &[(0, i)], ray(x + 50.0, 45.0), down, Meet::Blocked);
+        s.stroke_end();
+    }
+    assert_eq!(at(&s)[..2], [(64.0, 64.0), (260.0, 45.0)]);
+    // A stroke of walls: a terrain cell apart, as what covers nothing.
+    s.place_step(true, Meet::Blocked, 1, "LTwl", 0, Random::default(), ray(-900.0, -500.0), down);
+    s.place_step(false, Meet::Blocked, 1, "LTwl", 0, Random::default(), ray(-600.0, -500.0), down);
+    s.stroke_end();
+    assert_eq!(at(&s)[4..], [(-896.0, -512.0), (-768.0, -512.0), (-640.0, -512.0)]);
+}
+
 #[test]
 fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     let dir = TestDir::new("session-stroke");
