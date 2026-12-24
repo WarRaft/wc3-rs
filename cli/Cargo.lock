@@ -4477,7 +4477,6 @@ dependencies = [
  "cranelift-native",
  "crc32fast",
  "env_logger",
- "flate2",
  "iced-x86",
  "jass-state",
  "jass-vm",
