@@ -65,7 +65,7 @@ function manifest(o) {
         .replace('{game}', o.game ? `game=${edit.value(o.game)}` : '// game="C:/Games/Warcraft III"')
         .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${edit.value(r)}`).join('\n') : '// root=root')
         .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
-        .replace('{script}', o.angelscript ? "// The map's own war3map.as is its script: kept, with what it includes.\nscript=as\n" : '')
+        .replace('{script}', o.angelscript ? "// AngelScript: a war3map.as in a root is kept as it is; one in [code]\n// sources= is one script with what the build makes (gg_unit_ ... seen in it).\nscript=as\n" : '')
         .replace('{test}', o.angelscript ? "// The map's script is AngelScript, which only UjAPI runs.\n[test]\nujapi=1" : '// [test]')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
 }
