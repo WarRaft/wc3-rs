@@ -44,7 +44,7 @@ fn edits_round_trip() {
         ClientMsg::Undo,
         ClientMsg::Redo,
         ClientMsg::Save,
-        ClientMsg::ThingAsk { file: 1, index: 7 },
+        ClientMsg::ThingAsk { things: vec![(1, 7), (0, 2)] },
         ClientMsg::InfoAsk,
         ClientMsg::SoundFiles,
         ClientMsg::MapFind { name: "gg_rct_Spawn".into() },
@@ -111,7 +111,7 @@ fn edits_round_trip() {
     round_trip(ServerMsg::MapName { kind: "unit".into(), name: "gg_unit_hfoo_0012".into(), said: "Footman".into() });
     round_trip(ServerMsg::SoundFiles(vec!["Sound\\Interface\\Click.wav".into()]));
     round_trip(ServerMsg::Info(vec![("name".into(), "A Map".into())]));
-    round_trip(ServerMsg::Thing(ThingMsg { file: 1, index: 7, fields: vec![("x".into(), 64.0), ("hp".into(), -1.0)], texts: vec![("items".into(), "ratc,,,,,".into())] }));
+    round_trip(ServerMsg::Thing(ThingMsg { file: 1, index: 7, fields: vec![("x".into(), 64.0), ("hp".into(), -1.0)], texts: vec![("items".into(), "ratc,,,,,".into())], frame: Some(ThingFrame { count: 1, low: [0.8; 3], high: [1.2; 3], on_grid: true, turns: false }) }));
     round_trip(ServerMsg::State(StateMsg { dirty: true, undo: true, redo: false, message: "Saved".into() }));
     round_trip(ServerMsg::Palette(PaletteMsg {
         grounds: vec![PaletteEntry { id: "Ldrt".into(), name: "Dirt".into(), icon: crate::textures::Icon { width: 1, height: 1, rgba: vec![1, 2, 3, 4] }, variations: vec![crate::textures::Icon { width: 1, height: 1, rgba: vec![5, 6, 7, 8] }] }],

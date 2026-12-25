@@ -341,6 +341,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Esc</dt><dd>Close this window, or the selection's</dd>
     <dt class="help-part">The things picked</dt><dd class="help-part"></dd>
     <dt>Alt + drag</dt><dd>Turn them after the mouse (with Shift: by 15°)</dd>
+    <dt>Drag a handle</dt><dd>The frame of what's picked: a side stretches it, the other stays; a corner its whole size; the top its height; the ring turns it. With Alt both sides, with Shift by steps and to its neighbours' edges</dd>
     <dt>Q / E</dt><dd>Turn them by 15°</dd>
     <dt>Several turned and scaled</dt><dd>Around their common centre (a building of many pieces turned as one, the pieces moving round it), or each in place: the choice in the selection's window (I), kept</dd>
     <dt>Delete</dt><dd>Delete them</dd>
@@ -422,6 +423,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <script nonce="${nonce}" src="${asset('particles.js')}"></script>
 <script nonce="${nonce}" src="${asset('objects.js')}"></script>
 <script nonce="${nonce}" src="${asset('overlays.js')}"></script>
+<script nonce="${nonce}" src="${asset('handles.js')}"></script>
 <script nonce="${nonce}" src="${asset('editor.js')}"></script>
 </body></html>`
     }

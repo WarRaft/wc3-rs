@@ -1392,6 +1392,41 @@ fn a_doodads_scale_drawn_within_its_types_limits() {
     assert!(said(&s.group_shift(true, &[(0, 0)], [0.0; 3], 0.0, false, [2.0; 3], 1.0)).contains("no bigger than 1.2"));
 }
 
+/// The frame of several things: scaled as many times as every one's type
+/// lets it, one past its own already not holding the rest; stretched, they
+/// go apart, a side of them all where it was.
+#[test]
+fn several_things_scaled_as_one_by_their_frame() {
+    let dir = TestDir::new("session-frame-several");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar", "minScale", "maxScale", "fixedRot"], &["LTrc", "Doodads\\Rock", "1", "0.5", "4", "-1"], &["LTrd", "Doodads\\Rock", "1", "0.8", "2", "270"]]));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    for (id, x) in [("LTrc", 0.5), ("LTrd", 1.5)] {
+        s.place_step(true, Meet::Ignored, 0, id, 0, Default::default(), [x, 0.5, 10.0], [0.0, 0.0, -1.0]);
+    }
+    let both = [(0, 0), (0, 1)];
+    let frame = |s: &Session, t: &[(u8, u32)]| s.things_asked(t).unwrap().frame.unwrap();
+    let f = frame(&s, &both);
+    assert_eq!((f.count, f.low, f.high, f.turns), (2, [0.8; 3], [2.0; 3], true));
+    let f = frame(&s, &[(0, 1)]);
+    assert_eq!((f.count, f.low, f.high, f.turns), (1, [0.8; 3], [2.0; 3], false));
+    let at = |s: &Session| s.placed.doodads.as_ref().unwrap().doodads.iter().map(|d| (d.placement.x, d.placement.scale)).collect::<Vec<_>>();
+    let was = at(&s);
+    // Twice as long, the first one's place kept: half their distance on.
+    let half = (was[1].0 - was[0].0) / 2.0;
+    s.group_shift(true, &both, [half, 0.0, 0.0], 0.0, true, [2.0, 1.0, 1.0], 1.0);
+    s.stroke_end();
+    let now = at(&s);
+    assert_eq!((now[0].0, now[1].0 - now[0].0, now[0].1, now[1].1), (was[0].0, half * 4.0, [2.0, 1.0, 1.0], [2.0, 1.0, 1.0]));
+    // Its x at its most, the others' ways still free; past it, not smaller by force.
+    assert_eq!(frame(&s, &both).high, [1.0, 2.0, 2.0]);
+    s.thing_set(&[(0, 1)], "scale_x", 3.0);
+    let f = frame(&s, &both);
+    assert_eq!((f.high, f.low[0]), ([1.0, 2.0, 2.0], 0.8f32 / 3.0));
+}
+
 /// Dragged onto a step a carpet lies on it, and back on the ground beside
 /// it; stairs themselves go along the ground; what's moved with its step
 /// goes with it.
@@ -1575,11 +1610,11 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s), was);
-    // Scaled around it: twice as far apart along x, the doodad (facing 270: its own y along the map's x) with it, its height its own.
+    // Scaled around it: twice as far apart along x, the doodad (facing 270) along the map's x too, as the game scales it, its height its own.
     s.group_shift(true, &both, [0.0; 3], 0.0, true, [2.0, 1.0, 3.0], 1.0);
     let (d, u) = full(&s);
     assert!((d.x - (mx + (d0.x - mx) * 2.0)).abs() < 1e-3 && (u.x - (mx + (u0.x - mx) * 2.0)).abs() < 1e-3 && d.y == d0.y && d.z == d0.z, "{d:?} {u:?}");
-    assert!((d.scale[0] - d0.scale[0]).abs() < 1e-5 && (d.scale[1] - d0.scale[1] * 2.0).abs() < 1e-5 && d.scale[2] == d0.scale[2] * 3.0 && u.scale == u0.scale);
+    assert!((d.scale[0] - d0.scale[0] * 2.0).abs() < 1e-5 && (d.scale[1] - d0.scale[1]).abs() < 1e-5 && d.scale[2] == d0.scale[2] * 3.0 && u.scale == u0.scale);
     s.stroke_end();
     s.undo(false);
     assert_eq!(at(&s), was);
@@ -1591,6 +1626,20 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     assert_eq!(at(&s).0[0].1, 270f32.to_radians());
     s.group_shift(true, &both, [0.0; 3], std::f32::consts::FRAC_PI_2, false, [1.0; 3], 1.0);
     assert!(at(&s).0[0].1.abs() < 1e-5 && at(&s).1[0].1.abs() < 1e-5);
+    // A long one turned by a quarter stays as long: the scale is the map's axes'.
+    s.thing_set(&[(0, 0)], "scale_x", 3.0);
+    s.rotate(0, 0, std::f32::consts::FRAC_PI_2);
+    assert_eq!(full(&s).0.scale, [1.0, 3.0, 1.0]);
+    s.thing_set(&[(0, 0)], "facing", 180.0);
+    assert_eq!(full(&s).0.scale, [3.0, 1.0, 1.0].map(|v| v), "{}", full(&s).0.angle);
+    s.group_shift(true, &[(0, 0)], [0.0; 3], 1.0, false, [1.0; 3], 1.0);
+    s.group_shift(false, &[(0, 0)], [0.0; 3], -std::f32::consts::FRAC_PI_2, false, [1.0; 3], 1.0);
+    s.stroke_end();
+    assert_eq!(full(&s).0.scale, [1.0, 3.0, 1.0]);
+    for _ in 0..4 {
+        s.undo(false);
+    }
+    assert_eq!((full(&s).0.scale, at(&s).0[0].1.abs() < 1e-5), ([1.0; 3], true));
     // Copied, pasted with their middle (192) at 64: each as far from it.
     s.copy(&both);
     let msgs = s.paste([1.5, 0.5, 10.0], down, Meet::Blocked, 0.0);

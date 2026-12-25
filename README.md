@@ -2942,8 +2942,29 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   or each in place (`show.around`, the window's choice). Around it, each
   stands on the floor of its new place (as dragged: ground, steps, not the
   others picked; up to 96 over its floor, `STEP_UP`: under a bridge it stays
-  under it), its height over it kept, or scaled; a scale's x and y are
-  the map's axes (taken into each doodad's own); units only move. e2e `thing-popup`.
+  under it), its height over it kept, or scaled; units only move. A field's
+  mark (X, Y, Z, °, ×) dragged changes it live (`scrub`). e2e `thing-popup`.
+  **The frame of handles** (`handles.js`, over what's picked with the
+  Select tool, no mode of its own): a side pulled scales along that axis of
+  the map, the other side stays (Alt: from the middle); a corner its whole
+  size; the top its height, its foot on the ground; the ring turns it (as Alt
+  and a drag). Shift: the scale by tenths, the facing by 15°, a side to the
+  edges of the doodads beside it. The scale and the length are said beside the
+  mouse, and why it stops (`ThingFrame`: the type's limits). One undo a pull
+  (`GroupShift`). A destructable has the corners and the ring, a unit and an
+  item the ring; what has a footprint is scaled in place. The box is of the
+  model's vertices (`reachOf`), so edges meet.
+  Several things (a box, Shift and a click, a group picked) have one round
+  them all, scaled as one, or each in place (the window's choice, `show.around`);
+  it stops when one of them is at its type's limit (`things_frame`: the
+  times all may be scaled); with a destructable among them the corners
+  alone; what has a footprint goes to the grid's nearest place. e2e `handles`,
+  `handles-several`.
+  **The game scales along the map's axes, after the turn** (`S · R · v`, its
+  tilt too; tried in 1.26a with a table at 0, 45, 90° and with `maxRoll`): at
+  45° a scale of 3, 1 skews it. So it's drawn and picked, so the handles go,
+  and a turn by quarters swaps a doodad's x and y scales
+  (`placed::turned_scale`): it keeps its shape.
   **A doodad's size** is the game's (tried in 1.26a): its file's scale
   each way kept within its type's `minScale` to `maxScale` (object data's
   too), times `defScale` (`placed::doodad_scale`); a scale past them stays

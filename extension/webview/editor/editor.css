@@ -247,6 +247,62 @@ button:hover {
 .pick-box[hidden] {
     display: none;
 }
+
+/* The frame of handles over the thing picked (handles.js). */
+.handles {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.handles[hidden],
+.handle-label[hidden] {
+    display: none;
+}
+.handles path {
+    fill: none;
+    stroke: rgba(255, 255, 255, .55);
+    stroke-width: 1;
+}
+.handles .handle-ring {
+    stroke: rgba(255, 210, 80, .75);
+    stroke-width: 2;
+}
+.handles .handle-ring.hot {
+    stroke: rgb(255, 225, 130);
+    stroke-width: 3;
+}
+.handles .handle,
+.handles .handle-knob {
+    fill: #fff;
+    stroke: rgba(0, 0, 0, .7);
+    stroke-width: 1.5;
+}
+.handles .handle-knob { fill: rgb(255, 210, 80); }
+.handles .handle.x { fill: rgb(255, 95, 95); }
+.handles .handle.y { fill: rgb(105, 220, 105); }
+.handles .handle.z { fill: rgb(105, 160, 255); }
+.handles .hot.handle,
+.handles .hot.handle-knob {
+    stroke: #fff;
+    stroke-width: 3;
+}
+.handle-label {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 260px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: rgba(20, 22, 26, .88);
+    color: #fff;
+    font-size: .92em;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+.handle-label span { opacity: .8; }
 /* At the view's top left at first (the windows open on the right);
    dragged with the right button, where it's left is kept. */
 .minimap {
@@ -1721,7 +1777,8 @@ kbd {
     padding-left: 7px;
     color: var(--vscode-descriptionForeground);
     font-size: .85em;
-    cursor: text;
+    cursor: ew-resize;
+    user-select: none;
 }
 .thing-popup-input.after span {
     order: 1;

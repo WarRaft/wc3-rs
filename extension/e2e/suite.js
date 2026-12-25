@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['caves-and-brush']
+const CURRENT = ['handles', 'handles-several']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1982,6 +1982,232 @@ async function steps(only) {
             page({type: 'button', id: 'undo'})
             await until(() => roll()?.[3] === false, 'one undo')
             page({type: 'object', action: 'close'})
+            heard.dispose()
+        }},
+        {name: 'handles', editor: true, run: async () => {
+            log('The frame of handles over a doodad picked: a side pulled, the other stays; the top, a corner; its type\'s limit said; turned by the ring, a long one turned a quarter as long; the window\'s X dragged; a unit has the ring alone')
+            const page = m => we.panel.webview.postMessage(m)
+            let thing = null
+            let frame = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'thing') thing = m.thing
+                if (m.type === 'handles') frame = m
+            })
+            const field = name => thing?.fields.find(([n]) => n === name)?.[1]
+            const handles = async (what = 'the frame') => {
+                await sleep(300)
+                frame = null
+                page({type: 'handles'})
+                return await until(() => frame, what)
+            }
+            const mouse = (events, more = {}) => page({type: 'mouse', events, ...more})
+            /** The handle at `from` pulled to `to` (`between`: before it's let go). */
+            const pull = async (from, to, more = {}, between = async () => {}) => {
+                mouse([['mousemove', ...from], ['mousedown', ...from], ['mousemove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2], ['mousemove', ...to]], more)
+                await sleep(400)
+                await between()
+                mouse([['mouseup', ...to], ['click', ...to]], more)
+                await sleep(500)
+            }
+            const close = (a, b, by = 0.6) => Math.abs(a - b) < by
+            const shown = v => Math.round(v * 100) / 100
+            page({type: 'look', world: true, x: 0, y: 0, distance: 8, horizontal: 0, vertical: -0.8})
+            page({type: 'place', kind: 0, id: 'CPms', x: 0, y: 0})
+            await sleep(700)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {selection: true}})
+            page({type: 'click', x: 0, y: 0.03})
+            await until(() => field('scale_x') === 1, 'a doodad picked')
+            page({type: 'thingField', field: 'facing', value: 0})
+            await until(() => field('facing') === 0, 'facing 0')
+            const [low, high] = [thing.frame.low[0], thing.frame.high[0]]
+            log(`its scale ${low} to ${high}`)
+            let f = await handles()
+            check(f.handles.places['x+'] && f.handles.places['z+'] && f.handles.places['corner++'] && f.handles.ring.length, `its handles: ${Object.keys(f.handles.places).join(' ')}, the ring`)
+            await shot('frame')
+            // The right side a little to the right: the left where it was.
+            const left = () => field('x') + f.handles.lo[0] * 128
+            const was = {x: field('x'), left: left(), y: field('y')}
+            let at = f.handles.places['x+']
+            let said = ''
+            await pull(at, [at[0] + 0.012, at[1]], {}, async () => {
+                said = (await handles()).said
+                await shot('side-pulled')
+            })
+            f = await handles()
+            check(field('scale_x') > 1 && field('scale_y') === 1 && close(left(), was.left) && field('y') === was.y, `the right side pulled ("${said}"): scale ${shown(field('scale_x'))}, the left side stays (${shown(was.left)}, ${shown(left())})`)
+            check(thing.index === 0 || f.handles, 'it is still the one picked')
+            // One undo.
+            page({type: 'button', id: 'undo'})
+            await until(() => field('scale_x') === 1 && close(field('x'), was.x, 0.01), 'one undo')
+            // Far past its type's most: it stops there and says why.
+            at = (await handles()).handles.places['x+']
+            await pull(at, [at[0] + 0.4, at[1]], {}, async () => {
+                said = (await handles()).said
+                await shot('stopped')
+            })
+            check(close(field('scale_x'), high, 0.001) && /most its type allows/.test(said), `it stops at ${high}: "${said}"`)
+            page({type: 'button', id: 'undo'})
+            await until(() => field('scale_x') === 1, 'undone')
+            // The top, then a corner (smaller), then both sides with Alt.
+            at = (await handles()).handles.places['z+']
+            await pull(at, [at[0], at[1] + 0.03])
+            check(field('scale_z') > 1 && field('scale_x') === 1 && field('fixed_z') === 0, `the top: scale Z ${shown(field('scale_z'))}, still on the ground`)
+            page({type: 'button', id: 'undo'})
+            await until(() => field('scale_z') === 1, 'undone')
+            f = await handles()
+            at = f.handles.places['corner++']
+            const [cx, cy] = f.handles.places['corner--']
+            await pull(at, [at[0] + (cx - at[0]) * 0.12, at[1] + (cy - at[1]) * 0.12])
+            check(field('scale_x') < 1 && field('scale_x') === field('scale_y') && close(field('scale_y'), field('scale_z'), 1e-4), `a corner: ${shown(field('scale_x'))} all three ways`)
+            page({type: 'button', id: 'undo'})
+            await until(() => field('scale_x') === 1, 'undone')
+            at = (await handles()).handles.places['x+']
+            await pull(at, [at[0] + 0.012, at[1]], {alt: true})
+            check(field('scale_x') > 1, `with Alt both sides: ${shown(field('scale_x'))} (x ${shown(field('x'))}, was ${shown(was.x)}), not turned (${field('facing')})`)
+            check(field('facing') === 0, 'a handle before the turn of Alt and a drag')
+            // Turned a quarter by the ring, with Shift by 15 degrees: as long as it was, along the map's y.
+            const long = field('scale_x')
+            f = await handles()
+            const ring = f.handles.ring
+            mouse([['mousemove', ...ring[5]], ['mousedown', ...ring[5]], ...[8, 11, 14, 17, 21].map(i => ['mousemove', ...ring[i]])], {shift: true})
+            await sleep(500)
+            said = (await handles()).said
+            await shot('ring')
+            mouse([['mouseup', ...ring[21]], ['click', ...ring[21]]], {shift: true})
+            await until(() => field('facing') === 90, `turned by the ring ("${said}")`)
+            check(close(field('scale_y'), long, 0.001) && close(field('scale_x'), 1, 0.001), `as long as it was: scale ${shown(field('scale_x'))}, ${shown(field('scale_y'))}`)
+            // Between quarters: skewed, as the game has it.
+            page({type: 'thingField', field: 'facing', value: 45})
+            await until(() => field('facing') === 45, 'facing 45')
+            f = await handles()
+            check(!f.handles.straight, 'it is not along the map')
+            await shot('skewed')
+            // The window's X dragged.
+            const x = field('x')
+            page({type: 'mouse', on: '.thing-popup-input span', events: [['mousedown', 0, 0]]})
+            page({type: 'mouse', on: '.thing-popup-input span', events: [['mousemove', 8, 0], ['mouseup', 8, 0]]})
+            await until(() => field('x') > x + 5, 'the window\'s X dragged')
+            check(true, `the window's X dragged: ${shown(x)} to ${shown(field('x'))}`)
+            await shot('window')
+            // A unit: the ring alone.
+            page({type: 'place', kind: 2, id: 'hfoo', x: 0.4, y: 0.2})
+            await sleep(700)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'click', x: 0.4, y: 0.23})
+            await until(() => field('hp') !== undefined, 'a unit picked')
+            f = await handles()
+            check(f.handles && !Object.keys(f.handles.places).length && f.handles.ring.length, 'a unit: the ring alone')
+            await shot('unit')
+            for (let i = 0; i < 8; i++) page({type: 'button', id: 'undo'})
+            await sleep(500)
+            heard.dispose()
+        }},
+        {name: 'handles-several', editor: true, run: async () => {
+            log('The frame round several things picked, and a group saved picked again: a side stretches them as one, the other side stays; a corner with a destructable among them; each in place; the ring; one undo each')
+            const page = m => we.panel.webview.postMessage(m)
+            let thing = null
+            let frame = null
+            const heard = we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'thing') thing = m.thing
+                if (m.type === 'handles') frame = m
+            })
+            const handles = async () => {
+                await sleep(400)
+                frame = null
+                page({type: 'handles'})
+                return await until(() => frame, 'the frame')
+            }
+            const mouse = (events, more = {}) => page({type: 'mouse', events, ...more})
+            const pull = async (from, to, more = {}, between = async () => {}) => {
+                mouse([['mousemove', ...from], ['mousedown', ...from], ['mousemove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2], ['mousemove', ...to]], more)
+                await sleep(400)
+                await between()
+                mouse([['mouseup', ...to], ['click', ...to]], more)
+                await sleep(400)
+            }
+            const undo = async () => {
+                page({type: 'button', id: 'undo'})
+                await sleep(400)
+            }
+            const shown = v => Math.round(v * 100) / 100
+            const sides = f => ({left: f.handles.at[0] + f.handles.lo[0], right: f.handles.at[0] + f.handles.hi[0], low: f.handles.at[1] + f.handles.lo[1], high: f.handles.at[1] + f.handles.hi[1]})
+            const near = (a, b, by = 0.02) => Math.abs(a - b) < by
+            page({type: 'show', show: {selection: true, around: true}})
+            page({type: 'look', world: true, x: 0, y: -900, distance: 9, horizontal: 0, vertical: -0.8})
+            const put = async (kind, id, x, y) => {
+                const had = thing && `${thing.file}:${thing.index}`
+                page({type: 'place', kind, id, x, y})
+                await sleep(500)
+                page({type: 'tool', tool: 'select'})
+                page({type: 'click', x, y: y + 0.03})
+                await until(() => thing && `${thing.file}:${thing.index}` !== had && thing.texts.some(([k, v]) => k === 'type' && v === id), `${id} put`)
+                return {file: thing.file, index: thing.index}
+            }
+            const things = [await put(0, 'CPms', -0.2, 0), await put(0, 'CPms', 0.1, 0.1), await put(0, 'CPms', 0.2, -0.2)]
+            const pick = list => list.forEach((t, i) => page({type: 'select', ...t, adds: i > 0}))
+            pick(things)
+            let f = await handles()
+            check(f.handles && ['x-', 'x+', 'y-', 'y+', 'corner++'].every(h => f.handles.places[h]), `three doodads: one frame round them (${Object.keys(f.handles?.places ?? {}).join(' ')})`)
+            await shot('several')
+            const was = sides(f)
+            let at = f.handles.places['x+']
+            let said = ''
+            await pull(at, [at[0] + 0.03, at[1]], {}, async () => {
+                said = (await handles()).said
+                await shot('several-side')
+            })
+            let now = sides(await handles())
+            check(now.right > was.right + 0.1 && near(now.left, was.left) && near(now.low, was.low) && near(now.high, was.high), `the right side pulled ("${said}"): ${shown(was.right)} to ${shown(now.right)}, the others stay`)
+            await undo()
+            now = sides(await handles())
+            check(near(now.right, was.right, 1e-3) && near(now.left, was.left, 1e-3), 'one undo')
+            at = f.handles.places['x+']
+            await pull(at, [at[0] + 0.5, at[1]], {}, async () => { said = (await handles()).said })
+            check(/One of them is at the most/.test(said), `stops at the limit: "${said}"`)
+            await undo()
+            // Each in place: they grow, not going apart.
+            page({type: 'show', show: {around: false}})
+            f = await handles()
+            at = f.handles.places['corner++']
+            await pull(at, [at[0] + 0.03, at[1] + 0.04], {}, async () => { said = (await handles()).said })
+            const grown = sides(await handles())
+            check(grown.right > was.right && grown.left < was.left && grown.right - was.right < 0.2, `each in place ("${said}"): ${shown(was.right)} to ${shown(grown.right)}`)
+            await undo()
+            page({type: 'show', show: {around: true}})
+            // Saved as a group, let go, picked by its name: the same frame.
+            page({type: 'group', action: 'new', name: 'Mushrooms'})
+            await sleep(500)
+            page({type: 'select', ...things[0]})
+            f = await handles()
+            check(near(sides(f).right - sides(f).left, 0.5, 0.45) && !near(sides(f).right, was.right, 0.1), 'one of them: its own frame')
+            page({type: 'group', action: 'select', group: 0})
+            f = await handles()
+            check(near(sides(f).right, was.right, 1e-3) && near(sides(f).left, was.left, 1e-3), 'the group picked: the frame round it all')
+            const ring = f.handles.ring
+            mouse([['mousemove', ...ring[5]], ['mousedown', ...ring[5]], ...[8, 11, 14, 17, 21].map(i => ['mousemove', ...ring[i]])], {shift: true})
+            await sleep(500)
+            said = (await handles()).said
+            await shot('group-ring')
+            mouse([['mouseup', ...ring[21]], ['click', ...ring[21]]], {shift: true})
+            now = sides(await handles())
+            check(said === '90°' && near(now.right - now.left, was.high - was.low, 0.1), `the group turned by the ring: "${said}"`)
+            await undo()
+            // A destructable among them: the corners alone.
+            const crate = await put(1, 'LTcr', 0.35, 0)
+            pick([...things, crate])
+            f = await handles()
+            check(f.handles.places['corner++'] && !f.handles.places['x+'], 'with a destructable: the corners and the ring')
+            at = f.handles.places['corner++']
+            const [cx, cy] = f.handles.places['corner--']
+            const before = sides(f)
+            await pull(at, [at[0] + (at[0] - cx) * 0.1, at[1] + (at[1] - cy) * 0.1], {}, async () => { said = (await handles()).said })
+            now = sides(await handles())
+            check(now.right > before.right && now.high > before.high, `a corner pulled ("${said}")`)
+            await shot('several-corner')
+            await undo()
+            page({type: 'group', action: 'delete', group: 0})
+            for (let i = 0; i < 4; i++) await undo()
             heard.dispose()
         }},
         {name: 'doodad-height', editor: true, run: async () => {

@@ -1109,8 +1109,8 @@ fn texel_seen(l: &Layer, p: &[u8], alpha: f32) -> bool {
     }
 }
 
-/// A ray in a model's space: moved, turned back and scaled back as its
-/// instance is.
+/// A ray in a model's space: moved, scaled back and turned back as its
+/// instance is (turned, then scaled along the map's axes: the game's).
 struct Ray {
     origin: [f32; 3],
     dir: [f32; 3],
@@ -1122,9 +1122,9 @@ impl Ray {
         let i = &m.instances[instance * INSTANCE..][..INSTANCE];
         let turn = turn(i[3], i[16], i[17]);
         let back = |v: [f32; 3]| -> [f32; 3] {
+            let v = [v[0] / i[4], v[1] / i[5], v[2] / i[6]];
             // The turn's transpose: its inverse.
-            let k = |k: usize| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2];
-            [k(0) / i[4], k(1) / i[5], k(2) / i[6]]
+            [0, 1, 2].map(|k| turn[0][k] * v[0] + turn[1][k] * v[1] + turn[2][k] * v[2])
         };
         Ray { origin: back([origin[0] - i[0], origin[1] - i[1], origin[2] - i[2]]), dir: back(dir), scale: [i[4], i[5], i[6]] }
     }
@@ -1297,6 +1297,16 @@ fn doodad_scale(types: &Types, id: &str, scale: [f32; 3]) -> [f32; 3] {
     let (low, high) = scale_limits(types, id);
     let own = types.number(Kind::Doodad, id, "defScale").unwrap_or(1.0);
     scale.map(|s| s.max(low).min(high) * own)
+}
+
+/// A doodad's scale once it's turned `by` radians: the game scales along the
+/// map's axes, whatever it faces, so by an odd number of quarters its x and
+/// y change places and it keeps its shape; by anything else no scale would
+/// keep it, and it stays.
+pub fn turned_scale([x, y, z]: [f32; 3], by: f32) -> [f32; 3] {
+    let quarters = by / std::f32::consts::FRAC_PI_2;
+    let odd = (quarters - quarters.round()).abs() < 1e-3 && quarters.round() as i32 % 2 != 0;
+    if odd { [y, x, z] } else { [x, y, z] }
 }
 
 /// A doodad's flag: its z is its height (else the game puts it on the

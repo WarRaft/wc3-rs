@@ -377,11 +377,10 @@ const EditorProtocol = (() => {
             w.f32(value)
             return w.frame(KIND.CAMERA_SET)
         },
-        /** The fields of thing `index` of `file` asked for: answered by `thing`. */
-        thingAsk(file, index) {
+        /** The first of `things`' fields asked for, and the frame of them all: answered by `thing`. */
+        thingAsk(things) {
             const w = new Writer()
-            w.u8(file)
-            w.u32(index)
+            writeThings(w, things)
             return w.frame(KIND.THING_ASK)
         },
         /** Things' field (`facing`, `scale_x`, `player` ...) set, of those that have it. */
@@ -807,7 +806,9 @@ const EditorProtocol = (() => {
                 const file = r.u8()
                 const index = r.u32()
                 const fields = r.list(r => [r.string(), r.f32()])
-                return {kind: 'thing', file, index, fields, texts: r.list(r => [r.string(), r.string()])}
+                const texts = r.list(r => [r.string(), r.string()])
+                // What the frame of handles may do (`ThingFrame`).
+                return {kind: 'thing', file, index, fields, texts, frame: r.u8() ? {count: r.u32(), low: [r.f32(), r.f32(), r.f32()], high: [r.f32(), r.f32(), r.f32()], onGrid: r.u8() !== 0, turns: r.u8() !== 0} : null}
             }
             case KIND.OVERLAYS: {
                 const grid = r => ({width: r.u32(), height: r.u32(), data: r.bytes()})

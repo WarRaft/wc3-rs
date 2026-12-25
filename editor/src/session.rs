@@ -4112,7 +4112,10 @@ impl Session {
             .map(|(mut c, x, y, z)| {
                 let angle = turned(&c);
                 match &mut c {
-                    Copied::Doodad(d, _) => d.placement.angle = angle,
+                    Copied::Doodad(d, _) => {
+                        d.placement.scale = crate::placed::turned_scale(d.placement.scale, angle - d.placement.angle);
+                        d.placement.angle = angle;
+                    }
                     Copied::Unit(u) => u.placement.angle = angle,
                 }
                 (c, x, y, z)
@@ -4450,6 +4453,9 @@ impl Session {
         // Each one's times.
         let one_scale: Vec<bool> = was.iter().map(|(file, _, p, ..)| *file == 0 && self.one_scale(p)).collect();
         let times: Vec<[f32; 3]> = one_scale.iter().map(|o| if *o { [one; 3] } else { scale }).collect();
+        // How far apart they go: all by the one scale, a destructable by its
+        // own when it's given.
+        let spreads: Vec<[f32; 3]> = one_scale.iter().map(|o| if *o && one != 1.0 { [one; 3] } else { scale }).collect();
         // How each faces then (as its type lets it).
         let angles: Vec<f32> = was.iter().map(|(file, _, p, ..)| if turn == 0.0 { p.angle } else { self.thing_facing(*file, &p.id.to_string()).at((p.angle + turn).rem_euclid(std::f32::consts::TAU)) }).collect();
         let fixed_all = turn != 0.0 && (!around || was.len() == 1) && was.iter().all(|(file, _, p, ..)| matches!(self.thing_facing(*file, &p.id.to_string()), crate::pathing::Facing::Fixed(_)));
@@ -4459,14 +4465,20 @@ impl Session {
         let on_grid: Vec<Option<(f32, f32)>> = was
             .iter()
             .zip(&angles)
-            .map(|((file, _, p, ..), &angle)| {
+            .zip(&spreads)
+            .map(|(((file, _, p, ..), &angle), scale)| {
                 let id = p.id.to_string();
-                if turn == 0.0 || *file != 0 {
+                let spread = around && !alone && (turn != 0.0 || *scale != [1.0; 3]);
+                if (turn == 0.0 && !spread) || *file != 0 {
                     None
-                } else if around && !alone {
+                } else if spread {
                     let (dx, dy) = ((p.x as f64 - cx) * scale[0] as f64, (p.y as f64 - cy) * scale[1] as f64);
                     let (x, y) = ((cx + dx * cos - dy * sin) as f32, (cy + dx * sin + dy * cos) as f32);
-                    self.footprint(*file, &id, angle).map(|f| f.snap(&self.terrain, x, y))
+                    self.footprint(*file, &id, angle).map(|f| {
+                        // (Where it goes in the end.)
+                        let (x, y) = f.snap(&self.terrain, x + by[0], y + by[1]);
+                        (x - by[0], y - by[1])
+                    })
                 } else {
                     Some(self.turned_at(*file, &id, p.angle, angle, (p.x, p.y)))
                 }
@@ -4475,7 +4487,7 @@ impl Session {
         // Where each goes, and a doodad's height there.
         let places: Vec<(f32, f32, f32, bool)> = was
             .iter()
-            .zip(&times)
+            .zip(&spreads)
             .zip(&on_grid)
             .map(|(((file, _, was, lift, fixed), scale), on_grid)| {
                 let moved = around && (turn != 0.0 || *scale != [1.0; 3]);
@@ -4508,14 +4520,8 @@ impl Session {
                 p.angle = angles[at];
                 if file == 0 {
                     p.z = z;
-                    // The map's axes in the doodad's own, as it's turned.
-                    let own = if around && scale[0] != scale[1] {
-                        let (s, c) = was.angle.sin_cos();
-                        [(scale[0] * c).hypot(scale[1] * s), (scale[0] * s).hypot(scale[1] * c), scale[2]]
-                    } else {
-                        scale
-                    };
-                    p.scale = std::array::from_fn(|i| was.scale[i] * own[i]);
+                    // (By the map's axes, as the game scales it; the turn is after.)
+                    p.scale = crate::placed::turned_scale(std::array::from_fn(|i| was.scale[i] * scale[i]), angles[at] - was.angle);
                     if one_scale[at] && one != 1.0 {
                         p.scale = [was.scale[0] * one; 3];
                     }
@@ -4641,6 +4647,9 @@ impl Session {
         self.things_edit(file, |files| {
             let p = placement(files, file, index)?;
             (p.x, p.y, p.angle) = (x, y, angle);
+            if file == 0 {
+                p.scale = crate::placed::turned_scale(p.scale, angle - was);
+            }
             Ok(())
         })
     }
@@ -4683,7 +4692,67 @@ impl Session {
         if let Some(t) = placed {
             texts.push(("said", self.said(t)));
         }
-        ThingMsg { file, index, fields: fields.into_iter().map(|(n, v)| (n.to_string(), v)).collect(), texts: texts.into_iter().map(|(n, v)| (n.to_string(), v)).collect() }
+        ThingMsg { file, index, frame: self.thing_frame(file, index), fields: fields.into_iter().map(|(n, v)| (n.to_string(), v)).collect(), texts: texts.into_iter().map(|(n, v)| (n.to_string(), v)).collect() }
+    }
+
+    /// The first of `things`' fields, with the frame of handles of them all.
+    pub fn things_asked(&self, things: &[(u8, u32)]) -> Option<ThingMsg> {
+        let &(file, index) = things.first()?;
+        let mut msg = self.thing(file, index);
+        if things.len() > 1 {
+            msg.frame = self.things_frame(things);
+        }
+        Some(msg)
+    }
+
+    /// The frame of several things: as many times as all their doodads can
+    /// be scaled (one past its type's limits already doesn't hold the rest).
+    fn things_frame(&self, things: &[(u8, u32)]) -> Option<crate::protocol::ThingFrame> {
+        let mut all = crate::protocol::ThingFrame { count: things.len() as u32, low: [0.0; 3], high: [f32::INFINITY; 3], on_grid: false, turns: false };
+        let mut limits: std::collections::HashMap<parser_rs::bin::Rawcode, ([f32; 2], bool)> = Default::default();
+        for &(file, index) in things {
+            if file != 0 {
+                all.turns = true;
+                continue;
+            }
+            let p = &self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement;
+            // (Each type's once: there may be thousands of things.)
+            let ([low, high], turns) = match limits.get(&p.id) {
+                Some(l) => *l,
+                None => {
+                    let f = self.thing_frame(file, index)?;
+                    *limits.entry(p.id).or_insert(([f.low[0], f.high[0]], f.turns))
+                }
+            };
+            all.turns |= turns;
+            for k in 0..3 {
+                if p.scale[k] > 0.0 {
+                    all.low[k] = all.low[k].max((low / p.scale[k]).min(1.0));
+                    all.high[k] = all.high[k].min((high / p.scale[k]).max(1.0));
+                }
+            }
+        }
+        Some(all)
+    }
+
+    /// What the page's frame of handles may do with thing `index` of `file`.
+    fn thing_frame(&self, file: u8, index: u32) -> Option<crate::protocol::ThingFrame> {
+        use w3abdhqtu_rs::Kind;
+        let mut frame = crate::protocol::ThingFrame { count: 1, low: [0.0; 3], high: [f32::INFINITY; 3], on_grid: false, turns: true };
+        if file != 0 {
+            return Some(frame);
+        }
+        let p = &self.placed.doodads.as_ref()?.doodads.get(index as usize)?.placement;
+        let types = self.types.as_ref()?;
+        let id = p.id.to_string();
+        let kind = if types.has(Kind::Doodad, &id) { Kind::Doodad } else { Kind::Destructable };
+        if kind == Kind::Doodad {
+            let (low, high) = crate::placed::scale_limits(types, &id);
+            (frame.low, frame.high) = ([low; 3], [high; 3]);
+        }
+        frame.on_grid = crate::pathing::Footprint::of(&self.game, types, kind, &id, p.angle, false).is_some();
+        frame.turns = !matches!(crate::pathing::Facing::of(&self.game, types, kind, &id), crate::pathing::Facing::Fixed(_));
+        Some(frame)
     }
 
     /// The name the map's script gives thing `index` of `file`: `gg_unit_`,
@@ -4971,6 +5040,9 @@ impl Session {
         let mut out = self.group_edit(&files, |f| {
             for (file, index, x, y, angle) in to {
                 let p = placement(f, file, index)?;
+                if file == 0 {
+                    p.scale = crate::placed::turned_scale(p.scale, angle - p.angle);
+                }
                 (p.x, p.y, p.angle) = (x, y, angle);
             }
             Ok(())

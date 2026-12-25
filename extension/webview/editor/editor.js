@@ -1,4 +1,4 @@
-/* global acquireVsCodeApi, EditorProtocol, EditorCamera, EditorTerrain, EditorObjects, EditorOverlays, EditorLight, EditorMapSettings */
+/* global acquireVsCodeApi, EditorProtocol, EditorCamera, EditorTerrain, EditorObjects, EditorOverlays, EditorHandles, EditorLight, EditorMapSettings */
 
 /**
  * The World Editor's page: it draws what the editor's process
@@ -162,6 +162,7 @@
         // the rest seems to sink); then on the ground, as the game's.
         if (!stroke || isPathing(brush.tool) || dx || dy || dz) camera.update()
         draw(now)
+        showHandles()
         if (flicker) flickerFrame()
         drawMinimap()
         requestAnimationFrame(frame)
@@ -2045,6 +2046,8 @@
     let boxDrag = null
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || brush.tool !== 'select' || !terrain?.ready) return
+        suppressClick = false
+        if (pullStart(e)) return
         if (selected && e.altKey) {
             e.preventDefault()
             startTurn(angleAt)
@@ -2108,10 +2111,14 @@
         turn.last = a
         tellTurn()
     }
+    /** How far it's to be turned as the mouse is: with Shift to face a step of 15°. */
+    function turnWanted() {
+        const step = Math.PI / 12
+        return turn.snap ? Math.round((turn.from + turn.gone) / step) * step - turn.from : turn.gone
+    }
     function tellTurn(last = false) {
         if (turn.pending && !last) return
-        const step = Math.PI / 12
-        const want = turn.snap ? Math.round((turn.from + turn.gone) / step) * step - turn.from : turn.gone
+        const want = turnWanted()
         // (Snapped: nothing before it's moved.)
         if (Math.abs(want - turn.told) < 1e-4 || !turn.gone) return
         send(encode.groupShift(turn.first, turn.things, [0, 0, 0], want, show.around, [1, 1, 1]))
@@ -2124,6 +2131,7 @@
         if (!turn.first) send(encode.strokeEnd())
         if (turn.angle === angleAt) suppressClick = true
         canvas.style.cursor = ''
+        handles.say(0, 0, '')
         turn = null
         if (group.length) fillThingPopup()
     }
@@ -2131,8 +2139,147 @@
         if (!turn) return
         turn.snap = e.shiftKey
         turnTo(turn.angle(e))
+        if (turn.angle !== angleAt) return
+        const facing = (turn.from + turnWanted()) * 180 / Math.PI
+        handles.say(...inView(e), `${Math.round((turn.things.length > 1 ? facing : (facing % 360 + 360) % 360) * 10) / 10}°`)
     })
     window.addEventListener('mouseup', e => { if (turn && e.button === 0) endTurn() })
+
+    // The frame of handles over what's picked (`handles.js`): a side
+    // pulled scales it along that axis of the map, the other side where it
+    // is (with Alt both, from its middle), a corner all three ways, the top
+    // its height, the ring turns it; with Shift by steps, a side to the edges
+    // of its neighbours. One undo a pull.
+    const handles = new EditorHandles.Handles(canvas.parentElement, p => onScreen(p))
+    /** The handle being pulled: `start` (`EditorHandles.pulled`'s), the thing, where from, the last mouse. */
+    let pull = null
+    /** The frame round several things: worked out again when they or where they stand change. */
+    let around = {data: null, group: null, hidden: 0, box: null, sizes: 0}
+    function severalBox() {
+        const hidden = objects.hiddenKinds ?? 0
+        if (around.data === objects.instanceData && around.group === group && around.hidden === hidden) return around
+        const keys = new Set(picks().map(t => `${t.file}:${t.index}`))
+        const boxes = []
+        for (const {model, floats, helper} of objects.instancesOf(keys)) {
+            if (!helper && !(hidden & (1 << (floats[13] % 4))) && objects.models[model]?.min) boxes.push(EditorHandles.boxOf(objects.models[model], floats, 0))
+        }
+        const [doodads, destructables] = countsPicked()
+        const centre = objects.centreOf(keys)
+        // (With a destructable among them only all ways alike: it has one scale.)
+        around = {data: objects.instanceData, group, hidden, box: boxes.length && centre ? EditorHandles.boxAround(boxes, centre) : null, sizes: destructables ? 1 : doodads ? 3 : 0}
+        return around
+    }
+    /** What the frame's of: its box as it's drawn now, its type's limits, its scales; null: no frame. */
+    function framed() {
+        if (brush.tool !== 'select' || !terrain?.ready || !selected || stamp || !objects) return null
+        const t = thing && thing.file === selected.file && thing.index === selected.index && thing.frame?.count === group.length + 1 ? thing : null
+        if (group.length) {
+            const {box, sizes} = severalBox()
+            return t && box && {box, sizes, frame: t.frame, scale: [1, 1, 1], several: true, inPlace: !show.around}
+        }
+        const {model, instance} = objects.selected
+        const data = objects.instanceData?.[model]
+        const o = instance * EditorObjects.INSTANCE
+        if (!t?.frame || !data || !(o < data.length) || !objects.models[model]?.min || objects.hiddenKinds & (1 << (data[o + 13] % 4))) return null
+        const values = new Map(t.fields)
+        const one = values.get('scale')
+        const scale = one !== undefined ? [one, one, one] : ['x', 'y', 'z'].map(k => values.get(`scale_${k}`))
+        const sizes = !(scale[0] > 0 && scale[1] > 0 && scale[2] > 0) ? 0 : one !== undefined ? 1 : 3
+        return {box: EditorHandles.boxOf(objects.models[model], data, o), frame: t.frame, scale, sizes}
+    }
+    function showHandles() {
+        const f = framed()
+        if (f) handles.show(f.box, f.sizes, f.frame.turns, camera.direction)
+        else {
+            handles.hide()
+            if (!pull && !turn) handles.say(0, 0, '')
+        }
+    }
+    const inView = e => {
+        const r = canvas.getBoundingClientRect()
+        return [e.clientX - r.left, e.clientY - r.top]
+    }
+    /** The mouse down on a handle or the ring: pulled from there; false: on neither. */
+    function pullStart(e) {
+        const what = handles.at(...inView(e))
+        const f = what && framed()
+        if (!f) return false
+        e.preventDefault()
+        if (what === 'ring') {
+            startTurn(angleAt)
+            turn.last = angleAt(e)
+            canvas.style.cursor = 'grabbing'
+            return true
+        }
+        endShift()
+        const {low, high} = f.frame
+        const drawn = f.several ? f.scale : f.scale.map((s, k) => Math.min(high[k], Math.max(low[k], s)))
+        pull = {start: {...f, handle: what.handle, drawn}, things: picks(), mouse: inView(e), ray: rayAt(e.clientX, e.clientY), others: null, told: '', first: true, pending: false, last: null}
+        return true
+    }
+    /** How far the handle is pulled with the mouse as it is at `e`: what `EditorHandles.pulled` makes of it; null: it can't be said. */
+    function pulledTo(e) {
+        const {start, mouse: from, ray} = pull
+        const {box, handle, frame} = start
+        const on = p => p.map((v, k) => v + box.at[k])
+        if (handle.axis === null) {
+            // As much farther from what stays as the mouse is, on the screen.
+            const stays = onScreen(on(EditorHandles.anchorOf(box, handle, e.altKey || start.inPlace, frame.onGrid)))
+            if (!stays) return null
+            const [ax, ay] = [from[0] - stays[0], from[1] - stays[1]]
+            const [x, y] = inView(e)
+            const long = Math.max(ax * ax + ay * ay, 400)
+            return EditorHandles.pulled(start, Math.max(0.01, 1 + ((x - from[0]) * ax + (y - from[1]) * ay) / long), {both: e.altKey, step: e.shiftKey})
+        }
+        const p = on(handle.p)
+        const was = EditorHandles.along(p, handle.axis, ray)
+        const now = EditorHandles.along(p, handle.axis, rayAt(e.clientX, e.clientY))
+        if (was === null || now === null) return null
+        // Its neighbours, looked for once.
+        if (e.shiftKey) pull.others ??= EditorHandles.neighbours(objects, box, new Set(pull.things.map(t => `${t.file}:${t.index}`)))
+        // (Ten pixels there.)
+        const next = [...p]
+        next[handle.axis] += 0.1
+        const [a, b] = [onScreen(p), onScreen(next)]
+        const reach = a && b ? Math.min(1, 1 / Math.max(1e-3, Math.hypot(a[0] - b[0], a[1] - b[1]))) : 0.1
+        return EditorHandles.pulled(start, now - was, {both: e.altKey, step: e.shiftKey, others: pull.others ?? [], reach})
+    }
+    function tellPull(last = false) {
+        if (!pull.last || (pull.pending && !last)) return
+        const r = pull.last
+        const key = JSON.stringify([r.by, r.scale])
+        if (key === pull.told) return
+        send(encode.groupShift(pull.first, pull.things, r.by, 0, !!pull.start.several && !pull.start.inPlace, r.scale, r.one))
+        Object.assign(pull, {told: key, first: false, pending: true})
+    }
+    window.addEventListener('mousemove', e => {
+        if (!pull) return
+        const [x, y] = inView(e)
+        if (pull.first && !pull.last && Math.hypot(x - pull.mouse[0], y - pull.mouse[1]) < 3) return
+        const r = pulledTo(e)
+        if (!r) return
+        pull.last = r
+        handles.say(x, y, ...EditorHandles.said(pull.start, r))
+        tellPull()
+    })
+    window.addEventListener('mouseup', e => {
+        if (!pull || e.button !== 0) return
+        tellPull(true)
+        if (!pull.first) send(encode.strokeEnd())
+        pull = null
+        suppressClick = true
+        handles.say(0, 0, '')
+        canvas.style.cursor = handles.cursor(handles.at(...inView(e)))
+    })
+    /** The mouse over a handle, not pulling: it's lit, the mouse says which way it goes. */
+    let overHandle = false
+    canvas.addEventListener('mousemove', e => {
+        if (pull || turn || e.buttons) return
+        const what = handles.at(...inView(e))
+        if (!what && !overHandle) return
+        overHandle = !!what
+        canvas.style.cursor = handles.cursor(what)
+    })
     canvas.addEventListener('mousemove', e => {
         if (boxDrag) {
             if (Math.abs(e.clientX - boxDrag.x) + Math.abs(e.clientY - boxDrag.y) < 4 && !boxDrag.moved) return
@@ -2274,7 +2421,7 @@
         $('thing-fields').append(f.row)
     }
     function askThing() {
-        if (selected) send(encode.thingAsk(selected.file, selected.index))
+        if (selected) send(encode.thingAsk(picks()))
         else showThing()
     }
     function showThing() {
@@ -2336,7 +2483,18 @@
     }
     function popupInput(name, mark) {
         const input = el('input', {type: 'number', step: THING_FIELDS.find(t => t.field === name).step})
-        const box = el('label', {className: 'thing-popup-input'}, el('span', {textContent: mark}), input)
+        const grip = el('span', {textContent: mark})
+        grip.dataset.tip = 'Drag: more to the right, less to the left (Shift: ten times as fast)'
+        grip.onmousedown = e => {
+            if (e.button !== 0 || !selected) return
+            e.preventDefault()
+            endShift()
+            document.activeElement?.blur()
+            scrub = {name, input, things: picks(), several: group.length > 0, from: Number(input.value) || 0, x: e.clientX, by: 0, told: 0, first: true, pending: false}
+        }
+        // (A label's click goes to its field.)
+        grip.onclick = e => { if (scrubbed) e.preventDefault() }
+        const box = el('label', {className: 'thing-popup-input'}, grip, input)
         let timer = 0
         input.oninput = () => {
             if (group.length) {
@@ -2359,6 +2517,39 @@
         popupFields.push({name, box, input})
         return box
     }
+    // A field's mark (X, Y ...) dragged: its value more to the right, less to
+    // the left, live; one undo a drag.
+    let scrub = null
+    /** Whether the last press on a mark dragged it. */
+    let scrubbed = false
+    function tellScrub(last = false) {
+        const s = scrub
+        if (s.by === s.told || (s.pending && !last)) return
+        const scale = s.name.startsWith('scale')
+        // (Several: times what each is, from 1.)
+        const times = scale ? Math.max(0.01, s.from + s.by) / (s.from || 1) : 1
+        const of = name => scale && (s.name === name || (scaleLinked && s.name.startsWith('scale_'))) ? times : 1
+        send(encode.groupShift(s.first, s.things, ['x', 'y', 'z'].map(k => k === s.name ? s.by : 0), s.name === 'facing' ? s.by * Math.PI / 180 : 0, s.several && show.around, ['scale_x', 'scale_y', 'scale_z'].map(of), s.name === 'scale' ? times : 1))
+        Object.assign(s, {told: s.by, first: false, pending: true})
+        const said = String(Math.round((scale ? Math.max(0.01, s.from + s.by) : s.from + s.by) * 100) / 100)
+        for (const f of popupFields) if (f.name === s.name || (scale && s.several && of(f.name) !== 1)) f.input.value = said
+    }
+    window.addEventListener('mousemove', e => {
+        if (!scrub) return
+        const step = (scrub.name.startsWith('scale') ? 0.01 : 1) * (e.shiftKey ? 10 : 1)
+        const by = Math.round((e.clientX - scrub.x) * step * 100) / 100
+        if (scrub.first && Math.abs(e.clientX - scrub.x) < 3) return
+        scrub.by = by
+        tellScrub()
+    })
+    window.addEventListener('mouseup', e => {
+        if (!scrub || e.button !== 0) return
+        tellScrub(true)
+        scrubbed = !scrub.first
+        if (scrubbed) send(encode.strokeEnd())
+        scrub = null
+        fillThingPopup()
+    })
     /** Nothing shifted: what a field of several things shows. */
     const still = name => name.startsWith('scale') ? 1 : 0
     /** The shift being typed ({things, by the fields' names, first, timer}); ended (a field left, Enter, another pick), it's one undo. */
@@ -2530,7 +2721,7 @@
             const of = f.name === 'z' ? doodads + destructables : f.name === 'scale' ? destructables : f.name.startsWith('scale_') ? doodads : 1
             f.box.hidden = !all.length || !of
             const v = f.name === 'facing' && turn ? Math.round(turn.told * 18000 / Math.PI) / 100 : still(f.name)
-            if (!shift) f.input.value = String(v)
+            if (!shift && !scrub) f.input.value = String(v)
         }
         $('thing-popup-fields').hidden = !all.length
         scaleRow.hidden = !doodads
@@ -3326,6 +3517,14 @@
                 turn.pending = false
                 tellTurn()
             }
+            if (pull) {
+                pull.pending = false
+                tellPull()
+            }
+            if (scrub) {
+                scrub.pending = false
+                tellScrub()
+            }
             if (regionDrag) regionDrag.pending = false
             if (cameraDrag) cameraDrag.pending = false
             showState(msg)
@@ -3461,6 +3660,7 @@
     }
 
     usedByReady = true
+    let testMouse = false
     window.addEventListener('message', e => {
         const msg = e.data
         if (msg.type === 'frame') onFrame(msg.kind, msg.body)
@@ -3607,11 +3807,21 @@
         } else if (msg.type === 'mouse') {
             // Mouse events over the view (x, y: -1 to 1, y up; or over what `on`
             // names), with the keys held: for the tests.
+            // (The real mouse over the window no longer heard: it would end their drags.)
+            if (!testMouse) {
+                testMouse = true
+                for (const t of ['mousedown', 'mousemove', 'mouseup', 'click']) window.addEventListener(t, e => { if (e.isTrusted) e.stopImmediatePropagation() }, true)
+            }
             const on = msg.on ? document.querySelector(msg.on) : canvas
             const r = on.getBoundingClientRect()
             for (const [event, x, y] of msg.events) {
                 on.dispatchEvent(new MouseEvent(event, {clientX: r.left + (x + 1) / 2 * r.width, clientY: r.top + (1 - y) / 2 * r.height, buttons: event === 'mouseup' ? 0 : 1, altKey: !!msg.alt, shiftKey: !!msg.shift, bubbles: true, cancelable: true}))
             }
+        } else if (msg.type === 'handles') {
+            // Where the frame's handles are (-1 to 1, y up), what's said beside the mouse: for the tests.
+            const r = canvas.getBoundingClientRect()
+            const at = ([x, y]) => [x / r.width * 2 - 1, 1 - y / r.height * 2]
+            vscode.postMessage({type: 'handles', handles: handles.box && {places: Object.fromEntries(handles.places.map(p => [p.handle.id, at(p.at)])), ring: handles.ringAt.map(at), straight: handles.box.straight, at: handles.box.at, lo: handles.box.lo, hi: handles.box.hi}, said: handles.label.hidden ? '' : [...handles.label.children].map(c => c.textContent).join(' | ')})
         } else if (msg.type === 'shift') {
             // A value typed in a field of the selection's window (`enter`: and entered): for the tests.
             const {input} = popupFields.find(f => f.name === msg.field)

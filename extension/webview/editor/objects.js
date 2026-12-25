@@ -162,10 +162,12 @@ void main() {
             v_geoset.a *= 1.0 - sc.z;
         }
     }
-    vec3 p = pos * a_scale;
+    // Turned, then scaled along the map's axes, as the game (tried in it:
+    // a table at 45 degrees with a scale of 3, 1 is skewed).
     mat3 turn = placeTurn();
-    p = turn * p + a_place.xyz;
-    v_normal = turn * normal;
+    vec3 p = turn * pos * a_scale + a_place.xyz;
+    // (By the scale's cofactors: its inverse with no division, 128 the cells'.)
+    v_normal = turn * normal * a_scale.yzx * a_scale.zxy * 16384.0 * sign(a_scale.x * a_scale.y * a_scale.z);
     v_tangent = vec4(turn * tangent.xyz, a_tangent.w);
     v_uv = uvAnimated;
     v_tint = a_tint;
@@ -367,7 +369,7 @@ void main() {
             this.models.length = msg.firstModel
             this.notes = msg.notes
             for (const m of msg.models) {
-                const model = {path: m.path, geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
+                const model = {path: m.path, min: m.min, max: m.max, positions: m.geosets.filter(g => g.indices.length).map(g => g.positions), geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
                 this.models.push(model)
                 if (m.error) {
                     this.notes.push(m.error)

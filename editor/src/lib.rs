@@ -367,7 +367,7 @@ impl Editor {
                     ClientMsg::InfoAsk => vec![s.info_msg()],
                     ClientMsg::InfoSet { field, value } => s.info_set(&field, &value),
                     ClientMsg::ThingSetText { things, field, value } => s.thing_set_text(&things, &field, &value),
-                    ClientMsg::ThingAsk { file, index } => vec![ServerMsg::Thing(s.thing(file, index))],
+                    ClientMsg::ThingAsk { things } => s.things_asked(&things).map(ServerMsg::Thing).into_iter().collect(),
                     ClientMsg::ThingSet { things, field, value } => s.thing_set(&things, &field, value),
                     ClientMsg::Text { path, text } => s.text_changed(&path, &text),
                     ClientMsg::MapAsk => vec![ServerMsg::MapSettings(s.map_settings())],

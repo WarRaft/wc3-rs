@@ -47,7 +47,7 @@
 //! | 25 | `CameraRename` | `u32` index, its name; answered the same |
 //! | 26 | `CameraDelete` | `u32` index; answered the same |
 //! | 27 | `CameraSet` | a camera's field set: `u32` index, the field's name (`w3c_rs::Camera::fields`': `field_of_view` ...), `f32` its value; answered the same |
-//! | 28 | `ThingAsk` | the fields of a thing placed: `u8` file, `u32` index; answered by `Thing` |
+//! | 28 | `ThingAsk` | the things picked (as `Copy`'s), the first the one whose fields are asked, the frame of handles of them all; answered by `Thing` |
 //! | 29 | `ThingSet` | things' field set, of those that have it: the things (as `Copy`'s), the field's name (`Session::thing`'s: `facing`, `scale_x`, `player`, `hp` ...), `f32` its value; answered as `Move` |
 //! | 30 | `SoundNew` | a sound of a file: its path; answered by `Sounds` and `State` |
 //! | 31 | `SoundSet` | a sound's field set: `u32` index, the field's name (`name`, `file`, `eax`, `flags`, or one of `w3s_rs::Sound::numbers`), its value as text (empty: "use default"); answered the same |
@@ -109,7 +109,7 @@
 //! | 144 | `SaveDocs` | the documents VS Code saves (their paths), the rest the editor saved |
 //! | 146 | `MapSettings` | the map's size, tiles, the game's tiles: see [`MapSettingsMsg`] |
 //! | 145 | `Light` | the light through the day, the shadows, the fog: see [`LightMsg`] |
-//! | 147 | `Thing` | a thing's fields: `u8` file, `u32` index, a list of (name, `f32` value), a list of (name, its text: `items`, `abilities`, `drops`); none for no such thing |
+//! | 147 | `Thing` | a thing's fields: `u8` file, `u32` index, a list of (name, `f32` value), a list of (name, its text: `items`, `abilities`, `drops`); none for no such thing; `u8` 1 and its frame of handles' (`ThingFrame`): `u32` of how many things, `f32` the least each way, the most, `u8` whether it stands on the grid, `u8` whether it turns; 0 without |
 //! | 148 | `Sounds` | the map's sounds: a list of (name, file, EAX label, `u32` flags, `f32` array of `w3s_rs::Sound::numbers`' 16) |
 //! | 149 | `SoundData` | a sound file: its path, its bytes (an array of `u8`), why not (empty: found) |
 //! | 150 | `ObjectList` | a kind's objects: see [`ObjectListMsg`] |
@@ -311,7 +311,7 @@ pub enum ClientMsg {
     /// Kind 27.
     CameraSet { index: u32, field: String, value: f32 },
     /// Kind 28.
-    ThingAsk { file: u8, index: u32 },
+    ThingAsk { things: Vec<(u8, u32)> },
     /// Kind 29.
     ThingSet { things: Vec<(u8, u32)>, field: String, value: f32 },
     /// Kind 30.
@@ -599,6 +599,23 @@ pub struct ThingMsg {
     /// Its lists as text (`Session::thing`'s: `items`, `abilities`,
     /// `drops`).
     pub texts: Vec<(String, String)>,
+    pub frame: Option<ThingFrame>,
+}
+
+/// What the page's frame of handles may do with the things picked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThingFrame {
+    /// How many it's of.
+    pub count: u32,
+    /// One: its scale is drawn within these (`placed::scale_limits`), each
+    /// way. Several: the times all of them may be scaled and stay within
+    /// theirs.
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    /// One with a footprint: scaled where it stands, not moved off the grid.
+    pub on_grid: bool,
+    /// The facing of one of them at least isn't fixed.
+    pub turns: bool,
 }
 
 /// Kind 136's body: the pathing (`u32` width, height, a byte a cell, an
@@ -960,7 +977,7 @@ impl ClientMsg {
             kind::SOUND_SET => Some(ClientMsg::SoundSet { index: r.u32()?, field: r.string()?, value: r.string()? }),
             kind::SOUND_DELETE => Some(ClientMsg::SoundDelete { index: r.u32()? }),
             kind::SOUND_PLAY => Some(ClientMsg::SoundPlay { file: r.string()? }),
-            kind::THING_ASK => Some(ClientMsg::ThingAsk { file: r.u8()?, index: r.u32()? }),
+            kind::THING_ASK => Some(ClientMsg::ThingAsk { things: r.things()? }),
             kind::THING_SET => Some(ClientMsg::ThingSet { things: r.things()?, field: r.string()?, value: r.f32()? }),
             _ => None,
         })
@@ -1292,9 +1309,8 @@ impl ClientMsg {
                 w.string(file);
                 kind::SOUND_PLAY
             }
-            ClientMsg::ThingAsk { file, index } => {
-                w.u8(*file);
-                w.u32(*index);
+            ClientMsg::ThingAsk { things } => {
+                w.things(things);
                 kind::THING_ASK
             }
             ClientMsg::ThingSet { things, field, value } => {
@@ -1599,6 +1615,13 @@ impl ServerMsg {
                     w.string(name);
                     w.string(value);
                 });
+                w.u8(t.frame.is_some() as u8);
+                if let Some(f) = &t.frame {
+                    w.u32(f.count);
+                    f.low.iter().chain(&f.high).for_each(|v| w.f32(*v));
+                    w.u8(f.on_grid as u8);
+                    w.u8(f.turns as u8);
+                }
                 kind::THING
             }
             ServerMsg::Overlays(o) => {
@@ -1944,7 +1967,9 @@ impl ServerMsg {
             kind::THING => {
                 let (file, index) = (r.u8()?, r.u32()?);
                 let fields = r.list(|r| Ok((r.string()?, r.f32()?)))?;
-                ServerMsg::Thing(ThingMsg { file, index, fields, texts: r.list(|r| Ok((r.string()?, r.string()?)))? })
+                let texts = r.list(|r| Ok((r.string()?, r.string()?)))?;
+                let frame = if r.u8()? != 0 { Some(ThingFrame { count: r.u32()?, low: [r.f32()?, r.f32()?, r.f32()?], high: [r.f32()?, r.f32()?, r.f32()?], on_grid: r.u8()? != 0, turns: r.u8()? != 0 }) } else { None };
+                ServerMsg::Thing(ThingMsg { file, index, fields, texts, frame })
             }
             kind::OVERLAYS => {
                 use crate::overlays::{Camera, Grid, Overlays, Region};
