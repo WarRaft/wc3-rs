@@ -3163,6 +3163,11 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   (`choices`: `true` after one the map adds), the sound files (a root
   gives them); Gameplay Constants and Game Interface: Changed only. A new
   such list gets it too.
+- **How a thing stands** (`placed.rs` `stand`): of its model's animations
+  with `Stand` in their name the one with the most of the unit's
+  `animProps` (`uani`) and the least besides: one `HumanTower.mdx` is the
+  Scout, Guard, Cannon and Arcane Towers (a model a set of tokens), a sea
+  turtle isn't in its `Stand Swim`, a lumber mill not in its `Stand Work`.
 - **Things** (6b): the object palette (every type, the game's and the
   map's, WE's names and groups, hidden ones left out; icons lazily, 64 a
   request, ≤32 px, `names::plain` without colours); Place (facing 270°, a

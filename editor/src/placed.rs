@@ -213,6 +213,9 @@ pub struct ModelOf {
     /// A replaceable texture's id and its stand-in (a destructable's
     /// `texID` and `texFile`).
     pub replaceable: Option<(u32, String)>,
+    /// The tokens its animations have besides their own (a unit's
+    /// `animProps`: a Cannon Tower's `upgrade`, `second`).
+    pub props: Vec<String>,
 }
 
 /// The model of type `id` placed with `variation`: in `war3map.doo` a
@@ -247,12 +250,35 @@ pub fn model_of(types: &Types, id: Rawcode, variation: u32, units: bool) -> Opti
                 .map(|(n, t)| (n as u32, crate::tileset::with_extension(t)))
         })
         .flatten();
-    Some(ModelOf { kind, paths, replaceable })
+    let props = if kind == Kind::Unit { types.get(kind, &id, "animProps").map(props_of).unwrap_or_default() } else { Vec::new() };
+    Some(ModelOf { kind, paths, replaceable, props })
 }
 
-/// A model by its path (lower case) and the stand-in for its
-/// replaceable texture, if its type gives one.
-type ModelKey = (String, Option<(u32, String)>);
+/// `animProps`' tokens, in lower case, in order (the same set the same).
+fn props_of(list: &str) -> Vec<String> {
+    let mut props: Vec<String> = list.split(',').map(|p| p.trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '_').to_ascii_lowercase()).filter(|p| !p.is_empty()).collect();
+    props.sort();
+    props.dedup();
+    props
+}
+
+/// The animation of `m` a thing with `props` stands in: of those with
+/// `Stand` in their name, the one with the most of `props` and the least
+/// besides (`Stand Upgrade Second`; with none, not a sea turtle's `Stand
+/// Swim`, first in its file), the first of them.
+fn stand(m: &mdx_rs::Model, props: &[String]) -> Option<usize> {
+    let fit = |name: &str| {
+        let t = crate::sprites::tokens(name);
+        let has = t.iter().filter(|w| props.contains(w)).count();
+        t.iter().any(|w| w == "stand").then(|| (std::cmp::Reverse(has), t.len() - 1 - has))
+    };
+    m.sequences().iter().enumerate().filter_map(|(i, s)| Some((fit(&s.name.text())?, i))).min().map(|(_, i)| i)
+}
+
+/// A model by its path (lower case), the stand-in for its replaceable
+/// texture, if its type gives one, and its animations' tokens: one file
+/// is all of the Human's towers.
+type ModelKey = (String, Option<(u32, String)>, Vec<String>);
 
 /// A thing to draw: its type's model (path, and a replaceable texture's
 /// stand-in), where and how it stands.
@@ -262,6 +288,7 @@ struct Place {
     index: usize,
     paths: Vec<String>,
     replaceable: Option<(u32, String)>,
+    props: Vec<String>,
     world: [f32; 3],
     on_ground: bool,
     /// A doodad or destructable without the "fixed height" flag (4): the
@@ -443,6 +470,7 @@ impl Objects {
                 index,
                 paths,
                 replaceable: found.replaceable,
+                props: found.props,
                 world: [p.x, p.y, p.z],
                 on_ground: false,
                 on_terrain: d.flags & FIXED_Z == 0,
@@ -469,6 +497,7 @@ impl Objects {
                     index,
                     paths: vec![path],
                     replaceable: None,
+                    props: Vec::new(),
                     world: [p.x, p.y, p.z],
                     on_ground: true,
                     on_terrain: false,
@@ -494,6 +523,7 @@ impl Objects {
                     index,
                     paths: vec![path],
                     replaceable: None,
+                    props: Vec::new(),
                     world: [p.x, p.y, p.z],
                     on_ground: true,
                     on_terrain: false,
@@ -521,6 +551,7 @@ impl Objects {
                 index,
                 paths,
                 replaceable: None,
+                props: found.props,
                 world: [p.x, p.y, p.z],
                 on_ground: true,
                 on_terrain: false,
@@ -539,13 +570,13 @@ impl Objects {
 
         let mut missing: Vec<String> = Vec::new();
         for place in places {
-            let key = (place.paths[0].to_ascii_lowercase(), place.replaceable.clone());
+            let key = (place.paths[0].to_ascii_lowercase(), place.replaceable.clone(), place.props.clone());
             let model = match self.model_of.get(&key) {
                 Some(m) => *m,
                 None => {
                     let found = place.paths.iter().find_map(|p| read_model(game, p));
                     let m = found.map(|(path, bytes)| {
-                        let m = load_model(&path, &bytes, place.replaceable.as_ref(), game, &mut self.textures, &mut self.texture_of);
+                        let m = load_model(&path, &bytes, place.replaceable.as_ref(), &place.props, game, &mut self.textures, &mut self.texture_of);
                         self.models.push(m);
                         self.models.len() - 1
                     });
@@ -629,12 +660,12 @@ impl Objects {
                     std::hash::Hash::hash(&draw.ground[(j * draw.width as i64 + i) as usize].to_bits(), &mut around);
                 }
             }
-            let key = (format!("{}?{},{},{:x}", paths[0].to_ascii_lowercase(), s.at[0], s.at[1], std::hash::Hasher::finish(&around)), replaceable.clone());
+            let key = (format!("{}?{},{},{:x}", paths[0].to_ascii_lowercase(), s.at[0], s.at[1], std::hash::Hasher::finish(&around)), replaceable.clone(), Vec::new());
             let model = match self.model_of.get(&key) {
                 Some(m) => *m,
                 None => {
                     let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
-                        let mut m = load_model(&path, &bytes, replaceable.as_ref(), game, &mut self.textures, &mut self.texture_of);
+                        let mut m = load_model(&path, &bytes, replaceable.as_ref(), &[], game, &mut self.textures, &mut self.texture_of);
                         crate::specials::lift(&mut m, draw, s.at);
                         self.models.push(m);
                         self.models.len() - 1
@@ -717,12 +748,12 @@ impl Objects {
             found.replaceable = self.cliff_texture.clone().map(|t| (CLIFF_TEXTURE, t));
         }
         let paths = found.paths?;
-        let key = (paths[0].to_ascii_lowercase(), found.replaceable.clone());
+        let key = (paths[0].to_ascii_lowercase(), found.replaceable.clone(), found.props.clone());
         let model = match self.model_of.get(&key) {
             Some(m) => (*m)?,
             None => {
                 let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
-                    let m = load_model(&path, &bytes, found.replaceable.as_ref(), game, &mut self.textures, &mut self.texture_of);
+                    let m = load_model(&path, &bytes, found.replaceable.as_ref(), &found.props, game, &mut self.textures, &mut self.texture_of);
                     self.models.push(m);
                     self.models.len() - 1
                 });
@@ -765,7 +796,7 @@ impl Objects {
         }
         let found = helper_art(game).and_then(|h| {
             let (path, bytes) = read_model(game, &h.model)?;
-            let mut m = load_model(&path, &bytes, None, game, &mut self.textures, &mut self.texture_of);
+            let mut m = load_model(&path, &bytes, None, &[], game, &mut self.textures, &mut self.texture_of);
             // Seen through, and as bright in the dark.
             for l in m.geosets.iter_mut().flat_map(|g| &mut g.layers) {
                 (l.filter_mode, l.shading, l.alpha) = (2, l.shading | 1, h.alpha);
@@ -1402,12 +1433,20 @@ fn load_model(
     path: &str,
     bytes: &[u8],
     replaceable: Option<&(u32, String)>,
+    props: &[String],
     game: &Game,
     textures: &mut Vec<Texture>,
     texture_of: &mut HashMap<String, usize>,
 ) -> Model {
     match mdx_rs::parse_file(bytes) {
-        Ok(m) => load_parsed(path, &m, replaceable.map(std::slice::from_ref).unwrap_or(&[]), game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None, &[]),
+        Ok(mut m) => {
+            // (Alone in the model only where the first `Stand` isn't it.)
+            let first = m.sequences().iter().position(|s| s.name.text().to_ascii_lowercase().starts_with("stand"));
+            if let Some(i) = stand(&m, props).filter(|i| Some(*i) != first) {
+                m = mdx_rs::view::only(&m, Some(i));
+            }
+            load_parsed(path, &m, replaceable.map(std::slice::from_ref).unwrap_or(&[]), game, textures, texture_of, 256, crate::anim::WORLD_EDITOR, None, &[])
+        }
         Err(e) => Model { path: path.to_string(), error: format!("{path}: {e}"), ..Default::default() },
     }
 }

@@ -174,7 +174,7 @@ fn a_reforged_models_closest_level_of_detail_alone() {
     .unwrap();
     let (game, _) = Game::open(&[]);
     let (mut textures, mut texture_of) = (Vec::new(), HashMap::new());
-    let m = load_model("a.mdx", &bytes, None, &game, &mut textures, &mut texture_of);
+    let m = load_model("a.mdx", &bytes, None, &[], &game, &mut textures, &mut texture_of);
     assert_eq!((m.error.as_str(), m.geosets.len()), ("", 1), "LOD 0 alone");
 }
 
@@ -408,4 +408,51 @@ fn a_unit_stands_on_a_platform() {
     let carpet = Model { geosets: vec![square(0.0, false)], min: [-10.0, -12.0, 0.8], max: [10.0, 12.0, 0.8], ..Default::default() };
     assert_eq!(flat(&carpet, [20.0; 3]), Some(400.0));
     assert_eq!(flat(&m, [1.0; 3]), None);
+}
+
+/// One file is all the towers: each stands as its `animProps` say.
+#[test]
+fn a_unit_stands_by_its_required_animations() {
+    let seq = |name: &str, start: u32| Sequence { name: Fixed::new(name, 80), start, end: start + 100, move_speed: 0.0, flags: 0, rarity: 0.0, sync_point: 0, extent: Extent::default() };
+    let names = ["Birth", "Stand Ready Attack", "Stand Upgrade First Ready Attack", "Attack Stand  Ready Upgrade Second", "Stand Upgrade Second", "Portrait Upgrade Second"];
+    let m = Mdx { chunks: vec![Chunk::Version(800), Chunk::Sequences(names.iter().enumerate().map(|(i, n)| seq(n, i as u32 * 1000)).collect())] };
+    let of = |list: &str| stand(&m, &props_of(list)).map(|i| names[i]);
+    assert_eq!(of("upgrade,first"), Some("Stand Upgrade First Ready Attack"));
+    assert_eq!(of("Upgrade, Second"), Some("Stand Upgrade Second"));
+    assert_eq!(of("swim"), Some("Stand Ready Attack"), "none has it: the plain one");
+    assert_eq!(of(""), Some("Stand Ready Attack"));
+    let turtle = Mdx { chunks: vec![Chunk::Version(800), Chunk::Sequences(vec![seq("Stand Swim", 0), seq("Stand - 2", 1000)])] };
+    assert_eq!(stand(&turtle, &[]), Some(1), "nothing besides");
+    // Two towers of one file: a model each, of its own animation.
+    let dir = TestDir::new("placed-props");
+    dir.write("Units/UnitUI.slk", &testdir::slk(&[&["unitUIID", "file"], &["hwtw", "Tower"], &["hctw", "Tower"], &["hgtw", "Tower"]]));
+    dir.write("Units/HumanUnitFunc.txt", b"[hctw]\nAnimprops=upgrade,second\n[hgtw]\nAnimprops=upgrade,first\n");
+    dir.write("Tower.mdx", &m.to_bytes().unwrap());
+    let (game, _) = Game::open(&[dir.path().to_path_buf()]);
+    let types = Types::load(&game);
+    let mut o = Objects::default();
+    let at = |o: &mut Objects, id: &str| o.ghost(&game, &types, 2, id, 0, 0.0).unwrap().0;
+    let (watch, cannon, guard) = (at(&mut o, "hwtw"), at(&mut o, "hctw"), at(&mut o, "hgtw"));
+    assert!(watch != cannon && cannon != guard && watch != guard);
+    assert_eq!(at(&mut o, "hctw"), cannon);
+}
+
+/// Every unit of the game: how it stands (`WC3_GAME`; run by hand).
+#[test]
+#[ignore]
+fn how_the_games_units_stand() {
+    let (game, _) = Game::open(&[std::env::var("WC3_GAME").unwrap().into()]);
+    let read = |f: &str| game.read(f).map(|(b, _)| wc3_server::document::decode(b));
+    let names = w3abdhqtu_rs::ObjectNames::load(read, |k| k.to_string());
+    let types = Types::load(&game);
+    for id in names.of[&Kind::Unit].keys() {
+        let Some(ModelOf { paths: Some(paths), props, .. }) = Rawcode::parse(id).and_then(|c| model_of(&types, c, 0, true)) else { continue };
+        let Some(m) = read_model(&game, &paths[0]).and_then(|(_, b)| mdx_rs::parse_file(&b).ok()) else { continue };
+        let name = |i: Option<usize>| i.map_or("-".to_string(), |i| m.sequences()[i].name.text().to_string());
+        let first = m.sequences().iter().position(|s| s.name.text().to_ascii_lowercase().starts_with("stand"));
+        let best = stand(&m, &props);
+        if name(first) != name(best) {
+            println!("{id} {props:?} {}: {} -> {}", paths[0], name(first), name(best));
+        }
+    }
 }

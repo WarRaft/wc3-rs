@@ -59,7 +59,7 @@ pub fn portrait_of(game: &Game, file: &str) -> Option<(String, Vec<u8>)> {
 
 /// An animation's name as its tokens: `Portrait Talk - 2` is `portrait`,
 /// `talk`.
-fn tokens(name: &str) -> Vec<String> {
+pub fn tokens(name: &str) -> Vec<String> {
     name.split(|c: char| c.is_whitespace() || c == '-' || c == ',').filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit())).map(str::to_ascii_lowercase).collect()
 }
 
