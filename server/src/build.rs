@@ -59,6 +59,28 @@ pub struct Built {
     /// What's wrong with the script, which is written all the same
     /// (AngelScript's `ExecuteFunc` of a name that can't be told).
     pub errors: Vec<String>,
+    /// The natives its `war3map.j` declares that the project's game hasn't
+    /// ([`foreign_natives`]): a game without them doesn't load the map.
+    pub foreign: Vec<String>,
+}
+
+/// The natives the script `script` declares that neither `common.j` nor
+/// `common.ai` (`read` from the project's layers) does. The game compiles
+/// no script with one its engine hasn't: the map isn't loaded, and it
+/// stays in its menu, saying nothing (1.26a, seen). None without a
+/// `common.j`.
+pub fn foreign_natives(script: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
+    let of = |n: &str| read(n).map(|b| wc3_build::from_jass::native_signatures(&crate::document::decode(b)));
+    let Some(mut has) = of("Scripts\\common.j") else { return Vec::new() };
+    has.extend(of("Scripts\\common.ai").into_iter().flatten());
+    let has: std::collections::HashSet<String> = has.into_iter().map(|s| s.name).collect();
+    wc3_build::from_jass::native_signatures(script).into_iter().map(|s| s.name).filter(|n| !has.contains(n)).collect()
+}
+
+/// `foreign`, said: how many, the first of them.
+pub fn foreign_said(foreign: &[String]) -> String {
+    let more = foreign.len().saturating_sub(5);
+    format!("war3map.j declares {} native{} the project's game hasn't ({}{})", foreign.len(), if foreign.len() == 1 { "" } else { "s" }, foreign[..foreign.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 /// The map's files, by their names in lowercase: the name to write,
@@ -187,7 +209,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
             std::fs::create_dir_all(dir).map_err(|e| vec![format!("{}: {e}", dir.display())])?;
         }
         std::fs::write(&out, &built.script).map_err(|e| vec![format!("{}: {e}", out.display())])?;
-        return Ok(Built { name: b.name, out, base: None, files: 1, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&built.script).count(), triggers, notes, errors });
+        return Ok(Built { name: b.name, out, base: None, files: 1, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&built.script).count(), triggers, notes, errors, foreign: Vec::new() });
     }
 
     // A program alone runs on wc3-run's VM only.
@@ -229,7 +251,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(&bytes)).count();
-        return Ok(Built { name: b.name, out, base, files: written, script: name, script_lines: lines, triggers, notes, errors });
+        return Ok(Built { name: b.name, out, base, files: written, script: name, script_lines: lines, triggers, notes, errors, foreign: Vec::new() });
     }
     // AngelScript with no script of the map to include it is in no build.
     let strays: Vec<String> = angelscript_in_roots(project).into_iter().chain(code_files(project, &["as"]).iter().map(|p| p.display().to_string())).filter(|n| !n.eq_ignore_ascii_case("war3map.as") && !n.to_ascii_lowercase().ends_with("war3map.as")).collect();
@@ -277,7 +299,15 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
-        return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors });
+        let foreign = match b.script {
+            wc3_build::jass::Script::Jvm => Vec::new(),
+            _ if name.ends_with(".j") => foreign_natives(&crate::document::decode(bytes.clone()), &read),
+            _ => Vec::new(),
+        };
+        if !foreign.is_empty() {
+            notes.push(format!("{}: a game without them doesn't load the map", foreign_said(&foreign)));
+        }
+        return Ok(Built { name: b.name, out, base, files: written, script: name.clone(), script_lines: lines, triggers, notes, errors, foreign });
     }
     if triggers == "none"
         && let Some((name, _)) = &own_script
@@ -326,7 +356,11 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
     run_externals(project, &script.externals, &out, &mut notes)?;
-    Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&script.text).count(), triggers, notes, errors })
+    let foreign = if b.script == wc3_build::jass::Script::Jass { foreign_natives(&script.text, &read) } else { Vec::new() };
+    if !foreign.is_empty() {
+        notes.push(format!("{}: a game without them doesn't load the map", foreign_said(&foreign)));
+    }
+    Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&script.text).count(), triggers, notes, errors, foreign })
 }
 
 /// The map's own AngelScript, the one the game runs (`angelscript::SCRIPTS`):

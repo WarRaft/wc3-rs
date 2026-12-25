@@ -378,6 +378,11 @@ pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<
         if !built.errors.is_empty() {
             return Err(built.errors.iter().map(|e| format!("the script: {e}")).collect());
         }
+        // The game would stay in its menu, saying nothing. A command of the
+        // project's own, or UjAPI, may run a game that has them.
+        if !built.foreign.is_empty() && project.test.command.is_empty() && !project.test.ujapi {
+            return Err(vec![format!("{}: the game doesn't load a map with such, and says nothing. Declare only what the game has (functions in place of the others: MCP `code_cut` with stubs, or by hand), or give what has them: [test] command= or its folder in [project] game=", crate::build::foreign_said(&built.foreign))]);
+        }
         std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| vec![format!("{}: {e}", to.display())])?;
         std::fs::copy(&built.out, &to).map_err(|e| vec![format!("{} → {}: {e}", built.out.display(), to.display())])?;
         done.push(format!("{} → {}", built.out.display(), to.display()));

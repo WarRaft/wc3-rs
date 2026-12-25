@@ -386,10 +386,18 @@ Open, in priority order (details in the sections below):
     costly `trigger X = CreateTrigger()` too: said, not removed), globals
     a build makes (`gg_rct_*`) said by `code_check`; `ExecuteFunc` of a
     local set to several literals, of a global by every value the project
-    gives it. Open: an index of a loop's variable (`TempTrans[pid * 7 +
-    i]`, `i` to 7); a field's values (`s__Spell_onEndMethod[x]`), a
-    concatenation with a variable (`talentId + "_start"`); vJASS keywords
-    as names in non-strict code (`this`, `key`); files (`ShellExecute`).
+    gives it. Done 2026-12-25: a counting loop's variable on its last
+    round (Cursed-War's `WaitForPlayersUI`: arrays of 5 for 6 players),
+    `ExecuteFunc` of a field or an array by every value given it, Fix
+    leaving what a name made as the game runs may call (an empty
+    `x_start` under `ExecuteFunc(id + "_start")`). Open: an index of a
+    loop's variable and another (`TempTrans[pid * 7 + i]`); a
+    concatenation with a variable (`talentId + "_start"`).
+  - *Natives the game hasn't* (done 2026-12-25): the game compiles no
+    script declaring one, and stays in its menu, saying nothing (seen:
+    the same map with functions in their place loads). A build notes them
+    (`Built.foreign`), Test Map and Edit UI refuse, naming them; not with
+    `[test] command=` or `ujapi=1`.
 - **Models:** editing (mdx-rs `edit`, wc3-mcp `mdx_edit`/`mdx_write`) and
   the viewer (`wc3 model`) have what Retera's Model Studio and
   WhiteoutFlakes' viewer offer for Warcraft III, but WhiteoutFlakes'

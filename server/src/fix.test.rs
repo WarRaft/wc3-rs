@@ -217,3 +217,25 @@ fn the_same_functions_of_triggers_are_one_in_functions() {
     let said: serde_json::Value = serde_json::from_str(&answer.text).unwrap();
     assert_eq!((said["counts"]["duplicate-function"].as_u64(), said["counts"]["shared-function"].as_u64()), (Some(1), Some(1)));
 }
+
+/// What an `ExecuteFunc` of a name made as the game runs may call stays:
+/// an empty function, one the same as another, one called once.
+#[test]
+fn what_a_name_made_as_the_game_runs_may_call_stays() {
+    let text = "function a_start takes nothing returns nothing\nendfunction\nfunction b_stop takes nothing returns nothing\nendfunction\nfunction c_start takes nothing returns nothing\n    call BJDebugMsg(\"x\")\n    call BJDebugMsg(\"y\")\nendfunction\nfunction d_start takes nothing returns nothing\n    call BJDebugMsg(\"x\")\n    call BJDebugMsg(\"y\")\nendfunction\nfunction main takes nothing returns nothing\n    local string id = I2S(1)\n    call ExecuteFunc(id + \"_start\")\n    call c_start()\nendfunction\n";
+    let (tmp, ws) = workspace("fix-computed", "[code]\nsources=src\n", &[("src/a.j", text)]);
+    let out = &fixed_files(&fix(&ws, &id(&tmp, "src/a.j")), &ws)[0].1;
+    for (name, there) in [("a_start", true), ("b_stop", false), ("c_start", true), ("d_start", true)] {
+        assert_eq!(out.contains(&format!("function {name}")), there, "{name}: {out}");
+    }
+}
+
+/// An `ExecuteFunc` of a field only ever given told names calls those: no
+/// other function is kept for it.
+#[test]
+fn a_fields_names_are_what_it_calls() {
+    let text = "struct Spell\n    string onEnd = null\nendstruct\nfunction Ended takes nothing returns nothing\nendfunction\nfunction Other takes nothing returns nothing\nendfunction\nfunction main takes nothing returns nothing\n    local Spell s = Spell.create()\n    set s.onEnd = \"Ended\"\n    call ExecuteFunc(s.onEnd)\nendfunction\n";
+    let (tmp, ws) = workspace("fix-field", "[code]\nsources=src\n", &[("src/a.j", text)]);
+    let out = &fixed_files(&fix(&ws, &id(&tmp, "src/a.j")), &ws)[0].1;
+    assert!(out.contains("function Ended") && !out.contains("function Other"), "{out}");
+}

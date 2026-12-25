@@ -226,10 +226,15 @@ pub fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<
             groups.entry(key).or_default().push(name);
         }
     }
+    // One that takes nothing may be what an `ExecuteFunc` calls by a name
+    // made as the game runs: it stays.
+    let seen: Vec<&str> = ws.scope(first).map(|(id, _, _)| id).collect();
+    let computed = ws.computed_calls(&seen);
     let mut same: HashMap<String, String> = HashMap::new();
-    for g in groups.into_values().filter(|g| g.len() > 1) {
+    for (key, g) in groups.into_iter().filter(|(_, g)| g.len() > 1) {
         let kept = g[0];
-        for n in g[1..].iter().filter(|n| **n != kept) {
+        let bare = key.starts_with("[] ");
+        for n in g[1..].iter().filter(|n| **n != kept && !(bare && crate::workspace::may_be(&computed, n))) {
             same.insert(n.to_string(), kept.to_string());
         }
     }
@@ -269,10 +274,13 @@ pub fn duplicates(ws: &Workspace, ids: &[String]) -> (std::collections::HashMap<
 
 fn empties(ws: &Workspace, ids: &[String]) -> std::collections::HashSet<String> {
     use std::collections::{HashMap, HashSet};
+    // What an `ExecuteFunc` of a name made as the game runs may call stays.
+    let seen: Vec<&str> = ids.first().map(|f| ws.scope(f).map(|(id, _, _)| id).collect()).unwrap_or_default();
+    let computed = ws.computed_calls(&seen);
     let mut names: HashSet<String> = HashSet::new();
     for fid in ids {
         if let Some(p) = ws.program(fid) {
-            names.extend(jass_rs::inline::empty(&p).into_iter().map(|f| f.sig.name.clone()));
+            names.extend(jass_rs::inline::empty(&p).into_iter().filter(|f| !f.sig.params.is_empty() || !crate::workspace::may_be(&computed, &f.sig.name)).map(|f| f.sig.name.clone()));
         }
     }
     if names.is_empty() {

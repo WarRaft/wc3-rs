@@ -1377,7 +1377,7 @@ impl Workspace {
             // build makes): its call can be what it does.
             for (name, line) in &facts.inline {
                 // Its one reference a call (`function F` given as code is one too).
-                if used.refs.get(name.as_str()).is_some_and(|(n, _)| *n == 1) && facts.refs.contains_key(name) && !used.says(name) {
+                if used.refs.get(name.as_str()).is_some_and(|(n, _)| *n == 1) && facts.refs.contains_key(name) && !used.says(name) && !may_be(&used.computed, name) {
                     found.push(parser_rs::Diagnostic::warning(parser_rs::rule::INLINE_FUNCTION, format!("function '{name}' does one thing and is called once: its call can be what it does"), *line));
                 }
             }
@@ -1388,14 +1388,16 @@ impl Workspace {
                 match used.assigned.get(g) {
                     Some(Some(values)) => {
                         if used.functions.contains("ExecuteFunc") {
-                            for name in values.iter().filter(|n| !used.functions.contains(**n)) {
+                            // `""` (and `null`) calls nothing, on purpose.
+                            for name in values.iter().filter(|n| !n.is_empty() && !used.functions.contains(**n)) {
                                 found.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNKNOWN_NAME, format!("ExecuteFunc({g}): '{g}' is set to \"{name}\", and no function '{name}' is declared: it calls nothing"), c.line).at(c.arg));
                             }
                         }
                     }
                     other => {
+                        let (what, name) = g.strip_prefix('.').map_or(("global", g), |f| ("field", f));
                         let why = if other.is_some() { "is set to what's told only as the game runs" } else { "is set nowhere the project's code is" };
-                        found.push(parser_rs::Diagnostic::error(parser_rs::rule::DYNAMIC_EXECUTE_FUNC, format!("ExecuteFunc of the global '{g}', which {why}: which function it calls can't be known (one set only to literals, or constants of them, can)"), c.line).at(c.arg));
+                        found.push(parser_rs::Diagnostic::error(parser_rs::rule::DYNAMIC_EXECUTE_FUNC, format!("ExecuteFunc of the {what} '{name}', which {why}: which function it calls can't be known (one set only to literals, or constants of them, can)"), c.line).at(c.arg));
                     }
                 }
             }
@@ -1477,11 +1479,33 @@ impl Workspace {
             .flatten()
             .collect();
         u.names.extend(held);
+        u.computed = self.computed_calls(seen);
         u.wrappers_key = jass_rs::fix::wrappers_key(&u.wrappers);
         let own: Vec<String> = seen.iter().filter(|fid| self.files[**fid].doc.language == Language::Jass && !self.is_game(fid) && !self.is_strict(fid)).map(|fid| fid.to_string()).collect();
         debug_assert!(seen.contains(&id));
         u.same = crate::fix::duplicates(self, &own).0;
         u
+    }
+
+    /// The `ExecuteFunc` calls of the files `seen` (the game's aside)
+    /// whose function is told only as the game runs: what each name surely
+    /// begins and ends with ([`may_be`]).
+    pub fn computed_calls<'a>(&'a self, seen: &[&str]) -> Vec<(&'a str, &'a str)> {
+        let facts: Vec<&crate::facts::Facts> = seen.iter().filter(|f| !self.is_game(f)).filter_map(|f| self.facts(f)).collect();
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        for c in facts.iter().flat_map(|f| &f.executes).filter(|c| c.name.is_none() && c.either.is_empty()) {
+            if let Some(g) = &c.global {
+                let mut values = facts.iter().flat_map(|f| &f.assigned).filter(|(n, _)| n == g).peekable();
+                if values.peek().is_some() && values.all(|(_, v)| v.is_some()) {
+                    continue;
+                }
+            }
+            let ends = (c.ends.0.as_str(), c.ends.1.as_str());
+            if !out.contains(&ends) {
+                out.push(ends);
+            }
+        }
+        out
     }
 
     /// What file `id` gives the checks of the whole project, found once.
@@ -3026,6 +3050,14 @@ struct Used<'a> {
     wrappers_key: u64,
     /// Each global's values (`None`: one told only as the game runs).
     assigned: HashMap<&'a str, Option<Vec<&'a str>>>,
+    /// The names `ExecuteFunc` makes as the game runs ([`Workspace::computed_calls`]).
+    computed: Vec<(&'a str, &'a str)>,
+}
+
+/// May one of the names `computed` ([`Workspace::computed_calls`]) come to
+/// `name`, a function's of no parameters?
+pub fn may_be(computed: &[(&str, &str)], name: &str) -> bool {
+    computed.iter().any(|(head, tail)| name.len() >= head.len() + tail.len() && name.starts_with(head) && name.ends_with(tail))
 }
 
 impl Used<'_> {

@@ -735,3 +735,19 @@ fn a_roots_minimap_is_kept_when_asked() {
 fn empty_wtg() -> Vec<u8> {
     [&b"WTG!"[..], &[7u32, 0, 2, 0, 0].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>()].concat()
 }
+
+/// The natives a script declares that the game hasn't: said, and none
+/// when there's no common.j to know by.
+#[test]
+fn natives_the_game_has_not() {
+    let read = |n: &str| match n {
+        "Scripts\\common.j" => Some(b"native KillUnit takes integer u returns nothing\n".to_vec()),
+        "Scripts\\common.ai" => Some(b"native DebugS takes string s returns nothing\n".to_vec()),
+        _ => None,
+    };
+    let script = "native KillUnit takes integer u returns nothing\nnative DebugS takes string s returns nothing\nnative HideCLayer takes integer f returns nothing\nfunction main takes nothing returns nothing\nendfunction\n";
+    let foreign = foreign_natives(script, &read);
+    assert_eq!(foreign, ["HideCLayer"]);
+    assert_eq!(foreign_said(&foreign), "war3map.j declares 1 native the project's game hasn't (HideCLayer)");
+    assert!(foreign_natives(script, &|_| None).is_empty());
+}
