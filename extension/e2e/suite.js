@@ -2104,6 +2104,26 @@ async function steps(only) {
             }
             await sleep(1500)
             await shot('strokes')
+            // The ground raised and a cliff cut, shown by pieces: the same picture as all of it told again.
+            for (const [tool, y] of [['raise', 0.25], ['cliffUp', -0.1], ['cliffDown', -0.7]]) {
+                page({type: 'mouse', events: [['click', 0, 0]], on: `#terrain-panel [data-tool="${tool}"]`})
+                await until(() => we.tool === tool, tool)
+                page({type: 'mouse', events: [['mousedown', -0.5, y], ['mousemove', 0, y], ['mousemove', 0.3, y], ['mouseup', 0.3, y]]})
+                await sleep(500)
+            }
+            await sleep(800)
+            const cliffs = JSON.stringify(we.cliffs)
+            await shot('pieces')
+            we.cliffs = undefined
+            page({type: 'button', id: 'undo'})
+            await until(() => we.cliffs, 'undone')
+            await sleep(500)
+            we.cliffs = undefined
+            page({type: 'button', id: 'redo'})
+            await until(() => we.cliffs, 'done again: all of it told')
+            await sleep(1000)
+            await shot('whole')
+            check(JSON.stringify(we.cliffs) === cliffs, `as many cliffs: ${cliffs} ${JSON.stringify(we.cliffs)}`)
         }},
         {name: 'ramps', editor: true, run: async () => {
             log('Ramps that meet at a corner, straight and crooked, and their sides (pictures; on Korea: its middle)')
