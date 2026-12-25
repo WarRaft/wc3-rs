@@ -249,7 +249,7 @@ const EditorProtocol = (() => {
             w.u8(kinds)
             return w.frame(KIND.PICK)
         },
-        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), pull (a cliff's corners around to within two layers), shape ('circle' | 'square' | 'diamond')}. */
+        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), pull (a cliff's corners around to within two layers), again (a texture at random: where it is already too), shape ('circle' | 'square' | 'diamond')}. */
         brush(start, origin, dir, brush) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
@@ -260,6 +260,7 @@ const EditorProtocol = (() => {
             w.u8(brush.flags ?? 0)
             w.u32(brush.variation ?? -1)
             w.u8(brush.pull === false ? 0 : 1)
+            w.u8(brush.again ? 1 : 0)
             const shape = brush.shape === 'mask' ? 3 : brush.shape === 'diamond' ? 2 : brush.shape === 'square' ? 1 : 0
             w.u8(shape)
             // A drawn shape's cells: n, n × n bytes, rows from the south.

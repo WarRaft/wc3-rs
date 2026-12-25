@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['objects-fold', 'keys', 'lift-and-grid']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2082,6 +2082,52 @@ async function steps(only) {
             await shot('on-grid')
             for (let i = 0; i < 4; i++) page({type: 'button', id: 'undo'})
             await sleep(500)
+        }},
+        {name: 'texture-again', editor: true, run: async () => {
+            log('A texture at random over the same texture: as it was with the switch off, anew with it on; the switches of the panels (pictures)')
+            const page = m => we.panel.webview.postMessage(m)
+            const click = async on => {
+                page({type: 'mouse', events: [['click', 0, 0]], on})
+                await sleep(400)
+            }
+            const lay = async () => {
+                page({type: 'mouse', events: [['mousedown', 0, 0], ['mouseup', 0, 0]]})
+                await sleep(1500)
+                page({type: 'mouse', buttons: 0, events: [['mousemove', 0.98, -0.98]]})
+                await sleep(300)
+            }
+            page({type: 'look', x: 48, y: 48, distance: 14, vertical: -1.57, horizontal: 0})
+            await sleep(1000)
+            page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
+            await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, 'the terrain window')
+            await click('#terrain-panel [data-tool="texture"]')
+            await click('#textures > :last-child')
+            await click('#terrain-sizes [data-size="8"]')
+            await click('#texture-variations [data-variation="9"]')
+            await lay()
+            await shot('again-one-variation')
+            await click('#texture-variations [data-variation="-1"]')
+            await lay()
+            await shot('again-off')
+            await click('#texture-again')
+            await lay()
+            await shot('again-on')
+            await click('#texture-again')
+            for (let i = 0; i < 3; i++) page({type: 'button', id: 'undo'})
+            page({type: 'object', action: 'open'})
+            page({type: 'object', action: 'kind', k: 0})
+            await sleep(800)
+            page({type: 'object', action: 'pick', id: 'hfoo'})
+            await sleep(800)
+            await shot('switches-objects')
+            page({type: 'object', action: 'close'})
+            page({type: 'mapInfo', action: 'open'})
+            await sleep(800)
+            await shot('switches-info')
+            await click('#triggers-open')
+            await sleep(1000)
+            await shot('switches-triggers')
+            await click('#triggers-open')
         }},
         {name: 'objects-fold', editor: true, run: async () => {
             log("The object editor's categories closed and opened by their heads, kept as the map is closed and opened again")

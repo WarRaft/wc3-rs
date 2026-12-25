@@ -4,7 +4,7 @@
 //! in the map, as the groups and the symmetry are.
 //!
 //! A brush's keys are the `brush` command's (`tool` in its names, `size`,
-//! `shape`, `strength`, `texture`, `cliff`, `variation`, `pull`), the pathing's
+//! `shape`, `strength`, `texture`, `cliff`, `variation`, `pull`, `again`), the pathing's
 //! (`op`, `flags`) and placing's (`tool=place`, `kind`, `id`, `player`,
 //! `random`); the editor keeps what it's given, in its order, and only
 //! the page and the command read their meaning.

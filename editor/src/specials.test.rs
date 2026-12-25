@@ -76,7 +76,7 @@ fn a_cave_is_put_in_the_special_list_and_shapes_the_ground() {
 fn a_cave_goes_with_the_ground_it_stands_on() {
     let (_dir, mut s) = session("specials-gone");
     put(&mut s, 4.0, 3.4);
-    let brush = |tool| crate::edit::Brush { tool, size: 1.0, strength: 0.5, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: Default::default(), mask: Vec::new() };
+    let brush = |tool| crate::edit::Brush { tool, size: 1.0, strength: 0.5, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: Default::default(), mask: Vec::new() };
     // The ground raised: still there.
     s.brush([4.0, 3.0, 10.0], DOWN, &brush(crate::edit::Tool::Raise), true);
     s.stroke_end();

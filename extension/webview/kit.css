@@ -41,6 +41,58 @@
     color: var(--vscode-debugIcon-startForeground, #89d185);
 }
 
+/* What's on or off: a switch, wherever a page has a checkbox (it stays
+   one to the keyboard and the code). Over a page's own rules for inputs. */
+:root:root input[type=checkbox] {
+    appearance: none;
+    position: relative;
+    box-sizing: border-box;
+    flex: none;
+    width: 26px;
+    min-width: 26px;
+    height: 14px;
+    margin: 0 4px 0 0;
+    padding: 0;
+    vertical-align: middle;
+    background: var(--vscode-input-background, #3c3c3c);
+    border: 1px solid var(--vscode-checkbox-border, #6b6b6b);
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background .1s;
+}
+
+:root:root input[type=checkbox]::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vscode-descriptionForeground, #9d9d9d);
+    transition: left .1s;
+}
+
+:root:root input[type=checkbox]:checked {
+    background: var(--vscode-button-background, #0e639c);
+    border-color: var(--vscode-button-background, #0e639c);
+}
+
+:root:root input[type=checkbox]:checked::after {
+    left: 14px;
+    background: var(--vscode-button-foreground, #fff);
+}
+
+:root:root input[type=checkbox]:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+:root:root input[type=checkbox]:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
 /* What a page waits for (`saidWhileBusy`): over its bottom, taking no room. */
 .kit-busy {
     position: absolute;

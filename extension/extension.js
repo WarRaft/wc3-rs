@@ -3574,7 +3574,8 @@ function registerTriggerExtract(context) {
         const rel = f => p.manifest ? path.relative(path.dirname(p.manifest), f) : f
         const gone = [p.wtg, ...(p.wctThere ? [p.wct] : [])].map(f => `<li><code>${esc(rel(f))}</code></li>`).join('')
         return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+${kitHead(webview, context.extensionUri, nonce)}
 <style>
 body { font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-foreground); padding: 16px 24px; max-width: 640px; }
 h2 { font-weight: 600; margin: 0 0 16px; }

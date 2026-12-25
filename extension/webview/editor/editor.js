@@ -700,7 +700,7 @@
     /** The tools that lay no brush. */
     const NO_BRUSH = ['select', 'place', 'regions', 'symmetry', 'cameras', 'sounds']
     const savedBrush = vscode.getState()?.brush ?? {}
-    const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, pull: true, ...savedBrush}
+    const brush = {tool: 'select', size: 4, pathingSize: 3, pathingOp: 'pathingReplace', shape: 'circle', strength: 0.25, texture: '', cliff: 0, flags: 2, variation: -1, pull: true, again: false, ...savedBrush}
     if (isPathing(brush.tool)) brush.pathingOp = brush.tool
     const shapeCode = s => s === 'mask' ? 3 : s === 'diamond' ? 2 : s === 'square' ? 1 : 0
     // The drawn shape: n by n cells, rows from the south (a circle at first).
@@ -733,6 +733,10 @@
         const ground = brush.tool === 'texture' ? paletteGrounds.get(brush.texture) : paletteCliffs[Math.min(brush.cliff, paletteCliffs.length - 1)]
         $('cliff-pull-row').hidden = !n || brush.tool === 'texture'
         $('cliff-pull').checked = brush.pull
+        // (A variation picked is laid everywhere as it is.)
+        $('texture-again-row').hidden = brush.tool !== 'texture'
+        $('texture-again').checked = brush.again
+        $('texture-again').disabled = brush.variation >= 0
         for (const [id, on] of [['texture-variations', brush.tool === 'texture'], ['cliff-variations', n > 0 && brush.tool !== 'texture']]) {
             const box = $(id)
             box.hidden = !on
@@ -1050,6 +1054,7 @@
         if (t === 'texture') f.push(['texture', brush.texture])
         if (t.startsWith('cliff')) f.push(['cliff', brush.cliff])
         if (variations(t)) f.push(['variation', brush.variation])
+        if (t === 'texture') f.push(['again', brush.again ? 1 : 0])
         if (variations(t) === 8) f.push(['pull', brush.pull ? 1 : 0])
         return f
     }
@@ -1081,7 +1086,7 @@
         } else {
             const tool = CAMEL[f.tool] ?? f.tool
             if (!TERRAIN_TOOLS.includes(tool)) return
-            Object.assign(brush, {tool, size: n('size', brush.size), shape: f.shape ?? brush.shape, strength: n('strength', brush.strength), cliff: n('cliff', brush.cliff), variation: n('variation', -1), pull: n('pull', 1) !== 0})
+            Object.assign(brush, {tool, size: n('size', brush.size), shape: f.shape ?? brush.shape, strength: n('strength', brush.strength), cliff: n('cliff', brush.cliff), variation: n('variation', -1), pull: n('pull', 1) !== 0, again: n('again', 0) === 1})
             if (f.texture) brush.texture = f.texture
             $('size').value = String(brush.size)
             $('strength').value = String(brush.strength)
@@ -1191,6 +1196,11 @@
     }
     $('cliff-pull').onchange = () => {
         brush.pull = $('cliff-pull').checked
+        keep()
+        showTools()
+    }
+    $('texture-again').onchange = () => {
+        brush.again = $('texture-again').checked
         keep()
         showTools()
     }

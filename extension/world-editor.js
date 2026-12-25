@@ -235,6 +235,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <div id="terrain-texture" class="terrain-tools"></div>
     <div id="textures" class="textures" hidden></div>
     <div id="texture-variations" class="variations" hidden></div>
+    <label id="texture-again-row" class="check-row" hidden data-tip="Random over the same texture too" data-more="With Random: where the ground has this texture already its variation is picked anew too, once a stroke. Off, as in World Editor: only where the texture is new"><input type="checkbox" id="texture-again"> Random over the same texture too</label>
   </div>
   <div id="region-panel" class="region-panel" hidden>
     <input id="region-name" type="text" placeholder="Region's name" disabled>

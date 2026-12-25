@@ -141,7 +141,7 @@ fn a_real_map_draws_with_its_textures() {
 
 /// A brush where a ray from above meets the ground, at (1, 0.5).
 fn raise(s: &mut Session, start: bool) -> Vec<ServerMsg> {
-    let brush = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let brush = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     s.brush([1.0, 0.5, 10.0], [0.0, 0.0, -1.0], &brush, start)
 }
 
@@ -339,7 +339,7 @@ fn regions_drawn_moved_resized_renamed_deleted_and_pathing_painted() {
     assert_eq!(picked.region, Some(0));
     assert!(picked.text.contains("in Spawn"), "{}", picked.text);
     // Pathing: no building painted where the brush is.
-    let brush = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 1.0, strength: 0.0, texture: None, cliff: -1, flags: 8, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let brush = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 1.0, strength: 0.0, texture: None, cliff: -1, flags: 8, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     let msgs = s.brush([1.0, 0.5, 9.0], down, &brush, true);
     assert!(matches!(&msgs[..], [ServerMsg::Overlays(o), ServerMsg::State(st)] if o.pathing.data.contains(&8) && st.dirty));
     s.stroke_end();
@@ -363,11 +363,11 @@ fn the_pathing_made_again_on_save_with_the_paint_over_it() {
     s.draw();
     let down = [0.0, 0.0, -1.0];
     // Painted: no walking around (1, 0.5) cells.
-    let paint = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 0.5, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_WALK, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let paint = crate::edit::Brush { tool: crate::edit::Tool::PathingOn, size: 0.5, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_WALK, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     // The map had no war3map.wpm: a brush has nothing to paint until a
     // save made one.
     assert!(matches!(s.brush([1.0, 0.5, 9.0], down, &paint, true).last(), Some(ServerMsg::State(st)) if st.message.contains("no war3map.wpm")));
-    let raise = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 0.1, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let raise = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 0.1, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     s.brush([1.0, 0.5, 9.0], down, &raise, true);
     s.stroke_end();
     save(&mut s);
@@ -397,7 +397,7 @@ fn pathing_replace_export_import_undo_and_save() {
     let down = [0.0, 0.0, -1.0];
 
     // 1x1 Replace at (1.1, 0.6) -> cell (4, 2): clears NO_WALK and 0x80, sets NO_FLY alone.
-    let replace = crate::edit::Brush { tool: crate::edit::Tool::PathingReplace, size: 0.25, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_FLY, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let replace = crate::edit::Brush { tool: crate::edit::Tool::PathingReplace, size: 0.25, strength: 0.0, texture: None, cliff: -1, flags: wpm_rs::NO_FLY, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     s.brush([1.1, 0.6, 9.0], down, &replace, true);
     s.stroke_end();
     assert_eq!(s.placed.pathing.as_ref().unwrap().cell(4, 2), Some(wpm_rs::NO_WATER | wpm_rs::NO_FLY));
@@ -1340,7 +1340,7 @@ fn doodads_with_heights_go_together_and_are_put_on_the_ground_again() {
     s.thing_set(&[(0, 0)], "z", g + 32.0);
     s.thing_set(&[(0, 1)], "z", g + 128.0);
     // A hill under where the second goes.
-    let hill = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    let hill = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     s.brush([21.0, 20.0, 10.0], down, &hill, true);
     s.stroke_end();
     s.copy(&[(0, 0), (0, 1), (0, 2)]);

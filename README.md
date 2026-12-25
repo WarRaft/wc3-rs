@@ -144,7 +144,7 @@ The Marketplace's page is `extension/MARKETPLACE.md` (`publish.sh`'s
 | The game's folder: asked for, checked, its version, remembered (`wc3.games`, the last chosen first) | `game-folder.js` (`pick`, `browse`, `known`); the check itself `server/src/game_folder.rs` (`wc3 game <folder>...`; MCP `project_new`, `project_info`'s `games`). Nobody else opens a dialog for it: what a place needs besides (Test Map: that it runs) is its `accept` |
 | Which project a command is about | `pickManifest` (`extension.js`) |
 | Frames to and from `wc3 server`, `editor`, `model` | `protocol.js` (`FrameReader`, `frameOf`, `partsOf`); Rust: `server/src/protocol.rs`. `wc3 rmbg` has its own, two-part |
-| A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); `hex.js` and the previews' panel have no kit, so an `esc` of their own |
+| A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); on or off is a switch: every `input type=checkbox` is drawn as one by `webview/kit.css`, no page styles its own; `hex.js` and the previews' panel have no kit, so an `esc` of their own |
 | What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
 | A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |
@@ -3128,7 +3128,9 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   cell brush; drawn darker; unpassable in the pathing). Variations:
   Random as WE (cliff 0, 1, 2 alike; ground 0, 4, 8, 12, 16, 17 alike,
   each's next three rarer: `edit::ground_variation`; HiveWE's table has 0
-  where 17 is), only where a texture is new or a layer changes; or a fixed
+  where 17 is), only where a texture is new or a layer changes (a switch under the
+  textures, off at first: over the same texture too, each corner once a
+  stroke, `Brush::again`); or a fixed
   number (ground 0–17, cliff 0–7). Noise (WE's Apply Height Noise),
   Ripple (ours: rings, a wave each half radius, falling to the edge).
   Circle, Square or Diamond (`Brush::shape`; `−` / `=` changes the size). Tests: `brush` takes `cells`,

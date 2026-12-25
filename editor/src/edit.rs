@@ -16,7 +16,8 @@
 //! - **Texture**: the points' ground texture, a tile id of the palette's
 //!   (added to the terrain's list when it isn't there and there's room),
 //!   its variation `variation`, or (-1) one at random as World Editor
-//!   gives them (`ground_variation`), when the texture is new there.
+//!   gives them (`ground_variation`), when the texture is new there
+//!   (or, asked to, where it was already: `Brush::again`).
 //! - **Cliff up, Cliff down**: the points' cliff layer to the one the
 //!   stroke started on, one up or down, in the cliff texture `value`;
 //!   the cliff variation `variation` (0-7) on the corners under it and
@@ -154,6 +155,10 @@ pub struct Brush {
     /// brush's (World Editor's); off, only the brush's own change, and a
     /// step of three layers or more has no cliff model: a hole.
     pub pull: bool,
+    /// Texture, at random: a corner that has the texture already is given
+    /// a variation again too, once a stroke; off (World Editor's), only
+    /// where the texture is new.
+    pub again: bool,
     /// Its shape, `size` across.
     pub shape: Shape,
     /// A drawn shape's cells (`Shape::Mask`): `n` by `n`, a byte each (0
@@ -195,6 +200,8 @@ struct Stroke {
     label: String,
     /// The height (Plateau) or layer (Cliff) the stroke started on.
     start: Option<i32>,
+    /// The corners given a variation at random in it (`Brush::again`).
+    varied: std::collections::HashSet<usize>,
 }
 
 /// What an edit changed, as it was before: the terrain's points and
@@ -370,7 +377,7 @@ impl Edits {
     pub fn apply(&mut self, t: &mut Terrain, x: f32, y: f32, brush: &Brush, start: bool) -> Result<(), String> {
         if start || self.stroke.is_none() {
             self.end();
-            self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None });
+            self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None, varied: Default::default() });
         }
         let v = t.flags_version();
         let (w, h) = (t.width as i64, t.height as i64);
@@ -502,7 +509,7 @@ impl Edits {
                         p.set_texture(v, texture.unwrap() as u16);
                         if brush.variation >= 0 {
                             p.set_ground_variation(brush.variation.min(17) as u8);
-                        } else if new {
+                        } else if (new || brush.again) && self.stroke.as_mut().is_none_or(|s| s.varied.insert(i)) {
                             // Not again on every step of a stroke.
                             p.set_ground_variation(ground_variation(self.roll(GROUND_CHANCES_SUM)));
                         }
@@ -623,7 +630,7 @@ impl Edits {
     pub fn pathing(&mut self, p: &mut wpm_rs::Pathing, x: f32, y: f32, brush: &Brush, start: bool) {
         if start || self.stroke.is_none() {
             self.end();
-            self.stroke = Some(Stroke { before: Snapshot::Pathing(p.cells.clone()), label: std::mem::take(&mut self.label), start: None });
+            self.stroke = Some(Stroke { before: Snapshot::Pathing(p.cells.clone()), label: std::mem::take(&mut self.label), start: None, varied: Default::default() });
         }
         let n = (brush.size * 4.0).round().max(1.0) as i64;
         let x0 = (x * 4.0 - n as f32 / 2.0 + 0.5).floor() as i64;
@@ -716,7 +723,7 @@ impl Edits {
     /// A stroke of the terrain begun, not by a brush.
     pub fn begin(&mut self, t: &Terrain) {
         self.end();
-        self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None });
+        self.stroke = Some(Stroke { before: Snapshot::Terrain(t.points.clone(), t.ground.clone()), label: std::mem::take(&mut self.label), start: None, varied: Default::default() });
         self.dirty.terrain = true;
     }
 

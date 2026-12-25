@@ -10,7 +10,7 @@ fn flat(n: u32) -> Terrain {
 }
 
 fn brush(tool: Tool) -> Brush {
-    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, shape: Shape::Circle, mask: Vec::new() }
+    Brush { tool, size: 4.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: Shape::Circle, mask: Vec::new() }
 }
 
 #[test]
@@ -259,8 +259,20 @@ fn variations_at_random_as_world_editors_or_the_brushs_own() {
     assert_eq!(all(&t, 7..14, Point::ground_variation), first);
     e.end();
     // The brush's own: 17 on all of them.
-    e.apply(&mut t, 10.0, 10.0, &Brush { variation: 17, ..paint }, true).unwrap();
+    e.apply(&mut t, 10.0, 10.0, &Brush { variation: 17, ..paint.clone() }, true).unwrap();
     assert!(all(&t, 7..14, Point::ground_variation).iter().all(|&n| n == 17));
+    e.end();
+    // At random over the same texture: as it was, as World Editor's; asked
+    // to, given again, once a stroke.
+    e.apply(&mut t, 10.0, 10.0, &paint, true).unwrap();
+    e.end();
+    assert!(all(&t, 7..14, Point::ground_variation).iter().all(|&n| n == 17));
+    let again = Brush { again: true, ..paint.clone() };
+    e.apply(&mut t, 10.0, 10.0, &again, true).unwrap();
+    let mixed = all(&t, 7..14, Point::ground_variation);
+    assert!(mixed.iter().collect::<std::collections::HashSet<_>>().len() > 4, "{mixed:?}");
+    e.apply(&mut t, 10.0, 10.0, &again, false).unwrap();
+    assert_eq!(all(&t, 7..14, Point::ground_variation), mixed);
     e.end();
 
     // A cliff at random: 0-2, each of them somewhere.
