@@ -345,7 +345,7 @@ impl Editor {
                     ClientMsg::SoundPlay { file } => vec![s.sound_data(&file)],
                     ClientMsg::MapFind { name } => vec![s.map_find(&name)],
                     ClientMsg::Copy { things } => s.copy(&things),
-                    ClientMsg::GroupMove { start, things, origin, dir, meet } => s.group_move(start, &things, origin, dir, meet),
+                    ClientMsg::GroupMove { start, things, origin, dir, meet, snap } => s.group_move(start, &things, origin, dir, meet, snap),
                     ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),
                     ClientMsg::GroupEdit { op, group, name, things } => s.group_edit_named(op, group, &name, &things),

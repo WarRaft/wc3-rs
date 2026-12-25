@@ -4,7 +4,7 @@
 /**
  * The frame of handles over the things picked (one, or all of several): its box, a handle on each
  * side (pulled, the other side stays), on the corners (its whole size), on
- * top (its height) and a ring on the ground (turns it). Drawn as SVG over
+ * top (its height), an arrow over it (raises it) and a ring on the ground (turns it). Drawn as SVG over
  * the view, as big on the screen however far it is.
  *
  * The box is along the map's axes, not the thing's: the game turns a
@@ -22,6 +22,10 @@ const EditorHandles = (() => {
     /** A handle no nearer to the middle than this (pixels): a small or far thing is still taken by itself. */
     const APART = 26
     const NAMES = ['X', 'Y', 'Z']
+    /** How far over the top the arrow that raises is (pixels). */
+    const OVER = 34
+    /** The steps a thing is raised by with Shift (the game's units). */
+    const LIFT = 16
 
     /** The ways a model's reach is measured: all around at five slopes, up, down. */
     const WAYS = [[0, 0, 1], [0, 0, -1]]
@@ -94,6 +98,7 @@ const EditorHandles = (() => {
             if (hi[2] - lo[2] > 0.06) out.push({id: 'z+', axis: 2, side: 1, p: [mid[0], mid[1], hi[2]]})
         }
         if (sizes) {
+            out.push({id: 'lift', axis: 2, side: 1, p: [mid[0], mid[1], hi[2]]})
             for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
                 out.push({id: `corner${sx < 0 ? '-' : '+'}${sy < 0 ? '-' : '+'}`, axis: null, side: [sx, sy], p: [sx < 0 ? lo[0] : hi[0], sy < 0 ? lo[1] : hi[1], hi[2]]})
             }
@@ -191,10 +196,32 @@ const EditorHandles = (() => {
         }
     }
 
+    /**
+     * The arrow pulled by `gone` cells: what to send, as `pulled`'s. With
+     * `step` its foot to the top or foot of what's beside it, else by `LIFT`.
+     */
+    function lifted(start, gone, {step = false, others = [], reach = 0} = {}) {
+        const {box} = start
+        let snapped = false
+        if (step) {
+            const foot = box.at[2] + box.lo[2]
+            const on = {lo: box.lo.map((v, i) => v + box.at[i]), hi: box.hi.map((v, i) => v + box.at[i])}
+            // (Those beside it on the map, whatever their height.)
+            const edge = snap(foot + gone, 2, on, others, reach)
+            snapped = edge !== null
+            gone = snapped ? edge - foot : Math.round(gone * 128 / LIFT) * LIFT / 128
+        }
+        return {by: [0, 0, gone * 128], scale: [1, 1, 1], one: 1, lift: gone * 128, z: (box.at[2] + gone) * 128, snapped}
+    }
+
     const round = v => String(Math.round(v * 100) / 100)
 
     /** What's said beside the mouse of `r` (`pulled`'s). */
     function said(start, r) {
+        if (r.lift !== undefined) {
+            const by = `${r.lift < 0 ? '−' : '+'}${Math.abs(Math.round(r.lift))}`
+            return [start.several ? `Z ${by}` : `Z ${Math.round(r.z)} (${by})`, r.snapped ? 'to its neighbour\'s edge' : '']
+        }
         const {handle, box, frame, several, inPlace} = start
         const one = handle.axis === null
         const first = handle.axis ?? 0
@@ -206,6 +233,15 @@ const EditorHandles = (() => {
                 : r.snapped ? 'to its neighbour\'s edge'
                     : !one && handle.axis < 2 && !box.straight && uneven ? 'The game scales along the map\'s axes: skewed, unless it\'s turned by quarters' : ''
         return [what, why]
+    }
+
+    /** What a handle (`Handles.at`'s) does, for the mouse over it. */
+    function about(what) {
+        if (!what) return ['']
+        if (what === 'ring') return ['Turn', 'Shift: by 15°']
+        const {id, axis} = what.handle
+        if (id === 'lift') return ['Height (Z)', `Raise or lower. Shift: by ${LIFT}, to its neighbours' edges`]
+        return [axis === null ? 'Scale' : `Scale ${NAMES[axis]}`, `${axis === 2 ? '' : 'Alt: from the middle. '}Shift: by steps${axis === null ? '' : ', to its neighbours\' edges'}`]
     }
 
     class Handles {
@@ -222,6 +258,7 @@ const EditorHandles = (() => {
             this.svg.setAttribute('hidden', '')
             this.ring = make('path', 'handle-ring', this.svg)
             this.lines = make('path', 'handle-box', this.svg)
+            this.stem = make('path', 'handle-stem', this.svg)
             this.knob = make('circle', 'handle-knob', this.svg)
             this.knob.setAttribute('r', 5)
             this.marks = new Map()
@@ -230,6 +267,9 @@ const EditorHandles = (() => {
                 for (const [k, v] of Object.entries({width: 10, height: 10, x: -5, y: -5, rx: id.startsWith('corner') ? 1 : 5})) m.setAttribute(k, v)
                 this.marks.set(id, m)
             }
+            const lift = make('path', 'handle z lift', this.svg)
+            lift.setAttribute('d', 'M0 -11L7 -3H2.5V3H7L0 11L-7 3H-2.5V-3H-7Z')
+            this.marks.set('lift', lift)
             this.label = document.createElement('div')
             this.label.className = 'handle-label'
             this.label.hidden = true
@@ -268,6 +308,17 @@ const EditorHandles = (() => {
                     if (handle.axis !== null && Math.abs(direction[handle.axis]) > 0.985) continue
                     const at = to(handle.p)
                     if (!at) continue
+                    if (handle.id === 'lift') {
+                        // Over the top's handle, as far however big it is.
+                        const up = to([handle.p[0], handle.p[1], handle.p[2] + 0.25])
+                        const long = up && Math.hypot(up[0] - at[0], up[1] - at[1])
+                        if (!long) continue
+                        const way = up.map((v, k) => (v - at[k]) / long)
+                        // (The top's pushed off the middle: from there.)
+                        const off = Math.max(0, APART - Math.hypot(at[0] - centre[0], at[1] - centre[1])) + OVER
+                        this.places.push({handle, at: at.map((v, k) => v + way[k] * off), from: at})
+                        continue
+                    }
                     const [dx, dy] = [at[0] - centre[0], at[1] - centre[1]]
                     const far = Math.hypot(dx, dy)
                     if (far < APART && far > 0.5) this.places.push({handle, at: [centre[0] + dx / far * APART, centre[1] + dy / far * APART]})
@@ -282,11 +333,14 @@ const EditorHandles = (() => {
                 lines: sizes ? edges : '',
                 ring: path(this.ringAt, true), knob: knob ? `translate(${knob.map(v => v.toFixed(1)).join(' ')})` : '',
             }
+            const lift = this.places.find(p => p.from)
+            parts.stem = lift ? path([lift.from, lift.at]) : ''
             const now = JSON.stringify([parts, this.hot, this.places.map(p => [p.handle.id, ...p.at.map(v => Math.round(v * 10))])])
             if (now === this.drawn) return
             this.drawn = now
             this.svg.removeAttribute('hidden')
             this.lines.setAttribute('d', parts.lines)
+            this.stem.setAttribute('d', parts.stem)
             this.ring.setAttribute('d', this.ringAt.length ? parts.ring : '')
             this.ring.classList.toggle('hot', this.hot === 'ring')
             this.knob.setAttribute('transform', parts.knob || 'translate(-99 -99)')
@@ -297,6 +351,13 @@ const EditorHandles = (() => {
                 mark.setAttribute('transform', at ? `translate(${at.map(v => v.toFixed(1)).join(' ')})` : 'translate(-99 -99)')
                 mark.classList.toggle('hot', this.hot === id)
             }
+        }
+
+        /** Whether `(x, y)` of the view is over `box` as it's seen. */
+        covers(box, x, y) {
+            const at = Array.from({length: 8}, (_, i) => this.project([0, 1, 2].map(k => box.at[k] + (i >> k & 1 ? box.hi : box.lo)[k])))
+            if (at.some(p => !p)) return false
+            return [x, y].every((v, k) => v >= Math.min(...at.map(p => p[k])) - 2 && v <= Math.max(...at.map(p => p[k])) + 2)
         }
 
         /** What's at `(x, y)` of the view: a handle's place, `'ring'`, null. */
@@ -360,5 +421,5 @@ const EditorHandles = (() => {
         return out
     }
 
-    return {Handles, boxOf, boxAround, handlesOf, anchorOf, along, pulled, said, neighbours}
+    return {Handles, boxOf, boxAround, handlesOf, anchorOf, along, pulled, lifted, said, about, neighbours, LIFT}
 })()

@@ -2696,21 +2696,38 @@
     },
     "keybindings": [
       {
-        "command": "wc3.editor.gameView",
+        "command": "wc3.editor.key",
         "key": "ctrl+shift+c",
         "mac": "cmd+shift+c",
-        "when": "activeWebviewPanelId == wc3.worldEditor"
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "key": "Ctrl+Shift+C"
+        }
       },
       {
-        "command": "wc3.editor.controls",
+        "command": "wc3.editor.key",
         "key": "f1",
-        "when": "activeWebviewPanelId == wc3.worldEditor"
+        "when": "activeWebviewPanelId == wc3.worldEditor",
+        "args": {
+          "key": "F1"
+        }
       },
       {
-        "command": "wc3.editor.history",
+        "command": "wc3.editor.key",
         "key": "ctrl+h",
+        "when": "activeWebviewPanelId == wc3.worldEditor && !isMac",
+        "args": {
+          "key": "Ctrl+H"
+        }
+      },
+      {
+        "command": "wc3.editor.key",
+        "key": "ctrl+y",
         "mac": "cmd+y",
-        "when": "activeWebviewPanelId == wc3.worldEditor"
+        "when": "activeWebviewPanelId == wc3.worldEditor && isMac",
+        "args": {
+          "key": "Ctrl+Y"
+        }
       },
       {
         "command": "wc3.editor.key",
@@ -2718,8 +2735,7 @@
         "mac": "cmd+r",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "layer",
-          "value": "regions"
+          "key": "Ctrl+R"
         }
       },
       {
@@ -2728,8 +2744,7 @@
         "mac": "cmd+d",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "layer",
-          "value": "doodads"
+          "key": "Ctrl+D"
         }
       },
       {
@@ -2738,8 +2753,7 @@
         "mac": "cmd+u",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "layer",
-          "value": "units"
+          "key": "Ctrl+U"
         }
       },
       {
@@ -2748,8 +2762,7 @@
         "mac": "cmd+m",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "layer",
-          "value": "cameras"
+          "key": "Ctrl+M"
         }
       },
       {
@@ -2758,8 +2771,7 @@
         "mac": "cmd+1",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 1
+          "key": "Ctrl+1"
         }
       },
       {
@@ -2768,8 +2780,7 @@
         "mac": "cmd+2",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 2
+          "key": "Ctrl+2"
         }
       },
       {
@@ -2778,8 +2789,7 @@
         "mac": "cmd+3",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 3
+          "key": "Ctrl+3"
         }
       },
       {
@@ -2788,8 +2798,7 @@
         "mac": "cmd+4",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 5
+          "key": "Ctrl+4"
         }
       },
       {
@@ -2798,8 +2807,7 @@
         "mac": "cmd+5",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 8
+          "key": "Ctrl+5"
         }
       },
       {
@@ -2808,8 +2816,7 @@
         "mac": "cmd+6",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "size",
-          "value": 12
+          "key": "Ctrl+6"
         }
       },
       {
@@ -2818,7 +2825,7 @@
         "mac": "cmd+f9",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "testMap"
+          "key": "Ctrl+F9"
         }
       },
       {
@@ -2827,8 +2834,7 @@
         "mac": "f4",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "window",
-          "value": "triggers-open"
+          "key": "F4"
         }
       },
       {
@@ -2837,8 +2843,7 @@
         "mac": "f5",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "tool",
-          "value": "sounds"
+          "key": "F5"
         }
       },
       {
@@ -2847,8 +2852,7 @@
         "mac": "f6",
         "when": "activeWebviewPanelId == wc3.worldEditor",
         "args": {
-          "what": "window",
-          "value": "objects-open"
+          "key": "F6"
         }
       },
       {
@@ -2971,6 +2975,18 @@
           ],
           "default": "auto",
           "description": "What scrolling does over World Editor's map (move) and a model (turn); for views opened after."
+        },
+        "wc3.editor.keys": {
+          "type": "object",
+          "scope": "application",
+          "default": {},
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "markdownDescription": "World Editor's keys that aren't as they come, one setting for every map: an action's id and its keys (`\"grid\": [\"H\"]`, `\"undo\": [\"Ctrl+Z\", \"F8\"]`, `[]` for none; Ctrl is Cmd on a Mac). Easier in the editor: Controls (F1) > Change keys."
         },
         "wc3.warraft.url": {
           "type": "string",

@@ -2971,13 +2971,17 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   **The frame of handles** (`handles.js`, over what's picked with the
   Select tool, no mode of its own): a side pulled scales along that axis of
   the map, the other side stays (Alt: from the middle); a corner its whole
-  size; the top its height, its foot on the ground; the ring turns it (as Alt
-  and a drag). Shift: the scale by tenths, the facing by 15°, a side to the
+  size; the top its height, its foot on the ground; the arrow over the top
+  raises and lowers it (Z; with Shift by 16, or its foot to the edges of
+  what's beside it; keys too: Shift + Page Up, Page Down); the ring turns it
+  (as Alt and a drag). The mouse over a handle: what it does is said. Shift: the scale by tenths, the facing by 15°, a side to the
   edges of the doodads beside it. The scale and the length are said beside the
   mouse, and why it stops (`ThingFrame`: the type's limits). One undo a pull
-  (`GroupShift`). A destructable has the corners and the ring, a unit and an
+  (`GroupShift`). A destructable has the corners, the arrow and the ring, a unit and an
   item the ring; what has a footprint is scaled in place. The box is of the
-  model's vertices (`reachOf`), so edges meet.
+  model's vertices (`reachOf`), so edges meet. Dragged from the thing with
+  Shift it goes by the grid (`GroupMove`'s `snap`: the first to a multiple of
+  64, the rest as far; what has a footprint is on its own grid always).
   Several things (a box, Shift and a click, a group picked) have one round
   them all, scaled as one, or each in place (the window's choice, `show.around`);
   it stops when one of them is at its type's limit (`things_frame`: the
@@ -3247,6 +3251,19 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   palette doesn't open over it): every key and what's done unseen, by
   part (history, picking, the things picked, the stamp, symmetry, groups, placing, brushes, the view,
   the map); a new key or a hidden rule goes there too.
+- **The keys** (`keys.js`, the controls' window's page Change keys): every
+  action with a key, or without one yet, is in `editor.js`'s `ACTIONS` (its
+  id, its own keys, what it does); a new one goes there, never by a
+  `keydown` of its own. What the person changed is VS Code's setting
+  `wc3.editor.keys` (ids to keys, only those changed): one for every map
+  and window. A key of another action's is asked about, never taken in
+  silence. Keys are by their place on the keyboard (`KeyboardEvent.code`),
+  so any layout does. The page has a press first and keeps it from VS Code
+  (a listener on the document: VS Code's is on the window);
+  `package.json`'s are for when the page hasn't the focus, and give the
+  key (`wc3.editor.key`), not the action. The page says a key by
+  `data-action` (a tooltip) and `data-keys` (text), never written out.
+  Esc and what's held with the mouse (Shift, Alt, Ctrl) aren't changed. e2e `keys`.
 - **Start locations** (`place_start`, `starts_follow`): first of the
   palette's units, put for the player picked there (1 to 12, 24 since
   1.32): the one it has moves; a player the map hasn't is added to

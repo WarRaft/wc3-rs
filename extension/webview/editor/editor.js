@@ -143,18 +143,18 @@
     }
 
     // Keys held move the camera a little every frame.
-    const NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'])
-    const navKey = e => NAV_KEYS.has(e.key) ? e.key : e.code
-    const held = new Set()
+    /** The keys held that move the camera: the action (`ACTIONS`) of each. */
+    const held = new Map()
     let last = performance.now()
     function frame(now) {
         const dt = Math.min(0.1, (now - last) / 1000)
         last = now
         const speed = 40 * dt
-        const k = key => held.has(key)
-        const dx = (k('ArrowRight') ? 1 : 0) - (k('ArrowLeft') ? 1 : 0)
-        const dy = (k('ArrowDown') ? 1 : 0) - (k('ArrowUp') ? 1 : 0)
-        const dz = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0)
+        const going = new Set(held.values())
+        const k = way => going.has(`view.${way}`) ? 1 : 0
+        const dx = k('right') - k('left')
+        const dy = k('down') - k('up')
+        const dz = k('raise') - k('lower')
         if (dx || dy) camera.move(dx * speed, dy * speed)
         if (dz) camera.elevate(dz * speed)
         // The ground being raised or lowered under it: the camera's height
@@ -250,171 +250,217 @@
         zoom: k => camera.zoom(k),
         scroll: (dx, dy, e) => e.altKey ? camera.turn(dx, dy) : camera.move(-dx * 0.025, -dy * 0.025),
     })
-    window.addEventListener('keydown', e => {
-        // A pick on the map for a trigger's parameter: Esc gives it up.
-        if (mapPick && e.code === 'Escape') {
-            e.preventDefault()
-            endMapPick(null)
-            return
-        }
-        // The controls' window: F1 opens it, Esc closes it.
-        if (!$('help').hidden && e.code === 'Escape') {
-            e.preventDefault()
-            showHelp(false)
-            return
-        }
-        // The stamp held: Esc lets it go, Q/E turn it (Shift: a quarter).
-        if (stamp && e.code === 'Escape') {
-            e.preventDefault()
-            dropStamp()
-            return
-        }
-        if (stamp && (e.code === 'KeyQ' || e.code === 'KeyE') && !e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLInputElement)) {
-            e.preventDefault()
-            turnStamp((e.code === 'KeyQ' ? 1 : -1) * (e.shiftKey ? Math.PI / 2 : Math.PI / 12))
-            return
-        }
-        // The selection's window: Esc closes it.
-        if (show.selection && e.code === 'Escape') {
-            e.preventDefault()
-            showSelection(false)
-            return
-        }
-        // F1: the command `wc3.editor.controls` (VS Code has the key: its
-        // palette else), which says `controls`.
-        if (e.code === 'F1') {
-            e.preventDefault()
-            return
-        }
-        // The trigger editor's keys are its own (Delete, Ctrl+Z ... there
-        // are a trigger's); Ctrl+S saves both.
-        if ($('trg-root').contains(/** @type {Node} */ (e.target))) {
-            if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
-                e.preventDefault()
-                save()
-            }
-            return
-        }
-        const mod = e.ctrlKey || e.metaKey
-        if (mod && e.code === 'KeyZ') {
-            e.preventDefault()
-            endShift()
-            send(e.shiftKey ? encode.redo() : encode.undo())
-            return
-        }
-        if (mod && (e.code === 'KeyY' || e.code === 'KeyS')) {
-            e.preventDefault()
-            if (e.code === 'KeyS') save()
-            else send(encode.redo())
-            return
-        }
+    // (On the document: before the page's own listeners on the window, VS
+    // Code's among them, which gives it every key that comes there.)
+    document.addEventListener('keydown', e => {
         const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement
-        // The thing picked copied or cut, the one copied pasted under the mouse.
-        if (mod && (!e.shiftKey || e.code === 'KeyV') && !typing && brush.tool === 'select' && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+        const inTriggers = $('trg-root').contains(/** @type {Node} */ (e.target))
+        if (e.code === 'Escape') {
+            // The first of what's there to let go or close: a pick on the
+            // map for a trigger's parameter, the controls' window, the
+            // stamp held, the selection's window, the tool.
+            const close = mapPick ? () => endMapPick(null)
+                : !$('help').hidden ? () => showHelp(false)
+                    : stamp ? dropStamp
+                        : show.selection ? () => showSelection(false)
+                            : brush.tool !== 'select' && !typing && !inTriggers && !e.ctrlKey && !e.metaKey ? () => pickTool('select') : null
+            if (!close) return
             e.preventDefault()
-            if (e.code === 'KeyV') paste(mouse.x, mouse.y, e.shiftKey)
-            else if (selected) copy(e.code === 'KeyX')
+            close()
             return
         }
-        if (mod || typing) return
-        // Esc: back to Select (the place, a brush, a region ... tool let go).
-        if (e.code === 'Escape' && brush.tool !== 'select') {
-            e.preventDefault()
-            brush.tool = 'select'
-            keep()
-            showTools()
-            return
-        }
-        // World Editor's keys: Space the selection brush; T, D, U, R, M its
-        // palettes (the terrain's last tool, doodads, units, regions,
-        // cameras); A the palette shown or hidden; Enter what's picked, in
-        // its window. 1 to 9: the brushes saved (ours).
-        const WE_TOOLS = {Space: ['select'], KeyT: [brush.terrain || 'texture'], KeyD: ['place', 0], KeyU: ['place', 2], KeyR: ['regions'], KeyM: ['cameras']}
-        if (WE_TOOLS[e.code] && !e.shiftKey && !e.altKey) {
-            e.preventDefault()
-            if (stamp) dropStamp()
-            pickTool(...WE_TOOLS[e.code])
-            return
-        }
-        if (e.code === 'KeyA' && !e.shiftKey && !e.altKey) {
-            e.preventDefault()
-            toggle(toolsPanel)
-            return
-        }
-        if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && !e.altKey) {
-            e.preventDefault()
-            useBrush(Number(e.code.slice(5)) - 1)
-            return
-        }
-        if ((e.code === 'Enter' || e.code === 'NumpadEnter') && selected && !show.selection) {
-            e.preventDefault()
-            showSelection(true)
-            return
-        }
-        if (brush.tool === 'regions' && selectedRegion !== null && (e.code === 'Delete' || e.code === 'Backspace')) {
-            $('region-delete').onclick()
-            return
-        }
-        if (brush.tool === 'cameras' && selectedCamera !== null && (e.code === 'Delete' || e.code === 'Backspace')) {
-            $('camera-delete').onclick()
-            return
-        }
-        if (selected && (e.code === 'Delete' || e.code === 'Backspace')) {
-            deletePicked()
-            return
-        }
-        if (selected && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-            turnPicked((e.code === 'KeyQ' ? 1 : -1) * Math.PI / 12)
-            return
-        }
-        const layer = TOGGLES.find(t => t.code && t.code === e.code)
-        const nav = navKey(e)
-        if (layer) {
-            show[layer.key] = !show[layer.key]
-            applyShow()
-        } else if ((e.code === 'Equal' || e.code === 'Minus' || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract') && !NO_BRUSH.includes(brush.tool)) {
-            const delta = (e.code === 'Equal' || e.code === 'NumpadAdd') ? 2 : -2
-            if (isPathing(brush.tool)) brush.pathingSize = Math.max(1, Math.min(64, brush.pathingSize + delta))
-            else brush.size = Math.max(1, Math.min(32, brush.size + delta))
-            keep()
-            showTools()
-            refreshBrushOverlay()
-        } else if (e.code === 'KeyG' && terrain) terrain.grid = !terrain.grid
-        else if (e.code === 'Home' && terrain?.terrain) {
-            e.preventDefault()
-            camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1)
-        } else if (NAV_KEYS.has(nav)) {
-            e.preventDefault()
-            held.add(nav)
-        } else held.add(e.code)
+        // (A panel's own key: it had it.)
+        if (e.defaultPrevented) return
+        const combo = EditorKeys.comboOf(e)
+        if (!combo || !pressKey(combo, {typing, inTriggers, repeat: e.repeat, base: EditorKeys.baseOf(e)})) return
+        e.preventDefault()
+        e.stopPropagation()
+        lastPress = {combo, time: performance.now()}
     })
+    /** The key the page had last: VS Code's command of the same press isn't another. */
+    let lastPress = {combo: '', time: 0}
+    /**
+     * A key pressed: its action done; false: it's nobody's here (then
+     * it's the page's or VS Code's).
+     */
+    function pressKey(combo, {typing = false, inTriggers = false, repeat = false, base = null} = {}) {
+        let action = keys.action(combo)
+        // The camera's go with Shift or Alt held too (a drag's).
+        if (!action?.hold && !combo.startsWith('Ctrl+') && base) {
+            const plain = keys.action(base)
+            if (!action && plain?.hold) action = plain
+        }
+        if (!action) return false
+        // While typing, in the trigger editor: only what no text has a use for.
+        if ((typing || inTriggers) && !(action.anywhere && /^(Ctrl\+|(Alt\+)?(Shift\+)?F\d)/.test(combo))) return false
+        // (The trigger editor's history is its own.)
+        if (inTriggers && action.id !== 'save' && combo.startsWith('Ctrl+') && !/F\d+$/.test(combo)) return false
+        if (!$('help').hidden && action.id !== 'help') return false
+        if (action.hold) {
+            if (!base) return false
+            held.set(base, action.id)
+            return true
+        }
+        if (repeat && !action.repeat) return true
+        return action.run() !== false
+    }
     window.addEventListener('keyup', e => {
-        held.delete(navKey(e))
-        held.delete(e.code)
+        held.delete(EditorKeys.baseOf(e))
     })
     window.addEventListener('blur', () => held.clear())
 
     // The layers over the map: each a button and a key, what's shown kept
     // with the page's state.
     const TOGGLES = [
-        {key: 'pathing', label: 'Pathing', icon: 'person-walking', code: 'KeyP', title: 'The pathing map (war3map.wpm) and the destructables\' over it, as the game lays it: blockers, a bridge\'s deck walked on; of what\'s hidden too'},
-        {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: 'Ctrl+D', title: 'Doodads drawn (hidden: not picked either); their pathing still shown with the pathing'},
-        {key: 'destructableModels', label: 'Destructables', icon: 'tree', code: 'KeyO', title: 'Destructables drawn: trees, gates, bridges (hidden: not picked either); their pathing still shown with the pathing'},
-        {key: 'units', label: 'Units', icon: 'person', keys: 'Ctrl+U', title: 'Units and items drawn (hidden: not picked either)'},
-        {key: 'regions', label: 'Regions', icon: 'vector-square', keys: 'Ctrl+R'},
-        {key: 'cameras', label: 'Cameras', icon: 'video', keys: 'Ctrl+M'},
-        {key: 'bounds', label: 'Bounds', icon: 'expand', code: 'KeyB', title: 'The camera\'s bounds and the playable area'},
+        {key: 'pathing', label: 'Pathing', icon: 'person-walking', keys: ['P'], title: 'The pathing map (war3map.wpm) and the destructables\' over it, as the game lays it: blockers, a bridge\'s deck walked on; of what\'s hidden too'},
+        {key: 'doodads', label: 'Doodads', icon: 'mountain-sun', keys: ['Ctrl+D'], title: 'Doodads drawn (hidden: not picked either); their pathing still shown with the pathing'},
+        {key: 'destructableModels', label: 'Destructables', icon: 'tree', keys: ['O'], title: 'Destructables drawn: trees, gates, bridges (hidden: not picked either); their pathing still shown with the pathing'},
+        {key: 'units', label: 'Units', icon: 'person', keys: ['Ctrl+U'], title: 'Units and items drawn (hidden: not picked either)'},
+        {key: 'regions', label: 'Regions', icon: 'vector-square', keys: ['Ctrl+R']},
+        {key: 'cameras', label: 'Cameras', icon: 'video', keys: ['Ctrl+M']},
+        {key: 'bounds', label: 'Bounds', icon: 'expand', keys: ['B'], title: 'The camera\'s bounds and the playable area'},
         {key: 'minimap', label: 'Minimap', icon: 'map'},
-        {key: 'selection', label: 'Selection', icon: 'arrow-pointer', code: 'KeyI', title: 'What\'s picked: where it stands, its facing and scale; several things: moved, turned, scaled together'},
-        {key: 'animate', label: 'Animate', icon: 'film', code: 'KeyN', title: 'What stands on the map moving'},
-        {key: 'helpers', label: 'Click helpers', icon: 'cube', code: 'KeyK', title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
-        {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', code: 'KeyS'},
-        {key: 'lamps', label: 'Lights', icon: 'lightbulb', code: 'KeyL', title: 'The lights of the models placed: torches, lamps, light sources'},
-        {key: 'collisions', label: 'Collisions', icon: 'object-ungroup', code: 'KeyJ', title: 'What\'s placed, moved or pasted not on others, as in World Editor (with Shift: doodads on doodads); off, anything on anything, on the grid all the same: a tree growing out of a rock'},
-        {key: 'fog', label: 'Fog', icon: 'smog', code: 'KeyF'},
+        {key: 'selection', label: 'Selection', icon: 'arrow-pointer', keys: ['I'], title: 'What\'s picked: where it stands, its facing and scale; several things: moved, turned, scaled together'},
+        {key: 'animate', label: 'Animate', icon: 'film', keys: ['N'], title: 'What stands on the map moving'},
+        {key: 'helpers', label: 'Click helpers', icon: 'cube', keys: ['K'], title: 'Cubes to pick and move by what has nothing to click: lights, effects, things without a model, and the types World Editor gives one (useClickHelper)'},
+        {key: 'shadows', label: 'Shadows', icon: 'circle-half-stroke', keys: ['S']},
+        {key: 'lamps', label: 'Lights', icon: 'lightbulb', keys: ['L'], title: 'The lights of the models placed: torches, lamps, light sources'},
+        {key: 'collisions', label: 'Collisions', icon: 'object-ungroup', keys: ['J'], title: 'What\'s placed, moved or pasted not on others, as in World Editor (with Shift: doodads on doodads); off, anything on anything, on the grid all the same: a tree growing out of a rock'},
+        {key: 'fog', label: 'Fog', icon: 'smog', keys: ['F']},
         {key: 'cycle', label: 'Day cycle', icon: 'sun', title: 'The time of day going round'},
-        {key: 'gameCamera', label: 'Game camera', icon: 'mountain', code: 'KeyC', title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
+        {key: 'gameCamera', label: 'Game camera', icon: 'mountain', keys: ['C'], title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
     ]
+    const macKeys = /Mac/.test(navigator.platform)
+    const click = id => () => {
+        if ($(id).disabled) return false
+        $(id).click()
+    }
+    /** One of the brush's sizes (World Editor's Ctrl+1 ...), or by `more` of it. */
+    function sizeBrush(size, more = 0) {
+        if (NO_BRUSH.includes(brush.tool)) return false
+        if (isPathing(brush.tool)) brush.pathingSize = Math.max(1, Math.min(64, more ? brush.pathingSize + more : size))
+        else brush.size = Math.max(1, Math.min(32, more ? brush.size + more : size))
+        keep()
+        showTools()
+        refreshBrushOverlay()
+    }
+    /** The stamp held, else what's picked, turned. */
+    function turnKey(angle) {
+        if (stamp) turnStamp(angle)
+        else if (selected) turnPicked(angle)
+        else return false
+    }
+    /** What's picked raised (the game's units; its doodads and destructables: the rest stands on the ground). */
+    function liftKey(by) {
+        if (!picks().some(t => t.file === 0)) return false
+        endShift()
+        send(encode.groupShift(true, picks(), [0, 0, by], 0, true, [1, 1, 1]))
+        send(encode.strokeEnd())
+    }
+    const tool = (name, kind) => () => {
+        if (stamp) dropStamp()
+        pickTool(name, kind)
+    }
+    /** The step things are raised by (the game's units), with Shift the drag's too. */
+    const LIFT = EditorHandles.LIFT
+    /**
+     * What has a key (`keys.js`): `run` does it (false: nothing to do it
+     * to, the key's the page's); `keys` its own; `hold`: as long as it's
+     * held; `repeat`: again as the key repeats; `anywhere`: while typing
+     * too (with Ctrl, or an F key). World Editor's where it has one.
+     */
+    const ACTIONS = [
+        {part: 'Tools', id: 'tool.select', label: 'Select', keys: ['Space'], run: tool('select')},
+        {part: 'Tools', id: 'tool.terrain', label: 'Terrain', keys: ['T'], run: tool('terrain')},
+        {part: 'Tools', id: 'tool.units', label: 'Units', keys: ['U'], run: tool('place', 2)},
+        {part: 'Tools', id: 'tool.items', label: 'Items', keys: [], run: tool('place', 3)},
+        {part: 'Tools', id: 'tool.doodads', label: 'Doodads', keys: ['D'], run: tool('place', 0)},
+        {part: 'Tools', id: 'tool.destructables', label: 'Destructables', keys: [], run: tool('place', 1)},
+        {part: 'Tools', id: 'tool.regions', label: 'Regions', keys: ['R'], run: tool('regions')},
+        {part: 'Tools', id: 'tool.cameras', label: 'Cameras', keys: ['M'], run: tool('cameras')},
+        {part: 'Tools', id: 'tool.sounds', label: 'Sounds', keys: ['F5'], anywhere: true, run: tool('sounds')},
+        {part: 'Tools', id: 'tool.symmetry', label: 'Symmetry', keys: [], run: tool('symmetry')},
+        {part: 'Things picked', id: 'picked.open', label: 'What\'s picked, in a window', keys: ['Enter', 'Num Enter'], run: () => selected && !show.selection ? showSelection(true) : false},
+        {part: 'Things picked', id: 'picked.left', label: 'Turn by 15° to the left (the stamp too)', keys: ['Q'], repeat: true, run: () => turnKey(Math.PI / 12)},
+        {part: 'Things picked', id: 'picked.right', label: 'Turn by 15° to the right (the stamp too)', keys: ['E'], repeat: true, run: () => turnKey(-Math.PI / 12)},
+        {part: 'Things picked', id: 'picked.leftQuarter', label: 'Turn by 90° to the left (the stamp too)', keys: ['Shift+Q'], run: () => turnKey(Math.PI / 2)},
+        {part: 'Things picked', id: 'picked.rightQuarter', label: 'Turn by 90° to the right (the stamp too)', keys: ['Shift+E'], run: () => turnKey(-Math.PI / 2)},
+        {part: 'Things picked', id: 'picked.raise', label: `Raise by ${LIFT} (Z; doodads, destructables)`, keys: ['Shift+PageUp'], repeat: true, run: () => liftKey(LIFT)},
+        {part: 'Things picked', id: 'picked.lower', label: `Lower by ${LIFT} (Z; doodads, destructables)`, keys: ['Shift+PageDown'], repeat: true, run: () => liftKey(-LIFT)},
+        {part: 'Things picked', id: 'picked.delete', label: 'Delete (a region, a camera too)', keys: ['Delete', 'Backspace'], run: () => {
+            if (brush.tool === 'regions' && selectedRegion !== null) $('region-delete').onclick()
+            else if (brush.tool === 'cameras' && selectedCamera !== null) $('camera-delete').onclick()
+            else if (selected) deletePicked()
+            else return false
+        }},
+        {part: 'Things picked', id: 'picked.copy', label: 'Copy', keys: ['Ctrl+C'], run: () => brush.tool === 'select' && selected ? copy(false) : false},
+        {part: 'Things picked', id: 'picked.cut', label: 'Cut', keys: ['Ctrl+X'], run: () => brush.tool === 'select' && selected ? copy(true) : false},
+        {part: 'Things picked', id: 'picked.paste', label: 'Paste', keys: ['Ctrl+V'], run: () => brush.tool === 'select' ? paste(mouse.x, mouse.y, false) : false},
+        {part: 'Things picked', id: 'picked.pasteOver', label: 'Paste, doodads on others', keys: ['Ctrl+Shift+V'], run: () => brush.tool === 'select' ? paste(mouse.x, mouse.y, true) : false},
+        {part: 'Brush', id: 'brush.smaller', label: 'Smaller', keys: ['-', 'Num -'], repeat: true, run: () => sizeBrush(0, -2)},
+        {part: 'Brush', id: 'brush.larger', label: 'Larger', keys: ['=', 'Num +'], repeat: true, run: () => sizeBrush(0, 2)},
+        ...[1, 2, 3, 5, 8, 12].map((size, i) => ({part: 'Brush', id: `brush.size${size}`, label: `Size ${size}`, keys: [`Ctrl+${i + 1}`], anywhere: true, run: () => sizeBrush(size)})),
+        ...Array.from({length: 9}, (_, i) => ({part: 'Brush', id: `brush.saved${i + 1}`, label: `Saved brush ${i + 1}`, keys: [String(i + 1)], run: () => { useBrush(i) }})),
+        {part: 'Windows', id: 'window.tools', label: 'Palette', keys: ['A'], run: click('tools-open')},
+        {part: 'Windows', id: 'window.brush', label: 'Brush', keys: [], run: click('brush-open')},
+        {part: 'Windows', id: 'window.map', label: 'Map', keys: [], run: click('map-open')},
+        {part: 'Windows', id: 'window.triggers', label: 'Triggers', keys: ['F4'], anywhere: true, run: click('triggers-open')},
+        {part: 'Windows', id: 'window.info', label: 'Info', keys: [], anywhere: true, run: click('info-open')},
+        {part: 'Windows', id: 'window.constants', label: 'Constants', keys: [], anywhere: true, run: click('constants-open')},
+        {part: 'Windows', id: 'window.skin', label: 'Interface', keys: [], anywhere: true, run: click('skin-open')},
+        {part: 'Windows', id: 'window.objects', label: 'Objects', keys: ['F6'], anywhere: true, run: click('objects-open')},
+        {part: 'Windows', id: 'help', label: 'Controls', keys: ['F1'], anywhere: true, run: () => showHelp($('help').hidden)},
+        {part: 'The map', id: 'undo', label: 'Undo', keys: ['Ctrl+Z'], repeat: true, anywhere: true, run: () => {
+            endShift()
+            send(encode.undo())
+        }},
+        {part: 'The map', id: 'redo', label: 'Redo', keys: macKeys ? ['Ctrl+Shift+Z'] : ['Ctrl+Shift+Z', 'Ctrl+Y'], repeat: true, anywhere: true, run: () => {
+            endShift()
+            send(encode.redo())
+        }},
+        {part: 'The map', id: 'history', label: 'History', keys: [macKeys ? 'Ctrl+Y' : 'Ctrl+H'], anywhere: true, run: () => toggleHistory($('history').hidden)},
+        {part: 'The map', id: 'save', label: 'Save', keys: ['Ctrl+S'], anywhere: true, run: () => { save() }},
+        {part: 'The map', id: 'testMap', label: 'Test map', keys: ['Ctrl+F9'], anywhere: true, run: click('test-map')},
+        {part: 'The view', id: 'view.up', label: 'Move up', keys: ['ArrowUp'], hold: true},
+        {part: 'The view', id: 'view.down', label: 'Move down', keys: ['ArrowDown'], hold: true},
+        {part: 'The view', id: 'view.left', label: 'Move left', keys: ['ArrowLeft'], hold: true},
+        {part: 'The view', id: 'view.right', label: 'Move right', keys: ['ArrowRight'], hold: true},
+        {part: 'The view', id: 'view.raise', label: 'Raise the camera', keys: ['PageUp'], hold: true},
+        {part: 'The view', id: 'view.lower', label: 'Lower the camera', keys: ['PageDown'], hold: true},
+        {part: 'The view', id: 'view.all', label: 'All of the map', keys: ['Home'], run: () => terrain?.terrain ? camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1) : false},
+        {part: 'The view', id: 'view.game', label: 'The game\'s view of the same place', keys: ['Ctrl+Shift+C'], anywhere: true, run: () => camera.gameView()},
+        {part: 'Shown over the map', id: 'grid', label: 'Grid', keys: ['G'], run: () => {
+            if (terrain) terrain.grid = !terrain.grid
+        }},
+        ...TOGGLES.map(t => ({part: 'Shown over the map', id: `layer.${t.key}`, label: t.label, keys: t.keys ?? [], anywhere: true, run: () => {
+            show[t.key] = !show[t.key]
+            applyShow()
+        }})),
+    ]
+    const keys = new EditorKeys.Keys(ACTIONS, JSON.parse($('keys-state').textContent || '{}'))
+    /** The keys as they are now, wherever the page says them: the tooltip of what has `data-action`, the text of what has `data-keys`. */
+    function sayKeys() {
+        for (const e of document.querySelectorAll('[data-action]:not(.key-row)')) {
+            const said = keys.shown(e.dataset.action) + (e.dataset.also ?? '')
+            if (said) e.dataset.key = said
+            else delete e.dataset.key
+        }
+        for (const e of document.querySelectorAll('[data-keys]')) e.textContent = e.dataset.keys.split(' ').map(id => keys.shown(id) || 'no key').join(' / ')
+    }
+    const keyList = new EditorKeys.List($('help-changes'), keys, () => {
+        sayKeys()
+        vscode.postMessage({type: 'keys', keys: keys.toSetting()})
+    })
+    /** The controls' window's page: what does what, or the keys to change. */
+    function showHelpPage(changes) {
+        keyList.wait(null)
+        $('help-list').hidden = changes
+        $('help-changes').hidden = !changes
+        $('help-controls').classList.toggle('on', !changes)
+        $('help-keys').classList.toggle('on', changes)
+    }
+    $('help-controls').onclick = () => showHelpPage(false)
+    $('help-keys').onclick = () => showHelpPage(true)
     // A map's view (the layers, the time of day), kept by the extension
     // between runs: what it was when the map was last open.
     let saved = {}
@@ -464,8 +510,7 @@
         b.className = 'toggle'
         b.dataset.show = t.key
         b.dataset.tip = t.label
-        // (World Editor's Ctrl ones are VS Code's keys: package.json.)
-        if (t.code || t.keys) b.dataset.key = t.keys ?? t.code.slice(3)
+        b.dataset.action = `layer.${t.key}`
         if (t.title) b.dataset.more = t.title
         b.setAttribute('aria-label', t.label)
         b.innerHTML = `<i class="fa-solid fa-${t.icon}"></i>`
@@ -483,6 +528,7 @@
     // The controls, in a window of their own.
     function showHelp(open) {
         $('help').hidden = !open
+        keyList.wait(null)
         $('help-open').classList.toggle('on', open)
         if (open) $('help-close').focus()
         vscode.postMessage({type: 'help', open})
@@ -629,19 +675,19 @@
         ],
     }
     const TOOL_STRIP = [
-        [{tool: 'select', icon: 'arrow-pointer', label: 'Select', key: 'Space, Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
-        [{tool: 'terrain', icon: 'mountain', label: 'Terrain', key: 'T', more: 'The terrain\'s window: height, cliffs and water, blight and boundary, the pathing, textures'}],
+        [{tool: 'select', icon: 'arrow-pointer', label: 'Select', action: 'select', also: ', Esc', more: 'Pick things: a click, a box, Shift for more; drag what\'s picked'}],
+        [{tool: 'terrain', icon: 'mountain', label: 'Terrain', action: 'terrain', more: 'The terrain\'s window: height, cliffs and water, blight and boundary, the pathing, textures'}],
         [
-            {tool: 'place', kind: 2, icon: 'person', label: 'Units', key: 'U', more: 'Place units of the palette (start locations too), for the player picked'},
-            {tool: 'place', kind: 3, icon: 'gem', label: 'Items', more: 'Place items'},
-            {tool: 'place', kind: 0, icon: 'mountain-sun', label: 'Doodads', key: 'D', more: 'Place doodads: rocks, plants, buildings\' pieces'},
-            {tool: 'place', kind: 1, icon: 'tree', label: 'Destructables', more: 'Place destructables: trees, gates, bridges'},
+            {tool: 'place', kind: 2, icon: 'person', label: 'Units', action: 'units', more: 'Place units of the palette (start locations too), for the player picked'},
+            {tool: 'place', kind: 3, icon: 'gem', label: 'Items', action: 'items', more: 'Place items'},
+            {tool: 'place', kind: 0, icon: 'mountain-sun', label: 'Doodads', action: 'doodads', more: 'Place doodads: rocks, plants, buildings\' pieces'},
+            {tool: 'place', kind: 1, icon: 'tree', label: 'Destructables', action: 'destructables', more: 'Place destructables: trees, gates, bridges'},
         ],
         [
-            {tool: 'regions', icon: 'vector-square', label: 'Regions', key: 'R'},
-            {tool: 'cameras', icon: 'video', label: 'Cameras', key: 'M'},
-            {tool: 'sounds', icon: 'volume-high', label: 'Sounds', key: 'F5'},
-            {tool: 'symmetry', icon: 'arrows-left-right-to-line', label: 'Symmetry', more: 'Areas on the grid where what\'s done is done again in the mirrors'},
+            {tool: 'regions', icon: 'vector-square', label: 'Regions', action: 'regions'},
+            {tool: 'cameras', icon: 'video', label: 'Cameras', action: 'cameras'},
+            {tool: 'sounds', icon: 'volume-high', label: 'Sounds', action: 'sounds'},
+            {tool: 'symmetry', icon: 'arrows-left-right-to-line', label: 'Symmetry', action: 'symmetry', more: 'Areas on the grid where what\'s done is done again in the mirrors'},
         ],
     ]
     const TOOL_LIST = [...TOOL_STRIP.flat(), ...Object.values(TERRAIN_GROUPS).flat()]
@@ -827,7 +873,8 @@
             b.dataset.tool = t.tool
             if (t.kind !== undefined) b.dataset.kind = t.kind
             b.dataset.tip = t.label
-            if (t.key) b.dataset.key = t.key
+            b.dataset.action = `tool.${t.action}`
+            if (t.also) b.dataset.also = t.also
             if (t.more) b.dataset.more = t.more
             b.setAttribute('aria-label', t.label)
             b.innerHTML = `<i class="fa-solid fa-${t.icon}"></i>`
@@ -842,6 +889,7 @@
         const b = document.createElement('button')
         b.className = 'toggle'
         b.id = 'brush-open'
+        b.dataset.action = 'window.brush'
         b.dataset.tip = 'Brush'
         b.dataset.more = 'The brush\'s window, left of the window open: its size, shape and strength, a shape drawn by cells, the brushes saved'
         b.setAttribute('aria-label', 'Brush')
@@ -1056,7 +1104,10 @@
             c.classList.toggle('on', i === same)
             c.dataset.brush = i
             c.dataset.tip = b.name
-            if (i < 9) c.dataset.key = String(i + 1)
+            if (i < 9) {
+                c.dataset.action = `brush.saved${i + 1}`
+                if (keys.shown(c.dataset.action)) c.dataset.key = keys.shown(c.dataset.action)
+            }
             c.dataset.more = b.fields.map(([k, v]) => `${k} ${v}`).join(', ')
             const icon = (Object.fromEntries(b.fields).tool === 'place' ? TOOL_LIST.find(t => t.kind === PLACE_KINDS.indexOf(Object.fromEntries(b.fields).kind)) : TOOL_LIST.find(t => t.tool === (CAMEL[Object.fromEntries(b.fields).tool] ?? Object.fromEntries(b.fields).tool)))?.icon ?? 'paintbrush'
             c.innerHTML = `<i class="fa-solid fa-${icon}"></i><span>${i < 9 ? i + 1 : ''}</span>`
@@ -1501,7 +1552,7 @@
         }
         const lowest = parts.filter(p => p.fixed).reduce((a, p) => !a || p.floats[2] < a.floats[2] ? p : a, null)
         stamp = {parts, lowest, centre, turn: 0, count: things.length}
-        $('status').textContent = `Stamp: ${things.length} things held · click puts a copy · Q/E turn (Shift: 90°) · Esc lets go`
+        $('status').textContent = `Stamp: ${things.length} things held · click puts a copy · ${keys.shown('picked.left')} / ${keys.shown('picked.right')} turn · Esc lets go`
         vscode.postMessage({type: 'stamp', stamp: {count: things.length, turn: 0}})
         showStamp()
     }
@@ -1877,7 +1928,7 @@
             const add = iconButton('plus', 'Add Picked', 'The things picked put in it', () => groupEdit(1, i, '', picks()))
             const remove = iconButton('minus', 'Remove Picked', 'The things picked taken out of it (they stay on the map)', () => groupEdit(2, i, '', picks()))
             add.disabled = remove.disabled = !any
-            const toStamp = iconButton('stamp', 'To Stamp', 'Its things held by the mouse: a click puts a copy, Q/E turn it, Esc lets it go', () => holdStamp(g.things))
+            const toStamp = iconButton('stamp', 'To Stamp', 'Its things held by the mouse: a click puts a copy, Esc lets it go', () => holdStamp(g.things))
             toStamp.disabled = !g.things.length
             const rename = iconButton('pen', 'Rename', '', () => groupRename(i, row))
             const del = iconButton('trash', groupDeleting === i ? 'Click again to delete' : 'Delete Group', 'The group goes, its things stay on the map', () => groupDelete(i), groupDeleting === i ? ' Delete?' : '')
@@ -2048,8 +2099,9 @@
     })
     // Select: a drag of the thing picked moves it.
     let thingDrag = null
-    // A drag with nothing picked, or with Shift: a box; what stands in it picked
-    // (with Shift, added).
+    // A drag with nothing picked, or with Shift from beside what is: a box;
+    // what stands in it picked (with Shift, added). With Shift from what's
+    // picked: it's moved by the grid.
     let boxDrag = null
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || brush.tool !== 'select' || !terrain?.ready) return
@@ -2062,7 +2114,7 @@
             canvas.style.cursor = 'grabbing'
             return
         }
-        if (!selected || e.shiftKey) {
+        if (!selected || (e.shiftKey && !overPicked(...inView(e)))) {
             boxDrag = {x: e.clientX, y: e.clientY, adds: e.shiftKey, moved: false}
             return
         }
@@ -2161,7 +2213,7 @@
     /** The handle being pulled: `start` (`EditorHandles.pulled`'s), the thing, where from, the last mouse. */
     let pull = null
     /** The frame round several things: worked out again when they or where they stand change. */
-    let around = {data: null, group: null, hidden: 0, box: null, sizes: 0}
+    let around = {data: null, group: null, hidden: 0, box: null, boxes: [], sizes: 0}
     function severalBox() {
         const hidden = objects.hiddenKinds ?? 0
         if (around.data === objects.instanceData && around.group === group && around.hidden === hidden) return around
@@ -2173,7 +2225,7 @@
         const [doodads, destructables] = countsPicked()
         const centre = objects.centreOf(keys)
         // (With a destructable among them only all ways alike: it has one scale.)
-        around = {data: objects.instanceData, group, hidden, box: boxes.length && centre ? EditorHandles.boxAround(boxes, centre) : null, sizes: destructables ? 1 : doodads ? 3 : 0}
+        around = {data: objects.instanceData, group, hidden, boxes, box: boxes.length && centre ? EditorHandles.boxAround(boxes, centre) : null, sizes: destructables ? 1 : doodads ? 3 : 0}
         return around
     }
     /** What the frame's of: its box as it's drawn now, its type's limits, its scales; null: no frame. */
@@ -2199,8 +2251,14 @@
         if (f) handles.show(f.box, f.sizes, f.frame.turns, camera.direction)
         else {
             handles.hide()
+            overHandle = false
             if (!pull && !turn) handles.say(0, 0, '')
         }
+    }
+    /** Whether a point of the view is over what's picked (its box as it's seen). */
+    function overPicked(x, y) {
+        const f = framed()
+        return !!f && (f.several ? severalBox().boxes : [f.box]).some(b => handles.covers(b, x, y))
     }
     const inView = e => {
         const r = canvas.getBoundingClientRect()
@@ -2239,6 +2297,7 @@
             return EditorHandles.pulled(start, Math.max(0.01, 1 + ((x - from[0]) * ax + (y - from[1]) * ay) / long), {both: e.altKey, step: e.shiftKey})
         }
         const p = on(handle.p)
+        const lifts = handle.id === 'lift'
         const was = EditorHandles.along(p, handle.axis, ray)
         const now = EditorHandles.along(p, handle.axis, rayAt(e.clientX, e.clientY))
         if (was === null || now === null) return null
@@ -2249,6 +2308,7 @@
         next[handle.axis] += 0.1
         const [a, b] = [onScreen(p), onScreen(next)]
         const reach = a && b ? Math.min(1, 1 / Math.max(1e-3, Math.hypot(a[0] - b[0], a[1] - b[1]))) : 0.1
+        if (lifts) return EditorHandles.lifted(start, now - was, {step: e.shiftKey, others: pull.others ?? [], reach})
         return EditorHandles.pulled(start, now - was, {both: e.altKey, step: e.shiftKey, others: pull.others ?? [], reach})
     }
     function tellPull(last = false) {
@@ -2286,6 +2346,7 @@
         if (!what && !overHandle) return
         overHandle = !!what
         canvas.style.cursor = handles.cursor(what)
+        handles.say(...inView(e), ...EditorHandles.about(what))
     })
     canvas.addEventListener('mousemove', e => {
         if (boxDrag) {
@@ -2305,13 +2366,13 @@
             // The first step from where it went down.
             thingDrag.moved = true
             const at = rayAt(thingDrag.x, thingDrag.y)
-            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir, meets(e.shiftKey)))
+            send(encode.groupMove(true, thingDrag.things, at.origin, at.dir, meets(e.shiftKey), e.shiftKey))
             thingDrag.first = false
         }
         if (thingDrag.pending) return
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         thingDrag.pending = true
-        send(encode.groupMove(false, thingDrag.things, origin, dir, meets(e.shiftKey)))
+        send(encode.groupMove(false, thingDrag.things, origin, dir, meets(e.shiftKey), e.shiftKey))
     })
     window.addEventListener('mouseup', e => {
         if (!boxDrag) return
@@ -3723,23 +3784,21 @@
         } else if (msg.type === 'drawnKinds') {
             reportDrawn()
         } else if (msg.type === 'editorKey') {
-            // World Editor's keys VS Code has (package.json gives them here):
-            // a layer shown or hidden, the brush's size, Test Map, a window, a tool.
-            if (msg.what === 'layer') {
-                show[msg.value] = !show[msg.value]
-                applyShow()
-            } else if (msg.what === 'size' && !NO_BRUSH.includes(brush.tool)) {
-                if (isPathing(brush.tool)) brush.pathingSize = msg.value
-                else brush.size = msg.value
-                $('size').value = String(brush.size)
-                keep()
-                showTools()
-                refreshBrushOverlay()
-            } else if (msg.what === 'testMap') $('test-map').click()
-            else if (msg.what === 'window') $(msg.value).click()
-            else if (msg.what === 'tool') pickTool(msg.value)
-            else if (msg.what === 'brush') useBrush(msg.value)
-            else if (msg.what === 'saveBrush') saveBrush()
+            // A key VS Code has too (package.json gives it here, as when the
+            // page hasn't the focus): what it's of now, once a press.
+            if (msg.key !== lastPress.combo || performance.now() - lastPress.time > 500) pressKey(msg.key)
+        } else if (msg.type === 'keys') {
+            // The setting changed (here, in another window, by hand).
+            keys.set(msg.keys)
+            if (!keyList.waits) keyList.render()
+            sayKeys()
+        } else if (msg.type === 'keyList') {
+            // The keys' page (`open`) and what it shows: for the tests.
+            if (msg.open !== undefined) {
+                showHelp(msg.open)
+                showHelpPage(true)
+            }
+            vscode.postMessage({type: 'keyList', keyList: {rows: Object.fromEntries([...document.querySelectorAll('.key-row')].map(r => [r.dataset.action, [...r.querySelectorAll('.key-cap')].map(c => c.textContent)])), taken: document.querySelector('.key-taken')?.textContent ?? '', tips: Object.fromEntries([...document.querySelectorAll('button[data-action]')].map(b => [b.dataset.action, b.dataset.key ?? ''])), grid: !!terrain?.grid}})
         } else if (msg.type === 'historyWindow') {
             toggleHistory(msg.open ?? $('history').hidden)
         } else if (msg.type === 'gameView') {
@@ -3759,7 +3818,7 @@
             vscode.postMessage({type: 'cameraAt', cameraAt: {position: [...camera.position], distance: camera.distance, horizontal: camera.horizontal, vertical: camera.vertical}})
         } else if (msg.type === 'key') {
             // A key held for a while; where the camera is then: for the tests.
-            const key = {key: msg.key, code: msg.code ?? msg.key, bubbles: true}
+            const key = {key: msg.key, code: msg.code ?? msg.key, bubbles: true, cancelable: true, ctrlKey: !!msg.ctrl, shiftKey: !!msg.shift, altKey: !!msg.alt}
             canvas.dispatchEvent(new KeyboardEvent('keydown', key))
             setTimeout(() => {
                 window.dispatchEvent(new KeyboardEvent('keyup', key))
@@ -3822,7 +3881,7 @@
             const on = msg.on ? document.querySelector(msg.on) : canvas
             const r = on.getBoundingClientRect()
             for (const [event, x, y] of msg.events) {
-                on.dispatchEvent(new MouseEvent(event, {clientX: r.left + (x + 1) / 2 * r.width, clientY: r.top + (1 - y) / 2 * r.height, buttons: event === 'mouseup' ? 0 : 1, altKey: !!msg.alt, shiftKey: !!msg.shift, bubbles: true, cancelable: true}))
+                on.dispatchEvent(new MouseEvent(event, {clientX: r.left + (x + 1) / 2 * r.width, clientY: r.top + (1 - y) / 2 * r.height, buttons: msg.buttons ?? (event === 'mouseup' ? 0 : 1), altKey: !!msg.alt, shiftKey: !!msg.shift, bubbles: true, cancelable: true}))
             }
         } else if (msg.type === 'handles') {
             // Where the frame's handles are (-1 to 1, y up), what's said beside the mouse: for the tests.
@@ -3844,8 +3903,8 @@
             const [fx, fy] = msg.from ?? [0, 0]
             const from = camera.ray(fx, fy, r.width / r.height)
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.groupMove(true, picks(), from.origin, from.dir, meets(msg.close)))
-            send(encode.groupMove(false, picks(), origin, dir, meets(msg.close)))
+            send(encode.groupMove(true, picks(), from.origin, from.dir, meets(msg.close), !!msg.snap))
+            send(encode.groupMove(false, picks(), origin, dir, meets(msg.close), !!msg.snap))
             send(encode.strokeEnd())
         } else if (msg.type === 'group') {
             // A group's button pressed (`action`: new, add, remove, select, rename, delete; `group` its index), as the mouse would: for the tests.
@@ -4212,5 +4271,7 @@
         say('Can\'t draw', `The terrain's shaders don't compile here:\n${shaderError}`)
         vscode.postMessage({type: 'error', message: shaderError})
     }
+    sayKeys()
+    keyList.render()
     send(encode.hello())
 })()

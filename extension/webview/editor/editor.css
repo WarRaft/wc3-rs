@@ -282,6 +282,11 @@ button:hover {
 .handles .handle-knob { fill: rgb(255, 210, 80); }
 .handles .handle.x { fill: rgb(255, 95, 95); }
 .handles .handle.y { fill: rgb(105, 220, 105); }
+/* (Dark round it: over snow too.) */
+.handles .handle-stem {
+    stroke: rgb(105, 160, 255);
+    stroke-width: 2;
+}
 .handles .handle.z { fill: rgb(105, 160, 255); }
 .handles .hot.handle,
 .handles .hot.handle-knob {
@@ -1978,6 +1983,93 @@ kbd {
 .group-name-input {
     flex: 1;
     min-width: 0;
+}
+/* The keys to change (keys.js), the controls' window's other page. */
+.help-pages {
+    display: flex;
+    gap: 4px;
+}
+.help-pages button:not(.on) {
+    background: var(--vscode-button-secondaryBackground, #3a3d41);
+    color: var(--vscode-button-secondaryForeground, #ccc);
+}
+.help-keys[hidden],
+.key-changes[hidden] {
+    display: none;
+}
+.key-changes {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    height: calc(100vh - 130px);
+}
+.key-head {
+    display: flex;
+    gap: 8px;
+}
+.key-search {
+    flex: 1;
+    min-width: 0;
+    padding: 3px 6px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #454545));
+    font: inherit;
+}
+.key-rows {
+    flex: 1;
+    overflow: auto;
+}
+.key-part {
+    padding: 8px 0 2px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, #454545));
+}
+.key-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-height: 26px;
+    padding: 1px 4px;
+}
+.key-row:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+.key-name {
+    flex: 1;
+}
+.key-one {
+    display: inline-flex;
+}
+.key-rows button {
+    padding: 2px 6px;
+}
+.key-rows .key-cap {
+    border: 1px solid var(--vscode-keybindingLabel-border, #555);
+    border-radius: 3px;
+    background: var(--vscode-keybindingLabel-background, rgba(128, 128, 128, .17));
+    color: var(--vscode-keybindingLabel-foreground, inherit);
+}
+.key-rows .key-cap.waits {
+    border-color: var(--vscode-focusBorder);
+}
+.key-rows .key-cap.twice {
+    border-color: var(--vscode-editorWarning-foreground, #cca700);
+}
+.key-rows .key-op {
+    background: none;
+    color: var(--vscode-descriptionForeground);
+}
+.key-rows .key-op:hover {
+    color: var(--vscode-foreground);
+}
+.key-taken {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    color: var(--vscode-editorWarning-foreground, #cca700);
 }
 .help-keys .help-part {
     grid-column: 1 / -1;

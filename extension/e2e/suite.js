@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['objects-fold']
+const CURRENT = ['objects-fold', 'keys', 'lift-and-grid']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -107,14 +107,14 @@ async function steps(only) {
             await until(() => we.tool === 'texture', 'the texture brush')
             look(16, 10, 22, -1.2)
             await sleep(500)
-            const keys = require(path.join(__dirname, '..', 'package.json')).contributes.keybindings.filter(k => k.command === 'wc3.editor.key' && k.args.what === 'size')
-            check(keys.map(k => `${k.key} ${k.args.value}`).join() === 'ctrl+1 1,ctrl+2 2,ctrl+3 3,ctrl+4 5,ctrl+5 8,ctrl+6 12', 'Ctrl+1 to 6: the six sizes')
+            const keys = require(path.join(__dirname, '..', 'package.json')).contributes.keybindings.filter(k => k.command === 'wc3.editor.key' && /^Ctrl\+\d$/.test(k.args.key))
+            check(keys.map(k => k.key).join() === 'ctrl+1,ctrl+2,ctrl+3,ctrl+4,ctrl+5,ctrl+6', 'Ctrl+1 to 6: the six sizes')
             for (const k of [keys[0], keys[4], keys[5]]) {
                 await vscode.commands.executeCommand('wc3.editor.key', k.args)
                 await sleep(300)
                 page({type: 'hover', x: 0.03, y: -0.1})
                 await sleep(500)
-                await shot(`brush-${k.args.value}`)
+                await shot(`brush-${k.args.key}`)
             }
         }},
         {name: 'mask-brush', editor: true, run: async () => {
@@ -212,13 +212,13 @@ async function steps(only) {
             await sleep(1500)
             await until(() => { page({type: 'drawnKinds'}); return we.drawnKinds?.drawn > 0 }, `things drawn: ${JSON.stringify(we.drawnKinds)}`)
             const all = we.drawnKinds.drawn
-            await key({what: 'layer', value: 'units'})
+            await key({key: 'Ctrl+U'})
             await until(() => we.drawnKinds?.units === false, 'Ctrl+U: units hidden')
             const noUnits = we.drawnKinds.drawn
-            await key({what: 'layer', value: 'doodads'})
+            await key({key: 'Ctrl+D'})
             await until(() => we.drawnKinds?.doodads === false, 'Ctrl+D: doodads hidden')
             const noDoodads = we.drawnKinds.drawn
-            await key({what: 'layer', value: 'destructableModels'})
+            await key({key: 'O'})
             await until(() => we.drawnKinds?.destructables === false, 'O: destructables hidden')
             const none = we.drawnKinds.drawn
             log(`  drawn: ${all}, units hidden ${noUnits}, doodads too ${noDoodads}, destructables too ${none}`)
@@ -236,14 +236,14 @@ async function steps(only) {
             check(!we.picked || !/\d+ (things|doodads|units)/.test(we.picked), `none picked: ${we.picked}`)
             // Placing a doodad shows them again.
             page({type: 'tool', tool: 'place'})
-            await key({what: 'tool', value: 'select'})
+            await key({key: 'Space'})
             page({type: 'mouse', events: [['click', 0, 0]], on: '#tool-strip [data-tool="place"][data-kind="0"]'})
             await until(() => we.drawnKinds?.doodads === true, 'placing doodads shows them')
             // (Placing destructables, the tool's first kind here, may have shown them.)
             page({type: 'drawnKinds'})
             await sleep(300)
-            if (we.drawnKinds.destructables === false) await key({what: 'layer', value: 'destructableModels'})
-            if (we.drawnKinds.units === false) await key({what: 'layer', value: 'units'})
+            if (we.drawnKinds.destructables === false) await key({key: 'O'})
+            if (we.drawnKinds.units === false) await key({key: 'Ctrl+U'})
             await until(() => we.drawnKinds?.units === true && we.drawnKinds.drawn === all, `all drawn again: ${all} ${JSON.stringify(we.drawnKinds)}`)
             page({type: 'mouse', events: [['click', 0, 0]], on: '[data-show="pathing"]'})
             page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
@@ -275,7 +275,7 @@ async function steps(only) {
             await until(() => we.tool === 'select', 'Space: Select')
             key('KeyT')
             await until(() => we.tool === 'texture', 'T: the terrain\'s tool used last')
-            await vscode.commands.executeCommand('wc3.editor.key', {what: 'size', value: 5})
+            await vscode.commands.executeCommand('wc3.editor.key', {key: 'Ctrl+4'})
             await until(() => we.toolAt?.size === 5, 'Ctrl+4: size 5')
             check(true, 'D U R M T Space, Ctrl+4')
             // Saved: the texture brush, then Footman (by the object editor's right click).
@@ -1938,6 +1938,150 @@ async function steps(only) {
             check(['code_check', 'jass_rename', 'mpq_read', 'tool_help'].every(n => names.includes(n)), `${names.length} tools, code_check and tool_help among them`)
             const read = list.result.tools.find(t => t.name === 'mpq_read')
             check('path' in read.inputSchema.properties && !('archive' in read.inputSchema.properties), 'mpq_read takes path (parameters named alike)')
+        }},
+        {name: 'keys', editor: true, run: async () => {
+            log('The keys changed in the controls\' window: kept in the settings for every map, another\'s asked about, said in the tooltips; VS Code\'s own on them left alone')
+            const setting = () => vscode.workspace.getConfiguration('wc3').inspect('editor.keys').globalValue ?? {}
+            const page = m => we.panel.webview.postMessage(m)
+            let list = null
+            const hear = () => we.panel.webview.onDidReceiveMessage(m => { if (m.type === 'keyList') list = m.keyList })
+            hear()
+            const seen = async (more = {}) => {
+                list = null
+                page({type: 'keyList', ...more})
+                return await until(() => list, 'the keys\' list')
+            }
+            const press = async (code, held = {}) => {
+                page({type: 'key', key: code, code, ms: 1, ...held})
+                await sleep(400)
+            }
+            const click = async on => {
+                page({type: 'mouse', events: [['click', 0, 0]], on})
+                await sleep(300)
+            }
+            const row = id => `.key-row[data-action="${id}"]`
+            let l = await seen({open: true})
+            check(l.rows.grid.join() === 'G' && l.rows['tool.items'].length === 0 && l.tips['tool.doodads'] === 'D', `${Object.keys(l.rows).length} actions; Grid: G`)
+            await shot('keys')
+            // The grid to H: nobody's.
+            await click(`${row('grid')} .key-cap`)
+            await press('KeyH')
+            await until(() => setting().grid?.join() === 'H', `the setting: ${JSON.stringify(setting())}`)
+            // Items to D: the doodads', asked; taken.
+            await click(`${row('tool.items')} .key-add`)
+            await press('KeyD')
+            l = await seen()
+            check(/^D is “Doodads”/.test(l.taken) && !setting()['tool.items'], `asked: ${l.taken}`)
+            await shot('keys-taken')
+            await click('.key-taken button')
+            await until(() => setting()['tool.items']?.join() === 'D' && setting()['tool.doodads']?.length === 0, `taken: ${JSON.stringify(setting())}`)
+            l = await seen()
+            check(l.tips['tool.items'] === 'D' && l.tips['tool.doodads'] === '', 'the tooltips say it')
+            // A key VS Code has (the side bar's): the page's alone.
+            await click(`${row('window.map')} .key-add`)
+            await press('KeyB', {ctrl: true})
+            await until(() => setting()['window.map']?.join() === 'Ctrl+B', 'Map: Ctrl+B')
+            await shot('keys-changed')
+            await seen({open: false})
+            await press('KeyD')
+            await until(() => we.tool === 'place' && we.toolAt?.kind === 3, 'D: items')
+            await press('KeyG')
+            check(!(await seen()).grid, 'G: nothing now')
+            await press('KeyH')
+            check((await seen()).grid, 'H: the grid')
+            await press('KeyH')
+            await press('KeyB', {ctrl: true})
+            await shot('ctrl-b')
+            await press('KeyB', {ctrl: true})
+            // The same press by the page and by VS Code's command: once.
+            const drawn = () => { page({type: 'drawnKinds'}); return we.drawnKinds?.units }
+            const units = drawn()
+            await press('KeyU', {ctrl: true})
+            await until(() => drawn() === !units, 'Ctrl+U once')
+            await sleep(700)
+            check(drawn() === !units, 'and no more')
+            await vscode.commands.executeCommand('wc3.editor.key', {key: 'Ctrl+U'})
+            await until(() => drawn() === units, 'Ctrl+U by the command')
+            // Kept: the editor closed and opened again.
+            await close()
+            await open()
+            hear()
+            l = await seen({open: true})
+            check(l.rows.grid.join() === 'H' && l.rows['tool.items'].join() === 'D', 'kept, the editor opened again')
+            await click(`${row('grid')} .key-back`)
+            await until(() => !setting().grid, 'the grid\'s back')
+            await click('.key-all')
+            await click('.key-all')
+            await until(() => !Object.keys(setting()).length, 'all as they were')
+            check((await seen()).rows.grid.join() === 'G', 'Grid: G')
+            await seen({open: false})
+        }},
+        {name: 'lift-and-grid', editor: true, run: async () => {
+            log('A doodad raised by the arrow over its frame, by the keys; dragged with Shift: by the grid')
+            const page = m => we.panel.webview.postMessage(m)
+            let thing = null
+            let frame = null
+            we.panel.webview.onDidReceiveMessage(m => {
+                if (m.type === 'thing') thing = m.thing
+                if (m.type === 'handles') frame = m
+            })
+            const field = k => new Map(thing?.fields ?? []).get(k)
+            const handles = async () => {
+                await sleep(400)
+                frame = null
+                page({type: 'handles'})
+                return await until(() => frame, 'the frame')
+            }
+            const drag = async (from, to, more = {}, between = async () => {}) => {
+                const mouse = events => page({type: 'mouse', events, ...more})
+                mouse([['mousemove', ...from]])
+                await sleep(100)
+                mouse([['mousedown', ...from], ['mousemove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2]])
+                await sleep(300)
+                mouse([['mousemove', ...to]])
+                await sleep(400)
+                await between()
+                mouse([['mouseup', ...to], ['click', ...to]])
+                await sleep(500)
+            }
+            page({type: 'look', world: true, x: 0, y: 0, distance: 10, horizontal: 0, vertical: -0.8})
+            page({type: 'place', kind: 0, id: 'CPms', x: 0, y: 0})
+            await sleep(700)
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {selection: true}})
+            page({type: 'click', x: 0, y: 0.03})
+            await until(() => field('scale_x') === 1, 'a doodad picked')
+            const was = {x: field('x'), y: field('y'), z: field('z')}
+            let f = await handles()
+            check(f.handles.places.lift && f.handles.places['z+'] && f.handles.places.lift[1] > f.handles.places['z+'][1], 'the arrow over the top')
+            page({type: 'mouse', buttons: 0, events: [['mousemove', ...f.handles.places.lift]]})
+            f = await handles()
+            check(/Height \(Z\)/.test(f.said), `the mouse over it: "${f.said}"`)
+            await shot('lift')
+            const at = f.handles.places.lift
+            let said = ''
+            await drag(at, [at[0], at[1] + 0.2], {}, async () => {
+                said = (await handles()).said
+                await shot('lifted')
+            })
+            check(field('z') > was.z + 10 && field('x') === was.x && field('scale_z') === 1, `raised ("${said}"): z ${was.z} to ${field('z')}`)
+            check(said.includes(`Z ${Math.round(field('z'))} `), 'the height said is the thing\'s')
+            page({type: 'button', id: 'undo'})
+            await until(() => Math.abs(field('z') - was.z) < 0.01, 'one undo')
+            await drag(at, [at[0], at[1] + 0.2], {shift: true})
+            check(Math.abs((field('z') - was.z) / 16 - Math.round((field('z') - was.z) / 16)) < 0.01 && field('z') > was.z, `with Shift by 16: +${field('z') - was.z}`)
+            page({type: 'button', id: 'undo'})
+            await until(() => Math.abs(field('z') - was.z) < 0.01, 'undone')
+            page({type: 'key', key: 'PageUp', code: 'PageUp', ms: 1, shift: true})
+            await until(() => Math.abs(field('z') - was.z - 16) < 0.01, `Shift+Page Up: ${field('z')}`)
+            page({type: 'key', key: 'PageDown', code: 'PageDown', ms: 1, shift: true})
+            await until(() => Math.abs(field('z') - was.z) < 0.01, `Shift+Page Down: ${field('z')}`)
+            // Dragged by the grid, from the thing itself with Shift held.
+            await drag([0, 0.03], [0.13, 0.17], {shift: true})
+            check(field('x') !== was.x && field('x') % 64 === 0 && field('y') % 64 === 0, `with Shift on the grid: ${was.x}, ${was.y} to ${field('x')}, ${field('y')}`)
+            await shot('on-grid')
+            for (let i = 0; i < 4; i++) page({type: 'button', id: 'undo'})
+            await sleep(500)
         }},
         {name: 'objects-fold', editor: true, run: async () => {
             log("The object editor's categories closed and opened by their heads, kept as the map is closed and opened again")

@@ -1297,10 +1297,18 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
     s.move_thing(0, 0, [0.5, 0.5, g + 1.5], slant, true);
     s.stroke_end();
     assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (64.0, 64.0));
-    s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down, Meet::Blocked);
-    s.group_move(false, &[(0, 0)], [1.25, 0.5, 10.0], down, Meet::Blocked);
+    s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down, Meet::Blocked, false);
+    s.group_move(false, &[(0, 0)], [1.25, 0.5, 10.0], down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!((over(&s, 0).0.round(), over(&s, 0).1), (96.0, 64.0));
+    // By the grid: from 96 by -0.4 of a tile, 45, to 64; by -0.8, -6, to 0.
+    for (x, to) in [(0.6, 64.0), (0.2, 0.0)] {
+        s.group_move(true, &[(0, 0)], [1.0, 0.5, 10.0], down, Meet::Close, true);
+        s.group_move(false, &[(0, 0)], [x, 0.5, 10.0], down, Meet::Close, true);
+        s.stroke_end();
+        assert_eq!(over(&s, 0), (to, 64.0));
+        s.undo(false);
+    }
     s.copy(&[(0, 0)]);
     s.paste([1.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
@@ -1345,8 +1353,8 @@ fn doodads_with_heights_go_together_and_are_put_on_the_ground_again() {
     assert!((stone.0.z - ground(&s, 5)).abs() < 0.5);
     // Moved together: the same.
     let house = [(0, 3), (0, 4)];
-    s.group_move(true, &house, [20.0, 20.0, 10.0], down, Meet::Blocked);
-    s.group_move(false, &house, [21.0, 20.0, 10.0], down, Meet::Blocked);
+    s.group_move(true, &house, [20.0, 20.0, 10.0], down, Meet::Blocked, false);
+    s.group_move(false, &house, [21.0, 20.0, 10.0], down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!((at(&s, 4).0.z - at(&s, 3).0.z).round(), 96.0);
     // Raised by a number: from where it stands, fixed.
@@ -1488,8 +1496,8 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     s.paste([1.75, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!(over(&s, 4), (96.0, 0.0));
     // The step and the carpet on it, together: as they were.
-    s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down, Meet::Blocked);
-    s.group_move(false, &[(0, 0), (0, 1)], [1.5, 0.5, 10.0], down, Meet::Blocked);
+    s.group_move(true, &[(0, 0), (0, 1)], [1.0, 0.5, 10.0], down, Meet::Blocked, false);
+    s.group_move(false, &[(0, 0), (0, 1)], [1.5, 0.5, 10.0], down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!((over(&s, 0), over(&s, 1)), ((64.0, 0.0), (64.0, 64.0)));
     // A step onto a step: along the ground.
@@ -1574,9 +1582,9 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
         (d.iter().map(|d| (d.placement.x, d.placement.angle)).collect::<Vec<_>>(), u.iter().map(|u| (u.placement.x, u.placement.angle)).collect::<Vec<_>>())
     };
     // Dragged half a cell, then a cell: both a cell right; one undo.
-    s.group_move(true, &both, [1.0, 0.5, 10.0], down, Meet::Blocked);
-    s.group_move(false, &both, [1.5, 0.5, 10.0], down, Meet::Blocked);
-    s.group_move(false, &both, [2.0, 0.5, 10.0], down, Meet::Blocked);
+    s.group_move(true, &both, [1.0, 0.5, 10.0], down, Meet::Blocked, false);
+    s.group_move(false, &both, [1.5, 0.5, 10.0], down, Meet::Blocked, false);
+    s.group_move(false, &both, [2.0, 0.5, 10.0], down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!(at(&s), (vec![(128.0, 270f32.to_radians())], vec![(256.0, 270f32.to_radians())]));
     s.undo(false);
@@ -1987,12 +1995,12 @@ fn buildings_on_the_grid_and_not_on_each_other() {
     // Dragged with the footman over the first house: they stay where there
     // last was room, and past it go on; the footman as far as the house.
     let both = [(1, n as u32), (1, n as u32 + 1)];
-    s.group_move(true, &both, ray(128.0, -64.0), down, Meet::Blocked);
-    s.group_move(false, &both, ray(200.0, -64.0), down, Meet::Blocked);
+    s.group_move(true, &both, ray(128.0, -64.0), down, Meet::Blocked, false);
+    s.group_move(false, &both, ray(200.0, -64.0), down, Meet::Blocked, false);
     assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
-    assert!(said(&s.group_move(false, &both, ray(60.0, -64.0), down, Meet::Blocked)).contains("building is in the way"));
+    assert!(said(&s.group_move(false, &both, ray(60.0, -64.0), down, Meet::Blocked, false)).contains("building is in the way"));
     assert_eq!(at(&s)[n..], [(192.0, -64.0), (365.0, 7.0)]);
-    s.group_move(false, &both, ray(128.0, 70.0), down, Meet::Blocked);
+    s.group_move(false, &both, ray(128.0, 70.0), down, Meet::Blocked, false);
     assert_eq!(at(&s)[n..], [(128.0, 64.0), (301.0, 135.0)]);
     s.stroke_end();
     s.undo(false);
@@ -2039,8 +2047,8 @@ fn a_start_location_put_moved_and_the_players_start_with_it() {
     s.undo(true);
     assert_eq!((starts(&s).len(), players(&s).len()), (2, 2));
     // Dragged: the player starts there, once undone where it did.
-    s.group_move(true, &[(1, 1)], ray(-640.0, 128.0), down, Meet::Blocked);
-    s.group_move(false, &[(1, 1)], ray(-512.0, 128.0), down, Meet::Blocked);
+    s.group_move(true, &[(1, 1)], ray(-640.0, 128.0), down, Meet::Blocked, false);
+    s.group_move(false, &[(1, 1)], ray(-512.0, 128.0), down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!(players(&s)[1], (2, -512.0, 128.0));
     s.undo(false);
@@ -2155,8 +2163,8 @@ fn destructables_are_always_on_the_grid() {
     assert_eq!(s.placed.doodads.as_ref().unwrap().specials.iter().map(|s| (s.x, s.y)).collect::<Vec<_>>(), [(11, 8), (12, 7)]);
     // Dragged: the wall by the grid, the flower anywhere.
     for (i, x) in [(0, 10.0), (1, 210.0)] {
-        s.group_move(true, &[(0, i)], ray(x, 40.0), down, Meet::Blocked);
-        s.group_move(false, &[(0, i)], ray(x + 50.0, 45.0), down, Meet::Blocked);
+        s.group_move(true, &[(0, i)], ray(x, 40.0), down, Meet::Blocked, false);
+        s.group_move(false, &[(0, i)], ray(x + 50.0, 45.0), down, Meet::Blocked, false);
         s.stroke_end();
     }
     assert_eq!(at(&s)[..2], [(64.0, 64.0), (260.0, 45.0)]);
@@ -2217,12 +2225,12 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     assert_eq!(at(&s)[5], (64.0, 0.0));
     // It stays there, on the trees: only moved is it asked, with those it
     // stands on; its height set and undone.
-    s.group_move(true, &[(0, 5)], ray(64.0, 0.0), down, Meet::Blocked);
-    assert!(said(&s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, Meet::Blocked)).contains("in the way"));
+    s.group_move(true, &[(0, 5)], ray(64.0, 0.0), down, Meet::Blocked, false);
+    assert!(said(&s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, Meet::Blocked, false)).contains("in the way"));
     assert_eq!(at(&s)[5], (64.0, 0.0));
-    s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, Meet::Close);
+    s.group_move(false, &[(0, 5)], ray(-64.0, 0.0), down, Meet::Close, false);
     assert_eq!(at(&s)[5], (-64.0, 0.0));
-    s.group_move(false, &[(0, 5)], ray(300.0, 0.0), down, Meet::Blocked);
+    s.group_move(false, &[(0, 5)], ray(300.0, 0.0), down, Meet::Blocked, false);
     s.stroke_end();
     assert_eq!(at(&s)[5], (320.0, 0.0));
     // Pasted onto others: the same.
@@ -2250,8 +2258,8 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     s.paste(ray(0.0, 0.0), down, Meet::Ignored, 0.0);
     assert_eq!(at(&s)[7], (0.0, 0.0));
     s.undo(false);
-    s.group_move(true, &[(0, 5)], ray(320.0, 0.0), down, Meet::Ignored);
-    s.group_move(false, &[(0, 5)], ray(0.0, 0.0), down, Meet::Ignored);
+    s.group_move(true, &[(0, 5)], ray(320.0, 0.0), down, Meet::Ignored, false);
+    s.group_move(false, &[(0, 5)], ray(0.0, 0.0), down, Meet::Ignored, false);
     s.stroke_end();
     assert_eq!(at(&s)[5], (0.0, 0.0));
     s.undo(false);

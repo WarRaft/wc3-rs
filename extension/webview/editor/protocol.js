@@ -453,13 +453,14 @@ const EditorProtocol = (() => {
             writeThings(w, things)
             return w.frame(KIND.COPY)
         },
-        /** Things moved together by a drag: as far as the ray's point from where its first met the ground. */
-        groupMove(start, things, origin, dir, meet) {
+        /** Things moved together by a drag: as far as the ray's point from where its first met the ground; `snap`: by the grid. */
+        groupMove(start, things, origin, dir, meet, snap = false) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             writeThings(w, things)
             for (const v of [...origin, ...dir]) w.f32(v)
             w.u8(meet)
+            w.u8(snap ? 1 : 0)
             return w.frame(KIND.GROUP_MOVE)
         },
         /**

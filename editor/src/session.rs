@@ -147,12 +147,21 @@ fn doodads_of(things: &[(u8, u32)]) -> Vec<u32> {
     things.iter().filter(|t| t.0 == 0).map(|t| t.1).collect()
 }
 
+/// The step things are dragged by with Shift: half a tile (the grid's lines and its tiles' middles).
+const SNAP: f32 = 64.0;
+
 /// Where things `from` there go, moved by `by`: what has a footprint on the
 /// grid; the rest as far as the first of those went, so that they stay
-/// together.
-fn on_grid(t: &w3e_rs::Terrain, prints: &[Option<crate::pathing::Footprint>], from: &[(f32, f32)], by: (f32, f32)) -> Vec<(f32, f32)> {
+/// together. None of them with one: by `step`, the first to a multiple of it.
+fn on_grid(t: &w3e_rs::Terrain, prints: &[Option<crate::pathing::Footprint>], from: &[(f32, f32)], by: (f32, f32), step: Option<f32>) -> Vec<(f32, f32)> {
     let snapped = |f: &crate::pathing::Footprint, (x, y): (f32, f32)| f.snap(t, x + by.0, y + by.1);
-    let free = prints.iter().zip(from).find_map(|(f, &at)| f.as_ref().map(|f| snapped(f, at)).map(|(x, y)| (x - at.0, y - at.1))).unwrap_or(by);
+    let free = prints.iter().zip(from).find_map(|(f, &at)| f.as_ref().map(|f| snapped(f, at)).map(|(x, y)| (x - at.0, y - at.1))).unwrap_or_else(|| match (step, from.first()) {
+        (Some(step), Some(at)) => {
+            let to = |at: f32, by: f32| ((at + by) / step).round() * step - at;
+            (to(at.0, by.0), to(at.1, by.1))
+        }
+        _ => by,
+    });
     prints.iter().zip(from).map(|(f, &at)| f.as_ref().map_or((at.0 + free.0, at.1 + free.1), |f| snapped(f, at))).collect()
 }
 
@@ -4069,7 +4078,7 @@ impl Session {
             .collect();
         let prints: Vec<_> = was.iter().map(|(file, id, angle, ..)| self.footprint(*file, id, *angle)).collect();
         let from: Vec<(f32, f32)> = was.iter().map(|w| (w.3, w.4)).collect();
-        let to = on_grid(&self.terrain, &prints, &from, (x - mx, y - my));
+        let to = on_grid(&self.terrain, &prints, &from, (x - mx, y - my), None);
         if prints.iter().any(Option::is_some) {
             let room = self.room(&[]);
             if let Some(why) = prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, meet)) {
@@ -4332,8 +4341,9 @@ impl Session {
     /// footprint goes on the grid, the rest as far as the first of those
     /// ([`on_grid`]); where one has no room (`meet`: how it's asked) they stay
     /// where they last had it: moved less than the grid, that's where they
-    /// were, on others or not. One undo for the drag.
-    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet) -> Vec<ServerMsg> {
+    /// were, on others or not. `snap`: things without a footprint by steps
+    /// of [`SNAP`]. One undo for the drag.
+    pub fn group_move(&mut self, start: bool, things: &[(u8, u32)], origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet, snap: bool) -> Vec<ServerMsg> {
         // With a doodad among them, over what doodads lie on.
         let without = doodads_of(things);
         let on = if without.is_empty() { On::Platform } else { On::Surface(&without) };
@@ -4364,7 +4374,7 @@ impl Session {
         let mut to = from.clone();
         let mut said = String::new();
         if let Some((prints, room)) = &self.group_room {
-            to = on_grid(&self.terrain, prints, &from, (x - fx, y - fy));
+            to = on_grid(&self.terrain, prints, &from, (x - fx, y - fy), snap.then_some(SNAP));
             let why = room.as_ref().and_then(|room| prints.iter().zip(&to).find_map(|(f, (x, y))| room.blocked(&self.terrain, f.as_ref()?, *x, *y, meet)));
             if let Some(why) = why {
                 if !start {
