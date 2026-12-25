@@ -675,24 +675,69 @@ fn a_maps_own_angelscript_is_kept_with_its_includes() {
     put("root/Scripts/Hero.as", b"#include \"Base.as\"\n");
     put("root/Scripts/Base.as", b"void Base() { }\n");
     put("root/Scripts/war3map.as", b"void Copy() { }\n");
-    put("wc3.bni", b"[map]\nroot=root\n[build]\n");
+    put("wc3.bni", b"[map]\nroot=root\n[build]\nscript=as\n");
     let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
     assert_eq!((b.script.as_str(), b.script_lines), ("war3map.as", 3));
     assert!(b.notes.iter().any(|n| n.contains("with the 3 files it includes")) && b.notes.iter().any(|n| n.contains("doesn't include them: Scripts\\war3map.as")), "{:?}", b.notes);
     let has = |n: &str| storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(n);
     assert!(["war3map.as", "core.as", "Scripts\\Hero.as", "Scripts\\Base.as"].iter().all(|n| has(n)));
     assert!(!has("war3map.j") && !has("Scripts\\war3map.as"));
-    // The project's code beside it can't get in: said.
-    put("src/a.j", b"function A takes nothing returns nothing\nendfunction\n");
-    put("wc3.bni", b"[map]\nroot=root\n[code]\nsources=src\n[build]\nscript=as\n");
-    assert!(build_at(root, None).unwrap_err()[0].contains("a map runs one script"));
     put("wc3.bni", b"[map]\nroot=root\n[build]\nscript=as\n");
     std::fs::remove_file(root.join("root/Scripts/Base.as")).unwrap();
-    assert_eq!(build_at(root, None).unwrap_err(), ["Scripts\\Hero.as:1: #include \"Base.as\": no such file in the map's roots"]);
+    assert_eq!(build_at(root, None).unwrap_err(), ["Scripts\\Hero.as:1: #include \"Base.as\": no such file in the project's sources or the map's roots"]);
     // No script to include them: nothing would run.
     std::fs::remove_file(root.join("root/war3map.as")).unwrap();
     std::fs::remove_file(root.join("root/Scripts/war3map.as")).unwrap();
     assert!(build_at(root, None).unwrap_err()[0].contains("no war3map.as"));
+}
+
+/// One place for code: JASS and AngelScript in `[code] sources=`, the
+/// first made into war3map.j, the second put in with its includes.
+#[test]
+fn angelscript_of_the_sources_beside_the_jass_made() {
+    let tmp = crate::project::tests::TempDir::new("as-sources");
+    let root = &tmp.0;
+    let put = |name: &str, bytes: &[u8]| {
+        let p = root.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    };
+    put("root/war3map.w3i", &w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap());
+    put("root/Scripts/Old.as", b"void Old() { }\n");
+    put("src/war3map.as", b"#include \"scripts\\\\hero.as\"\n#include \"Scripts\\\\Old.as\"\nvoid main() { }\n");
+    put("src/Scripts/Hero.as", b"void Hero() { }\n");
+    put("src/Unused.as", b"void Unused() { }\n");
+    put("src/skip/Skipped.as", b"void Skipped() { }\n");
+    put("src/a.j", b"function A takes nothing returns nothing\nendfunction\n");
+    put("wc3.bni", b"[map]\nroot=root\n[code]\nsources=src\nexclude=src/skip\n[build]\nscript=j\n");
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(b.script, "war3map.j");
+    let map = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    assert!(String::from_utf8(map.read_file("war3map.j").unwrap()).unwrap().contains("function A "));
+    assert!(["war3map.as", "Scripts\\Hero.as", "Scripts\\Old.as"].iter().all(|n| map.has_file(n)));
+    assert!(["Unused.as", "skip\\Skipped.as", "a.j"].iter().all(|n| !map.has_file(n)));
+    assert!(b.notes.iter().any(|n| n.ends_with("doesn't include them: Unused.as")), "{:?}", b.notes);
+    // The part a build makes is the editor's to show, too.
+    let project = crate::project::load(root, &std::fs::read_to_string(root.join("wc3.bni")).unwrap()).0;
+    assert!(super::map_part(&project, true, None).unwrap().is_some());
+    // One script: what's made of the JASS and the author's, which calls it.
+    put("root/Scripts/common.j", b"type agent extends handle\ntype unit extends agent\n");
+    put("root/Scripts/Blizzard.j", b"function InitBlizzard takes nothing returns nothing\nendfunction\n");
+    put("src/war3map.as", b"#include \"Scripts\\\\Hero.as\"\nint Two = A(1);\nvoid main() { Hero(); }\nvoid config() { }\nclass C { void main() { } }\n");
+    put("src/a.j", b"function A takes integer i returns integer\nreturn i + 1\nendfunction\nfunction Unused takes nothing returns nothing\nendfunction\n");
+    put("wc3.bni", b"[map]\nroot=root\n[code]\nsources=src/**/*.as,src/a.j\n[build]\nscript=as\nuglify=1\ndead_code=1\n");
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    let map = storm_rs::archive::MpqArchive::open(&b.out).unwrap();
+    let read = |n: &str| String::from_utf8(map.read_file(n).unwrap()).unwrap();
+    assert!(b.script == "war3map.as" && !map.has_file("war3map.j") && map.has_file("Scripts\\Hero.as"));
+    let made = read("war3map.as");
+    assert!(made.starts_with(wc3_build::angelscript::MADE) && made.contains("\n#include \"war3map.own.as\"\n"), "{made}");
+    assert!(made.contains("int A(int ") && !made.contains("Unused"), "{made}");
+    assert!(made.ends_with("\nvoid main() {\n    wcb__made_main();\n    wcb__own_main();\n}\n\nvoid config() {\n    wcb__made_config();\n    wcb__own_config();\n}\n"), "{made}");
+    let own = read("war3map.own.as");
+    assert!(own.contains("\nvoid wcb__own_main() { Hero(); }\nvoid wcb__own_config() { }\nclass C { void main() { } }"), "{own}");
+    put("wc3.bni", b"[map]\nroot=root\n[code]\nsources=src\n[build]\nscript=lua\n");
+    assert!(build_at(root, None).unwrap_err()[0].contains("the project has code in AngelScript"));
 }
 
 /// An empty `war3map.wtg` and a `war3map.j` with its author's functions:

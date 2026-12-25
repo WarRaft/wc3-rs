@@ -1864,6 +1864,45 @@ fn angelscript_built_by_its_compiler() {
     assert!(a.iter().any(|(line, m)| *line == 2 && m.contains("GetUnitX")), "{a:?}");
 }
 
+/// AngelScript in `[code] sources=`, apart from the root: the same script,
+/// its includes linked and checked.
+#[test]
+fn angelscript_of_the_sources_is_the_maps() {
+    let tmp = project("ws-as-sources", &[
+        ("wc3.bni", "[map]\nroot=root\n[code]\nsources=src\n[as]\nnatives=common.j\n"),
+        ("root/common.j", "type agent extends handle\ntype unit extends agent\nnative GetUnitX takes unit u returns real\n"),
+        ("src/war3map.as", "#include \"as\\\\a.as\"\nvoid main() { }\n"),
+        ("src/AS/a.as", "void f() {\n    unit u = nil;\n    float x = Jass::GetUnitX(u);\n    int y = missing;\n}\n"),
+    ]);
+    let mut ws = init(&tmp.0);
+    let a = path_id(&tmp.0.join("src/AS/a.as"));
+    let compiler = |ws: &mut Workspace| -> Vec<u32> {
+        let mut found = Vec::new();
+        for m in ws.take_reports_waiting() {
+            if let ServerMsg::File { id, diagnostics, .. } = m
+                && id == a
+            {
+                found = diagnostics.iter().filter(|d| d.rule == crate::angelscript::RULE).map(|d| d.range.start.line).collect();
+            }
+        }
+        found
+    };
+    assert_eq!(compiler(&mut ws), [3]);
+    // Its `#include`: a link to the file, case aside.
+    let links = crate::index::answer(&ws, crate::index::QueryKind::PathLinks, &path_id(&tmp.0.join("src/war3map.as")), crate::document::Position::new(0, 0), "").locations;
+    assert_eq!(links.iter().map(|l| l.id.clone()).collect::<Vec<_>>(), [a.clone()]);
+    // script=as: one script with what a build makes of the project's JASS.
+    std::fs::write(tmp.0.join("src/b.j"), "globals\ninteger Count = 0\nendglobals\nfunction Add takes integer i returns integer\nreturn i\nendfunction\n").unwrap();
+    std::fs::write(tmp.0.join("src/AS/a.as"), "void f() {\n    int x = Add(Count);\n    int y = missing;\n}\n").unwrap();
+    for (bni, lines) in [("[build]\nscript=as\n", vec![2]), ("[build]\nscript=j\n", vec![1, 2])] {
+        std::fs::write(tmp.0.join("wc3.bni"), format!("[map]\nroot=root\n[code]\nsources=src\n[as]\nnatives=common.j\n{bni}")).unwrap();
+        assert_eq!(compiler(&mut init(&tmp.0)), lines, "{bni}");
+    }
+    // The editor's text, not the disk's.
+    ws.open(a.clone(), Some(tmp.0.join("src/AS/a.as")), Language::AngelScript, 2, "void f() {\n    unit u = nil;\n}\n".into());
+    assert_eq!(compiler(&mut ws), Vec::<u32>::new());
+}
+
 /// The author's own map (UjAPI's example, beside the repo), a file open
 /// from inside it: `#include "acf.as"` a link to the map's file, the
 /// root's names from `Scripts\\` too.

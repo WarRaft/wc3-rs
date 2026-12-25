@@ -166,6 +166,11 @@ pub fn is_program() -> bool {
     OWN.get().is_some()
 }
 
+/// That program.
+pub fn program() -> Option<PathBuf> {
+    OWN.get().cloned()
+}
+
 /// The folder of the UjAPI this program has with it (its `UjAPI.mpq`: the
 /// natives' `common.j`), if it has.
 pub fn ujapi_folder() -> Option<PathBuf> {

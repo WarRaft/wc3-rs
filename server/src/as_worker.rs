@@ -249,6 +249,17 @@ fn check(
     }
 }
 
+/// `job` built now, waited for: in a process of its own when this is the
+/// program that has the worker, else in a thread.
+pub fn build_now(job: Job) -> Vec<as_cpp::Message> {
+    let mut workers = Workers::default();
+    if let Some(program) = crate::test_map::program() {
+        workers.set_spawn(Spawn::Process(program));
+    }
+    workers.submit(&Lookup::default(), job);
+    workers.wait().into_iter().flat_map(|d| d.messages).collect()
+}
+
 /// `job` built in the worker (one started when there's none): what the
 /// compiler said; none when the worker's gone.
 fn build(conn: &mut Option<Conn>, registered: &mut Option<u64>, spawn: &Spawn, child: &Mutex<Option<Child>>, key: u64, job: &Job) -> Option<Vec<as_cpp::Message>> {

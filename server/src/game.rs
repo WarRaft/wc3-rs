@@ -236,6 +236,8 @@ pub struct Lookup {
     /// The project's `.generated` folder (`project::GENERATED`): over
     /// the roots (what can be made is read from it alone).
     pub generated: Option<PathBuf>,
+    /// The project's AngelScript in `[code] sources=`, over the roots.
+    pub angelscript: crate::angelscript::Sources,
 }
 
 impl Lookup {
@@ -250,6 +252,7 @@ impl Lookup {
             icons: Some((project.root.clone(), project.icons.clone())),
             jvm: crate::jvm::wanted(project).then(|| project.root.clone()),
             generated: Some(project.root.join(crate::project::GENERATED)),
+            angelscript: crate::angelscript::Sources::of(project),
         }
     }
 
@@ -263,7 +266,7 @@ impl Lookup {
         // By the path, so it holds for a map the project names nowhere.
         let map = path.ancestors().skip(1).find(|a| crate::map::is_map_name(a));
         match map.filter(|m| !project.roots.iter().any(|r| r == m)) {
-            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None, jvm: crate::jvm::wanted(project).then(|| project.root.clone()), generated: None },
+            Some(map) => Lookup { game: project.game.clone(), roots: vec![map.to_path_buf()], hd: project.hd, de: project.de, locale: project.locale.clone(), icons: None, jvm: crate::jvm::wanted(project).then(|| project.root.clone()), generated: None, angelscript: Default::default() },
             None => Lookup::of(project),
         }
     }
@@ -304,6 +307,9 @@ impl Lookup {
             if let Err(e) = game.layers.push(root) {
                 errors.push(e);
             }
+        }
+        if self.angelscript != Default::default() {
+            game.layers.push_store(Box::new(self.angelscript.clone()));
         }
         if let Some(g) = self.generated.as_ref().filter(|g| g.is_dir())
             && let Err(e) = game.layers.push(g)

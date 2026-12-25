@@ -608,12 +608,12 @@ uglify=1
 |---|---|---|---|
 | `[project]` | `game` | a path a line (absolute or project-relative) | a game folder; each over the ones before (a custom `Scripts/common.j` …) |
 | `[reforged]` | `hd`, `de`, `locale` | 1/0, 1/0, four letters | a Reforged game folder's HD files, 2.0's Definitive graphics in HD's place, its locale (`ruRU`; the installed one by default): no other game has them, so they have a section of their own |
-| `[code]` | `sources` | masks, comma-separated | the project's code; a plain path is a mask (`src`, `.`, `**/*.j`); may point outside (`../shared`) |
+| `[code]` | `sources` | masks, comma-separated | the project's code, in every language; a plain path is a mask (`src`, `.`, `**/*.j`); may point outside (`../shared`). AngelScript: `src/war3map.as` is the map's `war3map.as`, `src/Scripts/a.as` its `Scripts\a.as` ([rules](#rules-of-the-map-built)) |
 | `[code]` | `exclude` | masks | not code even inside `sources`; wins over it; roots untouched |
 | `[map]` | `root` | a path a line: a folder, a map, or a file (a layer of itself: a `(listfile)`) | a layer whose top is the map's; each over the ones before |
 | `[build]` | `name` | unique | a build ([Building a map](#building-a-map)); one unnamed is the default (`build/map.w3x`) |
 | `[build]` | `out` | project-relative | the map written; `build/<name>.w3x` without it; never inside a root or `sources` (error) |
-| `[build]` | `script` | `j` (default), `lua`, `as`, `jvm` | what's in the map's root, `war3map.<it>` ([Outputs](#outputs)); a map's own `war3map.as` in a root is kept whatever this is |
+| `[build]` | `script` | `j` (default), `lua`, `as`, `jvm` | what's in the map's root, `war3map.<it>` ([Outputs](#outputs)); with your own `war3map.as`: `as` makes one script of both, `j` a `war3map.j` beside it; `lua`, `jvm` an error |
 | `[build]` | `keep` | `war3mapMap.blp`, `war3map.mmp` (or both) | of what a build makes itself, the roots' own put in the map (a minimap drawn by hand); without it `.generated`'s, made anew |
 | `[build]` | `uglify`, `inline`, `dead_code`, `string_hash` | `1`/`0` | wc3-build's options; `0` without |
 | `[build]` | `array_size` | a number, from 2 | the game's `JASS_MAX_ARRAY_SIZE` (8192 without; some modified games have more): in the game's JASS an array sized past it but one is split, and a struct without a size that has array members has as many instances as their elements fit in one (`8191 / size - 1`, JassHelper's) |
@@ -627,7 +627,7 @@ uglify=1
 | `[test]` | `build` | a build's name | what Test Map builds; the default without |
 | `[test]` | `game` | a path | Test Map's game folder; the last `[project] game` with `War3.exe` without |
 | `[test]` | `window` | `1`/`0` | `-window` (Reforged `-windowmode windowed`); default: a window on macOS/Linux, full screen on Windows |
-| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM; with a build of `script=as` its AngelScript module too, which runs the map's `war3map.as`. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`, `Modules/AngelScript.dll`), put in the package by `publish.sh` from `../UjAPI`, never in git; `wc3 install` copies the three beside its own copy (`~/.wc3/ujapi/`); `WC3_UJAPI` a developer's folder; none of them: a warning at `ujapi=1`. A map whose script is AngelScript needs it: Test Map says so |
+| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM; with a build of `script=as` or a `war3map.as` of the project's its AngelScript module too, which runs the map's `war3map.as`. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`, `Modules/AngelScript.dll`), put in the package by `publish.sh` from `../UjAPI`, never in git; `wc3 install` copies the three beside its own copy (`~/.wc3/ujapi/`); `WC3_UJAPI` a developer's folder; none of them: a warning at `ujapi=1`. A map whose script is AngelScript needs it: Test Map says so |
 | `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: 1.26a by wc3-run) |
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |
@@ -1004,7 +1004,8 @@ script run, the order wc3-run gives UjAPI's AngelScript.dll) is built by AngelSc
 on every system) as its files are edited, unsaved text too: problems in
 each file (rule `as-compiler`). as-rs's lint beside them at once, told the
 map's types (natives', add-ons', its files') where AngelScript's parser
-asks; a file's types changed: the map's other files read again. **A
+asks; a file's types changed: the map's other files read again. With `script=as` the compiler is told what a
+build makes beside it (`Workspace::made_beside`, declarations alone). **A
 compiler error on a line where as-rs says one is left out** (one problem,
 said once, ours); a compiler error alone is a case as-rs misses. The
 compiler runs in a process per map (`wc3 as-worker`, as rust-analyzer's
@@ -1013,7 +1014,8 @@ flycheck): natives kept registered while their files stay the same
 restarted when a newer text comes; a crash said in `war3map.as`; results
 come as an event, the server not kept waiting. An `#include` is the map's
 file beside the one it's in (`..` a folder up), else from the map's root
-(`angelscript::include_places`): AngelScript.dll has the first alone,
+(`angelscript::include_places`; the map's files are the roots' and the
+sources', [rules](#rules-of-the-map-built)): AngelScript.dll has the first alone,
 wc3-run's fix of it both. It's a link to the file, highlighted as a
 directive. What's
 registered is UjAPI's, held against its parser (as-cpp README, "Held
@@ -1222,12 +1224,34 @@ JassHelper's manual (wc3-build README). Zinc goes into the same IR.
   project see nothing of each other: no names shared, no problems of one
   said for the other, none of the project's files checked again
   (`Workspace::apart`).
-- **A map's own AngelScript is its script, always** (`war3map.as`, else
-  `Scripts\war3map.as`; not one whose first line is wc3-build's): kept with
-  every file it includes (`angelscript_files`), whatever `script=` is.
-  Triggers or JASS beside it, an include not there, `.as` files and no
-  script to include them: errors, never a map without its code. `.as` files
-  it doesn't include aren't in the map (a note).
+- **One place for code, `[code] sources=`,** whatever its language (decided
+  2026-12-25). JASS, vJASS, Zinc and triggers are made into the script;
+  its author's AngelScript is put in as it is: `war3map.as` (else
+  `Scripts\war3map.as`; not one whose first line is wc3-build's) with every
+  file it includes (`angelscript_files`). An `.as` file's name in the map is
+  its path from the folder its mask starts at (`angelscript::Sources`, a
+  layer of the lookup over the roots); one in a root (an extracted map) has
+  its name there.
+- **`script=as`: one script** of the author's AngelScript and what's made
+  (decided 2026-12-25), so each sees the other's names (`gg_unit_…`,
+  `udg_…`, a JASS function, what it uses of `Blizzard.j`). The map's
+  `war3map.as` is the made one, which includes the author's, put in as
+  `war3map.own.as`; `config` and `main` are the made ones' parts, then the
+  author's (its own renamed `wcb__own_main`, `wcb__own_config`), as code in
+  JASS has it: what its `config` sets wins. `wc3_build::jass::Beside`: what
+  the author's uses is made, kept by `dead_code`, not renamed by `uglify`.
+  Then built by AngelScript's compiler (`compile_angelscript`): a name
+  declared by both is the build's error, not a map that says nothing.
+- **`script=j`: two scripts,** `war3map.j` as of any map and the author's
+  `war3map.as`; UjAPI's game runs both `config`s and both `main`s, the
+  JASS's first (seen in 1.26a by wc3-run, 2026-12-25). They share the game,
+  not their names. `lua`, `jvm`: an error.
+- **A map's own script in a root with nothing to make it with** (no
+  triggers, no code in the sources) is kept as it is, AngelScript as
+  `war3map.j` is.
+- An include not there, `.as` files and no `war3map.as` to include them:
+  errors, never a map without its code. `.as` files it doesn't include
+  aren't in the map (a note).
 - **An empty `war3map.wtg` is no triggers** when the own script has a
   function World Editor makes none of (`authored`).
 - **A map with no triggers and no project code keeps its own script**

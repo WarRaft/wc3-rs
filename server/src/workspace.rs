@@ -177,6 +177,9 @@ type Job<'a> = (&'a String, &'a Entry, Option<Arc<Project>>, Option<Arc<Metadata
 /// A map's files as last read: when they last changed, its objects.
 type MapState = (Option<std::time::SystemTime>, Option<wc3_build::objects::Objects>);
 
+/// The section of what a build makes beside the author's AngelScript.
+const MADE_BESIDE: &str = "war3map.made.as";
+
 /// `common.ai`'s natives, and as declarations.
 type AiNatives = (Vec<jass_rs::ai::Native>, jass_rs::names::Declarations);
 
@@ -1050,8 +1053,48 @@ impl Workspace {
             let read = self.as_reader(&lookup);
             let Some((script_name, script)) = crate::angelscript::SCRIPTS.iter().find_map(|n| read(n).map(|s| (n.to_string(), s))) else { continue };
             let natives = self.as_natives(&first, &read);
+            // One script with what a build makes: its names known. (Its
+            // section is no file's: what's said of it is no one's.)
+            let (script, script_name) = match self.made_beside(&first, &lookup) {
+                Some(made) => {
+                    let name = script_name.replace('\\', "\\\\");
+                    ((MADE_BESIDE.to_string(), format!("#include \"{name}\"\n{made}")), MADE_BESIDE.to_string())
+                }
+                None => (script, script_name),
+            };
             self.as_workers.submit(&lookup, crate::as_worker::Job { natives, script, script_name, read: Box::new(read) });
         }
+    }
+
+    /// What a build of `script=as` makes that the AngelScript file `path`
+    /// sees, as declarations (`angelscript::made_declared`): what the map
+    /// places and names, the triggers' and the project's JASS, `Blizzard.j`.
+    /// `None` where a build makes no one script of them.
+    fn made_beside(&self, path: &Path, lookup: &crate::game::Lookup) -> Option<String> {
+        let id = path_id(path);
+        let settings = self.files.get(&id)?.settings.clone()?;
+        if settings.roots.is_empty() || settings.build_named(None).is_none_or(|b| b.script != wc3_build::jass::Script::AngelScript) {
+            return None;
+        }
+        let placed = self.placed_declarations(&settings);
+        let (mut all, mut types, mut own) = (Vec::new(), HashSet::new(), HashSet::new());
+        all.extend(placed.as_deref());
+        for fid in self.games.get(lookup).into_iter().flatten() {
+            let Some(d) = self.files.get(fid).and_then(|e| e.declarations.as_deref()) else { continue };
+            match crate::game::Script::of(Path::new(fid)) {
+                Some(crate::game::Script::Common) => types.extend(d.types.keys().cloned()),
+                Some(crate::game::Script::Blizzard) => all.push(d),
+                _ => {}
+            }
+        }
+        for e in self.files.values().filter(|e| !e.game && !e.strict && e.project.as_ref() == Some(&settings.root)) {
+            match e.doc.language {
+                Language::AngelScript => own.extend(as_rs::symbols(&e.doc.text).into_iter().filter(|o| o.declaration && o.namespace.is_empty() && o.scope == parser_rs::Scope::Project).map(|o| o.name)),
+                _ => all.extend(e.declarations.as_deref()),
+            }
+        }
+        types.insert("handle".into());
+        Some(crate::angelscript::made_declared(&all, &types, &own))
     }
 
     /// The map `lookup`'s files read for AngelScript (its roots, then the
@@ -1806,26 +1849,37 @@ impl Workspace {
 
     /// The file an `#include` of the AngelScript file `id` means: beside
     /// it, else from the map's root (`angelscript::include_places`), in its
-    /// map or folder or another of its project's roots. Its id.
+    /// map or folder, the project's sources or another of its roots. Its id.
     pub fn as_included(&self, id: &str, include: &str) -> Option<String> {
         let entry = self.files.get(id)?;
         let path = entry.doc.path.as_deref()?;
         let there = |p: &Path| self.files.contains_key(&path_id(p)) || p.is_file() || crate::map::bytes(p).is_some();
         let include = crate::angelscript::include_name(include).replace('\\', "/");
+        let project = entry.settings.as_deref();
+        // The map a file is inside of, then the project's roots.
+        let map = path.ancestors().skip(1).find(|a| a.is_file());
+        // (A map no project takes in: its own files alone.)
+        let sources = project.filter(|p| map.is_none_or(|m| p.roots.iter().any(|r| r == m))).map(crate::angelscript::Sources::of).unwrap_or_default();
+        // One of the sources sees them first, as they lie over the roots.
+        if let Some(p) = sources.name_of(path).and_then(|name| crate::angelscript::include_places(&include, &name).iter().find_map(|at| sources.path(at))) {
+            return Some(path_id(&p));
+        }
         let beside = crate::project::normalize(&path.parent()?.join(include.trim_start_matches('/')));
         if there(&beside) {
             return Some(path_id(&beside));
         }
-        let project = entry.settings.as_deref();
-        // The map a file is inside of, then the project's roots.
-        let map = path.ancestors().skip(1).find(|a| a.is_file());
         let mut roots: Vec<&Path> = project.into_iter().flat_map(|p| p.roots.iter().rev().map(|r| r.as_path())).collect();
-        let within = map.or_else(|| roots.iter().copied().find(|r| path.starts_with(r)))?;
-        let name = path.strip_prefix(within).ok()?.to_string_lossy().replace('/', "\\");
+        let name = match map.or_else(|| roots.iter().copied().find(|r| path.starts_with(r))) {
+            Some(within) => path.strip_prefix(within).ok()?.to_string_lossy().replace('/', "\\"),
+            None => sources.name_of(path)?,
+        };
         if let Some(m) = map {
             roots.insert(0, m);
         }
         let places = crate::angelscript::include_places(&include, &name);
+        if let Some(p) = places.iter().find_map(|at| sources.path(at)) {
+            return Some(path_id(&p));
+        }
         places.iter().flat_map(|at| roots.iter().map(move |r| r.join(at.replace('\\', "/")))).find(|p| there(p)).map(|p| path_id(&p))
     }
 

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::project::resolve;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Glob {
     /// As written in the manifest.
     pub text: String,

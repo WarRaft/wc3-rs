@@ -127,7 +127,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Code",
         help: "The project's code: JASS, vJASS, Zinc, cJass, Lua, AngelScript.",
         keys: &[
-            many("sources", Kind::Mask, "A folder or a mask of the code (`src`, `src/**/*.j`). A line per mask."),
+            many("sources", Kind::Mask, "A folder or a mask of the code (`src`, `src/**/*.j`), in any language: JASS, vJASS, Zinc, triggers are made into the map's script; AngelScript goes in as it is, from `war3map.as` right in the folder and what it includes. A line per mask."),
             many("exclude", Kind::Mask, "What isn't code, even inside the sources (`src/old/**`)."),
         ],
     },
@@ -139,7 +139,7 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("name", Kind::Text, "the default build", "The build's name, unique in the project. Left out: the default build (one at most)."),
             key("out", Kind::File, "build/<name>.w3x", "Where the map is written."),
-            choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only). A map's own `war3map.as` in a root is kept whatever this is, with what it includes."),
+            choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only). Your own `war3map.as` (in the sources or a root) goes in with what it includes: `as` makes one script of it and what's made of the map's files, triggers and JASS (`gg_unit_` seen in it); `j` puts it beside war3map.j (UjAPI runs both). Its config and main run after the made ones."),
             key("keep", Kind::Text, "", "Of what the build makes itself, the roots' own put in the map instead: `war3mapMap.blp` (a minimap drawn by hand), `war3map.mmp`; both with a comma."),
             key("vm", Kind::Flag, "1", "How wc3-run runs the map's JASS: by its own VM (jass-vm; `war3map.j` compiled as it loads, or `script=jvm`'s program), or `0` by the game's. Built into the map's `war3map.bni`; the original game always runs its own."),
             key("press_key", Kind::Flag, "1", "After loading, the game waits for a key or a click (single player); `0`: wc3-run starts it at once. Built into the map's `war3map.bni`; the original game always waits."),
