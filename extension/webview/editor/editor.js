@@ -429,13 +429,15 @@
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
     /** Where the selection's window was put (as the minimap's), or null: the view's bottom left corner. */
     let selectionAt = saved.selectionAt && Number.isFinite(saved.selectionAt.x) && Number.isFinite(saved.selectionAt.y) ? saved.selectionAt : null
+    /** The object editor's categories closed (`kind:group`). */
+    let objectsClosed = Array.isArray(saved.objectsClosed) ? saved.objectsClosed : []
     /** How what's placed or moved meets what stands there (`pathing::Meet`): 0 not on it, 1 Shift held, 2 Collisions off. */
     const meets = shift => !show.collisions ? 2 : shift ? 1 : 0
     /** The kinds drawn, a bit each (hidden ones aren't picked). */
     const shownKinds = () => (show.doodads === false ? 0 : 1) | (show.destructableModels === false ? 0 : 2) | (show.units === false ? 0 : 12)
     /** The selection's window filled, once the page has all it shows. */
     let selectionShown = () => {}
-    const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt}})
+    const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt, objectsClosed}})
     const toggles = $('toggles')
     /** How many things are drawn, which kinds shown: for the tests. */
     const reportDrawn = () => vscode.postMessage({type: 'drawnKinds', drawn: objects?.models.reduce((n, m) => n + (m.instances ?? 0), 0) ?? 0, doodads: show.doodads, destructables: show.destructableModels, units: show.units, pathing: show.pathing})
@@ -1363,6 +1365,11 @@
     // The panel's report, or a dialog it asks for (Export…, Import…: the extension's), or a model to open.
     const objectsPanel = new EditorObjectEditor.Panel($('objects-panel'), send, encode, objects =>
         vscode.postMessage(objects.dialog ? {type: 'objectFile', action: objects.dialog, kind: objects.kind} : objects.openModel ? {type: 'openModel', name: objects.openModel} : {type: 'objects', objects}))
+    objectsPanel.closed = new Set(objectsClosed)
+    objectsPanel.onFold = closed => {
+        objectsClosed = closed
+        keepView()
+    }
     // The tools: a window of their own too.
     const toolsPanel = {
         get isOpen() {

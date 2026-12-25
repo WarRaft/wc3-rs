@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['handles', 'handles-several']
+const CURRENT = ['objects-fold']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -1938,6 +1938,44 @@ async function steps(only) {
             check(['code_check', 'jass_rename', 'mpq_read', 'tool_help'].every(n => names.includes(n)), `${names.length} tools, code_check and tool_help among them`)
             const read = list.result.tools.find(t => t.name === 'mpq_read')
             check('path' in read.inputSchema.properties && !('archive' in read.inputSchema.properties), 'mpq_read takes path (parameters named alike)')
+        }},
+        {name: 'objects-fold', editor: true, run: async () => {
+            log("The object editor's categories closed and opened by their heads, kept as the map is closed and opened again")
+            let objects = null
+            const start = async () => {
+                objects = null
+                we.panel.webview.onDidReceiveMessage(m => { if (m.type === 'objects') objects = m.objects })
+                page({type: 'object', action: 'open'})
+                page({type: 'object', action: 'kind', k: 0})
+                await until(() => objects?.kind === 0 && objects.groups.length > 3, 'the units listed')
+            }
+            const page = m => we.panel.webview.postMessage(m)
+            const click = on => page({type: 'mouse', events: [['click', 0, 0]], on})
+            await start()
+            const [first, second] = objects.groups
+            check(objects.closed.length === 0, 'all open at first')
+            await shot('groups-open')
+            click('#objects-panel .obj-group')
+            await until(() => objects.closed.length === 1, `${first} closed`)
+            check(objects.closed[0] === first && objects.groups[1] === second, `${first} closed, ${second} under it`)
+            await shot('group-closed')
+            await close()
+            await open()
+            await start()
+            check(objects.closed.length === 1 && objects.closed[0] === first, `${first} closed still, the editor opened again`)
+            click('#objects-panel .obj-group')
+            await until(() => objects.closed.length === 0, 'opened by a click')
+            click('#objects-panel button[aria-label="Close All"]')
+            await until(() => objects.closed.length === objects.groups.length, 'all closed by the button')
+            await shot('groups-all-closed')
+            page({type: 'object', action: 'pick', id: 'hfoo'})
+            await until(() => objects.picked?.id === 'hfoo' && objects.closed.length === objects.groups.length - 1, "one gone to: its category opened, the others' not")
+            await shot('group-of-picked-opened')
+            click('#objects-panel button[aria-label="Close All"]')
+            await until(() => objects.closed.length === objects.groups.length, 'all closed again')
+            click('#objects-panel button[aria-label="Open All"]')
+            await until(() => objects.closed.length === 0, 'all opened')
+            page({type: 'object', action: 'close'})
         }},
         {name: 'hidden-and-tilt', editor: true, run: async () => {
             log('The palette counts the types World Editor hides (Placeable In Editor off) and shows them when asked; the object editor takes a tilt below 0 (the game\'s fixed turn)')

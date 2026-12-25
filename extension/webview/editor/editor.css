@@ -1223,6 +1223,36 @@ kbd {
     background: var(--vscode-editor-background);
 }
 
+/* The list's categories: a click closes and opens one. */
+.obj-list .obj-group {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.obj-list .obj-group:hover {
+    color: var(--vscode-foreground);
+}
+
+.obj-list .obj-group > i {
+    width: 10px;
+    flex: none;
+    font-size: 9px;
+}
+
+.obj-group-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.obj-group-count {
+    font-weight: normal;
+    opacity: 0.7;
+}
+
 .obj-field > input[type=checkbox] {
     justify-self: start;
 }

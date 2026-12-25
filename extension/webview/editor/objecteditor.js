@@ -122,6 +122,11 @@ const EditorObjectEditor = (() => {
             this.only = new Set()
             /** The list as icons, not names (World Editor's View > Display Icons). */
             this.iconView = false
+            /** The list's categories closed (`kind:group`): kept by the page between runs (`onFold`). */
+            this.closed = new Set()
+            /** While searching all are open: those closed since, till the search changes. */
+            this.closedFound = new Set()
+            this.onFold = null
             /** Icons asked for, sent together. */
             this.asking = []
             this.build()
@@ -140,8 +145,16 @@ const EditorObjectEditor = (() => {
             this.search = el('input', {type: 'search', placeholder: 'Search', className: 'obj-search'})
             this.search.oninput = () => {
                 this.filter = this.search.value
+                this.closedFound.clear()
                 this.renderList()
             }
+            this.foldButton = iconButton('square-minus', 'Close All', '', () => {
+                const open = [...this.list.querySelectorAll('.obj-group')].map(g => g.dataset.group)
+                const shut = this.shut
+                const all = open.every(g => shut.has(g))
+                for (const g of open) all ? shut.delete(g) : shut.add(g)
+                this.folded()
+            })
             this.list = el('div', {className: 'obj-list'})
             this.newButton = iconButton('plus', 'New', 'A custom object based on the one picked', () => {
                 if (!this.picked) return
@@ -221,8 +234,28 @@ const EditorObjectEditor = (() => {
             this.send(this.encode.objectList(k))
         }
 
+        /** The categories closed now: while searching, only those closed in what's found. */
+        get shut() {
+            return this.filter.trim() ? this.closedFound : this.closed
+        }
+
+        /** A category closed or opened: the list again, what's closed kept. */
+        folded() {
+            this.renderList()
+            if (this.shut === this.closed) this.onFold?.([...this.closed])
+        }
+
+        /** Object `id`'s category opened, if it's closed. */
+        unfold(id) {
+            // (The kind's list as last sent: `objects` may still be another's.)
+            const o = (this.lists.get(this.kind) ?? this.objects).find(o => o.id === id)
+            if (!o || !this.shut.delete(`${this.kind}:${o.group}`)) return
+            if (this.shut === this.closed) this.onFold?.([...this.closed])
+        }
+
         pick(id) {
             this.picked = id
+            this.unfold(id)
             this.renderList()
             this.list.querySelector('.obj-row.on')?.scrollIntoView({block: 'center'})
             this.send(this.encode.objectAsk(this.kind, id))
@@ -256,6 +289,7 @@ const EditorObjectEditor = (() => {
                     this.wanted = null
                     this.filter = ''
                     this.search.value = ''
+                    this.closedFound.clear()
                     this.showKind(k)
                     this.pick(id)
                     return
@@ -298,7 +332,7 @@ const EditorObjectEditor = (() => {
             this.viewButton.disabled = !ICON_KINDS.includes(this.kind)
             // The places' on a line with the view's, the races' under it.
             const races = buttons.filter(b => b.dataset.token.startsWith('race:'))
-            const rows = [el('div', {className: 'obj-tabs'}, ...buttons.filter(b => !races.includes(b)), el('span', {className: 'obj-gap'}), this.viewButton)]
+            const rows = [el('div', {className: 'obj-tabs'}, ...buttons.filter(b => !races.includes(b)), el('span', {className: 'obj-gap'}), this.foldButton, this.viewButton)]
             if (races.length) rows.push(el('div', {className: 'obj-tabs'}, ...races))
             this.filterBar.replaceChildren(...rows)
         }
@@ -333,12 +367,42 @@ const EditorObjectEditor = (() => {
             const rows = []
             let group = null
             let cells = null
+            // Each with how many it has: closed, it's what tells they're there.
+            const many = new Map()
+            for (const o of shown) many.set(o.group, (many.get(o.group) ?? 0) + 1)
+            const shut = this.shut
+            let closed = false
             for (const o of shown) {
                 if (o.group !== group) {
                     group = o.group
-                    rows.push(el('div', {className: 'obj-group', textContent: group || 'Other'}))
-                    if (icons) rows.push(cells = el('div', {className: 'obj-cells'}))
+                    const key = `${this.kind}:${group}`
+                    closed = shut.has(key)
+                    const head = el('div', {className: 'obj-group', tabIndex: 0, title: closed ? 'Click to open' : 'Click to close'},
+                        el('i', {className: `fa-solid fa-chevron-${closed ? 'right' : 'down'}`}),
+                        el('span', {className: 'obj-group-name', textContent: group || 'Other'}),
+                        el('span', {className: 'obj-group-count', textContent: String(many.get(group))}))
+                    head.dataset.group = key
+                    head.setAttribute('role', 'button')
+                    head.setAttribute('aria-expanded', String(!closed))
+                    const fold = () => {
+                        if (!shut.delete(key)) shut.add(key)
+                        this.folded()
+                        // A long one closed from its middle (its head stays
+                        // at the top): the list goes back to it.
+                        const now = [...this.list.querySelectorAll('.obj-group')].find(g => g.dataset.group === key)
+                        now?.scrollIntoView({block: 'nearest'})
+                        now?.focus({preventScroll: true})
+                    }
+                    head.onclick = fold
+                    head.onkeydown = e => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        e.preventDefault()
+                        fold()
+                    }
+                    rows.push(head)
+                    if (icons && !closed) rows.push(cells = el('div', {className: 'obj-cells'}))
                 }
+                if (closed) continue
                 const named = this.raw ? `${o.id} (${o.name})` : `${o.name} (${o.id})`
                 const on = o.id === this.picked ? ' on' : ''
                 let row
@@ -365,6 +429,12 @@ const EditorObjectEditor = (() => {
                 }
             }
             this.list.replaceChildren(...rows)
+            const all = many.size > 0 && [...many.keys()].every(g => shut.has(`${this.kind}:${g}`))
+            this.foldButton.disabled = !many.size
+            this.foldButton.dataset.tip = all ? 'Open All' : 'Close All'
+            this.foldButton.dataset.more = all ? "Every category of the list opened" : 'Every category of the list closed, its name and count left'
+            this.foldButton.setAttribute('aria-label', this.foldButton.dataset.tip)
+            this.foldButton.firstElementChild.className = `fa-solid fa-square-${all ? 'plus' : 'minus'}`
             this.newButton.disabled = this.deleteButton.disabled = this.copyButton.disabled = !this.picked
             this.pasteButton.disabled = this.copied?.kind !== this.kind
             this.pasteButton.title = this.copied ? `A new one, a copy of ${this.copied.id}` : 'Copy one first'
@@ -543,6 +613,7 @@ const EditorObjectEditor = (() => {
             if (this.pendingNew && msg.objectKind === this.kind && !this.pendingNew.has(msg.id)) {
                 this.pendingNew = null
                 this.picked = msg.id
+                this.unfold(msg.id)
                 this.renderList()
             }
             if (msg.objectKind !== this.kind || msg.id !== this.picked) return
@@ -628,7 +699,8 @@ const EditorObjectEditor = (() => {
                 names: [...this.table.querySelectorAll('.obj-name')].slice(0, 3).map(n => n.textContent),
                 rows: [...this.list.querySelectorAll('.obj-row')].slice(0, 2).map(n => n.textContent || n.title),
                 shown: this.list.querySelectorAll('.obj-row').length,
-                groups: [...this.list.querySelectorAll('.obj-group')].map(g => g.textContent),
+                groups: [...this.list.querySelectorAll('.obj-group')].map(g => g.querySelector('.obj-group-name').textContent),
+                closed: [...this.list.querySelectorAll('.obj-group[aria-expanded=false]')].map(g => g.querySelector('.obj-group-name').textContent),
                 filters: [...this.filterBar.querySelectorAll('[data-token]')].map(b => b.dataset.token),
                 only: [...this.only],
                 iconView: this.list.classList.contains('icons'),
