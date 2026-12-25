@@ -708,13 +708,15 @@ backdrop's background and edge, a texture region's file, a sprite's
 model) changed in the
 game as they're edited (the game's own functions), its art, and the
 code of the changes (JASS `BlzFrame*`, FDF; a frame with no name by
-`BlzGetOriginFrame` when it's one: the command buttons, the items), a
+`BlzGetOriginFrame` when it's one: the command buttons, the items, else
+by `BlzFrameGetChild` of what it's in), a
 frame's changes undone;
 a frame clicked in the layers view selected in the tab, one selected in
-the tab lit there, one dragged there moved, or resized by its corners'
+the tab lit there, the selected one dragged there moved, or resized by its corners'
 or sides' handles (its points and size, a change of the tab's). The MCP server's `ui_*` tools ask the same session
 through the extension's bridge (`bridge.js`: `ui.start`, `ui.frames`,
-`ui.set`, `ui.select`, `ui.code`). Checked by e2e
+`ui.set`, `ui.undo`, `ui.shot`, `ui.click`, `ui.select`, `ui.code`;
+`ui.start` answers once the map's own interface is there). Checked by e2e
 `edit-ui` by itself (no variables to give): the game runs out of sight,
 its map built with `press_key=0` (else it waits for a key after loading,
 its frames the loading screen's), the mouse in the layers view asked for

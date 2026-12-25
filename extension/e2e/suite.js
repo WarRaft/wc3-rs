@@ -1500,7 +1500,30 @@ async function steps(only) {
             const env = ui.env
             ui.env = async () => ({...await env.call(ui), WC3RUN_BACKGROUND: '1'})
             fs.writeFileSync(manifest.fsPath, fs.readFileSync(manifest.fsPath, 'utf8').replace('[build]\n', '[build]\npress_key=0\n'))
-            await vscode.commands.executeCommand('wc3.editUi', manifest)
+            // The MCP server itself (`wc3 mcp`): its ui_* tools.
+            const mcp = async calls => new Promise((resolve, reject) => {
+                const {spawn} = require('child_process')
+                const child = spawn(binary(), ['mcp'], {env: {...process.env, WC3_BRIDGE: require('../bridge').bridgeAddress()}})
+                let out = ''
+                const answers = []
+                child.stdout.on('data', d => {
+                    out += d
+                    let at
+                    while ((at = out.indexOf('\n')) >= 0) {
+                        const m = JSON.parse(out.slice(0, at))
+                        out = out.slice(at + 1)
+                        if (m.id >= 2) answers.push(m.result)
+                        if (answers.length === calls.length) { child.kill(); resolve(answers) }
+                    }
+                })
+                child.on('error', reject)
+                child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
+                calls.forEach(([name, args], i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name, arguments: args}}) + '\n'))
+            })
+            // Started by the tool: answered once the map's own interface is there.
+            const [started] = await mcp([['ui_start', {path: root}]])
+            log(`  ui_start: ${started.content[0].text}`)
+            check(!started.isError && JSON.parse(started.content[0].text).state === 'game' && ui.frames.some(f => f.name === 'AllianceTitle'), 'ui_start answered in the game, the map\'s frames there')
             check(!!ui.panel, 'the tab "Edit UI" open')
             const by = name => ui.frames.find(f => f.name === name)
             await until(() => /^\d+$/.test(by('ResourceBarGoldText')?.text ?? '') && by('AllianceTitle'), 'the game\'s frames in the game', 180000)
@@ -1550,30 +1573,11 @@ async function steps(only) {
             log(`  JASS:\n${made.jass}`)
             check(made.jass.includes('call BlzFrameSetVisible(f, false)') && made.jass.includes('BlzGetFrameByName("UpperButtonBarFrame", 0)') && made.jass.includes('BlzFrameSetPoint(f, FRAMEPOINT_TOPRIGHT, BlzGetFrameByName("ConsoleUI", 0), FRAMEPOINT_TOPRIGHT, -0.1, -0.05)') && made.jass.includes('BlzFrameSetText(f, "Edited |cffffcc00here|r")'), 'the JASS of the changes')
             check(made.fdf.includes('Frame "SIMPLEFRAME" "ResourceBarFrame" {') || made.fdf.includes('"ResourceBarFrame" {'), 'the FDF of them')
-            // The MCP server itself (`wc3 mcp`): its ui_* tools.
-            const mcp = async calls => new Promise((resolve, reject) => {
-                const {spawn} = require('child_process')
-                const child = spawn(binary(), ['mcp'], {env: {...process.env, WC3_BRIDGE: require('../bridge').bridgeAddress()}})
-                let out = ''
-                const answers = []
-                child.stdout.on('data', d => {
-                    out += d
-                    let at
-                    while ((at = out.indexOf('\n')) >= 0) {
-                        const m = JSON.parse(out.slice(0, at))
-                        out = out.slice(at + 1)
-                        if (m.id >= 2) answers.push(m.result)
-                        if (answers.length === calls.length) { child.kill(); resolve(answers) }
-                    }
-                })
-                child.on('error', reject)
-                child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'e2e', version: '0'}}}) + '\n')
-                calls.forEach(([name, args], i) => child.stdin.write(JSON.stringify({jsonrpc: '2.0', id: i + 2, method: 'tools/call', params: {name, arguments: args}}) + '\n'))
-            })
+            const questsWas = by('UpperButtonBarQuestsButton').visible
             const [one, hidden, madeByMcp] = await mcp([['ui_frames', {frame: 'ResourceBarFrame'}], ['ui_set', {frame: 'UpperButtonBarQuestsButton', visible: false}], ['ui_code', {}]])
             log(`  ui_frames: ${one.content[0].text.slice(0, 300)}`)
             check(!one.isError && JSON.parse(one.content[0].text).frame.points[0].to === 'ConsoleUI', 'wc3 mcp\'s ui_frames: ResourceBarFrame\'s point to ConsoleUI')
-            check(!hidden.isError && JSON.parse(hidden.content[0].text).frame.visible === false, 'wc3 mcp\'s ui_set: UpperButtonBarQuestsButton hidden')
+            check(!hidden.isError && JSON.parse(hidden.content[0].text).frame.visible === false && JSON.parse(hidden.content[0].text).frame.shown === false, 'wc3 mcp\'s ui_set: UpperButtonBarQuestsButton hidden')
             check(!madeByMcp.isError && madeByMcp.content[0].text.includes('BlzGetFrameByName("UpperButtonBarQuestsButton", 0)'), 'wc3 mcp\'s ui_code: its change too')
             check(madeByMcp.content[0].text.includes(`call BlzFrameSetTexture(f, "ReplaceableTextures\\\\CommandButtons\\\\BTNFootman", 0, true)`), 'the JASS of the background')
             check(madeByMcp.content[0].text.includes('BTNGrunt.blp'), 'the FDF of the tile')
@@ -1624,6 +1628,19 @@ async function steps(only) {
             await shot('edit-ui-picked')
             await ui.revert(by('UpperButtonBarFrame').id)
             check(by('UpperButtonBarFrame').visible === true && !ui.changes.has(by('UpperButtonBarFrame').id), 'UpperButtonBarFrame\'s change undone: shown again')
+            // The game seen and pressed, its changes undone (the MCP tools).
+            check(by('ResourceBarGoldText') && ui.state === 'game', `where the game is: ${ui.state}`)
+            const png = path.join(root, 'game.png')
+            const [seen, inBar, way, all] = await mcp([['ui_shot', {to: png}], ['ui_frames', {under: 'ResourceBarFrame', limit: 2, offset: 1}], ['ui_frames', {frame: 'ORIGIN_FRAME_COMMAND_BUTTON 0'}], ['ui_undo', {}]])
+            check(!seen.isError && seen.content[1]?.type === 'image' && fs.statSync(png).size > 10000, `ui_shot: ${seen.content[0].text}`)
+            const part = JSON.parse(inBar.content[0].text)
+            check(part.frames.length === 2 && part.next === 3 && part.count < 30, `ui_frames of a frame's: ${part.count}, a page of 2`)
+            check(JSON.parse(way.content[0].text).frame.handle === 'BlzGetOriginFrame(ORIGIN_FRAME_COMMAND_BUTTON, 0)', 'an origin frame found by its name, its way said')
+            check(!all.isError && ui.changes.size === 0 && by('UpperButtonBarQuestsButton').visible === questsWas, `ui_undo: ${all.content[0].text}; ${ui.changes.size} changes left, the Quests button shown ${by('UpperButtonBarQuestsButton').visible}, was ${questsWas}`)
+            const menuBefore = by('EscMenuMainPanel') ? ui.shown(by('EscMenuMainPanel')) : false
+            const [pressed] = await mcp([['ui_click', {frame: 'UpperButtonBarMenuButton'}]])
+            check(!pressed.isError, `ui_click: ${pressed.content[0].text}`)
+            await until(() => by('EscMenuMainPanel') && ui.shown(by('EscMenuMainPanel')) && !menuBefore, 'the menu opened by the click', 20000)
             await vscode.commands.executeCommand('workbench.action.terminal.killAll')
             await until(() => ui.status === 'the game closed', 'the game closed, said in the tab', 30000)
             ui.panel?.dispose()

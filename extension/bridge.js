@@ -22,11 +22,13 @@
  *   `editor_do`, the editor's `commands.rs`) run in the editor open on the
  *   project, the page showing what they change: `{answers}` (JSON text);
  *   `{open: false}` when none is open (the MCP server runs them itself).
- * - `ui.start`, `ui.frames`, `ui.set`, `ui.select`, `ui.code`: Edit UI's
- *   session (ui-editor.js): the game started with it, its frames, a
- *   change made in the game, a frame lit in the layers view, the code of
- *   the changes. A frame is named by its id (a number, `0x…`) or name
- *   (`Name`, `Name:context`).
+ * - `ui.start`, `ui.frames`, `ui.set`, `ui.undo`, `ui.select`, `ui.code`,
+ *   `ui.shot`, `ui.click`: Edit UI's session (ui-editor.js): the game
+ *   started with it (answered once the map's interface is there), its
+ *   frames, a change made in the game, undone, a frame lit in the layers
+ *   view, the code of the changes, the game's picture (a BMP written to
+ *   `to`), its mouse and keys. A frame is named as `UiEditor.find` takes
+ *   it: its id, its name, an origin frame, a script's way to it.
  */
 
 const fs = require('fs')
@@ -35,6 +37,7 @@ const os = require('os')
 const path = require('path')
 const {window, commands, Uri, ViewColumn} = require('vscode')
 const {modelUri, pathOf} = require('./uris')
+const {handleOf} = require('./ui-editor')
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -44,7 +47,7 @@ async function until(what, why, ms) {
     for (;;) {
         const v = await what()
         if (v) return v
-        if (Date.now() > end) throw new Error(`timed out: ${why}`)
+        if (Date.now() > end) throw new Error(`timed out: ${typeof why === 'function' ? why() : why}`)
         await sleep(100)
     }
 }
@@ -100,35 +103,42 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
 
     // Edit UI's (see the header).
     const hex = id => `0x${id.toString(16)}`
-    const brief = f => ({id: hex(f.id), name: f.name ?? undefined, class: f.class, parent: f.parent ? hex(f.parent) : undefined, visible: f.visible, rect: f.rect, ...f.text ? {text: f.text} : {}})
+    const brief = f => ({id: hex(f.id), name: f.name ?? undefined, class: f.class, parent: f.parent ? hex(f.parent) : undefined, origin: f.origin ? `${f.origin.kind} ${f.origin.index}` : undefined, child: f.child ?? undefined, shown: uiEditor.shown(f), rect: f.rect, ...f.text ? {text: f.text} : {}})
     const full = f => ({
-        ...brief(f), context: f.context, origin: f.origin ? `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})` : undefined, simple: f.simple, size: f.size, layer: f.layer ?? undefined,
+        ...brief(f), context: f.context, handle: handleOf(uiEditor.byId, f) ?? undefined, visible: f.visible, simple: f.simple, size: f.size, layer: f.layer ?? undefined,
         points: f.points.map(p => p.to === undefined ? p : {...p, to: uiEditor.byId.get(p.to)?.name ?? hex(p.to)}),
         textures: f.textures, model: f.model ?? undefined,
-        children: uiEditor.frames.filter(c => c.parent === f.id).map(c => c.name ?? `${c.origin ? `${c.origin.kind} ${c.origin.index}` : c.class} ${hex(c.id)}`),
+        children: uiEditor.frames.filter(c => c.parent === f.id).map(c => ({id: hex(c.id), name: c.name ?? undefined, class: c.class, origin: c.origin ? `${c.origin.kind} ${c.origin.index}` : undefined, child: c.child ?? undefined})),
     })
     const frame = which => {
         if (!uiEditor.game && !uiEditor.frames.length) throw new Error('no game: start it with ui_start (Edit UI)')
         const f = uiEditor.find(which)
-        if (!f) throw new Error(`no frame ${JSON.stringify(which)} (an id, 0x…, or a name, Name:context)`)
+        if (!f) throw new Error(`no frame ${JSON.stringify(which)} (an id 0x…, a name, Name:context, ORIGIN_FRAME_… 0, or BlzFrameGetChild(…, 7); ${uiEditor.status})`)
         return f
     }
     const ui = {
         'ui.start': async req => {
-            const manifest = req.project ? path.join(path.resolve(req.project), 'wc3.bni') : undefined
-            if (!manifest || !fs.existsSync(manifest)) throw new Error(`${req.project}: no wc3.bni there`)
+            const manifest = req.path ? path.join(path.resolve(req.path), 'wc3.bni') : undefined
+            if (!manifest || !fs.existsSync(manifest)) throw new Error(`${req.path}: no wc3.bni there`)
             const r = await uiEditor.open(manifest)
             if (r?.code !== 0) throw new Error(`Test Map: ${r?.output ?? 'failed'}`)
-            await until(() => uiEditor.frames.length > 0, 'the game\'s frames', 120000)
-            return {started: true, frames: uiEditor.frames.length}
+            // The map's own interface: the game past the loading screen, its
+            // frames no longer coming (the map's start makes them).
+            await until(() => uiEditor.state === 'game', () => `the map's interface (${uiEditor.status})`, 300000)
+            const start = Date.now()
+            await until(() => uiEditor.frames.length && Date.now() - Math.max(uiEditor.treeAt, start) > 2000 || Date.now() - start > 15000, 'the frames', 20000)
+            return {started: true, state: uiEditor.state, status: uiEditor.status, frames: uiEditor.frames.length}
         },
         'ui.frames': async req => {
-            if (req.frame !== undefined) return {status: uiEditor.status, frame: full(frame(req.frame))}
+            if (req.frame !== undefined) return {state: uiEditor.state, status: uiEditor.status, frame: full(frame(req.frame))}
             if (!uiEditor.game && !uiEditor.frames.length) throw new Error('no game: start it with ui_start (Edit UI)')
             const q = String(req.find ?? '').toLowerCase()
-            const all = uiEditor.frames.filter(f => (!req.shown || f.visible) && (!q || [f.name, f.class, f.text, f.model, ...f.textures.map(t => t.file)].some(s => s && s.toLowerCase().includes(q))))
+            const part = req.under === undefined ? null : uiEditor.under(frame(req.under).id)
+            const all = uiEditor.frames.filter(f => (!part || part.has(f.id)) && (!req.shown || uiEditor.shown(f)) && (!q || [f.name, f.class, f.origin && `${f.origin.kind} ${f.origin.index}`, f.text, f.model, ...f.textures.map(t => t.file)].some(s => s && s.toLowerCase().includes(q))))
             const limit = Math.max(1, Math.min(Number(req.limit) || 300, 2000))
-            return {status: uiEditor.status, count: all.length, frames: all.slice(0, limit).map(brief), ...all.length > limit ? {more: all.length - limit} : {}}
+            const from = Math.max(0, Number(req.offset) || 0)
+            const more = all.length - from - limit
+            return {state: uiEditor.state, status: uiEditor.status, count: all.length, frames: all.slice(from, from + limit).map(brief), ...more > 0 ? {more, next: from + limit} : {}}
         },
         'ui.set': async req => {
             const f = frame(req.frame)
@@ -141,6 +151,54 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
             if (req.textures) change.textures = req.textures.map(t => ({field: String(t.field), file: String(t.file ?? '')}))
             const now = await uiEditor.set(f.id, change)
             return {frame: full(now ?? f)}
+        },
+        'ui.undo': async req => {
+            if (req.frame !== undefined) {
+                const f = frame(req.frame)
+                if (!uiEditor.changes.has(f.id)) throw new Error(`${f.name ?? hex(f.id)}: not changed`)
+                await uiEditor.revert(f.id)
+                return {undone: 1, frame: full(uiEditor.byId.get(f.id) ?? f)}
+            }
+            const n = uiEditor.changes.size
+            const failed = await uiEditor.revertAll()
+            return {undone: n - failed.length, ...failed.length ? {failed} : {}}
+        },
+        'ui.shot': async req => {
+            if (!uiEditor.game) throw new Error('no game: start it with ui_start (Edit UI)')
+            const to = path.resolve(req.to)
+            fs.rmSync(to, {force: true})
+            uiEditor.game.write(JSON.stringify({cmd: 'shot', path: to}) + '\n')
+            // Whole once it's as long as its header says.
+            await until(() => {
+                try {
+                    const size = fs.statSync(to).size
+                    if (size < 54) return false
+                    const head = Buffer.alloc(6)
+                    const fd = fs.openSync(to, 'r')
+                    try { fs.readSync(fd, head, 0, 6, 0) } finally { fs.closeSync(fd) }
+                    return head.readUInt32LE(2) === size
+                } catch { return false }
+            }, 'the game\'s picture (is it drawing?)', 30000)
+            return {to, state: uiEditor.state, status: uiEditor.status}
+        },
+        'ui.click': async req => {
+            if (req.key !== undefined) {
+                await uiEditor.ask({cmd: 'key', key: String(req.key)})
+                return {key: req.key, status: uiEditor.status}
+            }
+            let at = req.at
+            if (req.frame !== undefined) {
+                const f = frame(req.frame)
+                const [l, b, r, t] = f.rect
+                if (!uiEditor.shown(f)) throw new Error(`${f.name ?? hex(f.id)} isn't shown`)
+                if (!(r > l && t > b)) throw new Error(`${f.name ?? hex(f.id)} has no place on the screen`)
+                at = [(l + r) / 2, (b + t) / 2]
+            }
+            if (!Array.isArray(at)) throw new Error('what to click: `frame`, `at` or `key`')
+            await uiEditor.ask({cmd: 'mouse', do: req.do ?? 'click', at})
+            // The press and its release are some frames after.
+            await sleep(500)
+            return {at, status: uiEditor.status}
         },
         'ui.select': async req => {
             const f = req.frame === 0 || req.frame === null ? null : frame(req.frame)

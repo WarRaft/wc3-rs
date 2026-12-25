@@ -16,7 +16,7 @@ const {kitHead, nonceOf} = require('./webview-kit')
 /**
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
  * @typedef {{field: string, file: string}} Texture
- * @typedef {{id: number, parent: number, name: string | null, context: number, origin?: {kind: string, index: number} | null, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
+ * @typedef {{id: number, parent: number, name: string | null, context: number, origin?: {kind: string, index: number} | null, child?: number | null, class: string, simple: boolean, visible: boolean, rect: number[], size: number[], layer: number | null, points: Point[], textures: Texture[], text?: string | null, model?: string | null}} Frame
  * @typedef {{points?: Point[], size?: number[], visible?: boolean, text?: string, textures?: Texture[], model?: string}} Change
  */
 
@@ -44,6 +44,22 @@ const fdfString = s => `"${s.replace(/"/g, "'")}"`
 const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBackground', 'BackdropEdgeFile'], CSimpleButton: ['NormalTexture'], CCommandButton: ['NormalTexture']}
 
 /**
+ * How a script finds a frame: by its name, as an origin frame, or by its
+ * number under its parent (`BlzFrameGetChild`); null: no way.
+ *
+ * @param {Map<number, Frame>} byId
+ * @param {Frame | undefined} f
+ * @returns {string | null}
+ */
+function handleOf(byId, f) {
+    if (!f) return null
+    if (f.name) return `BlzGetFrameByName(${jassString(f.name)}, ${f.context})`
+    if (f.origin) return `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})`
+    const parent = f.child === null || f.child === undefined ? null : handleOf(byId, byId.get(f.parent))
+    return parent && `BlzFrameGetChild(${parent}, ${f.child})`
+}
+
+/**
  * The code making the changes: JASS (`BlzFrame*`, what Reforged and
  * wc3-run's jass-vm have) and FDF (each changed frame's statements as
  * they are now).
@@ -53,7 +69,7 @@ const TEXTURE_FIELDS = {CSimpleTexture: ['File'], CBackdropFrame: ['BackdropBack
  * @returns {{jass: string, fdf: string}}
  */
 function code(byId, changes) {
-    const handle = f => f?.name ? `BlzGetFrameByName(${jassString(f.name)}, ${f.context})` : f?.origin ? `BlzGetOriginFrame(${f.origin.kind}, ${f.origin.index})` : null
+    const handle = f => handleOf(byId, f)
     const label = f => f ? (f.name || (f.origin ? `${f.origin.kind} ${f.origin.index}` : '') || `a ${f.class} with no name (0x${f.id.toString(16)})`) : 'a frame gone'
     const jass = ['function ApplyUiChanges takes nothing returns nothing', '    local framehandle f']
     const fdf = []
@@ -61,7 +77,7 @@ function code(byId, changes) {
         const f = byId.get(id)
         const h = handle(f)
         jass.push(`    // ${label(f)}`)
-        if (!h) jass.push('    // (no name, not an origin frame: give it a name in its FDF)')
+        if (!h) jass.push('    // (no name, nor any it is in: give it a name in its FDF)')
         const put = line => jass.push(h ? `    ${line}` : `    // ${line}`)
         put(`set f = ${h ?? 'null'}`)
         if (c.points) {
@@ -141,6 +157,10 @@ class UiEditor {
         /** @type {vscode.WebviewPanel | undefined} */
         this.panel = undefined
         this.status = 'no game'
+        /** Where the game is: '' (none yet), 'menu', 'loading', 'game'. */
+        this.state = ''
+        /** When the tree last changed. */
+        this.treeAt = 0
     }
 
     /** Listening for the game: its env. */
@@ -150,11 +170,14 @@ class UiEditor {
                 this.game?.destroy()
                 this.game = socket
                 this.buffer = ''
+                this.state = ''
+                this.setTree([])
                 socket.setEncoding('utf8')
                 socket.on('data', d => this.received(d))
                 socket.on('close', () => {
                     if (this.game !== socket) return
                     this.game = null
+                    this.state = ''
                     for (const w of this.waiting.values()) w('the game closed')
                     this.waiting.clear()
                     this.say('the game closed')
@@ -237,7 +260,10 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
             let m
             try { m = JSON.parse(line) } catch { continue }
             if (m.event === 'tree') this.setTree(m.frames || [])
-            else if (m.event === 'picked') this.select(m.id, true)
+            else if (m.event === 'state') {
+                this.state = m.state
+                this.say(this.now())
+            } else if (m.event === 'picked') this.select(m.id, true)
             else if (m.event === 'dragged') this.dragged(m.id, m.change, m.was)
             else if (m.event === 'applied') {
                 this.waiting.get(m.seq)?.(m.error ?? null)
@@ -246,11 +272,45 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
         }
     }
 
+    /** What the game shows now, in words. */
+    now() {
+        const what = {menu: 'the menu', loading: 'a map is loading (its interface comes after)', game: 'the map is running'}[this.state] ?? 'the game starts'
+        return `${what}: ${this.frames.length} frames`
+    }
+
+    /** Whether a frame is seen: it and all it's in shown. @param {Frame} f */
+    shown(f) {
+        for (let n = 0; f && n < 1000; n++) {
+            if (!f.visible) return false
+            f = this.byId.get(f.parent)
+        }
+        return true
+    }
+
+    /** A frame and all under it. @param {number} id @returns {Set<number>} */
+    under(id) {
+        const out = new Set([id])
+        // A parent's before its children.
+        for (const f of this.frames) if (out.has(f.parent)) out.add(f.id)
+        return out
+    }
+
+    /** Something asked of the game (a click, a key), done or an error. */
+    async ask(request) {
+        if (!this.game) throw new Error('no game: start it with Edit UI (WC3: Edit UI)')
+        const seq = ++this.seq
+        const applied = new Promise(resolve => this.waiting.set(seq, resolve))
+        this.game.write(JSON.stringify({...request, seq}) + '\n')
+        const error = await applied
+        if (error) throw new Error(error)
+    }
+
     /** @param {Frame[]} frames */
     setTree(frames) {
         this.frames = frames
         this.byId = new Map(frames.map(f => [f.id, f]))
-        this.say(`the game's: ${frames.length} frames`)
+        this.treeAt = Date.now()
+        this.say(this.now())
         this.post({type: 'tree', frames})
         if (this.changes.size) this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
         for (const w of this.treeWaiters.splice(0)) w(frames)
@@ -341,6 +401,26 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
         this.changes.set(id, {...was, ...change, ...textures ? {textures} : {}})
     }
 
+    /**
+     * Every change undone, the last first; those whose frame is gone
+     * forgotten.
+     *
+     * @returns {Promise<string[]>} what couldn't be, and why
+     */
+    async revertAll() {
+        const failed = []
+        for (const id of [...this.changes.keys()].reverse()) {
+            if (!this.byId.has(id)) {
+                this.changes.delete(id)
+                this.before.delete(id)
+                continue
+            }
+            await this.revert(id).catch(e => failed.push(`0x${id.toString(16)}: ${e.message}`))
+        }
+        this.post({type: 'code', ...code(this.byId, this.changes), changed: [...this.changes.keys()]})
+        return failed
+    }
+
     /** A frame's changes undone: it set again as it was. */
     async revert(id) {
         const was = this.before.get(id)
@@ -355,13 +435,30 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
     }
 
     /**
-     * A frame by its id (a number, `0x…`) or name (`Name`, `Name:context`).
+     * A frame by its id (a number, `0x…`), its name (`Name`,
+     * `Name:context`), as an origin frame (`ORIGIN_FRAME_INFO_BAR 0`), or as
+     * a script finds it (`BlzGetFrameByName("Name", 0)`,
+     * `BlzGetOriginFrame(ORIGIN_FRAME_INFO_BAR, 0)`,
+     * `BlzFrameGetChild(<any of these>, 7)`).
      *
      * @param {string | number} which
      */
     find(which) {
         if (typeof which === 'number') return this.byId.get(which)
-        const s = String(which)
+        const s = String(which).trim()
+        let m
+        if ((m = /^BlzFrameGetChild\s*\(([\s\S]*),\s*(\d+)\s*\)$/.exec(s))) {
+            const parent = this.find(m[1])
+            return parent && this.frames.find(f => f.parent === parent.id && f.child === Number(m[2]))
+        }
+        if ((m = /^BlzGetFrameByName\s*\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)$/.exec(s))) {
+            const name = m[1].replace(/\\(.)/g, '$1')
+            return this.frames.find(f => f.name === name && f.context === Number(m[2]))
+        }
+        if ((m = /^(?:BlzGetOriginFrame\s*\(\s*)?(ORIGIN_FRAME_\w+)[\s,]*(\d+)?\s*\)?$/.exec(s))) {
+            const index = Number(m[2] ?? 0)
+            return this.frames.find(f => f.origin?.kind === m[1] && f.origin.index === index)
+        }
         if (/^(0x[0-9a-f]+|\d+)$/i.test(s)) return this.byId.get(Number(s))
         const [name, ctx] = s.split(':')
         return this.frames.find(f => f.name === name && (ctx === undefined || f.context === Number(ctx)))
@@ -391,4 +488,4 @@ function registerUiEditor(context, start, pickManifest) {
     return editor
 }
 
-module.exports = {registerUiEditor, UiEditor, code, POINTS}
+module.exports = {registerUiEditor, UiEditor, code, handleOf, POINTS}
