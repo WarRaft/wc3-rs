@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2131,6 +2131,12 @@ async function steps(only) {
             await click('#sound-browse', 4000)
             await click('#sound-only input')
             await shot('sounds-custom')
+        }},
+        {name: 'stands', editor: true, run: async () => {
+            log('Units by their required animations: the towers of one HumanTower each its own (a map with them round its middle)')
+            we.panel.webview.postMessage({type: 'look', x: 64, y: 47, distance: 16, vertical: -0.9, horizontal: 0})
+            await sleep(3000)
+            await shot('stands')
         }},
         {name: 'strokes', editor: true, run: async () => {
             log('A quick crooked stroke and quick clicks: the whole way laid, shown soon after')
