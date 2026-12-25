@@ -84,6 +84,9 @@ const EditorProtocol = (() => {
         BRUSH_EDIT: 70,
         BRUSHES: 169,
         FOOTPRINTS: 162,
+        TERRAIN_PART: 170,
+        CLIFFS_PART: 171,
+        INSTANCES_PART: 172,
         SPOT: 163,
         MAP_FOUND: 158,
         THING: 147,
@@ -648,6 +651,19 @@ const EditorProtocol = (() => {
         },
     }
 
+    /** A terrain, or a part of one (`Terrain`, `TerrainPart`). */
+    const drawOf = r => ({
+        width: r.u32(),
+        height: r.u32(),
+        offset: [r.f32(), r.f32()],
+        heights: r.f32s(),
+        ground: r.f32s(),
+        water: r.f32s(),
+        corners: r.bytes(),
+        tiles: r.u32s(),
+        tileFlags: r.bytes(),
+    })
+
     /**
      * A frame from the editor as a message, or `null` for a kind this page
      * doesn't know.
@@ -673,18 +689,11 @@ const EditorProtocol = (() => {
             case KIND.ERROR:
                 return {kind: 'error', message: r.string()}
             case KIND.TERRAIN:
-                return {
-                    kind: 'terrain',
-                    width: r.u32(),
-                    height: r.u32(),
-                    offset: [r.f32(), r.f32()],
-                    heights: r.f32s(),
-                    ground: r.f32s(),
-                    water: r.f32s(),
-                    corners: r.bytes(),
-                    tiles: r.u32s(),
-                    tileFlags: r.bytes(),
-                }
+                return {kind: 'terrain', ...drawOf(r)}
+            case KIND.TERRAIN_PART:
+                return {kind: 'terrainPart', x: r.u32(), y: r.u32(), ...drawOf(r)}
+            case KIND.INSTANCES_PART:
+                return {kind: 'instancesPart', moved: r.list(r => ({model: r.u32(), instance: r.u32(), to: [r.f32(), r.f32(), r.f32()]}))}
             case KIND.GROUND: {
                 const size = r.u32()
                 const count = r.u32()
@@ -698,7 +707,8 @@ const EditorProtocol = (() => {
                 const count = r.u32()
                 return {kind: 'water', rate, colors, size, count, rgba: r.bytes(), error: r.string()}
             }
-            case KIND.CLIFFS: {
+            case KIND.CLIFFS:
+            case KIND.CLIFFS_PART: {
                 const size = r.u32()
                 const count = r.u32()
                 const rgba = r.bytes()
@@ -712,7 +722,7 @@ const EditorProtocol = (() => {
                     instances: r.f32s(),
                     error: r.string(),
                 }))
-                return {kind: 'cliffs', size, count, rgba, textures, meshes, notes: r.list(r => r.string())}
+                return {kind: kind === KIND.CLIFFS ? 'cliffs' : 'cliffsPart', size, count, rgba, textures, meshes, notes: r.list(r => r.string())}
             }
             case KIND.OBJECTS: {
                 const firstTexture = r.u32()

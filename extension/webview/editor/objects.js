@@ -469,6 +469,20 @@ void main() {
             })
         }
 
+        /** Instances raised or lowered with the ground (`InstancesPart`): their height, their lean. Whether one is a lamp's. */
+        moveInstances(moved) {
+            const touched = new Set()
+            for (const {model, instance, to} of moved) {
+                const data = this.instanceData?.[model]
+                if (!data) continue
+                const at = instance * INSTANCE
+                ;[data[at + 2], data[at + 16], data[at + 17]] = to
+                touched.add(model)
+            }
+            for (const i of touched) this.upload(i)
+            return [...touched].some(i => this.models[i]?.lights?.length)
+        }
+
         /** Model `i`'s instances to the GPU: where its things stand, then the stamp's ghosts of it. */
         upload(i) {
             const gl = this.gl

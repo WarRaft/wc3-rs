@@ -3119,11 +3119,23 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
 - **Terrain brushes** (`edit.rs`): raise, lower, plateau, smooth, ground
   texture, cliff up/down, water, dry; a stroke one undo. **Steps pile up
   between updates**: a step costs next to nothing, working the terrain out
-  for the page ~0.2 s (224×224), so the page gathers the mouse's way
+  for the page more, so the page gathers the mouse's way
   (`lead`, a step each quarter of the brush, 20 a second held still) and
   sends it once the last is answered; the process lays every brush frame
   waiting, of one stroke or many (`Editor::frames`, `Session::lay`), and
-  shows them once (`Session::show`). Ramps as HiveWE's `update_ramp` (from each
+  shows them once (`Session::show`). **Only what changed is worked out**
+  (`Session::terrain_part`): the points are compared with those last shown
+  (`terrain::changed`), each piece cut out with `terrain::REACH` corners
+  round it (as far as anything drawn follows a point) and put through the
+  same `Draw::new` and `Cliffs::with` as the whole map, so there's one set
+  of rules; things on it settle (`Objects::settle`). The page is told the
+  pieces (`TerrainPart`, `CliffsPart`, `InstancesPart`). All of it again
+  when most changed, a ground texture was added, or a special doodad is by.
+  The pathing, the minimap and the bounds' lines follow at the stroke's
+  end. A new rule that looks further than `REACH` shows in the test
+  `a_brushs_pieces_worked_out_alone_are_what_the_whole_is`; on real maps:
+  `STROKES=<maps> WC3_GAME=<game> cargo test -- --ignored strokes_shown`.
+  Ramps as HiveWE's `update_ramp` (from each
   corner toward the middle, down a layer), one that leaves a cell the game
   has no model for not laid, as World Editor (`Ramps::broken`); a
   cliff brush removes a corner's ramp when it changes layer and pulls

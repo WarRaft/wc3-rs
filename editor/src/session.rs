@@ -9,7 +9,7 @@ use wc3_server::names::Names;
 use wc3_server::project::{self, Project};
 
 use crate::protocol::{CliffsMsg, ConstantMsg, GroundMsg, IconEntry, LightMsg, MapInfo, MapSettingsMsg, TileEntry, ObjectEntry, ObjectsMsg, PaletteEntry, PaletteMsg, PickedMsg, ServerMsg, StateMsg, ThingMsg, WaterMsg};
-use crate::terrain::{Draw, Grounds};
+use crate::terrain::{self, Draw, Grounds};
 use crate::tileset::Tileset;
 
 /// The fog as the page has it: style, start, end, density, red, green,
@@ -17,6 +17,31 @@ use crate::tileset::Tileset;
 type Fog = Option<(i32, f32, f32, f32, [u8; 4])>;
 /// See [`Session::look`].
 type Look = ([u8; 4], char, Fog);
+
+/// The cliffs and ramps of `terrain` (the map's, or a piece of it), their
+/// models read once (`files`).
+fn cliffs_of(game: &Game, files: &mut std::collections::HashMap<String, Option<Vec<u8>>>, terrain: &w3e_rs::Terrain, tileset: &Tileset) -> crate::cliffs::Cliffs {
+    // A model or a texture as the game finds it (its kind by its name).
+    let mut read = |path: &str| {
+        files
+            .entry(path.to_ascii_lowercase())
+            .or_insert_with(|| match wc3_build::resource::Kind::of(path) {
+                Some(kind) => game.find_resource(path, kind).map(|(_, b, _)| b),
+                None => game.read(path).map(|(b, _)| b),
+            })
+            .clone()
+    };
+    crate::cliffs::Cliffs::with(&mut read, terrain, tileset)
+}
+
+/// The terrain as the page was last shown it, beside `Session::drawn`: by
+/// what differs from it only that is shown again.
+struct Shown {
+    points: Vec<w3e_rs::Point>,
+    /// How many special doodads there were.
+    specials: usize,
+    cliffs: crate::cliffs::Cliffs,
+}
 
 /// What the brush laid and the page wasn't shown yet ([`Session::lay`]).
 #[derive(Default)]
@@ -85,6 +110,8 @@ pub struct Session {
     terrain_stroke: bool,
     /// What the brush laid since the page was last shown.
     unshown: Unshown,
+    /// The terrain the page has.
+    shown: Option<Shown>,
     /// Icons read, by path in lower case (`None`: not there).
     /// The map's assets as `game` has them (`assets`).
     assets: Vec<wc3_build::assets::Asset>,
@@ -321,6 +348,7 @@ impl Session {
             region_drag: None,
             terrain_stroke: false,
             unshown: Unshown::default(),
+            shown: None,
             pathing_made: None,
             disk,
             docs: Default::default(),
@@ -386,22 +414,6 @@ impl Session {
         let (textures, layers) = crate::textures::ground(&self.game, &paths);
         self.ground_cache = Some((self.terrain.ground.clone(), grounds, textures, layers));
         true
-    }
-
-    /// The cliffs and ramps, their models read once.
-    fn cliffs(&mut self) -> crate::cliffs::Cliffs {
-        let (game, files) = (&self.game, &mut self.files);
-        // A model or a texture as the game finds it (its kind by its name).
-        let mut read = |path: &str| {
-            files
-                .entry(path.to_ascii_lowercase())
-                .or_insert_with(|| match wc3_build::resource::Kind::of(path) {
-                    Some(kind) => game.find_resource(path, kind).map(|(_, b, _)| b),
-                    None => game.read(path).map(|(b, _)| b),
-                })
-                .clone()
-        };
-        crate::cliffs::Cliffs::with(&mut read, &self.terrain, &self.tileset)
     }
 
     /// The cliff types' textures, and each one's path and error.
@@ -509,7 +521,7 @@ impl Session {
     /// the terrain.
     fn terrain_msgs(&mut self, all: bool) -> Vec<ServerMsg> {
         let changed = self.grounds() || all;
-        let mut cliffs = self.cliffs();
+        let mut cliffs = cliffs_of(&self.game, &mut self.files, &self.terrain, &self.tileset);
         let (under, _) = self.specials();
         cliffs.without(&under, self.terrain.width as usize);
         let (textures, texture_paths) = if all { self.cliff_textures() } else { Default::default() };
@@ -517,8 +529,9 @@ impl Session {
         let (_, grounds, ground_textures, _) = self.ground_cache.as_ref().expect("read just now");
         let extended = |t: usize| ground_textures.get(t).is_some_and(|g| g.extended);
         let height = self.tileset.water.as_ref().map_or(0.0, |w| w.height);
-        let draw = Draw::new(&self.terrain, grounds, cliffs.tile_flags, &extended, height);
+        let draw = Draw::new(&self.terrain, grounds, cliffs.tile_flags.clone(), &extended, height);
         self.drawn = Some(draw.clone());
+        self.shown = Some(Shown { points: self.terrain.points.clone(), specials: self.placed.doodads.as_ref().map_or(0, |d| d.specials.len()), cliffs });
         let mut out = Vec::new();
         if changed {
             let (_, _, textures, layers) = self.ground_cache.as_ref().unwrap();
@@ -527,6 +540,64 @@ impl Session {
         out.push(ServerMsg::Cliffs(cliffs_msg));
         out.push(ServerMsg::Terrain(draw));
         out
+    }
+
+    /// The terrain worked out and shown again only where its points changed
+    /// since the page was last shown it (a brush's): there, the terrain, its
+    /// cliffs and what stands on it are what [`terrain_msgs`](Self::terrain_msgs)
+    /// and [`place_objects`](Self::place_objects) make, by the same rules on
+    /// that piece of it. `None`, all of it is to be: most of it changed, its
+    /// textures did, or a special doodad is by.
+    fn terrain_part(&mut self) -> Option<Vec<ServerMsg>> {
+        let shown = self.shown.as_ref()?;
+        let specials = self.placed.doodads.as_ref().map_or(&[][..], |d| &d.specials);
+        let (_, _, ground_textures, _) = self.ground_cache.as_ref().filter(|c| c.0 == self.terrain.ground)?;
+        let size = self.drawn.as_ref().map(|d| (d.width, d.height));
+        if size != Some((self.terrain.width, self.terrain.height)) || shown.points.len() != self.terrain.points.len() || shown.specials != specials.len() {
+            return None;
+        }
+        self.objects.as_ref()?;
+        let rects = terrain::changed(&shown.points, &self.terrain)?;
+        // (A special doodad's model is lifted by the ground 8 cells round.)
+        let by = |r: &terrain::Rect| {
+            let r = r.wider(16, &self.terrain);
+            specials.iter().any(|s| (r.x0..r.x1).contains(&(s.x as usize)) && (r.y0..r.y1).contains(&(s.y as usize)))
+        };
+        if rects.iter().any(by) {
+            return None;
+        }
+        let extended: Vec<bool> = ground_textures.iter().map(|g| g.extended).collect();
+        let height = self.tileset.water.as_ref().map_or(0.0, |w| w.height);
+        let mut shown = self.shown.take()?;
+        let (known, mut touched, mut out) = (shown.cliffs.models.len(), std::collections::BTreeSet::new(), Vec::new());
+        for r in &rects {
+            let wide = r.wider(terrain::REACH, &self.terrain);
+            let piece = terrain::crop(&self.terrain, wide);
+            let cliffs = cliffs_of(&self.game, &mut self.files, &piece, &self.tileset);
+            let (_, grounds, _, _) = self.ground_cache.as_ref().expect("seen above");
+            let drawn = Draw::new(&piece, grounds, cliffs.tile_flags.clone(), &|t| extended.get(t) == Some(&true), height);
+            let mut part = drawn.cut(terrain::Rect { x0: r.x0 - wide.x0, y0: r.y0 - wide.y0, x1: r.x1 - wide.x0, y1: r.y1 - wide.y0 });
+            let whole = self.drawn.as_mut().expect("seen above");
+            part.offset = whole.offset;
+            whole.put(r.x0, r.y0, &part);
+            touched.extend(shown.cliffs.patch(cliffs, (wide.x0, wide.y0), *r));
+            out.push(ServerMsg::TerrainPart { x: r.x0 as u32, y: r.y0 as u32, part });
+        }
+        if !touched.is_empty() {
+            let meshes = crate::cliffs::changed_meshes(&shown.cliffs, &touched, known);
+            out.insert(0, ServerMsg::CliffsPart(CliffsMsg { textures: Default::default(), texture_paths: Vec::new(), meshes, notes: shown.cliffs.notes.clone() }));
+        }
+        shown.points.clone_from(&self.terrain.points);
+        self.shown = Some(shown);
+        // What stands on it.
+        self.place_room = None;
+        self.footprints_stale = true;
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let moved = self.objects.as_mut()?.settle(types, self.drawn.as_ref()?, &self.placed, &rects);
+        if !moved.is_empty() {
+            out.push(ServerMsg::InstancesPart(moved));
+        }
+        Some(out)
     }
 
     /// The terrain as the page draws it: its ground textures, its water,
@@ -1275,9 +1346,12 @@ impl Session {
         let unshown = std::mem::take(&mut self.unshown);
         let mut out = Vec::new();
         if unshown.terrain {
-            out = self.terrain_msgs(false);
             // What stands on the ground stands on it as it is now.
-            out.extend(self.place_objects());
+            out = self.terrain_part().unwrap_or_else(|| {
+                let mut all = self.terrain_msgs(false);
+                all.extend(self.place_objects());
+                all
+            });
         }
         if unshown.pathing {
             out.push(ServerMsg::Overlays(self.overlays()));
@@ -2288,9 +2362,10 @@ impl Session {
     }
 
     /// What's placed having changed: the pathing with it, what the things
-    /// cover; none while the mouse is still at it, or when nothing did.
+    /// cover; none while the mouse is still at it (a terrain brush's stroke
+    /// too: its end tells them), or when nothing did.
     pub fn footprints_msg(&mut self) -> Option<ServerMsg> {
-        let busy = self.place_stroke.is_some() || self.group_drag.is_some() || self.group_shifted.is_some() || self.thing_drag.is_some();
+        let busy = self.terrain_stroke || self.place_stroke.is_some() || self.group_drag.is_some() || self.group_shifted.is_some() || self.thing_drag.is_some();
         if busy || self.drawn.is_none() || !std::mem::take(&mut self.footprints_stale) {
             return None;
         }

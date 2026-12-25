@@ -125,6 +125,9 @@
 //! | 163 | `Spot` | what a thing would cover: see [`SpotMsg`] |
 //! | 164 | `Groups` | the groups of things (`groups`), as they are now: a list of (name, the things there: a list of (`u8` file, `u32` index), `u32` how many of its are deleted); after `Map` and every change to what's placed |
 //! | 169 | `Brushes` | the brushes saved (`u32` count; each a name, `u32` count of its settings, each a key, a value): on opening and after each change |
+//! | 170 | `TerrainPart` | a brush's: corner `u32` x, y, then `Terrain`'s form for the part from there on (its tiles those all in it); the rest as it was |
+//! | 171 | `CliffsPart` | a brush's: `Cliffs`' form without textures, only the models placed otherwise than before; one told already by its path and places alone |
+//! | 172 | `InstancesPart` | a brush's: `u32` count of the things raised or lowered with the ground; each `u32` model, instance, `f32` height, lean about y, about x |
 //! | 168 | `Ghost` | the Place tool's type under the mouse: `u32` its model (`u32::MAX`: none; its model told before by `Objects`), its instance at (0, 0, 0) (`u32` bytes, `f32`s) |
 //! | 167 | `Symmetry` | the symmetry's areas (`u32` count; each a name, `u8` kind 0 left and right, 1 top and bottom, 2 the four quarters, `u8` on, `u32` ×4 its box: the grid's corners left, bottom, right, top), their lines (`u32` bytes, `f32`s, `overlays::POINT` a point), the pairs that overlap (`u32` count, `u32` pairs): on opening and after each change |
 //! | 166 | `History` | the steps undo goes back through, then redo's, the next of each first (`u32` count, names): after every change of them |
@@ -227,6 +230,9 @@ pub(crate) mod kind {
     pub const GHOST: u8 = 168;
     pub const BRUSH_EDIT: u8 = 70;
     pub const BRUSHES: u8 = 169;
+    pub const TERRAIN_PART: u8 = 170;
+    pub const CLIFFS_PART: u8 = 171;
+    pub const INSTANCES_PART: u8 = 172;
     pub const FOOTPRINTS: u8 = 162;
     pub const SPOT: u8 = 163;
     pub const MISSING: u8 = 161;
@@ -803,6 +809,14 @@ pub enum ServerMsg {
     State(StateMsg),
     /// Kind 139.
     Instances(Vec<Vec<f32>>),
+    /// Kind 170: the terrain from corner (`x`, `y`) on is `part` now, the
+    /// rest as it was.
+    TerrainPart { x: u32, y: u32, part: crate::terrain::Draw },
+    /// Kind 171: `Cliffs`' form, only the models placed otherwise than
+    /// before, by path; one the page has without its mesh. No textures.
+    CliffsPart(CliffsMsg),
+    /// Kind 172: things raised or lowered with the ground.
+    InstancesPart(Vec<crate::placed::Moved>),
     /// Kind 140.
     ObjectPalette(Vec<ObjectEntry>),
     /// Kind 141.
@@ -849,6 +863,34 @@ fn write_pose(w: &mut Writer, p: &crate::placed::Pose) {
     w.f32(p.time);
     w.u8(p.still as u8);
     p.right.iter().chain(&p.up).chain(&p.forward).for_each(|v| w.f32(*v));
+}
+
+/// A terrain as `Terrain` and `TerrainPart` have it.
+fn write_draw(w: &mut Writer, t: &crate::terrain::Draw) {
+    w.u32(t.width);
+    w.u32(t.height);
+    w.f32(t.offset[0]);
+    w.f32(t.offset[1]);
+    w.f32s(&t.heights);
+    w.f32s(&t.ground);
+    w.f32s(&t.water);
+    w.bytes(&t.corners);
+    w.u32s(t.tiles.as_flattened());
+    w.bytes(&t.tile_flags);
+}
+
+fn read_draw(r: &mut Reader) -> Result<crate::terrain::Draw, DecodeError> {
+    Ok(crate::terrain::Draw {
+        width: r.u32()?,
+        height: r.u32()?,
+        offset: [r.f32()?, r.f32()?],
+        heights: r.f32s()?,
+        ground: r.f32s()?,
+        water: r.f32s()?,
+        corners: r.bytes()?,
+        tiles: r.u32s()?.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
+        tile_flags: r.bytes()?,
+    })
 }
 
 impl ClientMsg {
@@ -1355,17 +1397,22 @@ impl ServerMsg {
                 kind::ERROR
             }
             ServerMsg::Terrain(t) => {
-                w.u32(t.width);
-                w.u32(t.height);
-                w.f32(t.offset[0]);
-                w.f32(t.offset[1]);
-                w.f32s(&t.heights);
-                w.f32s(&t.ground);
-                w.f32s(&t.water);
-                w.bytes(&t.corners);
-                w.u32s(t.tiles.as_flattened());
-                w.bytes(&t.tile_flags);
+                write_draw(&mut w, t);
                 kind::TERRAIN
+            }
+            ServerMsg::TerrainPart { x, y, part } => {
+                w.u32(*x);
+                w.u32(*y);
+                write_draw(&mut w, part);
+                kind::TERRAIN_PART
+            }
+            ServerMsg::InstancesPart(moved) => {
+                w.list(moved, |w, m| {
+                    w.u32(m.model);
+                    w.u32(m.instance);
+                    m.to.iter().for_each(|v| w.f32(*v));
+                });
+                kind::INSTANCES_PART
             }
             ServerMsg::Ground(g) => {
                 w.u32(g.layers.size);
@@ -1392,7 +1439,7 @@ impl ServerMsg {
                 w.string(&m.error);
                 kind::WATER
             }
-            ServerMsg::Cliffs(c) => {
+            ServerMsg::Cliffs(c) | ServerMsg::CliffsPart(c) => {
                 w.u32(c.textures.size);
                 w.u32(c.textures.count);
                 w.bytes(&c.textures.rgba);
@@ -1410,7 +1457,7 @@ impl ServerMsg {
                     w.string(&m.error);
                 });
                 w.list(&c.notes, |w, n| w.string(n));
-                kind::CLIFFS
+                if matches!(self, ServerMsg::Cliffs(_)) { kind::CLIFFS } else { kind::CLIFFS_PART }
             }
             ServerMsg::Objects(o) => {
                 // mdx-rs `view`'s form (WarRaft's viewer reads it too).
@@ -1777,17 +1824,9 @@ impl ServerMsg {
                 notes: r.list(|r| r.string())?,
             }),
             kind::ERROR => ServerMsg::Error { message: r.string()? },
-            kind::TERRAIN => ServerMsg::Terrain(crate::terrain::Draw {
-                width: r.u32()?,
-                height: r.u32()?,
-                offset: [r.f32()?, r.f32()?],
-                heights: r.f32s()?,
-                ground: r.f32s()?,
-                water: r.f32s()?,
-                corners: r.bytes()?,
-                tiles: r.u32s()?.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
-                tile_flags: r.bytes()?,
-            }),
+            kind::TERRAIN => ServerMsg::Terrain(read_draw(&mut r)?),
+            kind::TERRAIN_PART => ServerMsg::TerrainPart { x: r.u32()?, y: r.u32()?, part: read_draw(&mut r)? },
+            kind::INSTANCES_PART => ServerMsg::InstancesPart(r.list(|r| Ok(crate::placed::Moved { model: r.u32()?, instance: r.u32()?, to: [r.f32()?, r.f32()?, r.f32()?] }))?),
             kind::GROUND => {
                 let (size, count) = (r.u32()?, r.u32()?);
                 let textures = r.list(|r| {
@@ -1816,7 +1855,7 @@ impl ServerMsg {
                     error: r.string()?,
                 })
             }
-            kind::CLIFFS => {
+            kind::CLIFFS | kind::CLIFFS_PART => {
                 let (size, count) = (r.u32()?, r.u32()?);
                 let textures = crate::textures::Layers { size, count, rgba: r.bytes()? };
                 let texture_paths = r.list(|r| Ok((r.string()?, r.string()?)))?;
@@ -1831,7 +1870,8 @@ impl ServerMsg {
                         error: r.string()?,
                     })
                 })?;
-                ServerMsg::Cliffs(CliffsMsg { textures, texture_paths, meshes, notes: r.list(|r| r.string())? })
+                let msg = CliffsMsg { textures, texture_paths, meshes, notes: r.list(|r| r.string())? };
+                if kind == kind::CLIFFS { ServerMsg::Cliffs(msg) } else { ServerMsg::CliffsPart(msg) }
             }
             kind::OBJECTS => {
                 let (first_texture, first_model) = (r.u32()?, r.u32()?);

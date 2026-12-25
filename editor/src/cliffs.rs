@@ -33,6 +33,8 @@ pub struct Placed {
     pub model: usize,
     pub x: u32,
     pub y: u32,
+    /// The cell it's put for (a ramp's side may stand at the one before).
+    pub cell: (u32, u32),
     /// Its layer, as the terrain's heights count them (`layer - 2`).
     pub base: f32,
     /// Its texture: an index into the terrain's cliff textures.
@@ -101,7 +103,7 @@ impl Cliffs {
                     let d = dir(k, "rampModelDir", "CliffTrans");
                     let path = format!("Doodads\\Terrain\\{d}\\{d}{}0.mdx", letters.map(|l| l as char).iter().collect::<String>());
                     match model(path.clone(), &mut out) {
-                        Some(m) => out.placed.push(Placed { model: m, x: (x as i64 + dx.min(0)) as u32, y: (y as i64 + dy.min(0)) as u32, base: lowest(quad) as f32 - 2.0, texture: k }),
+                        Some(m) => out.placed.push(Placed { model: m, x: (x as i64 + dx.min(0)) as u32, y: (y as i64 + dy.min(0)) as u32, cell: (x as u32, y as u32), base: lowest(quad) as f32 - 2.0, texture: k }),
                         None => {
                             let note = format!("No ramp model {path} in the game's files or the roots.");
                             if !out.notes.contains(&note) {
@@ -113,7 +115,7 @@ impl Cliffs {
                 }
                 let k = kind(x, y);
                 let place = |m: usize, out: &mut Cliffs| {
-                    out.placed.push(Placed { model: m, x: x as u32, y: y as u32, base: lowest(quad) as f32 - 2.0, texture: k })
+                    out.placed.push(Placed { model: m, x: x as u32, y: y as u32, cell: (x as u32, y as u32), base: lowest(quad) as f32 - 2.0, texture: k })
                 };
                 let flags = tile_flags[y * (w - 1) + x];
                 if flags & tile::CLIFF == 0 || flags & tile::RAMP_GROUND != 0 {
@@ -143,6 +145,37 @@ impl Cliffs {
 }
 
 impl Cliffs {
+    /// The tiles of `r` worked out again: theirs are `part`'s, the cliffs of
+    /// a piece of the terrain ([`terrain::crop`]) from `(x, y)` on. Gives the
+    /// models whose places changed; the new ones are at the end.
+    pub fn patch(&mut self, part: Cliffs, (x, y): (usize, usize), r: terrain::Rect) -> std::collections::BTreeSet<usize> {
+        let inside = |cell: (u32, u32), x: usize, y: usize| r.has_tile(cell.0 as usize + x, cell.1 as usize + y);
+        let mut touched = std::collections::BTreeSet::new();
+        let old: Vec<Placed> = self.placed.extract_if(.., |p| inside(p.cell, 0, 0)).collect();
+        let index: Vec<usize> = part
+            .models
+            .into_iter()
+            .map(|(path, bytes)| {
+                self.models.iter().position(|m| m.0.eq_ignore_ascii_case(&path)).unwrap_or_else(|| {
+                    self.models.push((path, bytes));
+                    self.models.len() - 1
+                })
+            })
+            .collect();
+        let moved = |p: Placed| Placed { model: index[p.model], x: p.x + x as u32, y: p.y + y as u32, cell: (p.cell.0 + x as u32, p.cell.1 + y as u32), ..p };
+        let new: Vec<Placed> = part.placed.into_iter().filter(|p| inside(p.cell, x, y)).map(moved).collect();
+        for p in old.iter().filter(|p| !new.contains(p)).chain(new.iter().filter(|p| !old.contains(p))) {
+            touched.insert(p.model);
+        }
+        self.placed.extend(new);
+        for n in part.notes {
+            if !self.notes.contains(&n) {
+                self.notes.push(n);
+            }
+        }
+        touched
+    }
+
     /// None on the cells `under` special doodads (`crate::specials`), nor
     /// ground.
     pub fn without(&mut self, under: &[bool], width: usize) {
@@ -299,6 +332,23 @@ fn picture(mesh: &Mesh, low: [f32; 2], textures: &crate::textures::Layers, n: u3
         }
     }
     crate::textures::Icon { width: size, height: size, rgba }
+}
+
+/// The models `which` of `cliffs` with where they stand, those from `known`
+/// on with their meshes too (the page has the others').
+pub fn changed_meshes(cliffs: &Cliffs, which: &std::collections::BTreeSet<usize>, known: usize) -> Vec<Mesh> {
+    let mut at: HashMap<usize, Vec<f32>> = HashMap::new();
+    for p in cliffs.placed.iter().filter(|p| which.contains(&p.model)) {
+        at.entry(p.model).or_default().extend([p.x as f32, p.y as f32, p.base, p.texture as f32]);
+    }
+    which
+        .iter()
+        .map(|&m| {
+            let (path, bytes) = &cliffs.models[m];
+            let mesh = if m < known { Mesh { path: path.clone(), ..Default::default() } } else { mesh_of(path, bytes) };
+            Mesh { instances: at.remove(&m).unwrap_or_default(), ..mesh }
+        })
+        .collect()
 }
 
 /// The meshes of `cliffs`' models, each with where it stands.

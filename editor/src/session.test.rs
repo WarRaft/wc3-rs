@@ -2361,3 +2361,114 @@ fn doodads_go_up_and_down_with_the_ground_under_them() {
     s.stroke_end();
     assert_eq!(z(&s), 0.0);
 }
+
+/// What the page has by the messages told it: the terrain, where each cliff
+/// model stands (by path, sorted), the things' instances.
+#[derive(Default, Clone, PartialEq)]
+struct Page {
+    draw: Option<Draw>,
+    cliffs: std::collections::BTreeMap<String, Vec<String>>,
+    instances: Vec<Vec<f32>>,
+    parts: usize,
+}
+
+impl Page {
+    fn told(&mut self, msgs: Vec<ServerMsg>) {
+        for m in msgs {
+            match m {
+                ServerMsg::Terrain(d) => self.draw = Some(d),
+                ServerMsg::TerrainPart { x, y, part } => {
+                    self.draw.as_mut().unwrap().put(x as usize, y as usize, &part);
+                    self.parts += 1;
+                }
+                ServerMsg::Cliffs(c) => {
+                    self.cliffs.clear();
+                    self.cliffs_told(c, true);
+                }
+                ServerMsg::CliffsPart(c) => self.cliffs_told(c, false),
+                ServerMsg::Instances(list) => self.instances = list,
+                ServerMsg::InstancesPart(moved) => {
+                    for m in moved {
+                        let at = m.instance as usize * crate::placed::INSTANCE;
+                        let i = &mut self.instances[m.model as usize][at..];
+                        (i[2], i[16], i[17]) = (m.to[0], m.to[1], m.to[2]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn cliffs_told(&mut self, c: CliffsMsg, all: bool) {
+        for m in c.meshes {
+            // One it hasn't comes with its mesh.
+            assert!(all || self.cliffs.contains_key(&m.path) || !m.positions.is_empty() || !m.error.is_empty(), "{}", m.path);
+            let mut at: Vec<String> = m.instances.chunks(4).map(|i| format!("{i:?}")).collect();
+            at.sort();
+            self.cliffs.insert(m.path, at);
+        }
+    }
+
+    /// Without the models nothing stands as.
+    fn seen(mut self) -> Page {
+        self.cliffs.retain(|_, at| !at.is_empty());
+        self.parts = 0;
+        self
+    }
+}
+
+/// Every tool at random over the maps `STROKES` names (`:` between them),
+/// with the game `WC3_GAME`: the page told piece by piece has what one told
+/// all of it has. And how long a step takes each way.
+#[test]
+#[ignore = "needs WC3_GAME and STROKES, maps"]
+fn strokes_shown_by_pieces_are_the_whole_on_real_maps() {
+    use crate::edit::{Brush, Shape, Tool};
+    let (game, maps) = (std::env::var("WC3_GAME").unwrap(), std::env::var("STROKES").unwrap());
+    let steps: usize = std::env::var("STEPS").map_or(150, |v| v.parse().unwrap());
+    for map in maps.split(':') {
+        let dir = TestDir::new("strokes-pieces");
+        dir.write("wc3.bni", format!("[project]\ngame=\"{game}\"\n\n[map]\nroot=\"{map}\"\n").as_bytes());
+        let mut s = Session::open(dir.path()).unwrap();
+        let mut page = Page::default();
+        page.told(s.draw());
+        let mut seed = 11u32;
+        let mut roll = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % n
+        };
+        let tools = [Tool::Raise, Tool::Lower, Tool::CliffUp, Tool::CliffDown, Tool::Ramp, Tool::Ramp, Tool::Texture, Tool::ShallowWater, Tool::Water, Tool::Smooth];
+        let (mut pieces, mut whole) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        for step in 0..steps {
+            let tool = tools[roll(tools.len() as u32) as usize];
+            let ground = s.terrain.ground[roll(s.terrain.ground.len() as u32) as usize];
+            let b = Brush { tool, size: 1.0 + roll(8) as f32, strength: 0.5, texture: (tool == Tool::Texture).then_some(ground), cliff: 0, flags: 0, variation: -1, pull: true, again: false, shape: Shape::Circle, mask: Vec::new() };
+            let (x, y) = (roll(s.terrain.width) as f32, roll(s.terrain.height) as f32);
+            for k in 0..3 {
+                s.lay([x + k as f32, y, 100.0], [0.0, 0.0, -1.0], &b, k == 0);
+            }
+            let t = std::time::Instant::now();
+            let had = page.parts;
+            page.told(s.show());
+            pieces += t.elapsed();
+            if t.elapsed().as_millis() > 20 {
+                eprintln!("  step {step}, {tool:?} {}: {:?}{}", b.size, t.elapsed(), if page.parts > had { "" } else { ", whole" });
+            }
+            s.edits.end();
+            s.terrain_stroke = false;
+            let t = std::time::Instant::now();
+            let mut other = page.clone();
+            let (shown, objects) = (s.shown.take(), s.objects.clone());
+            other.told(s.terrain_msgs(false));
+            other.told(s.place_objects());
+            whole += t.elapsed();
+            (s.shown, s.objects) = (shown, objects);
+            let (a, b) = (page.clone().seen(), other.seen());
+            assert!(a.draw == b.draw, "{map}: the terrain, step {step}, {tool:?}");
+            assert!(a.cliffs == b.cliffs, "{map}: the cliffs, step {step}, {tool:?}");
+            assert!(a.instances == b.instances, "{map}: the things, step {step}, {tool:?}");
+        }
+        eprintln!("{map}: {steps} steps, {} pieces; {:.1} ms a step, whole {:.1}", page.parts, pieces.as_secs_f64() * 1e3 / steps as f64, whole.as_secs_f64() * 1e3 / steps as f64);
+        assert!(page.parts > steps / 2);
+    }
+}

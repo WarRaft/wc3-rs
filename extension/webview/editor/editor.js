@@ -34,7 +34,9 @@
     const light = new EditorLight.Light()
     if (gl && !shaderError) light.lamps = new EditorLight.Lamps(gl)
     /** The models' lights anew: where they stand, or the ground, changed. */
+    let lampsStale = false
     function setLamps() {
+        lampsStale = false
         if (objects && terrain?.terrain) light.lamps?.set(objects.models, (objects.instanceData ?? []).map(d => objects.shown(d)), EditorObjects.INSTANCE, terrain.terrain, (x, y) => terrain.heightAt(x, y))
     }
     /** Where the camera was before `focusEffect`. */
@@ -3432,6 +3434,23 @@
         vscode.postMessage({type: 'map', map: {name: m.name, width: m.width, height: m.height, tileset: m.tileset}})
     }
 
+    /** How many cliffs and ramps stand (their models': `CliffTrans` ...), for the tests. */
+    function sayCliffs() {
+        const ramp = c => /trans|ramp/i.test(c.path)
+        const count = list => list.reduce((n, c) => n + c.instances, 0)
+        vscode.postMessage({type: 'cliffs', cliffs: {
+            instances: count(terrain.cliffs),
+            ramps: count(terrain.cliffs.filter(ramp)),
+            missing: terrain.cliffMissing,
+            // The cliffs' pieces by their models' variation (`CliffsAAAB1.mdx`: 1).
+            byVariation: terrain.cliffs.filter(c => !ramp(c)).reduce((by, c) => {
+                const n = Number(/(\d)\.mdx$/i.exec(c.path)?.[1] ?? 0)
+                by[n] = (by[n] ?? 0) + c.instances
+                return by
+            }, [0, 0, 0]),
+        }})
+    }
+
     function onFrame(kind, body) {
         let msg
         try {
@@ -3456,19 +3475,17 @@
         } else if (msg.kind === 'cliffs' && terrain) {
             terrain.setCliffs(msg)
             showNotes()
-            // How many ramps stand (their models': `CliffTrans` ...), for the tests.
-            const count = m => m.instances.length / 4
-            vscode.postMessage({type: 'cliffs', cliffs: {
-                instances: msg.meshes.reduce((n, m) => n + count(m), 0),
-                ramps: msg.meshes.filter(m => /trans|ramp/i.test(m.path)).reduce((n, m) => n + count(m), 0),
-                missing: msg.meshes.filter(m => m.error).length + (msg.notes?.length ?? 0),
-                // The cliffs' pieces by their models' variation (`CliffsAAAB1.mdx`: 1).
-                byVariation: msg.meshes.filter(m => !/trans|ramp/i.test(m.path)).reduce((by, m) => {
-                    const n = Number(/(\d)\.mdx$/i.exec(m.path)?.[1] ?? 0)
-                    by[n] = (by[n] ?? 0) + count(m)
-                    return by
-                }, [0, 0, 0]),
-            }})
+            sayCliffs()
+        } else if (msg.kind === 'cliffsPart' && terrain) {
+            terrain.setCliffsPart(msg)
+            showNotes()
+            sayCliffs()
+        } else if (msg.kind === 'terrainPart' && terrain) {
+            terrain.setTerrainPart(msg)
+            lampsStale = true
+        } else if (msg.kind === 'instancesPart' && objects) {
+            if (objects.moveInstances(msg.moved)) setLamps()
+            askThing()
         } else if (msg.kind === 'terrain' && terrain) {
             lastTerrain = msg
             terrain.setTerrain(msg)
@@ -3532,6 +3549,8 @@
         } else if (msg.kind === 'overlays' && terrain) {
             lastPathing = msg.pathing
             terrain.setOverlays(msg)
+            // (A stroke's end: which lamps light a square goes by the ground's height.)
+            if (lampsStale) setLamps()
             regions = msg.regions
             if (selectNewRegion || (regionDrag?.made && selectedRegion === null)) {
                 selectedRegion = regions.length - 1

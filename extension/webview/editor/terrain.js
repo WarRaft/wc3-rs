@@ -573,13 +573,23 @@ void main() {
                 this.cliffTextureNotes = msg.textures.filter(t => t.error).map(t => `Cliff texture ${t.error}`)
             }
             this.cliffs = []
-            this.cliffNotes = [...(this.cliffTextureNotes ?? []), ...msg.notes]
+            this.cliffErrors = new Map()
+            this.setCliffsPart(msg)
+        }
+
+        /** The models placed otherwise than before; one it has, by its path, without its mesh (`CliffsPart`). */
+        setCliffsPart(msg) {
+            const gl = this.gl
             for (const m of msg.meshes) {
-                if (m.error) {
-                    this.cliffNotes.push(m.error)
+                const had = this.cliffs.find(c => c.path === m.path)
+                if (had) {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, had.places)
+                    gl.bufferData(gl.ARRAY_BUFFER, m.instances, gl.STATIC_DRAW)
+                    had.instances = m.instances.length / 4
                     continue
                 }
-                if (!m.instances.length || !m.indices.length) continue
+                if (m.error) this.cliffErrors.set(m.path, m.error)
+                if (m.error || !m.indices.length) continue
                 const vao = gl.createVertexArray()
                 gl.bindVertexArray(vao)
                 const buffers = []
@@ -591,18 +601,21 @@ void main() {
                     gl.enableVertexAttribArray(location)
                     gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0)
                     gl.vertexAttribDivisor(location, divisor)
+                    return b
                 }
                 attribute(0, m.positions, 3, 0)
                 attribute(1, m.uvs, 2, 0)
                 attribute(2, m.normals, 3, 0)
-                attribute(3, m.instances, 4, 1)
+                const places = attribute(3, m.instances, 4, 1)
                 const ib = gl.createBuffer()
                 buffers.push(ib)
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW)
                 gl.bindVertexArray(null)
-                this.cliffs.push({vao, buffers, count: m.indices.length, instances: m.instances.length / 4})
+                this.cliffs.push({path: m.path, vao, buffers, places, count: m.indices.length, instances: m.instances.length / 4})
             }
+            this.cliffMissing = msg.notes.length + this.cliffErrors.size
+            this.cliffNotes = [...(this.cliffTextureNotes ?? []), ...msg.notes, ...this.cliffErrors.values()]
         }
 
         /** The pathing and what the things placed cover (`Footprints`, `Overlays`). */
@@ -685,8 +698,10 @@ void main() {
                 width: w,
                 height: h,
                 offset: msg.offset,
+                data: msg,
                 heights: msg.heights,
-                pyramid: new HeightPyramid(msg.heights, w, h),
+                // Made when it's asked for.
+                pyramid: null,
                 textures: {
                     heights: dataTexture(gl, gl.R32F, gl.RED, gl.FLOAT, w, h, msg.heights),
                     ground: dataTexture(gl, gl.R32F, gl.RED, gl.FLOAT, w, h, msg.ground),
@@ -698,6 +713,24 @@ void main() {
             }
         }
 
+        /** The part `p` of the terrain as it is now (`TerrainPart`), the rest as it was. */
+        setTerrainPart(p) {
+            const gl = this.gl
+            const t = this.terrain
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+            const put = (name, format, type, less, n = 1) => {
+                const [w, pw, ph] = [t.width - less, p.width - less, p.height - less]
+                for (let y = 0; y < ph; y++) t.data[name].set(p[name].subarray(y * pw * n, (y + 1) * pw * n), ((p.y + y) * w + p.x) * n)
+                gl.bindTexture(gl.TEXTURE_2D, t.textures[name])
+                gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x, p.y, pw, ph, format, type, p[name])
+            }
+            for (const name of ['heights', 'ground', 'water']) put(name, gl.RED, gl.FLOAT, 0)
+            put('corners', gl.RED_INTEGER, gl.UNSIGNED_BYTE, 0)
+            put('tiles', gl.RGBA_INTEGER, gl.UNSIGNED_INT, 1, 4)
+            put('tileFlags', gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1)
+            t.pyramid = null
+        }
+
         /**
          * The ground's height at `(x, y)` (cells) seen at scale `sigma`
          * (cells): the heights convolved with a Gaussian of that deviation,
@@ -705,7 +738,10 @@ void main() {
          * the scale only, smooth in both: a cliff is a slope `sigma` wide.
          */
         smoothHeightAt(x, y, sigma) {
-            return this.terrain?.pyramid.at(x, y, sigma) ?? 0
+            const t = this.terrain
+            if (!t) return 0
+            t.pyramid ??= new HeightPyramid(t.heights, t.width, t.height)
+            return t.pyramid.at(x, y, sigma)
         }
 
         /** The ground's height at `(x, y)` (cells), between its corners. */

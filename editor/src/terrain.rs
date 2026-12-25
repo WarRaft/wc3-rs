@@ -102,6 +102,73 @@ pub struct Draw {
     pub tile_flags: Vec<u8>,
 }
 
+/// Corners from `(x0, y0)` up to, not with, `(x1, y1)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+}
+
+/// How far from a point what's drawn follows it: a tile's textures are its
+/// corners', each by the ramp's cells around it, by the points around those.
+pub const REACH: usize = 4;
+
+impl Rect {
+    /// `by` more on each side, on `t`'s map.
+    pub fn wider(self, by: usize, t: &Terrain) -> Rect {
+        Rect { x0: self.x0.saturating_sub(by), y0: self.y0.saturating_sub(by), x1: (self.x1 + by).min(t.width as usize), y1: (self.y1 + by).min(t.height as usize) }
+    }
+
+    fn with(self, o: Rect) -> Rect {
+        Rect { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
+
+    fn meets(self, o: Rect) -> bool {
+        self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
+    }
+
+    /// Is the tile whose bottom left corner is `(x, y)` all in it?
+    pub fn has_tile(self, x: usize, y: usize) -> bool {
+        x >= self.x0 && y >= self.y0 && x + 1 < self.x1 && y + 1 < self.y1
+    }
+}
+
+/// Where what's drawn of `t` may differ from what was with its points
+/// `before` (as many): [`REACH`] round the points changed, apart from each
+/// other. `None`: most of the map.
+pub fn changed(before: &[Point], t: &Terrain) -> Option<Vec<Rect>> {
+    const BLOCK: usize = 16;
+    let w = t.width as usize;
+    let mut blocks = std::collections::BTreeMap::<(usize, usize), Rect>::new();
+    for (i, _) in before.iter().zip(&t.points).enumerate().filter(|(_, (a, b))| a != b) {
+        let (x, y) = (i % w, i / w);
+        let one = Rect { x0: x, y0: y, x1: x + 1, y1: y + 1 };
+        blocks.entry((x / BLOCK, y / BLOCK)).and_modify(|r| *r = r.with(one)).or_insert(one);
+    }
+    let mut out: Vec<Rect> = Vec::new();
+    for r in blocks.into_values() {
+        let mut r = r.wider(REACH, t);
+        r.x1 = (r.x1 + 1).min(w);
+        r.y1 = (r.y1 + 1).min(t.height as usize);
+        // Joined with those it meets, and what it meets then.
+        while let Some(k) = out.iter().position(|o| o.meets(r)) {
+            r = r.with(out.swap_remove(k));
+        }
+        out.push(r);
+    }
+    let area: usize = out.iter().map(|r| (r.x1 - r.x0) * (r.y1 - r.y0)).sum();
+    (area * 2 <= t.points.len()).then_some(out)
+}
+
+/// The part `r` of `t` as a terrain of its own.
+pub fn crop(t: &Terrain, r: Rect) -> Terrain {
+    let w = t.width as usize;
+    let points = (r.y0..r.y1).flat_map(|y| &t.points[y * w + r.x0..y * w + r.x1]).copied().collect();
+    Terrain { points, width: (r.x1 - r.x0) as u32, height: (r.y1 - r.y0) as u32, ground: t.ground.clone(), cliffs: t.cliffs.clone(), ..*t }
+}
+
 /// A point's ground height in layers.
 pub fn ground_height(p: &Point) -> f32 {
     (p.height as f32 - 8192.0) / 512.0
@@ -121,7 +188,47 @@ pub fn heights(t: &Terrain) -> Vec<f32> {
     t.points.iter().enumerate().map(|(i, p)| ground_height(p) + p.layer_height() as f32 - 2.0 + rise(i, p)).collect()
 }
 
+/// `from`'s rows of `r` (of rows `w` long).
+fn rows<T: Copy>(from: &[T], w: usize, r: Rect) -> Vec<T> {
+    (r.y0..r.y1).flat_map(|y| &from[y * w + r.x0..y * w + r.x1]).copied().collect()
+}
+
+/// `part`, rows `pw` long, put in `to`, rows `w` long, at `(x, y)`.
+fn put_rows<T: Copy>(to: &mut [T], w: usize, x: usize, y: usize, part: &[T], pw: usize) {
+    for (j, row) in part.chunks_exact(pw.max(1)).enumerate() {
+        to[(y + j) * w + x..(y + j) * w + x + pw].copy_from_slice(row);
+    }
+}
+
 impl Draw {
+    /// The part `r` of it (its tiles those all in it).
+    pub fn cut(&self, r: Rect) -> Draw {
+        let w = self.width as usize;
+        let tiles = Rect { x1: r.x1 - 1, y1: r.y1 - 1, ..r };
+        Draw {
+            width: (r.x1 - r.x0) as u32,
+            height: (r.y1 - r.y0) as u32,
+            offset: self.offset,
+            heights: rows(&self.heights, w, r),
+            ground: rows(&self.ground, w, r),
+            water: rows(&self.water, w, r),
+            corners: rows(&self.corners, w, r),
+            tiles: rows(&self.tiles, w - 1, tiles),
+            tile_flags: rows(&self.tile_flags, w - 1, tiles),
+        }
+    }
+
+    /// `part` ([`cut`](Self::cut)) in it at `(x, y)`.
+    pub fn put(&mut self, x: usize, y: usize, part: &Draw) {
+        let (w, pw) = (self.width as usize, part.width as usize);
+        put_rows(&mut self.heights, w, x, y, &part.heights, pw);
+        put_rows(&mut self.ground, w, x, y, &part.ground, pw);
+        put_rows(&mut self.water, w, x, y, &part.water, pw);
+        put_rows(&mut self.corners, w, x, y, &part.corners, pw);
+        put_rows(&mut self.tiles, w - 1, x, y, &part.tiles, pw - 1);
+        put_rows(&mut self.tile_flags, w - 1, x, y, &part.tile_flags, pw - 1);
+    }
+
     /// `tile_flags`: [`tile_flags`]'s, with the special doodads'
     /// (`crate::cliffs`). `extended(t)`: is ground texture `t` (in
     /// `grounds`) extended (twice as wide as high, with 16 more

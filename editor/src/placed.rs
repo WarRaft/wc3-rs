@@ -50,6 +50,15 @@ pub struct Thing {
     pub helper: Option<usize>,
 }
 
+/// An instance moved with the ground: how high it is now, and its lean
+/// about y and x.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moved {
+    pub model: u32,
+    pub instance: u32,
+    pub to: [f32; 3],
+}
+
 /// What a map places, drawn.
 #[derive(Debug, Clone, Default)]
 pub struct Objects {
@@ -650,6 +659,50 @@ impl Objects {
         if !missing.is_empty() {
             self.notes.push(format!("Models not in the game's files or the roots: {}", missing.join(", ")));
         }
+    }
+
+    /// The things on the ground of `rects` (corners) stood on it again, the
+    /// ground of `draw` alone having changed there: what [`place`](Self::place)
+    /// would, for less. Gives the instances it moved.
+    pub fn settle(&mut self, types: &Types, draw: &Draw, files: &Files, rects: &[crate::terrain::Rect]) -> Vec<Moved> {
+        // (A slope is read a quarter of a cell round.)
+        let near = |x: f32, y: f32| rects.iter().any(|r| x > r.x0 as f32 - 1.0 && y > r.y0 as f32 - 1.0 && x < r.x1 as f32 && y < r.y1 as f32);
+        let platforms: std::collections::HashSet<(usize, usize)> = self.platforms.iter().copied().collect();
+        let mut out = Vec::new();
+        // A platform moved: any unit may stand on it.
+        let mut all_units = false;
+        let mut things = std::mem::take(&mut self.things);
+        for t in &mut things {
+            let [x, y] = [(t.world[0] - draw.offset[0]) / 128.0, (t.world[1] - draw.offset[1]) / 128.0];
+            let on_ground = matches!(t.kind, Kind::Unit | Kind::Item);
+            if !near(x, y) && !(on_ground && all_units) {
+                continue;
+            }
+            let doodad = if on_ground { None } else { files.doodads.as_ref().and_then(|d| d.doodads.get(t.index)) };
+            if let Some(d) = doodad {
+                t.world[2] = d.placement.z;
+            }
+            let z = match doodad {
+                Some(d) if d.flags & FIXED_Z != 0 => t.world[2] / 128.0,
+                Some(_) => terrain_at(draw, x, y),
+                None => self.standing_at(draw, x, y),
+            };
+            let at = t.instance * INSTANCE;
+            let own = &self.models[t.model].instances[at..at + INSTANCE];
+            let [about_y, about_x] = tilt(types, draw, t.kind, &t.id.to_string(), [x, y], own[3]);
+            if [own[2], own[16], own[17]] == [z, about_y, about_x] {
+                continue;
+            }
+            all_units |= platforms.contains(&(t.model, t.instance));
+            let helper = t.helper.and_then(|i| Some((self.helper.flatten()?, i)));
+            for (model, instance) in std::iter::once((t.model, t.instance)).chain(helper) {
+                let own = &mut self.models[model].instances[instance * INSTANCE..];
+                (own[2], own[16], own[17]) = (z, about_y, about_x);
+                out.push(Moved { model: model as u32, instance: instance as u32, to: [z, about_y, about_x] });
+            }
+        }
+        self.things = things;
+        out
     }
 
     /// What the Place tool's type `id` (of `kind`: doodad, destructable,
