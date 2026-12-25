@@ -5,18 +5,19 @@
 //! its cliff layer `layer - 2`.
 //!
 //! - **Heights**, a corner each: the ground's final height (its layer
-//!   and, at the foot of a ramp, half a layer up), and the ground alone,
+//!   and, on a ramp, how far up it: [`Ramps::raise`]), and the ground alone,
 //!   for its normals (a cliff doesn't darken the ground beside it).
 //! - **Ground layers**, a tile each: up to four textures, lowest first, the
 //!   first whole (with its variation: a cell of its texture), each after it
 //!   through the blend mask of the corners that have it (cells 0-15 of a
 //!   ground texture are its masks, by which corners it covers). A corner's
 //!   texture is its own, or blight's, or, next to a cliff, the cliff's
-//!   ground tile (`real_tile_texture`).
+//!   ground tile ([`corner_textures`]).
 //! - **Water**, a corner each: the level (with the tileset's water height
 //!   over it) and whether it has water.
 
 use crate::tileset::Tileset;
+use w3e_rs::ramps::{Cell, Ramps};
 use w3e_rs::{Point, Terrain};
 
 /// Corner flags.
@@ -32,17 +33,17 @@ pub mod corner {
 pub mod tile {
     /// Its corners' cliff layers differ: a cliff stands on it.
     pub const CLIFF: u8 = 1;
-    /// A ramp's foot: its ground is drawn though it's a cliff tile.
-    pub const RAMP_ENTRANCE: u8 = 2;
-    /// Under a ramp's model (`crate::cliffs`): no ground of its own.
+    /// On a ramp: its ground is drawn though it's a cliff tile.
+    pub const RAMP_GROUND: u8 = 2;
+    /// Under a model of a ramp's side (`crate::cliffs`): no ground of its own.
     pub const ROMP: u8 = 4;
     /// Under a special doodad (`crate::specials`): neither ground nor cliff.
     pub const SPECIAL: u8 = 8;
 
     /// Is the ground of a tile of `flags` drawn? Not under a cliff or a
-    /// ramp, except at a ramp's foot, nor under a special doodad.
+    /// ramp's side, nor under a special doodad.
     pub fn has_ground(flags: u8) -> bool {
-        flags & SPECIAL == 0 && (flags & (CLIFF | ROMP) == 0 || flags & RAMP_ENTRANCE != 0)
+        flags & SPECIAL == 0 && (flags & (CLIFF | ROMP) == 0 || flags & RAMP_GROUND != 0)
     }
 }
 
@@ -111,8 +112,17 @@ pub fn water_level(p: &Point) -> f32 {
     (p.water_height() as f32 - 8192.0) / 512.0
 }
 
+/// Each corner's final height in layers: its layer's, how far a ramp takes
+/// it up, and the ground's own.
+pub fn heights(t: &Terrain) -> Vec<f32> {
+    let (w, v) = (t.width as usize, t.flags_version());
+    let ramps = Ramps::new(t);
+    let rise = |i: usize, p: &Point| if p.ramp(v) { ramps.raise(i % w, i / w) / 128.0 } else { 0.0 };
+    t.points.iter().enumerate().map(|(i, p)| ground_height(p) + p.layer_height() as f32 - 2.0 + rise(i, p)).collect()
+}
+
 impl Draw {
-    /// `tile_flags`: [`tile_flags`]'s, with the ramps' [`tile::ROMP`]
+    /// `tile_flags`: [`tile_flags`]'s, with the special doodads'
     /// (`crate::cliffs`). `extended(t)`: is ground texture `t` (in
     /// `grounds`) extended (twice as wide as high, with 16 more
     /// variations)? `water_height`: the tileset's, over the points' level.
@@ -120,16 +130,14 @@ impl Draw {
         let (w, h) = (t.width as usize, t.height as usize);
         let v = t.flags_version();
         let at = |x: usize, y: usize| &t.points[y * w + x];
-        let layer = |x: usize, y: usize| at(x, y).layer_height();
 
-        let mut heights = Vec::with_capacity(w * h);
+        let heights = heights(t);
         let mut ground = Vec::with_capacity(w * h);
         let mut water = Vec::with_capacity(w * h);
         let mut corners = Vec::with_capacity(w * h);
         for p in &t.points {
             let g = ground_height(p);
             ground.push(g);
-            heights.push(g + p.layer_height() as f32 - 2.0);
             water.push(water_level(p) + water_height);
             let mut f = 0;
             for (on, bit) in [
@@ -145,22 +153,6 @@ impl Draw {
             }
             corners.push(f);
         }
-        // A ramp's foot: its lower corners half a layer up.
-        for y in 0..h.saturating_sub(1) {
-            for x in 0..w - 1 {
-                if tile_flags[y * (w - 1) + x] & tile::RAMP_ENTRANCE == 0 {
-                    continue;
-                }
-                let quad = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
-                let base = quad.iter().map(|&(i, j)| layer(i, j)).min().unwrap();
-                for (i, j) in quad {
-                    if layer(i, j) == base {
-                        heights[j * w + i] = ground[j * w + i] + base as f32 - 2.0 + 0.5;
-                    }
-                }
-            }
-        }
-
         let textures = corner_textures(t, grounds, &tile_flags);
         let mut tiles = Vec::with_capacity(tile_flags.len());
         for y in 0..h.saturating_sub(1) {
@@ -185,10 +177,9 @@ impl Draw {
 /// Each tile's flags ([`tile`]), `width - 1` by `height - 1`.
 pub fn tile_flags(t: &Terrain) -> Vec<u8> {
     let (w, h) = (t.width as usize, t.height as usize);
-    let v = t.flags_version();
     let at = |x: usize, y: usize| &t.points[y * w + x];
     let layer = |x: usize, y: usize| at(x, y).layer_height();
-    let ramp = |x: usize, y: usize| at(x, y).ramp(v);
+    let ramps = Ramps::new(t);
     let mut flags = vec![0u8; w.saturating_sub(1) * h.saturating_sub(1)];
     for y in 0..h.saturating_sub(1) {
         for x in 0..w - 1 {
@@ -197,9 +188,11 @@ pub fn tile_flags(t: &Terrain) -> Vec<u8> {
             if bl != br || bl != tl || bl != tr {
                 f |= tile::CLIFF;
             }
-            if ramp(x, y) && ramp(x + 1, y) && ramp(x, y + 1) && ramp(x + 1, y + 1) && !(bl == tr && tl == br) {
-                f |= tile::RAMP_ENTRANCE;
-            }
+            f |= match ramps.cell(x, y) {
+                Cell::None => 0,
+                Cell::Ground | Cell::Loose => tile::RAMP_GROUND,
+                Cell::Model { .. } | Cell::Under => tile::ROMP,
+            };
             flags[y * (w - 1) + x] = f;
         }
     }
@@ -222,27 +215,28 @@ pub fn cliff_texture_at(t: &Terrain, x: usize, y: usize) -> usize {
     cell.into_iter().chain(around).find_map(own).unwrap_or(0)
 }
 
-/// Each corner's ground texture as it's drawn (an index into `grounds`):
-/// next to a ramp's model, or a cliff (and not on a ramp), the cliff's
-/// ground; else blight's, or its own (HiveWE's `real_tile_texture`).
+/// Each corner's ground texture as it's drawn (an index into `grounds`), as
+/// the game has it (Game.dll 1.26a 0x6F76B240): of a cell at a ramp's side,
+/// the ramp's cliff's ground; of a ramp's other cells alone, its own; of a
+/// cliff's, the cliff's ground; else blight's, or its own.
 pub fn corner_textures(t: &Terrain, grounds: &Grounds, tile_flags: &[u8]) -> Vec<usize> {
     let (w, h) = (t.width as usize, t.height as usize);
     let v = t.flags_version();
+    let ramps = Ramps::new(t);
     let flag = |x: usize, y: usize| if x < w - 1 && y < h - 1 { tile_flags[y * (w - 1) + x] } else { 0 };
     let real = |x: usize, y: usize| -> usize {
         let p = &t.points[y * w + x];
-        // The tile it's the bottom left of, and those left of and below.
-        let mut near = flag(x, y);
-        if x > 0 {
-            near |= flag(x - 1, y);
+        let own = || if p.blight(v) { grounds.blight } else { p.texture(v) as usize };
+        // The cells it's a corner of: that it's the bottom left of, and
+        // those left of and below.
+        let cells = [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().filter_map(|(dx, dy)| Some((x.checked_sub(dx)?, y.checked_sub(dy)?)));
+        let near = cells.clone().fold(0, |f, (i, j)| f | flag(i, j));
+        if near & (tile::ROMP | tile::RAMP_GROUND) != 0 {
+            let side = cells.clone().filter(|&(i, j)| flag(i, j) & (tile::ROMP | tile::RAMP_GROUND) != 0).find(|&(i, j)| ramps.cell(i, j) != Cell::Ground);
+            let cliff = side.and_then(|(i, j)| ramps.cliff_texture(i, j));
+            return cliff.and_then(|c| grounds.cliff_ground.get(c as usize).copied()).unwrap_or_else(own);
         }
-        if y > 0 {
-            near |= flag(x, y - 1);
-        }
-        if x > 0 && y > 0 {
-            near |= flag(x - 1, y - 1);
-        }
-        if near & tile::ROMP != 0 || (near & tile::CLIFF != 0 && !p.ramp(v)) {
+        if near & tile::CLIFF != 0 {
             let c = cliff_texture_at(t, x, y);
             return grounds.cliff_ground.get(c).copied().unwrap_or(0);
         }
@@ -252,7 +246,7 @@ pub fn corner_textures(t: &Terrain, grounds: &Grounds, tile_flags: &[u8]) -> Vec
         {
             return g;
         }
-        if p.blight(v) { grounds.blight } else { p.texture(v) as usize }
+        own()
     };
     (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| real(x, y)).collect()
 }

@@ -88,3 +88,34 @@ fn each_step_named_in_the_history_by_what_was_done_and_gone_back_to_in_one_go() 
     // Both undone by one click: both redo's.
     assert_eq!(histories.last().unwrap(), &(vec![], vec!["Raise".to_string(), "Cliff up".to_string()]));
 }
+
+#[test]
+fn a_run_of_strokes_laid_at_once_is_what_they_are_one_by_one_and_shown_once() {
+    let dir = TestDir::new("serve-run");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let brush = |tool| edit::Brush { tool, size: 2.0, strength: 1.0, texture: None, cliff: 0, flags: 0, variation: 0, pull: true, again: false, shape: edit::Shape::Circle, mask: Vec::new() };
+    let step = |start, tool, x| ClientMsg::Brush { start, origin: [x, 0.5, 1000.0], dir: [0.0, 0.0, -1.0], brush: brush(tool) }.encode();
+    let strokes = [step(true, edit::Tool::Raise, 0.0), step(false, edit::Tool::Raise, 1.0), ClientMsg::StrokeEnd.encode(), step(true, edit::Tool::CliffUp, 1.0), ClientMsg::StrokeEnd.encode()];
+    let run: Vec<(u8, Vec<u8>)> = strokes.iter().map(|f| protocol::read_frame(&mut &f[..]).unwrap().unwrap()).collect();
+    // What the terrain is after them and after an undo; how often it's shown.
+    let after = |at_once: bool| {
+        let mut e = Editor { root: dir.path().to_path_buf(), session: None };
+        e.frame(protocol::kind::HELLO, &[], &mut Vec::new()).unwrap();
+        let mut out = Vec::new();
+        if at_once { e.frames(&run, &mut out).unwrap() } else { run.iter().for_each(|(k, b)| e.frame(*k, b, &mut out).unwrap()) }
+        let mut shown = 0;
+        let mut rest = &out[..];
+        while let Some((kind, _)) = protocol::read_frame(&mut rest).unwrap() {
+            shown += (kind == protocol::kind::TERRAIN) as usize;
+        }
+        let mut points = vec![e.session.as_ref().unwrap().terrain.points.clone()];
+        e.frame(protocol::kind::UNDO, &[], &mut Vec::new()).unwrap();
+        points.push(e.session.as_ref().unwrap().terrain.points.clone());
+        (points, shown)
+    };
+    let (one_by_one, at_once) = (after(false), after(true));
+    assert_eq!(one_by_one.0, at_once.0);
+    assert_ne!(at_once.0[0], at_once.0[1]);
+    assert_eq!((one_by_one.1, at_once.1), (3, 1));
+}

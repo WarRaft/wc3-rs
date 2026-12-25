@@ -123,7 +123,22 @@ pub fn run(root: &Path) -> i32 {
         let mut next: Option<Event> = None;
         while let Some(event) = next.take().or_else(|| rx.recv().ok()) {
             match event {
-                Event::Frame(kind, body) => editor.frame(kind, &body, &mut output)?,
+                Event::Frame(kind, body) => {
+                    // The brush's steps that came meanwhile, of one stroke
+                    // or many: laid together, shown once.
+                    let mut run = vec![(kind, body)];
+                    while run.last().is_some_and(|(k, _)| matches!(*k, protocol::kind::BRUSH | protocol::kind::STROKE_END)) {
+                        match rx.try_recv() {
+                            Ok(Event::Frame(kind, body)) if matches!(kind, protocol::kind::BRUSH | protocol::kind::STROKE_END) => run.push((kind, body)),
+                            Ok(other) => {
+                                next = Some(other);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    editor.frames(&run, &mut output)?;
+                }
                 Event::Disk(mut paths) => {
                     // A save writes several files: the rest of them first.
                     loop {
@@ -212,6 +227,27 @@ impl Editor {
             write(output, &msg)?;
         }
         Ok(())
+    }
+
+    /// Answers a run of the brush's frames (or one of any kind): all laid,
+    /// the last one's answer shows them.
+    pub fn frames(&mut self, run: &[(u8, Vec<u8>)], output: &mut impl Write) -> io::Result<()> {
+        let Some(((kind, body), before)) = run.split_last() else { return Ok(()) };
+        if let Some(s) = self.session.as_mut() {
+            for (kind, body) in before {
+                match ClientMsg::decode(*kind, body) {
+                    Ok(Some(msg @ ClientMsg::Brush { .. })) => {
+                        s.edits.label = label_of(&msg);
+                        let ClientMsg::Brush { start, origin, dir, brush } = msg else { unreachable!() };
+                        s.lay(origin, dir, &brush, start);
+                    }
+                    Ok(Some(ClientMsg::StrokeEnd)) => s.stroke_done(),
+                    Ok(_) => {}
+                    Err(e) => write(output, &ServerMsg::Error { message: e.to_string() })?,
+                }
+            }
+        }
+        self.frame(*kind, body, output)
     }
 
     /// Answers one frame.

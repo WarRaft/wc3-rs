@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -121,7 +121,8 @@ async function steps(only) {
             log('A brush shape drawn by cells: a row painted, laid as a line; kept with a brush saved')
             const page = m => we.panel.webview.postMessage(m)
             const file = path.join(root, 'brushes.bni')
-            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.57, horizontal: 0})
+            // (Between two rows of corners: on one, a hair decides which the row takes.)
+            page({type: 'look', x: 48, y: 47.5, distance: 30, vertical: -1.57, horizontal: 0})
             await sleep(1200)
             page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
             await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, 'the terrain window')
@@ -137,7 +138,7 @@ async function steps(only) {
             await shot('mask-drawn')
             // Laid once at the middle: the row raised, above and below not.
             // Cells from the middle: along the row, then 3 north and south (the brush 8 across: a row a cell).
-            const around = [[0, 0], [2.5, 0], [-2.5, 0], [0, 3], [0, -3], [2.5, 3], [-2.5, -3]]
+            const around = [[0, 0.5], [2.5, 0.5], [-2.5, 0.5], [0, 3], [0, -3], [2.5, 3], [-2.5, -3]]
             const heights = async () => {
                 we.heights = undefined
                 page({type: 'heights', around})
@@ -2082,6 +2083,38 @@ async function steps(only) {
             await shot('on-grid')
             for (let i = 0; i < 4; i++) page({type: 'button', id: 'undo'})
             await sleep(500)
+        }},
+        {name: 'strokes', editor: true, run: async () => {
+            log('A quick crooked stroke and quick clicks: the whole way laid, shown soon after')
+            const page = m => we.panel.webview.postMessage(m)
+            page({type: 'look', x: 48, y: 48, distance: 30, vertical: -1.57, horizontal: 0})
+            await sleep(1500)
+            page({type: 'key', key: 'KeyT', code: 'KeyT', ms: 1})
+            await until(() => we.toolAt?.terrainWindow && we.toolAt.palette, 'the terrain window')
+            for (const on of ['#terrain-panel [data-tool="texture"]', '#textures > :last-child', '#terrain-sizes [data-size="2"]']) {
+                page({type: 'mouse', events: [['click', 0, 0]], on})
+                await sleep(300)
+            }
+            // A zigzag, no pause between its points; then clicks in a row.
+            const way = Array.from({length: 13}, (_, i) => [-0.6 + i * 0.08, i % 2 ? 0.5 : 0])
+            page({type: 'mouse', events: [['mousedown', ...way[0]], ...way.map(p => ['mousemove', ...p]), ['mouseup', ...way.at(-1)]]})
+            for (let i = 0; i < 12; i++) {
+                const at = [-0.6 + i * 0.08, -0.4]
+                page({type: 'mouse', events: [['mousedown', ...at], ['mouseup', ...at]]})
+            }
+            await sleep(1500)
+            await shot('strokes')
+        }},
+        {name: 'ramps', editor: true, run: async () => {
+            log('Ramps that meet at a corner, straight and crooked, and their sides (pictures; on Korea: its middle)')
+            const look = async (x, y, name) => {
+                we.panel.webview.postMessage({type: 'look', x, y, distance: 14, vertical: -0.95, horizontal: 0})
+                await sleep(1800)
+                await shot(name)
+            }
+            await look(82, 60, 'ramps-a')
+            await look(29, 28, 'ramps-b')
+            await look(45, 32, 'ramps-c')
         }},
         {name: 'texture-again', editor: true, run: async () => {
             log('A texture at random over the same texture: as it was with the switch off, anew with it on; the switches of the panels (pictures)')

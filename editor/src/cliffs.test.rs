@@ -85,22 +85,27 @@ fn a_cliff_the_game_hasnt_is_said_once() {
 }
 
 #[test]
-fn a_ramp_across_two_tiles_has_no_ground_under_it() {
+fn a_ramp_is_ground_between_its_sides_models() {
     let dir = TestDir::new("cliffs-ramp");
-    dir.write("Doodads/Terrain/CliffTrans/CliffTransHHAA0.mdx", &triangle());
+    for name in ["BHLA", "HBAL"] {
+        dir.write(&format!("Doodads/Terrain/CliffTrans/CliffTrans{name}0.mdx"), &triangle());
+    }
     let (game, tileset) = setup(&dir);
     let v = w3e_rs::Version::of(11);
-    // The top row a layer up, its corners a ramp's.
-    let t = terrain(3, 2, |_, y, p| {
-        if y == 1 {
+    // The top row a layer up; a ramp three corners wide down from it.
+    let t = terrain(5, 4, |x, y, p| {
+        if y == 3 {
             p.set_layer_height(3);
-            p.set_ramp(v, true);
         }
+        p.set_ramp(v, (1..4).contains(&x) && y > 0);
     });
     let c = Cliffs::of(&game, &t, &tileset);
-    assert_eq!(c.placed, [Placed { model: 0, x: 0, y: 0, base: 0.0, texture: 0 }]);
-    assert_eq!(c.tile_flags, [tile::CLIFF | tile::ROMP, tile::CLIFF | tile::ROMP]);
-    assert!(!tile::has_ground(c.tile_flags[0]));
+    assert!(c.notes.is_empty(), "{:?}", c.notes);
+    assert_eq!(c.models.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["Doodads\\Terrain\\CliffTrans\\CliffTransBHLA0.mdx", "Doodads\\Terrain\\CliffTrans\\CliffTransHBAL0.mdx"]);
+    // Each over two tiles, the lower one's its place.
+    assert_eq!(c.placed, [Placed { model: 0, x: 0, y: 1, base: 0.0, texture: 0 }, Placed { model: 1, x: 3, y: 1, base: 0.0, texture: 0 }]);
+    let ground: Vec<bool> = c.tile_flags.iter().map(|&f| tile::has_ground(f)).collect();
+    assert_eq!(ground, [[true; 4], [false, true, true, false], [false, true, true, false]].concat());
 }
 
 #[test]
@@ -124,6 +129,41 @@ fn the_ramp_brush_on_a_cliffs_edge_makes_world_editors_ramp() {
     let c = Cliffs::of(&game, &t, &tileset);
     let pieces: Vec<_> = c.placed.iter().filter(|p| c.models[p.model].0.contains("CliffTrans")).map(|p| (p.x, p.y)).collect();
     assert_eq!(pieces, [(69, 59), (69, 61)]);
+}
+
+#[test]
+fn the_ramp_brush_all_round_crooked_cliffs_leaves_no_cell_the_game_has_no_model_for() {
+    let mut t = terrain(100, 100, |_, _, _| {});
+    let mut e = crate::edit::Edits::default();
+    let b = |tool, size| crate::edit::Brush { tool, size, strength: 1.0, texture: None, cliff: 0, flags: 0, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
+    for (x, y, size) in [(40.0, 40.0, 14.0), (52.0, 44.0, 10.0), (46.0, 54.0, 7.0), (75.0, 45.0, 12.0)] {
+        e.apply(&mut t, x, y, &b(crate::edit::Tool::CliffDown, size), true).unwrap();
+        e.end();
+    }
+    for (x, y, r) in [(40.0f32, 40.0f32, 8.0f32), (40.0, 40.0, 6.0), (52.0, 44.0, 5.0), (52.0, 44.0, 6.0), (46.0, 54.0, 4.0), (75.0, 45.0, 6.0), (75.0, 45.0, 5.0)] {
+        for step in 0..24 {
+            let a = step as f32 * std::f32::consts::TAU / 24.0;
+            e.apply(&mut t, x + r * a.cos(), y + r * a.sin(), &b(crate::edit::Tool::Ramp, 4.0), step == 0).unwrap();
+        }
+        e.end();
+    }
+    let ramps = Ramps::new(&t);
+    let cells: Vec<Cell> = (0..99).flat_map(|y| (0..99).map(move |x| (x, y))).map(|(x, y)| { assert!(!ramps.broken(x, y), "{x} {y}"); ramps.cell(x, y) }).collect();
+    let n = |is: fn(&Cell) -> bool| cells.iter().filter(|c| is(c)).count();
+    let sides = n(|c| matches!(c, Cell::Model { .. }));
+    assert!(sides > 0 && sides == n(|c| *c == Cell::Under));
+
+    // Along a straight cliff: one ramp, whole.
+    let mut t = terrain(100, 100, |x, _, p| p.set_layer_height(if x < 50 { 3 } else { 2 }));
+    for step in 0..20 {
+        e.apply(&mut t, 51.0, 40.0 + step as f32, &b(crate::edit::Tool::Ramp, 4.0), step == 0).unwrap();
+    }
+    let ramps = Ramps::new(&t);
+    let of = |is: fn(&Cell) -> bool| (0..99).flat_map(|y| (0..99).map(move |x| (x, y))).filter(|&(x, y)| is(&ramps.cell(x, y))).count();
+    let v = t.flags_version();
+    let long = (0..100).filter(|&y| t.point(51, y).unwrap().ramp(v)).count();
+    assert!(long >= 20, "{long}");
+    assert_eq!((of(|c| matches!(c, Cell::Model { .. })), of(|c| *c == Cell::Ground)), (2, 2 * (long - 1)));
 }
 
 #[test]

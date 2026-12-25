@@ -32,6 +32,7 @@
 //!   no walking on dry land.
 
 use parser_rs::bin::Rawcode;
+use w3e_rs::ramps::Ramps;
 use w3e_rs::{Point, Terrain};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,14 +455,20 @@ impl Edits {
         }
         if brush.tool == Tool::Ramp {
             // Each corner under the brush: a ramp down from it, toward the
-            // mouse.
-            for py in y0..=y1 {
-                for px in x0..=x1 {
-                    if brush.reach(px as f32 - x, py as f32 - y, r).is_none() {
-                        continue;
+            // mouse; again while any's laid: one refused beside a ramp not
+            // yet there may go now.
+            let sign = |d: f32| if d > 0.0 { 1 } else if d < 0.0 { -1 } else { 0 };
+            for _ in 0..4 {
+                let mut laid = false;
+                for py in y0..=y1 {
+                    for px in x0..=x1 {
+                        if brush.reach(px as f32 - x, py as f32 - y, r).is_some() {
+                            laid |= whole_ramp_at(t, px, py, sign(mouse.0 - px as f32), sign(mouse.1 - py as f32));
+                        }
                     }
-                    let sign = |d: f32| if d > 0.0 { 1 } else if d < 0.0 { -1 } else { 0 };
-                    ramp_at(t, px, py, sign(mouse.0 - px as f32), sign(mouse.1 - py as f32));
+                }
+                if !laid {
+                    break;
                 }
             }
             self.dirty.terrain = true;
@@ -915,6 +922,39 @@ pub(crate) fn pull_nearby(t: &mut Terrain, seeds: &[(i64, i64)], cliff: Option<u
             }
         }
     }
+}
+
+/// [`ramp_at`], taken back where it leaves a cell the game has no model for
+/// ([`Ramps::broken`]), as World Editor refuses such a one. Did it change
+/// anything?
+fn whole_ramp_at(t: &mut Terrain, i: i64, j: i64, horizontal: i64, vertical: i64) -> bool {
+    let (w, h) = (t.width as i64, t.height as i64);
+    // The corners it may change, and the cells those are seen in.
+    let around = |by: i64| (((i - by).max(0), (i + by).min(w - 1)), ((j - by).max(0), (j + by).min(h - 1)));
+    let ((x0, x1), (y0, y1)) = around(2);
+    let row = |y: i64| (y * w + x0) as usize..(y * w + x1 + 1) as usize;
+    let before: Vec<Vec<Point>> = (y0..=y1).map(|y| t.points[row(y)].to_vec()).collect();
+    let broken = |t: &Terrain| {
+        let ((x0, x1), (y0, y1)) = around(6);
+        let ramps = Ramps::new(t);
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| ramps.broken(x as usize, y as usize)).count()
+    };
+    ramp_at(t, i, j, horizontal, vertical);
+    if (y0..=y1).zip(&before).all(|(y, b)| t.points[row(y)] == b[..]) {
+        return false;
+    }
+    let now = broken(t);
+    if now > 0 {
+        let after: Vec<Vec<Point>> = (y0..=y1).map(|y| t.points[row(y)].to_vec()).collect();
+        let put = |t: &mut Terrain, rows: &[Vec<Point>]| (y0..=y1).zip(rows).for_each(|(y, r)| t.points[row(y)].copy_from_slice(r));
+        put(t, &before);
+        // Those that were there are no fault of this one.
+        if now > broken(t) {
+            return false;
+        }
+        put(t, &after);
+    }
+    true
 }
 
 /// A ramp from corner `(i, j)` down a layer, `horizontal` and `vertical`

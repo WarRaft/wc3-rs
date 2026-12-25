@@ -631,8 +631,8 @@
     }
 
     // The terrain palette: a tool, its brush; the editor lays it where
-    // the mouse's ray meets the ground, a step at a time while the left
-    // button is held (the next once the last is answered).
+    // the mouse's ray meets the ground, all along its way while the left
+    // button is held (`lead`).
     // The Place tool's: the kind and type picked, the player, the doodad
     // palette's Random Rotation and Random Scale (symmetric, Z only, XY
     // only: one of them at most), as World Editor's. `hidden`: the types
@@ -1652,45 +1652,50 @@
             terrain.brush = brushAt(p)
         }
     }
-    /** A step of the stroke at the mouse, unless one is still unanswered. */
-    function step() {
-        if (!stroke) return
-        if (stroke.pending) {
-            stroke.queued = true
-            return
-        }
-        const {origin, dir} = rayAt(mouse.x, mouse.y)
-        if (isPathing(brush.tool) && !stroke.first && terrain?.ready) {
-            const p = terrain.groundHit(origin, dir)
-            const key = p ? pathingBox(p).slice(0, 2).join(',') : ''
-            if (key === stroke.cellKey) return
-            stroke.cellKey = key
-        } else if (isPathing(brush.tool) && terrain?.ready) {
-            const p = terrain.groundHit(origin, dir)
-            stroke.cellKey = p ? pathingBox(p).slice(0, 2).join(',') : ''
-        } else if (terrain?.ready) {
-            // Along the way the mouse went, not only where each tick finds
-            // it: a step a quarter of the brush on from the last, toward
-            // the mouse, until it's caught up (held still, the ticks lay it
-            // there again: the ground goes on rising, as World Editor's).
-            const p = terrain.groundHit(origin, dir)
-            const last = stroke.last
-            const d = p && last ? Math.hypot(p[0] - last[0], p[1] - last[1]) : 0
-            const gap = Math.max(0.5, brush.size / 4)
-            if (!stroke.first && d > gap) {
-                const q = [last[0] + (p[0] - last[0]) * gap / d, last[1] + (p[1] - last[1]) * gap / d]
-                stroke.last = q
-                stroke.pending = true
-                stroke.queued = true
-                send(encode.brush(false, [q[0], q[1], terrain.heightAt(q[0], q[1]) + 10], [0, 0, -1], wireBrush()))
-                return
+    /** Tools that change nothing more held still: laid there once. */
+    const ONCE = ['texture', 'cliffUp', 'cliffDown', 'shallowWater', 'deepWater', 'water', 'dry', 'ramp', 'blight', 'boundaryOn', 'boundaryOff']
+    /**
+     * The stroke led to the mouse at (`x`, `y`): a step each quarter of the
+     * brush along the way, and one where it is now, `held` a tick (the ground
+     * goes on rising, as World Editor's), else where a step of its own is
+     * left over. The steps wait in `stroke.laid` while the editor works out
+     * the last ones, then go all at once: it lays them all and shows them once.
+     */
+    function lead(x, y, held) {
+        if (!stroke || !terrain?.ready) return
+        const {origin, dir} = rayAt(x, y)
+        const p = terrain.groundHit(origin, dir)
+        if (p) {
+            const pathing = isPathing(brush.tool)
+            const gap = pathing ? Math.max(0.25, brush.pathingSize / 16) : Math.max(0.5, brush.size / 4)
+            const lay = q => {
+                if (pathing) {
+                    const cell = pathingBox(q).slice(0, 2).join(',')
+                    if (cell === stroke.cell) return
+                    stroke.cell = cell
+                }
+                stroke.laid.push(encode.brush(stroke.first, [q[0], q[1], terrain.heightAt(q[0], q[1]) + 10], [0, 0, -1], wireBrush()))
+                stroke.first = false
             }
-            if (p) stroke.last = p
+            const from = stroke.last
+            const d = from ? Math.hypot(p[0] - from[0], p[1] - from[1]) : 0
+            const n = Math.floor(d / gap)
+            for (let k = 1; k <= n; k++) {
+                stroke.last = [from[0] + (p[0] - from[0]) * gap * k / d, from[1] + (p[1] - from[1]) * gap * k / d]
+                lay(stroke.last)
+            }
+            if (!from || (held && (d > 1e-3 || !ONCE.includes(brush.tool)))) {
+                stroke.last = [p[0], p[1]]
+                lay(p)
+            }
         }
+        tellStroke()
+    }
+    /** The steps waiting sent, unless the last ones are still unanswered (`now`: all the same). */
+    function tellStroke(now) {
+        if (!stroke.laid.length || (stroke.pending && !now)) return
         stroke.pending = true
-        stroke.queued = false
-        send(encode.brush(stroke.first, origin, dir, wireBrush()))
-        stroke.first = false
+        for (const f of stroke.laid.splice(0)) send(f)
     }
     // The stamp held: a click puts a copy (before any other use of the click), the mouse moves its ghosts.
     canvas.addEventListener('mousedown', e => {
@@ -1745,31 +1750,22 @@
     }
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || NO_BRUSH.includes(brush.tool) || !terrain?.ready) return
-        stroke = {first: true, pending: false, queued: false, cellKey: ''}
+        stroke = {first: true, pending: false, laid: [], last: null, cell: ''}
         Object.assign(mouse, {x: e.clientX, y: e.clientY})
-        step()
+        lead(mouse.x, mouse.y, true)
     })
     window.addEventListener('mouseup', e => {
         if (e.button !== 0 || !stroke) return
-        // The way not laid yet, to where the button was let go, then the end.
-        if (!isPathing(brush.tool) && terrain?.ready && stroke.last) {
-            const {origin, dir} = rayAt(e.clientX ?? mouse.x, e.clientY ?? mouse.y)
-            const p = terrain.groundHit(origin, dir)
-            const gap = Math.max(0.5, brush.size / 4)
-            for (let last = stroke.last; p;) {
-                const d = Math.hypot(p[0] - last[0], p[1] - last[1])
-                if (d <= gap / 2) break
-                const k = Math.min(1, gap / d)
-                last = [last[0] + (p[0] - last[0]) * k, last[1] + (p[1] - last[1]) * k]
-                send(encode.brush(false, [last[0], last[1], terrain.heightAt(last[0], last[1]) + 10], [0, 0, -1], wireBrush()))
-            }
-        }
+        // The way to where the button was let go, then the end.
+        lead(e.clientX ?? mouse.x, e.clientY ?? mouse.y, ONCE.includes(brush.tool))
+        tellStroke(true)
         stroke = null
         send(encode.strokeEnd())
     })
     canvas.addEventListener('mousemove', e => {
         Object.assign(mouse, {x: e.clientX, y: e.clientY})
         if (thingDrag) return
+        lead(mouse.x, mouse.y)
         if (!NO_BRUSH.includes(brush.tool) && terrain?.ready) {
             const {origin, dir} = rayAt(e.clientX, e.clientY)
             const p = terrain.groundHit(origin, dir)
@@ -1779,7 +1775,6 @@
             } else if (isPathing(brush.tool)) {
                 terrain.brush = [0, 0, 0, 0]
                 terrain.pathingBrush = pathingBox(p)
-                if (stroke) step()
             } else {
                 terrain.pathingBrush = [0, 0, 0, 0]
                 terrain.brush = brushAt(p)
@@ -1792,7 +1787,7 @@
             terrain.pathingBrush = [0, 0, 0, 0]
         }
     })
-    setInterval(() => { if (!isPathing(brush.tool)) step() }, 50)
+    setInterval(() => lead(mouse.x, mouse.y, true), 50)
 
     // The bottom line: where the mouse points on the ground (the game's
     // coordinates, the height, the cell), asked again as the view moves.
@@ -3584,7 +3579,7 @@
         } else if (msg.kind === 'state') {
             if (stroke) {
                 stroke.pending = false
-                if (stroke.queued) step()
+                tellStroke()
             }
             if (thingDrag) thingDrag.pending = false
             if (placeStroke) {

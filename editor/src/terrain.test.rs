@@ -96,16 +96,18 @@ fn blight_and_flags() {
 }
 
 #[test]
-fn a_ramps_foot_is_half_a_layer_up() {
+fn a_ramps_middle_is_half_a_layer_up() {
     let v = w3e_rs::Version::of(11);
-    // Every corner a ramp, the top ones a layer up.
-    let t = terrain(2, 2, |_, y, p| {
+    // Every corner a ramp's, the top ones a layer up.
+    let t = terrain(3, 3, |_, y, p| {
         p.set_ramp(v, true);
-        if y == 1 {
+        if y == 2 {
             p.layer = (p.layer & 0xF0) | 3;
         }
     });
     let d = Draw::new(&t, &grounds(), tile_flags(&t), &|_| false, 0.0);
-    assert_eq!(d.tile_flags, [tile::CLIFF | tile::RAMP_ENTRANCE]);
-    assert_eq!(d.heights, [0.5, 0.5, 1.0, 1.0]);
+    assert_eq!(d.tile_flags, [tile::RAMP_GROUND, tile::RAMP_GROUND, tile::CLIFF | tile::RAMP_GROUND, tile::CLIFF | tile::RAMP_GROUND]);
+    assert_eq!(d.heights, [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]);
+    // Its own texture, no cliff's.
+    assert!(d.tiles.iter().all(|t| t[0] & 0xFFFF == 0 && t[1] == 0xFFFF));
 }

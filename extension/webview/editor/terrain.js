@@ -103,7 +103,7 @@ void main() {
     v_pos = vec2(c);
     uint flags = texelFetch(u_corners, c, 0).r;
     v_boundary = (flags & 6u) != 0u ? 1.0 : 0.0;
-    // No ground under a cliff or a ramp, but at a ramp's foot
+    // No ground under a cliff or a ramp's side, but on a ramp
     // (terrain::tile::has_ground).
     uint tf = texelFetch(u_tileFlags, tile, 0).r;
     bool ground = (tf & 8u) == 0u && ((tf & 5u) == 0u || (tf & 2u) != 0u);
@@ -228,6 +228,12 @@ out float v_dist;
 out vec3 v_at;
 uniform vec3 u_eye;
 float ground(ivec2 c) { return texelFetch(u_ground, clamp(c, ivec2(0), u_size - 1), 0).r; }
+// Between the corners as the game does it (Game.dll 1.26a 0x6F741250).
+float groundAt(vec2 p) {
+    ivec2 c = ivec2(floor(p));
+    vec2 f = p - floor(p);
+    return mix(mix(ground(c), ground(c + ivec2(1, 0)), f.x), mix(ground(c + ivec2(0, 1)), ground(c + ivec2(1, 1)), f.x), f.y);
+}
 void main() {
     // The models lie a quarter turn round (HiveWE's cliff.vert).
     vec3 p = vec3(a_pos.y, -a_pos.x, a_pos.z) / 128.0 + a_inst.xyz;
@@ -235,11 +241,12 @@ void main() {
     vec3 terrain = normalize(vec3(ground(c - ivec2(1, 0)) - ground(c + ivec2(1, 0)), ground(c - ivec2(0, 1)) - ground(c + ivec2(0, 1)), 2.0));
     vec3 n = vec3(a_normal.y, -a_normal.x, a_normal.z);
     v_normal = normalize(vec3(n.xy + terrain.xy, n.z * terrain.z));
+    float lift = groundAt(p.xy);
     v_uv = vec3(a_uv, a_inst.w);
     v_pos = p.xy;
-    v_at = vec3(p.xy, p.z + ground(c));
+    v_at = vec3(p.xy, p.z + lift);
     v_dist = distance(v_at, u_eye) * 128.0;
-    gl_Position = u_mvp * vec4(p.xy, p.z + ground(c), 1.0);
+    gl_Position = u_mvp * vec4(p.xy, p.z + lift, 1.0);
 }`
 
     const CLIFF_FS = `#version 300 es

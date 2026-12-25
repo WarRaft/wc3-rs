@@ -578,7 +578,7 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
     };
     for (i, &(x, y)) in points.iter().enumerate() {
         let (origin, dir) = down(s, x, y);
-        msgs.extend(s.brush(origin, dir, &b, i == 0));
+        s.lay(origin, dir, &b, i == 0);
     }
     msgs.extend(s.stroke_end());
     Ok(json!(said(msgs)))

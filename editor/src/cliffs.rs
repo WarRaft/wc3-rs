@@ -1,15 +1,13 @@
-//! Where a terrain's cliffs and ramps stand, and their meshes, as HiveWE's
-//! `terrain.ixx` places them (`update_cliff_meshes`).
+//! Where a terrain's cliffs and ramps stand, and their meshes.
 //!
-//! - **A ramp** (`Doodads\Terrain\<rampModelDir>\<rampModelDir><ABCD>0.mdx`,
-//!   `CliffTrans`): over two tiles, up or across, whose corners' ramp
-//!   flags and layers make one; each corner a letter (top left, top
-//!   right, bottom right, bottom left), `A` plus its layer over the lowest
-//!   on a plain corner, `L` less four a layer on a ramp's. Its tiles have
-//!   no ground of their own ([`tile::ROMP`]).
+//! - **A ramp's side** (`Doodads\Terrain\<rampModelDir>\<rampModelDir><ABCD>0.mdx`,
+//!   `CliffTrans`), as the game puts it ([`w3e_rs::ramps::Ramps::cell`]):
+//!   over two tiles, up or across, that have no ground of their own
+//!   ([`tile::ROMP`]). The ramp's other tiles are ground, their corners
+//!   raised ([`tile::RAMP_GROUND`]).
 //! - **A cliff** (`Doodads\Terrain\<cliffModelDir>\<cliffModelDir><ABCD><n>.mdx`,
 //!   `Cliffs`): a cliff tile (its corners' layers differ) that isn't a
-//!   ramp's foot or under a ramp; each corner `A` plus its layer over the
+//!   ramp's; each corner `A` plus its layer over the
 //!   lowest; `n` the bottom left corner's cliff variation, or the highest
 //!   lower one whose model the game has (which ones it has is read from
 //!   its files, not a table).
@@ -22,6 +20,7 @@
 use std::collections::HashMap;
 
 use w3e_rs::Terrain;
+use w3e_rs::ramps::{Cell, Ramps};
 use wc3_server::game::Game;
 
 use crate::terrain::{self, tile};
@@ -46,7 +45,7 @@ pub struct Cliffs {
     /// The models used, by path, and their files' bytes.
     pub models: Vec<(String, Vec<u8>)>,
     pub placed: Vec<Placed>,
-    /// [`terrain::tile_flags`] with [`tile::ROMP`] under the ramps.
+    /// [`terrain::tile_flags`].
     pub tile_flags: Vec<u8>,
     /// Models the game hasn't, each once.
     pub notes: Vec<String>,
@@ -60,8 +59,7 @@ impl Cliffs {
     /// [`of`](Self::of), each model's file through `read` (a cache).
     pub fn with(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>, t: &Terrain, tileset: &Tileset) -> Cliffs {
         let (w, h) = (t.width as usize, t.height as usize);
-        let v = t.flags_version();
-        let mut tile_flags = terrain::tile_flags(t);
+        let tile_flags = terrain::tile_flags(t);
         let mut out = Cliffs::default();
         if w < 2 || h < 2 {
             out.tile_flags = tile_flags;
@@ -69,7 +67,6 @@ impl Cliffs {
         }
         let at = |x: usize, y: usize| &t.points[y * w + x];
         let layer = |x: usize, y: usize| at(x, y).layer_height() as i32;
-        let ramp = |x: usize, y: usize| at(x, y).ramp(v);
         // A corner's cliff type: its texture's, the last when past them.
         let kind = |x: usize, y: usize| -> u32 {
             terrain::cliff_texture_at(t, x, y).min(t.cliffs.len().saturating_sub(1)) as u32
@@ -91,75 +88,35 @@ impl Cliffs {
             files.insert(path.to_ascii_lowercase(), found);
             found
         };
-        let mut romp = vec![false; w * h];
-        let letter = |x: usize, y: usize, base: i32| -> char {
-            let (start, step) = if ramp(x, y) { (b'L' as i32, -4) } else { (b'A' as i32, 1) };
-            (start + (layer(x, y) - base) * step) as u8 as char
-        };
         let lowest = |quad: [(usize, usize); 4]| quad.iter().map(|&(x, y)| layer(x, y)).min().unwrap();
 
-        // Column by column, as HiveWE goes: a ramp marks the tiles it
-        // covers before the next ones are looked at.
+        let ramps = Ramps::new(t);
         for x in 0..w - 1 {
             for y in 0..h - 1 {
                 let (bl, br, tl, tr) = ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1));
                 let quad = [bl, br, tl, tr];
+                if tile_flags[y * (w - 1) + x] & tile::ROMP != 0 {
+                    let Cell::Model { letters, other: (dx, dy) } = ramps.cell(x, y) else { continue };
+                    let k = ramps.cliff_texture(x, y).map_or(0, |c| (c as usize).min(t.cliffs.len().saturating_sub(1))) as u32;
+                    let d = dir(k, "rampModelDir", "CliffTrans");
+                    let path = format!("Doodads\\Terrain\\{d}\\{d}{}0.mdx", letters.map(|l| l as char).iter().collect::<String>());
+                    match model(path.clone(), &mut out) {
+                        Some(m) => out.placed.push(Placed { model: m, x: (x as i64 + dx.min(0)) as u32, y: (y as i64 + dy.min(0)) as u32, base: lowest(quad) as f32 - 2.0, texture: k }),
+                        None => {
+                            let note = format!("No ramp model {path} in the game's files or the roots.");
+                            if !out.notes.contains(&note) {
+                                out.notes.push(note);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let k = kind(x, y);
                 let place = |m: usize, out: &mut Cliffs| {
                     out.placed.push(Placed { model: m, x: x as u32, y: y as u32, base: lowest(quad) as f32 - 2.0, texture: k })
                 };
-
-                // A ramp up: this tile and the one above.
-                if y + 2 < h {
-                    let (ttl, ttr) = ((x, y + 2), (x + 1, y + 2));
-                    let ae = layer(bl.0, bl.1).min(layer(ttl.0, ttl.1));
-                    let cf = layer(br.0, br.1).min(layer(ttr.0, ttr.1));
-                    if layer(tl.0, tl.1) == ae
-                        && layer(tr.0, tr.1) == cf
-                        && ramp(bl.0, bl.1) == ramp(tl.0, tl.1)
-                        && ramp(bl.0, bl.1) == ramp(ttl.0, ttl.1)
-                        && ramp(br.0, br.1) == ramp(tr.0, tr.1)
-                        && ramp(br.0, br.1) == ramp(ttr.0, ttr.1)
-                        && ramp(bl.0, bl.1) != ramp(br.0, br.1)
-                    {
-                        let base = ae.min(cf);
-                        let name: String = [ttl, ttr, br, bl].iter().map(|&(cx, cy)| letter(cx, cy, base)).collect();
-                        let d = dir(k, "rampModelDir", "CliffTrans");
-                        if let Some(m) = model(format!("Doodads\\Terrain\\{d}\\{d}{name}0.mdx"), &mut out) {
-                            place(m, &mut out);
-                            romp[y * w + x] = true;
-                            romp[(y + 1) * w + x] = true;
-                            continue;
-                        }
-                    }
-                }
-                // A ramp across: this tile and the one to the right.
-                if x + 2 < w {
-                    let (brr, trr) = ((x + 2, y), (x + 2, y + 1));
-                    let ae = layer(bl.0, bl.1).min(layer(brr.0, brr.1));
-                    let bf = layer(tl.0, tl.1).min(layer(trr.0, trr.1));
-                    if layer(br.0, br.1) == ae
-                        && layer(tr.0, tr.1) == bf
-                        && ramp(bl.0, bl.1) == ramp(br.0, br.1)
-                        && ramp(bl.0, bl.1) == ramp(brr.0, brr.1)
-                        && ramp(tl.0, tl.1) == ramp(tr.0, tr.1)
-                        && ramp(tl.0, tl.1) == ramp(trr.0, trr.1)
-                        && ramp(bl.0, bl.1) != ramp(tl.0, tl.1)
-                    {
-                        let base = ae.min(bf);
-                        let name: String = [tl, trr, brr, bl].iter().map(|&(cx, cy)| letter(cx, cy, base)).collect();
-                        let d = dir(k, "rampModelDir", "CliffTrans");
-                        if let Some(m) = model(format!("Doodads\\Terrain\\{d}\\{d}{name}0.mdx"), &mut out) {
-                            place(m, &mut out);
-                            romp[y * w + x] = true;
-                            romp[y * w + x + 1] = true;
-                            continue;
-                        }
-                    }
-                }
-
                 let flags = tile_flags[y * (w - 1) + x];
-                if flags & tile::CLIFF == 0 || romp[y * w + x] || flags & tile::RAMP_ENTRANCE != 0 {
+                if flags & tile::CLIFF == 0 || flags & tile::RAMP_GROUND != 0 {
                     continue;
                 }
                 let base = lowest(quad);
@@ -177,13 +134,6 @@ impl Cliffs {
                             out.notes.push(note);
                         }
                     }
-                }
-            }
-        }
-        for y in 0..h - 1 {
-            for x in 0..w - 1 {
-                if romp[y * w + x] {
-                    tile_flags[y * (w - 1) + x] |= tile::ROMP;
                 }
             }
         }

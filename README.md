@@ -2902,16 +2902,20 @@ light, 8d size and tiles, Reforged HD a–f. Open:
   by `TerrainArt\Terrain.slk` (never a hardcoded list), sent once and
   cached; per tile up to four layers with variations (HiveWE's
   `get_tile_variation` and blend order; a tile `u32` texture | cell <<
-  16, flags: cliff, ramp foot); corner heights with layer height; WebGL2
+  16, flags: cliff, ramp's ground or side); corner heights with layer height; WebGL2
   `texelFetch`, a quad per tile instanced. Water at its height, colours
   `TerrainArt\Water.slk`. Boundary and blight shown. In HD a ground or
   cliff texture is its `_Diffuse.dds` first.
-- **Cliffs** (`cliffs.rs`): as HiveWE's `update_cliff_meshes`, column by
-  column, ramps marking tiles `tile::ROMP` first; models
-  `Cliffs<ABCD><n>.mdx` in the type's `cliffModelDir`/`rampModelDir`, a
-  variation the game's files have (no table); drawn instanced, a quarter
-  turn, each vertex on the ground under it (HiveWE's `cliff.vert`), no
-  ground under.
+- **Cliffs** (`cliffs.rs`): models `Cliffs<ABCD><n>.mdx` in the type's
+  `cliffModelDir`, a variation the game's files have (no table); drawn
+  instanced, a quarter turn, each vertex lifted by the ground between the
+  corners under it; no ground under.
+- **Ramps** as the game has them (Game.dll 1.26a, not HiveWE's rule, which
+  left slits): `w3e_rs::ramps` tells each point's part, its rise (1/2, where
+  two meet 1/4 or 3/4 of a layer) and each cell (`Ramps::cell`): the ramp's
+  own is ground; at its sides a `CliffTrans` model of the table's 16 shapes
+  over two cells; no such shape: ground. The 274 maps of the test folder:
+  every model there, no cell bare.
 - **Things placed** (`types.rs`, `placed.rs`): a type's fields from the
   game's tables and `ItemFunc.txt`, the map's object data over them by the
   metadata's keys; since 1.32 art from the skin files
@@ -3113,10 +3117,15 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
 `imp_*`, `obj_*`, `wts_set`.
 
 - **Terrain brushes** (`edit.rs`): raise, lower, plateau, smooth, ground
-  texture, cliff up/down, water, dry; a step while held (the next once the
-  last is answered); a stroke one undo; the whole terrain recomputed per
-  step (fine for 193×129). Ramps as HiveWE's `update_ramp` (from each
-  corner toward the middle, down a layer; WE's `CliffTrans<ABCD>0`); a
+  texture, cliff up/down, water, dry; a stroke one undo. **Steps pile up
+  between updates**: a step costs next to nothing, working the terrain out
+  for the page ~0.2 s (224×224), so the page gathers the mouse's way
+  (`lead`, a step each quarter of the brush, 20 a second held still) and
+  sends it once the last is answered; the process lays every brush frame
+  waiting, of one stroke or many (`Editor::frames`, `Session::lay`), and
+  shows them once (`Session::show`). Ramps as HiveWE's `update_ramp` (from each
+  corner toward the middle, down a layer), one that leaves a cell the game
+  has no model for not laid, as World Editor (`Ramps::broken`); a
   cliff brush removes a corner's ramp when it changes layer and pulls
   neighbours to within two layers (`check_nearby`, `edit::pull_nearby`: a
   three-layer step has no model; `Brush::pull`, the terrain window's

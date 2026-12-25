@@ -18,6 +18,18 @@ type Fog = Option<(i32, f32, f32, f32, [u8; 4])>;
 /// See [`Session::look`].
 type Look = ([u8; 4], char, Fog);
 
+/// What the brush laid and the page wasn't shown yet ([`Session::lay`]).
+#[derive(Default)]
+struct Unshown {
+    terrain: bool,
+    pathing: bool,
+    /// The doodads near it, each with the ground's height under it as last
+    /// shown.
+    near: std::collections::BTreeMap<usize, f32>,
+    /// Why the brush laid nothing.
+    message: String,
+}
+
 /// A project's map, open.
 pub struct Session {
     /// What of the info the page has ([`look`](Self::look)).
@@ -71,6 +83,8 @@ pub struct Session {
     /// A terrain brush's stroke is going on (its end works out the
     /// overlays again).
     terrain_stroke: bool,
+    /// What the brush laid since the page was last shown.
+    unshown: Unshown,
     /// Icons read, by path in lower case (`None`: not there).
     /// The map's assets as `game` has them (`assets`).
     assets: Vec<wc3_build::assets::Asset>,
@@ -306,6 +320,7 @@ impl Session {
             icon_cache: Default::default(),
             region_drag: None,
             terrain_stroke: false,
+            unshown: Unshown::default(),
             pathing_made: None,
             disk,
             docs: Default::default(),
@@ -1194,25 +1209,34 @@ impl Session {
         StateMsg { dirty: self.edits.dirty.any(), undo: self.edits.can_undo(), redo: self.edits.can_redo(), message }
     }
 
-    /// A brush laid where the ray meets the ground: the terrain worked
-    /// out again, and the state.
+    /// A brush laid where the ray meets the ground, and shown
+    /// ([`lay`](Self::lay), [`show`](Self::show)).
     pub fn brush(&mut self, origin: [f32; 3], dir: [f32; 3], brush: &crate::edit::Brush, start: bool) -> Vec<ServerMsg> {
-        let Some([x, y, _]) = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir)) else {
-            return vec![ServerMsg::State(self.state(String::new()))];
-        };
+        self.lay(origin, dir, brush, start);
+        self.show()
+    }
+
+    /// A brush laid where the ray meets the ground (as last shown): only the
+    /// map's data, what follows it left to [`show`](Self::show). Working it
+    /// out takes a hundred times what the brush does, so that a run of steps
+    /// is laid, then shown once.
+    pub fn lay(&mut self, origin: [f32; 3], dir: [f32; 3], brush: &crate::edit::Brush, start: bool) {
+        let Some([x, y, _]) = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir)) else { return };
         if matches!(brush.tool, crate::edit::Tool::PathingReplace | crate::edit::Tool::PathingOn | crate::edit::Tool::PathingOff) {
             let Some(pathing) = self.placed.pathing.as_mut() else {
-                return vec![ServerMsg::State(self.state("The map has no war3map.wpm to paint.".into()))];
+                self.unshown.message = "The map has no war3map.wpm to paint.".into();
+                return;
             };
             self.edits.pathing(pathing, x, y, brush, start);
             // The symmetry's mirrors, in the same stroke.
             for ((mx, my), _) in crate::symmetry::images(&self.symmetry, x, y) {
                 self.edits.pathing(pathing, mx, my, brush, false);
             }
-            return vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(String::new()))];
+            self.unshown.pathing = true;
+            return;
         }
         // The doodads near the brush (and its mirrors) and the ground
-        // under each, to move them with it.
+        // under each as last shown, to move them with it.
         let spots: Vec<(f32, f32)> = std::iter::once((x, y)).chain(crate::symmetry::images(&self.symmetry, x, y).into_iter().map(|(p, _)| p)).collect();
         let near = self.doodads_near(&spots, brush.size / 2.0 + 1.0);
         let shaped = self.specials_match();
@@ -1225,17 +1249,41 @@ impl Session {
                 }
                 self.terrain_stroke = true;
                 self.specials_follow(&shaped);
-                let mut out = self.terrain_msgs(false);
-                // Raised or lowered with the ground under them (as World
-                // Editor's and HiveWE's): those the game puts on the ground.
-                self.doodads_follow(&near);
-                // What stands on the ground stands on it as it is now.
-                out.extend(self.place_objects());
-                out.push(ServerMsg::State(self.state(String::new())));
-                out
+                self.unshown.terrain = true;
+                self.unshown.near.extend(near);
             }
-            Err(message) => vec![ServerMsg::State(self.state(message))],
+            Err(message) => self.unshown.message = message,
         }
+    }
+
+    /// The doodads the brush raised or lowered the ground under go with it
+    /// (as World Editor's and HiveWE's), in the stroke going on.
+    fn lift_doodads(&mut self) {
+        let near = std::mem::take(&mut self.unshown.near);
+        if near.is_empty() {
+            return;
+        }
+        if let Some(d) = self.drawn.as_mut() {
+            d.heights = crate::terrain::heights(&self.terrain);
+        }
+        self.doodads_follow(&near.into_iter().collect::<Vec<_>>());
+    }
+
+    /// What was laid since the last time worked out and shown, and the state.
+    pub fn show(&mut self) -> Vec<ServerMsg> {
+        self.lift_doodads();
+        let unshown = std::mem::take(&mut self.unshown);
+        let mut out = Vec::new();
+        if unshown.terrain {
+            out = self.terrain_msgs(false);
+            // What stands on the ground stands on it as it is now.
+            out.extend(self.place_objects());
+        }
+        if unshown.pathing {
+            out.push(ServerMsg::Overlays(self.overlays()));
+        }
+        out.push(ServerMsg::State(self.state(unshown.message)));
+        out
     }
 
     /// The doodads within `reach` cells of one of `spots` (cells), each
@@ -1281,21 +1329,26 @@ impl Session {
         }
     }
 
-    /// A stroke done: what follows the terrain once it's done (the
-    /// bounds' lines, the minimap) worked out again after a terrain
-    /// brush's.
-    pub fn stroke_end(&mut self) -> Vec<ServerMsg> {
+    /// A stroke done, nothing shown: the next one is there already.
+    pub fn stroke_done(&mut self) {
+        self.lift_doodads();
         self.edits.end();
         self.group_drag = None;
         self.group_room = None;
         self.place_stroke = None;
         self.group_shifted = None;
         self.thing_drag = None;
-        let mut out = Vec::new();
+    }
+
+    /// A stroke done: what's not shown of it, and what follows the terrain
+    /// once it's done (the bounds' lines, the minimap) worked out again
+    /// after a terrain brush's.
+    pub fn stroke_end(&mut self) -> Vec<ServerMsg> {
+        self.stroke_done();
+        let mut out = self.show();
         if std::mem::take(&mut self.terrain_stroke) {
-            out.push(ServerMsg::Overlays(self.overlays()));
+            out.insert(out.len() - 1, ServerMsg::Overlays(self.overlays()));
         }
-        out.push(ServerMsg::State(self.state(String::new())));
         out
     }
 
@@ -1659,7 +1712,7 @@ impl Session {
     pub fn object_palette(&self) -> Vec<ObjectEntry> {
         let types = self.types.as_ref();
         // No type of the tables': a player's, first of the units.
-        let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: "Start Location".into(), group: "player".into(), custom: false, hidden: false }];
+        let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: self.start_location(), group: "player".into(), custom: false, hidden: false }];
         for (code, kind) in crate::placed::PLACED_CODES.iter().enumerate() {
             let Some(objects) = self.names.objects.of.get(kind) else { continue };
             for (id, named) in objects {
@@ -5352,13 +5405,19 @@ impl Session {
         if regions.is_empty() { String::new() } else { format!(" · in {}", regions.join(", ")) }
     }
 
+    /// A start location as World Editor names it, in the game's language.
+    fn start_location(&self) -> String {
+        let name = self.names.resolve("WESTRING_STARTLOCATION");
+        // No game's files: its key.
+        if name.starts_with("WESTRING_") { "Start Location".into() } else { wc3_server::names::plain(&name) }
+    }
+
     /// A thing in words: its name (id), what it is or whose, where, its
     /// number in its file, the regions over it.
     fn said(&self, t: &crate::placed::Thing) -> String {
         let id = t.id.to_string();
         let name = if id == crate::placed::START_LOCATION {
-            // World Editor's name for it.
-            wc3_server::names::plain(&self.names.resolve("WESTRING_STARTLOCATION"))
+            self.start_location()
         } else {
             // A random object: what it is ("Random Unit, Level 10").
             self.names.objects.get(t.kind, &id).map(|n| wc3_server::names::plain(&n.shown())).or_else(|| self.names.random(&id)).unwrap_or_else(|| id.clone())
