@@ -11,6 +11,8 @@
  * - **Keys.** `data-hotkey` is a key (`E`, `Ctrl+Z`, `Shift+F2`; Ctrl is
  *   Cmd on a Mac) that clicks the element while it's shown, and it's in
  *   its tooltip; not while typing in a field.
+ * - **`onlySwitch`**: a list's filter to what's the map's own (or changed),
+ *   the same wherever a list mixes it with the game's.
  * - **`esc`**: text in HTML (the extension's side: `webview-kit.js`).
  */
 ;(() => {
@@ -87,6 +89,32 @@
     document.addEventListener('mouseleave', hide)
     window.addEventListener('blur', hide)
     document.addEventListener('scroll', hide, true)
+
+    /**
+     * A switch showing only some of a list: `label` (`Custom only`), how many
+     * there are after it. `show(on, count)`: as it is now; none and off, it
+     * can't be turned on.
+     * @param {string} label @param {string} more @param {(on: boolean) => void} onchange
+     */
+    const onlySwitch = (label, more, onchange) => {
+        const input = Object.assign(document.createElement('input'), {type: 'checkbox'})
+        const text = document.createElement('span')
+        const el = document.createElement('label')
+        el.className = 'kit-only'
+        el.dataset.tip = label
+        el.dataset.more = more
+        el.append(input, text)
+        input.addEventListener('change', () => onchange(input.checked))
+        return Object.assign(el, {
+            show(/** @type {boolean} */ on, /** @type {number} */ count) {
+                input.checked = on
+                input.disabled = !on && !count
+                el.classList.toggle('none', input.disabled)
+                text.textContent = `${label} (${count})`
+            },
+        })
+    }
+    Object.assign(window, {onlySwitch})
 
     /** The key of a key press, as `data-hotkey` writes it. */
     const keyOf = (/** @type {KeyboardEvent} */ e) => {

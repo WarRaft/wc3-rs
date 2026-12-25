@@ -1825,7 +1825,8 @@ fn variable_arg(arg: &str, text: &str, except: Option<&str>) -> Result<Declared,
 /// ```
 ///
 /// `objects`: for a type whose values are objects (`unitcode` ...:
-/// `names::OBJECT_TYPES`), each with its name, by name.
+/// `names::OBJECT_TYPES`), each with its name, by name; one the map adds
+/// with `true` after it.
 ///
 /// The type is the function's parameter's (`UI\TriggerData.txt`); an
 /// array's index is an integer; `AnyGlobal` takes any variable, and
@@ -1917,7 +1918,8 @@ fn choices_of(text: &str, line: usize, path: &str, ui: &wtg_rs::ui::Ui, declared
     // A value of an object type: its objects, by name, to pick.
     let mut objects: Vec<(&String, &String)> = ui.objects.get(&ty).map(|o| o.iter().collect()).unwrap_or_default();
     objects.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(b.0)));
-    let objects: Vec<String> = objects.iter().map(|(id, name)| format!("[{},{}]", js(id), js(name))).collect();
+    let custom = ui.custom.get(&ty);
+    let objects: Vec<String> = objects.iter().map(|(id, name)| format!("[{},{}{}]", js(id), js(name), if custom.is_some_and(|c| c.contains(*id)) { ",true" } else { "" })).collect();
     Ok(format!(
         "{{\"type\":{},\"type_name\":{},\"current\":{{\"kind\":\"{kind}\",\"value\":{}}},\"presets\":[{}],\"variables\":[{}],\"calls\":[{}],\"value\":{value_ok},\"objects\":[{}]}}",
         js(&ty),

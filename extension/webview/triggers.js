@@ -1374,17 +1374,26 @@ overlay.addEventListener('mousedown', e => {
 })
 
 /**
- * A list to pick from, filtered by what's typed: `items` are [value, label].
- * @param {[string, string][]} items @param {string} current @param {() => void} onPick
+ * A list to pick from, filtered by what's typed: `items` are [value,
+ * label, is it the map's own]; with some that are, a switch to show them
+ * only.
+ * @param {[string, string, boolean?][]} items @param {string} current @param {() => void} onPick
  */
 function pickList(items, current, onPick) {
     const filter = h('input', {type: 'search', class: 'filter', placeholder: 'Filter', spellcheck: false})
     const list = /** @type {HTMLSelectElement} */ (h('select', {size: 10, class: 'list'}))
+    let custom = false
+    const only = items.some(i => i[2]) ? onlySwitch('Custom only', "The map's own objects, not the game's", on => {
+        custom = on
+        fill()
+    }) : null
     const fill = () => {
         const q = filter.value.trim().toLowerCase()
         const keep = list.value || current
-        list.replaceChildren(...items
-            .filter(([v, l]) => !q || l.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+        const found = items.filter(([v, l]) => !q || l.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+        only?.show(custom, found.filter(i => i[2]).length)
+        list.replaceChildren(...found
+            .filter(i => !custom || i[2])
             .map(([v, l]) => h('option', {value: v, title: v}, [l])))
         if ([...list.options].some(o => o.value === keep)) list.value = keep
         else if (list.options.length) list.selectedIndex = 0
@@ -1398,7 +1407,7 @@ function pickList(items, current, onPick) {
     })
     list.addEventListener('dblclick', onPick)
     fill()
-    return {filter, list}
+    return {filter, list, only}
 }
 
 /**
@@ -1407,7 +1416,7 @@ function pickList(items, current, onPick) {
  * @param {number} line @param {string} path
  * @param {{type: string, type_name: string, current: {kind: string, value: string}, presets: [string, string][],
  *   variables: [string, string, boolean, string][], calls: [string, string, string][], value: boolean,
- *   objects?: [string, string][]}} c
+ *   objects?: [string, string, boolean?][]}} c
  */
 function paramDialog(line, path, c) {
     /** @type {{kind: string, radio: HTMLInputElement, get: () => [string, string] | null}[]} */
@@ -1465,8 +1474,8 @@ function paramDialog(line, path, c) {
         // Objects (units, abilities ...): by name, the id beside it; an id
         // the list doesn't have is typed into the filter.
         const current = c.current.kind === 'value' ? c.current.value : ''
-        const {filter, list} = pickList(c.objects.map(([id, name]) => [id, `${name} [${id}]`]), current, submit)
-        option('value', 'Value', [filter, list], () => {
+        const {filter, list, only} = pickList(c.objects.map(([id, name, own]) => [id, `${name} [${id}]`, own]), current, submit)
+        option('value', 'Value', only ? [filter, only, list] : [filter, list], () => {
             if (list.value) return ['value', list.value]
             const typed = filter.value.trim()
             return typed ? ['value', typed] : null

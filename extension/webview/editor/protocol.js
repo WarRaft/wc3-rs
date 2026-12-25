@@ -799,7 +799,7 @@ const EditorProtocol = (() => {
             case KIND.MAP_NAME:
                 return {kind: 'mapName', type: r.string(), name: r.string(), said: r.string()}
             case KIND.SOUND_FILES:
-                return {kind: 'soundFiles', files: r.list(r => r.string())}
+                return {kind: 'soundFiles', files: r.list(r => ({name: r.string(), custom: r.u8() !== 0}))}
             case KIND.CONSTANTS:
                 return {
                     kind: 'constants',

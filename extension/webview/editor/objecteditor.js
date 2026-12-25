@@ -34,7 +34,9 @@ const EditorObjectEditor = (() => {
      * The list's filters, World Editor's tree's places: melee or campaign
      * (units), heroes (units, abilities), buildings (units), a race (units,
      * abilities, buffs, upgrades; Neutral: any other). Each a token
-     * (`what:name`); none of a kind of them chosen: all of it shown.
+     * (`what:name`); none of a kind of them chosen: all of it shown. The
+     * map's own and the game's changed (`state:`, `STATES`' index) are
+     * switches over them.
      */
     const FILTERS = [
         {token: 'mode:Melee', tip: 'Melee', more: "Melee's objects", icon: 'shield-halved', kinds: [0]},
@@ -52,6 +54,7 @@ const EditorObjectEditor = (() => {
     /** Whether object `o` has filter token `t`. */
     const has = (o, t) => {
         const [what, v] = t.split(':')
+        if (what === 'state') return o.state === Number(v)
         if (what === 'race') return (RACES.includes(o.race) ? o.race : 'neutral') === v
         return o.group.split(' · ').includes(v)
     }
@@ -112,6 +115,8 @@ const EditorObjectEditor = (() => {
             this.lists = new Map()
             /** The object copied: {kind, id}. */
             this.copied = null
+            /** The id picker's Custom only. */
+            this.pickCustom = false
             /** The id picker open: {kinds, update}. */
             this.picker = null
             /** Icons by path (`null`: none), and the canvases waiting for them. */
@@ -138,6 +143,17 @@ const EditorObjectEditor = (() => {
                 this.tabs.append(iconButton(KIND_ICONS[k], name, null, () => this.showKind(k)))
             })
             this.filterBar = el('div', {className: 'obj-filters'})
+            const only = (state, label, more) => {
+                const s = onlySwitch(label, more, on => {
+                    if (on) this.only.add(`state:${state}`)
+                    else this.only.delete(`state:${state}`)
+                    this.renderList()
+                })
+                s.dataset.token = `state:${state}`
+                return s
+            }
+            this.states = [only(2, 'Custom only', "The map's own objects; Changed only on too: either"), only(1, 'Changed only', "The game's objects the map changes; Custom only on too: either")]
+            this.statesBar = el('div', {className: 'obj-states'}, ...this.states)
             this.viewButton = iconButton('table-cells', 'Icons', 'The list as icons, or as names', () => {
                 this.iconView = !this.iconView
                 this.renderList()
@@ -190,7 +206,7 @@ const EditorObjectEditor = (() => {
             })
             this.root.tabIndex = -1
             this.root.append(
-                el('div', {className: 'obj-side'}, this.tabs, this.filterBar, this.search, this.list, el('div', {className: 'obj-buttons'}, this.newButton, this.copyButton, this.pasteButton, this.deleteButton, this.exportButton, this.importButton, this.rawButton)),
+                el('div', {className: 'obj-side'}, this.tabs, this.filterBar, this.search, this.statesBar, this.list, el('div', {className: 'obj-buttons'}, this.newButton, this.copyButton, this.pasteButton, this.deleteButton, this.exportButton, this.importButton, this.rawButton)),
                 el('div', {className: 'obj-main'}, this.title, this.table),
             )
         }
@@ -227,7 +243,8 @@ const EditorObjectEditor = (() => {
                 this.kind = k
                 this.picked = null
                 this.fields = null
-                this.only.clear()
+                // (The map's own only: whatever the kind.)
+                for (const t of this.only) if (!t.startsWith('state:')) this.only.delete(t)
             }
             for (const [i, b] of [...this.tabs.children].entries()) b.classList.toggle('on', i === k)
             this.renderFilters()
@@ -290,6 +307,8 @@ const EditorObjectEditor = (() => {
                     this.filter = ''
                     this.search.value = ''
                     this.closedFound.clear()
+                    // (Whatever the filters: it's what's asked for.)
+                    this.only.clear()
                     this.showKind(k)
                     this.pick(id)
                     return
@@ -356,10 +375,14 @@ const EditorObjectEditor = (() => {
             const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean)
             // A filter's kind (melee or campaign, heroes or buildings, a
             // race) any of its chosen ones; none chosen: any.
-            const chosen = [...this.only].filter(t => FILTERS.some(f => f.token === t && f.kinds.includes(this.kind)))
+            const chosen = [...this.only].filter(t => t.startsWith('state:') || FILTERS.some(f => f.token === t && f.kinds.includes(this.kind)))
             const by = new Map()
             for (const t of chosen) by.set(t.split(':')[0], [...(by.get(t.split(':')[0]) || []), t])
-            const shown = this.objects.filter(o => words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w)) && [...by.values()].every(ts => ts.some(t => has(o, t))))
+            const states = by.get('state')
+            by.delete('state')
+            const found = this.objects.filter(o => words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w)) && [...by.values()].every(ts => ts.some(t => has(o, t))))
+            for (const s of this.states) s.show(this.only.has(s.dataset.token), found.filter(o => has(o, s.dataset.token)).length)
+            const shown = states ? found.filter(o => states.some(t => has(o, t))) : found
             const icons = this.iconView && ICON_KINDS.includes(this.kind)
             this.viewButton.classList.toggle('on', icons)
             this.list.classList.toggle('icons', icons)
@@ -549,17 +572,25 @@ const EditorObjectEditor = (() => {
             let now = r.value.split(',').map(v => v.trim()).filter(Boolean)
             const search = el('input', {type: 'search', placeholder: 'Search', className: 'obj-search'})
             const list = el('div', {className: 'obj-list'})
+            const only = onlySwitch('Custom only', "The map's own objects, not the game's", on => {
+                this.pickCustom = on
+                update()
+            })
             const done = el('button', {textContent: 'Done', onclick: () => this.closePicker()})
-            const box = el('div', {className: 'obj-picker'}, el('div', {className: 'obj-title', textContent: r.name}), search, list, done)
+            const box = el('div', {className: 'obj-picker'}, el('div', {className: 'obj-title', textContent: r.name}), search, ...(kinds[0] >= ASSET_MODELS ? [] : [only]), list, done)
             const asset = kinds[0] >= ASSET_MODELS
             const update = () => {
                 const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
                 const rows = []
+                let custom = 0
                 for (const k of kinds) {
                     const objects = this.lists.get(k)
                     if (!objects) continue
                     for (const o of objects) {
                         if (!words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w))) continue
+                        if (o.state === 2) custom++
+                        else if (this.pickCustom && !asset) continue
+                        if (rows.length >= 400) continue
                         const on = now.includes(o.id)
                         const row = el('div', {className: `obj-row ${STATES[o.state]}${on ? ' on' : ''}`, textContent: asset ? o.name : `${o.name} (${o.id})`, title: asset ? `${o.id}\n${o.group}` : o.group})
                         if (asset && o.icon) row.prepend(this.iconCanvas(o.icon, 'obj-icon'))
@@ -571,9 +602,10 @@ const EditorObjectEditor = (() => {
                             if (!multi) this.closePicker()
                         }
                         rows.push(row)
-                        if (rows.length >= 400) break
                     }
                 }
+                only.show(!!this.pickCustom, custom)
+                if (!asset && !rows.length) rows.push(el('div', {className: 'obj-hint', textContent: 'None'}))
                 // None yet: how one comes to be here.
                 if (asset && !rows.length && !words.length) rows.push(el('div', {className: 'obj-hint', textContent: "The map's assets.bni has none: WC3: Add Asset from WarRaft puts one there"}))
                 list.replaceChildren(...rows)

@@ -116,7 +116,7 @@
 //! | 151 | `ObjectFields` | an object's fields: see [`ObjectFieldsMsg`] |
 //! | 152 | `ObjectEnums` | the field types World Editor offers values of: a list of (type, `u8` a list of them, a list of (the stored text, its name)); before the first `ObjectList` |
 //! | 155 | `Info` | the map's info: a list of (field, its value as text): `Session::info_fields` |
-//! | 156 | `SoundFiles` | the sound files of the game's and the map's layers (`.wav`, `.mp3`, `.flac`, `.ogg`): a list of names, sorted |
+//! | 156 | `SoundFiles` | the sound files of the game's and the map's layers (`.wav`, `.mp3`, `.flac`, `.ogg`): a list of names, sorted, each with a `u8`: 1 the map's own (one of its roots gives it) |
 //! | 157 | `MapName` | its kind, the name (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...; empty: none), what was picked or why none |
 //! | 158 | `MapFound` | the name, `u8` what it is (0 nothing, 1 a thing placed, 2 a region, 3 a camera), `u8` a thing's file, `u32` its index (or the region's, the camera's), `f32` where (the game's units, x, y, z), what it is in words or why nothing |
 //! | 161 | `Missing` | what isn't in the map's roots: a list of (what, value): `open` and a file the map can't be opened without (none: it has no root), `save` and a file a `Save` found in none of them (kept unsaved: `SaveInto` puts it in one), `root` and each root, first first; for `open`, `tileset` and each tileset a new map may be of (`newmap::tilesets`): its letter, name and its ground tiles' ids and names, tab-separated |
@@ -762,7 +762,7 @@ pub enum ServerMsg {
     /// Kind 148.
     Sounds(Vec<w3s_rs::Sound>),
     /// Kind 156.
-    SoundFiles(Vec<String>),
+    SoundFiles(Vec<(String, bool)>),
     /// Kind 158: the name, what it is (0 nothing, 1 a thing, 2 a region,
     /// 3 a camera), a thing's file, its index, where, said.
     MapFound { name: String, what: u8, file: u8, index: u32, at: [f32; 3], said: String },
@@ -1620,7 +1620,10 @@ impl ServerMsg {
                 kind::MAP_NAME
             }
             ServerMsg::SoundFiles(list) => {
-                w.list(list, |w, n| w.string(n));
+                w.list(list, |w, (n, own)| {
+                    w.string(n);
+                    w.u8(*own as u8);
+                });
                 kind::SOUND_FILES
             }
             ServerMsg::Info(list) => {
@@ -1990,7 +1993,7 @@ impl ServerMsg {
             },
             kind::MAP_FOUND => ServerMsg::MapFound { name: r.string()?, what: r.u8()?, file: r.u8()?, index: r.u32()?, at: [r.f32()?, r.f32()?, r.f32()?], said: r.string()? },
             kind::MAP_NAME => ServerMsg::MapName { kind: r.string()?, name: r.string()?, said: r.string()? },
-            kind::SOUND_FILES => ServerMsg::SoundFiles(r.list(|r| r.string())?),
+            kind::SOUND_FILES => ServerMsg::SoundFiles(r.list(|r| Ok((r.string()?, r.u8()? != 0)))?),
             kind::INFO => ServerMsg::Info(r.list(|r| Ok((r.string()?, r.string()?)))?),
             kind::SOUNDS => ServerMsg::Sounds(r.list(|r| {
                 let mut s = w3s_rs::Sound::new(r.string()?, r.string()?);

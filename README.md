@@ -3156,6 +3156,13 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   Ripple (ours: rings, a wave each half radius, falling to the edge).
   Circle, Square or Diamond (`Brush::shape`; `−` / `=` changes the size). Tests: `brush` takes `cells`,
   `corner` asks a corner's state, `pathingCell` a pathing cell's flags.
+- **Custom only (N)** (`onlySwitch`, kit.js): wherever a list mixes the
+  map's own with the game's, a switch shows its own alone, with how many
+  what's searched has: the object palette, the object editor (Changed only
+  beside it; both: either) and its id picker, a trigger parameter's objects
+  (`choices`: `true` after one the map adds), the sound files (a root
+  gives them); Gameplay Constants and Game Interface: Changed only. A new
+  such list gets it too.
 - **Things** (6b): the object palette (every type, the game's and the
   map's, WE's names and groups, hidden ones left out; icons lazily, 64 a
   request, ≤32 px, `names::plain` without colours); Place (facing 270°, a

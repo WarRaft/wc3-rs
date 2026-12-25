@@ -299,6 +299,9 @@ fn trg_choices_and_catalog() {
     let mut with = ui.clone();
     with.objects.insert("unitcode".into(), [("hfoo".to_string(), "Footman".to_string()), ("hkni".to_string(), "Knight".to_string()), ("Hamg".to_string(), "Archmage".to_string())].into());
     assert!(choices(text, 2, "1", &with, &vars).ends_with("\"value\":true,\"objects\":[[\"Hamg\",\"Archmage\"],[\"hfoo\",\"Footman\"],[\"hkni\",\"Knight\"]]}"));
+    // One the map adds marked.
+    with.custom.insert("unitcode".into(), ["hkni".to_string()].into());
+    assert!(choices(text, 2, "1", &with, &vars).ends_with("[\"hfoo\",\"Footman\"],[\"hkni\",\"Knight\",true]]}"));
     // SetVariable: any variable, then the variable's type.
     assert!(choices(text, 3, "0", &ui, &vars).contains("\"type_name\":\"Any variable\""));
     assert!(choices(text, 3, "1", &ui, &vars).starts_with("{\"type\":\"integer\""));

@@ -50,10 +50,15 @@ const EditorConstants = (() => {
                 this.filter = this.search.value.toLowerCase()
                 this.render()
             }
+            this.changedOnly = false
+            this.only = onlySwitch('Changed only', "Those whose value isn't the game's", on => {
+                this.changedOnly = on
+                this.render()
+            })
             this.body = el('div', {className: 'info-body constants-body'})
             this.root.append(
                 el('div', {className: 'info-head'}, el('span', {className: 'obj-title', textContent: title})),
-                el('div', {className: 'constants-bar'}, el('label', {}, this.useCustom, `Use custom ${title.toLowerCase()}`), this.search),
+                el('div', {className: 'constants-bar'}, el('label', {}, this.useCustom, `Use custom ${title.toLowerCase()}`), this.only, this.search),
                 this.body,
             )
         }
@@ -112,7 +117,10 @@ const EditorConstants = (() => {
 
         render() {
             this.useCustom.checked = this.custom
-            const shown = this.fields.filter(f => !this.filter || f.name.toLowerCase().includes(this.filter) || f.key.toLowerCase().includes(this.filter))
+            const found = this.fields.filter(f => !this.filter || f.name.toLowerCase().includes(this.filter) || f.key.toLowerCase().includes(this.filter))
+            const changed = found.filter(f => !same(f.value, f.game))
+            this.only.show(this.changedOnly, changed.length)
+            const shown = this.changedOnly ? changed : found
             this.body.replaceChildren(...shown.map(f => this.row(f)))
         }
 

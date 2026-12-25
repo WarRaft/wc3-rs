@@ -150,3 +150,18 @@ kbd {
     font-family: "Font Awesome 6 Free";
     font-weight: 900;
 }
+
+/* A list's filter to the map's own (`onlySwitch`). Over a page's own rules for labels. */
+:root:root .kit-only {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 0;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+:root:root .kit-only.none {
+    opacity: .5;
+    cursor: default;
+}

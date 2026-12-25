@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2083,6 +2083,54 @@ async function steps(only) {
             await shot('on-grid')
             for (let i = 0; i < 4; i++) page({type: 'button', id: 'undo'})
             await sleep(500)
+        }},
+        {name: 'custom-only', editor: true, run: async () => {
+            log("Custom only wherever a list mixes the map's own with the game's")
+            const page = m => we.panel.webview.postMessage(m)
+            const click = async (on, ms = 600) => {
+                page({type: 'mouse', events: [['click', 0, 0]], on})
+                await sleep(ms)
+            }
+            page({type: 'key', key: 'KeyD', code: 'KeyD', ms: 1})
+            await sleep(1000)
+            await shot('palette-all')
+            await click('#object-only input')
+            await shot('palette-custom')
+            await click('#object-only input')
+            page({type: 'object', action: 'open'})
+            page({type: 'object', action: 'kind', k: 3})
+            await sleep(1000)
+            await click('.obj-states [data-token="state:2"] input')
+            await shot('objects-custom')
+            check(we.objects.only.includes('state:2'), 'Custom only on')
+            page({type: 'object', action: 'kind', k: 0})
+            await sleep(1000)
+            await click('.obj-states [data-token="state:1"] input')
+            await shot('objects-custom-changed')
+            page({type: 'object', action: 'pick', id: we.objects.rows?.[0]?.id ?? 'hfoo'})
+            await sleep(1000)
+            await click('.obj-pick[data-tip="Pick from the list"]', 1000)
+            await click('.obj-picker .kit-only input')
+            await shot('picker-custom')
+            page({type: 'object', action: 'close'})
+            // A parameter that's an ability (Castle's Init Skills).
+            await click('#triggers-open', 2500)
+            page({type: 'openTrigger', nth: 7})
+            await sleep(1500)
+            await click('#trg-root .row .link[data-path="1"]', 1500)
+            await click('#trg-root .kit-only input, .dialog .kit-only input')
+            await shot('trigger-custom')
+            page({type: 'key', key: 'Escape', code: 'Escape', ms: 1})
+            await click('#triggers-open')
+            await click('#constants-open', 1000)
+            await click('#constants-panel .kit-only input')
+            await shot('constants-changed')
+            await click('#constants-open')
+            page({type: 'key', key: 'KeyU', code: 'KeyU', ms: 1})
+            await click('#tools-strip [data-tool="sounds"], [data-tool="sounds"]')
+            await click('#sound-browse', 4000)
+            await click('#sound-only input')
+            await shot('sounds-custom')
         }},
         {name: 'strokes', editor: true, run: async () => {
             log('A quick crooked stroke and quick clicks: the whole way laid, shown soon after')

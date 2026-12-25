@@ -1,4 +1,4 @@
-/* global acquireVsCodeApi, EditorProtocol, EditorCamera, EditorTerrain, EditorObjects, EditorOverlays, EditorHandles, EditorLight, EditorMapSettings */
+/* global acquireVsCodeApi, EditorProtocol, EditorCamera, EditorTerrain, EditorObjects, EditorOverlays, EditorHandles, EditorLight, EditorMapSettings, onlySwitch */
 
 /**
  * The World Editor's page: it draws what the editor's process
@@ -638,8 +638,8 @@
     // The Place tool's: the kind and type picked, the player, the doodad
     // palette's Random Rotation and Random Scale (symmetric, Z only, XY
     // only: one of them at most), as World Editor's. `hidden`: the types
-    // World Editor's palette hides shown too.
-    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, ...(vscode.getState()?.placing ?? {})}
+    // World Editor's palette hides shown too; `custom`: only the map's own.
+    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, custom: false, ...(vscode.getState()?.placing ?? {})}
     const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
     const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
     // The tools: a strip of their own under the bar, the cursor first,
@@ -1076,7 +1076,7 @@
         if (f.tool === 'place') {
             const kind = PLACE_KINDS.indexOf(f.kind)
             if (kind < 0) return
-            Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), filter: ''})
+            Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), filter: '', custom: false})
             $('object-search').value = ''
             $('object-player').value = String(placing.player)
             keepPlacing()
@@ -1492,6 +1492,7 @@
         placing.kind = [2, 3, 1, 0][kind]
         placing.id = id
         placing.filter = ''
+        placing.custom = false
         $('object-search').value = ''
         keepPlacing()
         brush.tool = 'place'
@@ -1949,6 +1950,8 @@
     showPickKinds()
     showGroups()
     let objectEntries = []
+    /** The rows of a long list shown: the rest by a search. */
+    const SHOWN = 300
     $('object-search').value = placing.filter
     $('object-search').oninput = () => {
         placing.filter = $('object-search').value
@@ -1975,6 +1978,14 @@
             showObjectList()
         }
     }
+    const paletteOnly = onlySwitch('Custom only', "The map's own types, not the game's", on => {
+        placing.custom = on
+        keepPlacing()
+        showObjectList()
+    })
+    $('object-only').append(paletteOnly)
+    /** A line in a list instead of what it hasn't. */
+    const listNote = text => Object.assign(document.createElement('div'), {className: 'thing-sub', textContent: text})
     function showObjectPalette(entries) {
         objectEntries = entries
         showObjectList()
@@ -1989,13 +2000,16 @@
             b.classList.toggle('on', r === 'rotation' ? placing.rotation : placing.scale === Number(r))
         }
         const words = placing.filter.toLowerCase().split(/\s+/).filter(Boolean)
-        const found = objectEntries
+        const matching = objectEntries
             .filter(e => e.kind === placing.kind)
             .filter(e => words.every(w => `${e.name} ${e.id} ${e.group}`.toLowerCase().includes(w)))
+        paletteOnly.show(placing.custom, matching.filter(e => e.custom).length)
+        const found = matching.filter(e => e.custom || !placing.custom)
         // Those World Editor hides (Placeable In Editor off): counted, and
         // shown when asked.
         const hidden = found.filter(e => e.hidden).length
-        const shown = found.filter(e => placing.hidden || !e.hidden).slice(0, 300)
+        const all = found.filter(e => placing.hidden || !e.hidden)
+        const shown = all.slice(0, SHOWN)
         const more = $('object-hidden')
         more.hidden = hidden === 0
         more.textContent = placing.hidden ? `Hide ${hidden} not placeable in World Editor` : `Show ${hidden} not placeable in World Editor`
@@ -2029,6 +2043,8 @@
             for (const s of seen) if (s.isIntersecting) wantIcon(s.target.dataset.key)
         }, {root: $('object-list')})
         for (const row of $('object-list').children) icons.observer.observe(row)
+        if (all.length > SHOWN) $('object-list').append(listNote(`… ${all.length - SHOWN} more: search`))
+        if (!all.length) $('object-list').append(listNote(placing.custom && !matching.some(e => e.custom) ? "None of the map's own" : 'None'))
     }
 
     // The palette's icons, asked of the editor a few at a time (it reads
@@ -2988,10 +3004,17 @@
     // The game's and the map's sound files (asked for once), searched: a
     // click takes one as the new sound's file and plays it.
     let soundFiles = null
-    const SHOWN = 300
+    let soundsCustom = false
+    const soundOnly = onlySwitch('Custom only', "The map's own sound files, not the game's", on => {
+        soundsCustom = on
+        showSoundFiles()
+    })
+    $('sound-only').append(soundOnly)
     function showSoundFiles() {
         const words = $('sound-browse-search').value.toLowerCase().split(/\s+/).filter(Boolean)
-        const found = (soundFiles ?? []).filter(f => words.every(w => f.toLowerCase().includes(w)))
+        const matching = (soundFiles ?? []).filter(f => words.every(w => f.name.toLowerCase().includes(w)))
+        soundOnly.show(soundsCustom, matching.filter(f => f.custom).length)
+        const found = matching.filter(f => f.custom || !soundsCustom).map(f => f.name)
         const rows = found.slice(0, SHOWN).map(f => {
             const row = Object.assign(document.createElement('div'), {className: 'obj-row', textContent: f, title: f})
             row.dataset.file = f
@@ -3002,8 +3025,9 @@
             }
             return row
         })
-        if (found.length > SHOWN) rows.push(Object.assign(document.createElement('div'), {className: 'thing-sub', textContent: `… ${found.length - SHOWN} more: search`}))
-        if (soundFiles === null) rows.push(Object.assign(document.createElement('div'), {className: 'thing-sub', textContent: 'Reading the files…'}))
+        if (found.length > SHOWN) rows.push(listNote(`… ${found.length - SHOWN} more: search`))
+        if (soundFiles === null) rows.push(listNote('Reading the files…'))
+        else if (!found.length) rows.push(listNote('None'))
         $('sound-browse-list').replaceChildren(...rows)
         vscode.postMessage({type: 'soundFiles', soundFiles: {count: soundFiles?.length ?? -1, shown: Math.min(found.length, SHOWN), first: found[0] ?? ''}})
     }
@@ -4040,6 +4064,9 @@
         } else if (msg.type === 'showObject') {
             // An object by its id, of the first of `kinds` (KINDS' indexes) that has it.
             objectsPanel.showObject(msg.kinds, msg.id)
+        } else if (msg.type === 'openTrigger') {
+            // The Triggers panel on trigger `nth`: for the tests.
+            openTrigger(msg.nth)
         } else if (msg.type === 'palette') {
             // The object palette searched (`search`), and what it shows
             // told back: for the tests.
@@ -4047,7 +4074,7 @@
             $('object-search').oninput()
             vscode.postMessage({
                 type: 'palette',
-                rows: [...$('object-list').children].map(r => ({key: r.dataset.key, hidden: r.classList.contains('hidden')})),
+                rows: [...$('object-list').querySelectorAll('.object')].map(r => ({key: r.dataset.key, hidden: r.classList.contains('hidden')})),
                 more: $('object-hidden').hidden ? '' : $('object-hidden').textContent,
             })
         } else if (msg.type === 'object') {

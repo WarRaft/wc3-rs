@@ -530,6 +530,9 @@ fn add_objects(names: &mut Names, lookup: &Lookup, game: &Game) {
     }
     for (ty, kinds) in OBJECT_TYPES {
         names.trigger_ui.objects.insert(ty.to_string(), objects_of(&objects, ty, kinds));
+        let custom = |id: &&String| kinds.iter().any(|k| objects.of.get(k).and_then(|m| m.get(*id)).is_some_and(|o| o.custom));
+        let custom = names.trigger_ui.objects[ty].keys().filter(custom).cloned().collect();
+        names.trigger_ui.custom.insert(ty.to_string(), custom);
     }
     names.objects = objects;
     names.types = Some(types);

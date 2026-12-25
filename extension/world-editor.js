@@ -258,6 +258,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <button id="sound-browse" title="The game's and the map's sound files, to pick from">Browse…</button>
     <div id="sound-browser" class="sound-browser" hidden>
       <input id="sound-browse-search" type="search" placeholder="Search the sound files">
+      <div id="sound-only"></div>
       <div id="sound-browse-list" class="obj-list"></div>
     </div>
     <button id="sound-new" title="A new sound of that file">New sound</button>
@@ -293,6 +294,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   </div>
   <div id="objects-palette" class="objects-palette" hidden>
     <input id="object-search" type="search" placeholder="Search">
+    <div id="object-only"></div>
     <select id="object-player"></select>
     <div id="object-random" class="object-random">
       <button data-random="rotation" data-tip="Random Rotation"><i class="fa-solid fa-rotate"></i></button>

@@ -110,7 +110,7 @@ fn edits_round_trip() {
     round_trip(ServerMsg::ObjectEnums(vec![("attackType".into(), false, vec![("normal".into(), "Normal".into())]), ("targetList".into(), true, vec![])]));
     round_trip(ServerMsg::MapFound { name: "gg_rct_Spawn".into(), what: 2, file: 0, index: 3, at: [1.0, 2.0, 0.0], said: "Spawn".into() });
     round_trip(ServerMsg::MapName { kind: "unit".into(), name: "gg_unit_hfoo_0012".into(), said: "Footman".into() });
-    round_trip(ServerMsg::SoundFiles(vec!["Sound\\Interface\\Click.wav".into()]));
+    round_trip(ServerMsg::SoundFiles(vec![("Sound\\Interface\\Click.wav".into(), true)]));
     round_trip(ServerMsg::Info(vec![("name".into(), "A Map".into())]));
     round_trip(ServerMsg::Thing(ThingMsg { file: 1, index: 7, fields: vec![("x".into(), 64.0), ("hp".into(), -1.0)], texts: vec![("items".into(), "ratc,,,,,".into())], frame: Some(ThingFrame { count: 1, low: [0.8; 3], high: [1.2; 3], on_grid: true, turns: false }) }));
     round_trip(ServerMsg::State(StateMsg { dirty: true, undo: true, redo: false, message: "Saved".into() }));

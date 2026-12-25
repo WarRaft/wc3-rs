@@ -1086,6 +1086,13 @@ kbd {
 }
 
 /* The list's filters: the places' and the view's on a line, the races' under it. */
+/* Only the map's own, only what it changes. */
+.obj-states {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+}
+
 .obj-filters {
     display: flex;
     flex-direction: column;
