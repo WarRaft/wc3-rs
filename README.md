@@ -605,6 +605,8 @@ uglify=1
 | `[map]` | `root` | a path a line: a folder, a map, or a file (a layer of itself: a `(listfile)`) | a layer whose top is the map's; each over the ones before |
 | `[build]` | `name` | unique | a build ([Building a map](#building-a-map)); one unnamed is the default (`build/map.w3x`) |
 | `[build]` | `out` | project-relative | the map written; `build/<name>.w3x` without it; never inside a root or `sources` (error) |
+| `[build]` | `script` | `j` (default), `lua`, `as`, `jvm` | what's in the map's root, `war3map.<it>` ([Outputs](#outputs)); a map's own `war3map.as` in a root is kept whatever this is |
+| `[build]` | `keep` | `war3mapMap.blp`, `war3map.mmp` (or both) | of what a build makes itself, the roots' own put in the map (a minimap drawn by hand); without it `.generated`'s, made anew |
 | `[build]` | `uglify`, `inline`, `dead_code`, `string_hash` | `1`/`0` | wc3-build's options; `0` without |
 | `[build]` | `array_size` | a number, from 2 | the game's `JASS_MAX_ARRAY_SIZE` (8192 without; some modified games have more): in the game's JASS an array sized past it but one is split, and a struct without a size that has array members has as many instances as their elements fit in one (`8191 / size - 1`, JassHelper's) |
 | `[build]` | `compatible` | `1`/`0` | the map runs in any 1.26a: what its `assets.bni` makes is put in it; `0` without: wc3-run makes it |
@@ -617,7 +619,7 @@ uglify=1
 | `[test]` | `build` | a build's name | what Test Map builds; the default without |
 | `[test]` | `game` | a path | Test Map's game folder; the last `[project] game` with `War3.exe` without |
 | `[test]` | `window` | `1`/`0` | `-window` (Reforged `-windowmode windowed`); default: a window on macOS/Linux, full screen on Windows |
-| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM; with a build of `script=as` its AngelScript module too, which runs the map's `war3map.as`. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`, `Modules/AngelScript.dll`), put in the package by `publish.sh` from `../UjAPI`, never in git; `WC3_UJAPI` a developer's folder |
+| `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with UjAPI's original DLL (wc3-run's `-mod`; README there: "A mod's DLLs"): its natives (its `common.j` over the game's, in the editor too), the game's own VM; with a build of `script=as` its AngelScript module too, which runs the map's `war3map.as`. The files: `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`, `Modules/AngelScript.dll`), put in the package by `publish.sh` from `../UjAPI`, never in git; `wc3 install` copies the three beside its own copy (`~/.wc3/ujapi/`); `WC3_UJAPI` a developer's folder; none of them: a warning at `ujapi=1`. A map whose script is AngelScript needs it: Test Map says so |
 | `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: 1.26a by wc3-run) |
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
 | `[test]` | `player1`…`player24` | `user`/`computer`/`observer`; `human`/`orc`/`nightelf`/`undead`/`random`; `easy`/`normal`/`hard`; `team:N`, `color:N`, `handicap:N` (50–100), `script:"AI\my.ai"` | slots (a `.wgc`) |
@@ -656,6 +658,10 @@ the system's file manager); typing completes from the disk (folders for
   (local time; `HH-MM-SS` on Windows); the project's copy `map.w3x`
   (`.w3m`) the lowest root, `root/` over it. A map in `.backup/` or in a
   project makes none.
+- Both write the game's folder into `wc3.local.bni` (this person's; in the
+  project's own folder: into `wc3.bni`). A map in its author's AngelScript
+  (`wc3 angelscript <map>`) gets `script=as` and `[test] ujapi=1`. A backup
+  the same as one there already isn't made twice.
 - Both write `.gitignore` lines it lacks (`.DS_Store`, `build/`, `.wc3/`,
   `wc3.local.bni`;
   from a map `.backup/`, and `map.w3x` when over 90 MB) and ask for the
@@ -1196,7 +1202,8 @@ JassHelper's manual (wc3-build README). Zinc goes into the same IR.
   `war3map.wct` made of them.
 - **The archive:** always a new one (the base's table sizes and
   protection aren't the build's) behind an `HM3W` header (name, flags,
-  players from `war3map.w3i`). The first root a map → its files no name
+  players from `war3map.w3i`: the human ones, as World Editor counts them in
+  every one of Blizzard's maps). The first root a map → its files no name
   is known for (a protected map's) carried as stored
   (`storm_rs::archive::carry`: each hash entry at its place in every copy
   of the old table the bigger new one holds, the places its probe passes
@@ -1207,6 +1214,14 @@ JassHelper's manual (wc3-build README). Zinc goes into the same IR.
   project see nothing of each other: no names shared, no problems of one
   said for the other, none of the project's files checked again
   (`Workspace::apart`).
+- **A map's own AngelScript is its script, always** (`war3map.as`, else
+  `Scripts\war3map.as`; not one whose first line is wc3-build's): kept with
+  every file it includes (`angelscript_files`), whatever `script=` is.
+  Triggers or JASS beside it, an include not there, `.as` files and no
+  script to include them: errors, never a map without its code. `.as` files
+  it doesn't include aren't in the map (a note).
+- **An empty `war3map.wtg` is no triggers** when the own script has a
+  function World Editor makes none of (`authored`).
 - **A map with no triggers and no project code keeps its own script**
   (a protected one's `Scripts\war3map.j` only: made from files alone it
   would lose its code); with code, the made script replaces it, with a
@@ -3400,7 +3415,8 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   (`minimap::fit`). **Icons** (`icon_at`, worldedit.exe 0x595E50): gold
   mines (buildings with `Agld`, `Abgm`, `Aegm`), Neutral Passive buildings
   of no player's race marked `nbmmIcon`, then start locations in their
-  player's colour (red 255,3,3 …), in file order; whole pixels from the left
+  player's colour (red 255,3,3 …), in file order (none placed: each
+  player's of `war3map.w3i`); whole pixels from the left
   and the bottom. **Picture:** the terrain from above (`picture::paint`),
   shape kept (black outside), darker outside the camera bounds, doodads
   and destructables with `showInMM` a dot (`useMMColor`, `MMRed` …), no

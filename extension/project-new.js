@@ -29,7 +29,7 @@ const fs = require('fs')
 const path = require('path')
 const {window, workspace, commands, Uri} = require('vscode')
 const edit = require('./manifest-edit')
-const {LOCAL, manifestOf, relative, settingsText, writeSettings, ignore} = require('./project')
+const {LOCAL, LOCAL_HEAD, manifestOf, relative, settingsText, writeSettings, ignore} = require('./project')
 const {isGame, projectGame} = require('./game-folder')
 const {pathOf} = require('./uris')
 const {execFile} = require('child_process')
@@ -56,7 +56,8 @@ function connect(binary, project) {
  * `wc3.bni`'s text: each section with what it's for (`wc3.bni.template`,
  * the MCP server's `project_new` writes the same), a value left out a
  * comment showing one.
- * @param {{game?: string, roots?: string[], code?: string, icons?: boolean}} o
+ * `angelscript`: the map's script is its author's AngelScript, for UjAPI.
+ * @param {{game?: string, roots?: string[], code?: string, icons?: boolean, angelscript?: boolean}} o
  */
 function manifest(o) {
     const template = fs.readFileSync(path.join(__dirname, 'wc3.bni.template'), 'utf8')
@@ -64,7 +65,28 @@ function manifest(o) {
         .replace('{game}', o.game ? `game=${edit.value(o.game)}` : '// game="C:/Games/Warcraft III"')
         .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${edit.value(r)}`).join('\n') : '// root=root')
         .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
+        .replace('{script}', o.angelscript ? "// The map's own war3map.as is its script: kept, with what it includes.\nscript=as\n" : '')
+        .replace('{test}', o.angelscript ? "// The map's script is AngelScript, which only UjAPI runs.\n[test]\nujapi=1" : '// [test]')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
+}
+
+/**
+ * A new project's settings written: `wc3.bni`, and the game's folder,
+ * this person's own, in `wc3.local.bni` (in the project's folder: in
+ * `wc3.bni`, for everyone).
+ * @param {string} project @param {string | null} game @param {{roots: string[], angelscript?: boolean}} o
+ */
+function settings(project, game, o) {
+    const at = game ? relative(project, game) : undefined
+    const own = at !== undefined && path.isAbsolute(at)
+    fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({...o, game: own ? undefined : at}))
+    if (own) fs.writeFileSync(path.join(project, LOCAL), edit.set(LOCAL_HEAD, 'project', 'game', [edit.value(at)]))
+}
+
+/** Is the script of `map` (a file or a folder) its author's AngelScript? @param {string | null} binary @param {string} map @returns {Promise<boolean>} */
+function isAngelScript(binary, map) {
+    if (!binary) return Promise.resolve(false)
+    return new Promise(resolve => execFile(binary, ['angelscript', map], {timeout: 60000}, (err, out) => resolve(!err && out.trim() !== 'null')))
 }
 
 /** The folders and files of ours that stay out of version control. */
@@ -87,6 +109,13 @@ const BACKUP = '.backup'
 function backUp(project, map, ignored = true) {
     const backups = path.join(project, BACKUP)
     fs.mkdirSync(backups, {recursive: true})
+    // One the same there already (a new project's, a minute ago): it's enough.
+    const size = fs.statSync(map).isFile() ? fs.statSync(map).size : -1
+    for (const n of fs.readdirSync(backups)) {
+        const there = path.join(backups, n)
+        const s = fs.statSync(there)
+        if (s.isFile() && s.size === size && fs.readFileSync(there).equals(fs.readFileSync(map))) return there
+    }
     const d = new Date()
     const two = n => String(n).padStart(2, '0')
     const sep = process.platform === 'win32' ? '-' : ':'
@@ -165,7 +194,7 @@ function registerNewProject(context, games, binary = null) {
         const game = 'game' in given ? given.game : await askGame()
         if (game === undefined) return null
         fs.mkdirSync(path.join(folder, ROOT), {recursive: true})
-        fs.writeFileSync(path.join(folder, 'wc3.bni'), manifest({game: game ? relative(folder, game) : undefined, roots: [ROOT]}))
+        settings(folder, game, {roots: [ROOT]})
         ignore(folder, IGNORED)
         await connect(binary, folder)
         if ('game' in given) return folder
@@ -211,7 +240,7 @@ function registerNewProject(context, games, binary = null) {
         const backup = backUp(project, map, false)
         if (!same) fs.renameSync(map, path.join(project, base))
         fs.mkdirSync(path.join(project, ROOT), {recursive: true})
-        fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [base, ROOT]}))
+        settings(project, game, {roots: [base, ROOT], angelscript: await isAngelScript(binary, path.join(project, base))})
         ignore(project, [...IGNORED, `${BACKUP}/`, ...(fs.statSync(backup).size > BIG ? [`/${base}`] : [])])
         await connect(binary, project)
         if ('game' in given) return project
@@ -238,7 +267,7 @@ function registerNewProject(context, games, binary = null) {
         const game = 'game' in given ? given.game : await askGame()
         if (game === undefined) return null
         backUp(project, folder, false)
-        fs.writeFileSync(path.join(project, 'wc3.bni'), manifest({game: game ? relative(project, game) : undefined, roots: [path.basename(folder)]}))
+        settings(project, game, {roots: [path.basename(folder)], angelscript: await isAngelScript(binary, folder)})
         ignore(project, [...IGNORED, `${BACKUP}/`])
         await connect(binary, project)
         if (!('game' in given)) await open(project)

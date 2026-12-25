@@ -277,6 +277,9 @@ pub struct Build {
     /// `compatible=1`: the map runs in any 1.26a: what its `assets.bni`
     /// makes is in it, not made by wc3-run (`build.rs` `assets`).
     pub compatible: bool,
+    /// `keep=war3mapMap.blp,war3map.mmp`: of what the build makes itself
+    /// (`build::GENERATED_NAMES`), the roots' own put in the map instead.
+    pub keep: Vec<String>,
     /// `script=j|lua|as|jvm`: what's in the map's root, `war3map.<it>`:
     /// the game's JASS, Lua, UjAPI's AngelScript, or wc3-run's VM's
     /// program alone (no `war3map.j`: wc3-run gives the game the
@@ -880,9 +883,15 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
     // has an UjAPI of its own.
     if project.test.ujapi
         && !project.game.iter().any(|g| g.join("UjAPI.mpq").is_file())
-        && let Some(own) = crate::test_map::ujapi_folder()
     {
-        project.game.push(own);
+        if let Some(own) = crate::test_map::ujapi_folder() {
+            project.game.push(own);
+        } else if crate::test_map::is_program()
+            && let Some((local, item)) = sections.iter().rev().filter(|(_, s)| s.name.text == "test").find_map(|(l, s)| s.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text == "ujapi")).map(|i| (*l, i)))
+            && let Some(key) = &item.key
+        {
+            issues.push(Issue { local, ..at_name(key, Level::Warning, "'ujapi=1', and this program has no UjAPI with it: its natives aren't known (each an unknown name) and Test Map can't run. `wc3 install` of the extension's binary puts UjAPI beside it; WC3_UJAPI names a folder with it; or its folder as another [project] game=".into()) });
+        }
     }
     (project, issues)
 }
@@ -1210,6 +1219,16 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
                         None => issues.push(at_field(field, Level::Error, "'script' is j, lua, as or jvm".into())),
                     },
                     _ => issues.push(at_name(key, Level::Error, "'script' is j, lua, as or jvm".into())),
+                }
+            }
+            Some("keep") => {
+                for field in &item.fields {
+                    let name = field.text().trim().to_string();
+                    if crate::build::is_generated_name(&name) {
+                        build.keep.push(name);
+                    } else {
+                        issues.push(at_field(field, Level::Error, format!("'keep' is of what a build makes itself: {}; every other file of the roots is kept as it is", crate::build::GENERATED_NAMES.join(", "))));
+                    }
                 }
             }
             Some("vm") => {

@@ -472,7 +472,7 @@ fn exclude_is_for_code_and_leaves_the_roots_alone() {
 fn a_build_says_where_and_how() {
     let src = "[build]\nname=release\nout=out/map.w3x\nuglify=1\ninline=1\ndead_code=1\nstring_hash=1\ncompatible=1\narray_size=32768\n[build]\nname=debug\nuglify=true\ninline=yes\noptimize=1\narray_size=many\n";
     let (project, issues) = load(Path::new("/p"), src);
-    assert_eq!(project.builds[0], Build { name: "release".into(), out: Some(PathBuf::from("/p/out/map.w3x")), uglify: true, inline: true, dead_code: true, string_hash: true, array_size: Some(32768), compatible: true, script: Default::default(), vm: None, press_key: None });
+    assert_eq!(project.builds[0], Build { keep: Vec::new(), name: "release".into(), out: Some(PathBuf::from("/p/out/map.w3x")), uglify: true, inline: true, dead_code: true, string_hash: true, array_size: Some(32768), compatible: true, script: Default::default(), vm: None, press_key: None });
     assert_eq!(project.builds[1].out(&project), PathBuf::from("/p/build/war3map.j"));
     assert_eq!(issues.iter().map(|i| i.message.as_str()).collect::<Vec<_>>(), ["'uglify' is 1 or 0", "'inline' is 1 or 0", "'optimize' is each by its name now: inline=1, dead_code=1 (and string_hash=1)", "'array_size' is a whole number, from 2 (the game's: 8192)"]);
 }

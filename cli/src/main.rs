@@ -58,7 +58,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry] [--remove: the script removed then, else it stays]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  install  wc3 copied to ~/.wc3/bin, and each project's .mcp.json naming it (JSON): wc3 install [project]...\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  angelscript  the name of a map's own AngelScript, or null (JSON): wc3 angelscript <map or folder>\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry] [--remove: the script removed then, else it stays]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  install  wc3 copied to ~/.wc3/bin, and each project's .mcp.json naming it (JSON): wc3 install [project]...\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     if let Ok(me) = std::env::current_exe() {
@@ -67,6 +67,15 @@ fn main() {
     // What a build makes that World Editor makes on save: the editor's.
     let _ = wc3_server::build::DERIVED.set(wc3_editor::derived);
     let mode = std::env::args().nth(1).unwrap_or_default();
+    // `wc3 <mode> --help`: the mode's lines of the usage (the game's
+    // arguments are its own).
+    if mode != "run"
+        && std::env::args().skip(2).any(|a| a == "--help" || a == "-h")
+        && let Some(line) = USAGE.lines().find(|l| l.strip_prefix("  ").and_then(|l| l.split_whitespace().next()) == Some(mode.as_str()))
+    {
+        println!("wc3 {}", line.trim());
+        return;
+    }
     match mode.as_str() {
         "server" => wc3_server::server::run_stdio(),
         // The server's AngelScript compiler, started by it (not in USAGE).
@@ -87,6 +96,8 @@ fn main() {
         "asset-plan" => asset_plan(std::env::args().skip(2).collect()),
         "test" => test(std::env::args().skip(2).collect()),
         "run" => std::process::exit(run(&std::env::args().skip(2).collect::<Vec<_>>())),
+        // A map's own AngelScript's name, or null (JSON): a new project of it is for UjAPI.
+        "angelscript" => println!("{}", serde_json::json!(std::env::args().nth(2).and_then(|m| wc3_server::map::angelscript_of(std::path::Path::new(&m))))),
         "game" => println!("{}", serde_json::Value::from(std::env::args().skip(2).map(|f| wc3_server::game_folder::check(std::path::Path::new(&f))).collect::<Vec<_>>())),
         "settings" => settings(std::env::args().skip(2).collect()),
         "version" | "--version" | "-V" => println!("wc3 {}", env!("WC3_VERSION")),
@@ -120,7 +131,7 @@ fn install(projects: Vec<String>) {
         };
         each.insert(p, said.into());
     }
-    println!("{}", serde_json::json!({"installed": installed, "projects": each}));
+    println!("{}", serde_json::json!({"installed": installed, "projects": each, "next": wc3_mcp::connect::NEXT}));
 }
 
 /// `wc3 run <folder> [arguments]`: ends as the game does.

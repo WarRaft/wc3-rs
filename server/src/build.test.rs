@@ -656,3 +656,82 @@ fn code_files_in_the_order_of_sources() {
     assert!(order("src"));
     assert!(!order("src/z.j,src"));
 }
+
+/// A map in its author's AngelScript: its script and what it includes are
+/// in the map, never one made; what can't be built with it is an error.
+#[test]
+fn a_maps_own_angelscript_is_kept_with_its_includes() {
+    let tmp = crate::project::tests::TempDir::new("own-as");
+    let root = &tmp.0;
+    let put = |name: &str, bytes: &[u8]| {
+        let p = root.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    };
+    put("root/war3map.w3i", &w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap());
+    put("root/war3map.wtg", &empty_wtg());
+    put("root/war3map.as", b"#include \"core.as\"\n// #include \"not.as\"\nvoid main() { }\n");
+    put("root/core.as", b"#include \"Scripts\\\\Hero.as\"\n");
+    put("root/Scripts/Hero.as", b"#include \"Base.as\"\n");
+    put("root/Scripts/Base.as", b"void Base() { }\n");
+    put("root/Scripts/war3map.as", b"void Copy() { }\n");
+    put("wc3.bni", b"[map]\nroot=root\n[build]\n");
+    let b = build_at(root, None).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!((b.script.as_str(), b.script_lines), ("war3map.as", 3));
+    assert!(b.notes.iter().any(|n| n.contains("with the 3 files it includes")) && b.notes.iter().any(|n| n.contains("doesn't include them: Scripts\\war3map.as")), "{:?}", b.notes);
+    let has = |n: &str| storm_rs::archive::MpqArchive::open(&b.out).unwrap().has_file(n);
+    assert!(["war3map.as", "core.as", "Scripts\\Hero.as", "Scripts\\Base.as"].iter().all(|n| has(n)));
+    assert!(!has("war3map.j") && !has("Scripts\\war3map.as"));
+    // The project's code beside it can't get in: said.
+    put("src/a.j", b"function A takes nothing returns nothing\nendfunction\n");
+    put("wc3.bni", b"[map]\nroot=root\n[code]\nsources=src\n[build]\nscript=as\n");
+    assert!(build_at(root, None).unwrap_err()[0].contains("a map runs one script"));
+    put("wc3.bni", b"[map]\nroot=root\n[build]\nscript=as\n");
+    std::fs::remove_file(root.join("root/Scripts/Base.as")).unwrap();
+    assert_eq!(build_at(root, None).unwrap_err(), ["Scripts\\Hero.as:1: #include \"Base.as\": no such file in the map's roots"]);
+    // No script to include them: nothing would run.
+    std::fs::remove_file(root.join("root/war3map.as")).unwrap();
+    std::fs::remove_file(root.join("root/Scripts/war3map.as")).unwrap();
+    assert!(build_at(root, None).unwrap_err()[0].contains("no war3map.as"));
+}
+
+/// An empty `war3map.wtg` and a `war3map.j` with its author's functions:
+/// the script is kept; one of World Editor's alone is made anew.
+#[test]
+fn an_own_script_beside_an_empty_wtg() {
+    let tmp = crate::project::tests::TempDir::new("empty-wtg");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("root")).unwrap();
+    std::fs::write(root.join("root/war3map.w3i"), w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap()).unwrap();
+    std::fs::write(root.join("root/war3map.wtg"), empty_wtg()).unwrap();
+    std::fs::write(root.join("wc3.bni"), "[map]\nroot=root\n").unwrap();
+    let script = |own: &str| format!("function CreateAllUnits takes nothing returns nothing\nendfunction\nfunction Unit000001_DropItems takes nothing returns nothing\nendfunction\n{own}function main takes nothing returns nothing\nendfunction\n");
+    std::fs::write(root.join("root/war3map.j"), script("function Mine takes nothing returns nothing\nendfunction\n")).unwrap();
+    assert!(build_at(root, None).unwrap().notes.iter().any(|n| n.contains("kept as it is")));
+    std::fs::write(root.join("root/war3map.j"), script("")).unwrap();
+    assert!(!build_at(root, None).unwrap().notes.iter().any(|n| n.contains("kept as it is")));
+}
+
+/// The minimap a root has: `[build] keep=` puts it in the map.
+#[test]
+fn a_roots_minimap_is_kept_when_asked() {
+    let tmp = crate::project::tests::TempDir::new("keep");
+    let root = &tmp.0;
+    std::fs::create_dir_all(root.join("root")).unwrap();
+    std::fs::write(root.join("root/war3map.w3i"), w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap()).unwrap();
+    std::fs::write(root.join("root/war3mapMap.blp"), b"drawn").unwrap();
+    let drawn = |bni: &str| {
+        std::fs::write(root.join("wc3.bni"), bni).unwrap();
+        let b = build_at(root, None).unwrap();
+        storm_rs::archive::MpqArchive::open(&b.out).unwrap().read_file("war3mapMap.blp").ok()
+    };
+    assert_eq!(drawn("[map]\nroot=root\n[build]\nkeep=war3mapMap.blp,war3map.mmp\n").as_deref(), Some(&b"drawn"[..]));
+    assert_ne!(drawn("[map]\nroot=root\n[build]\n").as_deref(), Some(&b"drawn"[..]));
+    let (_, issues) = crate::project::load(root, "[map]\nroot=root\n[build]\nkeep=war3map.w3e\n");
+    assert!(issues.iter().any(|i| i.message.contains("'keep' is of")), "{issues:?}");
+}
+
+/// World Editor's `war3map.wtg` of a map with no triggers.
+fn empty_wtg() -> Vec<u8> {
+    [&b"WTG!"[..], &[7u32, 0, 2, 0, 0].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>()].concat()
+}

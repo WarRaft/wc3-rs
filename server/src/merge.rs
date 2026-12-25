@@ -19,7 +19,7 @@ pub const RIGHT_HEAD: &str = "// wc3 merge: main and config as World Editor's sc
 /// The names of World Editor's script's functions of the map's part (what
 /// its `main` and `config` call), which a build makes of the map's files
 /// when it has them: put into `main` and `config` for the diff.
-fn world_editor(name: &str) -> bool {
+pub(crate) fn world_editor(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "InitGlobals",
         "InitSounds",

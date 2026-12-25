@@ -43,13 +43,16 @@ function gamesOf(manifest) {
  * The project's game made `game`: the file it's written in and its text
  * then. The project names games and none is on this computer: they're
  * another's, so this one goes into `wc3.local.bni` (over its folders that
- * are here); else where `[project]` is.
+ * are here), as does the first one named, unless it's in the project;
+ * else where `[project]` is.
  * @param {string} manifest @param {string} game
  */
 function projectGame(manifest, game) {
     const {raws, here} = gamesOf(manifest)
     const root = path.dirname(manifest)
-    const another = raws.length > 0 && !here.length
+    // One elsewhere on this computer is this person's too, when the
+    // project names none yet.
+    const another = !here.length && (raws.length > 0 || path.isAbsolute(relative(root, game)))
     const file = another ? localOf(manifest) : fileFor(manifest, 'project')
     const rest = another ? raws.filter(r => fs.existsSync(path.resolve(root, edit.unvalue(r)))) : []
     const text = textOf(file) || (file === manifest ? '' : LOCAL_HEAD)

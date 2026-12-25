@@ -202,6 +202,12 @@ pub fn bytes(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+/// The author's own AngelScript of the map `map` (a file or a folder), if
+/// that's its script: a new project of it is made for UjAPI.
+pub fn angelscript_of(map: &Path) -> Option<String> {
+    crate::build::own_angelscript(&|n| if map.is_dir() { bytes(&map.join(n.replace('\\', "/"))) } else { MpqArchive::open(map).ok()?.read_file(n).ok() }).map(|(name, _)| name)
+}
+
 /// The document at `path`, a path inside a map or a game `.mpq`.
 pub fn load(path: &Path) -> Option<Document> {
     let (map, name) = split(path)?;

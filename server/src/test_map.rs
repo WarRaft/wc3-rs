@@ -141,14 +141,29 @@ fn ujapi_beside(program: &Path) -> Option<PathBuf> {
 /// a build of the project writes AngelScript, its module.
 fn ujapi_mods(project: &Project, ujapi: PathBuf) -> Result<Vec<PathBuf>, String> {
     let mut mods = vec![ujapi];
-    if project.builds.iter().any(|b| b.script == wc3_build::jass::Script::AngelScript) {
+    if project.builds.iter().any(|b| b.script == wc3_build::jass::Script::AngelScript) || own_angelscript(project).is_some() {
         let module = mods[0].with_file_name("Modules").join("AngelScript.dll");
         if !module.is_file() {
-            return Err(format!("[build] script=as: no {}", module.display()));
+            return Err(format!("the map's script is AngelScript: no {}", module.display()));
         }
         mods.push(module);
     }
     Ok(mods)
+}
+
+/// The map's own AngelScript's name, when that's its script.
+fn own_angelscript(project: &Project) -> Option<String> {
+    if project.roots.is_empty() {
+        return None;
+    }
+    let (game, _) = crate::game::Lookup::of(project).open();
+    crate::build::own_angelscript(&|n| game.read(n).map(|(b, _)| b)).map(|(name, _)| name)
+}
+
+/// Is this the program that runs the game too (`wc3`), not a test or a
+/// part of it built alone?
+pub fn is_program() -> bool {
+    OWN.get().is_some()
 }
 
 /// The folder of the UjAPI this program has with it (its `UjAPI.mpq`: the
@@ -238,7 +253,10 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         let mut argv = run.ok_or("no wc3-run in this program (`wc3`, the VS Code extension's, has it): give its path in WC3_RUN")?;
         let ujapi = match project.test.ujapi {
             true => ujapi_mods(project, ujapi_beside(Path::new(&argv[0])).ok_or("[test] ujapi=1: this program has no UjAPI with it (WC3_UJAPI: its folder)")?)?,
-            false => Vec::new(),
+            false => match own_angelscript(project) {
+                Some(name) => return Err(format!("the map's script is AngelScript ({name}), which the game runs only with UjAPI: [test] ujapi=1")),
+                None => Vec::new(),
+            },
         };
         argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
         argv.extend(ujapi.into_iter().flat_map(|f| ["-mod".into(), f.to_string_lossy().into_owned()]));

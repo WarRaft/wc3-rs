@@ -2184,6 +2184,14 @@ impl Session {
                 things.push((crate::minimap::NEUTRAL_BUILDING, at.0, at.1, [255; 3]));
             }
         }
+        // A map with no start locations placed (its war3mapUnits.doo made
+        // by a tool): war3map.w3i has each player's.
+        if starts.is_empty() {
+            for p in self.info.iter().flat_map(|i| &i.players) {
+                let color = crate::minimap::PLAYER_COLORS.get(p.number as usize).copied().unwrap_or([255; 3]);
+                starts.push((crate::minimap::START_LOCATION, (p.start_x - ox) / 128.0, (p.start_y - oy) / 128.0, color));
+            }
+        }
         things.extend(starts);
         crate::minimap::icons(area, &things).to_bytes().map_err(|e| e.to_string())
     }

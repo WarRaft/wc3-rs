@@ -194,7 +194,48 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     if b.script == wc3_build::jass::Script::Jvm && b.vm == Some(false) {
         return Err(vec![format!("{}: script=jvm puts only war3map.jvm in the map, which runs on wc3-run's VM, and vm=0 asks for the game's", b.title())]);
     }
-    let (files, base) = map_files(project, &out)?;
+    let (files, base) = map_files(project, &b, &out)?;
+    // The map's own AngelScript: always its author's (World Editor makes
+    // none), kept with what it includes, never built over.
+    if let Some((name, bytes)) = own_angelscript(&read) {
+        let triggers_there = triggers != "none" && (triggers != "war3map.wtg" || trigger_count(&game, &names) > 0);
+        let from = code.iter().map(|c| c.name.as_str()).filter(|n| !n.starts_with("war3map.wtg: ")).next();
+        if triggers_there || from.is_some() {
+            let what = match (triggers_there, from) {
+                (true, Some(c)) => format!("triggers ({triggers}) and code ({c} ...)"),
+                (true, None) => format!("triggers ({triggers})"),
+                (_, c) => format!("code ({} ...)", c.unwrap_or_default()),
+            };
+            return Err(vec![format!("the map's script is its own {name}, and the project has {what} too, which can't be built into it: a map runs one script. Take one of them out of the project")]);
+        }
+        if b.script == wc3_build::jass::Script::Jvm {
+            return Err(vec![format!("{}: script=jvm makes a program of JASS, and the map's own script is AngelScript ({name})", b.title())]);
+        }
+        let (mut kept, wrong) = angelscript_files(&name, &bytes, &read);
+        if !wrong.is_empty() {
+            return Err(wrong);
+        }
+        // What the game reads nothing of.
+        let has = |n: &str| kept.iter().any(|(k, _)| k.eq_ignore_ascii_case(n));
+        let left: Vec<String> = angelscript_in_roots(project).into_iter().filter(|n| !has(n)).collect();
+        notes.push(format!("the map's own script ({name}) is kept as it is, with the {} files it includes", kept.len() - 1));
+        if !left.is_empty() {
+            notes.push(format!("not in the map, as {name} doesn't include them: {}", left.join(", ")));
+        }
+        if let Some(text) = project.run_file(&b) {
+            kept.push(("war3map.bni".into(), text.into_bytes()));
+        }
+        let mut errors = derived(project, &files, &mut kept, &mut notes);
+        errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
+        let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
+        let lines = parser_rs::lines::lines(&String::from_utf8_lossy(&bytes)).count();
+        return Ok(Built { name: b.name, out, base, files: written, script: name, script_lines: lines, triggers, notes, errors });
+    }
+    // AngelScript with no script of the map to include it is in no build.
+    let strays: Vec<String> = angelscript_in_roots(project).into_iter().chain(code_files(project, &["as"]).iter().map(|p| p.display().to_string())).filter(|n| !n.eq_ignore_ascii_case("war3map.as") && !n.to_ascii_lowercase().ends_with("war3map.as")).collect();
+    if let Some(first) = strays.first() {
+        return Err(vec![format!("{} AngelScript files ({first} ...) and no war3map.as in the map's roots to include them: a build makes AngelScript of JASS, and puts a map's own in only as its war3map.as and what that includes", strays.len())]);
+    }
     // The map's own script (a protected map's is often only
     // `Scripts\war3map.j`): what the game runs.
     // A Lua map's (1.31 and later): `war3map.lua`.
@@ -203,8 +244,11 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         .find_map(|n| read(n).filter(|b| !String::from_utf8_lossy(b).trim().is_empty()).map(|b| (n.to_string(), b)));
     // Nothing to make it of but where things are (no triggers, no code):
     // it's kept as it is. Made of the map's files alone, it would have none
-    // of its code, and the game would run that instead.
-    if triggers == "none"
+    // of its code, and the game would run that instead. An empty
+    // `war3map.wtg` (World Editor writes one always) is no triggers when
+    // the script has functions World Editor makes none of.
+    let empty = triggers == "none" || (triggers == "war3map.wtg" && trigger_count(&game, &names) == 0 && own_script.as_ref().is_some_and(|(n, b)| authored(n, b)));
+    if empty
         && code.is_empty()
         && let Some((name, bytes)) = &own_script
     {
@@ -285,6 +329,90 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     Ok(Built { name: b.name, out, base, files: written, script: format!("war3map.{}", b.script.extension()), script_lines: parser_rs::lines::lines(&script.text).count(), triggers, notes, errors })
 }
 
+/// The map's own AngelScript, the one the game runs (`angelscript::SCRIPTS`):
+/// its name and bytes; not one a build of ours made of JASS (it's made
+/// again).
+pub fn own_angelscript(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<(String, Vec<u8>)> {
+    crate::angelscript::SCRIPTS
+        .iter()
+        .find_map(|n| read(n).filter(|b| !b.trim_ascii().is_empty()).map(|b| (n.to_string(), b)))
+        .filter(|(_, b)| !b.starts_with(wc3_build::angelscript::MADE.as_bytes()))
+}
+
+/// The script `name` and every file it includes, each once, by their
+/// names in the map; and what it includes that isn't there.
+fn angelscript_files(name: &str, bytes: &[u8], read: &dyn Fn(&str) -> Option<Vec<u8>>) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let mut files = vec![(name.to_string(), bytes.to_vec())];
+    let mut wrong = Vec::new();
+    let mut k = 0;
+    while k < files.len() {
+        let (from, text) = (files[k].0.clone(), crate::document::decode(files[k].1.clone()));
+        k += 1;
+        for (include, at) in as_rs::includes(&text) {
+            let places = crate::angelscript::include_places(&include, &from);
+            if places.iter().any(|p| files.iter().any(|(n, _)| n.eq_ignore_ascii_case(p))) {
+                continue;
+            }
+            match places.iter().find_map(|p| read(p).map(|b| (p.clone(), b))) {
+                Some(found) => files.push(found),
+                None => wrong.push(format!("{from}:{}: #include \"{include}\": no such file in the map's roots", at.start_line)),
+            }
+        }
+    }
+    (files, wrong)
+}
+
+/// The AngelScript files of the project's roots, by their names in the map.
+fn angelscript_in_roots(project: &Project) -> Vec<String> {
+    let is = |n: &str| n.to_ascii_lowercase().ends_with(".as");
+    let mut out: Vec<String> = Vec::new();
+    for root in &project.roots {
+        let names: Vec<String> = if root.is_dir() {
+            let hidden = |p: &Path| p.strip_prefix(root).is_ok_and(|r| r.components().any(|c| crate::project::is_hidden(c.as_os_str())));
+            folder_files(root).into_iter().flatten().filter(|(p, _)| !hidden(p)).map(|(_, n)| n).collect()
+        } else {
+            MpqArchive::open(root).map(|a| a.list_files()).unwrap_or_default()
+        };
+        for n in names.into_iter().filter(|n| is(n)) {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// How many triggers the map's `war3map.wtg` has (one that doesn't read: some).
+fn trigger_count(game: &Game, names: &crate::names::Names) -> usize {
+    match game.read("war3map.wtg").map(|(b, _)| wtg_rs::parse_any(&b, &names.triggers)) {
+        Some(Ok(wtg_rs::File::Classic(f))) => f.triggers.len() + f.variables.len(),
+        Some(Ok(wtg_rs::File::Tree(t))) => wtg_rs::tree::split(&t).map_or(1, |(f, _)| f.triggers.len() + f.variables.len()),
+        Some(Err(_)) => 1,
+        None => 0,
+    }
+}
+
+/// Has the map's script `name` code of its author's: a function World
+/// Editor makes none of (a build of the map's files wouldn't have it)?
+fn authored(name: &str, bytes: &[u8]) -> bool {
+    let text = crate::document::decode(bytes.to_vec());
+    // World Editor's: its map part, and a placed thing's drops.
+    let made = |f: &str| {
+        let numbered = |start: &str| f.strip_prefix(start).is_some_and(|r| r.as_bytes().first().is_some_and(u8::is_ascii_digit));
+        matches!(f, "main" | "config") || crate::merge::world_editor(f) || ["Unit", "Item", "Doodad", "ItemTable"].iter().any(|p| numbered(p)) && f.ends_with("_DropItems")
+    };
+    if name.ends_with(".lua") {
+        return parser_rs::lines::lines(&text).filter_map(|l| l.trim_start().strip_prefix("function ")).any(|l| !made(l.split(['(', ' ']).next().unwrap_or("")));
+    }
+    jass_rs::names::Declarations::of(&match jass_rs::parse(&text) {
+        Ok(p) => p,
+        Err(_) => return true,
+    })
+    .functions
+    .keys()
+    .any(|f| !made(f))
+}
+
 /// The icons the map names (`crate::icons`): made of their sources, each
 /// one a path in the map's files or what the build made (its script)
 /// names, and the disabled button of each, which the game asks for by
@@ -316,6 +444,9 @@ pub fn map_part(project: &Project, with_code: bool, opened: Option<(&Game, &crat
     let read = |n: &str| game.read(n).map(|(b, _)| b);
     let read_patched = |n: &str| game.read_patched(n);
     // Kept as it is (see `build`): nothing made.
+    if own_angelscript(&read).is_some() {
+        return Ok(None);
+    }
     let own = ["war3map.j", "Scripts\\war3map.j", "war3map.lua"].iter().any(|n| read(n).is_some_and(|b| !String::from_utf8_lossy(&b).trim().is_empty()));
     // Without its code read: whether it has any.
     let has_code = !code.is_empty() || (!with_code && !code_files(project, &["j", "zn"]).is_empty());
@@ -392,7 +523,8 @@ fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Ga
 /// What can be made of the map's files: World Editor makes it on save,
 /// the build makes it anew each time. Its one place is the project's
 /// `.generated` (`project::GENERATED`): a root's copy (a map saved by
-/// World Editor has one) is never read, as it may show what's no more.
+/// World Editor has one) is read only when the build keeps it (`[build]
+/// keep=`: a picture the author drew), as it may show what's no more.
 pub const GENERATED_NAMES: [&str; 2] = ["war3mapMap.blp", "war3map.mmp"];
 
 /// Is `name` (a map's path) one of [`GENERATED_NAMES`]?
@@ -414,7 +546,7 @@ pub static DERIVED: std::sync::OnceLock<Derive> = std::sync::OnceLock::new();
 /// without it, a black minimap).
 fn derived(project: &Project, files: &Files, made: &mut Vec<(String, Vec<u8>)>, notes: &mut Vec<String>) -> Vec<String> {
     let Some(derive) = DERIVED.get() else { return Vec::new() };
-    let names: Vec<&str> = GENERATED_NAMES.into_iter().filter(|n| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(n))).collect();
+    let names: Vec<&str> = GENERATED_NAMES.into_iter().filter(|n| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(n)) && !is_kept(files, project, n)).collect();
     if names.is_empty() {
         return Vec::new();
     }
@@ -440,8 +572,31 @@ fn derived(project: &Project, files: &Files, made: &mut Vec<(String, Vec<u8>)>, 
     }
     if !done.is_empty() {
         notes.push(format!("made anew into {}: {}", crate::project::GENERATED, done.join(", ")));
+        // The roots' own, which a reader may think are in the map.
+        let over: Vec<&str> = done.iter().map(String::as_str).filter(|n| project.roots.iter().any(|r| in_root(r, n))).collect();
+        if !over.is_empty() {
+            notes.push(format!("the roots' own {} not in the map, the one made in its place ([build] keep={} keeps the roots')", over.join(", "), over.join(",")));
+        }
     }
     errors
+}
+
+/// Is the [`GENERATED_NAMES`] file `name` of `files` a root's, kept
+/// (`[build] keep=`), not `.generated`'s?
+fn is_kept(files: &Files, project: &Project, name: &str) -> bool {
+    match files.get(&name.to_ascii_lowercase()) {
+        Some((_, From::Disk(p))) => !p.starts_with(project.root.join(crate::project::GENERATED)),
+        Some((_, From::Archive(..))) => true,
+        None => false,
+    }
+}
+
+/// Has the root `root` (a folder or a map) the file `name`?
+fn in_root(root: &Path, name: &str) -> bool {
+    if root.is_dir() {
+        return std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)));
+    }
+    crate::map::is_map_name(root) && MpqArchive::open(root).is_ok_and(|a| a.has_file(name))
 }
 
 /// What the map's `assets.bni` makes (`crate::assets`) is made by wc3-run
@@ -784,9 +939,11 @@ fn left_out(name: &str) -> bool {
 /// The map's files, by their names in lowercase: the name to write, where
 /// it comes from. And the map whose files without names are carried: the first
 /// root, when it's a map.
-fn map_files(project: &Project, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
+fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
     let mut files: BTreeMap<String, (String, From)> = BTreeMap::new();
     let mut errors = Vec::new();
+    // Made by the build, but for those it keeps the roots' of.
+    let is_generated_name = |n: &str| is_generated_name(n) && !build.keep.iter().any(|k| k.eq_ignore_ascii_case(n));
     // Every name the roots know, as their layers merge them (a map's own
     // listfile, and every `(listfile)` root's): a map's files its own
     // listfile lacks are found by them.
@@ -1138,10 +1295,16 @@ fn write(project: &Project, files: &Files, base: Option<&Path>, made: &[(String,
 /// A map's header (`HM3W`, 512 bytes): its name, flags and players from
 /// its `war3map.w3i` (a name `TRIGSTR_` from `war3map.wts`).
 fn header(game: &Game) -> Vec<u8> {
-    let info = game.read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok()).unwrap_or_default();
+    let read = |n: &str| game.read(n).map(|(b, _)| b);
+    map_header(&read)
+}
+
+/// [`header`] of the map whose files `read` gives.
+pub fn map_header(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
+    let info = read("war3map.w3i").and_then(|b| w3i_rs::parse(&b).ok()).unwrap_or_default();
     let mut name = info.name.clone();
     if name.starts_with("TRIGSTR_")
-        && let Some((b, _)) = game.read("war3map.wts")
+        && let Some(b) = read("war3map.wts")
     {
         let doc = wts_rs::parse(&crate::document::decode(b));
         if let Some(t) = doc.lookup(&name) {
@@ -1153,7 +1316,9 @@ fn header(game: &Game) -> Vec<u8> {
     out.extend(name.as_bytes());
     out.push(0);
     out.extend(info.flags.to_le_bytes());
-    out.extend((info.players.len() as u32).to_le_bytes());
+    // The players a person can be, as World Editor counts (every one of
+    // Blizzard's maps): not the computers.
+    out.extend((info.players.iter().filter(|p| p.kind == 1).count() as u32).to_le_bytes());
     out.resize(512, 0);
     out
 }
