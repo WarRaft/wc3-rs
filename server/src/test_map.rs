@@ -8,8 +8,8 @@
 //!
 //! The classic game: 1.26a by wc3-run (the original `Game.dll` in a native
 //! host) on every system, which is in `wc3` itself (`wc3 run`: [`own_run`];
-//! `WC3_RUN`: a developer's own). It needs no `War3.exe`: `Game.dll` and
-//! `Storm.dll` beside the game's archives. Another version: on Windows it
+//! `WC3_RUN`: a developer's own). It needs no `War3.exe` nor
+//! `Storm.dll`: `Game.dll` beside the game's archives. Another version: on Windows it
 //! runs itself (`War3.exe -loadfile`), elsewhere it's said, not run.
 //! `[test] ujapi=1`: 1.26a with UjAPI's original DLL ([`ujapi_beside`]),
 //! which wc3-run loads (`-mod`).
