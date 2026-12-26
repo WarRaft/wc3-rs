@@ -1741,6 +1741,95 @@ kbd {
     border: 1px solid var(--vscode-editorWidget-border, #555);
     border-radius: 8px;
     box-shadow: 0 6px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, .5));
+    max-height: calc(100% - 8px);
+}
+.thing-popup-head, .thing-popup-foot {
+    flex: none;
+}
+/* Its settings, scrolled when they're longer than the view. */
+.thing-popup-body {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    margin-right: -8px;
+    padding-right: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.thing-popup-foot {
+    display: flex;
+    gap: 6px;
+}
+.thing-popup-foot button {
+    flex: 1;
+}
+.thing-popup-body > :empty, #thing-popup-used:has(> [hidden]) {
+    display: none;
+}
+.thing-settings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 6px;
+}
+.thing-setting {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+.thing-setting > span {
+    color: var(--vscode-descriptionForeground);
+    font-size: .9em;
+}
+.thing-setting input, .thing-setting select, .thing-popup .thing-row input:not([type=checkbox]), .thing-popup .thing-row select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 27px;
+    padding: 3px 6px;
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 4px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+}
+.thing-popup .thing-row input.thing-id:not([type=checkbox]) {
+    flex: none;
+    width: 4.6em;
+}
+.thing-popup .thing-row input.thing-number:not([type=checkbox]) {
+    flex: none;
+    width: 4em;
+}
+.thing-setting input::placeholder {
+    color: var(--vscode-input-placeholderForeground, var(--vscode-descriptionForeground));
+    font-style: italic;
+}
+.thing-popup .thing-lists {
+    gap: 10px;
+}
+/* (A row's last alone, "+ id", has the row to itself.) */
+.thing-popup .thing-row input.thing-id:only-child:not([type=checkbox]) {
+    flex: 1;
+}
+.thing-popup .thing-row > span:not(.thing-name) {
+    white-space: nowrap;
+}
+/* The ground's parts copied, each a switch. */
+.thing-parts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px 14px;
+}
+.thing-part {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+}
+.thing-popup-input span.still {
+    cursor: default;
 }
 .thing-popup[hidden], .thing-popup [hidden], .thing-popup-where:empty {
     display: none;
@@ -1930,7 +2019,7 @@ kbd {
     text-align: center;
     font-size: .9em;
 }
-.thing-popup > button {
+.thing-popup-foot button {
     padding: 6px 10px;
     border: none;
     border-radius: 4px;
@@ -1939,15 +2028,63 @@ kbd {
     font: inherit;
     cursor: pointer;
 }
-.thing-popup > button:hover:not(:disabled) {
+.thing-popup-foot button:hover:not(:disabled) {
     background: var(--vscode-button-hoverBackground);
 }
-.thing-popup > button:disabled {
+.thing-popup-foot button:disabled {
     opacity: .5;
     cursor: default;
 }
 
+#thing-popup-stamp {
+    background: var(--vscode-button-secondaryBackground, #3a3d41);
+    color: var(--vscode-button-secondaryForeground, #ccc);
+    outline: 1px solid var(--vscode-panel-border, #555);
+}
+#thing-popup-stamp:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground, #45494e);
+}
+
 /* The Select tool's filter and groups of things. */
+.pick-filter {
+    display: flex;
+    flex-direction: column;
+}
+.tools .pick-filter label {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 0;
+    color: var(--vscode-foreground);
+    cursor: pointer;
+}
+.pick-filter label > i {
+    width: 16px;
+    text-align: center;
+    color: var(--vscode-descriptionForeground);
+}
+.pick-filter .pick-count {
+    margin-left: auto;
+    color: var(--vscode-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+.pick-filter label input {
+    margin-right: 0 !important;
+}
+.picked-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.picked-row span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.picked-row button {
+    flex: none;
+}
 .groups-head {
     display: flex;
     align-items: center;

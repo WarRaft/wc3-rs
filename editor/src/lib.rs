@@ -21,6 +21,7 @@ pub mod extents;
 pub mod console;
 pub mod frames;
 pub mod groups;
+pub mod block;
 pub mod brushes;
 pub mod symmetry;
 pub mod light;
@@ -390,7 +391,7 @@ impl Editor {
                     ClientMsg::SoundDelete { index } => s.sound_delete(index),
                     ClientMsg::SoundPlay { file } => vec![s.sound_data(&file)],
                     ClientMsg::MapFind { name } => vec![s.map_find(&name)],
-                    ClientMsg::Copy { things } => s.copy(&things),
+                    ClientMsg::Copy { things, area } => s.copy(&things, area),
                     ClientMsg::GroupMove { start, things, origin, dir, meet, snap } => s.group_move(start, &things, origin, dir, meet, snap),
                     ClientMsg::GroupShift { start, things, by, turn, around, scale, one } => s.group_shift(start, &things, by, turn, around, scale, one),
                     ClientMsg::GroupDelete { things } => s.group_delete(&things),

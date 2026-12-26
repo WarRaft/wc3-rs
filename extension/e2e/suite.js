@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log', 'variations', 'own-model']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log', 'variations', 'own-model', 'select-ground']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2016,6 +2016,67 @@ async function steps(only) {
             await until(() => !Object.keys(setting()).length, 'all as they were')
             check((await seen()).rows.grid.join() === 'G', 'Grid: G')
             await seen({open: false})
+        }},
+        {name: 'select-ground', editor: true, run: async () => {
+            log('The Select tool: its panel a filter, the settings in the window; a block of the ground picked by a drag, stamped, turned')
+            const page = m => we.panel.webview.postMessage(m)
+            const mouse = events => page({type: 'mouse', events})
+            page({type: 'look', x: 48, y: 48, distance: 26, horizontal: 0, vertical: -1})
+            page({type: 'tool', tool: 'select'})
+            page({type: 'show', show: {selection: true}})
+            page({type: 'pickKinds', kinds: 31})
+            page({type: 'mouse', events: [['click', 0, 0]], on: '#tools-open'})
+            await sleep(1200)
+            mouse([['mousedown', -0.45, 0.1], ['mousemove', -0.3, -0.1]])
+            await sleep(200)
+            mouse([['mousemove', -0.1, -0.4]])
+            await sleep(200)
+            mouse([['mouseup', -0.1, -0.4], ['click', -0.1, -0.4]])
+            const area = await until(() => we.area, 'the ground under the drag picked')
+            const [w, h] = [area[2] - area[0], area[3] - area[1]]
+            check(w > 1 && h > 1, `cells ${area}`)
+            await sleep(700)
+            check(we.thingPopup?.ground?.parts === 31, `the window has the ground: ${we.thingPopup?.title}, ${we.thingPopup?.about}`)
+            await shot('ground-picked')
+            page({type: 'stamp', action: 'hold'})
+            await until(() => we.stamp?.ground, 'held as the stamp')
+            page({type: 'stamp', action: 'turn', angle: 0.2})
+            await until(() => Math.abs(we.stamp.turn - Math.PI / 2) < 1e-6, 'turned by a quarter')
+            page({type: 'stamp', action: 'at', x: 0.4, y: 0})
+            await shot('ground-stamp')
+            we.pasted = undefined
+            page({type: 'show', show: {collisions: false}})
+            page({type: 'stamp', action: 'at', x: 0.4, y: 0, put: true})
+            await until(() => we.pasted, `put: ${we.state?.message}`)
+            page({type: 'stamp', action: 'drop'})
+            page({type: 'show', show: {collisions: true}})
+            await shot('ground-put')
+            await vscode.commands.executeCommand('wc3.editor.key', {key: 'Ctrl+Z'})
+            // A hero: its settings in the window, none in the panel.
+            page({type: 'pickKinds', kinds: 15})
+            check(await until(() => we.area === null, 'Terrain off: the ground let go') || true, 'Terrain off: the ground let go')
+            page({type: 'look', world: true, x: 0, y: 0, distance: 10, horizontal: 0, vertical: -0.8})
+            await sleep(700)
+            page({type: 'place', kind: 2, id: 'Hamg', x: 0, y: -0.2})
+            await sleep(900)
+            page({type: 'click', x: 0, y: -0.15})
+            const hero = await until(() => we.thingPopup?.object === 'Hamg' && we.thingPopup, 'the hero picked')
+            check(hero.settings.player !== undefined && hero.settings.hp === '' && hero.lists.includes('Inventory'), `its settings: ${JSON.stringify(hero.settings)}, ${hero.lists}`)
+            await shot('hero')
+            page({type: 'thingField', field: 'hp', value: 50})
+            await until(() => we.thing && new Map(we.thing.fields).get('hp') === 50, 'its hit points set')
+            page({type: 'thingField', field: 'hp', value: ''})
+            await until(() => new Map(we.thing.fields).get('hp') === -1, 'emptied: its type\'s')
+            page({type: 'pickKinds', kinds: 11})
+            await until(() => we.thing === null, 'Units off: it\'s let go')
+            page({type: 'pickKinds', kinds: 15})
+            page({type: 'box', x0: -0.9, y0: -0.9, x1: 0.9, y1: 0.9})
+            await sleep(900)
+            await shot('several')
+            page({type: 'show', show: {typed: 'set'}})
+            await shot('several-set')
+            page({type: 'show', show: {typed: 'add', selection: false}})
+            await shot('panel-alone')
         }},
         {name: 'lift-and-grid', editor: true, run: async () => {
             log('A doodad raised by the arrow over its frame, by the keys; dragged with Shift: by the grid')

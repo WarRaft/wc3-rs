@@ -129,6 +129,8 @@ pub struct Session {
     enums_sent: bool,
     /// The things copied (`Copy`), as they were then, for `Paste`.
     clipboard: Vec<Copied>,
+    /// The ground copied with them, and where its middle was (the game's units).
+    block: Option<(crate::block::Block, (f32, f32))>,
     /// The groups of things (`groups.bni` beside `wc3.bni`).
     groups: Vec<crate::groups::Group>,
     /// The symmetry's areas (`symmetry.bni` beside `wc3.bni`).
@@ -360,6 +362,7 @@ impl Session {
             object_tables: Default::default(),
             enums_sent: false,
             clipboard: Vec::new(),
+            block: None,
             groups: Vec::new(),
             symmetry: Vec::new(),
             tiles_disk: Default::default(),
@@ -4292,10 +4295,10 @@ impl Session {
     }
 
     /// Things (file, index) copied, as they are now (a cut deletes them
-    /// after), for [`paste`](Self::paste). Not a start location: a
-    /// player has one.
-    pub fn copy(&mut self, things: &[(u8, u32)]) -> Vec<ServerMsg> {
-        let mut copied = Vec::new();
+    /// after), for [`paste`](Self::paste), with the ground of `area`. Not a
+    /// start location: a player has one.
+    pub fn copy(&mut self, things: &[(u8, u32)], area: Option<crate::block::Area>) -> Vec<ServerMsg> {
+        let (mut copied, mut without_start) = (Vec::new(), false);
         let without = doodads_of(things);
         for &(file, index) in things {
             let c = match file {
@@ -4307,16 +4310,27 @@ impl Session {
             };
             match c {
                 None => return vec![ServerMsg::State(self.state(format!("no thing {index} to copy")))],
+                // (Of an area, the rest is.)
+                Some(Copied::Unit(u)) if u.placement.id == START_LOCATION && area.is_some() => without_start = true,
                 Some(Copied::Unit(u)) if u.placement.id == START_LOCATION => {
                     return vec![ServerMsg::State(self.state("A start location isn't copied: a player has one.".into()))];
                 }
                 Some(c) => copied.push(c),
             }
         }
-        if !copied.is_empty() {
+        let block = match area.map(|a| (self.copied_ground(a), a.cells)) {
+            None => None,
+            Some((Err(why), _)) => return vec![ServerMsg::State(self.state(why))],
+            Some((Ok(b), [l, b0, r, u])) => {
+                let (x, y) = (l.min(r).max(0) as f32 + b.width as f32 / 2.0, b0.min(u).max(0) as f32 + b.height as f32 / 2.0);
+                Some((b, (self.terrain.offset_x + x * 128.0, self.terrain.offset_y + y * 128.0)))
+            }
+        };
+        if !copied.is_empty() || block.is_some() {
             self.clipboard = copied;
+            self.block = block;
         }
-        vec![ServerMsg::State(self.state(String::new()))]
+        vec![ServerMsg::State(self.state(if without_start { "Copied without the start location: a player has one.".into() } else { String::new() }))]
     }
 
     /// The things copied placed anew, their middle where the ray meets
@@ -4327,7 +4341,11 @@ impl Session {
     /// (`meet`: how it's asked). `turn` (radians, counter-clockwise): all
     /// of them turned so around their middle, each its facing too (the
     /// stamp brush's Q/E).
+    /// With ground copied: see [`paste_ground`](Self::paste_ground).
     pub fn paste(&mut self, origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet, turn: f32) -> Vec<ServerMsg> {
+        if let Some((block, middle)) = self.block.clone() {
+            return self.paste_ground(&block, middle, origin, dir, meet, turn);
+        }
         if self.clipboard.is_empty() {
             return vec![ServerMsg::State(self.state("Nothing copied to paste.".into()))];
         }
@@ -4339,6 +4357,103 @@ impl Session {
         };
         let n = self.clipboard.len() as f32;
         let (mx, my) = self.clipboard.iter().map(at).fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+        self.paste_things((mx, my), (x, y), meet, turn)
+    }
+
+    /// `area`'s ground as it is, with what was painted of its pathing.
+    fn copied_ground(&self, area: crate::block::Area) -> Result<crate::block::Block, String> {
+        let painted = self.placed.pathing_made.as_ref().zip(self.placed.pathing.as_ref()).map(|(made, now)| crate::pathing::Manual::of(made, now));
+        crate::block::Block::of(&self.terrain, painted.as_ref(), area)
+    }
+
+    /// The ground copied put on whole cells with its middle by where the ray
+    /// meets the ground, turned to the nearest quarter, and the things copied
+    /// with it on it, each where it was of it; what stands there stays, up or
+    /// down with the ground. All one undo; the things have no room: none of
+    /// it. Made again in the symmetry's mirrors.
+    fn paste_ground(&mut self, block: &crate::block::Block, middle: (f32, f32), origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet, turn: f32) -> Vec<ServerMsg> {
+        use crate::block::part;
+        let Some([x, y, _]) = self.ground_point(origin, dir) else { return vec![ServerMsg::State(self.state(String::new()))] };
+        let quarters = (turn / std::f32::consts::FRAC_PI_2).round();
+        let block = block.turned(quarters as i32);
+        let (ox, oy) = (self.terrain.offset_x, self.terrain.offset_y);
+        let half = (block.width as f32 / 2.0, block.height as f32 / 2.0);
+        let corner = block.corner((x - ox) / 128.0, (y - oy) / 128.0);
+        let (cx, cy) = (corner.0 as f32 + half.0, corner.1 as f32 + half.1);
+        let mut laid = vec![(block.clone(), corner)];
+        laid.extend(crate::symmetry::images(&self.symmetry, cx, cy).into_iter().map(|((mx, my), flip)| {
+            let b = block.mirrored(flip);
+            let at = b.corner(mx, my);
+            (b, at)
+        }));
+        // The mirrors first: over each other, what's put is as it was.
+        let mut terrain = self.terrain.clone();
+        for (b, at) in laid.iter().rev() {
+            if let Err(why) = b.lay(&mut terrain, *at) {
+                return vec![ServerMsg::State(self.state(why))];
+            }
+        }
+        let (depth, dirty) = (self.edits.depth(), self.edits.dirty);
+        // (The cliffs around are pulled up to twice as far as layers are.)
+        let reach = half.0.max(half.1) + 9.0;
+        let spots: Vec<(f32, f32)> = laid.iter().map(|(b, at)| (at.0 as f32 + b.width as f32 / 2.0, at.1 as f32 + b.height as f32 / 2.0)).collect();
+        let near = self.doodads_near(&spots, reach);
+        let had = self.specials_match();
+        self.edits.begin(&self.terrain);
+        self.terrain = terrain;
+        self.specials_follow(&had);
+        self.terrain_stroke = true;
+        self.unshown.terrain = true;
+        self.unshown.near.extend(near);
+        let mut out = self.stroke_end();
+        if block.parts & part::PATHING != 0 {
+            out.extend(self.paint_ground(&laid));
+        }
+        let mut made = Vec::new();
+        if !self.clipboard.is_empty() {
+            let things = self.paste_things(middle, (ox + cx * 128.0, oy + cy * 128.0), meet, quarters * std::f32::consts::FRAC_PI_2);
+            let Some(ServerMsg::Pasted(pasted)) = things.last() else {
+                // No room for them: the ground as it was.
+                let why = things.iter().rev().find_map(|m| if let ServerMsg::State(s) = m { Some(s.message.clone()) } else { None }).unwrap_or_default();
+                self.edits.join(depth);
+                out.extend(self.undo(false));
+                self.edits.no_redo();
+                self.edits.dirty = dirty;
+                out.push(ServerMsg::State(self.state(why)));
+                return out;
+            };
+            made = pasted.clone();
+            out.extend(things);
+            out.pop();
+        }
+        self.edits.join(depth);
+        out.push(ServerMsg::State(self.state(String::new())));
+        out.push(ServerMsg::Pasted(made));
+        out
+    }
+
+    /// The pathing painted on the blocks put (each at its corner) in place of
+    /// what was painted there; nothing was on either: nothing.
+    fn paint_ground(&mut self, laid: &[(crate::block::Block, (i32, i32))]) -> Vec<ServerMsg> {
+        let Some((made, now)) = self.placed.pathing_made.as_ref().zip(self.placed.pathing.as_ref()) else { return Vec::new() };
+        let cells: Vec<(usize, u8, u8)> = laid.iter().rev().flat_map(|(b, at)| b.painted(*at, now.width as usize, now.height as usize)).collect();
+        let was = crate::pathing::Manual::of(made, now);
+        if was.set.is_empty() || cells.iter().all(|&(i, set, clear)| (set, clear) == (was.set[i], was.clear[i])) {
+            return Vec::new();
+        }
+        self.edits.record(crate::edit::Laid::of(&self.placed));
+        self.pathing_in_step();
+        if let (Some(made), Some(now)) = (self.placed.pathing_made.as_ref(), self.placed.pathing.as_mut()) {
+            for (i, set, clear) in cells {
+                now.cells[i] = (made.cells[i] | set) & !clear;
+            }
+        }
+        vec![ServerMsg::Overlays(self.overlays())]
+    }
+
+    /// The things copied placed anew, `(mx, my)` where they were put at
+    /// `(x, y)`: [`paste`](Self::paste); refused, no `Pasted`.
+    fn paste_things(&mut self, (mx, my): (f32, f32), (x, y): (f32, f32), meet: crate::pathing::Meet, turn: f32) -> Vec<ServerMsg> {
         // Turned around their middle: where each is, its facing.
         let (sin, cos) = turn.sin_cos();
         let turned = |x: f32, y: f32| (mx + (x - mx) * cos - (y - my) * sin, my + (x - mx) * sin + (y - my) * cos);

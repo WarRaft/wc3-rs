@@ -1312,7 +1312,7 @@ fn a_doodad_raised_stays_as_far_over_the_ground_moved_and_pasted() {
         assert_eq!(over(&s, 0), (to, 64.0));
         s.undo(false);
     }
-    s.copy(&[(0, 0)]);
+    s.copy(&[(0, 0)], None);
     s.paste([1.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 1).0.round(), over(&s, 1).1), (0.0, 64.0));
 }
@@ -1346,7 +1346,7 @@ fn doodads_with_heights_go_together_and_are_put_on_the_ground_again() {
     let hill = crate::edit::Brush { tool: crate::edit::Tool::Raise, size: 2.0, strength: 1.0, texture: None, cliff: -1, flags: 0, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Circle, mask: Vec::new() };
     s.brush([21.0, 20.0, 10.0], down, &hill, true);
     s.stroke_end();
-    s.copy(&[(0, 0), (0, 1), (0, 2)]);
+    s.copy(&[(0, 0), (0, 1), (0, 2)], None);
     s.paste([20.0, 20.0, 10.0], down, Meet::Blocked, 0.0);
     assert!((ground(&s, 4) - ground(&s, 3)).abs() > 16.0, "uneven ground");
     let (wall, roof, stone) = (at(&s, 3), at(&s, 4), at(&s, 5));
@@ -1492,10 +1492,10 @@ fn a_doodad_lies_on_the_steps_its_dragged_to() {
     assert_eq!(over(&s, 1), (0.0, 64.0));
     // Another placed, and one pasted, there: on it too.
     s.place_step(true, Meet::Blocked, 0, "LTrc", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    s.copy(&[(0, 1)]);
+    s.copy(&[(0, 1)], None);
     s.paste([1.1, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!((over(&s, 2), over(&s, 3)), ((0.0, 64.0), (13.0, 64.0)));
-    s.copy(&[(0, 1)]);
+    s.copy(&[(0, 1)], None);
     s.paste([1.75, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert_eq!(over(&s, 4), (96.0, 0.0));
     // The step and the carpet on it, together: as they were.
@@ -1546,13 +1546,13 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.place_step(true, Meet::Blocked, 2, "hfoo", 3, Default::default(), [1.0, 0.5, 10.0], down);
     s.thing_set_text(&[(1, 0)], "abilities", "AHhb:2:0");
     // A doodad: its variation, scale kept; where the ray meets, a number of its own.
-    assert_eq!(said(&s.copy(&[(0, 0)])), "");
+    assert_eq!(said(&s.copy(&[(0, 0)], None)), "");
     let msgs = s.paste([2.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1)]), "{msgs:?}");
     let d = &s.placed.doodads.as_ref().unwrap().doodads;
     assert_eq!((d.len(), d[1].placement.x, d[1].placement.variation, d[1].placement.scale[2], d[1].number), (2, 128.0, 2, 2.5, 1));
     // A unit cut (copied, deleted): pasted after, its owner and abilities kept.
-    s.copy(&[(1, 0)]);
+    s.copy(&[(1, 0)], None);
     s.delete(1, 0);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
     s.paste([2.0, 0.5, 10.0], down, Meet::Blocked, 0.0);
@@ -1562,8 +1562,8 @@ fn a_thing_copied_pasted_anew_where_the_ray_meets_the_ground_and_cut() {
     s.undo(false);
     assert!(s.placed.units.as_ref().unwrap().units.is_empty());
     s.place_step(true, Meet::Blocked, 2, "sloc", 0, Default::default(), [1.0, 0.5, 10.0], down);
-    assert!(said(&s.copy(&[(1, 0)])).contains("start location"));
-    assert!(said(&s.copy(&[(0, 9)])).contains("no thing 9"));
+    assert!(said(&s.copy(&[(1, 0)], None)).contains("start location"));
+    assert!(said(&s.copy(&[(0, 9)], None)).contains("no thing 9"));
 }
 
 #[test]
@@ -1652,7 +1652,7 @@ fn things_together_moved_turned_copied_pasted_around_the_mouse_and_deleted_one_u
     }
     assert_eq!((full(&s).0.scale, at(&s).0[0].1.abs() < 1e-5), ([1.0; 3], true));
     // Copied, pasted with their middle (192) at 64: each as far from it.
-    s.copy(&both);
+    s.copy(&both, None);
     let msgs = s.paste([1.5, 0.5, 10.0], down, Meet::Blocked, 0.0);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t == &[(0, 1), (1, 1)]), "{msgs:?}");
     assert_eq!((at(&s).0[1].0, at(&s).1[1].0), (0.0, 128.0));
@@ -2016,7 +2016,7 @@ fn buildings_on_the_grid_and_not_on_each_other() {
     assert_eq!((d.len(), d[0].placement.x, d[0].placement.y), (1, 0.0, 192.0));
     assert!(said(&s.place_step(true, Meet::Blocked, 2, "hhou", 0, Default::default(), ray(0.0, 192.0), down)).contains("doodad"));
     // Pasted where it's taken: refused; where it's free, on the grid.
-    s.copy(&[(1, 0)]);
+    s.copy(&[(1, 0)], None);
     let before = at(&s).len();
     assert!(said(&s.paste(ray(3.0, -60.0), down, Meet::Blocked, 0.0)).contains("building"));
     assert_eq!(at(&s).len(), before);
@@ -2122,7 +2122,7 @@ fn things_turn_only_as_their_type_lets_them() {
     s.rotate(0, 2, step);
     assert_eq!(is(&s, 2).0, 285.0);
     // Stamped turned by 30: the wall and the house as they may.
-    s.copy(&[(0, 0), (0, 1), (0, 2)]);
+    s.copy(&[(0, 0), (0, 1), (0, 2)], None);
     s.paste(ray(0.0, 500.0), down, Meet::Ignored, 30f32.to_radians());
     assert_eq!((is(&s, 3).0, is(&s, 4).0, is(&s, 5).0), (270.0, 180.0, 315.0));
     // One turned in the file all the same is drawn, and lies, as the game has it.
@@ -2237,7 +2237,7 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     s.stroke_end();
     assert_eq!(at(&s)[5], (320.0, 0.0));
     // Pasted onto others: the same.
-    s.copy(&[(0, 5)]);
+    s.copy(&[(0, 5)], None);
     assert!(said(&s.paste(ray(64.0, 0.0), down, Meet::Blocked, 0.0)).contains("in the way"));
     s.paste(ray(64.0, 0.0), down, Meet::Close, 0.0);
     assert_eq!(at(&s)[6], (64.0, 0.0));
@@ -2257,7 +2257,7 @@ fn doodads_not_on_each_other_and_placed_by_a_stroke() {
     assert_eq!(at(&s)[7..], [(-256.0, 0.0), (-128.0, 0.0), (0.0, 0.0)]);
     s.undo(false);
     assert_eq!(at(&s).len(), 7);
-    s.copy(&[(0, 5)]);
+    s.copy(&[(0, 5)], None);
     s.paste(ray(0.0, 0.0), down, Meet::Ignored, 0.0);
     assert_eq!(at(&s)[7], (0.0, 0.0));
     s.undo(false);

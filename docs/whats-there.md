@@ -25,6 +25,7 @@ or a chain changed: this file changes in the same commit.
 | An asset of a map (`assets.bni`) changed, the map's data moved to its new reference | `server/src/assets.rs` (`moved`, `move_references`), called by `assets::add` and `Workspace::disk_changed` (`assets_changed`: the text last seen, by any writer) |
 | A map's assets (`assets.bni`): read, made into files, the folder of downloaded ones (`<settings>/wc3/assets`, `WC3_ASSETS`), a file checked against its key | `wc3_build::assets`; in a project (the layer, written, what's lacking) `server/src/assets.rs`; put in the map by `compatible=1` (`build.rs` `assets`), else made by wc3-run (`src/game/assets.rs`); downloaded by wc3-mcp `warraft.rs` (`add`, `fetch`: `wc3 asset-add`, `wc3 assets`, before a build and Test Map) for a project, by wc3-launcher `lobby.rs` (`download_assets`: the lobby's map; for a map played otherwise wc3-run `game::assets::fetch_by` asks it as the map's opened) |
 | Object metadata | `objects.rs` (`metadata`, `metadata_in`); objects as the game sees them, `editor/src/objdata.rs` |
+| Ground copied and put elsewhere (heights, cliffs, textures, water, pathing), turned, mirrored | `editor/src/block.rs`; with the things on it: `session.rs` `copy`, `paste` |
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
 | String literals of code | `analysis::literals` |
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |

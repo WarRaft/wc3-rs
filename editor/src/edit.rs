@@ -562,9 +562,7 @@ impl Edits {
                                 p.set_has_water(v, true);
                                 p.set_water_height((surface * 512 + 0x2000).clamp(0, 0x3FFF) as u16);
                             }
-                            // Water under the ground now: none.
-                            _ if p.has_water(v) && water_layers(p) < ground_layers(p) => p.set_has_water(v, false),
-                            _ => {}
+                            _ => dry_under(p, v),
                         }
                         if brush.cliff >= 0 && (brush.cliff as usize) < t.cliffs.len() {
                             p.set_cliff_texture(brush.cliff as u8);
@@ -600,16 +598,7 @@ impl Edits {
                     }
                 }
             }
-            // A cliff takes the blight off its corners.
-            for py in 0..h {
-                for px in 0..w {
-                    if cliff_corner(&t.points, w, h, px, py) {
-                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                            t.points[at(px + dx, py + dy)].set_blight(v, false);
-                        }
-                    }
-                }
-            }
+            clean_cliffs(t);
         }
         self.dirty.terrain = true;
         Ok(())
@@ -771,6 +760,12 @@ impl Edits {
         }
     }
 
+    /// What was undone isn't to be done again (an edit taken back as it was made).
+    pub fn no_redo(&mut self) {
+        self.redo.clear();
+        self.generation += 1;
+    }
+
     /// Back to before the last edit: what it was of (the snapshot of
     /// the state undone, for redo), or `None` with nothing to undo.
     pub fn undo(&mut self, target: Target) -> Option<Snapshot> {
@@ -895,6 +890,26 @@ fn water_layers(p: &Point) -> f32 {
 
 fn ground_layers(p: &Point) -> f32 {
     crate::terrain::ground_height(p) + p.layer_height() as f32 - 2.0
+}
+
+/// Water under the ground now (its corner raised by a cliff): none.
+pub(crate) fn dry_under(p: &mut Point, v: w3e_rs::Version) {
+    if p.has_water(v) && water_layers(p) < ground_layers(p) {
+        p.set_has_water(v, false);
+    }
+}
+
+/// A cliff takes the blight off its corners.
+pub(crate) fn clean_cliffs(t: &mut Terrain) {
+    let v = t.flags_version();
+    let (w, h) = (t.width as i64, t.height as i64);
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        if cliff_corner(&t.points, w, h, x, y) {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                t.points[((y + dy) * w + x + dx) as usize].set_blight(v, false);
+            }
+        }
+    }
 }
 
 /// World Editor's ground variations and how often it gives each (in its

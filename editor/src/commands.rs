@@ -19,7 +19,7 @@
 //! | `set` | `things`, `field`, `value` | a field of the selection's window (`x`, `y`, `z`, `facing`, `scale`, `scale_x` …, `player`, `life`, `hp` …) |
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
-//! | `stamp` | `things` (else what's copied), `x`, `y`, `turn` (degrees), `meet` | copied and put with their middle there, turned: the stamp brush; the refs made |
+//! | `stamp` | `things`, `area` (`[x0, y0, x1, y1]`: a block of the ground, to whole cells of 128) with `parts` (of it, all: height, cliffs, texture, water, pathing); neither: what's copied; `x`, `y`, `turn` (degrees; ground by quarters), `meet` | copied and put with their middle there (the ground's, with an area: its things aren't taken unless named), turned: the stamp brush; the refs made |
 //! | `brush` | `tool`, `x`, `y` or `points` (a stroke led through them, as the mouse leads it), `size`, `strength`, `texture`, `cliff`, `variation`, `pull` (false: a cliff doesn't pull the corners around to within two layers), `again` (true: a texture at random gives a variation where it is already too), `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
 //! | `brushes` | `op` (list, save, delete), `brush` (its name or place), `name`, `settings` (an object: `tool` and the rest, as `brush`'s or `place`'s) | the brushes saved (`brushes.bni`), the page's buttons and number keys |
 //! | `group` | `op` (new, add, remove, rename, delete), `group` (its name), `name`, `things` | the groups of things (`groups.bni`) |
@@ -172,6 +172,27 @@ fn text<'a>(c: &'a Value, k: &str) -> Option<&'a str> {
     c.get(k).and_then(Value::as_str)
 }
 
+/// The ground a `stamp` copies: `area`, the grid's corners nearest its
+/// own, and `parts` of it.
+fn area(s: &Session, c: &Value) -> Result<Option<crate::block::Area>, String> {
+    use crate::block::{Area, part};
+    let Some(area) = c.get("area") else {
+        return if c.get("parts").is_some() { Err("`parts` are of the ground: `area` is missing".into()) } else { Ok(None) };
+    };
+    let v: Vec<f32> = area.as_array().into_iter().flatten().filter_map(Value::as_f64).map(|v| v as f32).collect();
+    let [x0, y0, x1, y1] = v[..] else { return Err("`area` is [x0, y0, x1, y1]".into()) };
+    let cell = |v: f32, o: f32| ((v - o) / 128.0).round() as i32;
+    let (ox, oy) = (s.terrain.offset_x, s.terrain.offset_y);
+    let parts = match c.get("parts") {
+        None => part::ALL,
+        Some(list) => list.as_array().ok_or(format!("`parts` is a list of {}", part::NAMES.join(", ")))?.iter().try_fold(0, |all, p| {
+            let i = part::NAMES.iter().position(|n| p.as_str() == Some(n)).ok_or(format!("no part {p} of the ground: {}", part::NAMES.join(", ")))?;
+            Ok::<u8, String>(all | 1 << i)
+        })?,
+    };
+    Ok(Some(Area { cells: [cell(x0.min(x1), ox), cell(y0.min(y1), oy), cell(x0.max(x1), ox), cell(y0.max(y1), oy)], parts }))
+}
+
 /// A ray straight down onto `(x, y)` (the game's units): what a click
 /// from above there meets.
 fn down(s: &Session, x: f32, y: f32) -> ([f32; 3], [f32; 3]) {
@@ -320,9 +341,13 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
             Ok(json!(format!("{} deleted", t.len())))
         }
         "stamp" => {
-            if c.get("things").is_some() {
-                let t = things(s, c, "things")?;
-                msgs.extend(s.copy(&t));
+            let area = area(s, c)?;
+            if c.get("things").is_some() || area.is_some() {
+                let t = if c.get("things").is_some() { things(s, c, "things")? } else { Vec::new() };
+                let said = s.copy(&t, area);
+                if let Some(why) = refused(&said) {
+                    return Err(why);
+                }
             }
             let (origin, dir) = down(s, need(c, "x")?, need(c, "y")?);
             let got = s.paste(origin, dir, meet(c)?, num(c, "turn").unwrap_or(0.0).to_radians());

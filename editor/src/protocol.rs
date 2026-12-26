@@ -64,8 +64,8 @@
 //! | 47 | `SoundFiles` | nothing; answered by `SoundFiles`: the game's and the map's sound files |
 //! | 48 | `MapName` | the script's name of what's on the map, for a trigger's parameter: its kind (`unit`, `item`, `destructable`, `rect`, `camerasetup`), `i32` a camera's index (-1: by the ray), the ray, a pose (as `Pick`'s); answered by `MapName` |
 //! | 49 | `MapFind` | what a name of the map's script is (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): the name; answered by `MapFound` |
-//! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); answered by `State` |
-//! | 51 | `Paste` | the things copied placed anew, their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s), `f32` radians all turned around their middle (each its facing too: the stamp brush); answered as `Place` is, then `Pasted` |
+//! | 50 | `Copy` | things copied (the editor keeps them, so a cut's delete after it doesn't lose them): a list of (`u8` file, `u32` index); `u8` with a block of the ground (`block::Area`), then its cells (`u32` left, bottom, right, top), `u8` its parts (`block::part`); answered by `State` |
+//! | 51 | `Paste` | what's copied placed anew (the ground on whole cells, turned by quarters), their middle where a ray meets the ground: the ray, `u8` how they meet what's there (`Place`'s), `f32` radians all turned around their middle (each its facing too: the stamp brush); answered as `Place` is, then `Pasted` |
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s), `u8` by the grid (what has no footprint: steps of 64); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, the ray (as `Place`'s); answered by `Spot` |
 //! | 70 | `BrushEdit` | a brush saved changed (`brushes.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the brush, a name, `u32` count of its settings (each a key, a value); answered by `Brushes` and `State` |
@@ -333,7 +333,7 @@ pub enum ClientMsg {
     /// Kind 49.
     MapFind { name: String },
     /// Kind 50: the things (file, index).
-    Copy { things: Vec<(u8, u32)> },
+    Copy { things: Vec<(u8, u32)>, area: Option<crate::block::Area> },
     /// Kind 51.
     Paste { origin: [f32; 3], dir: [f32; 3], meet: crate::pathing::Meet, turn: f32 },
     /// Kind 64.
@@ -987,7 +987,13 @@ impl ClientMsg {
             kind::CAMERA_SET => Some(ClientMsg::CameraSet { index: r.u32()?, field: r.string()?, value: r.f32()? }),
             kind::SOUND_FILES_ASK => Some(ClientMsg::SoundFiles),
             kind::MAP_FIND => Some(ClientMsg::MapFind { name: r.string()? }),
-            kind::COPY => Some(ClientMsg::Copy { things: r.things()? }),
+            kind::COPY => Some(ClientMsg::Copy {
+                things: r.things()?,
+                area: match r.u8()? {
+                    0 => None,
+                    _ => Some(crate::block::Area { cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32], parts: r.u8()? }),
+                },
+            }),
             kind::GROUP_MOVE => Some(ClientMsg::GroupMove { start: r.u8()? != 0, things: r.things()?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?), snap: r.u8()? != 0 }),
             kind::GROUP_SHIFT => Some(ClientMsg::GroupShift { start: r.u8()? != 0, things: r.things()?, by: [r.f32()?, r.f32()?, r.f32()?], turn: r.f32()?, around: r.u8()? != 0, scale: [r.f32()?, r.f32()?, r.f32()?], one: r.f32()? }),
             kind::GROUP_DELETE => Some(ClientMsg::GroupDelete { things: r.things()? }),
@@ -1110,8 +1116,13 @@ impl ClientMsg {
                 kind::REGION_DELETE
             }
             ClientMsg::Reload => kind::RELOAD,
-            ClientMsg::Copy { things } => {
+            ClientMsg::Copy { things, area } => {
                 w.things(things);
+                w.u8(area.is_some() as u8);
+                if let Some(a) = area {
+                    a.cells.iter().for_each(|v| w.u32(*v as u32));
+                    w.u8(a.parts);
+                }
                 kind::COPY
             }
             ClientMsg::GroupMove { start, things, origin, dir, meet, snap } => {

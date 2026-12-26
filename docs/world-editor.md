@@ -366,9 +366,17 @@ outlined) laid on ground and cliffs; bounds (camera, playable) and cameras (eye
   `2 of 5 here`); a double click doesn't go on to the next.
 - **Several:** Shift click toggles, a drag of nothing or with Shift draws a box
   (`objects.inside`).
-- **What a click and a box pick** (the Select tool's panel, `show.pickKinds`):
-  doodads, destructables, units (start locations too), items, each on or off; a
-  click passes over what's off to what's behind.
+- **The Select tool's panel is the filter, the window the settings:** nothing of
+  what's picked is set in the panel (it says what is, with a button to the
+  window), nothing is picked in the window.
+- **The filter** (`show.pickKinds`, a switch each, how many are picked beside
+  it): terrain, doodads, destructables, units (start locations too), items. A
+  click passes over what's off to what's behind; what's turned off is let go of
+  what's picked.
+- **The ground** (Terrain on, off at first; e2e `select-ground`): a drag from
+  beside what's picked goes over the ground, not the screen: the cells it
+  touches, and what stands on them of the kinds on (`area`, `pickGround`); a
+  click lets it go. Copied and stamped as a block (below).
 - **Click helpers** (K, on as World Editor has them): WE's cube
   (`UI\WorldEditData.txt` `ClickHelper`, `ClickHelperScale` 0.4,
   `ClickHelperColor`'s alpha) for the types with `useClickHelper` and, ours,
@@ -380,14 +388,21 @@ outlined) laid on ground and cliffs; bounds (camera, playable) and cameras (eye
 ### The selection's window
 
 One window (button, I, Enter, a double click; `show.selection`, its place
-`selectionAt`, moved by its head; e2e `thing-popup`):
+`selectionAt`, moved by its head, scrolled when it's higher than the view; e2e
+`thing-popup`):
 
 - **One thing:** its icon, words (`Thing`'s text `said`), X, Y, Z, facing with
-  a dial to drag, a doodad's scale (linked while all three are one) and Object
-  Editor: its type picked there (`type`, `type_list`).
+  a dial to drag, a doodad's scale (linked while all three are one), its
+  settings (`SETTINGS`) and lists, what triggers use it, and Object Editor: its
+  type picked there (`type`, `type_list`). A value that means "its type's" is an
+  empty field that says so (`none`), not a -1.
 - **Several:** zeros; what's typed is added to where each is (`GroupShift`; a
   doodad's scale times it), live, from where they were when the typing began,
-  zeros again on Enter or leaving the field, one undo.
+  zeros again on Enter or leaving the field, one undo. Or set for all
+  (`show.typed`, the window's choice): height, facing, scale; the settings
+  always are.
+- **The ground:** its corner and size in cells, which parts of it are copied
+  (`show.groundParts`).
 - **None:** it says so.
 - Several are turned (Alt and a drag, the dial, a number, Q/E) and scaled
   around their common centre, the mean of where they stand, or each in place
@@ -424,8 +439,8 @@ One window (button, I, Enter, a double click; `show.selection`, its place
 
 ### A thing's properties
 
-`ThingAsk` / `ThingSet`; several picked: a value set at the side goes to all
-that have the field, one undo.
+`ThingAsk` / `ThingSet`; several picked: a setting goes to all that have the
+field, one undo.
 
 - **Any:** x, y, facing. **A doodad's:** z, scale xyz (`scale_xyz`: all three),
   variation (< `numVar`), state. **A destructable's:** one `scale`, life %
@@ -580,6 +595,15 @@ further than `REACH` shows in the test
   (`objects.js` `setGhosts`); Q/E turn it, a click a copy (`Paste`'s `turn`:
   offsets, facings and footprints turned around their middle), again and again;
   Esc or another tool lets go; Ctrl+V pastes once, turned as the stamp.
+- **A block of the ground** (`block.rs`, its header has the rules; `Copy`'s
+  area, `editor_do`'s `stamp` with `area` and `parts`): held as the stamp with
+  what's picked on it, drawn as lines on whole cells, as high as it'll be; Q/E
+  turn it by quarters. Put as high as it was, not over what's there; its things
+  where they were on it; what stands there stays. The cliffs around are pulled
+  to within two layers, a ramp cut in half is none. The parts: height, cliffs,
+  texture (with the blight), water, pathing (what was painted, and the
+  boundary). One undo; with no room for the things none of it is put. A cut takes
+  the things, never the ground.
 - **Groups** (`groups.rs`, `GroupEdit`, `Groups`; a landscaper's ask: a building
   of many pieces picked again in a crowded place): the Select tool's panel: New
   of picked, a group's name picks its things, + and − the things picked added
@@ -590,7 +614,7 @@ further than `REACH` shows in the test
   `symmetry`): areas of the grid (the Symmetry tool's drag), each vertical (left
   and right), horizontal (top and bottom) or quad (the four quarters), on or
   off. Mirrored: brush strokes (same stroke), placing (facing mirrored), paste
-  and stamp, deleting with twins (same type within half a cell of the mirror),
+  and stamp (its ground too), deleting with twins (same type within half a cell of the mirror),
   facing and scale sets; one undo. A copy is never mirrored again; a point in
   several areas is mirrored by the last on (⚠ in the panel). Special doodads
   aren't mirrored.

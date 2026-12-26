@@ -145,7 +145,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <link rel="stylesheet" href="${asset('editor.css')}">
 </head><body>
 <div class="bar title-bar"><span id="name" class="name">Opening…</span><span id="meta" class="meta"></span></div>
-<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-action="undo" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-action="redo" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="history-open" class="toggle" data-tip="History" data-action="history" data-more="Every step undo goes back through, by name: a click goes back to before it, or forward again"><i class="fa-solid fa-clock-rotate-left"></i></button><button id="save" class="toggle" data-tip="Save" data-action="save" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-action="testMap" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Palette" data-action="window.tools" data-more="The tool's settings: a brush's size and shape, the textures, the types to place, the regions, cameras, sounds; what's picked; the brushes saved"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-action="window.map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-action="window.triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-action="window.info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-action="window.constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-action="window.skin" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-action="window.objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-action="help" data-more="What does what; the keys, to change"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
+<div class="bar tool-bar"><span class="group"><button id="undo" class="toggle" data-tip="Undo" data-action="undo" disabled><i class="fa-solid fa-rotate-left"></i></button><button id="redo" class="toggle" data-tip="Redo" data-action="redo" disabled><i class="fa-solid fa-rotate-right"></i></button><button id="history-open" class="toggle" data-tip="History" data-action="history" data-more="Every step undo goes back through, by name: a click goes back to before it, or forward again"><i class="fa-solid fa-clock-rotate-left"></i></button><button id="save" class="toggle" data-tip="Save" data-action="save" data-more="The files changed" disabled><i class="fa-solid fa-floppy-disk"></i></button><button id="reload" class="toggle" data-tip="Reload" data-more="Read the map again, the changes not saved dropped"><i class="fa-solid fa-arrows-rotate"></i></button></span><span class="group"><button id="test-map" class="toggle" data-tip="Test map" data-action="testMap" data-more="Saved, built, and the game run with it ([test] in wc3.bni)"><i class="fa-solid fa-play test-map"></i></button></span><span class="group"><button id="tools-open" class="toggle" data-tip="Palette" data-action="window.tools" data-more="The tool's settings: a brush's size and shape, the textures, the types to place, the regions, cameras, sounds; what's to be picked, the groups"><i class="fa-solid fa-paintbrush"></i></button><button id="map-open" class="toggle" data-tip="Map" data-action="window.map" data-more="The map's size, its tiles and their pathing"><i class="fa-solid fa-ruler-combined"></i></button><button id="triggers-open" class="toggle" data-tip="Triggers" data-action="window.triggers" data-more="The map's triggers, in the trigger editor"><i class="fa-solid fa-bolt"></i></button><button id="info-open" class="toggle" data-tip="Info" data-action="window.info" data-more="The map's info: its description, loading screen, options, environment, players and forces"><i class="fa-solid fa-circle-info"></i></button><button id="constants-open" class="toggle" data-tip="Constants" data-action="window.constants" data-more="The gameplay constants: the game's, or the map's own (war3mapMisc.txt)"><i class="fa-solid fa-sliders"></i></button><button id="skin-open" class="toggle" data-tip="Interface" data-action="window.skin" data-more="The game interface: the game's, or the map's own (war3mapSkin.txt)"><i class="fa-solid fa-display"></i></button><button id="objects-open" class="toggle" data-tip="Objects" data-action="window.objects" data-more="The object editor: units, items, destructables, doodads, abilities, buffs, upgrades"><i class="fa-solid fa-cubes"></i></button></span><span id="toggles" class="toggles"></span><label class="hours" data-tip="The time of day"><i class="fa-solid fa-clock"></i><input id="hours" type="range" min="0" max="24" step="0.25"><span id="hours-value"></span></label><span class="spacer"></span><span class="group"><button id="help-open" class="toggle" data-tip="Controls" data-action="help" data-more="What does what; the keys, to change"><i class="fa-solid fa-circle-question"></i></button><button id="donate" class="toggle donate" data-tip="Donate" data-more="Support the work: a monobank jar"><i class="fa-solid fa-heart"></i></button></span></div>
 <div id="tool-strip" class="bar tool-strip"></div>
 <div class="stage"><canvas id="view"></canvas><canvas id="minimap" class="minimap" hidden></canvas><div id="pick-box" class="pick-box" hidden></div><div id="thing-popup" class="thing-popup" hidden>
   <div class="thing-popup-head">
@@ -153,9 +153,18 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <span class="thing-popup-name"><b id="thing-popup-title"></b><span id="thing-popup-about"></span></span>
     <button id="thing-popup-close" class="window-close" data-tip="Close" data-key="Esc"><i class="fa-solid fa-xmark"></i></button>
   </div>
-  <div id="thing-popup-fields" class="thing-popup-fields"></div>
-  <div id="thing-popup-where" class="thing-popup-where"></div>
-  <button id="thing-popup-object"><i class="fa-solid fa-pen-to-square"></i> Object Editor</button>
+  <div class="thing-popup-body">
+    <div id="thing-popup-fields" class="thing-popup-fields"></div>
+    <div id="thing-fields" class="thing-settings"></div>
+    <div id="thing-lists" class="thing-lists"></div>
+    <div id="thing-popup-ground" class="thing-popup-fields" hidden></div>
+    <div id="thing-popup-where" class="thing-popup-where"></div>
+    <div id="thing-popup-used"></div>
+  </div>
+  <div class="thing-popup-foot">
+    <button id="thing-popup-object"><i class="fa-solid fa-pen-to-square"></i> Object Editor</button>
+    <button id="thing-popup-stamp" data-tip="Stamp" data-action="picked.copy" data-more="What's picked held by the mouse: a click puts a copy, again and again; Esc lets it go"><i class="fa-solid fa-stamp"></i> Stamp</button>
+  </div>
 </div>
 <div id="history" class="history" hidden>
   <div class="history-head"><b>History</b><button id="history-close" class="window-close" data-tip="Close"><i class="fa-solid fa-xmark"></i></button></div>
@@ -279,18 +288,18 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <span id="symmetry-hint" class="region-bounds"></span>
   </div>
   <div id="thing-panel" class="region-panel" hidden>
-    <div class="pathing-head">Picked by a click and a box</div>
-    <div id="pick-kinds" class="object-random pick-kinds">
-      <button data-kind="0" data-tip="Doodads" data-more="A click and a box pick doodads (off: they're passed over, what's behind them is picked)"><i class="fa-solid fa-mountain-sun"></i></button>
-      <button data-kind="1" data-tip="Destructables" data-more="A click and a box pick destructables: trees, gates, bridges"><i class="fa-solid fa-tree"></i></button>
-      <button data-kind="2" data-tip="Units" data-more="A click and a box pick units (start locations too)"><i class="fa-solid fa-person"></i></button>
-      <button data-kind="3" data-tip="Items" data-more="A click and a box pick items"><i class="fa-solid fa-gem"></i></button>
+    <div class="pathing-head">What a click and a drag pick</div>
+    <div id="pick-kinds" class="pick-filter">
+      <label data-tip="Terrain" data-more="A drag picks a block of the ground, on whole cells, with what stands on it of the kinds on: copied, stamped, turned by quarters. Off: a drag is a box on the screen, things alone"><i class="fa-solid fa-mountain"></i><span>Terrain</span><span class="pick-count"></span><input type="checkbox" data-kind="4"></label>
+      <label data-tip="Doodads" data-more="A click and a box pick doodads (off: they're passed over, what's behind them is picked)"><i class="fa-solid fa-mountain-sun"></i><span>Doodads</span><span class="pick-count"></span><input type="checkbox" data-kind="0"></label>
+      <label data-tip="Destructables" data-more="A click and a box pick destructables: trees, gates, bridges"><i class="fa-solid fa-tree"></i><span>Destructables</span><span class="pick-count"></span><input type="checkbox" data-kind="1"></label>
+      <label data-tip="Units" data-more="A click and a box pick units (start locations too)"><i class="fa-solid fa-person"></i><span>Units</span><span class="pick-count"></span><input type="checkbox" data-kind="2"></label>
+      <label data-tip="Items" data-more="A click and a box pick items"><i class="fa-solid fa-gem"></i><span>Items</span><span class="pick-count"></span><input type="checkbox" data-kind="3"></label>
     </div>
+    <div class="pathing-head">Picked</div>
+    <div class="picked-row"><span id="thing-hint"></span><button type="button" id="thing-open" data-tip="Its settings" data-action="picked.open" data-more="What's picked, in a window: where it is, its scale, its owner, life, inventory …"><i class="fa-solid fa-sliders"></i> Settings</button></div>
     <div class="pathing-head groups-head"><span>Groups</span><button type="button" id="group-new" data-tip="New Group" data-more="A group of the things picked: picked again by its name, however much stands around them. Kept in groups.bni beside wc3.bni, not in the map"><i class="fa-solid fa-plus"></i> New of picked</button></div>
     <div id="group-list" class="group-list"></div>
-    <span id="thing-hint" class="region-bounds"></span>
-    <div id="thing-fields" class="camera-fields"></div>
-    <div id="thing-lists" class="thing-lists"></div>
   </div>
   <div id="objects-palette" class="objects-palette" hidden>
     <input id="object-search" type="search" placeholder="Search">
@@ -342,8 +351,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Shift + click</dt><dd>Pick one more, or let one of those picked go</dd>
     <dt>Drag</dt><dd>Of nothing picked: a box, what stands in it picked; of the things picked: move them</dd>
     <dt>Shift + drag, from beside them</dt><dd>A box, what's in it added to those picked</dd>
-    <dt>Picked by a click and a box</dt><dd>Doodads, destructables, units, items: each on or off in the Select tool's panel; off, a click passes over them to what's behind</dd>
-    <dt><span data-keys="layer.selection"></span>, <span data-keys="picked.open"></span>, double click</dt><dd>What's picked, in a window: one thing (where, facing, scale, its type in the object editor), or several moved, turned, scaled together by numbers (what's typed is added to each)</dd>
+    <dt>What a click and a drag pick</dt><dd>Terrain, doodads, destructables, units, items: each on or off in the Select tool's panel; off, a click passes over them to what's behind, and those picked are let go</dd>
+    <dt>Drag with Terrain on</dt><dd>A block of the ground, on whole cells, and what stands on it of the kinds on. Copied (<span data-keys="picked.copy"></span>), a stamp: turned by quarters, put as high as it was, the cliffs around pulled to it; a click beside it lets it go</dd>
+    <dt><span data-keys="layer.selection"></span>, <span data-keys="picked.open"></span>, double click</dt><dd>What's picked, in a window: one thing (where, facing, scale, its owner, life, inventory …, its type in the object editor); several, moved, turned, scaled together by numbers (added to each, or set for all: the window's choice); a block of the ground (where, its size, what of it is copied)</dd>
     <dt>Esc</dt><dd>Close this window, or the selection's</dd>
     <dt class="help-part">The things picked</dt><dd class="help-part"></dd>
     <dt>Alt + drag</dt><dd>Turn them after the mouse (with Shift: by 15°)</dd>
@@ -823,6 +833,8 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 editor.played = msg.played
             } else if (msg.type === 'thing') {
                 editor.thing = msg.thing
+            } else if (msg.type === 'area') {
+                editor.area = msg.area
             } else if (msg.type === 'thingPopup') {
                 editor.thingPopup = msg.popup
             } else if (msg.type === 'view') {

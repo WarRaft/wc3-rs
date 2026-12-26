@@ -451,10 +451,15 @@ const EditorProtocol = (() => {
             w.string(name)
             return w.frame(KIND.MAP_FIND)
         },
-        /** Things ({file, index} each) copied (the editor keeps them). */
-        copy(things) {
+        /** Things ({file, index} each) copied (the editor keeps them), with the ground of `area` ({cells: left, bottom, right, top, parts: `block::part`'s bits}), or null. */
+        copy(things, area = null) {
             const w = new Writer()
             writeThings(w, things)
+            w.u8(area ? 1 : 0)
+            if (area) {
+                for (const v of area.cells) w.u32(v >>> 0)
+                w.u8(area.parts)
+            }
             return w.frame(KIND.COPY)
         },
         /** Things moved together by a drag: as far as the ray's point from where its first met the ground; `snap`: by the grid. */

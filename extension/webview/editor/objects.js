@@ -587,16 +587,34 @@ void main() {
         /** How many of the things `keys` (file:index each) are doodads, destructables, units, items. */
         kindsOf(keys) {
             const counts = [0, 0, 0, 0]
-            const seen = new Set()
+            for (const kind of this.kindOf(keys).values()) counts[kind]++
+            return counts
+        }
+
+        /** The kind (as `inside`'s) of each of the things `keys` (`file:index`). */
+        kindOf(keys) {
+            const kinds = new Map()
             for (const data of this.instanceData ?? []) {
                 for (let at = 0; at < data.length; at += INSTANCE) {
                     const key = keyOf(data, at)
-                    if (!keys.has(key) || seen.has(key)) continue
-                    seen.add(key)
-                    counts[data[at + 13] % 4]++
+                    if (keys.has(key)) kinds.set(key, data[at + 13] % 4)
                 }
             }
-            return counts
+            return kinds
+        }
+
+        /** The things standing on the ground of [x0, y0, x1, y1] (cells), as `inside`'s. */
+        within([x0, y0, x1, y1]) {
+            const out = []
+            for (const data of this.instanceData ?? []) {
+                if (data.length && isHelper(data, 0)) continue
+                for (let at = 0; at < data.length; at += INSTANCE) {
+                    const kind = data[at + 13] % 4
+                    if (this.hiddenKinds & (1 << kind) || data[at + 14] >= 0xFFFFFFFF) continue
+                    if (data[at] >= x0 && data[at] <= x1 && data[at + 1] >= y0 && data[at + 1] <= y1) out.push({file: kind < 2 ? 0 : 1, index: data[at + 14], kind})
+                }
+            }
+            return out
         }
 
         /** The things whose place `mvp` puts inside the box of clip space [x0, y0, x1, y1]: (file, index, kind: 0 doodad, 1 destructable, 2 unit, 3 item) each. */

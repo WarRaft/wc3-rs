@@ -82,7 +82,7 @@
             const {right, up} = camera.basis()
             drawnTime = now / 1000
             objects?.draw(mvp, drawnTime, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
-            lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true})
+            lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true, area: true, block: true})
         }
     }
 
@@ -382,7 +382,7 @@
         {part: 'Tools', id: 'tool.cameras', label: 'Cameras', keys: ['M'], run: tool('cameras')},
         {part: 'Tools', id: 'tool.sounds', label: 'Sounds', keys: ['F5'], anywhere: true, run: tool('sounds')},
         {part: 'Tools', id: 'tool.symmetry', label: 'Symmetry', keys: [], run: tool('symmetry')},
-        {part: 'Things picked', id: 'picked.open', label: 'What\'s picked, in a window', keys: ['Enter', 'Num Enter'], run: () => selected && !show.selection ? showSelection(true) : false},
+        {part: 'Things picked', id: 'picked.open', label: 'What\'s picked, in a window', keys: ['Enter', 'Num Enter'], run: () => (selected || area) && !show.selection ? showSelection(true) : false},
         {part: 'Things picked', id: 'picked.left', label: 'Turn by 15° to the left (the stamp too)', keys: ['Q'], repeat: true, run: () => turnKey(Math.PI / 12)},
         {part: 'Things picked', id: 'picked.right', label: 'Turn by 15° to the right (the stamp too)', keys: ['E'], repeat: true, run: () => turnKey(-Math.PI / 12)},
         {part: 'Things picked', id: 'picked.leftQuarter', label: 'Turn by 90° to the left (the stamp too)', keys: ['Shift+Q'], run: () => turnKey(Math.PI / 2)},
@@ -395,8 +395,8 @@
             else if (selected) deletePicked()
             else return false
         }},
-        {part: 'Things picked', id: 'picked.copy', label: 'Copy', keys: ['Ctrl+C'], run: () => brush.tool === 'select' && selected ? copy(false) : false},
-        {part: 'Things picked', id: 'picked.cut', label: 'Cut', keys: ['Ctrl+X'], run: () => brush.tool === 'select' && selected ? copy(true) : false},
+        {part: 'Things picked', id: 'picked.copy', label: 'Copy', keys: ['Ctrl+C'], run: () => brush.tool === 'select' && (selected || area) ? copy(false) : false},
+        {part: 'Things picked', id: 'picked.cut', label: 'Cut', keys: ['Ctrl+X'], run: () => brush.tool === 'select' && (selected || area) ? copy(true) : false},
         {part: 'Things picked', id: 'picked.paste', label: 'Paste', keys: ['Ctrl+V'], run: () => brush.tool === 'select' ? paste(mouse.x, mouse.y, false) : false},
         {part: 'Things picked', id: 'picked.pasteOver', label: 'Paste, doodads on others', keys: ['Ctrl+Shift+V'], run: () => brush.tool === 'select' ? paste(mouse.x, mouse.y, true) : false},
         {part: 'Brush', id: 'brush.smaller', label: 'Smaller', keys: ['-', 'Num -'], repeat: true, run: () => sizeBrush(0, -2)},
@@ -471,7 +471,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructableModels: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructableModels: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, groundParts: 31, typed: 'add', ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -815,8 +815,13 @@
         $('camera-panel').hidden = brush.tool !== 'cameras'
         $('thing-panel').hidden = brush.tool !== 'select'
         $('sound-panel').hidden = brush.tool !== 'sounds'
+        // (What's picked: in its window.)
+        ;(brush.tool === 'select' ? $('thing-popup-used') : tools).append($('used-by'))
         // (Not before the page's state is all declared: its first showing.)
-        if (usedByReady) refreshUsedBy()
+        if (usedByReady) {
+            refreshUsedBy()
+            showArea()
+        }
         for (const b of $('terrain-sizes').children) b.classList.toggle('on', Number(b.dataset.size) === brush.size)
         for (const b of $('brush-shapes').children) b.classList.toggle('on', b.dataset.shape === brush.shape)
         if (document.activeElement !== $('size-num')) $('size-num').value = String(brush.size)
@@ -1538,8 +1543,9 @@
     const mouse = {x: 0, y: 0}
     /** The things picked copied (the editor keeps them) and held by the mouse as a stamp; `cut`: taken away too. */
     function copy(cut) {
-        holdStamp(picks())
-        if (cut) deletePicked()
+        holdStamp(picks(), area && {cells: area, parts: show.groundParts})
+        // (The ground isn't taken away: its things are.)
+        if (cut && selected) deletePicked()
     }
 
     // The stamp brush (as Factorio's blueprints): what's copied (Ctrl+C,
@@ -1548,15 +1554,20 @@
     // copy (as many as wanted), Esc or another tool lets it go. The
     // editor keeps what's copied (`Copy`), a click is a `Paste` turned.
     let stamp = null
-    /** `things` ({file, index} each) copied and held as the stamp. */
-    function holdStamp(things) {
-        if (!things.length) return
-        send(encode.copy(things))
-        const keys = new Set(things.map(t => `${t.file}:${t.index}`))
-        const parts = objects?.instancesOf(keys) ?? []
+    /** `things` ({file, index} each) copied and held as the stamp, with a block of the ground (`encode.copy`'s area). */
+    function holdStamp(things, ground = null) {
+        if (!things.length && !ground) return
+        if (ground && !ground.parts) {
+            $('status').textContent = 'Nothing of the ground is to be copied: pick what in the window of what\'s picked'
+            return
+        }
+        send(encode.copy(things, ground))
+        const parts = objects?.instancesOf(new Set(things.map(t => `${t.file}:${t.index}`))) ?? []
         const own = parts.filter(p => !p.helper)
         const n = own.length || 1
         const centre = [own.reduce((a, p) => a + p.floats[0], 0) / n, own.reduce((a, p) => a + p.floats[1], 0) / n]
+        const block = ground && blockOf(ground)
+        if (block) [centre[0], centre[1]] = block.centre
         // Each as far over the ground as it is now; the doodads off it (their
         // heights fixed) as far from the lowest of them, as `Paste` puts them.
         for (const p of parts) {
@@ -1564,15 +1575,16 @@
             p.fixed = p.floats[13] < 2 && Math.abs(p.over) > 0.5 / 128
         }
         const lowest = parts.filter(p => p.fixed).reduce((a, p) => !a || p.floats[2] < a.floats[2] ? p : a, null)
-        stamp = {parts, lowest, centre, turn: 0, count: things.length}
-        $('status').textContent = `Stamp: ${things.length} things held · click puts a copy · ${keys.shown('picked.left')} / ${keys.shown('picked.right')} turn · Esc lets go`
-        vscode.postMessage({type: 'stamp', stamp: {count: things.length, turn: 0}})
+        stamp = {parts, lowest, centre, turn: 0, count: things.length, block}
+        $('status').textContent = `Stamp: ${[block && `${block.w} × ${block.h} cells of ground`, things.length && `${things.length} ${things.length > 1 ? 'things' : 'thing'}`].filter(Boolean).join(', ')} held · click puts a copy · ${keys.shown('picked.left')} / ${keys.shown('picked.right')} turn · Esc lets go`
+        vscode.postMessage({type: 'stamp', stamp: {count: things.length, turn: 0, ground: block && [block.w, block.h]}})
         showStamp()
     }
     function dropStamp() {
         if (!stamp) return
         stamp = null
         objects?.setGhosts(null)
+        lines?.set('block', new Float32Array())
         $('status').textContent = ''
         vscode.postMessage({type: 'stamp', stamp: null})
     }
@@ -1580,7 +1592,8 @@
     function showStamp() {
         if (!stamp || !objects || !terrain?.ready) return
         const {origin, dir} = rayAt(mouse.x, mouse.y)
-        const p = terrain.groundHit(origin, dir)
+        let p = terrain.groundHit(origin, dir)
+        if (stamp.block) p = showBlock(p)
         if (!p) {
             objects.setGhosts(null)
             return
@@ -1592,11 +1605,12 @@
             return [p[0] + dx * cos - dy * sin, p[1] + dx * sin + dy * cos]
         }
         const low = stamp.lowest
-        const by = low ? terrain.heightAt(...at(low.floats)) + low.over - low.floats[2] : 0
+        const by = low ? (terrain.heightAt(...at(low.floats)) ?? 0) + low.over - low.floats[2] : 0
         for (const part of stamp.parts) {
             const f = part.floats.slice()
             ;[f[0], f[1]] = at(f)
-            f[2] = part.fixed ? f[2] + by : terrain.heightAt(f[0], f[1]) + part.over
+            // (On ground put as high as it was: as high.)
+            if (!stamp.block?.high) f[2] = part.fixed ? f[2] + by : (terrain.heightAt(f[0], f[1]) ?? 0) + part.over
             f[3] += stamp.turn
             f[15] = 1
             const list = ghosts.get(part.model) ?? []
@@ -1605,10 +1619,67 @@
         }
         objects.setGhosts(new Map([...ghosts].map(([m, list]) => [m, new Float32Array(list)])))
     }
-    /** The stamp turned by `angle` (radians). */
+    /**
+     * A box's lines on the ground: its sides, each cell's too unless it's too
+     * large; `z` a place's height, `colour` of the sides.
+     */
+    function groundLines([l, b, r, t], colour, z, inner = false) {
+        const pts = []
+        const edge = (x0, y0, x1, y1, c, n) => {
+            for (let k = 0; k < n; k++) {
+                const [ax, ay] = [x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]
+                const [bx, by] = [x0 + (x1 - x0) * (k + 1) / n, y0 + (y1 - y0) * (k + 1) / n]
+                pts.push(ax, ay, z(ax, ay), ...c, 1, bx, by, z(bx, by), ...c, 1)
+            }
+        }
+        const [w, h] = [r - l, t - b]
+        if (inner && w * h <= 4096) {
+            const dim = colour.map(c => c * 0.6)
+            for (let x = l + 1; x < r; x++) edge(x, b, x, t, dim, h)
+            for (let y = b + 1; y < t; y++) edge(l, y, r, y, dim, w)
+        }
+        // (A line is a pixel wide: several beside each other.)
+        for (const by of [-0.03, -0.015, 0, 0.015, 0.03]) {
+            edge(l, b + by, r, b + by, colour, w * 2), edge(r + by, b, r + by, t, colour, h * 2), edge(r, t + by, l, t + by, colour, w * 2), edge(l + by, t, l + by, b, colour, h * 2)
+        }
+        return new Float32Array(pts)
+    }
+    const overGround = (x, y) => (terrain.heightAt(x, y) ?? 0) + 0.08
+    /** The ground held as the stamp: its size, its middle, whether it's put as high as it is (`high`), its heights then. */
+    function blockOf({cells: [l, b, r, t], parts}) {
+        const [w, h] = [r - l, t - b]
+        const heights = []
+        for (let y = 0; y <= 2 * h; y++) for (let x = 0; x <= 2 * w; x++) heights.push(terrain.heightAt(l + x / 2, b + y / 2) ?? 0)
+        // (Its heights and its cliffs both: else it's partly as what's there.)
+        return {w, h, centre: [l + w / 2, b + h / 2], heights, high: (parts & 3) === 3}
+    }
+    /** The stamp's ground drawn as lines where a click at `p` would put it (`block.rs` `Block::corner`); its middle there. */
+    function showBlock(p) {
+        const {w, h, heights, high} = stamp.block
+        if (!p) {
+            lines?.set('block', new Float32Array())
+            return null
+        }
+        const quarter = Math.round(stamp.turn / (Math.PI / 2))
+        const [sin, cos] = [Math.round(Math.sin(quarter * Math.PI / 2)), Math.round(Math.cos(quarter * Math.PI / 2))]
+        const [tw, th] = quarter % 2 ? [h, w] : [w, h]
+        const [l, b] = [Math.round(p[0] - tw / 2), Math.round(p[1] - th / 2)]
+        const middle = [l + tw / 2, b + th / 2]
+        const z = (x, y) => {
+            if (!high) return overGround(x, y)
+            const [dx, dy] = [x - middle[0], y - middle[1]]
+            const [sx, sy] = [dx * cos + dy * sin + w / 2, dy * cos - dx * sin + h / 2]
+            const at = (v, most) => Math.max(0, Math.min(2 * most, Math.round(v * 2)))
+            return heights[at(sy, h) * (2 * w + 1) + at(sx, w)] + 0.08
+        }
+        lines?.set('block', groundLines([l, b, l + tw, b + th], [1, 0.85, 0.3], z, true))
+        return middle
+    }
+    /** The stamp turned by `angle` (radians); with ground, by quarters. */
     function turnStamp(angle) {
+        if (stamp.block) angle = Math.sign(angle) * Math.PI / 2
         stamp.turn = (stamp.turn + angle) % (2 * Math.PI)
-        vscode.postMessage({type: 'stamp', stamp: {count: stamp.count, turn: stamp.turn}})
+        vscode.postMessage({type: 'stamp', stamp: {count: stamp.count, turn: stamp.turn, ground: stamp.block && [stamp.block.w, stamp.block.h]}})
         showStamp()
     }
     /** A copy of the stamp put where the mouse is at (x, y), turned as it is. */
@@ -1824,8 +1895,12 @@
     let pickAdds = false
     /** The things picked: the one whose fields show, then the others. */
     const picks = () => selected ? [selected, ...group] : []
-    /** `list` picked ({file, index} each), the first the one whose fields show. */
-    function pickThings(list) {
+    /** The ground picked (the filter's Terrain on): its corners of the grid, left, bottom, right, top; or null. */
+    let area = null
+    /** `list` picked ({file, index} each), the first the one whose fields show, with the ground `ground`. */
+    function pickThings(list, ground = null) {
+        area = ground
+        showArea()
         selected = list[0] ?? null
         group = list.slice(1)
         objects?.setGroup(new Set(group.map(t => `${t.file}:${t.index}`)))
@@ -1841,18 +1916,65 @@
     }
     const pickNone = () => pickThings([])
 
-    // What a click and a box pick: doodads, destructables, units, items
-    // (`show.pickKinds`, a bit each), kept with the view.
+    // The filter of what a click and a drag pick: doodads, destructables,
+    // units, items, the ground (`show.pickKinds`, a bit each), kept with the
+    // view. What's turned off is let go of what's picked.
+    const GROUND = 4
+    const pickKindRows = [...$('pick-kinds').querySelectorAll('input')]
+    const picksGround = () => !!(show.pickKinds & (1 << GROUND))
     function showPickKinds() {
-        for (const b of $('pick-kinds').children) b.classList.toggle('on', !!(show.pickKinds & (1 << Number(b.dataset.kind))))
-    }
-    for (const b of $('pick-kinds').children) {
-        b.onclick = () => {
-            show.pickKinds ^= 1 << Number(b.dataset.kind)
-            showPickKinds()
-            applyShow()
+        const counts = selected ? countsPicked() : [0, 0, 0, 0]
+        counts[GROUND] = area ? (area[2] - area[0]) * (area[3] - area[1]) : 0
+        for (const input of pickKindRows) {
+            const kind = Number(input.dataset.kind)
+            input.checked = !!(show.pickKinds & (1 << kind))
+            input.parentElement.querySelector('.pick-count').textContent = counts[kind] ? `${counts[kind]}${kind === GROUND ? ' cells' : ''}` : ''
         }
     }
+    function setPickKinds(kinds) {
+        show.pickKinds = kinds
+        applyShow()
+        const all = picks()
+        const of = objects?.kindOf(new Set(all.map(t => `${t.file}:${t.index}`))) ?? new Map()
+        const kept = all.filter(t => kinds & (1 << of.get(`${t.file}:${t.index}`)))
+        if (kept.length < all.length || (area && !picksGround())) pickThings(kept, picksGround() ? area : null)
+        else showPickKinds()
+    }
+    for (const input of pickKindRows) input.onchange = () => setPickKinds(show.pickKinds ^ (1 << Number(input.dataset.kind)))
+    /** The ground picked drawn on it (the Select tool), said. */
+    function showArea() {
+        const on = area && brush.tool === 'select' && terrain?.terrain
+        lines?.set('area', on ? groundLines(area, [0.35, 1, 0.45], overGround, true) : new Float32Array())
+        vscode.postMessage({type: 'area', area})
+    }
+    /** The corners [l, b, r, t] on the map, a cell at least; null: none of it is. */
+    function onMap([l, b, r, t]) {
+        const {width, height} = terrain.terrain
+        const at = (v, most) => Math.max(0, Math.min(most - 1, Math.round(v)))
+        const cells = [at(l, width), at(b, height), at(r, width), at(t, height)]
+        return cells[2] > cells[0] && cells[3] > cells[1] ? cells : null
+    }
+    /** The cells a drag over the ground from `a` to `b` goes over. */
+    const cellsOver = (a, b) => onMap([Math.floor(Math.min(a[0], b[0])), Math.floor(Math.min(a[1], b[1])), Math.ceil(Math.max(a[0], b[0])), Math.ceil(Math.max(a[1], b[1]))])
+    /** The ground `cells` picked and what stands on it of the kinds the filter lets through; `adds`: with the things picked. */
+    function pickGround(cells, adds) {
+        const had = adds ? picks() : []
+        const seen = new Set(had.map(t => `${t.file}:${t.index}`))
+        const there = (objects?.within(cells) ?? []).filter(t => show.pickKinds & shownKinds() & (1 << t.kind) && !seen.has(`${t.file}:${t.index}`)).map(({file, index}) => ({file, index}))
+        const all = [...had, ...there]
+        pickThings(all, cells)
+        $('status').textContent = `${saidGround()} picked${all.length ? `, ${all.length} ${all.length > 1 ? 'things' : 'thing'}` : ''}`
+        vscode.postMessage({type: 'picked', text: $('status').textContent})
+    }
+    const saidGround = () => `Ground, ${area[2] - area[0]} × ${area[3] - area[1]} cells`
+    /** The panel's line of what's picked. */
+    function showPicked() {
+        const all = picks()
+        $('thing-hint').textContent = [area && saidGround(), all.length > 1 ? kindsPicked() : all.length && ($('thing-popup-title').dataset.thing || '1 thing')].filter(Boolean).join(' · ') || (picksGround() ? 'Click a thing, or drag over the ground' : 'Click a thing, or drag a box')
+        $('thing-open').hidden = !all.length && !area
+        showPickKinds()
+    }
+    $('thing-open').onclick = () => showSelection(true)
 
     // Groups of things (the editor's, `groups.bni` beside wc3.bni): a new
     // one of those picked; each picked again by its name (Select), the
@@ -1947,7 +2069,6 @@
         if (!groups.length) list.append(Object.assign(document.createElement('span'), {className: 'region-bounds', textContent: 'None: pick things (a box, Shift and a click), then New of picked'}))
     }
     $('group-new').onclick = () => groupNew()
-    showPickKinds()
     showGroups()
     let objectEntries = []
     /** The rows of a long list shown: the rest by a search. */
@@ -2137,8 +2258,9 @@
             canvas.style.cursor = 'grabbing'
             return
         }
-        if (!selected || (e.shiftKey && !overPicked(...inView(e)))) {
-            boxDrag = {x: e.clientX, y: e.clientY, adds: e.shiftKey, moved: false}
+        if (!selected || ((e.shiftKey || picksGround()) && !overPicked(...inView(e)))) {
+            const {origin, dir} = rayAt(e.clientX, e.clientY)
+            boxDrag = {x: e.clientX, y: e.clientY, adds: e.shiftKey, moved: false, ground: picksGround() ? terrain.groundHit(origin, dir) : null}
             return
         }
         // Dragged from where the mouse went down: the things as far as it goes.
@@ -2375,6 +2497,15 @@
         if (boxDrag) {
             if (Math.abs(e.clientX - boxDrag.x) + Math.abs(e.clientY - boxDrag.y) < 4 && !boxDrag.moved) return
             boxDrag.moved = true
+            if (boxDrag.ground) {
+                // Over the ground: its cells.
+                const {origin, dir} = rayAt(e.clientX, e.clientY)
+                const to = terrain.groundHit(origin, dir)
+                if (to) boxDrag.cells = cellsOver(boxDrag.ground, to)
+                lines?.set('area', boxDrag.cells ? groundLines(boxDrag.cells, [0.35, 1, 0.45], overGround, true) : new Float32Array())
+                if (boxDrag.cells) $('status').textContent = `${boxDrag.cells[2] - boxDrag.cells[0]} × ${boxDrag.cells[3] - boxDrag.cells[1]} cells`
+                return
+            }
             const r = canvas.getBoundingClientRect()
             const b = $('pick-box')
             b.hidden = false
@@ -2404,6 +2535,11 @@
         $('pick-box').hidden = true
         if (!d.moved) return
         suppressClick = true
+        if (d.ground) {
+            if (d.cells) pickGround(d.cells, d.adds)
+            else showArea()
+            return
+        }
         const r = canvas.getBoundingClientRect()
         const clip = (x, y) => [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2]
         const [ax, ay] = clip(d.x, d.y)
@@ -2419,7 +2555,7 @@
         const had = adds ? picks() : []
         const key = t => `${t.file}:${t.index}`
         const seen = new Set(had.map(key))
-        pickThings([...had, ...inside.filter(t => !seen.has(key(t)))])
+        pickThings([...had, ...inside.filter(t => !seen.has(key(t)))], adds ? area : null)
         vscode.postMessage({type: 'picked', text: $('status').textContent})
     }
     window.addEventListener('mouseup', () => {
@@ -2439,37 +2575,33 @@
         }
     }, true)
 
-    // The thing picked's fields (the Select tool): those it has, as the
-    // editor says (`thing`, asked when it's picked and after every edit),
-    // each set as it's typed (in its range) by `ThingSet`.
+    // The thing picked's fields: those it has, as the editor says (`thing`,
+    // asked when it's picked and after every edit), each set as it's typed
+    // (in its range) by `ThingSet`: where it is, its facing and scale by the
+    // window's own (`popupInput`), the rest its settings (`SETTINGS`). `none`:
+    // the value that means it has none of its own, shown empty, and what it
+    // is then.
     let thing = null
     const PLAYERS = [...[...Array(24).keys()].map(p => [p, `Player ${p + 1}`]), [24, 'Neutral Hostile'], [25, 'Neutral Victim'], [26, 'Neutral Extra'], [27, 'Neutral Passive']]
-    const THING_FIELDS = [
-        {field: 'x', label: 'X', step: 16},
-        {field: 'y', label: 'Y', step: 16},
-        {field: 'z', label: 'Z', step: 16},
-        {field: 'facing', label: 'Facing', step: 15},
-        {field: 'scale', label: 'Scale', step: 0.1},
-        {field: 'scale_x', label: 'Scale X', step: 0.1},
-        {field: 'scale_y', label: 'Scale Y', step: 0.1},
-        {field: 'scale_z', label: 'Scale Z', step: 0.1},
+    const STEPS = {x: 16, y: 16, z: 16, facing: 15, scale: 0.1, scale_x: 0.1, scale_y: 0.1, scale_z: 0.1}
+    const SETTINGS = [
+        {field: 'player', label: 'Owner', options: PLAYERS},
+        {field: 'color', label: 'Colour', options: [[-1, 'Its owner\'s'], ...PLAYERS.slice(0, 24).map(([p, name]) => [p, `${name}'s`])]},
         {field: 'variation', label: 'Variation', step: 1},
         {field: 'state', label: 'State', options: [[2, 'Normal'], [1, 'Visible, walkable'], [0, 'Invisible, walkable']]},
-        {field: 'life', label: 'Life %', step: 5},
-        {field: 'player', label: 'Owner', options: PLAYERS},
-        {field: 'hp', label: 'Hit points % (-1 its type\'s)', step: 5},
-        {field: 'mana', label: 'Mana (-1 its type\'s)', step: 10},
+        {field: 'life', label: 'Life, %', step: 5},
+        {field: 'hp', label: 'Hit points, %', step: 5, none: [-1, 'its type\'s']},
+        {field: 'mana', label: 'Mana', step: 10, none: [-1, 'its type\'s']},
         {field: 'level', label: 'Level', step: 1},
-        {field: 'strength', label: 'Strength (0 its type\'s)', step: 1},
-        {field: 'agility', label: 'Agility (0 its type\'s)', step: 1},
-        {field: 'intelligence', label: 'Intelligence (0 its type\'s)', step: 1},
+        {field: 'strength', label: 'Strength', step: 1, none: [0, 'its type\'s']},
+        {field: 'agility', label: 'Agility', step: 1, none: [0, 'its type\'s']},
+        {field: 'intelligence', label: 'Intelligence', step: 1, none: [0, 'its type\'s']},
         {field: 'gold', label: 'Gold', step: 500},
-        {field: 'target_acquisition', label: 'Acquisition (-1 normal, -2 camp)', step: 50},
-        {field: 'color', label: 'Colour (-1 its owner\'s)', step: 1},
-        {field: 'item_table', label: 'Item table (-1 none)', step: 1},
+        {field: 'target_acquisition', label: 'Acquisition range', step: 50, none: [-1, 'normal'], more: 'Empty: as its type is. -2: a camp\'s'},
+        {field: 'item_table', label: 'Item table', step: 1, none: [-1, 'none'], more: 'What it drops by a table of the map\'s, by its number'},
     ]
     // The heights of the doodads picked given up: on the ground again, up
-    // and down with it (`fixed_z` 0). One in the panel, one in the window.
+    // and down with it (`fixed_z` 0).
     const groundButtons = []
     function groundButton() {
         const button = Object.assign(document.createElement('button'), {type: 'button', className: 'thing-popup-link thing-ground'})
@@ -2489,13 +2621,15 @@
         const things = picks().filter(t => t.file === 0)
         if (things.length) send(encode.thingSet(things, 'fixed_z', 0))
     }
-    for (const f of THING_FIELDS) {
-        f.row = Object.assign(document.createElement('label'), {className: 'camera-field', textContent: f.label + ' ', hidden: true})
+    for (const f of SETTINGS) {
+        f.row = Object.assign(document.createElement('label'), {className: 'thing-setting', hidden: true})
+        f.row.append(Object.assign(document.createElement('span'), {textContent: f.label}))
+        if (f.more) Object.assign(f.row.dataset, {tip: f.label, more: f.more})
         if (f.options) {
             f.input = document.createElement('select')
             f.input.append(...f.options.map(([v, text]) => Object.assign(document.createElement('option'), {value: v, textContent: text})))
         } else {
-            f.input = Object.assign(document.createElement('input'), {type: 'number', step: f.step})
+            f.input = Object.assign(document.createElement('input'), {type: 'number', step: f.step, placeholder: f.none?.[1] ?? ''})
         }
         f.input.dataset.field = f.field
         let timer = 0
@@ -2503,12 +2637,11 @@
             clearTimeout(timer)
             // All those picked.
             const things = picks()
-            const v = Number(f.input.value)
-            if (!things.length || f.input.value === '' || !Number.isFinite(v)) return
+            const v = f.input.value === '' ? f.none?.[0] : Number(f.input.value)
+            if (!things.length || v === undefined || !Number.isFinite(v)) return
             timer = setTimeout(() => send(encode.thingSet(things, f.field, v)), 250)
         }
         f.row.append(f.input)
-        if (f.field === 'z') f.row.append(groundButton())
         $('thing-fields').append(f.row)
     }
     function askThing() {
@@ -2518,27 +2651,23 @@
     function showThing() {
         const t = thing && selected && thing.file === selected.file && thing.index === selected.index ? thing : null
         $('thing-panel').hidden = brush.tool !== 'select'
-        // (Their places are each their own: moved together in the window over them.)
-        $('thing-hint').hidden = !!t && !group.length
-        $('thing-hint').textContent = group.length ? `${picks().length} picked: a value set here is set for all of them` : 'Click a thing placed'
         const values = new Map(t?.fields ?? [])
         const [doodads, destructables] = t && group.length ? countsPicked() : [0, 0]
-        for (const f of THING_FIELDS) {
-            // Of several: the first's, and the scales of the others' kind.
-            const others = f.field === 'scale' ? destructables : f.field.startsWith('scale_') ? doodads : 0
-            f.row.hidden = (!values.has(f.field) && !others) || (group.length > 0 && (f.field === 'x' || f.field === 'y'))
-            if (!values.has(f.field) && others && document.activeElement !== f.input) f.input.value = ''
-            if (!values.has(f.field) || document.activeElement === f.input) continue
+        for (const f of SETTINGS) {
+            f.row.hidden = !values.has(f.field)
+            if (f.row.hidden || document.activeElement === f.input) continue
             const v = Math.round(values.get(f.field) * 100) / 100
             if (f.options && ![...f.input.options].some(o => Number(o.value) === v)) {
                 f.input.append(Object.assign(document.createElement('option'), {value: v, textContent: String(v)}))
             }
-            f.input.value = String(v)
+            f.input.value = f.none?.[0] === v ? '' : String(v)
         }
+        $('thing-fields').hidden = SETTINGS.every(f => f.row.hidden)
         // (Of several, any may be off it.)
         for (const b of groundButtons) b.disabled = group.length ? !(doodads + destructables) : values.get('fixed_z') !== 1
         showThingLists(t)
         fillThingPopup()
+        showPicked()
         usedBy(brush.tool === 'select' ? t?.texts.find(([k]) => k === 'script_name')?.[1] : undefined)
         vscode.postMessage({type: 'thing', thing: t})
     }
@@ -2560,10 +2689,12 @@
     }
 
     // The selection's window, one (its button, I, a double click on a
-    // thing; `show.selection`): what's picked. One thing: where it stands
-    // (its fields set as they're typed, as the panel's) and its type in the
-    // object editor. Several: zeros, what's typed is added to where each is
-    // (`GroupShift`), zeros again once it's entered. None: it says so.
+    // thing; `show.selection`): the settings of what's picked, all of them
+    // here. One thing: where it stands, its settings, its lists, its type in
+    // the object editor. Several: what's typed is added to where each is
+    // (`GroupShift`: zeros, zeros again once it's entered), or set for all
+    // (`show.typed`); the settings are set for all. The ground: where, its
+    // size, what of it is copied. None: it says so.
     const popupFields = []
     /** Whether a scale typed is all three's. */
     let scaleLinked = true
@@ -2573,11 +2704,11 @@
         return e
     }
     function popupInput(name, mark) {
-        const input = el('input', {type: 'number', step: THING_FIELDS.find(t => t.field === name).step})
+        const input = el('input', {type: 'number', step: STEPS[name]})
         const grip = el('span', {textContent: mark})
         grip.dataset.tip = 'Drag: more to the right, less to the left (Shift: ten times as fast)'
         grip.onmousedown = e => {
-            if (e.button !== 0 || !selected) return
+            if (e.button !== 0 || !selected || setsAll()) return
             e.preventDefault()
             endShift()
             document.activeElement?.blur()
@@ -2588,16 +2719,16 @@
         const box = el('label', {className: 'thing-popup-input'}, grip, input)
         let timer = 0
         input.oninput = () => {
-            if (group.length) {
+            if (group.length && !setsAll()) {
                 typeShift(name, input)
                 return
             }
             clearTimeout(timer)
-            const at = selected
+            const at = picks()
             const v = Number(input.value)
-            if (!at || input.value === '' || !Number.isFinite(v)) return
+            if (!at.length || input.value === '' || !Number.isFinite(v)) return
             const field = scaleLinked && name.startsWith('scale_') ? 'scale_xyz' : name
-            timer = setTimeout(() => send(encode.thingSet([at], field, v)), 250)
+            timer = setTimeout(() => send(encode.thingSet(at, field, v)), 250)
         }
         input.onblur = endShift
         input.onkeydown = e => {
@@ -2608,6 +2739,8 @@
         popupFields.push({name, box, input})
         return box
     }
+    /** Several picked, what's typed set for all (their places are each their own: not those). */
+    const setsAll = () => group.length > 0 && show.typed === 'set'
     // A field's mark (X, Y ...) dragged: its value more to the right, less to
     // the left, live; one undo a drag.
     let scrub = null
@@ -2704,6 +2837,13 @@
         show.around = around
         applyShow()
     }}))
+    const typedButtons = [['add', 'Added to each'], ['set', 'Set for all']].map(([typed, textContent]) => el('button', {textContent, onclick: () => {
+        endShift()
+        show.typed = typed
+        applyShow()
+    }}))
+    const typedRow = popupRow('What\'s typed is', el('div', {className: 'thing-popup-choice'}, ...typedButtons))
+    $('thing-popup-fields').prepend(typedRow)
     const aroundRow = popupRow('Turn and scale around', el('div', {className: 'thing-popup-choice'}, ...aroundButtons))
     const facingRow = popupRow('Facing', facingBox, dial)
     const scaleLink = el('button', {className: 'thing-popup-link'}, el('i'))
@@ -2720,6 +2860,54 @@
     const scaleRow = popupRow('Scale', popupInput('scale_x', 'X'), popupInput('scale_y', 'Y'), popupInput('scale_z', 'Z'), scaleLink)
     // A destructable's: the game scales it all three ways alike.
     const oneScaleRow = popupRow('Scale', popupInput('scale', '×'))
+    // The ground picked: where (its left and bottom corners, cells), its size,
+    // which parts of it are copied (`block::part`'s bits).
+    const groundInputs = [['X', 0], ['Y', 1], ['Width', 2], ['Height', 3]].map(([mark, k]) => {
+        const input = el('input', {type: 'number', step: 1, min: k < 2 ? 0 : 1})
+        input.oninput = () => {
+            const v = Math.round(Number(input.value))
+            if (!area || input.value === '' || !Number.isFinite(v)) return
+            const [l, b, r, t] = area
+            // (Moved, it's as large; what stood on it stays picked.)
+            const cells = onMap([[v, b, v + r - l, t], [l, v, r, v + t - b], [l, b, l + v, t], [l, b, r, b + v]][k])
+            if (!cells) return
+            area = cells
+            showArea()
+            fillThingPopup()
+            showPicked()
+        }
+        return {input, box: el('label', {className: 'thing-popup-input'}, el('span', {textContent: mark, className: 'still'}), input)}
+    })
+    const groundRow = (label, ...inside) => {
+        $('thing-popup-ground').append(el('div', {className: 'thing-popup-row'}, el('span', {className: 'thing-popup-label', textContent: label}), ...inside))
+    }
+    groundRow('Ground, in cells', el('div', {className: 'thing-popup-inputs'}, ...groundInputs.slice(0, 2).map(g => g.box)), el('div', {className: 'thing-popup-inputs'}, ...groundInputs.slice(2).map(g => g.box)))
+    const GROUND_PARTS = [
+        ['Height', 'The heights the brushes raise and lower; as high as it was, wherever it\'s put'],
+        ['Cliffs', 'The cliff levels, the ramps, the cliffs\' types; the cliffs around pulled to within two levels'],
+        ['Texture', 'The ground\'s textures, each cell\'s variation, the blight'],
+        ['Water', 'Where there\'s water, and its level'],
+        ['Pathing', 'What was painted of the pathing, and the boundary'],
+    ].map(([name, more], bit) => {
+        const input = el('input', {type: 'checkbox', onchange: () => {
+            show.groundParts ^= 1 << bit
+            applyShow()
+        }})
+        const row = el('label', {className: 'thing-part'}, el('span', {textContent: name}), input)
+        Object.assign(row.dataset, {tip: name, more})
+        return {row, input}
+    })
+    groundRow('Copied with it', el('div', {className: 'thing-parts'}, ...GROUND_PARTS.map(p => p.row)))
+    function fillGround() {
+        $('thing-popup-ground').hidden = !area
+        if (!area) return
+        const [l, b, r, t] = area
+        ;[l, b, r - l, t - b].forEach((v, k) => {
+            if (document.activeElement !== groundInputs[k].input) groundInputs[k].input.value = String(v)
+        })
+        GROUND_PARTS.forEach((p, bit) => { p.input.checked = !!(show.groundParts & (1 << bit)) })
+    }
+    $('thing-popup-stamp').onclick = () => copy(false)
     /** What the window showed last (its file:index, all of several): another's scales say whether they're linked. */
     let popupOf = null
     let popupWanted = null
@@ -2772,7 +2960,7 @@
     function sayThingPopup() {
         const box = $('thing-popup')
         const fields = Object.fromEntries(popupFields.filter(f => !f.box.hidden).map(f => [f.name, Number(f.input.value)]))
-        vscode.postMessage({type: 'thingPopup', popup: {open: !box.hidden, title: $('thing-popup-title').textContent, about: $('thing-popup-about').textContent, where: $('thing-popup-where').textContent, object: $('thing-popup-object').dataset.type, disabled: $('thing-popup-object').disabled, fields}})
+        vscode.postMessage({type: 'thingPopup', popup: {open: !box.hidden, title: $('thing-popup-title').textContent, about: $('thing-popup-about').textContent, where: $('thing-popup-where').textContent, ground: area && {cells: area, parts: show.groundParts}, settings: Object.fromEntries(SETTINGS.filter(f => !f.row.hidden).map(f => [f.field, f.input.value])), lists: [...$('thing-lists').querySelectorAll('.thing-head')].map(h => h.textContent), object: $('thing-popup-object').dataset.type, disabled: $('thing-popup-object').disabled, fields}})
     }
     /** Its type's icon (the palette's), or a picture of its kind. */
     function popupIcon(type, list) {
@@ -2785,12 +2973,12 @@
         const has = !!icons.cache.get(box.dataset.key)
         canvas.hidden = !has
         glyph.hidden = has
-        glyph.className = `fa-solid ${group.length ? 'fa-object-group' : !selected ? 'fa-arrow-pointer' : pictures[kind] ?? 'fa-location-dot'}`
+        glyph.className = `fa-solid ${area && !selected ? 'fa-mountain' : group.length ? 'fa-object-group' : !selected ? 'fa-arrow-pointer' : pictures[kind] ?? 'fa-location-dot'}`
         if (has) paintIcon(box)
     }
-    /** How many of each kind are picked: `8 doodads · 1 unit`. */
     /** How many doodads, destructables, units and items are picked. */
     const countsPicked = () => objects?.kindsOf(new Set(picks().map(t => `${t.file}:${t.index}`))) ?? [0, 0, 0, 0]
+    /** How many of each kind are picked: `8 doodads · 1 unit`. */
     function kindsPicked() {
         const counts = countsPicked()
         return ['doodad', 'destructable', 'unit', 'item'].map((k, i) => counts[i] && `${counts[i]} ${k}${counts[i] > 1 ? 's' : ''}`).filter(Boolean).join(' · ')
@@ -2802,62 +2990,87 @@
             popupOf = key
             scaleLinked = true
             showLink()
-            $('thing-popup-title').textContent = all.length ? `${all.length} things picked` : 'Nothing picked'
-            $('thing-popup-about').textContent = all.length ? kindsPicked() : 'With the Select tool: click a thing, or drag a box around several'
         }
+        // (The ground's size is typed here.)
+        $('thing-popup-title').textContent = all.length ? `${all.length} things picked` : area ? saidGround() : 'Nothing picked'
+        $('thing-popup-title').dataset.thing = ''
+        $('thing-popup-about').textContent = all.length ? [area && saidGround(), kindsPicked()].filter(Boolean).join(' · ') : area ? 'Nothing on it is picked' : 'With the Select tool: click a thing, or drag a box around several'
         $('thing-popup-where').replaceChildren()
         popupIcon()
         const [doodads, destructables] = countsPicked()
+        const set = setsAll()
+        const first = new Map(set && thing && thing.file === selected.file && thing.index === selected.index ? thing.fields : [])
         for (const f of popupFields) {
             const of = f.name === 'z' ? doodads + destructables : f.name === 'scale' ? destructables : f.name.startsWith('scale_') ? doodads : 1
-            f.box.hidden = !all.length || !of
+            f.box.hidden = !all.length || !of || (set && (f.name === 'x' || f.name === 'y'))
+            if (set) {
+                // The first's; of the others' kind: none said.
+                if (document.activeElement !== f.input) f.input.value = first.has(f.name) ? String(Math.round(first.get(f.name) * 100) / 100) : ''
+                continue
+            }
             const v = f.name === 'facing' && turn ? Math.round(turn.told * 18000 / Math.PI) / 100 : still(f.name)
             if (!shift && !scrub) f.input.value = String(v)
         }
         $('thing-popup-fields').hidden = !all.length
+        positionRow.hidden = set && !(doodads + destructables)
         scaleRow.hidden = !doodads
         oneScaleRow.hidden = !destructables
+        dial.hidden = set
         dial.firstChild.style.transform = `rotate(${-(turn?.told ?? 0)}rad)`
         const button = $('thing-popup-object')
         button.hidden = true
         button.dataset.type = ''
     }
     function fillThingPopup() {
+        fillGround()
         if ($('thing-popup').hidden) {
+            if (!group.length && selected) nameThing()
             sayThingPopup()
             return
         }
         // Another pick: what was typed is of the things before.
         if (shift && shift.things.map(t => `${t.file}:${t.index}`).join() !== picks().map(t => `${t.file}:${t.index}`).join()) return endShift()
-        for (const [row, one, several] of [[positionRow, 'Position', 'Move by'], [facingRow, 'Facing', 'Turn by'], [scaleRow, 'Scale', countsPicked()[1] ? 'Doodads: scale times' : 'Scale times'], [oneScaleRow, 'Scale', countsPicked()[0] ? 'Destructables: scale times' : 'Scale times']]) row.firstChild.textContent = group.length ? several : one
-        aroundRow.hidden = !group.length
+        const [doodads, destructables] = countsPicked()
+        const all = setsAll()
+        const scaled = (kind, both) => `${both ? `${kind}: scale` : 'Scale'}${all ? '' : ' times'}`
+        for (const [row, one, several] of [[positionRow, 'Position', all ? 'Height' : 'Move by'], [facingRow, 'Facing', all ? 'Facing' : 'Turn by'], [scaleRow, 'Scale', scaled('Doodads', destructables)], [oneScaleRow, 'Scale', scaled('Destructables', doodads)]]) row.firstChild.textContent = group.length ? several : one
+        typedRow.hidden = !group.length
+        typedButtons.forEach((b, i) => b.classList.toggle('on', (show.typed === 'set') === !!i))
+        aroundRow.hidden = !group.length || all
+        $('thing-popup-stamp').parentElement.hidden = !selected && !area
         aroundButtons.forEach((b, i) => b.classList.toggle('on', show.around === !i))
         if (group.length || !selected) fillSeveral(picks())
         else if (!fillOne()) return
         placeSelection()
         sayThingPopup()
     }
-    /** The one thing's; false: its fields aren't here yet. */
-    function fillOne() {
+    /** The one thing's words: its name (id), what it is or whose, where, its file's number, the regions over it; null: its fields aren't here yet. */
+    function nameThing() {
         const t = thing && thing.file === selected.file && thing.index === selected.index ? thing : null
-        if (!t) return false
+        if (!t) return null
         const texts = new Map(t.texts)
         const type = texts.get('type')
-        const list = OBJECT_LISTS[texts.get('type_list')]
-        // Its words: its name (id), what it is or whose, where, its file's
-        // number, the regions over it.
         const said = (texts.get('said') ?? type ?? 'Thing').split(' · ')
         const [, name, id] = said[0].match(/^(.*) \((.{4})\)$/) ?? [null, said[0], type ?? '']
         const part = re => said.slice(1).find(p => re.test(p))
         const [place, file, regions] = [part(/^\(-?\d/), part(/^war3map\S* #\d/), part(/^in /)]
         $('thing-popup-title').textContent = name
-        $('thing-popup-about').textContent = [id, ...said.slice(1).filter(p => p !== place && p !== file && p !== regions)].filter(Boolean).join(' · ')
+        $('thing-popup-title').dataset.thing = name
+        $('thing-popup-about').textContent = [id, ...said.slice(1).filter(p => p !== place && p !== file && p !== regions), area && saidGround()].filter(Boolean).join(' · ')
         $('thing-popup-where').replaceChildren(...[[file, 'fa-hashtag'], [regions?.slice(3), 'fa-vector-square']].filter(([text]) => text).map(([text, icon]) => el('div', {}, el('i', {className: `fa-solid ${icon}`}), el('span', {textContent: text}))))
+        return {t, texts, type}
+    }
+    /** The one thing's; false: its fields aren't here yet. */
+    function fillOne() {
+        const named = nameThing()
+        if (!named) return false
+        const {t, texts, type} = named
+        const list = OBJECT_LISTS[texts.get('type_list')]
         popupIcon(type, texts.get('type_list'))
         const values = new Map(t.fields)
         const key = `${t.file}:${t.index}`
         const other = popupOf !== key
-        $('thing-popup-fields').hidden = false
+        $('thing-popup-fields').hidden = positionRow.hidden = dial.hidden = false
         for (const f of popupFields) {
             f.box.hidden = !values.has(f.name)
             if (values.has(f.name) && (other || document.activeElement !== f.input)) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
@@ -3208,21 +3421,7 @@
     const symmetryCells = (a, b) => [Math.round(Math.min(a[0], b[0])), Math.round(Math.min(a[1], b[1])), Math.round(Math.max(a[0], b[0])), Math.round(Math.max(a[1], b[1]))]
     /** The draft's lines: its box on the ground as it's dragged. */
     function symmetryDraft(cells) {
-        const pts = []
-        if (cells && terrain?.terrain) {
-            const [l, b, r, t] = cells
-            const z = (x, y) => (terrain.heightAt(x, y) ?? 0) + 0.08
-            const edge = (x0, y0, x1, y1) => {
-                const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2))
-                for (let k = 0; k < n; k++) {
-                    const [ax, ay] = [x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]
-                    const [bx, by] = [x0 + (x1 - x0) * (k + 1) / n, y0 + (y1 - y0) * (k + 1) / n]
-                    pts.push(ax, ay, z(ax, ay), 1, 1, 1, 1, bx, by, z(bx, by), 1, 1, 1, 1)
-                }
-            }
-            edge(l, b, r, b), edge(r, b, r, t), edge(r, t, l, t), edge(l, t, l, b)
-        }
-        lines?.set('symmetryDraft', new Float32Array(pts))
+        lines?.set('symmetryDraft', cells && terrain?.terrain ? groundLines(cells, [1, 1, 1], overGround) : new Float32Array())
     }
     canvas.addEventListener('mousedown', e => {
         if (e.button !== 0 || brush.tool !== 'symmetry' || !terrain?.ready) return
@@ -3507,12 +3706,18 @@
         } else if (msg.kind === 'terrainPart' && terrain) {
             terrain.setTerrainPart(msg)
             lampsStale = true
+            if (area) showArea()
         } else if (msg.kind === 'instancesPart' && objects) {
             if (objects.moveInstances(msg.moved)) setLamps()
             askThing()
         } else if (msg.kind === 'terrain' && terrain) {
             lastTerrain = msg
             terrain.setTerrain(msg)
+            // (A map made smaller: what's left of it.)
+            if (area) {
+                area = onMap(area)
+                showArea()
+            }
             // Resized: the view stays over the same ground.
             if (mapPanel.shift) {
                 camera.position[0] += mapPanel.shift[0]
@@ -3692,8 +3897,10 @@
                 const t = {file: msg.file, index: msg.index}
                 const all = picks()
                 const rest = all.filter(p => p.file !== t.file || p.index !== t.index)
-                pickThings(rest.length < all.length ? rest : [t, ...all])
+                pickThings(rest.length < all.length ? rest : [t, ...all], area)
             } else if (!adds) {
+                area = null
+                showArea()
                 group = []
                 objects.setGroup(new Set())
                 selected = msg.found ? {file: msg.file, index: msg.index} : null
@@ -3776,6 +3983,7 @@
     }
 
     usedByReady = true
+    showThing()
     let testMouse = false
     window.addEventListener('message', e => {
         const msg = e.data
@@ -3967,7 +4175,7 @@
             }
         } else if (msg.type === 'stamp') {
             // The stamp brush, as the keys and the mouse do (`action`: hold the things picked, or a group's; turn by `angle`; at a point of the view; drop): for the tests.
-            if (msg.action === 'hold') holdStamp(msg.group !== undefined ? groups[msg.group]?.things ?? [] : picks())
+            if (msg.action === 'hold') msg.group !== undefined ? holdStamp(groups[msg.group]?.things ?? []) : copy(false)
             else if (msg.action === 'turn' && stamp) turnStamp(msg.angle)
             else if (msg.action === 'drop') dropStamp()
             else if (msg.action === 'at') {
@@ -3978,10 +4186,11 @@
                 if (msg.put) stampAt(x, y, !!msg.close)
             }
         } else if (msg.type === 'pickKinds') {
-            // What a click and a box pick (bits: 1 doodads, 2 destructables, 4 units, 8 items): for the tests.
-            show.pickKinds = msg.kinds
-            showPickKinds()
-            applyShow()
+            // What a click and a box pick (bits: 1 doodads, 2 destructables, 4 units, 8 items, 16 the ground): for the tests.
+            setPickKinds(msg.kinds)
+        } else if (msg.type === 'pickGround') {
+            // The ground of cells [left, bottom, right, top] picked, as a drag over it: for the tests.
+            pickGround(msg.cells, !!msg.adds)
         } else if (msg.type === 'box') {
             // What stands in a box of the view (x0, y0, x1, y1: -1 to 1, y up) picked,
             // with Shift (`adds`) added: for the tests.
@@ -4144,7 +4353,7 @@
             }
         } else if (msg.type === 'thingField') {
             // A field of the thing picked typed (`scale_x` ...): for the tests.
-            const f = THING_FIELDS.find(f => f.field === msg.field)
+            const f = SETTINGS.find(f => f.field === msg.field) ?? popupFields.find(f => f.name === msg.field)
             f.input.value = String(msg.value)
             f.input.oninput()
         } else if (msg.type === 'dblclick') {
