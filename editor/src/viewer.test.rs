@@ -273,6 +273,14 @@ fn the_games_files_listed_read_and_shown_small() {
     assert_eq!((k, String::from_utf8_lossy(&p[1]).into_owned()), (LISTED, "Textures\\Red.tga\nUnits.txt".to_string()));
     let (k, p) = ask(&mut v, READ, &[b"Units.txt"]);
     assert_eq!((k, p[1].as_slice(), p[2].as_slice()), (READ_ANSWER, &b"1"[..], &b"[x]"[..]));
+    // A doodad's model without its number: those there are.
+    for n in ["Flower0.mdx", "Flower1.mdx"] {
+        std::fs::write(game.join(n), b"MDLX").unwrap();
+    }
+    let (k, p) = ask(&mut v, READ, &[b"Flower.mdx"]);
+    assert_eq!((k, p[1].as_slice(), String::from_utf8_lossy(&p[3]).into_owned()), (READ_ANSWER, &b"0"[..], "Flower0.mdx\nFlower1.mdx".to_string()));
+    let (_, p) = ask(&mut v, READ, &[b"None.mdx"]);
+    assert_eq!((p[1].as_slice(), p[3].as_slice()), (&b"0"[..], &b""[..]));
     // 200 by 100, at most 64: 50 by 25.
     let (k, p) = ask(&mut v, THUMB, &[b"Textures\\Red.tga", b"64"]);
     assert_eq!((k, &p[2][16..24]), (THUMBED, &[0, 0, 0, 50, 0, 0, 0, 25][..]));

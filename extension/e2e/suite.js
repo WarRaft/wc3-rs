@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log', 'variations']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2246,6 +2246,19 @@ async function steps(only) {
             await sleep(1000)
             await shot('whole')
             check(JSON.stringify(we.cliffs) === cliffs, `as many cliffs: ${cliffs} ${JSON.stringify(we.cliffs)}`)
+        }},
+        {name: 'variations', run: async () => {
+            log("A doodad's model named without its variation: asked which, opened")
+            const root = vscode.workspace.workspaceFolders[0].uri.fsPath
+            const opened = vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Doodads\\Ruins\\Plants\\Ruins_Flower\\Ruins_Flower.mdx'})
+            await sleep(4000)
+            await shot('which')
+            await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext')
+            await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem')
+            await opened
+            await until(() => vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'Ruins_Flower1.mdx', 'the second opened')
+            await sleep(2500)
+            await shot('flower')
         }},
         {name: 'game-log', run: async () => {
             log('The game ended failing: its terminal stays, its log to copy; ended well or stopped, it closes')

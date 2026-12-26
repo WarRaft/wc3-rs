@@ -60,8 +60,22 @@ function registerStorageExplorer(context, storage, pickManifest) {
         },
     }
 
-    /** Opens `name` of the game's files: a model in the model viewer, the rest as VS Code does. */
+    /**
+     * Opens `name` of the game's files: a model in the model viewer, the
+     * rest as VS Code does. A model of variations is named without its
+     * number in a doodad's data (Ruins_Flower: Ruins_Flower0.mdx ...):
+     * asked which, when there are several.
+     */
     async function openFile(root, graphics, name) {
+        if (/\.(mdx|mdl)$/i.test(name)) {
+            const [ok, , varied] = await storage.request(storage.READ, path.join(root, 'wc3.bni'), graphics, name, '')
+            const names = ok?.toString() === '1' ? [] : (varied?.toString() ?? '').split('\n').filter(Boolean)
+            if (names.length) {
+                const chosen = names.length === 1 ? names[0] : await window.showQuickPick(names, {title: `${name}: which variation?`})
+                if (!chosen) return
+                name = chosen
+            }
+        }
         const uri = gameUri(root, graphics, name)
         if (/\.(mdx|mdl)$/i.test(name)) return commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false})
         return commands.executeCommand('vscode.open', uri, {preview: false})

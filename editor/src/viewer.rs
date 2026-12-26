@@ -71,6 +71,8 @@ pub const LISTED: u8 = 12;
 /// A file of the game's: `id`, a file of the project, the graphics, its
 /// name, `mdl` for a model as its text form (MDL). Its answer ([`READ_ANSWER`]): `id`, `1` and its bytes, or `0`
 /// and why not.
+/// (a model named without its variation: the ones there are, a line each,
+/// after why: [`variations`]).
 pub const READ: u8 = 13;
 pub const READ_ANSWER: u8 = 14;
 /// A texture's picture, small: `id`, a file of the project, the graphics,
@@ -347,7 +349,7 @@ impl Viewer {
                     Err(e) => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{}: {e}", text(3)).as_bytes()]),
                 },
                 Some((bytes, _)) => frame(READ_ANSWER, &[id.as_bytes(), b"1", &bytes]),
-                None => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{} isn't in the game's files", text(3)).as_bytes()]),
+                None => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{} isn't in the game's files", text(3)).as_bytes(), variations(game, &text(3)).join("\n").as_bytes()]),
             },
             _ => {
                 let size: u32 = text(4).parse().unwrap_or(96);
@@ -1272,6 +1274,18 @@ fn json(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The models of variations of `path` (`Ruins_Flower.mdx`:
+/// `Ruins_Flower0.mdx`, `Ruins_Flower1.mdx` ...): a doodad's or
+/// destructable's data has its model's name without the number. None for
+/// what isn't a model or has none.
+fn variations(game: &Game, path: &str) -> Vec<String> {
+    use wc3_build::resource::{Kind, stem};
+    if Kind::of(path) != Some(Kind::Model) {
+        return Vec::new();
+    }
+    (0..).map_while(|n| game.find_resource(&format!("{}{n}.mdx", stem(path)), Kind::Model).map(|(name, ..)| name)).collect()
 }
 
 #[cfg(test)]
