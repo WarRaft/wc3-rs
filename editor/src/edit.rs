@@ -227,11 +227,29 @@ pub enum Snapshot {
     /// copied).
     Many(Vec<Snapshot>),
     Pathing(Vec<u8>),
+    /// The pathing with what it's the difference from and the tiles' own
+    /// (`placed::Files`), as one: a save or a tile's pathing set between
+    /// two steps changes what a painted cell means.
+    Laid(Box<Laid>),
     /// The whole terrain (the tile setter's: its list, cliffs, tileset).
     Whole(Box<Terrain>),
     /// The gameplay constants' or the game interface's text, whole
     /// (`placed::Files::books`).
     Book(crate::constants::Book, Option<String>),
+}
+
+/// The pathing of `placed::Files`, whole.
+#[derive(Debug, Clone)]
+pub struct Laid {
+    pathing: Option<wpm_rs::Pathing>,
+    made: Option<wpm_rs::Pathing>,
+    tiles: std::collections::BTreeMap<String, u8>,
+}
+
+impl Laid {
+    pub fn of(files: &crate::placed::Files) -> Snapshot {
+        Snapshot::Laid(Box::new(Laid { pathing: files.pathing.clone(), made: files.pathing_made.clone(), tiles: files.tile_pathing.clone() }))
+    }
 }
 
 impl Snapshot {
@@ -258,7 +276,7 @@ impl Snapshot {
                 }
                 said.join(" + ")
             }
-            Snapshot::Pathing(_) => "pathing".into(),
+            Snapshot::Pathing(_) | Snapshot::Laid(_) => "pathing".into(),
             Snapshot::Book(b, _) => format!("{b:?}"),
         }
     }
@@ -627,9 +645,15 @@ impl Edits {
             Snapshot::Strings(_) => self.dirty.strings = true,
             Snapshot::Book(b, _) => self.dirty.books[b.index()] = true,
             Snapshot::Info(_) => self.dirty.info = true,
-            Snapshot::Pathing(_) => self.dirty.pathing = true,
+            Snapshot::Pathing(_) | Snapshot::Laid(_) => self.dirty.pathing = true,
             Snapshot::Many(all) => all.iter().for_each(|s| self.mark(s)),
         }
+    }
+
+    /// A pathing brush's stroke about to start: the pathing as it is.
+    pub fn pathing_start(&mut self, files: &crate::placed::Files) {
+        self.end();
+        self.stroke = Some(Stroke { before: Laid::of(files), label: std::mem::take(&mut self.label), start: None, varied: Default::default() });
     }
 
     /// Lays a pathing brush at `(x, y)` (terrain cells) on `p`, snapped to
@@ -840,6 +864,12 @@ impl Edits {
                     Some(p) => Snapshot::Pathing(std::mem::replace(&mut p.cells, cells)),
                     None => Snapshot::Pathing(cells),
                 }
+            }
+            Snapshot::Laid(l) => {
+                self.dirty.pathing = true;
+                let now = Laid::of(t.files);
+                (t.files.pathing, t.files.pathing_made, t.files.tile_pathing) = (l.pathing, l.made, l.tiles);
+                now
             }
         }
     }

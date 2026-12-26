@@ -102,10 +102,6 @@ pub struct Session {
     /// Each piece's bytes as the editor last read or wrote them, hashed:
     /// a change on disk is one that isn't the editor's.
     disk: std::collections::HashMap<&'static str, Option<u64>>,
-    /// The pathing the files made when the map's `war3map.wpm` (and the
-    /// brush's paint since) was last in step with them: what a pathing
-    /// brush's paint is measured against.
-    pathing_made: Option<wpm_rs::Pathing>,
     /// A terrain brush's stroke is going on (its end works out the
     /// overlays again).
     terrain_stroke: bool,
@@ -354,7 +350,6 @@ impl Session {
             terrain_stroke: false,
             unshown: Unshown::default(),
             shown: None,
-            pathing_made: None,
             disk,
             docs: Default::default(),
             shadows,
@@ -615,6 +610,7 @@ impl Session {
         if self.types.is_none() {
             let (files, notes) = crate::placed::Files::read(&self.game);
             self.placed = files;
+            self.placed.tile_pathing = std::fs::read_to_string(self.tiles_path()).map(|t| crate::tiles::read_rules(&t)).unwrap_or_default();
             self.notes.extend(notes);
             self.types = Some(crate::types::Types::load(&self.game));
         }
@@ -622,8 +618,8 @@ impl Session {
         // Water before the cliffs and the terrain, after the ground.
         terrain.insert(1, ServerMsg::Water(water));
         let draw = self.drawn.clone().expect("drawn just now");
-        if self.pathing_made.is_none() {
-            self.pathing_made = Some(self.made_pathing());
+        if self.placed.pathing_made.is_none() {
+            self.placed.pathing_made = Some(self.made_pathing());
         }
         // All of it again: the page (re)loaded.
         self.enums_sent = false;
@@ -700,7 +696,7 @@ impl Session {
         tilesets.sort();
         let tiles = crate::tiles::all(&self.tileset)
             .into_iter()
-            .map(|t| TileEntry { name: self.names.ground.get(&t.id).cloned().unwrap_or_else(|| t.id.clone()), cliff: t.cliff.is_some(), pathing: t.pathing, id: t.id })
+            .map(|t| TileEntry { name: self.names.ground.get(&t.id).cloned().unwrap_or_else(|| t.id.clone()), cliff: t.cliff.is_some(), pathing: self.placed.tile_pathing.get(&t.id).copied().unwrap_or(t.pathing), id: t.id })
             .collect();
         MapSettingsMsg {
             width: self.terrain.width,
@@ -736,7 +732,7 @@ impl Session {
         }
         let resized = sides != crate::resize::Sides::default();
         let removed = crate::resize::placed(&mut self.placed, &terrain, sides);
-        for p in [self.placed.pathing.as_mut(), self.pathing_made.as_mut()].into_iter().flatten() {
+        for p in [self.placed.pathing.as_mut(), self.placed.pathing_made.as_mut()].into_iter().flatten() {
             crate::resize::pathing(p, sides);
         }
         if let Some(sh) = self.shadows.as_mut() {
@@ -800,37 +796,61 @@ impl Session {
         }
     }
 
+    /// Where the tiles' own pathing is kept: beside `wc3.bni`.
+    fn tiles_path(&self) -> PathBuf {
+        self.project.root.join("tiles.bni")
+    }
+
+    /// The pathing in step with the files as they are: made of them again,
+    /// what a brush painted over it. Before each change of it and at a
+    /// save: a cell is painted over what it is now, not over what it was.
+    fn pathing_in_step(&mut self) {
+        let made = self.made_pathing();
+        let mut now = made.clone();
+        if let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) {
+            crate::pathing::Manual::of(before, painted).apply(&mut now);
+        }
+        self.placed.pathing = Some(now);
+        self.placed.pathing_made = Some(made);
+    }
+
     /// The tile pather's: ground tile `index` of the terrain's list
-    /// forbids `forbids` (walking, flying, building) where it lies; the
-    /// rest of the pathing as it is. Undone as a pathing brush is.
+    /// forbids `forbids` (walking, flying, building) wherever it lies, now
+    /// and painted later, over what was painted there; the table's own
+    /// again when it's as that. Undone as one.
     pub fn tile_pathing(&mut self, index: u8, forbids: u8) -> Vec<ServerMsg> {
-        if index as usize >= self.terrain.ground.len() {
+        let Some(id) = self.terrain.ground.get(index as usize).map(ToString::to_string) else {
             return vec![ServerMsg::State(self.state(format!("The terrain has no tile {index}.")))];
+        };
+        self.edits.record(crate::edit::Laid::of(&self.placed));
+        self.pathing_in_step();
+        let forbids = forbids & crate::edit::PATHING_MASK;
+        if forbids == crate::tiles::pathing(&self.tileset, &id) {
+            self.placed.tile_pathing.remove(&id);
+        } else {
+            self.placed.tile_pathing.insert(id.clone(), forbids);
         }
-        if self.placed.pathing.is_none() {
-            return vec![ServerMsg::State(self.state("The map has no war3map.wpm to change.".into()))];
-        }
-        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
-        let draw = self.drawn.as_ref().expect("drawn");
-        let made = crate::pathing::compute_with(&self.game, &self.terrain, &self.tileset, types, &self.placed, Some((index as usize, forbids)));
-        let cells = crate::tiles::cells_of(&self.terrain, draw, index as usize);
-        let p = self.placed.pathing.as_mut().expect("checked");
-        if p.cells.len() != made.cells.len() {
-            return vec![ServerMsg::State(self.state("war3map.wpm isn't the terrain's size.".into()))];
-        }
-        self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
+        let made = self.made_pathing();
+        let cells = crate::tiles::cells_of(&self.terrain, self.drawn.as_ref().expect("drawn"), index as usize);
+        let p = self.placed.pathing.as_mut().expect("in step");
         crate::tiles::repath(p, &made, &cells);
-        let id = self.terrain.ground[index as usize].to_string();
-        vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("{id}'s pathing set on {} cells.", cells.len())))]
+        self.placed.pathing_made = Some(made);
+        vec![
+            ServerMsg::Overlays(self.overlays()),
+            ServerMsg::MapSettings(self.map_settings()),
+            ServerMsg::State(self.state(format!("{id}'s pathing set: {} cells now, and wherever it's painted.", cells.len()))),
+        ]
     }
 
     /// Exports `war3map.wpm` to `path` (HiveWE's Export Pathing): a north-up
     /// PNG picture (red no walking, green no flying, blue no building), or
     /// the binary `.wpm` when `path` ends with `.wpm`.
-    pub fn pathing_export(&self, path: &str) -> Vec<ServerMsg> {
-        let Some(p) = self.placed.pathing.as_ref() else {
+    pub fn pathing_export(&mut self, path: &str) -> Vec<ServerMsg> {
+        if self.placed.pathing.is_none() {
             return vec![ServerMsg::State(self.state("The map has no war3map.wpm to export.".into()))];
-        };
+        }
+        self.pathing_in_step();
+        let p = self.placed.pathing.as_ref().expect("checked");
         let is_wpm = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("wpm"));
         let bytes = if is_wpm {
             p.to_bytes().map_err(|e| e.to_string())
@@ -877,8 +897,9 @@ impl Session {
             Ok(p) => return vec![ServerMsg::State(self.state(format!("Not imported: {path} is {} by {}, war3map.wpm is {pw} by {ph}.", p.width, p.height)))],
             Err(e) => return vec![ServerMsg::State(self.state(format!("Not imported: {path}: {e}")))],
         };
+        self.edits.record(crate::edit::Laid::of(&self.placed));
+        self.pathing_in_step();
         let p = self.placed.pathing.as_mut().expect("checked");
-        self.edits.record(crate::edit::Snapshot::Pathing(p.cells.clone()));
         let all: Vec<usize> = (0..p.cells.len()).collect();
         crate::tiles::repath(p, &imported, &all);
         vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))]
@@ -1305,11 +1326,16 @@ impl Session {
     pub fn lay(&mut self, origin: [f32; 3], dir: [f32; 3], brush: &crate::edit::Brush, start: bool) {
         let Some([x, y, _]) = self.drawn.as_ref().and_then(|d| crate::overlays::ground_hit(d, origin, dir)) else { return };
         if matches!(brush.tool, crate::edit::Tool::PathingReplace | crate::edit::Tool::PathingOn | crate::edit::Tool::PathingOff) {
-            let Some(pathing) = self.placed.pathing.as_mut() else {
+            if self.placed.pathing.is_none() {
                 self.unshown.message = "The map has no war3map.wpm to paint.".into();
                 return;
-            };
-            self.edits.pathing(pathing, x, y, brush, start);
+            }
+            if start {
+                self.edits.pathing_start(&self.placed);
+                self.pathing_in_step();
+            }
+            let pathing = self.placed.pathing.as_mut().expect("checked");
+            self.edits.pathing(pathing, x, y, brush, false);
             // The symmetry's mirrors, in the same stroke.
             for ((mx, my), _) in crate::symmetry::images(&self.symmetry, x, y) {
                 self.edits.pathing(pathing, mx, my, brush, false);
@@ -1478,6 +1504,10 @@ impl Session {
     fn undone(&mut self, what: &crate::edit::Snapshot, out: &mut Vec<ServerMsg>) -> Option<Vec<ServerMsg>> {
         match what {
             crate::edit::Snapshot::Regions(_) | crate::edit::Snapshot::Cameras(_) | crate::edit::Snapshot::Pathing(_) => out.push(ServerMsg::Overlays(self.overlays())),
+            crate::edit::Snapshot::Laid(_) => {
+                out.push(ServerMsg::Overlays(self.overlays()));
+                out.push(ServerMsg::MapSettings(self.map_settings()));
+            }
             crate::edit::Snapshot::Sounds(_) => out.push(self.sounds_msg()),
             crate::edit::Snapshot::Book(b, _) => out.push(self.constants_msg(*b)),
             crate::edit::Snapshot::Strings(_) => {
@@ -1570,7 +1600,7 @@ impl Session {
             out.push(self.write_file("war3map.wpm", bytes)?.display().to_string());
             self.disk.insert("war3map.wpm", Some(h));
             self.placed.pathing = Some(made.clone());
-            self.pathing_made = Some(made);
+            self.placed.pathing_made = Some(made);
             self.edits.dirty.pathing = false;
         }
         if minimap {
@@ -1611,14 +1641,9 @@ impl Session {
         let d = self.edits.dirty;
         let mut pathing_redone = false;
         if d.terrain || d.doodads || d.pathing {
-            let made = self.made_pathing();
-            let mut now = made.clone();
-            if let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) {
-                crate::pathing::Manual::of(before, painted).apply(&mut now);
-            }
-            pathing_redone = self.placed.pathing.as_ref() != Some(&now);
-            self.placed.pathing = Some(now);
-            self.pathing_made = Some(made);
+            let before = self.placed.pathing.clone();
+            self.pathing_in_step();
+            pathing_redone = self.placed.pathing != before;
             self.edits.dirty.pathing = true;
         }
         if d.terrain || d.doodads || d.units || d.info {
@@ -1663,6 +1688,18 @@ impl Session {
                     *[&mut d.terrain, &mut d.doodads, &mut d.units, &mut d.regions, &mut d.pathing, &mut d.cameras, &mut d.sounds, &mut d.strings, &mut d.info, &mut d.shadows][i] = false;
                 }
                 Err(e) => failed.push(format!("{name}: {e}")),
+            }
+        }
+        // The tiles' own pathing, with the cells it made.
+        let kept = std::fs::read_to_string(self.tiles_path()).map(|t| crate::tiles::read_rules(&t)).unwrap_or_default();
+        if kept != self.placed.tile_pathing && !self.edits.dirty.pathing {
+            let (path, rules) = (self.tiles_path(), &self.placed.tile_pathing);
+            match write_kept(&path, rules.is_empty(), crate::tiles::write_rules(rules)) {
+                Ok(()) => saved.push(path.display().to_string()),
+                Err(e) => {
+                    self.edits.dirty.pathing = true;
+                    failed.push(format!("tiles.bni: {e}"));
+                }
             }
         }
         // The minimap's picture and icons, as World Editor makes them
@@ -2025,7 +2062,7 @@ impl Session {
                 }
                 _ => {
                     self.placed.pathing = files.pathing.clone();
-                    self.pathing_made = None;
+                    self.placed.pathing_made = None;
                 }
             }
         }
@@ -2035,8 +2072,8 @@ impl Session {
         }
         if !taken.is_empty() {
             out.extend(self.place_objects());
-            if self.pathing_made.is_none() {
-                self.pathing_made = Some(self.made_pathing());
+            if self.placed.pathing_made.is_none() {
+                self.placed.pathing_made = Some(self.made_pathing());
             }
             out.push(ServerMsg::Overlays(self.overlays()));
             out.push(self.sounds_msg());
@@ -2428,7 +2465,7 @@ impl Session {
     /// The pathing as a save writes it: made of what's placed now, what a
     /// brush painted over it.
     fn pathing_now(&mut self) -> crate::overlays::Grid {
-        let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) else {
+        let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) else {
             return self.placed.pathing.as_ref().map(|p| crate::overlays::Grid { width: p.width, height: p.height, data: p.cells.clone() }).unwrap_or_default();
         };
         let manual = crate::pathing::Manual::of(before, painted);
@@ -4512,10 +4549,11 @@ impl Session {
         let specials = crate::placed::Files {
             doodads: self.placed.doodads.as_ref().map(|d| doo_rs::Doodads { doodads: Vec::new(), ..d.clone() }),
             specials_laid: self.placed.specials_laid,
+            tile_pathing: self.placed.tile_pathing.clone(),
             ..Default::default()
         };
         let mut ground = crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &specials);
-        if let (Some(before), Some(painted)) = (&self.pathing_made, &self.placed.pathing) {
+        if let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) {
             crate::pathing::Manual::of(before, painted).apply(&mut ground);
         }
         crate::pathing::Room::new(&self.game, &self.terrain, types, &self.placed, ground.cells, without)

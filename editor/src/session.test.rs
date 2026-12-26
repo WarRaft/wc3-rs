@@ -2494,3 +2494,64 @@ fn a_map_root_saved_twice() {
         assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if !st.dirty && !st.message.contains("none of the map's roots")), "{n}: {:?}", saved.last());
     }
 }
+
+#[test]
+fn a_tiles_pathing_wherever_it_lies_now_painted_later_and_opened_again() {
+    let dir = TestDir::new("session-tile-rule");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let mut t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    t.ground = vec![parser_rs::bin::Rawcode(*b"Ldrt"), parser_rs::bin::Rawcode(*b"Zblk")];
+    dir.write("map/war3map.w3e", &t.to_bytes().unwrap());
+    dir.write("map/TerrainArt/Terrain.slk", &testdir::slk(&[&["tileID", "dir", "file", "walkable", "flyable", "buildable"], &["Ldrt", "T", "Dirt", "1", "1", "1"], &["Zblk", "T", "Black", "0", "1", "0"]]));
+    dir.write("map/war3map.wpm", &wpm_rs::Pathing { version: 0, width: 8, height: 4, cells: vec![wpm_rs::NO_WATER; 32] }.to_bytes().unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let down = [0.0, 0.0, -1.0];
+    let tile = |id: &[u8; 4], size: f32| crate::edit::Brush { tool: crate::edit::Tool::Texture, size, strength: 0.0, texture: Some(parser_rs::bin::Rawcode(*id)), cliff: -1, flags: 0, variation: 0, pull: true, again: false, shape: crate::edit::Shape::Square, mask: Vec::new() };
+    let lay = |s: &mut Session, x: f32, brush: &crate::edit::Brush| {
+        s.brush([x, 0.5, 9.0], down, brush, true);
+        s.stroke_end();
+    };
+    let three = |s: &mut Session| s.pathing_now().data.iter().map(|c| c & crate::edit::PATHING_MASK).collect::<Vec<u8>>();
+    let has = |s: &mut Session, f: u8| three(s).contains(&f);
+    let (table, rule) = (wpm_rs::NO_WALK | wpm_rs::NO_BUILD, wpm_rs::NO_BUILD);
+    // Black by its table; its pathing set: what lies there.
+    lay(&mut s, 0.2, &tile(b"Zblk", 1.0));
+    let now = three(&mut s);
+    assert!(now.contains(&table) && !now.contains(&rule), "{now:?}");
+    let msgs = s.tile_pathing(1, rule);
+    assert!(msgs.iter().any(|m| matches!(m, ServerMsg::MapSettings(m) if m.tiles.iter().any(|t| t.id == "Zblk" && t.pathing == rule))), "{msgs:?}");
+    assert!(has(&mut s, rule) && !has(&mut s, table));
+    // Painted on: the same.
+    lay(&mut s, 1.8, &tile(b"Zblk", 1.0));
+    assert!(has(&mut s, rule) && !has(&mut s, table));
+    // All of it dirt: nothing remembered; black again: by the rule.
+    lay(&mut s, 1.0, &tile(b"Ldrt", 8.0));
+    assert!(three(&mut s).iter().all(|f| *f == 0));
+    lay(&mut s, 1.0, &tile(b"Zblk", 8.0));
+    assert!(three(&mut s).iter().all(|f| *f == rule));
+    // Building allowed by a pathing brush on what's just painted; undone.
+    let off = crate::edit::Brush { tool: crate::edit::Tool::PathingOff, flags: wpm_rs::NO_BUILD, ..tile(b"Zblk", 1.0) };
+    lay(&mut s, 1.0, &off);
+    assert!(has(&mut s, 0) && has(&mut s, rule));
+    s.undo(false);
+    assert!(three(&mut s).iter().all(|f| *f == rule));
+    // Saved, opened again: the rule still, the file by it.
+    save(&mut s);
+    assert_eq!(std::fs::read_to_string(dir.path().join("tiles.bni")).unwrap(), "[forbids]\nZblk=building\n");
+    assert!(wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap().cells.iter().all(|c| c & crate::edit::PATHING_MASK == rule));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    lay(&mut s, 1.0, &tile(b"Ldrt", 8.0));
+    lay(&mut s, 1.0, &tile(b"Zblk", 8.0));
+    assert!(three(&mut s).iter().all(|f| *f == rule));
+    // The table's own again, by a command: no rule kept; undone, redone.
+    let (answers, _) = crate::commands::run(&mut s, &serde_json::json!({"do": "tile_pathing", "tile": "Zblk", "forbids": ["walking", "building"]}));
+    assert!(answers[0]["ok"].is_string(), "{answers}");
+    assert!(three(&mut s).iter().all(|f| *f == table));
+    s.undo(false);
+    assert!(three(&mut s).iter().all(|f| *f == rule));
+    s.undo(true);
+    save(&mut s);
+    assert!(!dir.path().join("tiles.bni").exists());
+}

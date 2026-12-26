@@ -12,7 +12,8 @@
 //! - a cliff (its corners' layers differ; or it has a corner in the middle
 //!   of a ramp, and not two, [`Ramps`]): no walking, no building;
 //! - the ground texture of the nearest point: `TerrainArt\Terrain.slk`'s
-//!   `walkable`, `flyable`, `buildable` (0: forbidden);
+//!   `walkable`, `flyable`, `buildable` (0: forbidden), or what the
+//!   project sets for the tile ([`Files::tile_pathing`]);
 //! - no water, unless deep at the nearest point or water over each corner
 //!   of the terrain cell; 0x80 on a cliff then.
 //!
@@ -47,12 +48,6 @@ use crate::types::Types;
 /// The pathing the map's files make: the terrain `t` 
 /// what `files` place on it.
 pub fn compute(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, files: &Files) -> Pathing {
-    compute_with(game, t, tileset, types, files, None)
-}
-
-/// [`compute`] with ground tile `index`'s pathing `forbids` (the tile
-/// pather's) in place of its table's.
-pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, files: &Files, tile: Option<(usize, u8)>) -> Pathing {
     let (w, h) = (t.width as usize, t.height as usize);
     let (pw, ph) = ((w.saturating_sub(1)) * 4, (h.saturating_sub(1)) * 4);
     let v = t.flags_version();
@@ -61,14 +56,9 @@ pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, 
     let ground: Vec<u8> = t
         .ground
         .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            if let Some((_, forbids)) = tile.filter(|(n, _)| *n == i) {
-                return forbids;
-            }
+        .map(|g| {
             let id = g.to_string();
-            let allowed = |k: &str| tileset.terrain.as_ref().and_then(|s| s.number(&id, k)).is_none_or(|n| n != 0.0);
-            (if allowed("walkable") { 0 } else { NO_WALK }) | (if allowed("flyable") { 0 } else { NO_FLY }) | (if allowed("buildable") { 0 } else { NO_BUILD })
+            files.tile_pathing.get(&id).copied().unwrap_or_else(|| crate::tiles::pathing(tileset, &id))
         })
         .collect();
     let at = |x: usize, y: usize| &t.points[y.min(h - 1) * w + x.min(w - 1)];
@@ -190,7 +180,7 @@ pub fn compute_with(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, 
 /// 0x80: where nothing walks on land.
 const UNWALKED: u8 = 0x80;
 
-/// In what stands on a map ([`compute_with`]): a cell whose terrain isn't
+/// In what stands on a map ([`compute`]): a cell whose terrain isn't
 /// asked (a bit no flag of a cell has).
 const NO_TERRAIN: u8 = 0x01;
 

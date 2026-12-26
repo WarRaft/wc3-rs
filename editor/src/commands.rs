@@ -77,6 +77,7 @@ fn command_label(c: &Value) -> String {
     let detail = match what {
         "place" => text(c, "id").map(str::to_string),
         "brush" => text(c, "tool").map(str::to_string),
+        "tile_pathing" => text(c, "tile").map(str::to_string),
         "set" => text(c, "field").map(str::to_string),
         "group" | "symmetry" => text(c, "op").map(str::to_string),
         "move" | "delete" | "stamp" => c.get("things").and_then(Value::as_array).map(|t| if t.len() == 1 { "a thing".to_string() } else { format!("{} things", t.len()) }),
@@ -250,7 +251,7 @@ fn placed(s: &Session) -> Vec<(u8, usize, usize, doo_rs::Placement, Option<u32>)
 }
 
 fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {
-    let what = text(c, "do").ok_or("`do` is missing: info, things, place, set, move, delete, stamp, brush, group, picture, undo, redo, save")?;
+    let what = text(c, "do").ok_or("`do` is missing: info, things, place, set, move, delete, stamp, brush, group, tile_pathing, picture, undo, redo, save")?;
     match what {
         "info" => Ok(info(s)),
         "things" => list(s, c),
@@ -342,6 +343,16 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
         "brushes" => brushes(s, c, msgs),
         "group" => group(s, c, msgs),
         "symmetry" => symmetry(s, c, msgs),
+        "tile_pathing" => {
+            let id = text(c, "tile").ok_or("`tile` (a ground tile's id) is missing")?;
+            let tiles: Vec<String> = s.terrain.ground.iter().map(ToString::to_string).collect();
+            let index = tiles.iter().position(|t| t == id).ok_or(format!("the terrain has no tile {id}: {}", tiles.join(", ")))?;
+            let names = c.get("forbids").and_then(Value::as_array).ok_or("`forbids` is missing: a list of walking, flying, building ([]: all allowed)")?;
+            let names: Vec<&str> = names.iter().map(|n| n.as_str().unwrap_or("?")).collect();
+            let forbids = crate::tiles::flags(&names).ok_or(format!("`forbids` is of walking, flying, building, not {}", names.join(", ")))?;
+            msgs.extend(s.tile_pathing(index as u8, forbids));
+            Ok(json!(said(msgs)))
+        }
         "picture" => picture(s, c),
         "undo" | "redo" => {
             // `steps` of them (1), each said: what it took back.
@@ -373,7 +384,7 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
             }
             Ok(json!(said(msgs)))
         }
-        other => Err(format!("no command {other}: info, things, place, set, move, delete, stamp, brush, brushes, group, symmetry, picture, history, undo, redo, save")),
+        other => Err(format!("no command {other}: info, things, place, set, move, delete, stamp, brush, brushes, group, symmetry, tile_pathing, picture, history, undo, redo, save")),
     }
 }
 

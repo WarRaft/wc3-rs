@@ -330,6 +330,13 @@ pub struct Files {
     /// Whether the special doodads' pathing is laid (one put or gone since
     /// the map was opened, as World Editor does: `crate::pathing`).
     pub specials_laid: bool,
+    /// What the files made of the pathing when `pathing` was last in step
+    /// with them: what a brush painted is `pathing`'s difference from it
+    /// (`pathing::Manual`).
+    pub pathing_made: Option<wpm_rs::Pathing>,
+    /// The ground tiles' pathing the project changes, by the tile's id:
+    /// what it forbids (`tiles::read_rules`), in place of the table's.
+    pub tile_pathing: std::collections::BTreeMap<String, u8>,
 }
 
 impl Files {
@@ -404,7 +411,7 @@ impl Files {
             (src.to_string(), bom)
         });
         let books = crate::constants::BOOKS.map(|b| game.read(b.file()).map(|(b, _)| String::from_utf8_lossy(&b).into_owned()));
-        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default(), specials_laid: false };
+        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default(), specials_laid: false, pathing_made: None, tile_pathing: Default::default() };
         (files, notes)
     }
 }

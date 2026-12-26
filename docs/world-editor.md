@@ -772,8 +772,12 @@ click).
   the playable area is set there too.
 - **Tiles** (`tiles.rs`): the tile setter (≤ 16 or 64 by version; a removed tile
   goes to the picked one; cliffs by `CliffTypes.slk` `groundTile`, ≤ 15; the
-  tileset changed in `w3i` too) and the tile pather (a tile's flags where it lies
-  without a cliff; kept on save as a brush's paint).
+  tileset changed in `w3i` too) and the tile pather: what a tile forbids
+  wherever it lies without a cliff, now and painted later, in place of
+  `Terrain.slk`'s; over what a brush painted there. `war3map.wpm` holds only
+  cells, so the rule is in `tiles.bni` beside `wc3.bni` (`[forbids]`,
+  `Zblk=walking,building`), written with the save (undone with its step; the
+  table's own again: no line). `editor_do` `tile_pathing`.
 - **New map** (`newmap.rs`, `NewMap`), as WE's, checked against Blizzard's maps:
   the tileset's ground tiles (`[TileSets]`, else `Terrain.slk`'s of its letter;
   Lordaeron Summer `Ldrt Ldro Ldrg Lrok Lgrs Lgrd`, cliffs `CLdi CLgr`), flat,
@@ -807,7 +811,9 @@ Blizzard's maps and the projects'.
 - Special doodads are left out, as a map opened and saved loses theirs, till one
   is put or goes (`specials_laid`).
 - What a brush painted is kept over it (`pathing::Manual`, against what the files
-  made when in step): World Editor loses it.
+  made when in step): World Editor loses it. A stroke, an import, a tile's
+  pathing and a save first put the two in step (`pathing_in_step`), so a cell is
+  painted over what it is now; an undo brings both back (`Snapshot::Laid`).
 - Destructables' own (HiveWE's "dynamic"), for the view alone:
   `pathing::destructables` (`pathTex`, a dead one's `pathTexDeath`, a walkable
   one's non-red cells its deck, `DECK` 1).

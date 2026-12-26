@@ -39,6 +39,7 @@ const EditorMapSettings = (() => {
 
         open() {
             this.root.hidden = false
+            this.settings = null
             this.send(this.encode.mapAsk())
         }
 
@@ -56,9 +57,13 @@ const EditorMapSettings = (() => {
         }
 
         set(msg) {
+            // The same tiles (a tile's pathing set): a list being changed stays.
+            const same = this.settings?.tileset === msg.tileset && this.settings.mapTiles.join() === msg.mapTiles.join()
             this.settings = msg
-            this.list = msg.mapTiles.map((id, from) => ({id, from}))
-            this.tileset = msg.tileset
+            if (!same) {
+                this.list = msg.mapTiles.map((id, from) => ({id, from}))
+                this.tileset = msg.tileset
+            }
             if (this.isOpen) this.render()
         }
 
@@ -177,7 +182,13 @@ const EditorMapSettings = (() => {
                 const forbids = s.tiles.find(t => t.id === s.mapTiles[Number(tile.value)])?.pathing ?? 0
                 for (const [input] of boxes) input.checked = (forbids & Number(input.value)) !== 0
             }
-            tile.onchange = fill
+            // The tile picked stays picked as the panel's drawn again.
+            const picked = s.mapTiles.indexOf(this.pathed)
+            if (picked >= 0) tile.value = String(picked)
+            tile.onchange = () => {
+                this.pathed = s.mapTiles[Number(tile.value)]
+                fill()
+            }
             fill()
             const apply = el('button', {
                 textContent: 'Set its pathing',
@@ -185,7 +196,7 @@ const EditorMapSettings = (() => {
             })
             return el('section', {className: 'map-section'},
                 el('h3', {textContent: 'Tile pathing'}),
-                el('div', {className: 'map-hint', textContent: 'Where the tile lies (no cliff over it), over what\'s painted.'}),
+                el('div', {className: 'map-hint', textContent: 'Wherever the tile lies (no cliff over it), now and painted later, over what\'s painted there.'}),
                 tile, el('div', {className: 'map-flags'}, ...boxes.map(([, l]) => l)), apply)
         }
     }
