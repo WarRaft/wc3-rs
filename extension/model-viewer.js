@@ -20,7 +20,7 @@ const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
 const {versionOf} = require('./game-folder')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {GAME_SCHEME, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
+const {GAME_SCHEME, fileUri, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
 const VIEW = 1
@@ -262,20 +262,17 @@ function registerModelViewer(context, binary, games) {
     }
 
     /**
-     * A model's texture `name` opened: a file of it beside the model or in
-     * its project (at its path, or its name beside the model), else the
-     * project's game files' (a `wc3game:` model's: its project, graphics).
+     * A model's texture `name` opened: the file the process finds by it
+     * (the map's own, or one beside the model), else the game's, read-only.
      */
     async function openTexture(uri, name) {
         const game = uri.scheme === GAME_SCHEME ? gameFileOf(uri) : null
-        const root = game?.root || (manifestOf(pathOf(uri)) && path.dirname(manifestOf(pathOf(uri))))
-        const rel = name.replace(/\\/g, '/')
-        const dir = path.dirname(pathOf(uri))
-        const found = [root && path.join(root, rel), game ? null : path.join(dir, rel), game ? null : path.join(dir, path.basename(rel))].find(f => f && fs.existsSync(f))
-        if (found) return commands.executeCommand('vscode.open', Uri.file(found), {preview: false})
-        if (!root && !outside) throw new Error('not beside the model, and no game chosen to look in (the Game line over it)')
-        // In no project: as if in the model's folder, the process reads the line's game.
-        return commands.executeCommand('wc3.storage.openFile', {root: root || dir, graphics: game?.graphics ?? '', name})
+        const manifest = manifestOf(pathOf(uri))
+        const root = game?.root || path.dirname(manifest || pathOf(uri))
+        const [ok, data, own] = await request(READ, game ? path.join(root, 'wc3.bni') : pathOf(uri), game?.graphics ?? '', name, '')
+        if (ok?.toString() !== '1') throw new Error(manifest || outside ? data?.toString() : 'not beside the model, and no game chosen to look in (the Game line over it)')
+        if (own?.length) return commands.executeCommand('vscode.open', fileUri(own.toString()), {preview: false})
+        return commands.executeCommand('wc3.storage.openFile', {root, graphics: game?.graphics ?? '', name})
     }
 
     /** A view's page's message (an editor's, or a page of the previews' host). */

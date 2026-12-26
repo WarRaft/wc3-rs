@@ -273,6 +273,28 @@ fn the_games_files_listed_read_and_shown_small() {
     assert_eq!((k, String::from_utf8_lossy(&p[1]).into_owned()), (LISTED, "Textures\\Red.tga\nUnits.txt".to_string()));
     let (k, p) = ask(&mut v, READ, &[b"Units.txt"]);
     assert_eq!((k, p[1].as_slice(), p[2].as_slice()), (READ_ANSWER, &b"1"[..], &b"[x]"[..]));
+    // The game's own: no file of the map's.
+    assert_eq!(p.get(3).map(Vec::as_slice), Some(&b""[..]));
+    // One of a root's: which file it is.
+    let inside = dir.join("inside");
+    std::fs::create_dir_all(inside.join("root/Models")).unwrap();
+    std::fs::write(inside.join("root/Models/Own.txt"), b"[y]").unwrap();
+    std::fs::write(inside.join("wc3.bni"), format!("[project]\ngame=\"{}\"\n\n[map]\nroot=root\n", game.display())).unwrap();
+    let body: Vec<u8> = [&b"1"[..], inside.join("wc3.bni").to_string_lossy().as_bytes(), b"", b"models\\own.txt"].iter().flat_map(|p| [&(p.len() as u32).to_le_bytes()[..], p].concat()).collect();
+    let f = v.storage_answer(READ, &body);
+    let q: Vec<Vec<u8>> = parts(&f[5..]).into_iter().map(|p| p.to_vec()).collect();
+    assert_eq!((q[1].as_slice(), q[2].as_slice()), (&b"1"[..], &b"[y]"[..]));
+    assert!(Path::new(&String::from_utf8_lossy(&q[3]).into_owned()).ends_with("root/Models/Own.txt"));
+    // Asked by a model: a texture beside it by its name, when no layer has it.
+    std::fs::write(inside.join("root/Models/Skin.BLP"), b"s").unwrap();
+    let mut read = |by: &str| {
+        let body: Vec<u8> = [&b"1"[..], inside.join(by).to_string_lossy().as_bytes(), b"", b"Textures\\skin.tga"].iter().flat_map(|p| [&(p.len() as u32).to_le_bytes()[..], p].concat()).collect();
+        parts(&v.storage_answer(READ, &body)[5..]).into_iter().map(|p| p.to_vec()).collect::<Vec<_>>()
+    };
+    let q = read("root/Models/Own.mdx");
+    assert_eq!((q[1].as_slice(), q[2].as_slice()), (&b"1"[..], &b"s"[..]));
+    assert!(String::from_utf8_lossy(&q[3]).ends_with("Skin.BLP"));
+    assert_eq!(read("wc3.bni")[1], b"0");
     // A doodad's model without its number: those there are.
     for n in ["Flower0.mdx", "Flower1.mdx"] {
         std::fs::write(game.join(n), b"MDLX").unwrap();

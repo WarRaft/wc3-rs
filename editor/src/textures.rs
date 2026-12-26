@@ -48,7 +48,7 @@ pub type Picture = (u32, u32, Vec<u8>);
 fn read(game: &Game, path: &str) -> Result<Vec<u8>, String> {
     game.find_resource(path, wc3_build::resource::Kind::Texture)
         .map(|(_, b, _)| b)
-        .ok_or_else(|| format!("{path}: not in the game's files or the roots (as .dds, .tga or .blp)"))
+        .ok_or_else(|| not_found(path))
 }
 
 fn picture(game: &Game, path: &str) -> Result<Picture, String> {
@@ -80,34 +80,16 @@ fn terrain_picture(game: &Game, path: &str) -> Result<Picture, String> {
     picture(game, path)
 }
 
-/// As [`capped`]; not in the game's files, looked for in `beside` (a
-/// model's folder: its path there, or its name alone; its extension or a
-/// texture's: `.blp`, `.dds`, `.tga`).
-pub fn capped_beside(game: &Game, path: &str, max: u32, beside: Option<&std::path::Path>) -> Result<Picture, String> {
-    let found = capped(game, path, max);
-    let Some(dir) = beside.filter(|_| found.is_err()) else { return found };
-    // Beside the model: its path, or its name alone; its extension or the textures'.
-    let rel = path.replace('\\', "/");
-    let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
-    let stem = |p: &str| p.rsplit_once('.').map_or(p.to_string(), |(s, _)| s.to_string());
-    for base in [rel.clone(), name] {
-        for ext in ["", ".blp", ".dds", ".tga"] {
-            let file = if ext.is_empty() { dir.join(&base) } else { dir.join(format!("{}{ext}", stem(&base))) };
-            if let Ok(bytes) = std::fs::read(&file) {
-                let t = wc3_server::texture::decode_file(&file.to_string_lossy(), &bytes);
-                if let Some(m) = t.mips.iter().filter(|m| m.error.is_empty() && !m.rgba.is_empty()).find(|m| m.width.max(m.height) <= max).or(t.mips.first()) {
-                    return Ok((m.width, m.height, m.rgba.clone()));
-                }
-            }
-        }
-    }
-    found
-}
-
 /// A picture's biggest mip no wider or higher than `max`, else its
 /// smallest: what a model's texture is drawn with.
 pub fn capped(game: &Game, path: &str, max: u32) -> Result<Picture, String> {
-    let bytes = read(game, path)?;
+    capped_beside(game, path, max, None)
+}
+
+/// As [`capped`]; one not in the game's files looked for in `beside`, a
+/// model's folder ([`Game::find_beside`]).
+pub fn capped_beside(game: &Game, path: &str, max: u32, beside: Option<&std::path::Path>) -> Result<Picture, String> {
+    let (_, bytes, _) = game.find_beside(path, wc3_build::resource::Kind::Texture, beside).ok_or_else(|| not_found(path))?;
     let t = wc3_server::texture::decode_file(path, &bytes);
     if !t.error.is_empty() {
         return Err(format!("{path}: {}", t.error));
@@ -115,6 +97,10 @@ pub fn capped(game: &Game, path: &str, max: u32) -> Result<Picture, String> {
     let good: Vec<_> = t.mips.into_iter().filter(|m| m.error.is_empty() && !m.rgba.is_empty()).collect();
     let mip = good.iter().find(|m| m.width.max(m.height) <= max).or(good.last()).ok_or_else(|| format!("{path}: no picture in it"))?;
     Ok((mip.width, mip.height, mip.rgba.clone()))
+}
+
+fn not_found(path: &str) -> String {
+    format!("{path}: not in the game's files or the roots (as .dds, .tga or .blp)")
 }
 
 /// Layer `n` of `layers` at `size` pixels a side, for a palette.

@@ -7,7 +7,6 @@ fn model_paths_as_the_game_reads_them() {
     assert_eq!(model_path("units\\human\\Footman\\Footman"), "units\\human\\Footman\\Footman.mdx");
     assert_eq!(model_path("Objects\\Chest\\chest.mdl"), "Objects\\Chest\\chest.mdx");
     assert_eq!(model_path("a.b\\c.mdx"), "a.b\\c.mdx");
-    assert_eq!(strip_extension("Doodads\\x.y\\Tree.mdl"), "Doodads\\x.y\\Tree");
 }
 
 /// A box model 128 across, its one texture team colour (replaceable 1),

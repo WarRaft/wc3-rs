@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log', 'variations']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log', 'variations', 'own-model']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2259,6 +2259,36 @@ async function steps(only) {
             await until(() => vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'Ruins_Flower1.mdx', 'the second opened')
             await sleep(2500)
             await shot('flower')
+        }},
+        {name: 'own-model', run: async () => {
+            log("A model of the map's root, by its path in the game: the root's file itself opened, its textures as from the Explorer")
+            if (!process.env.E2E_MODEL || !process.env.E2E_TEXTURE) return log('  not run: E2E_MODEL (the game\'s VillagerMan.mdx) and E2E_TEXTURE (its gutz.blp) say what to copy')
+            const own = path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, 'own')
+            const dir = path.join(own, 'root', 'Models')
+            fs.mkdirSync(dir, {recursive: true})
+            const game = /game=.*/.exec(fs.readFileSync(path.join(own, '..', 'wc3.bni'), 'utf8'))[0]
+            fs.writeFileSync(path.join(own, 'wc3.bni'), `[project]\n${game}\n\n[map]\nroot=root\n`)
+            fs.copyFileSync(process.env.E2E_MODEL, path.join(dir, 'Mercenary.mdx'))
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root: own, name: 'Models\\Mercenary.mdx'})
+            const tab = await until(() => vscode.window.tabGroups.activeTabGroup.activeTab, 'opened')
+            check(tab.input.uri.fsPath === path.join(dir, 'Mercenary.mdx'), `the root's file: ${tab.input.uri}`)
+            await sleep(3000)
+            await shot('own-model')
+            // Its textures opened: the root's own as its file, the game's read-only.
+            const {modelViews} = api
+            fs.mkdirSync(path.join(own, 'root', 'Textures'))
+            fs.copyFileSync(process.env.E2E_TEXTURE, path.join(own, 'root', 'Textures', 'Gutz.BLP'))
+            const view = await until(() => modelViews.get(tab.input.uri.toString()), 'the view')
+            for (const [t, scheme, name] of [[1, 'file', path.join('root', 'Textures', 'Gutz.BLP')], [0, 'wc3game', path.join('VillagerMan', 'VillagerMale.blp')]]) {
+                view.panel.reveal()
+                await sleep(700)
+                view.panel.webview.postMessage({type: 'test', textures: true, openTexture: t})
+                const at = await until(() => {
+                    const u = vscode.window.tabGroups.activeTabGroup.activeTab?.input?.uri
+                    return u?.path.toLowerCase().endsWith('.blp') && u.scheme === scheme && u
+                }, `texture ${t} opened`)
+                check(at.path.endsWith(name), `texture ${t}: ${at.scheme} ${name}`)
+            }
         }},
         {name: 'game-log', run: async () => {
             log('The game ended failing: its terminal stays, its log to copy; ended well or stopped, it closes')

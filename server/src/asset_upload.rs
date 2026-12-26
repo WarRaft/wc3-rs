@@ -85,7 +85,7 @@ impl Gathered<'_> {
     /// none (left as written, or found nowhere: said).
     fn named(&mut self, path: &str, kind: Kind, beside: &Path, depth: usize) -> Result<Option<usize>, String> {
         let base = |n: &str| n.rsplit(['\\', '/']).next().unwrap_or(n).to_string();
-        let found = self.game.as_ref().and_then(|g| g.find_resource(path, kind));
+        let found = self.game.as_ref().unwrap_or(&crate::game::Game::default()).find_beside(path, kind, Some(beside));
         let (at, file, name) = match found {
             Some((_, _, Source::Storage(..))) => {
                 if !self.left.iter().any(|p| p == path) {
@@ -106,19 +106,11 @@ impl Gathered<'_> {
                 std::fs::write(&to, data).map_err(|e| format!("{}: {e}", to.display()))?;
                 (at, to, base(&name))
             }
-            // Not in the layers: beside the model, as written or by its name.
             None => {
-                let rel = path.replace('\\', "/");
-                let name = base(&rel);
-                match [beside.join(&rel), beside.join(&name)].into_iter().find(|p| p.is_file()) {
-                    Some(p) => (p.clone(), p, name),
-                    None => {
-                        if !self.missing.iter().any(|p| p == path) {
-                            self.missing.push(path.to_string());
-                        }
-                        return Ok(None);
-                    }
+                if !self.missing.iter().any(|p| p == path) {
+                    self.missing.push(path.to_string());
                 }
+                return Ok(None);
             }
         };
         if let Some(i) = self.seen.get(&at) {

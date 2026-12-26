@@ -732,7 +732,7 @@ click).
   (`model`, `modelList`: its first) has an eye: the model in the model viewer
   (`wc3.storage.openFile`: the game's files, the project's roots over them; no
   extension: `.mdx`; a doodad's of variations, named without the number: which
-  one is asked).
+  one is asked; a root's own model is its file, as from the Explorer).
 - **The list:** WE's tree (melee/campaign, race, units/buildings/heroes/special;
   items by class; abilities by units/heroes/items and race; Custom). Filters
   over it: Melee, Campaign, Heroes, Buildings (units; heroes for abilities too),

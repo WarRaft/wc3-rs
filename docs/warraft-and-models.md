@@ -94,7 +94,7 @@ editing, tools and mouse: `webview/model.js`'s header.
   - Materials: geosets, layers with their texture's picture, texture
     animations.
   - Textures: each its picture as drawn, file or replaceable, wraps, the
-    materials using it; opened: the file beside the model or in the project,
+    materials using it; opened: the map's file, or one beside the model,
     else the game's via `wc3.storage.openFile`.
   - Sanity test: mdx-m3-viewer's (`webview/sanity/sanity.js`: its built page
     without the page, `window.mdxSanity`), run on the text as MDX (the

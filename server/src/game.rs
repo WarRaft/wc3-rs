@@ -513,6 +513,20 @@ impl Game {
         self.find_resource(path, wc3_build::resource::Kind::of(path)?)
     }
 
+    /// What a model in the folder `dir` names as `path`: the game's way
+    /// ([`find_resource`](Self::find_resource)), else in `dir` itself, at
+    /// that path or by its name alone, with the same extensions. The
+    /// second is only for a model kept with its files (a download, one
+    /// not in the map yet): the game never looks beside a model.
+    pub fn find_beside(&self, path: &str, kind: wc3_build::resource::Kind, dir: Option<&Path>) -> Option<(String, Vec<u8>, Source)> {
+        self.find_resource(path, kind).or_else(|| {
+            let mut near = Game::default();
+            near.layers.push(dir.filter(|d| d.is_dir())?).ok()?;
+            let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+            near.find_resource(path, kind).or_else(|| near.find_resource(name, kind))
+        })
+    }
+
     /// The text of BNI file `name` (`UI\TriggerData.txt`) changed by its
     /// patches ([`patch_name`]: `UI\TriggerData.patch.txt`), each by
     /// meaning (`bni_rs::patch`), lowest first: those in the layer `name`

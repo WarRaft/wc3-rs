@@ -195,14 +195,6 @@ pub fn read_model(game: &Game, path: &str) -> Option<(String, Vec<u8>)> {
     game.find_resource(path, wc3_build::resource::Kind::Model).map(|(n, b, _)| (n, b))
 }
 
-fn strip_extension(path: &str) -> &str {
-    let file_start = path.rfind(['\\', '/']).map_or(0, |i| i + 1);
-    match path[file_start..].rfind('.') {
-        Some(dot) => &path[..file_start + dot],
-        None => path,
-    }
-}
-
 /// A type's model as the game finds it ([`model_of`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelOf {
@@ -239,7 +231,7 @@ pub fn model_of(types: &Types, id: Rawcode, variation: u32, units: bool) -> Opti
         // The variation after the name, even after an extension.
         Kind::Doodad if vars > 1 => vec![format!("{file}{variation}.mdx"), model_path(file)],
         // The variation in place of the extension.
-        Kind::Destructable if vars > 1 => vec![format!("{}{variation}.mdx", strip_extension(file))],
+        Kind::Destructable if vars > 1 => vec![format!("{}{variation}.mdx", wc3_build::resource::stem(file))],
         _ => vec![model_path(file)],
     });
     let replaceable = (kind == Kind::Destructable)

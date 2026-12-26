@@ -18,7 +18,7 @@
 const path = require('path')
 const {window, workspace, commands, Uri, EventEmitter, FileType, FileSystemError, ViewColumn} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
-const {GAME_SCHEME, gameUri, gameFileOf, pathOf} = require('./uris')
+const {GAME_SCHEME, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -64,17 +64,21 @@ function registerStorageExplorer(context, storage, pickManifest) {
      * Opens `name` of the game's files: a model in the model viewer, the
      * rest as VS Code does. A model of variations is named without its
      * number in a doodad's data (Ruins_Flower: Ruins_Flower0.mdx ...):
-     * asked which, when there are several.
+     * asked which, when there are several. A model of the map's own (of a
+     * root) is that file, as the Explorer opens it.
      */
     async function openFile(root, graphics, name) {
         if (/\.(mdx|mdl)$/i.test(name)) {
-            const [ok, , varied] = await storage.request(storage.READ, path.join(root, 'wc3.bni'), graphics, name, '')
-            const names = ok?.toString() === '1' ? [] : (varied?.toString() ?? '').split('\n').filter(Boolean)
+            const read = name => storage.request(storage.READ, path.join(root, 'wc3.bni'), graphics, name, '')
+            let [ok, , more] = await read(name)
+            const names = ok?.toString() === '1' ? [] : (more?.toString() ?? '').split('\n').filter(Boolean)
             if (names.length) {
                 const chosen = names.length === 1 ? names[0] : await window.showQuickPick(names, {title: `${name}: which variation?`})
                 if (!chosen) return
                 name = chosen
+                ;[ok, , more] = await read(name)
             }
+            if (ok?.toString() === '1' && more?.length) return commands.executeCommand('vscode.openWith', modelUri(more.toString()), 'wc3.model', {preview: false})
         }
         const uri = gameUri(root, graphics, name)
         if (/\.(mdx|mdl)$/i.test(name)) return commands.executeCommand('vscode.openWith', uri, 'wc3.model', {preview: false})

@@ -68,8 +68,10 @@ pub const PACKED: u8 = 10;
 /// `hd`). Its answer ([`LISTED`]): `id`, every file's name (`\\n` apart).
 pub const LIST: u8 = 11;
 pub const LISTED: u8 = 12;
-/// A file of the game's: `id`, a file of the project, the graphics, its
-/// name, `mdl` for a model as its text form (MDL). Its answer ([`READ_ANSWER`]): `id`, `1` and its bytes, or `0`
+/// A file of the game's: `id`, a file of the project (a model: its
+/// folder looked in too), the graphics, its
+/// name, `mdl` for a model as its text form (MDL). Its answer ([`READ_ANSWER`]): `id`, `1`, its bytes and the
+/// map's file it is ([`own_file`]; empty: the game's), or `0`
 /// and why not.
 /// (a model named without its variation: the ones there are, a line each,
 /// after why: [`variations`]).
@@ -334,6 +336,10 @@ impl Viewer {
             "hd" => Some(true),
             _ => None,
         };
+        let mut own = self.lookup_of(Path::new(&file)).roots;
+        // Asked by a model rather than the project: its folder too.
+        let beside = Path::new(&file).parent().filter(|_| wc3_build::resource::Kind::of(&file).is_some());
+        own.extend(beside.map(Path::to_path_buf));
         let (game, _) = self.game(Path::new(&file));
         let out = match kind {
             LIST => {
@@ -343,12 +349,12 @@ impl Viewer {
                 frame(LISTED, &[id.as_bytes(), names.join("\n").as_bytes()])
             }
             // As the game finds it: a model named `.mdl` is read as its `.mdx` ...
-            READ => match game.read_resource(&text(3)).map(|(_, b, s)| (b, s)) {
-                Some((bytes, _)) if text(4) == "mdl" => match mdx_rs::parse_file(&bytes).map_err(|e| e.to_string()).and_then(|m| mdx_rs::mdl::to_mdl(&m)) {
-                    Ok(t) => frame(READ_ANSWER, &[id.as_bytes(), b"1", t.as_bytes()]),
+            READ => match read_beside(game, &text(3), beside).map(|(n, b, s)| (b, own_file(&own, &n, &s))) {
+                Some((bytes, own)) if text(4) == "mdl" => match mdx_rs::parse_file(&bytes).map_err(|e| e.to_string()).and_then(|m| mdx_rs::mdl::to_mdl(&m)) {
+                    Ok(t) => frame(READ_ANSWER, &[id.as_bytes(), b"1", t.as_bytes(), own.as_bytes()]),
                     Err(e) => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{}: {e}", text(3)).as_bytes()]),
                 },
-                Some((bytes, _)) => frame(READ_ANSWER, &[id.as_bytes(), b"1", &bytes]),
+                Some((bytes, own)) => frame(READ_ANSWER, &[id.as_bytes(), b"1", &bytes, own.as_bytes()]),
                 None => frame(READ_ANSWER, &[id.as_bytes(), b"0", format!("{} isn't in the game's files", text(3)).as_bytes(), variations(game, &text(3)).join("\n").as_bytes()]),
             },
             _ => {
@@ -1274,6 +1280,25 @@ fn json(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The file `name` as [`Game::read_resource`] has it, else beside a model
+/// ([`Game::find_beside`]).
+fn read_beside(game: &Game, name: &str, beside: Option<&Path>) -> Option<(String, Vec<u8>, wc3_server::game::Source)> {
+    game.read_resource(name).or_else(|| game.find_beside(name, wc3_build::resource::Kind::of(name)?, beside))
+}
+
+/// The file on disk, or inside a map, that `name`, found at `source`, is
+/// when it's of `own` (the map's roots, a model's folder); empty for the
+/// game's.
+fn own_file(roots: &[PathBuf], name: &str, source: &wc3_server::game::Source) -> String {
+    use wc3_server::game::Source;
+    let path = match source {
+        Source::File(f) if roots.iter().any(|r| f.starts_with(r)) => f.clone(),
+        Source::Archive(a) if roots.contains(a) => wc3_server::map::inner_path(a, name),
+        _ => return String::new(),
+    };
+    path.display().to_string()
 }
 
 /// The models of variations of `path` (`Ruins_Flower.mdx`:
