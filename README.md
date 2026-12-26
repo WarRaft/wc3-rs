@@ -3609,13 +3609,14 @@ Its slips are kept, as they show in the cells:
 Billboards face the camera World Editor opens with. Checked:
 
 - World Editor itself (`wc3-we save --shadows`, then `world_editors_shadows`
-  with `SHD_GAME`, `SHD_MAPS`, or `wc3 check-we --shadows <maps>`): 21 of
+  with `SHD_GAME`, `SHD_MAPS`, or `wc3 check-we --shadows <maps>`): 25 of
   Blizzard's maps, no cell differs. It has no camera there, so billboards
   are left out of both.
 - The files Blizzard shipped (108 maps, 3.8 million cells in shadow): 64
   the same, 32 off by up to 20 cells, 12 by more. Of the 12, those
-  worldedit.exe 1.26a baked for us (`IsleOfDread`, `Battleground`,
-  `TranquilPaths`) came out as ours: it wasn't it that made these files,
+  worldedit.exe 1.26a baked for us (`Plaguelands`, `IsleOfDread`,
+  `Battleground`, `DustwallowKeys`, `TranquilPaths`,
+  `AzureTowerDefense`) came out as ours: it wasn't it that made these files,
   or not of this terrain.
 
 ### Reference: Reforged
