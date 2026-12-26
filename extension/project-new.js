@@ -59,7 +59,7 @@ function connect(binary, project) {
  * the MCP server's `project_new` writes the same), a value left out a
  * comment showing one.
  * `angelscript`: the map's script is its author's AngelScript, for UjAPI.
- * @param {{game?: string, roots?: string[], code?: string, icons?: boolean, angelscript?: boolean}} o
+ * @param {{game?: string, roots?: string[], code?: string, out?: string, icons?: boolean, angelscript?: boolean}} o
  */
 function manifest(o) {
     const template = fs.readFileSync(path.join(__dirname, 'wc3.bni.template'), 'utf8')
@@ -67,6 +67,7 @@ function manifest(o) {
         .replace('{game}', o.game ? `game=${edit.value(o.game)}` : '// game="C:/Games/Warcraft III"')
         .replace('{root}', o.roots?.length ? o.roots.map(r => `root=${edit.value(r)}`).join('\n') : '// root=root')
         .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
+        .replace('{out}', edit.value(`build/${o.out ?? 'map.w3x'}`))
         .replace('{script}', o.angelscript ? "// AngelScript: a war3map.as in a root is kept as it is; one in [code]\n// sources= is one script with what the build makes (gg_unit_ ... seen in it).\nscript=as\n" : '')
         .replace('{test}', o.angelscript ? "// The map's script is AngelScript, which only UjAPI runs.\n[test]\nujapi=1" : '// [test]')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
@@ -76,7 +77,7 @@ function manifest(o) {
  * A new project's settings written: `wc3.bni`, and the game's folder,
  * this person's own, in `wc3.local.bni` (in the project's folder: in
  * `wc3.bni`, for everyone).
- * @param {string} project @param {string | null} game @param {{roots: string[], code?: string, angelscript?: boolean}} o
+ * @param {string} project @param {string | null} game @param {{roots: string[], code?: string, out?: string, angelscript?: boolean}} o
  */
 function settings(project, game, o) {
     const at = game ? relative(project, game) : undefined
@@ -248,7 +249,7 @@ function registerNewProject(context, games, binary = null) {
         const backup = backUp(project, map, false)
         if (!same) fs.renameSync(map, path.join(project, base))
         fs.mkdirSync(path.join(project, keep ? 'src' : ROOT), {recursive: true})
-        settings(project, game, {...(keep ? {roots: [base], code: 'src'} : {roots: [base, ROOT]}), angelscript: await isAngelScript(binary, path.join(project, base))})
+        settings(project, game, {...(keep ? {roots: [base], code: 'src', out: base} : {roots: [base, ROOT]}), angelscript: await isAngelScript(binary, path.join(project, base))})
         ignore(project, [...IGNORED, `${BACKUP}/`, ...(fs.statSync(backup).size > BIG ? [`/${base}`] : [])])
         await connect(binary, project)
         if ('game' in given) return project

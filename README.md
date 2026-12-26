@@ -664,7 +664,8 @@ the system's file manager); typing completes from the disk (folders for
   folder; the map kept in `.backup/` as `YYYY-MM-DD_HH:MM:SS_<name>`
   (local time; `HH-MM-SS` on Windows); the project's copy `map.w3x`
   (`.w3m`) the lowest root, `root/` over it. Or, asked first, the map
-  kept as it is: its own name, the one root, the code in `src/` (MCP
+  kept as it is: its own name (the built map's in `build/` too), the
+  one root, the code in `src/` (MCP
   `project_new` `keep`). A map in `.backup/` or in a project makes none.
 - Both write the game's folder into `wc3.local.bni` (this person's; in the
   project's own folder: into `wc3.bni`). A map in its author's AngelScript

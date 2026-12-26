@@ -22,7 +22,7 @@
 // A build: the map made of the roots and the code (WC3: Build Map).
 // Another [build] with a name= is another build: debug, release ...
 [build]
-{script}out=build/map.w3x
+{script}out={out}
 
 // Icons made from pictures (the image viewer's As Icon): their sources' folder,
 // never built into the map; BTN, DISBTN ... made when the map names them.
