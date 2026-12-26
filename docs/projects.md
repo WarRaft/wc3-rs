@@ -320,7 +320,8 @@ script with errors isn't run.
   `test_map`.
 - **From the editor** the game runs in a terminal of its own ("Warcraft
   III", `extension/debug.js`): wc3-run's log there, closing it ends the
-  game. The editor asks `wc3 test --no-start` (built and copied, what
+  game; a task, so the terminal stays when the game fails (said, with Copy Log)
+  till the next start, and closes when it ends well. The editor asks `wc3 test --no-start` (built and copied, what
   starts the game printed as JSON: `test_map::prepare`).
 - **From `wc3 test` or MCP** (`test_map::start`) wc3-run's log goes to
   `wc3-test-map.log` in the system's temporary folder, and the game is

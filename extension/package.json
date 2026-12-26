@@ -3057,6 +3057,17 @@
         "language": "zinc"
       }
     ],
+    "taskDefinitions": [
+      {
+        "type": "wc3-game",
+        "properties": {
+          "run": {
+            "type": "number",
+            "description": "The game Test Map started: which one."
+          }
+        }
+      }
+    ],
     "debuggers": [
       {
         "type": "wc3",

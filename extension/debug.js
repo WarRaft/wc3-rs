@@ -34,24 +34,60 @@ function prepare(binary, root, log) {
     })
 }
 
+/** The runs of the game, by number: each a task of its own (two may play at once). */
+let runs = 0
+/** The terminals of games that ended failing: closed as the next one starts. @type {Set<vscode.Terminal>} */
+const failed = new Set()
+
 /**
  * The game started in a terminal ("Warcraft III"): its output (wc3-run's
- * log) there, closing it ends the game.
+ * log) there, closing it ends the game. A task, as its terminal stays
+ * when the game fails (a plain one goes at once, its log with it): then
+ * said, with the log to copy. One that ended well closes.
  *
  * @param {{program: string, args: string[], cwd: string}} launch
  * @param {Record<string, string>} [env]
+ * @returns {Promise<{stop(): void, ended: Promise<number | undefined>}>} `ended`: its code (none: stopped)
  */
-function startGame(launch, env) {
-    const terminal = vscode.window.createTerminal({
-        name: 'Warcraft III',
-        shellPath: launch.program,
-        shellArgs: launch.args,
-        cwd: launch.cwd,
-        env,
-        isTransient: true,
+async function startGame(launch, env = {}) {
+    const name = 'Warcraft III'
+    for (const t of failed) t.dispose()
+    failed.clear()
+    // (A panic of wc3-run's says where it came from.)
+    const process = new vscode.ProcessExecution(launch.program, launch.args, {cwd: launch.cwd, env: {RUST_BACKTRACE: '1', ...env}})
+    const task = new vscode.Task({type: 'wc3-game', run: ++runs}, vscode.TaskScope.Workspace, name, 'WC3', process, [])
+    task.presentationOptions = {reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.New, focus: false, echo: true, showReuseMessage: false}
+    const before = new Set(vscode.window.terminals)
+    /** @type {vscode.TaskExecution | undefined} */
+    let execution
+    /** @type {vscode.Terminal | undefined} */
+    let terminal
+    const mine = () => terminal ??= vscode.window.terminals.find(t => !before.has(t) && t.name.includes(name))
+    const ended = new Promise(resolve => {
+        const own = e => e.execution === execution || e.execution.task.definition.type === 'wc3-game' && e.execution.task.definition.run === task.definition.run
+        const listening = [
+            vscode.tasks.onDidStartTaskProcess(e => { if (own(e)) mine() }),
+            vscode.tasks.onDidEndTaskProcess(e => { if (own(e)) done(e.exitCode) }),
+            // (One that didn't start has no process to end.)
+            vscode.tasks.onDidEndTask(e => { if (own(e)) setTimeout(() => done(undefined), 500) }),
+        ]
+        const done = code => {
+            for (const l of listening.splice(0)) l.dispose()
+            resolve(code)
+        }
     })
-    terminal.show(true)
-    return terminal
+    execution = await vscode.tasks.executeTask(task)
+    ended.then(async code => {
+        const shown = mine()
+        if (!shown || !vscode.window.terminals.includes(shown)) return
+        if (!code) return shown.dispose()
+        failed.add(shown)
+        const go = await vscode.window.showErrorMessage(`WC3: the game stopped with code ${code}. What it said is in the terminal "${name}".`, 'Copy Log')
+        if (!go || !vscode.window.terminals.includes(shown)) return
+        shown.show()
+        for (const c of ['selectAll', 'copySelection', 'clearSelection']) await vscode.commands.executeCommand(`workbench.action.terminal.${c}`)
+    })
+    return {stop: () => execution?.terminate(), ended}
 }
 
 /**
@@ -204,11 +240,8 @@ class Adapter {
             const first = /^error: (.*)$/m.exec(prepared.err)?.[1] ?? prepared.err.trim()
             return this.respond(r, {}, `Test Map: ${first}`)
         }
-        const terminal = startGame(prepared.launch, {WC3RUN_DEBUG: String(port)})
-        this.terminal = terminal
-        this.disposables.push(vscode.window.onDidCloseTerminal(t => {
-            if (t === terminal) this.event('terminated')
-        }))
+        this.running = await startGame(prepared.launch, {WC3RUN_DEBUG: String(port)})
+        this.running.ended.then(() => this.event('terminated'))
         this.respond(r)
     }
 
@@ -234,8 +267,8 @@ class Adapter {
     dispose() {
         this.game?.destroy()
         this.game = null
-        this.terminal?.dispose()
-        this.terminal = undefined
+        this.running?.stop()
+        this.running = undefined
         for (const d of this.disposables.splice(0)) d.dispose()
     }
 }

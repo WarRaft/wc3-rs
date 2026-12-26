@@ -4216,7 +4216,7 @@ function registerBuild(context, binary, games) {
             {location: ProgressLocation.Notification, title: `WC3: testing the map of ${path.basename(root)}…`},
             () => debug.prepare(binary, root, text => output.append(text)),
         ).finally(() => { running = false })
-        if (result.code === 0) debug.startGame(result.launch, env)
+        if (result.code === 0) await debug.startGame(result.launch, env)
         else {
             output.show(true)
             const first = /^error: (.*)$/m.exec(result.err)?.[1] ?? 'see the output "WC3 Build"'

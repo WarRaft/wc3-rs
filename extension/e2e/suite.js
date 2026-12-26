@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools', 'shadows', 'game-log']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2246,6 +2246,33 @@ async function steps(only) {
             await sleep(1000)
             await shot('whole')
             check(JSON.stringify(we.cliffs) === cliffs, `as many cliffs: ${cliffs} ${JSON.stringify(we.cliffs)}`)
+        }},
+        {name: 'game-log', run: async () => {
+            log('The game ended failing: its terminal stays, its log to copy; ended well or stopped, it closes')
+            const {startGame} = require('../debug')
+            const sh = (script, env) => startGame({program: '/bin/sh', args: ['-c', script], cwd: path.dirname(map)}, env)
+            const terms = () => vscode.window.terminals.filter(t => t.name.includes('Warcraft III'))
+            const bad = await sh('echo "panicked at $WHERE $RUST_BACKTRACE"; sleep 1; exit 101', {WHERE: 'here'})
+            check(await bad.ended === 101, 'its code')
+            await sleep(1500)
+            check(terms().length === 1, 'the terminal is there after it')
+            await shot('game-log')
+            terms()[0].show()
+            await vscode.env.clipboard.writeText('')
+            for (const c of ['selectAll', 'copySelection', 'clearSelection']) await vscode.commands.executeCommand(`workbench.action.terminal.${c}`)
+            const text = await vscode.env.clipboard.readText()
+            check(text.includes('panicked at here 1'), `its log copied: ${JSON.stringify(text)}`)
+            const two = [await sh('sleep 2'), await sh('sleep 60')]
+            check(await two[0].ended === 0, 'the next ended well, another playing beside it')
+            await until(() => terms().length === 1, 'the failed one closed as the next started, the one that ended well too')
+            two[1].stop()
+            await two[1].ended
+            await until(() => !terms().length, 'the stopped one closed')
+            const closed = await sh('sleep 60')
+            await until(() => terms().length === 1, 'started')
+            await sleep(500)
+            terms()[0].dispose()
+            check(await closed.ended === undefined, 'its terminal closed: ended, nothing said')
         }},
         {name: 'shadows', editor: true, run: async () => {
             log('A hill raised and saved: the shadows made again into .generated, shown at once')
