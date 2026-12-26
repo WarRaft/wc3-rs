@@ -101,7 +101,7 @@ The page: `editor.js`, `camera.js`, `terrain.js`, `objects.js`,
   closes); Tools and Map on the right 12 px in, the rest over all of it 12 px
   in; none at first; a panel closing itself unlights its button. The brush's
   and the selection's windows are apart from these.
-- **Tool strip** under the bar (e2e `tool-strip`): Select first, then the
+- **Tool strip** under the bar: Select first, then the
   terrain (one button), placing a button a kind (units, items, doodads,
   destructables), regions, cameras, sounds, symmetry; then the brushes saved.
   The panel (A) has only the tool's settings. Esc lets any tool go (Select).
@@ -161,7 +161,6 @@ The page: `editor.js`, `camera.js`, `terrain.js`, `objects.js`,
 - **The controls** (F1: the command `wc3.editor.controls`, so VS Code's
   palette doesn't open over it): every key and what's done unseen, by part; a
   new key or a hidden rule goes there too.
-- e2e `keys`.
 
 The defaults are World Editor 1.26a's where it has them, read from
 worldedit.exe's table (28-byte records at file offset 0x3afc20: command, 1,
@@ -341,8 +340,8 @@ outlined) laid on ground and cliffs; bounds (camera, playable) and cameras (eye
 - **Pathing (P)** shows what a save would write (`pathing_now`) and over it the
   destructables' as the game lays it, of the hidden ones too. It follows what's
   placed once a drag is done (`Footprints`).
-- **Doodads, destructables, units hidden** (Ctrl+D, O, Ctrl+U with items; e2e
-  `hide-kinds`): not drawn (`Objects::setHidden` leaves them out of the
+- **Doodads, destructables, units hidden** (Ctrl+D, O, Ctrl+U with
+  items): not drawn (`Objects::setHidden` leaves them out of the
   instance buffers, their lights too), not picked by a click or a box; their
   pathing is still drawn with the pathing (a pile of rocks hidden to see what it
   blocks). Placing a kind shows it.
@@ -373,7 +372,7 @@ outlined) laid on ground and cliffs; bounds (camera, playable) and cameras (eye
   it): terrain, doodads, destructables, units (start locations too), items. A
   click passes over what's off to what's behind; what's turned off is let go of
   what's picked.
-- **The ground** (Terrain on, off at first; e2e `select-ground`): a drag from
+- **The ground** (Terrain on, off at first): a drag from
   beside what's picked goes over the ground, not the screen: the cells it
   touches, and what stands on them of the kinds on (`area`, `pickGround`); a
   click lets it go. Copied and stamped as a block (below).
@@ -388,8 +387,7 @@ outlined) laid on ground and cliffs; bounds (camera, playable) and cameras (eye
 ### The selection's window
 
 One window (button, I, Enter, a double click; `show.selection`, its place
-`selectionAt`, moved by its head, scrolled when it's higher than the view; e2e
-`thing-popup`):
+`selectionAt`, moved by its head, scrolled when it's higher than the view):
 
 - **One thing:** its icon, words (`Thing`'s text `said`), X, Y, Z, facing with
   a dial to drag, a doodad's scale (linked while all three are one), its
@@ -414,8 +412,7 @@ One window (button, I, Enter, a double click; `show.selection`, its place
 
 ### The frame of handles
 
-`handles.js`, over what's picked with the Select tool, no mode of its own; e2e
-`handles`, `handles-several`:
+`handles.js`, over what's picked with the Select tool, no mode of its own:
 
 - A side pulled scales along that axis of the map, the other side stays (Alt:
   from the middle); a corner its whole size; the top its height, its foot on
@@ -487,7 +484,7 @@ models sent). MCP tools that change the same files: `w3e_brush`, `w3e_tiles`,
 Apply Height Noise), ripple (ours), ground texture, cliff up/down, water, dry,
 blight, boundary, the pathing; a stroke one undo.
 
-- **The terrain window** (T; e2e `terrain-window`), as World Editor's palette:
+- **The terrain window** (T), as World Editor's palette:
   height, cliffs and water, other, the pathing (Replace, Add, Remove; Walk, Fly,
   Build under them while one's picked; Import/Export), each an icon over its
   name; the textures its last part, each variation a square, Random first (a
@@ -500,7 +497,7 @@ blight, boundary, the pathing; a stroke one undo.
   `showBrushWindow`): size (buttons 1 2 3 5 8 12, a number, a slider; the
   pathing's own; `−` / `=` too), shape (circle, square, diamond, drawn),
   strength, Save brush and the brushes saved.
-- **A shape drawn by cells** (`Shape::Mask`, `Brush::mask`; e2e `mask-brush`): a
+- **A shape drawn by cells** (`Shape::Mask`, `Brush::mask`): a
   grid of 1 to 16 cells across painted in the brush's window, stretched over the
   brush's size (the pathing's too); rows from the south, on the wire `u8` n and
   n × n bytes; its cells laid alike, no falloff (`Brush::reach`); shown on the
@@ -664,7 +661,7 @@ they're plain doodads of the main list).
   layer under it changes, and isn't picked otherwise.
 - Drawn with no ground nor cliff under it (`terrain::tile::SPECIAL`), each vertex
   lifted by the ground, in its cliff's texture.
-- Checked in the game (e2e `caves-and-brush`) and on every one of Blizzard's (the
+- Checked in the game and on every one of Blizzard's (the
   ignored test `blizzards_caves_stand_on_their_shapes`).
 
 ### Regions, cameras, sounds
