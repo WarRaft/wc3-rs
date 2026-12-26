@@ -85,6 +85,7 @@ pub mod split;
 pub mod status;
 pub mod test_map;
 pub mod texture;
+pub mod transitions;
 pub mod trigstr;
 pub mod wgc;
 pub mod workspace;

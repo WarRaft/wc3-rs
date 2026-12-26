@@ -232,6 +232,12 @@
         "icon": "$(layout)"
       },
       {
+        "command": "wc3.transitions.open",
+        "title": "Screen Transitions",
+        "category": "WC3",
+        "icon": "$(wand)"
+      },
+      {
         "command": "wc3.model.open",
         "title": "Open in Model Viewer",
         "category": "WC3",

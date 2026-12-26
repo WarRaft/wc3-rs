@@ -4604,6 +4604,7 @@ module.exports = {
         const modelViews = require('./model-viewer').registerModelViewer(context, command, games)
         const bridge = require('./bridge').registerBridge(context, {modelViews, uiEditor, worldEditors})
         const fdfViews = require('./fdf-view').registerFdfView(context, modelViews.storage)
+        const transitions = require('./transitions').registerTransitions(context, command, modelViews.storage, pickManifest)
         const consoleViews = require('./console-view').registerConsoleView(context, modelViews.storage, pickManifest)
         const storageExplorers = require('./storage-explorer').registerStorageExplorer(context, modelViews.storage, pickManifest)
 
@@ -4627,7 +4628,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, mapList, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, transitions, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, mapList, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

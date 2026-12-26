@@ -118,7 +118,7 @@
 
     /** The key of a key press, as `data-hotkey` writes it. */
     const keyOf = (/** @type {KeyboardEvent} */ e) => {
-        const k = e.key.length === 1 ? e.key.toUpperCase() : e.key
+        const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key
         return [(mac ? e.metaKey : e.ctrlKey) && 'Ctrl', e.altKey && 'Alt', e.shiftKey && (k.length > 1 || /^[A-Z]$/.test(k)) && 'Shift', k].filter(Boolean).join('+')
     }
     document.addEventListener('keydown', e => {

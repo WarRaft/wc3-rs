@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2131,6 +2131,36 @@ async function steps(only) {
             await click('#sound-browse', 4000)
             await click('#sound-only input')
             await shot('sounds-custom')
+        }},
+        {name: 'transitions', run: async () => {
+            log('Screen Transitions: every shader made by WebGL, one set, its script put into a text')
+            const doc = await vscode.workspace.openTextDocument({language: 'jass', content: 'function F takes nothing returns nothing\n    \nendfunction\n'})
+            const editor = await vscode.window.showTextDocument(doc)
+            editor.selection = new vscode.Selection(1, 4, 1, 4)
+            const page = await vscode.commands.executeCommand('wc3.transitions.open')
+            await until(() => page.state?.code, 'the page set and its script')
+            await sleep(1500)
+            const say = m => {
+                page.state = undefined
+                page.panel.webview.postMessage({type: 'test', ...m})
+            }
+            say({compile: true})
+            const {wrong} = await until(() => page.state?.wrong && page.state, 'all compiled', 120000)
+            check(!wrong.length, `every shader made${wrong.length ? `, not: ${wrong.slice(0, 5).join('; ')}` : ''}`)
+            say({name: 'CircleIris', set: {center: [0.3, 0.7], backColor: [200, 0, 0, 255]}, progress: 0.35})
+            await until(() => page.state?.code?.includes('"center", 0.3, 0.7'), 'the script of the values')
+            check(page.state.drawn > 10, `the cards seen are drawn (${page.state.drawn})`)
+            check(page.state.code.includes('"backColor", 200, 0, 0, 255'), 'the colour in it')
+            await shot('transitions')
+            say({name: 'LumaWipe', set: {luma: 'ReplaceableTextures\\Selection\\SpellAreaOfEffect.blp'}, progress: 0.5, search: 'wipe'})
+            await until(() => page.state?.code?.includes('SpellAreaOfEffect'), 'the texture in the script')
+            await sleep(3000)
+            await shot('transitions-texture')
+            say({click: 'insert'})
+            await until(() => doc.getText().includes('\n    call ScreenTransitionStart()\nendfunction'), 'the script in the text, indented')
+            check(true, 'the script put where the cursor was')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            page.panel.dispose()
         }},
         {name: 'stands', editor: true, run: async () => {
             log('Units by their required animations: the towers of one HumanTower each its own (a map with them round its middle)')

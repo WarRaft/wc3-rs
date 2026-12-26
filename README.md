@@ -2173,6 +2173,19 @@ laboratory's Reveal is grey with units near.
 
 ### Reference
 
+- **Screen Transitions** (`wc3.transitions.open`; `extension/transitions.js`,
+  `webview/transitions/`, `server/src/transitions.rs`): the 501 transitions
+  of wc3-run's `ScreenTransitionName` native (gl-transitions'), a card
+  each, playing under the mouse, found by words or a tag; the one picked
+  plays from one picture of the game to another with its parameters (a
+  slider by its `@range`, a colour, a texture of the map or the game), and
+  its script in JASS or Zinc is copied or inserted where the cursor was.
+  The list, the shaders (GLSL ES 3.00, drawn by one WebGL 2 context) and
+  the script are `wc3 transitions`'s, the script MCP's too
+  (`screen_transitions`, `screen_transition_code`). The crate's version is
+  the one wc3-run has: change both. What was set is kept between runs.
+  Checked: e2e `transitions` (every shader made by WebGL, a card's
+  picture, a parameter, a texture, the script inserted).
 - **Frames** (`wc3.fdf.view`, the button in an `.fdf`'s title;
   `extension/fdf-view.js`, `webview/fdf-view.js`, `editor/src/frames.rs`):
   a view beside the text of one of the file's frames as the game lays it
