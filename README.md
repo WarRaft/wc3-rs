@@ -1378,8 +1378,8 @@ Two stages (decided 2026-12-02): stage 1 runs the code maps have (JASS,
 vJASS, Zinc) in a VM of ours in wc3-run; stage 2, a language of our own,
 comes long after on the same VM. Stage 1 makes all stage 2 needs at run
 time (VM, natives, callbacks, coroutines, saving, determinism), proven on
-existing maps. How it goes in and what's left: wc3-run's README "Our
-JASS VM" and jass-vm's README.
+existing maps. How it goes in and what's left: wc3-run's
+`docs/jass-vm.md` and jass-vm's README.
 
 ### Stage 1: JASS, vJASS and Zinc run by wc3-run
 
