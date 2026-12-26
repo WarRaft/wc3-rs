@@ -806,6 +806,11 @@ click).
 makes the whole file anew on every save, and ours is the same byte for byte on
 Blizzard's maps and the projects'.
 
+- **The game goes by the file alone** (1.26a, checked in it): `Terrain.slk`'s
+  `walkable`, `buildable` only say what an editor writes there. A map whose own
+  table forbids its tile, or `SetTerrainType` to one that does (the Abyss,
+  `Oaby`), changes nothing `IsTerrainPathable` tells. The table is read through
+  the layers: a root's `TerrainArt\Terrain.slk` over the game's.
 - **No destructable lays its pathing** in the file (the game does when they
   stand), but a walkable one (a bridge) takes the terrain's flags from under it.
 - Special doodads are left out, as a map opened and saved loses theirs, till one
