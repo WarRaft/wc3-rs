@@ -10,6 +10,9 @@
  *
  *   node e2e/run.js [map.w3x] [all | current | step,step...]
  *
+ * Without a map: Diablo III beta's as its project beside this one builds
+ * it (`../../DiabloIII/build/map.w3x`).
+ *
  * Which steps (`suite.js`'s `STEPS`): all of them (`npm run e2e`), the
  * work in hand's (`current`, its `CURRENT`: `npm run e2e:current`), or
  * those named; a step's needs and the World Editor opened with them.
@@ -29,7 +32,12 @@ const ext = path.resolve(__dirname, '..')
 const given = process.argv.slice(2)
 const mapArg = given.find(a => /\.w3[xm]$/i.test(a))
 const which = given.find(a => a !== mapArg) || 'all'
-const map = path.resolve(mapArg || path.join(ext, '..', '..', 'maps', 'Diablo', 'Diablo-III-beta-Unprotected.w3x'))
+const diablo = path.join(ext, '..', '..', 'DiabloIII')
+const map = path.resolve(mapArg || path.join(diablo, 'build', 'map.w3x'))
+if (!fs.existsSync(map)) {
+    console.error(`no map ${map}${mapArg ? '' : ` (build it: wc3 build --project ${diablo})`}`)
+    process.exit(2)
+}
 const game = process.env.WC3_GAME || '/Volumes/TrascendSSD/Warcraft III (Vanilla)/Warcraft III 1.26a Full (EN)'
 const code = process.env.VSCODE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code'
 const out = process.env.E2E_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-e2e-'))
