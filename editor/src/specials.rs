@@ -152,6 +152,9 @@ impl Shapes {
 pub struct Drawn {
     pub id: parser_rs::bin::Rawcode,
     pub variation: u32,
+    /// Its bottom left cell, and its cells across and up.
+    pub cell: [usize; 2],
+    pub size: [usize; 2],
     /// Its middle, in cells, and its lowest corner's layer as the terrain's
     /// heights count them (`layer - 2`).
     pub at: [f32; 2],
@@ -184,6 +187,8 @@ pub fn drawn(game: &Game, types: &Types, shapes: &mut Shapes, t: &Terrain, speci
         out.push(Drawn {
             id: s.id,
             variation: s.variation,
+            cell: [x, y],
+            size: [nx, ny],
             at: [x as f32 + nx as f32 / 2.0, y as f32 + ny as f32 / 2.0],
             base: base as f32 - 2.0,
             texture: cliffs.get(k).cloned(),

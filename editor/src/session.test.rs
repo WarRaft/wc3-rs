@@ -165,6 +165,9 @@ fn the_minimap_no_root_has_goes_into_generated() {
     assert!(matches!(msgs.last(), Some(ServerMsg::State(st)) if !st.dirty && st.message.contains("war3mapMap.blp")), "{:?}", msgs.last());
     assert!(dir.path().join(".generated/war3mapMap.blp").exists() && dir.path().join(".generated/war3map.mmp").exists());
     assert!(!dir.path().join("map/war3mapMap.blp").exists());
+    // The shadows too, told to the page.
+    assert_eq!(std::fs::read(dir.path().join(".generated/war3map.shd")).unwrap().len(), 8 * 4);
+    assert!(msgs.iter().any(|m| matches!(m, ServerMsg::Light(l) if (l.shadows.width, l.shadows.height) == (8, 4))));
     assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), ".generated/\n");
     // Saved again: the .gitignore keeps one line.
     raise(&mut s, true);
@@ -194,7 +197,7 @@ fn a_brush_then_undo_then_save_where_the_terrain_came_from() {
     // overlays again.
     let saved = save(&mut s);
     assert!(
-        matches!(&saved[..], [ServerMsg::Overlays(_), ServerMsg::State(st)] if !st.dirty && st.message.contains("base/war3map.w3e") && st.message.contains("base/war3map.wpm")),
+        matches!(&saved[..], [ServerMsg::Overlays(_), ServerMsg::Light(_), ServerMsg::State(st)] if !st.dirty && st.message.contains("base/war3map.w3e") && st.message.contains("base/war3map.wpm")),
         "{saved:?}"
     );
     let back = w3e_rs::parse(&std::fs::read(dir.path().join("base/war3map.w3e")).unwrap()).unwrap();
@@ -612,18 +615,18 @@ fn a_text_form_open_follows_the_editor_and_the_editor_it() {
 #[test]
 fn the_light_the_shadows_and_the_fog_of_the_map() {
     let dir = TestDir::new("session-light");
-    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("wc3.bni", b"[map]\nroot=map\n[build]\nkeep=war3map.shd\n");
     dir.write("map/war3map.w3e", &testdir::terrain());
     // Its info: the fog on (0x2000), blue, green, red, alpha as stored.
     let mut info = w3i_rs::parse(&testdir::info()).unwrap();
     info.flags |= 0x2000;
     info.fog = w3i_rs::Fog { style: 1, start_z: 1000.0, end_z: 3000.0, density: 0.5, color: [10, 20, 30, 255] };
     dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
-    // A shadow on the first cell.
+    // A shadow on the first cell, the map's own: kept.
     let mut shd = vec![0u8; 8 * 4];
     shd[0] = 255;
     dir.write("map/war3map.shd", &shd);
-    let s = Session::open(dir.path()).unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
     let l = s.light();
     assert_eq!(l.fog, Some((1, 1000.0, 3000.0, 0.5, [30, 20, 10, 255])));
     assert_eq!((l.shadows.width, l.shadows.height, l.shadows.data[0], l.shadows.data[1]), (8, 4, 255, 0));
@@ -667,7 +670,7 @@ fn terrain_32() -> Vec<u8> {
 #[test]
 fn the_map_resized_its_tiles_set_and_undone_saved_with_its_info_and_shadows() {
     let dir = TestDir::new("session-resize");
-    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("wc3.bni", b"[map]\nroot=map\n[build]\nkeep=war3map.shd\n");
     dir.write("map/war3map.w3e", &terrain_32());
     let mut info = w3i_rs::parse(&testdir::info()).unwrap();
     info.camera_complements = [2, 2, 2, 2];
@@ -2470,5 +2473,24 @@ fn strokes_shown_by_pieces_are_the_whole_on_real_maps() {
         }
         eprintln!("{map}: {steps} steps, {} pieces; {:.1} ms a step, whole {:.1}", page.parts, pieces.as_secs_f64() * 1e3 / steps as f64, whole.as_secs_f64() * 1e3 / steps as f64);
         assert!(page.parts > steps / 2);
+    }
+}
+
+/// A map's archive as the root: saved, changed, saved again: the archive
+/// written over by the first save is still the root its files are of.
+#[test]
+fn a_map_root_saved_twice() {
+    let dir = TestDir::new("session-map-twice");
+    dir.write("wc3.bni", b"[map]\nroot=map.w3x\n");
+    let filler: Vec<u8> = (0..200_000u32).flat_map(|n| n.wrapping_mul(2654435761).to_le_bytes()).collect();
+    storm_rs::archive::MpqArchiveBuilder::new(dir.path().join("map.w3x")).add_file("filler.bin", filler).add_file("war3map.w3e", testdir::terrain()).build().unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    for n in 0..3 {
+        raise(&mut s, true);
+        s.stroke_end();
+        // The pathing: in no root the first time, asked for.
+        let saved = if n == 0 { s.save_into(dir.path().join("map.w3x")) } else { s.save() };
+        assert!(matches!(saved.last(), Some(ServerMsg::State(st)) if !st.dirty && !st.message.contains("none of the map's roots")), "{n}: {:?}", saved.last());
     }
 }

@@ -1130,7 +1130,7 @@ impl<'a> Posed<'a> {
 /// A billboard's axes in its thing's space, as the shader's `facing`: its x
 /// to the camera, y to its right, z up; or about its x, y or z alone (2, 3,
 /// 4).
-fn facing(kind: usize, toward: [f32; 3], right: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
+pub(crate) fn facing(kind: usize, toward: [f32; 3], right: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
     let norm = |v: [f32; 3]| {
         let l = dot(v, v).sqrt();
         if l > 0.0 { v.map(|c| c / l) } else { v }
@@ -1377,7 +1377,7 @@ pub fn scale_limits(types: &Types, id: &str) -> (f32, f32) {
 /// within [`scale_limits`], then times its type's `defScale` (tried in
 /// 1.26a: a cauldron, 1 to 1.4, of 0.5, 1, 1.2, 2.4 and of its three ways
 /// apart, custom ones of other limits; a destructable's isn't kept in its).
-fn doodad_scale(types: &Types, id: &str, scale: [f32; 3]) -> [f32; 3] {
+pub(crate) fn doodad_scale(types: &Types, id: &str, scale: [f32; 3]) -> [f32; 3] {
     let (low, high) = scale_limits(types, id);
     let own = types.number(Kind::Doodad, id, "defScale").unwrap_or(1.0);
     scale.map(|s| s.max(low).min(high) * own)

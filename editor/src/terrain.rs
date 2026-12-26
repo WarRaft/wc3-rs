@@ -306,20 +306,27 @@ pub fn tile_flags(t: &Terrain) -> Vec<u8> {
     flags
 }
 
-/// The cliff texture at corner `(x, y)`: its own, else (15, none) the
-/// first of its cell's corners that has one, then of those two around, west
-/// first; none of them has one: the first (worldedit.exe 0x577F90; the game
-/// too: a cliff on a new map is its first).
+/// The cliff texture at corner `(x, y)` ([`cliff_corner`]); none by it has
+/// one: the first.
 pub fn cliff_texture_at(t: &Terrain, x: usize, y: usize) -> usize {
+    cliff_corner(t, x, y).map_or(0, |p| p.cliff_texture() as usize)
+}
+
+/// The corner that says the cliff at the cell of `(x, y)`, its texture and
+/// its variation: its own, else (15, none) the first of its cell's corners
+/// that has a texture, then of those two around, west first; none of them
+/// has one: the first of both (worldedit.exe 0x577F90; the game too: a cliff
+/// on a new map is its first).
+pub fn cliff_corner(t: &Terrain, x: usize, y: usize) -> Option<&Point> {
     let (w, h) = (t.width as i64, t.height as i64);
     let (x, y) = (x as i64, y as i64);
     let own = |(x, y): (i64, i64)| {
         let inside = x >= 0 && y >= 0 && x < w && y < h;
-        inside.then(|| t.points[(y * w + x) as usize].cliff_texture() as usize).filter(|c| *c != 15)
+        inside.then(|| &t.points[(y * w + x) as usize]).filter(|p| p.cliff_texture() != 15)
     };
     let cell = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
     let around = (x - 2..=x + 2).flat_map(|i| (y - 2..=y + 2).map(move |j| (i, j)));
-    cell.into_iter().chain(around).find_map(own).unwrap_or(0)
+    cell.into_iter().chain(around).find_map(own)
 }
 
 /// Each corner's ground texture as it's drawn (an index into `grounds`), as

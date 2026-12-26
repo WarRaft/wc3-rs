@@ -352,7 +352,7 @@ pub const ARCHIVES: [&str; 5] = {
     let [a, b, c, d] = storm_rs::archive::WAR3_ARCHIVES;
     [a, b, c, d, UJAPI]
 };
-const UJAPI: &str = "UjAPI.mpq";
+pub(crate) const UJAPI: &str = "UjAPI.mpq";
 
 pub use storm_rs::archive::Source;
 
@@ -438,6 +438,11 @@ impl Game {
         }
         tops.push(layers.len());
         (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }) }, errors)
+    }
+
+    /// The map or archive at `path` written over: read as it is now.
+    pub fn reopen(&mut self, path: &Path) -> Result<(), String> {
+        self.layers.reopen(path)
     }
 
     /// Opened with a Reforged folder's HD files over the rest

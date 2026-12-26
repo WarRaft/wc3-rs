@@ -277,7 +277,7 @@ pub struct Build {
     /// `compatible=1`: the map runs in any 1.26a: what its `assets.bni`
     /// makes is in it, not made by wc3-run (`build.rs` `assets`).
     pub compatible: bool,
-    /// `keep=war3mapMap.blp,war3map.mmp`: of what the build makes itself
+    /// `keep=war3mapMap.blp,war3map.mmp,war3map.shd`: of what the build makes itself
     /// (`build::GENERATED_NAMES`), the roots' own put in the map instead.
     pub keep: Vec<String>,
     /// `script=j|lua|as|jvm`: what's in the map's root, `war3map.<it>`:
@@ -319,6 +319,12 @@ impl Build {
 }
 
 impl Project {
+    /// Is the map UjAPI's too: played with it (`[test] ujapi=1`), or one of
+    /// the game's folders is UjAPI's?
+    pub fn has_ujapi(&self) -> bool {
+        self.test.ujapi || self.game.iter().any(|g| g.join(crate::game::UJAPI).is_file())
+    }
+
     /// The lint's options for JASS `source` of `project` (or none): its
     /// string limits, vanilla's without them.
     pub fn jass_lint_options<'a>(settings: &parser_rs::settings::Settings, source: Option<&'a str>) -> jass_rs::lint::Options<'a> {
@@ -882,7 +888,7 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
     // With UjAPI: its natives' common.j over the game's, unless the project
     // has an UjAPI of its own.
     if project.test.ujapi
-        && !project.game.iter().any(|g| g.join("UjAPI.mpq").is_file())
+        && !project.game.iter().any(|g| g.join(crate::game::UJAPI).is_file())
     {
         if let Some(own) = crate::test_map::ujapi_folder() {
             project.game.push(own);

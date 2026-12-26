@@ -41,8 +41,8 @@
 //! - `wc3 assets [--project <path>]`: what the map's `assets.bni` names
 //!   and isn't here downloaded (`wc3_mcp::warraft::fetch`; a build and
 //!   Test Map do it first too), how many, JSON;
-//! - `wc3 check-we [--game <folder>] [--jobs <n>] [--json] [--keep <folder>]
-//!   <map, folder or .mpq>...`: our tools checked against the original
+//! - `wc3 check-we [--shadows] [--game <folder>] [--jobs <n>] [--json]
+//!   [--keep <folder>] <map, folder or .mpq>...`: our tools checked against the original
 //!   World Editor's save of each map (`wc3_editor::check_we`);
 //! - `wc3 install [project]...`: this program copied where no update
 //!   moves it (`~/.wc3/bin/wc3`: `wc3_mcp::connect`, the extension does it
@@ -62,7 +62,7 @@
 
 mod rmbg;
 
-const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  angelscript  the name of a map's own AngelScript, or null (JSON): wc3 angelscript <map or folder>\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry] [--remove: the script removed then, else it stays]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  install  wc3 copied to ~/.wc3/bin, and each project's .mcp.json naming it (JSON): wc3 install [--user: Claude Code has it in every folder] [project]...\n  tool     one of the MCP server's tools, its arguments JSON from stdin, its answer JSON: wc3 tool <name>\n  transitions  the screen's transitions of wc3-run's natives (JSON): wc3 transitions [code: the script of one, set by JSON from stdin]\n  rmbg     background removal (stdio)\n  version  the version\n";
+const USAGE: &str = "usage: wc3 <mode>\n\n  server   the language backend of the VS Code extension (stdio)\n  mcp      the MCP server for AI assistants (stdio)\n  build    builds the project's map: wc3 build [name] [--project <path>]\n  test     builds the map and runs the game with it: wc3 test [name] [--project <path>]\n  run      Warcraft III 1.26a by wc3-run: wc3 run <the game's folder> [the game's arguments]\n  settings the project's settings explained, and Test Map's state (JSON): wc3 settings [--project <path>] [-]\n  game     folders looked at as the game's: which, its version (JSON): wc3 game <folder>...\n  angelscript  the name of a map's own AngelScript, or null (JSON): wc3 angelscript <map or folder>\n  editor   the World Editor's backend of a project (stdio): wc3 editor --project <path>\n  model    the model viewer's backend (stdio)\n  split    a script split into files by what its parts are (JSON): wc3 split <file.j> [--to <folder>] [--dry] [--remove: the script removed then, else it stays]\n  asset-plan  what publishing models and textures as assets uploads (JSON): wc3 asset-plan <folder for what's in archives> [--game <folder>] <file or folder>...\n  asset-add   a model or texture of warraft.org in the project's map: wc3 asset-add <post's address> [--at <path in the map>] [--project <path>]\n  assets   downloads what the map's assets.bni names: wc3 assets [--project <path>]\n  check-we our tools against the original World Editor's save of maps: wc3 check-we [--shadows: the baked shadows too, minutes a map] [--game <1.26a folder>] [--jobs <n>] [--json] [--keep <folder>] <map, folder or .mpq>...\n  install  wc3 copied to ~/.wc3/bin, and each project's .mcp.json naming it (JSON): wc3 install [--user: Claude Code has it in every folder] [project]...\n  tool     one of the MCP server's tools, its arguments JSON from stdin, its answer JSON: wc3 tool <name>\n  transitions  the screen's transitions of wc3-run's natives (JSON): wc3 transitions [code: the script of one, set by JSON from stdin]\n  rmbg     background removal (stdio)\n  version  the version\n";
 
 fn main() {
     if let Ok(me) = std::env::current_exe() {
@@ -284,7 +284,7 @@ fn asset_plan(args: Vec<String>) {
 /// `wc3 check-we`: 0 when every map is the same, 2 when something
 /// differs, 1 when it can't run.
 fn check_we(args: Vec<String>) {
-    let (mut game, mut keep, mut jobs, mut json, mut maps) = (None, None, 4usize, false, Vec::new());
+    let (mut game, mut keep, mut jobs, mut json, mut shadows, mut maps) = (None, None, 4usize, false, false, Vec::new());
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -292,6 +292,7 @@ fn check_we(args: Vec<String>) {
             "--keep" => keep = it.next().map(std::path::PathBuf::from),
             "--jobs" => jobs = it.next().and_then(|n| n.parse().ok()).unwrap_or(jobs),
             "--json" => json = true,
+            "--shadows" => shadows = true,
             _ => maps.push(std::path::absolute(&a).unwrap_or(a.into())),
         }
     }
@@ -301,7 +302,7 @@ fn check_we(args: Vec<String>) {
             println!("{}", c.text(5));
         }
     };
-    let checked = wc3_editor::check_we::game_for(game.as_deref(), &here).and_then(|g| wc3_editor::check_we::check(&g, &maps, jobs, keep.as_deref(), &done));
+    let checked = wc3_editor::check_we::game_for(game.as_deref(), &here).and_then(|g| wc3_editor::check_we::check(&g, &maps, shadows, jobs, keep.as_deref(), &done));
     match checked {
         Ok(all) => {
             let same = all.iter().filter(|c| c.same()).count();

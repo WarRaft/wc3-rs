@@ -436,8 +436,7 @@ Open, in priority order (details in the sections below):
   on one of the game's ends with a link to its post (its comments, what
   others found): `[warraft.org: Name, comments](…/post/<id>)`.
 - **Low priority, needing research** (World Editor's own ways, found from
-  Blizzard's maps): the shadow map `war3map.shd` (not made; best model
-  67% of cells: "The shadow map" in World Editor); the minimap picture
+  Blizzard's maps): the minimap picture
   `war3mapMap.blp` (19/255 off on average, bluer on Northrend snow); the
   minimap icons `war3map.mmp` (World Editor's exactly in 96 of 108; the
   rest a pixel off along the playable area's shorter side near its ends;
@@ -614,7 +613,7 @@ uglify=1
 | `[build]` | `name` | unique | a build ([Building a map](#building-a-map)); one unnamed is the default (`build/map.w3x`) |
 | `[build]` | `out` | project-relative | the map written; `build/<name>.w3x` without it; never inside a root or `sources` (error) |
 | `[build]` | `script` | `j` (default), `lua`, `as`, `jvm` | what's in the map's root, `war3map.<it>` ([Outputs](#outputs)); with your own `war3map.as`: `as` makes one script of both, `j` a `war3map.j` beside it; `lua`, `jvm` an error |
-| `[build]` | `keep` | `war3mapMap.blp`, `war3map.mmp` (or both) | of what a build makes itself, the roots' own put in the map (a minimap drawn by hand); without it `.generated`'s, made anew |
+| `[build]` | `keep` | `war3mapMap.blp`, `war3map.mmp`, `war3map.shd` (one or more) | of what a build makes itself, the roots' own put in the map (a minimap drawn by hand); without it `.generated`'s, made anew |
 | `[build]` | `uglify`, `inline`, `dead_code`, `string_hash` | `1`/`0` | wc3-build's options; `0` without |
 | `[build]` | `array_size` | a number, from 2 | the game's `JASS_MAX_ARRAY_SIZE` (8192 without; some modified games have more): in the game's JASS an array sized past it but one is split, and a struct without a size that has array members has as many instances as their elements fit in one (`8191 / size - 1`, JassHelper's) |
 | `[build]` | `compatible` | `1`/`0` | the map runs in any 1.26a: what its `assets.bni` makes is put in it; `0` without: wc3-run makes it |
@@ -2849,16 +2848,20 @@ panels: `mapinfo.js`, `constants.js`, `objecteditor.js`,
   changes their inputs: `war3map.wpm`, `war3mapMap.blp`, `war3map.mmp`
   (MCP `map_derive` the same). **What can be made of the map's files
   lives in `.generated` alone** (`project::GENERATED`, beside `wc3.bni`,
-  put in its `.gitignore`): the minimap's picture and icons now, converted
-  icons and textures later (`build::GENERATED_NAMES`). The editor writes
+  put in its `.gitignore`): the minimap's picture and icons and the shadows
+  now, converted icons and textures later (`build::GENERATED_NAMES`). The editor writes
   them there, nothing asked (a new map, a repository with none); a build
   makes them anew there each time (`build::DERIVED`, the editor's code
   given by the one binary) and never reads a root's copy (a map saved by
   World Editor has one: it may show what's no more). `.generated` is a
   layer over the roots. The pathing isn't one of them: a
-  brush paints it, it's the map's own (a root's `war3map.wpm`). **`war3map.shd` is not made**: how WE bakes
-  it isn't known, and a guess would be wrong on every save; left as it
-  is.
+  brush paints it, it's the map's own (a root's `war3map.wpm`).
+- **The baked shadows (`war3map.shd`) are World Editor's, cell for cell**
+  ([how](#reference-the-shadow-map)), made on a save, by `map_derive` and
+  by a build. Not for `script=jvm` nor `script=as` without UjAPI
+  (`build::has_shadows`): the original game can't run those maps, and
+  wc3-run draws its own shadows; then the map has none, a root's neither,
+  unless `[build] keep=war3map.shd`.
 - **Heights the camera looks at depend only on where and how far,** never
   time: nothing drifts after a move; over the same place it's the same.
 - **A drag never goes on by itself:** a button released outside the page
@@ -2882,7 +2885,7 @@ triggers panel), 7 in step with the rest, 8a animation, 8b particles, 8c
 light, 8d size and tiles, Reforged HD a–f. Open:
 
 - Fog's exponential styles are drawn linear.
-- Research (low priority, [Status](#status) at the top): `war3map.shd`,
+- Research (low priority, [Status](#status) at the top):
   the minimap picture's last error, `.mmp`'s last pixel.
 
 ### Reference: the page
@@ -3573,9 +3576,47 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   (`minimap_pictures_near_world_editors_in_blizzards_maps`, ignored); tried
   and worse: the tileset's day light (21.4), a texture's first cell
   (20.1), its median (19.1).
-- **The shadow map** (`war3map.shd`): not made, left as it is (HiveWE keeps
-  it too). No one has WE's algorithm (which doodads, which direction); the
-  best fitted model known agrees on 67% of cells.
+
+### Reference: the shadow map
+
+`war3map.shd` (`editor/src/shadows.rs`), read from worldedit.exe
+(`MakeShadows` 0x5A4280; the rest in [wc3-we](../wc3-we/README.md)'s
+`symbols/`). A cell is in shadow when from its middle toward the sun
+(`UI\MiscData.txt` `[Light] Direction`) something's met:
+
+- **The terrain:** a grid of heights, one a cell, of what's drawn there
+  (ground, cliffs, ramps' sides, special doodads; not water), walked
+  toward the sun.
+- **Doodads with `shadow`** in the doodads' table (not trees, buildings or
+  units): their model's triangles in `Stand`'s first frame, at the height
+  the file has them.
+
+Its slips are kept, as they show in the cells:
+
+- a ramp's side is there only in the chunk (16 tiles) of the tile it's put
+  for: over a border its other half isn't;
+- of pieces that are over one tile the first put says its height;
+- doodads are looked for in chunks from the cell's own toward the sun, the
+  number up the map counted from the number *across* it, so away from
+  the map's diagonal some are missed;
+- a doodad whose nearest triangle along the line is behind the cell casts
+  nothing on it;
+- `maxPitch` and `maxRoll`, degrees in the table, limit as radians: 10
+  limits nothing;
+- `u + v` of a triangle is compared before it's rounded to 32 bits, the
+  rest is stored in 32: the last bit decides cells at an edge.
+
+Billboards face the camera World Editor opens with. Checked:
+
+- World Editor itself (`wc3-we save --shadows`, then `world_editors_shadows`
+  with `SHD_GAME`, `SHD_MAPS`, or `wc3 check-we --shadows <maps>`): 21 of
+  Blizzard's maps, no cell differs. It has no camera there, so billboards
+  are left out of both.
+- The files Blizzard shipped (108 maps, 3.8 million cells in shadow): 64
+  the same, 32 off by up to 20 cells, 12 by more. Of the 12, those
+  worldedit.exe 1.26a baked for us (`IsleOfDread`, `Battleground`,
+  `TranquilPaths`) came out as ours: it wasn't it that made these files,
+  or not of this terrain.
 
 ### Reference: Reforged
 

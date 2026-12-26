@@ -776,6 +776,39 @@ fn a_roots_minimap_is_kept_when_asked() {
     assert!(issues.iter().any(|i| i.message.contains("'keep' is of")), "{issues:?}");
 }
 
+/// World Editor's shadows are in a map the original game runs; in jvm's
+/// and in AngelScript's without UjAPI only when `keep=` asks.
+#[test]
+fn baked_shadows_are_the_original_games() {
+    let tmp = crate::project::tests::TempDir::new("shadows");
+    let root = &tmp.0;
+    let put = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.join(name), bytes).unwrap();
+    };
+    put("root/war3map.w3i", &w3i_rs::Info { version: 25, ..Default::default() }.to_bytes().unwrap());
+    put("root/war3map.shd", b"World Editor's");
+    put(".generated/war3map.shd", b"made");
+    put("root/war3map.as", b"void main() { }\n");
+    put("uj/UjAPI.mpq", b"");
+    let shadows = |bni: &str| {
+        let (project, issues) = crate::project::load(root, bni);
+        assert!(!project.builds.is_empty(), "{issues:?}");
+        let (files, _) = map_files(&project, &project.builds[0], &root.join("out.w3x")).unwrap();
+        match files.get("war3map.shd") {
+            Some((_, From::Disk(p))) => String::from_utf8(std::fs::read(p).unwrap()).unwrap(),
+            Some(_) => panic!("of an archive"),
+            None => String::new(),
+        }
+    };
+    let bni = |build: &str| format!("[map]\nroot=root\n[build]\n{build}");
+    assert_eq!(shadows(&bni("")), "made");
+    assert_eq!(shadows(&bni("script=jvm\n")), "");
+    assert_eq!(shadows(&bni("script=as\n")), "");
+    assert_eq!(shadows(&format!("[project]\ngame=uj\n{}", bni("script=as\n"))), "made");
+    assert_eq!(shadows(&bni("script=jvm\nkeep=war3map.shd\n")), "World Editor's");
+}
+
 /// World Editor's `war3map.wtg` of a map with no triggers.
 fn empty_wtg() -> Vec<u8> {
     [&b"WTG!"[..], &[7u32, 0, 2, 0, 0].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>()].concat()

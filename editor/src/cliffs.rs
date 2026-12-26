@@ -8,9 +8,11 @@
 //! - **A cliff** (`Doodads\Terrain\<cliffModelDir>\<cliffModelDir><ABCD><n>.mdx`,
 //!   `Cliffs`): a cliff tile (its corners' layers differ) that isn't a
 //!   ramp's; each corner `A` plus its layer over the
-//!   lowest; `n` the bottom left corner's cliff variation, or the highest
-//!   lower one whose model the game has (which ones it has is read from
-//!   its files, not a table).
+//!   lowest; `n` the cliff variation of the corner that says its
+//!   texture ([`terrain::cliff_corner`]), round and round
+//!   the models the game has of that shape, 4 at most (Game.dll 1.26a
+//!   0x6F7686C0, worldedit.exe 0x577360; which ones it has is read from its
+//!   files, not a table).
 //!
 //! The model's folder is its cliff type's (`TerrainArt\CliffTypes.slk`,
 //! by the bottom left corner's cliff texture), and so is its texture
@@ -127,7 +129,9 @@ impl Cliffs {
                     continue;
                 }
                 let d = dir(k, "cliffModelDir", "Cliffs");
-                let found = (0..=at(x, y).cliff_variation()).rev().find_map(|n| model(format!("Doodads\\Terrain\\{d}\\{d}{name}{n}.mdx"), &mut out));
+                let mut of = |n: u8, out: &mut Cliffs| model(format!("Doodads\\Terrain\\{d}\\{d}{name}{n}.mdx"), out);
+                let count = (0..4).take_while(|n| of(*n, &mut out).is_some()).count() as u8;
+                let found = if count == 0 { None } else { of(terrain::cliff_corner(t, x, y).map_or(0, |p| p.cliff_variation()) % count, &mut out) };
                 match found {
                     Some(m) => place(m, &mut out),
                     None => {
@@ -140,7 +144,19 @@ impl Cliffs {
             }
         }
         out.tile_flags = tile_flags;
+        out.drop_unplaced();
         out
+    }
+
+    /// Only the models that stand somewhere: a shape's others were read to
+    /// count them.
+    fn drop_unplaced(&mut self) {
+        let mut used = vec![false; self.models.len()];
+        self.placed.iter().for_each(|p| used[p.model] = true);
+        let index: Vec<usize> = used.iter().scan(0, |kept, u| { *kept += *u as usize; Some(*kept) }).collect();
+        self.placed.iter_mut().for_each(|p| p.model = index[p.model] - 1);
+        let mut used = used.into_iter();
+        self.models.retain(|_| used.next().unwrap());
     }
 }
 

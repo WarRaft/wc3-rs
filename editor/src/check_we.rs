@@ -5,7 +5,9 @@
 //! - each file we read is read, made text, and written back from the
 //!   text: its bytes must be World Editor's;
 //! - the pathing and the minimap's icons are made anew, as our World
-//!   Editor makes them on a save;
+//!   Editor makes them on a save; the shadows too when asked (World
+//!   Editor bakes them for minutes in the emulator), but for what
+//!   billboards cast: it has no camera there for them to face;
 //! - the map is built: the script must do what World Editor's does,
 //!   function by function ([`wc3_build::compare`]).
 //!
@@ -36,6 +38,19 @@ pub struct Checked {
     /// of the script is compared.
     pub processed: bool,
     pub seconds: f32,
+}
+
+/// Our shadows against World Editor's: how many cells differ.
+fn shadows(ours: &[u8], theirs: &[u8]) -> Result<(), String> {
+    if ours.len() != theirs.len() {
+        return Err(format!("{} cells, World Editor's {}", ours.len(), theirs.len()));
+    }
+    let [mut more, mut less] = [0, 0];
+    for (o, t) in ours.iter().zip(theirs) {
+        more += usize::from(*o != 0 && *t == 0);
+        less += usize::from(*o == 0 && *t != 0);
+    }
+    if more + less == 0 { Ok(()) } else { Err(format!("{more} cells in shadow World Editor's aren't in, {less} the other way, of {}", ours.len())) }
 }
 
 impl Checked {
@@ -142,8 +157,9 @@ pub fn game_for(given: Option<&Path>, at: &Path) -> Result<PathBuf, String> {
 /// in it): a map (`.w3x`, `.w3m`), the maps of a folder and the folders
 /// in it, or of an archive of the game's (`War3.mpq`). `jobs` at a time;
 /// `done` told each as it's ready. With `keep`, each map as World Editor
-/// saved it goes there.
-pub fn check(game: &Path, maps: &[PathBuf], jobs: usize, keep: Option<&Path>, done: &(dyn Fn(&Checked) + Sync)) -> Result<Vec<Checked>, String> {
+/// saved it goes there; with `shadows`, World Editor bakes the map's
+/// shadows before the save (minutes a map), and ours are compared.
+pub fn check(game: &Path, maps: &[PathBuf], shadows: bool, jobs: usize, keep: Option<&Path>, done: &(dyn Fn(&Checked) + Sync)) -> Result<Vec<Checked>, String> {
     let we = wc3_server::test_map::find_wc3_we().ok_or("wc3-we isn't found: WC3_WE, the PATH, or wc3-run's folder (build ../wc3-we)")?;
     if let Some(k) = keep {
         std::fs::create_dir_all(k).map_err(|e| format!("{}: {e}", k.display()))?;
@@ -165,7 +181,7 @@ pub fn check(game: &Path, maps: &[PathBuf], jobs: usize, keep: Option<&Path>, do
             let _ = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || {
                 while let Some(map) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     let begun = std::time::Instant::now();
-                    let mut c = std::panic::catch_unwind(|| one(&we, &game, map, keep)).unwrap_or_else(|_| Err("our tools panicked (above)".into())).unwrap_or_else(|e| Checked { failed: Some(e), ..Default::default() });
+                    let mut c = std::panic::catch_unwind(|| one(&we, &game, map, shadows, keep)).unwrap_or_else(|_| Err("our tools panicked (above)".into())).unwrap_or_else(|e| Checked { failed: Some(e), ..Default::default() });
                     c.map = map.clone();
                     c.seconds = begun.elapsed().as_secs_f32();
                     done(&c);
@@ -203,12 +219,18 @@ fn find(at: &Path, taken: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-fn one(we: &Path, game: &Path, map: &Path, keep: Option<&Path>) -> Result<Checked, String> {
+fn one(we: &Path, game: &Path, map: &Path, shadows: bool, keep: Option<&Path>) -> Result<Checked, String> {
     let dir = Scratch::new()?;
     let saved = dir.0.join(format!("we.{}", map.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase()));
     let over = editor_files(map, &dir.0)?;
     let mut run = std::process::Command::new(we);
     run.arg("save");
+    if shadows {
+        run.arg("--shadows");
+        if std::env::var_os("WC3WE_TIMEOUT").is_none() {
+            run.env("WC3WE_TIMEOUT", "3600");
+        }
+    }
     if let Some(o) = &over {
         run.arg("--over").arg(o);
     }
@@ -222,7 +244,7 @@ fn one(we: &Path, game: &Path, map: &Path, keep: Option<&Path>) -> Result<Checke
         let to = k.join(map.file_name().unwrap_or_default());
         std::fs::copy(&saved, &to).map_err(|e| format!("{}: {e}", to.display()))?;
     }
-    saved_by_we(game, &saved, &dir.0)
+    saved_by_we(game, &saved, &dir.0, shadows)
 }
 
 /// Where in a check's project the editor's files its map's project
@@ -263,7 +285,7 @@ fn editor_files(map: &Path, dir: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 /// Checks the map `saved` by World Editor; its project is made in `dir`.
-fn saved_by_we(game: &Path, saved: &Path, dir: &Path) -> Result<Checked, String> {
+fn saved_by_we(game: &Path, saved: &Path, dir: &Path, baked: bool) -> Result<Checked, String> {
     let editor = if dir.join(EDITOR).is_dir() { format!("root={EDITOR}\n") } else { String::new() };
     let manifest = format!("[project]\ngame={}\n[map]\nroot={}\n{editor}[build]\nout=built.w3x\n", bni_rs::string::quote(&game.to_string_lossy()), bni_rs::string::quote(&saved.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(dir.join("wc3.bni"), manifest).map_err(|e| e.to_string())?;
@@ -281,6 +303,9 @@ fn saved_by_we(game: &Path, saved: &Path, dir: &Path) -> Result<Checked, String>
             }
             if let Some(b) = read("war3map.mmp") {
                 out.say("war3map.mmp made anew", s.minimap_icons().and_then(|made| bytes(&made, &b)));
+            }
+            if baked && let Some(b) = read("war3map.shd") {
+                out.say("war3map.shd made anew", shadows(&s.shadows_made(false).cells, &b));
             }
         }
         Err(e) => out.differ.push(("the map in our World Editor".into(), e)),

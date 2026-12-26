@@ -42,6 +42,7 @@ pub mod newmap;
 pub mod protocol;
 pub mod resize;
 pub mod session;
+pub mod shadows;
 pub mod specials;
 pub mod sprites;
 pub mod terrain;
@@ -63,8 +64,9 @@ pub const EXIT_LOCKED: i32 = 3;
 /// the process's exit code: 0, [`EXIT_LOCKED`], or 1 when stdio fails.
 /// What World Editor makes of a map on save that the build makes when
 /// none of the project's roots has it (`wc3_server::build::DERIVED`):
-/// the minimap's picture (`war3mapMap.blp`) and icons (`war3map.mmp`) of
-/// the map of the project at `root`, those of `names` asked.
+/// the minimap's picture (`war3mapMap.blp`) and icons (`war3map.mmp`) and
+/// the shadows (`war3map.shd`) of the map of the project at `root`, those
+/// of `names` asked.
 pub fn derived(root: &Path, names: &[&str]) -> Vec<(String, Result<Vec<u8>, String>)> {
     let mut s = match session::Session::open(root) {
         Ok(s) => s,
@@ -78,6 +80,7 @@ pub fn derived(root: &Path, names: &[&str]) -> Vec<(String, Result<Vec<u8>, Stri
             let made = match *n {
                 "war3mapMap.blp" => s.minimap_blp(),
                 "war3map.mmp" => s.minimap_icons(),
+                wc3_server::build::SHADOWS => Ok(s.made_shadows().to_bytes()),
                 _ => Err("not one the editor makes".to_string()),
             };
             (n.to_string(), made)

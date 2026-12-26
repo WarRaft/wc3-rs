@@ -247,7 +247,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
             if let Some(text) = project.run_file(&b) {
                 own_as.push(("war3map.bni".into(), text.into_bytes()));
             }
-            let mut errors = derived(project, &files, &mut own_as, &mut notes);
+            let mut errors = derived(project, &b, &files, &mut own_as, &mut notes);
             errors.extend(assets(&b, &files, &mut own_as, &game, &mut notes)?);
             let written = write(project, &files, base.as_deref(), &own_as, &game, &out, &mut notes).map_err(|e| vec![e])?;
             let lines = parser_rs::lines::lines(&String::from_utf8_lossy(&bytes)).count();
@@ -306,7 +306,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         if let Some(text) = project.run_file(&b) {
             kept.push(("war3map.bni".into(), text.into_bytes()));
         }
-        errors.extend(derived(project, &files, &mut kept, &mut notes));
+        errors.extend(derived(project, &b, &files, &mut kept, &mut notes));
         errors.extend(assets(&b, &files, &mut kept, &game, &mut notes)?);
         let written = write(project, &files, base.as_deref(), &kept, &game, &out, &mut notes).map_err(|e| vec![e])?;
         let lines = parser_rs::lines::lines(&String::from_utf8_lossy(bytes)).count();
@@ -366,7 +366,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         made.push(("war3map.bni".into(), text.into_bytes()));
     }
     made.extend(icons(project, &files, &made, &game, &mut notes)?);
-    errors.extend(derived(project, &files, &mut made, &mut notes));
+    errors.extend(derived(project, &b, &files, &mut made, &mut notes));
     errors.extend(assets(&b, &files, &mut made, &game, &mut notes)?);
     let written = write(project, &files, base.as_deref(), &made, &game, &out, &mut notes).map_err(|e| vec![e])?;
     // JassHelper's `//! external`s: the tools on the map written.
@@ -644,7 +644,23 @@ fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Ga
 /// `.generated` (`project::GENERATED`): a root's copy (a map saved by
 /// World Editor has one) is read only when the build keeps it (`[build]
 /// keep=`: a picture the author drew), as it may show what's no more.
-pub const GENERATED_NAMES: [&str; 2] = ["war3mapMap.blp", "war3map.mmp"];
+///
+/// The shadows (`war3map.shd`) aren't in every build's map:
+/// [`has_shadows`].
+pub const GENERATED_NAMES: [&str; 3] = ["war3mapMap.blp", "war3map.mmp", SHADOWS];
+/// The shadows World Editor bakes: the original game's.
+pub const SHADOWS: &str = "war3map.shd";
+
+/// Has the map of `b` the baked shadows? The original game draws them;
+/// a map it can't run (`script=jvm`, AngelScript without UjAPI) is
+/// wc3-run's alone, which draws its own by the sun.
+pub fn has_shadows(project: &Project, b: &crate::project::Build) -> bool {
+    match b.script {
+        wc3_build::jass::Script::Jvm => false,
+        wc3_build::jass::Script::AngelScript => project.has_ujapi(),
+        _ => true,
+    }
+}
 
 /// Is `name` (a map's path) one of [`GENERATED_NAMES`]?
 pub fn is_generated_name(name: &str) -> bool {
@@ -652,10 +668,10 @@ pub fn is_generated_name(name: &str) -> bool {
 }
 
 /// What makes [`GENERATED_NAMES`]: the minimap's picture
-/// (`war3mapMap.blp`) and icons (`war3map.mmp`) of the map of the project
-/// at a folder, World Editor's code (`wc3_editor::derived`), which the
-/// one binary puts here. A program without it (a library user) takes
-/// what `.generated` has.
+/// (`war3mapMap.blp`) and icons (`war3map.mmp`) and the shadows
+/// (`war3map.shd`) of the map of the project at a folder, World Editor's
+/// code (`wc3_editor::derived`), which the one binary puts here. A program
+/// without it (a library user) takes what `.generated` has.
 pub type Derive = fn(&Path, &[&str]) -> Vec<(String, Result<Vec<u8>, String>)>;
 pub static DERIVED: std::sync::OnceLock<Derive> = std::sync::OnceLock::new();
 
@@ -663,9 +679,12 @@ pub static DERIVED: std::sync::OnceLock<Derive> = std::sync::OnceLock::new();
 /// (`files` has them from `.generated` alone, [`map_files`]); why one
 /// couldn't be (a warning: the map is built with `.generated`'s, or
 /// without it, a black minimap).
-fn derived(project: &Project, files: &Files, made: &mut Vec<(String, Vec<u8>)>, notes: &mut Vec<String>) -> Vec<String> {
+fn derived(project: &Project, b: &crate::project::Build, files: &Files, made: &mut Vec<(String, Vec<u8>)>, notes: &mut Vec<String>) -> Vec<String> {
     let Some(derive) = DERIVED.get() else { return Vec::new() };
-    let names: Vec<&str> = GENERATED_NAMES.into_iter().filter(|n| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(n)) && !is_kept(files, project, n)).collect();
+    if !has_shadows(project, b) && !is_kept(files, project, SHADOWS) && project.roots.iter().any(|r| in_root(r, SHADOWS)) {
+        notes.push(format!("the roots' own {SHADOWS} not in the map: the original game can't run it, and wc3-run draws its own shadows ([build] keep={SHADOWS} keeps it)"));
+    }
+    let names: Vec<&str> = GENERATED_NAMES.into_iter().filter(|n| *n != SHADOWS || has_shadows(project, b)).filter(|n| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(n)) && !is_kept(files, project, n)).collect();
     if names.is_empty() {
         return Vec::new();
     }
@@ -1078,7 +1097,10 @@ fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Re
         match folder_files(&generated) {
             Ok(list) => {
                 for (path, name) in list {
-                    files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));
+                    // Another build's, or the editor's.
+                    if !name.eq_ignore_ascii_case(SHADOWS) || has_shadows(project, build) {
+                        files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));
+                    }
                 }
             }
             Err(e) => errors.push(format!("{}: {e}", generated.display())),

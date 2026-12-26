@@ -280,8 +280,9 @@ pub struct Dirty {
     pub objects: u8,
     /// `war3map.wts`.
     pub strings: bool,
-    /// `war3map.w3i` (its playable area, its tileset) and `war3map.shd`.
+    /// `war3map.w3i` (its playable area, its tileset).
     pub info: bool,
+    /// `war3map.shd`, a root's own (`[build] keep=`).
     pub shadows: bool,
     /// `war3mapMisc.txt`, `war3mapSkin.txt` (`constants::BOOKS`).
     pub books: [bool; 2],
@@ -289,11 +290,13 @@ pub struct Dirty {
     /// changed and they aren't written yet into `.generated` (one that
     /// couldn't be stays due).
     pub minimap: bool,
+    /// The shadows (`war3map.shd`) the same, by the terrain and the doodads.
+    pub baked: bool,
 }
 
 impl Dirty {
     pub fn any(self) -> bool {
-        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.info || self.shadows || self.books.iter().any(|b| *b) || self.minimap
+        self.terrain || self.doodads || self.units || self.regions || self.pathing || self.cameras || self.sounds || self.objects != 0 || self.strings || self.info || self.shadows || self.books.iter().any(|b| *b) || self.minimap || self.baked
     }
 }
 

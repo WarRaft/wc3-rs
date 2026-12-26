@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use wc3_server::build::SHADOWS;
 use wc3_server::game::{Game, Lookup};
 use wc3_server::names::Names;
 use wc3_server::project::{self, Project};
@@ -119,9 +120,12 @@ pub struct Session {
     /// The models and textures the page has (the ones after are new);
     /// `None` before it has any.
     sent: Option<(usize, usize)>,
-    /// The map's shadows (`war3map.shd`), when it has them at the
+    /// The map's own shadows (`war3map.shd`, a build has `keep=` it; else
+    /// they're made: `made_shadows`), when it has them at the
     /// terrain's size.
     pub shadows: Option<shd_rs::Shadows>,
+    /// The shadows as last made (opened, saved); `None` before.
+    baked: Option<shd_rs::Shadows>,
     /// What was read with a problem, gone past.
     pub notes: Vec<String>,
     /// Whether the page has the object editor's field types' values
@@ -314,7 +318,8 @@ impl Session {
         let disk = Self::disk_hashes(&game);
         notes.extend(tileset.notes.iter().cloned());
         let (sw, sh) = shd_rs::size_for_terrain(terrain.width, terrain.height);
-        let shadows = match read("war3map.shd").map(|b| shd_rs::parse(&b, sw, sh)) {
+        let kept = |b: &project::Build| b.keep.iter().any(|k| k.eq_ignore_ascii_case(SHADOWS));
+        let shadows = match read(SHADOWS).filter(|_| project.builds.iter().any(kept)).map(|b| shd_rs::parse(&b, sw, sh)) {
             Some(Ok(s)) => Some(s),
             Some(Err(e)) => {
                 notes.push(format!("Can't read war3map.shd: {e}"));
@@ -353,6 +358,7 @@ impl Session {
             disk,
             docs: Default::default(),
             shadows,
+            baked: None,
             notes,
             object_tables: Default::default(),
             enums_sent: false,
@@ -1213,11 +1219,16 @@ impl Session {
 
     /// The light through the day (the tileset's whose light the map uses:
     /// `war3map.w3i`'s, else the terrain's), the shadows
-    /// (`war3map.shd`), the fog (when the map's options use it, the
-    /// colour stored blue, green, red, alpha).
-    pub fn light(&self) -> LightMsg {
+    /// (`war3map.shd`: as World Editor bakes them, at the last save), the
+    /// fog (when the map's options use it, the colour stored blue, green,
+    /// red, alpha).
+    pub fn light(&mut self) -> LightMsg {
+        let size = shd_rs::size_for_terrain(self.terrain.width, self.terrain.height);
+        if self.shadows.is_none() && self.has_shadows() && self.baked.as_ref().is_none_or(|s| (s.width, s.height) != size) {
+            self.baked = Some(self.made_shadows());
+        }
         let (terrain, units, notes) = crate::light::load(&self.game, self.light_letter());
-        let shadows = self.shadows.as_ref().map(|s| crate::overlays::Grid { width: s.width, height: s.height, data: s.cells.clone() }).unwrap_or_default();
+        let shadows = self.shadows.as_ref().or(self.baked.as_ref()).map(|s| crate::overlays::Grid { width: s.width, height: s.height, data: s.cells.clone() }).unwrap_or_default();
         LightMsg { terrain: terrain.samples, units: units.samples, shadows, fog: self.fog(), notes }
     }
 
@@ -1515,14 +1526,42 @@ impl Session {
         crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &self.placed)
     }
 
+    /// Has a build of the project's the baked shadows in its map
+    /// (`build::has_shadows`)?
+    fn has_shadows(&self) -> bool {
+        self.project.builds.is_empty() || self.project.builds.iter().any(|b| wc3_server::build::has_shadows(&self.project, b))
+    }
+
+    /// The shadows the map's files make as they are now
+    /// (`war3map.shd`, `crate::shadows`); once drawn (`draw` reads what's
+    /// placed).
+    pub fn made_shadows(&mut self) -> shd_rs::Shadows {
+        self.shadows_made(true)
+    }
+
+    /// `made_shadows`; without `billboards`, those things' faces that turn
+    /// to the camera cast none (`wc3-we`'s way: it has no camera).
+    pub fn shadows_made(&mut self, billboards: bool) -> shd_rs::Shadows {
+        self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let mut cliffs = cliffs_of(&self.game, &mut self.files, &self.terrain, &self.tileset);
+        let (under, specials) = self.specials();
+        cliffs.without(&under, self.terrain.width as usize);
+        self.grounds();
+        let (_, grounds, ..) = self.ground_cache.as_ref().expect("read just now");
+        let draw = Draw::new(&self.terrain, grounds, cliffs.tile_flags.clone(), &|_| false, 0.0);
+        let ground = crate::shadows::Ground { terrain: &self.terrain, draw: &draw, cliffs: &cliffs, specials: &specials };
+        crate::shadows::compute(&self.game, self.types.as_ref().expect("loaded"), &ground, &self.placed, billboards)
+    }
+
     /// What World Editor makes again on save, made from the map's files
     /// as they are now and written where they came from (as `save`
     /// writes): the pathing (`war3map.wpm`, all of it made anew: what a
     /// brush painted is lost, the files having changed outside the editor
     /// leaving nothing to tell it by), the minimap's picture
-    /// (`war3mapMap.blp`) and its icons (`war3map.mmp`). Each written
+    /// (`war3mapMap.blp`), its icons (`war3map.mmp`) and the shadows
+    /// (`war3map.shd`; asked for, whatever the builds have). Each written
     /// file, or why the first that wasn't.
-    pub fn derive(&mut self, pathing: bool, minimap: bool, icons: bool) -> Result<Vec<String>, String> {
+    pub fn derive(&mut self, pathing: bool, minimap: bool, icons: bool, shadows: bool) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         if pathing {
             let made = self.made_pathing();
@@ -1541,6 +1580,11 @@ impl Session {
         if icons {
             let b = self.minimap_icons().map_err(|e| format!("war3map.mmp: {e}"))?;
             out.push(self.write_derived("war3map.mmp", b)?.display().to_string());
+        }
+        if shadows {
+            let made = self.made_shadows();
+            out.push(self.write_derived(SHADOWS, made.to_bytes())?.display().to_string());
+            self.baked = Some(made);
         }
         Ok(out)
     }
@@ -1579,6 +1623,9 @@ impl Session {
         }
         if d.terrain || d.doodads || d.units || d.info {
             self.edits.dirty.minimap = true;
+        }
+        if (d.terrain || d.doodads) && self.has_shadows() {
+            self.edits.dirty.baked = true;
         }
         let dirty = self.edits.dirty;
         // The pieces with a text form open: VS Code saves them.
@@ -1636,6 +1683,19 @@ impl Session {
             if done {
                 self.edits.dirty.minimap = false;
             }
+        }
+        // And the shadows, by the terrain and the doodads.
+        let rebaked = dirty.baked;
+        if rebaked {
+            let made = self.made_shadows();
+            match self.write_derived(SHADOWS, made.to_bytes()) {
+                Ok(to) => {
+                    saved.push(to.display().to_string());
+                    self.edits.dirty.baked = false;
+                }
+                Err(e) => failed.push(format!("{SHADOWS}: {e}")),
+            }
+            self.baked = Some(made);
         }
         // The gameplay constants and the game interface: the map's own
         // written, the game's again (Use Custom ... off) no file. Not one
@@ -1715,6 +1775,9 @@ impl Session {
         if pathing_redone {
             out.push(ServerMsg::Overlays(self.overlays()));
         }
+        if rebaked {
+            out.push(ServerMsg::Light(self.light()));
+        }
         if !docs.is_empty() {
             out.push(ServerMsg::SaveDocs(docs));
         }
@@ -1729,7 +1792,7 @@ impl Session {
     /// folder's file, or into the root map; one only the game has (or
     /// none has) into the root `SaveInto` named, else nowhere: it's noted
     /// (`missing`) for the editor to ask where. Where it went.
-    /// A file World Editor makes on save (the minimap's) written: into
+    /// A file World Editor makes on save (the minimap's, the shadows) written: into
     /// the project's `.generated`, the one place of what's made of the
     /// project's files (a root's copy is never read by the build), kept
     /// out of the repository; nothing asked.
@@ -1740,7 +1803,20 @@ impl Session {
         Ok(path)
     }
 
-    fn write_file(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
+    fn write_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
+        let to = self.write_where_it_is(name, bytes)?;
+        // A map written over: its files lie elsewhere in it now, and the
+        // next would be found in none of the roots.
+        if let Some(map) = to.ancestors().find(|p| wc3_server::map::is_map_name(p) && p.is_file()) {
+            let roots: Vec<PathBuf> = self.project.roots.iter().filter(|r| project::normalize(r) == project::normalize(map)).cloned().collect();
+            for root in roots {
+                self.game.reopen(&root)?;
+            }
+        }
+        Ok(to)
+    }
+
+    fn write_where_it_is(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
         let source = self.game.read(name).map(|(_, s)| s);
         let into_map = |map: &Path| -> Result<PathBuf, String> {
