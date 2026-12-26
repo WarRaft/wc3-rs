@@ -212,7 +212,7 @@ fn lint_settings_are_checked() {
     assert_eq!(
         got,
         vec![
-            (2, Level::Warning, "unknown lint rule or group 'unused-locals' (they are listed in the wc3-rs README)"),
+            (2, Level::Warning, "unknown lint rule or group 'unused-locals' (they are listed in wc3-rs's docs/lint.md)"),
             (3, Level::Error, "unknown lint setting 'maybe' (expected off, info, warning or error)"),
             (4, Level::Error, "'empty-branch' needs one value: off, info, warning or error"),
         ]
@@ -411,7 +411,7 @@ fn builds_have_unique_names() {
         vec![
             (5, "a build has one 'name'"),
             (7, "there's already a build named 'debug'"),
-            (9, "unknown setting 'fast' in [build] (expected 'name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size' or 'compatible')"),
+            (9, "unknown setting 'fast' in [build] (expected 'name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size', 'press_key', 'keep' or 'compatible')"),
             (10, "there's a default build already (a [build] without a 'name'): name this one"),
         ]
     );

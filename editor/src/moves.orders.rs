@@ -6,7 +6,7 @@
 //! comes to what it's for; what an ability is ordered with (nothing, a
 //! point, a unit) no table says: measured (`ability-orders.txt`, of
 //! `tests/maps/code-abilities`). Units go at their speed at once ([`super::ways`]);
-//! what an ability does isn't followed, said.
+//! what an ability does: `super::casts`, `super::powers`.
 
 use super::events::Event;
 use super::meets::Goes;

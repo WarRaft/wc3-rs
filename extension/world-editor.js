@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * The World Editor (see the wc3-rs README, "World Editor"): a page per
+ * The World Editor (see docs/world-editor.md): a page per
  * project (`wc3.bni`) showing its map, and behind it a process of its own,
  * `wc3 editor --project <root>` (`../editor`), that does the work. The two
  * speak the editor protocol (`editor/src/protocol.rs`, its twin

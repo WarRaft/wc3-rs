@@ -1,5 +1,5 @@
-//! Building a project's map: a `[build]` of its `wc3.bni` (see the README,
-//! "Building a map").
+//! Building a project's map: a `[build]` of its `wc3.bni` (see
+//! docs/build.md).
 //!
 //! - **The map's files** are its roots', each over the ones before (the
 //!   last that has a file wins, as the lookup finds it), but for what's
@@ -534,10 +534,6 @@ fn authored(name: &str, bytes: &[u8]) -> bool {
     .any(|f| !made(f))
 }
 
-/// The icons the map names (`crate::icons`): made of their sources, each
-/// one a path in the map's files or what the build made (its script)
-/// names, and the disabled button of each, which the game asks for by
-/// itself; not one a root has (its own file wins).
 /// What a build of the project's map makes of its files alone, around
 /// its code ([`wc3_build::whole::map_part`]: `config`, `main`'s parts,
 /// `InitCustomTeams` ...); `None` when a build makes none (code alone, or
@@ -605,6 +601,10 @@ pub fn made_function(module: &wc3_build::ir::Module, name: &str) -> Option<Strin
     (n > 0).then_some(out)
 }
 
+/// The icons the map names (`crate::icons`): made of their sources, each
+/// one a path in the map's files or what the build made (its script)
+/// names, and the disabled button of each, which the game asks for by
+/// itself; not one a root has (its own file wins).
 fn icons(project: &Project, files: &Files, made: &[(String, Vec<u8>)], game: &Game, notes: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>, Vec<String>> {
     let catalog = crate::icons::Catalog::new(&project.root, &project.icons);
     if catalog.is_empty() {

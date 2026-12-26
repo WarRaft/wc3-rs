@@ -1,4 +1,4 @@
-//! The World Editor's backend (see the wc3-rs README, "World Editor"):
+//! The World Editor's backend (see docs/world-editor.md):
 //! one process per project, `wc3 editor --project <root>`, holding the
 //! project's map open and answering the editor's page over stdio in the
 //! editor protocol ([`protocol`]). The page draws; this does the work.

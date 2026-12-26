@@ -79,7 +79,7 @@ const PICTURE = /\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i
 
 /**
  * What a BLP is for: its longest side. Read in Game.dll and seen in the
- * game (README, "Textures: what the game draws"): over 512 it draws the
+ * game (docs/pictures.md): over 512 it draws the
  * 512 mip, and an icon's biggest mip whatever its size on the screen.
  */
 const BLP_FOR = [

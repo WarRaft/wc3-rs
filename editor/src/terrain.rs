@@ -1,6 +1,6 @@
 //! What the page draws of a terrain (`war3map.w3e`), worked out here as
-//! HiveWE's `terrain.ixx` does (the reference; see the README's "World
-//! Editor"). Distances are in cells (128 units), heights in layers (128
+//! HiveWE's `terrain.ixx` does (the reference; see
+//! docs/world-editor.md). Distances are in cells (128 units), heights in layers (128
 //! units too): a point's ground height is `(height - 0x2000) / 512`, over
 //! its cliff layer `layer - 2`.
 //!

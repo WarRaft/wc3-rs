@@ -2081,7 +2081,7 @@ vscode.postMessage({type: 'ready'})
     }
 
     /**
-     * A map turned into a folder (Convert to Folder, see the README): its
+     * A map turned into a folder (Convert to Folder, see docs/projects.md): its
      * named files taken out into the project's folder root over it, asked
      * in the map's page's own dialog (opened for it when it isn't): what's
      * done, then each file the folder already has (Overwrite, Skip, for

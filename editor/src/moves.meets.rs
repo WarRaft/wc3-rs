@@ -2,7 +2,7 @@
 //! waits, one goes round. As Game.dll 1.26a has it (its code read; wc3-run's
 //! `tests/maps/code-crowds` tells the same): a tick (0.03 s) at a time, each
 //! looks at the cells a cell ahead. One who goes there: it's waited for
-//! (five ticks), unless it's the player's own and slower, then it waits (21)
+//! (five ticks), unless it's the player's own and slower, then it waits (`LETS`)
 //! and is gone round. One who stands, waits: another way's looked for, round
 //! all who don't go just then; some tries (one near where it goes), then the
 //! order's over.

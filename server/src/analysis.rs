@@ -442,7 +442,7 @@ pub fn suppress(doc: &Document, project: Option<&Project>, diagnostics: Vec<Diag
         for (name, (from, to)) in &s.rules {
             let span = parser_rs::Span::new(s.line, *from, s.line, *to);
             if parser_rs::find_rule(name).is_none() && parser_rs::find_group(name).is_none() {
-                out.push(o.make(lines.span(text, span), Level::Warning, format!("unknown lint rule or group '{name}' (they are listed in the wc3-rs README)"), ""));
+                out.push(o.make(lines.span(text, span), Level::Warning, format!("unknown lint rule or group '{name}' (they are listed in wc3-rs's docs/lint.md)"), ""));
             } else if !used[k].contains(name) {
                 let at = if s.target == s.line { "on its line" } else { "on the next line" };
                 unused.push(parser_rs::Diagnostic::warning(parser_rs::rule::UNUSED_LINT_IGNORE, format!("'{name}' suppresses nothing: no such problem {at}"), s.line).at(span));

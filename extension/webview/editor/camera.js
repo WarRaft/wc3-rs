@@ -11,7 +11,7 @@
  *
  * Right drag moves it (the map follows the mouse, both ways), Ctrl +
  * right drag (or middle drag) turns it, the wheel brings it nearer or
- * further, the arrow keys and WASD move it (W and Up: forward), and
+ * further, the arrow keys move it (Up: forward; WASD are World Editor's), and
  * Page Up / Page Down raise or lower its height offset.
  *
  * The height it looks at is a function of where it looks and how far it

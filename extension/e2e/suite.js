@@ -89,7 +89,7 @@ async function steps(only) {
         await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     }
     const STEPS = [
-        // On a map of our own (the README's "Special doodads"): a cave, a
+        // On a map of our own ("Special doodads" of docs/world-editor.md): a cave, a
         // ruined floor put by the commands, the cliffs around.
         {name: 'caves-and-brush', editor: true, run: async () => {
             log('Special doodads drawn as pieces of the terrain; the brush drawn as the squares it takes; Ctrl+6 its size 12')

@@ -369,7 +369,7 @@ fn lint_in_comments() {
         got,
         [
             (4, "unused-local", "unused local variable 'c'"),
-            (4, "", "unknown lint rule or group 'nope' (they are listed in the wc3-rs README)"),
+            (4, "", "unknown lint rule or group 'nope' (they are listed in wc3-rs's docs/lint.md)"),
             (4, "unused-lint-ignore", "'missing-return' suppresses nothing: no such problem on its line"),
         ]
     );

@@ -6,8 +6,8 @@
 //!
 //! - **Which projects.** Every `wc3.bni` under the workspace folders, and
 //!   the project of any file opened from elsewhere.
-//! - **Which files.** A project's `sources` (or its whole root when it
-//!   lists none), files with a known extension (`Language::from_path`),
+//! - **Which files.** A project's `sources` and its map's folder roots:
+//!   files with a known extension (`Language::from_path`),
 //!   outside hidden folders, whose nearest `wc3.bni` is this project's
 //!   (a nested project owns its own files). Plus the manifest itself,
 //!   and the scripts inside every map (`.w3x`, `.w3m`) found the same

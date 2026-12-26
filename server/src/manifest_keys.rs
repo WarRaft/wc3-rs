@@ -258,7 +258,7 @@ pub const LANGUAGES: &[Section] = &[
         help: "AngelScript (UjAPI's): `.as` files; the map's script (`war3map.as`) checked by AngelScript's own compiler (as-cpp), JASS's natives in `namespace Jass`.",
         keys: &[
             enable("1", "AngelScript read."),
-            many("natives", Kind::Text, "JASS files whose natives and globals are AngelScript's `Jass::` (UjAPI's way), as the map's files (its roots, then the game): `Scripts\\common.j` left out; UjAPI's natives too: `natives=AS\\Native\\common.j`, `natives=AS\\Native\\UjAPI.j`."),
+            many("natives", Kind::Text, "JASS files whose natives and globals are AngelScript's `Jass::` (UjAPI's way), as the map's files (its roots, then the game): `Scripts\\common.j` and `Scripts\\common.ai` left out; UjAPI's natives too: `natives=AS\\Native\\common.j`, `natives=AS\\Native\\UjAPI.j`."),
         ],
     },
 ];

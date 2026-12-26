@@ -12,7 +12,7 @@
 //! - a unit's `file`, an item's `file` (`Units\ItemFunc.txt`).
 //!
 //! A path's `.mdl` is read as `.mdx`, as the game does. The models are
-//! drawn as their geosets are in the file (no bones yet: step 8), those
+//! drawn as their geosets are in the file, `Stand` animated by the page, those
 //! hidden at the start of `Stand` left out; a geoset's material's layers
 //! each with its texture (its biggest mip of 256 or less), or the
 //! player's colour for replaceable 1 (the average of

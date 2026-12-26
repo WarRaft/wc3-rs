@@ -20,8 +20,8 @@
 //! [build]
 //! name=debug
 //!
-//! [jass]
-//! dialect=vjass
+//! [vjass]
+//! enable=1
 //!
 //! [lint]
 //! strict=error
@@ -29,7 +29,7 @@
 //! unused-local=off
 //! ```
 //!
-//! The format is documented in the `wc3-rs` README ("Projects").
+//! The format is documented in `docs/projects.md`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -147,7 +147,7 @@ pub struct Project {
     pub icons: Icons,
     /// `[as] natives=`: JASS files of the map (its lookup's names) whose
     /// natives and globals AngelScript's compiler sees in `Jass::`;
-    /// `Scripts\common.j` when none.
+    /// `Scripts\common.j` and `Scripts\common.ai` when none.
     pub as_natives: Vec<String>,
 }
 
@@ -214,11 +214,11 @@ pub struct Test {
     pub build: Option<String>,
     /// `game=`: the game's folder the map is copied into and the game run
     /// in (a wrapper's: Porting Kit's `drive_c`), resolved against the
-    /// root; the last of `[project] game=` with `War3.exe` when left out.
+    /// root; the last of `[project] game=` that has the game when left out.
     pub game: Option<PathBuf>,
     /// `window=1|0`: the game in a window (`-window`, Reforged's
-    /// `-windowmode windowed`); left out, a window on macOS and Linux (wc3-run,
-    /// Reforged on a Mac), the whole screen on Windows.
+    /// `-windowmode windowed`); left out, a window for 1.26a (wc3-run) and on
+    /// macOS and Linux, the whole screen for the others on Windows.
     pub window: Option<bool>,
     /// `ujapi=1|0`: the game with UjAPI (wc3-run's `-mod`; 0 when left out).
     pub ujapi: bool,
@@ -927,8 +927,8 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "reforged" => "hd', 'de' or 'locale",
         "code" => "sources' or 'exclude",
         "map" => "root",
-        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size' or 'compatible",
-        "test" => "build', 'game', 'window', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
+        "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size', 'press_key', 'keep' or 'compatible",
+        "test" => "build', 'game', 'window', 'ujapi', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         "publish" => "version' or 'post",
         _ => "?",
@@ -950,7 +950,7 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
         issues.push(at_name(
             key,
             Level::Warning,
-            format!("unknown lint rule or group '{rule}' (they are listed in the wc3-rs README)"),
+            format!("unknown lint rule or group '{rule}' (they are listed in wc3-rs's docs/lint.md)"),
         ));
         return;
     }
@@ -976,7 +976,7 @@ fn read_lint(item: &Item, rule: &str, project: &mut Project, issues: &mut Vec<Is
 fn read_fix(item: &Item, name: &str, project: &mut Project, issues: &mut Vec<Issue>) {
     let key = item.key.as_ref().expect("key_of returned a key");
     if jass_rs::fix::kind(name).is_none() {
-        issues.push(at_name(key, Level::Warning, format!("unknown fix '{name}' (they are listed in the wc3-rs README)")));
+        issues.push(at_name(key, Level::Warning, format!("unknown fix '{name}' (they are listed in wc3-rs's docs/lint.md)")));
         return;
     }
     match item.fields.as_slice() {

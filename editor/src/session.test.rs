@@ -1849,7 +1849,7 @@ fn a_kinds_object_data_exported_its_strings_as_text_and_imported_in_place_of_the
 }
 
 /// The minimap's picture beside World Editor's in Blizzard's melee maps
-/// (`MAPS`, `WC3_GAME`): each pixel's colour off by 20 of 255 on
+/// (`MAPS`, `WC3_GAME`): each pixel's colour off by 19 of 255 on
 /// average (the ground's colours World Editor's own, its water by depth
 /// as ours). A measure, kept from getting worse.
 #[test]
