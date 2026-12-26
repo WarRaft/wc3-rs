@@ -30,6 +30,7 @@ const KIND = {
     CONVERT: 10,
     ICONS: 11,
     DECLARATIONS: 12,
+    KEEP_TILES: 13,
     FILE: 128,
     LEGEND: 129,
     ANSWER: 130,
@@ -39,6 +40,7 @@ const KIND = {
     CONVERTED: 135,
     ICONS_ANSWER: 136,
     WANTED: 137,
+    TILES_LOST: 138,
     STATUS: 134,
 }
 
@@ -374,6 +376,19 @@ const encode = {
         w.string(json)
         return w.frame(KIND.DECLARATIONS)
     },
+
+    /**
+     * `tilesLost` answered yes: the tiles into the project's `tiles.bni`;
+     * answered by `converted`.
+     * @param {number} request
+     * @param {string} root  the project's folder, as asked
+     */
+    keepTiles(request, root) {
+        const w = new Writer()
+        w.u32(request)
+        w.string(root)
+        return w.frame(KIND.KEEP_TILES)
+    },
 }
 
 /** Reads the fields of one frame's body in order. */
@@ -543,6 +558,8 @@ function decode(kind, body) {
             return {kind: 'status', steps: r.strings()}
         case KIND.WANTED:
             return {kind: 'wanted', names: r.strings()}
+        case KIND.TILES_LOST:
+            return {kind: 'tilesLost', root: r.string(), table: r.string(), tiles: r.strings()}
         default:
             return null
     }

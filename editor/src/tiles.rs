@@ -3,7 +3,8 @@
 //! `TileSetter` change them) and the tile pather: what a tile forbids
 //! (walking, flying, building) wherever it lies, now and painted later, in
 //! place of its table's. `war3map.wpm` has no room for such a rule, only
-//! its cells, so it's kept in `tiles.bni` beside `wc3.bni` ([`read_rules`]),
+//! its cells, so it's kept in `tiles.bni` beside `wc3.bni` 
+//! (`wc3_server::tile_pathing`),
 //! written with the map's save.
 //!
 //! The list: at most as many as the terrain's version has room for (16,
@@ -121,39 +122,12 @@ pub fn set(t: &mut Terrain, tileset: &Tileset, ids: &[String], to: &[u8], letter
     Ok(())
 }
 
-/// The flags by their names in `tiles.bni` and in a command.
+/// The flags by their names in a command.
 pub const FLAGS: [(&str, u8); 3] = [("walking", wpm_rs::NO_WALK), ("flying", wpm_rs::NO_FLY), ("building", wpm_rs::NO_BUILD)];
 
 /// The flags `names` forbid; none: a name that isn't one.
 pub fn flags(names: impl IntoIterator<Item = impl AsRef<str>>) -> Option<u8> {
     names.into_iter().try_fold(0, |all, n| FLAGS.iter().find(|(f, _)| f.eq_ignore_ascii_case(n.as_ref().trim())).map(|(_, bit)| all | bit))
-}
-
-/// `tiles.bni`: `[forbids]`, a tile's id and what it forbids (`building`,
-/// `walking,building`; nothing: everything's allowed). A line that isn't so
-/// is left out.
-pub fn read_rules(text: &str) -> std::collections::BTreeMap<String, u8> {
-    let mut out = std::collections::BTreeMap::new();
-    let mut ours = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            ours = line.eq_ignore_ascii_case("[forbids]");
-        } else if let Some((id, names)) = line.split_once('=').filter(|_| ours && !line.starts_with("//"))
-            && let Some(f) = flags(names.split(',').filter(|n| !n.trim().is_empty()))
-        {
-            out.insert(id.trim().to_string(), f);
-        }
-    }
-    out
-}
-
-pub fn write_rules(rules: &std::collections::BTreeMap<String, u8>) -> String {
-    let mut out = String::from("[forbids]\n");
-    for (id, f) in rules {
-        let names: Vec<&str> = FLAGS.iter().filter(|(_, bit)| f & bit != 0).map(|(n, _)| *n).collect();
-        out += &format!("{id}={}\n", names.join(","));
-    }
-    out
 }
 
 /// The pathing cells whose nearest point has ground tile `index` and no

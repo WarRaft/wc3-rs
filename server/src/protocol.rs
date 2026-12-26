@@ -142,6 +142,10 @@ pub enum ClientMsg {
     /// kept), when those `ServerMsg::Wanted` came, and when changed on the
     /// site; every file is checked again.
     Declarations { site: String, json: String },
+    /// Kind 13. `ServerMsg::TilesLost` answered yes: the tiles of the
+    /// project in the folder `root` into its `tiles.bni`. Answered by
+    /// `Converted` with no data.
+    KeepTiles { request: u32, root: String },
 }
 
 /// The operations of `ClientMsg::Fs`, in wire order.
@@ -259,6 +263,11 @@ pub enum ServerMsg {
     /// outermost first (a list of strings); empty when it's done. Sent
     /// when it changes, and only for work that lasts.
     Status { steps: Vec<String> },
+    /// Kind 138. A map's own `Terrain.slk` (`table`) went, and its tiles
+    /// forbade otherwise than the table that counts now (`tile_pathing`):
+    /// the project's folder, and the lines `tiles.bni` would have
+    /// (`Oaby=0,0,1`). The editor asks; yes is `ClientMsg::KeepTiles`.
+    TilesLost { root: String, table: String, tiles: Vec<String> },
 }
 
 fn kind_code(kind: Kind) -> u8 {
@@ -342,6 +351,7 @@ mod kind {
     pub const CONVERT: u8 = 10;
     pub const ICONS: u8 = 11;
     pub const DECLARATIONS: u8 = 12;
+    pub const KEEP_TILES: u8 = 13;
     pub const FILE: u8 = 128;
     pub const LEGEND: u8 = 129;
     pub const ANSWER: u8 = 130;
@@ -352,6 +362,7 @@ mod kind {
     pub const CONVERTED: u8 = 135;
     pub const ICONS_ANSWER: u8 = 136;
     pub const WANTED: u8 = 137;
+    pub const TILES_LOST: u8 = 138;
 }
 
 /// Reads one frame: `Ok(None)` at a clean end of input (between frames).
@@ -429,6 +440,7 @@ impl ClientMsg {
             kind::TEXTURE => ClientMsg::Texture { request: r.u32()?, name: r.string()?, data: r.bytes()? },
             kind::OBJECTS => ClientMsg::Objects { request: r.u32()?, op: r.u8()?, name: r.string()?, data: r.bytes()? },
             kind::ICONS => ClientMsg::Icons { request: r.u32()?, name: r.string()?, settings: r.string()?, data: r.bytes()? },
+            kind::KEEP_TILES => ClientMsg::KeepTiles { request: r.u32()?, root: r.string()? },
             kind::DECLARATIONS => ClientMsg::Declarations { site: r.string()?, json: r.string()? },
             kind::CONVERT => ClientMsg::Convert { request: r.u32()?, name: r.string()?, to: r.string()?, quality: r.u8()?, side: r.u32()?, data: r.bytes()? },
             _ => return Ok(None),
@@ -517,6 +529,11 @@ impl ClientMsg {
                 w.string(settings);
                 w.bytes(data);
                 kind::ICONS
+            }
+            ClientMsg::KeepTiles { request, root } => {
+                w.u32(*request);
+                w.string(root);
+                kind::KEEP_TILES
             }
             ClientMsg::Declarations { site, json } => {
                 w.string(site);
@@ -665,6 +682,12 @@ impl ServerMsg {
                 w.string(json);
                 kind::ICONS_ANSWER
             }
+            ServerMsg::TilesLost { root, table, tiles } => {
+                w.string(root);
+                w.string(table);
+                w.list(tiles, |w, s| w.string(s));
+                kind::TILES_LOST
+            }
             ServerMsg::Wanted { names } => {
                 w.list(names, |w, s| w.string(s));
                 kind::WANTED
@@ -766,6 +789,7 @@ impl ServerMsg {
             kind::ICONS_ANSWER => ServerMsg::Icons { request: r.u32()?, json: r.string()? },
             kind::CONVERTED => ServerMsg::Converted { request: r.u32()?, error: r.string()?, data: r.bytes()? },
             kind::STATUS => ServerMsg::Status { steps: r.list(|r| r.string())? },
+            kind::TILES_LOST => ServerMsg::TilesLost { root: r.string()?, table: r.string()?, tiles: r.list(|r| r.string())? },
             kind::WANTED => ServerMsg::Wanted { names: r.list(|r| r.string())? },
             _ => return Ok(None),
         };

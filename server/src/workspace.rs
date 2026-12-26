@@ -186,6 +186,28 @@ type MapState = (Option<std::time::SystemTime>, Option<wc3_build::objects::Objec
 const MADE_BESIDE: &str = "war3map.made.as";
 
 /// `common.ai`'s natives, and as declarations.
+/// A project's own `Terrain.slk`: the root it's in, its path, what its
+/// tiles forbid.
+#[derive(Debug)]
+struct OwnTable {
+    root: PathBuf,
+    path: PathBuf,
+    tiles: crate::tile_pathing::Rules,
+}
+
+impl OwnTable {
+    /// The top root's that has one.
+    fn of(project: &Project) -> Option<OwnTable> {
+        let (bytes, source) = crate::game::Lookup { roots: project.roots.clone(), ..Default::default() }.map().read(crate::tile_pathing::TABLE)?;
+        let (root, path) = match source {
+            crate::game::Source::File(f) => (project.roots.iter().rev().find(|r| f.starts_with(r))?.clone(), f),
+            crate::game::Source::Archive(map) => (map.clone(), crate::map::inner_path(&map, crate::tile_pathing::TABLE)),
+            _ => return None,
+        };
+        Some(OwnTable { root, path, tiles: crate::tile_pathing::of_table(&crate::document::decode(bytes)) })
+    }
+}
+
 type AiNatives = (Vec<jass_rs::ai::Native>, jass_rs::names::Declarations);
 
 #[derive(Default)]
@@ -233,6 +255,13 @@ pub struct Workspace {
     /// Each project's `assets.bni` as last seen: an asset changed in it,
     /// the map's data moved to its new reference (`assets::moved`).
     assets_seen: HashMap<PathBuf, String>,
+    /// Each project's own `Terrain.slk` that counts, by the project's
+    /// folder (`crate::tile_pathing`).
+    tables: HashMap<PathBuf, OwnTable>,
+    /// What those gone took with them: by the project's folder, with where
+    /// the table was; and which of them the editor hasn't been asked about.
+    tiles_lost: HashMap<PathBuf, (PathBuf, crate::tile_pathing::Rules)>,
+    tiles_to_ask: Vec<PathBuf>,
     /// The names ids show as, for the text forms of regions, terrain and
     /// map info.
     names: crate::names::Cache,
@@ -467,6 +496,7 @@ impl Workspace {
 
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
         self.assets_changed(paths);
+        self.tables_changed(paths);
         // The game's metadata changed: check the object-data texts again.
         // A terrain file (or its map) changed: count its points again.
         let before = self.usage.len();
@@ -2852,6 +2882,61 @@ impl Workspace {
         }
     }
 
+    /// A project's own `Terrain.slk` changed, or went: what its tiles
+    /// forbade otherwise than the table that counts now is kept to ask
+    /// about ([`Self::take_tiles_lost`]).
+    fn tables_changed(&mut self, paths: &[PathBuf]) {
+        let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("Terrain.slk"));
+        for manifest in self.manifests.clone() {
+            let Some(project) = self.projects.for_file(&manifest) else { continue };
+            let seen = self.tables.get(&project.root);
+            if !paths.iter().any(|p| project.roots.iter().any(|r| p == r || named(p) && p.starts_with(r)) || seen.is_some_and(|t| t.path.starts_with(p))) {
+                continue;
+            }
+            let now = OwnTable::of(&project);
+            let gone = seen.filter(|t| project.roots.contains(&t.root) && now.as_ref().is_none_or(|n| n.root != t.root));
+            // (A root gone whole isn't a table taken out of it. One lower
+            // than the table there now wasn't what counted.)
+            let place = |root: &Path| project.roots.iter().position(|r| r == root);
+            if let Some(gone) = gone.filter(|t| t.root.exists() && now.as_ref().is_none_or(|n| place(&n.root) < place(&t.root)))
+                && let Some((table, _)) = crate::game::Lookup::of(&project).open().0.read(crate::tile_pathing::TABLE)
+            {
+                let counts = crate::tile_pathing::of_table(&crate::document::decode(table));
+                let lost = crate::tile_pathing::lost(&gone.tiles, &counts, &crate::tile_pathing::of(&project.root));
+                if !lost.is_empty() {
+                    self.tiles_lost.insert(project.root.clone(), (gone.path.clone(), lost));
+                    self.tiles_to_ask.push(project.root.clone());
+                }
+            } else {
+                self.tiles_lost.remove(&project.root);
+            }
+            match now {
+                Some(t) => self.tables.insert(project.root.clone(), t),
+                None => self.tables.remove(&project.root),
+            };
+        }
+    }
+
+    /// What the tables gone since the last call took with them, to ask
+    /// about: the project's folder, the table's path, its tiles.
+    pub fn take_tiles_lost(&mut self) -> Vec<(PathBuf, PathBuf, crate::tile_pathing::Rules)> {
+        let mut ask = std::mem::take(&mut self.tiles_to_ask);
+        ask.sort();
+        ask.dedup();
+        ask.into_iter().filter_map(|root| self.tiles_lost.get(&root).map(|(path, lost)| (root.clone(), path.clone(), lost.clone()))).collect()
+    }
+
+    /// What the table gone from the project in `root` took with it, into
+    /// its `tiles.bni`; a tile that's there stays as it is.
+    pub fn keep_tiles(&mut self, root: &Path) -> Result<(), String> {
+        let (_, mut rules) = self.tiles_lost.get(root).cloned().ok_or("Terrain.slk is there again: nothing to keep.")?;
+        rules.extend(crate::tile_pathing::of(root));
+        let file = root.join(crate::tile_pathing::FILE);
+        std::fs::write(&file, crate::tile_pathing::write(&rules)).map_err(|e| format!("{}: {e}", file.display()))?;
+        self.tiles_lost.remove(root);
+        Ok(())
+    }
+
     fn sync_disk(&mut self) {
         let mut manifests: HashSet<PathBuf> =
             self.manifests.iter().filter(|m| m.is_file()).cloned().collect();
@@ -2880,6 +2965,12 @@ impl Workspace {
                 && let Ok(text) = std::fs::read(&f)
             {
                 self.assets_seen.entry(f).or_insert_with(|| crate::document::decode(text));
+            }
+            if self.tables.get(&project.root).is_none_or(|t| !project.roots.contains(&t.root)) {
+                match OwnTable::of(&project) {
+                    Some(t) => self.tables.insert(project.root.clone(), t),
+                    None => self.tables.remove(&project.root),
+                };
             }
             let before: HashSet<String> = wanted.keys().cloned().collect();
             wanted.insert(path_id(manifest), manifest.clone());

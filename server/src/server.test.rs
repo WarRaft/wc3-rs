@@ -34,7 +34,7 @@ fn session(events: Vec<Event>) -> Vec<Answer> {
                 answers.push(Answer { id, version, diagnostics, tokens })
             }
             Some(ServerMsg::Legend { .. }) => assert!(answers.is_empty(), "the legend comes first"),
-            Some(ServerMsg::Answer { .. } | ServerMsg::Fs { .. } | ServerMsg::Texture { .. } | ServerMsg::Objects { .. } | ServerMsg::Converted { .. } | ServerMsg::Icons { .. } | ServerMsg::Status { .. } | ServerMsg::Wanted { .. }) => {}
+            Some(ServerMsg::Answer { .. } | ServerMsg::Fs { .. } | ServerMsg::Texture { .. } | ServerMsg::Objects { .. } | ServerMsg::Converted { .. } | ServerMsg::Icons { .. } | ServerMsg::Status { .. } | ServerMsg::Wanted { .. } | ServerMsg::TilesLost { .. }) => {}
             None => panic!("unknown frame {kind}"),
         }
     }

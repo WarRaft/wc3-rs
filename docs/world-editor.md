@@ -776,8 +776,16 @@ click).
   wherever it lies without a cliff, now and painted later, in place of
   `Terrain.slk`'s; over what a brush painted there. `war3map.wpm` holds only
   cells, so the rule is in `tiles.bni` beside `wc3.bni` (`[forbids]`,
-  `Zblk=walking,building`), written with the save (undone with its step; the
-  table's own again: no line). `editor_do` `tile_pathing`.
+  `Oaby=0,0,1`: walking, flying, building, 1 forbidden, as the file's bits),
+  written with the save (undone with its step; the table's own again: no
+  line); changed on disk, taken in as a step to undo. `editor_do`
+  `tile_pathing`.
+- **A map's own `Terrain.slk` taken away** (its file, its folder, out of an
+  archive root) while VS Code is open: the server, which remembers each
+  project's table (`server/src/tile_pathing.rs`), sets it against the one that
+  counts now (a lower root's, the game's), and VS Code asks whether the tiles
+  that forbade otherwise go to `tiles.bni`. A tile already there stays; no
+  difference, or no table to compare with: nothing asked.
 - **New map** (`newmap.rs`, `NewMap`), as WE's, checked against Blizzard's maps:
   the tileset's ground tiles (`[TileSets]`, else `Terrain.slk`'s of its letter;
   Lordaeron Summer `Ldrt Ldro Ldrg Lrok Lgrs Lgrd`, cliffs `CLdi CLgr`), flat,

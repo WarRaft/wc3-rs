@@ -133,6 +133,8 @@ pub struct Session {
     groups: Vec<crate::groups::Group>,
     /// The symmetry's areas (`symmetry.bni` beside `wc3.bni`).
     pub symmetry: Vec<crate::symmetry::Area>,
+    /// `tiles.bni` as last read or written: what changed in it on disk.
+    tiles_disk: wc3_server::tile_pathing::Rules,
     /// The brushes saved (`brushes.bni` beside `wc3.bni`).
     pub brushes: Vec<crate::brushes::Brush>,
     /// The gameplay constants' fields and the game's values, once asked.
@@ -360,6 +362,7 @@ impl Session {
             clipboard: Vec::new(),
             groups: Vec::new(),
             symmetry: Vec::new(),
+            tiles_disk: Default::default(),
             brushes: Vec::new(),
             group_shifted: None,
             group_drag: None,
@@ -610,7 +613,8 @@ impl Session {
         if self.types.is_none() {
             let (files, notes) = crate::placed::Files::read(&self.game);
             self.placed = files;
-            self.placed.tile_pathing = std::fs::read_to_string(self.tiles_path()).map(|t| crate::tiles::read_rules(&t)).unwrap_or_default();
+            self.tiles_disk = wc3_server::tile_pathing::of(&self.project.root);
+            self.placed.tile_pathing = self.tiles_disk.clone();
             self.notes.extend(notes);
             self.types = Some(crate::types::Types::load(&self.game));
         }
@@ -798,7 +802,7 @@ impl Session {
 
     /// Where the tiles' own pathing is kept: beside `wc3.bni`.
     fn tiles_path(&self) -> PathBuf {
-        self.project.root.join("tiles.bni")
+        self.project.root.join(wc3_server::tile_pathing::FILE)
     }
 
     /// The pathing in step with the files as they are: made of them again,
@@ -1691,11 +1695,14 @@ impl Session {
             }
         }
         // The tiles' own pathing, with the cells it made.
-        let kept = std::fs::read_to_string(self.tiles_path()).map(|t| crate::tiles::read_rules(&t)).unwrap_or_default();
+        let kept = wc3_server::tile_pathing::of(&self.project.root);
         if kept != self.placed.tile_pathing && !self.edits.dirty.pathing {
             let (path, rules) = (self.tiles_path(), &self.placed.tile_pathing);
-            match write_kept(&path, rules.is_empty(), crate::tiles::write_rules(rules)) {
-                Ok(()) => saved.push(path.display().to_string()),
+            match write_kept(&path, rules.is_empty(), wc3_server::tile_pathing::write(rules)) {
+                Ok(()) => {
+                    self.tiles_disk = rules.clone();
+                    saved.push(path.display().to_string());
+                }
                 Err(e) => {
                     self.edits.dirty.pathing = true;
                     failed.push(format!("tiles.bni: {e}"));
@@ -1979,12 +1986,50 @@ impl Session {
         Self::PIECES.iter().map(|n| (*n, game.read(n).map(|(b, _)| hash(&b)))).collect()
     }
 
+    /// Files changed on disk (`paths`): the map's pieces, `tiles.bni`.
+    pub fn disk_changed(&mut self, paths: &[PathBuf]) -> Vec<ServerMsg> {
+        let mut out = self.pieces_changed(paths);
+        out.extend(self.rules_changed(paths));
+        out
+    }
+
+    /// `tiles.bni` changed on disk (by hand, or by what a `Terrain.slk`
+    /// taken away left): the tiles changed in it taken in, as a step to
+    /// undo; the editor's own of the others stay, and what's painted.
+    fn rules_changed(&mut self, paths: &[PathBuf]) -> Vec<ServerMsg> {
+        let file = project::normalize(&self.tiles_path());
+        if self.drawn.is_none() || !paths.iter().any(|p| project::normalize(p) == file) {
+            return Vec::new();
+        }
+        let now = wc3_server::tile_pathing::of(&self.project.root);
+        let before = std::mem::replace(&mut self.tiles_disk, now.clone());
+        let mut rules = self.placed.tile_pathing.clone();
+        for id in before.keys().chain(now.keys()).filter(|id| before.get(*id) != now.get(*id)) {
+            match now.get(id) {
+                Some(f) => rules.insert(id.clone(), *f),
+                None => rules.remove(id),
+            };
+        }
+        if rules == self.placed.tile_pathing {
+            return Vec::new();
+        }
+        self.edits.record(crate::edit::Laid::of(&self.placed));
+        self.pathing_in_step();
+        self.placed.tile_pathing = rules;
+        self.pathing_in_step();
+        vec![
+            ServerMsg::Overlays(self.overlays()),
+            ServerMsg::MapSettings(self.map_settings()),
+            ServerMsg::State(self.state("Read again, changed on disk: tiles.bni.".into())),
+        ]
+    }
+
     /// Files changed on disk (`paths`): if any is in a root, the pieces
     /// read again through the layers as they are now; each that changed
     /// (not by this editor's save) taken in when it has no changes of
     /// the editor's, else said: the editor's kept, Reload takes the
     /// disk's. The page gets what changed of it.
-    pub fn disk_changed(&mut self, paths: &[PathBuf]) -> Vec<ServerMsg> {
+    fn pieces_changed(&mut self, paths: &[PathBuf]) -> Vec<ServerMsg> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
         let ours = |p: &PathBuf| {
             let p = project::normalize(p);

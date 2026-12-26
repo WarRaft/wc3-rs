@@ -2775,8 +2775,33 @@ function startServer(command, context) {
             } else if (msg.kind === 'legend') registerTokens(msg, context)
             else if (msg.kind === 'status') status.update(msg.steps)
             else if (msg.kind === 'wanted') declarations?.wanted(msg.names)
+            else if (msg.kind === 'tilesLost') askTiles(msg)
         }
     })
+}
+
+/**
+ * A map's own Terrain.slk went, and its tiles forbade otherwise than the
+ * table that counts now: asked whether that goes to the project's tiles.bni.
+ * @param {{root: string, table: string, tiles: string[]}} lost
+ */
+async function askTiles({root, table, tiles}) {
+    // A file saved by deleting it first is back in a moment.
+    await new Promise(resolve => setTimeout(resolve, 500))
+    if (fs.existsSync(table)) return
+    const some = tiles.slice(0, 8).join('; ') + (tiles.length > 8 ? `; and ${tiles.length - 8} more` : '')
+    const keep = 'Keep in tiles.bni'
+    const chosen = await window.showInformationMessage(
+        `${path.basename(root)}: the map's Terrain.slk is gone. Tiles whose pathing differed from the game's: ${tiles.length} ` +
+        `(walking, flying, building; 1 forbids): ${some}. Keep it in tiles.bni?`,
+        keep, 'Use the Game\'s')
+    if (chosen !== keep) return
+    if (!server) return void window.showErrorMessage('WC3: the server isn\'t running, tiles.bni isn\'t written.')
+    const request = nextRequest = (nextRequest + 1) >>> 0
+    pendingQueries.set(request, answer => {
+        if (answer.error) window.showErrorMessage(`WC3: ${answer.error}`)
+    })
+    send(encode.keepTiles(request, root))
 }
 
 /**

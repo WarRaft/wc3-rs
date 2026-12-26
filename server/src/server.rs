@@ -375,6 +375,10 @@ impl<W: Write> Server<W> {
                 let _busy = busy(format!("Decoding {}", status::name(Path::new(&name))));
                 self.answers.push(ServerMsg::Texture { request, texture: crate::texture::decode_file(&name, &data) });
             }
+            ClientMsg::KeepTiles { request, root } => {
+                let error = ws.keep_tiles(Path::new(&root)).err().unwrap_or_default();
+                self.answers.push(ServerMsg::Converted { request, error, data: Vec::new() });
+            }
             ClientMsg::Declarations { site, json } => {
                 let _busy = busy("Reading the game's declarations");
                 if let Some(changed) = crate::declarations::add(&site, &json) {
@@ -467,6 +471,10 @@ impl<W: Write> Server<W> {
     /// Sends the reports of everything changed, then answers the waiting
     /// queries against that up-to-date model.
     fn flush(&mut self) -> io::Result<()> {
+        for (root, table, lost) in self.workspace.take_tiles_lost() {
+            let tiles = lost.iter().map(|(id, f)| crate::tile_pathing::line(id, *f)).collect();
+            self.answers.push(ServerMsg::TilesLost { root: root.display().to_string(), table: table.display().to_string(), tiles });
+        }
         if self.workspace.is_idle() && self.queries.is_empty() && self.answers.is_empty() {
             return Ok(());
         }

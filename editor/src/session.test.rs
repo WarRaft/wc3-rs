@@ -2538,12 +2538,19 @@ fn a_tiles_pathing_wherever_it_lies_now_painted_later_and_opened_again() {
     assert!(three(&mut s).iter().all(|f| *f == rule));
     // Saved, opened again: the rule still, the file by it.
     save(&mut s);
-    assert_eq!(std::fs::read_to_string(dir.path().join("tiles.bni")).unwrap(), "[forbids]\nZblk=building\n");
+    assert_eq!(std::fs::read_to_string(dir.path().join("tiles.bni")).unwrap(), wc3_server::tile_pathing::write(&[("Zblk".to_string(), rule)].into()));
     assert!(wpm_rs::parse(&std::fs::read(dir.path().join("map/war3map.wpm")).unwrap()).unwrap().cells.iter().all(|c| c & crate::edit::PATHING_MASK == rule));
     let mut s = Session::open(dir.path()).unwrap();
     s.draw();
     lay(&mut s, 1.0, &tile(b"Ldrt", 8.0));
     lay(&mut s, 1.0, &tile(b"Zblk", 8.0));
+    assert!(three(&mut s).iter().all(|f| *f == rule));
+    // Changed on disk while it's open: taken in, a step to undo.
+    dir.write("tiles.bni", b"[forbids]\nZblk=1,0,0\n");
+    let msgs = s.disk_changed(&[dir.path().join("tiles.bni")]);
+    assert!(msgs.iter().any(|m| matches!(m, ServerMsg::MapSettings(_))), "{msgs:?}");
+    assert!(three(&mut s).iter().all(|f| *f == wpm_rs::NO_WALK));
+    s.undo(false);
     assert!(three(&mut s).iter().all(|f| *f == rule));
     // The table's own again, by a command: no rule kept; undone, redone.
     let (answers, _) = crate::commands::run(&mut s, &serde_json::json!({"do": "tile_pathing", "tile": "Zblk", "forbids": ["walking", "building"]}));

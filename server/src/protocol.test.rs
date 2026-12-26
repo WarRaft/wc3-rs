@@ -198,6 +198,16 @@ fn status_round_trips() {
 }
 
 #[test]
+fn tiles_lost_and_kept_round_trip() {
+    let msg = ServerMsg::TilesLost { root: "/p".into(), table: "/p/map/TerrainArt/Terrain.slk".into(), tiles: vec!["Oaby=0,0,1".into()] };
+    let (kind, body) = read_frame(&mut &msg.encode()[..]).unwrap().unwrap();
+    assert_eq!((kind, ServerMsg::decode(kind, &body).unwrap()), (138, Some(msg)));
+    let msg = ClientMsg::KeepTiles { request: 7, root: "/p".into() };
+    let (kind, body) = read_frame(&mut &msg.encode()[..]).unwrap().unwrap();
+    assert_eq!((kind, ClientMsg::decode(kind, &body).unwrap()), (13, Some(msg)));
+}
+
+#[test]
 fn wanted_round_trips() {
     let msg = ServerMsg::Wanted { names: vec!["CreateUnit".into(), "Sin".into()] };
     let frame = msg.encode();

@@ -320,7 +320,7 @@ impl Lookup {
     }
 
     /// The roots' files alone.
-    fn map(&self) -> Game {
+    pub(crate) fn map(&self) -> Game {
         let mut roots = Game::default();
         for root in self.roots.iter().filter(|r| r.exists()) {
             let _ = roots.layers.push(root);

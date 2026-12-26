@@ -243,7 +243,7 @@ pub enum Snapshot {
 pub struct Laid {
     pathing: Option<wpm_rs::Pathing>,
     made: Option<wpm_rs::Pathing>,
-    tiles: std::collections::BTreeMap<String, u8>,
+    tiles: wc3_server::tile_pathing::Rules,
 }
 
 impl Laid {

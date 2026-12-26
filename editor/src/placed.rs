@@ -335,8 +335,8 @@ pub struct Files {
     /// (`pathing::Manual`).
     pub pathing_made: Option<wpm_rs::Pathing>,
     /// The ground tiles' pathing the project changes, by the tile's id:
-    /// what it forbids (`tiles::read_rules`), in place of the table's.
-    pub tile_pathing: std::collections::BTreeMap<String, u8>,
+    /// what it forbids (`wc3_server::tile_pathing`), in place of the table's.
+    pub tile_pathing: wc3_server::tile_pathing::Rules,
 }
 
 impl Files {

@@ -195,6 +195,13 @@ fn watch(root: &Path, tx: std::sync::mpsc::Sender<Event>) -> Option<notify::Reco
         }
     })
     .ok()?;
+    // `tiles.bni`, beside `wc3.bni`.
+    if !project.roots.iter().any(|r| r.is_dir() && root.starts_with(r)) {
+        named.add(root);
+        if let Err(e) = watcher.watch(root, notify::RecursiveMode::NonRecursive) {
+            eprintln!("wc3 editor: can't watch {}: {e}", root.display());
+        }
+    }
     for r in &project.roots {
         let (at, mode) = if r.is_dir() { (r.as_path(), notify::RecursiveMode::Recursive) } else { (r.parent()?, notify::RecursiveMode::NonRecursive) };
         named.add(at);

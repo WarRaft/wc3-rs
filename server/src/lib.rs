@@ -84,6 +84,7 @@ pub mod sheet;
 pub mod split;
 pub mod status;
 pub mod test_map;
+pub mod tile_pathing;
 pub mod texture;
 pub mod transitions;
 pub mod trigstr;
