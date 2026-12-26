@@ -120,6 +120,34 @@ pub fn paint(
     (pw, ph, rgba)
 }
 
+/// The cliffs drawn over `p`, a picture of terrain `t` at `scale` pixels a
+/// corner: the cells whose corners are on more than one layer, dark brown,
+/// a ramp's lighter (a way up).
+pub fn cliffs(t: &Terrain, p: &mut Picture, scale: u32) {
+    let scale = scale.max(1);
+    let v = t.flags_version();
+    for y in 0..t.height.saturating_sub(1) {
+        for x in 0..t.width.saturating_sub(1) {
+            let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].map(|(x, y)| t.points[(y * t.width + x) as usize]);
+            let layer = corners[0].layer_height();
+            if corners.iter().all(|c| c.layer_height() == layer) {
+                continue;
+            }
+            let ramp = corners.iter().filter(|c| c.ramp(v)).count() >= 2;
+            let (over, a) = if ramp { ([190.0, 160.0, 110.0], 0.45) } else { ([45.0, 30.0, 20.0], 0.7) };
+            let top = (t.height - 1 - y) * scale;
+            for py in top..top + scale {
+                for px in x * scale..(x + 1) * scale {
+                    let at = ((py * p.width + px) * 4) as usize;
+                    for (v, o) in p.rgba[at..at + 3].iter_mut().zip(over) {
+                        *v = (f32::from(*v) * (1.0 - a) + o * a) as u8;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What [`mark`] draws over a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Marks {

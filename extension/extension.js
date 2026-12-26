@@ -2067,7 +2067,7 @@ vscode.postMessage({type: 'ready'})
                     // in .backup/): its page in this one's place.
                     commands.executeCommand('wc3.project.fromMap', document.uri).then(async project => {
                         if (!project) return
-                        const made = path.join(project, `map${path.extname(map).toLowerCase()}`)
+                        const made = fs.existsSync(map) ? map : path.join(project, `map${path.extname(map).toLowerCase()}`)
                         await commands.executeCommand('vscode.openWith', Uri.file(made), 'wc3.map', {viewColumn: panel.viewColumn})
                         if (made.toLowerCase() !== map.toLowerCase()) panel.dispose()
                     })
@@ -4594,6 +4594,7 @@ module.exports = {
         registerExpand(context)
         const {settingsPages, uiEditor} = registerBuild(context, command, games)
         registerSplit(context, command)
+        const agentTools = require('./agent-tools').registerAgentTools(context, command, pickManifest)
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context), games)
         registerTxt2Preview(context)
         registerGenerated(context)
@@ -4628,7 +4629,7 @@ module.exports = {
             onOpen(doc)
         }
         // What the tests in the editor (`e2e/`) reach.
-        return {test: {settingsPages, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, transitions, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, mapList, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
+        return {test: {settingsPages, agentTools, uiEditor, imageViews, rmbg, bridge, triggerEditors, worldEditors, aiEditors, modelViews, fdfViews, transitions, consoleViews, storageExplorers, generated, themeTokenCss, serverStatus, loadingBadges, disk, sendRoots, mapPages, mapList, hex: require("./hex").shown, warraft, inProject, PIECE_SCHEME, OBJECTS_SCHEME}}
     },
 
     deactivate() {

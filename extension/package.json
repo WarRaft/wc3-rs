@@ -262,6 +262,28 @@
         "icon": "$(file-symlink-directory)"
       },
       {
+        "command": "wc3.wct.takeOut",
+        "title": "Take Code out of Triggers…",
+        "category": "WC3",
+        "icon": "$(file-symlink-directory)"
+      },
+      {
+        "command": "wc3.game.play",
+        "title": "Run a Scenario in the Game",
+        "category": "WC3",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "wc3.jass.state",
+        "title": "Run the Map's Script without the Game…",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.mcp.everywhere",
+        "title": "Set Up AI Agents for Every Folder",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.jass.split",
         "title": "Split into Files…",
         "category": "WC3",
@@ -860,6 +882,16 @@
           "group": "navigation"
         },
         {
+          "command": "wc3.wct.takeOut",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i",
+          "group": "navigation"
+        },
+        {
+          "command": "wc3.game.play",
+          "when": "resourceScheme == file && resourceExtname == .scenario",
+          "group": "navigation"
+        },
+        {
           "command": "wc3.image.convert",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(blp|dds|tga|png|jpe?g|gif|webp|bmp|tiff?|ico|psd)$/i",
           "group": "7_modification"
@@ -1129,6 +1161,16 @@
       ]
     },
     "languages": [
+      {
+        "id": "wc3-scenario",
+        "aliases": [
+          "WC3 Scenario"
+        ],
+        "extensions": [
+          ".scenario"
+        ],
+        "configuration": "./scenario.language-configuration.json"
+      },
       {
         "id": "jass",
         "aliases": [

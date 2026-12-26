@@ -157,7 +157,8 @@ async function plan(wtg) {
             if (!map) return await commands.executeCommand('wc3.project.fromFolder', fileUri(folder)) ? wtg : null
             const at = await commands.executeCommand('wc3.project.fromMap', fileUri(map))
             // The project's copy of the map has a name of its own.
-            return at ? path.join(at, `map${path.extname(map).toLowerCase()}`, path.relative(map, wtg)) : null
+            const kept = fs.existsSync(map) ? map : path.join(at ?? '', `map${path.extname(map).toLowerCase()}`)
+            return at ? path.join(kept, path.relative(map, wtg)) : null
         },
         script: async () => {
             await window.showTextDocument(script, {preview: false})

@@ -1707,7 +1707,7 @@ fn groups_of_things_kept_by_their_numbers_beside_wc3_bni_a_deleted_one_in_it_aga
     s.group_edit_named(4, 0, "", &[]);
     let g = groups(&s.group_edit_named(4, 0, "", &[]));
     assert!(g.is_empty());
-    assert!(!std::fs::read_to_string(&file).unwrap().contains('['));
+    assert!(!file.exists(), "no group left, no file");
     // Nothing of the map changed: nothing to save.
     assert!(!s.state(String::new()).dirty);
 }

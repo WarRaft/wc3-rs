@@ -20,10 +20,10 @@
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
 //! | `stamp` | `things` (else what's copied), `x`, `y`, `turn` (degrees), `meet` | copied and put with their middle there, turned: the stamp brush; the refs made |
-//! | `brush` | `tool`, `x`, `y` or `points`, `size`, `strength`, `texture`, `cliff`, `variation`, `pull` (false: a cliff doesn't pull the corners around to within two layers), `again` (true: a texture at random gives a variation where it is already too), `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
+//! | `brush` | `tool`, `x`, `y` or `points` (a stroke led through them, as the mouse leads it), `size`, `strength`, `texture`, `cliff`, `variation`, `pull` (false: a cliff doesn't pull the corners around to within two layers), `again` (true: a texture at random gives a variation where it is already too), `shape` (circle, square, diamond, mask), `mask` (a drawn shape's rows, the north first, `#` a cell on); `saved` (a brush saved: its settings, those given over them) | a terrain brush's stroke, one undo |
 //! | `brushes` | `op` (list, save, delete), `brush` (its name or place), `name`, `settings` (an object: `tool` and the rest, as `brush`'s or `place`'s) | the brushes saved (`brushes.bni`), the page's buttons and number keys |
 //! | `group` | `op` (new, add, remove, rename, delete), `group` (its name), `name`, `things` | the groups of things (`groups.bni`) |
-//! | `picture` | `scale` (pixels a corner), `things` (false: the ground alone) | the map from above, north up, what's placed as dots (doodads grey, destructables brown, units their player's colour, items yellow): a PNG's path |
+//! | `picture` | `scale` (pixels a corner), `things` (false: the ground alone) | the map from above, north up: the ground, the cliffs dark brown (a ramp lighter), what's placed as dots (trees dark green, other destructables brown, doodads grey, units their player's colour, items yellow): a PNG's path |
 //! | `undo`, `redo` | | |
 //! | `save` | | the changed files written where they came from |
 //!
@@ -154,6 +154,11 @@ fn said(msgs: &[ServerMsg]) -> String {
     msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap_or_default()
 }
 
+/// Why it wasn't done: the last thing said (the stroke's end says nothing).
+fn refused(msgs: &[ServerMsg]) -> Option<String> {
+    msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { (!st.message.is_empty()).then(|| st.message.clone()) } else { None })
+}
+
 fn num(c: &Value, k: &str) -> Option<f32> {
     c.get(k).and_then(Value::as_f64).map(|v| v as f32)
 }
@@ -270,19 +275,19 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                 msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, origin, dir));
                 msgs.extend(s.stroke_end());
                 let changed = s.placed.doodads.as_ref().and_then(|d| d.specials.last()).filter(|p| p.id.to_string() == id).map(|p| (p.x, p.y));
-                // (Why not is the last but the stroke's end's.)
-                let why = msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { (!st.message.is_empty()).then(|| st.message.clone()) } else { None });
-                return match (why, changed) {
+                return match (refused(msgs), changed) {
                     (None, Some((x, y))) => Ok(json!({"special": id, "cell": [x, y]})),
-                    (why, _) => Err(why.unwrap_or_else(|| format!("{id} not placed at ({x}, {y}): outside the map?"))),
+                    (why, _) => Err(why.unwrap_or_else(|| format!("{id} not placed at ({x}, {y}): outside the map"))),
                 };
             }
             let player = num(c, "player").unwrap_or(0.0) as u32;
             msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, origin, dir));
             msgs.extend(s.stroke_end());
             if count(s, file) == before {
-                let why = said(msgs);
-                return Err(if why.is_empty() { format!("{id} not placed at ({x}, {y}): outside the map?") } else { why });
+                return Err(match refused(msgs) {
+                    Some(why) => format!("{id} not placed at ({x}, {y}): {why} (Here: `meet` \"close\" is Shift, \"ignored\" Collisions off.)"),
+                    None => format!("{id} not placed at ({x}, {y}): outside the map"),
+                });
             }
             let thing = (file, before as u32);
             for (field, value) in [("facing", num(c, "facing")), ("scale", num(c, "scale"))] {
@@ -519,6 +524,22 @@ fn mask_of(c: &Value) -> Result<Vec<u8>, String> {
     Ok(cells)
 }
 
+/// The steps of a stroke led through `points` (the game's units) by a
+/// brush `size` cells across: as the mouse's (`editor.js`, `lead`), one
+/// each quarter of the brush along the way, and one at each point.
+fn along(points: &[(f32, f32)], size: f32) -> Vec<(f32, f32)> {
+    let gap = (size / 4.0).max(0.5) * 128.0;
+    let mut out: Vec<(f32, f32)> = points.first().copied().into_iter().collect();
+    for w in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        let d = (x1 - x0).hypot(y1 - y0);
+        let n = (d / gap).ceil().clamp(1.0, 65536.0) as u32;
+        out.extend((1..n).map(|k| gap * k as f32 / d).map(|t| (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)));
+        out.push((x1, y1));
+    }
+    out
+}
+
 fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, String> {
     use crate::edit::{Brush, Shape, Tool};
     let name = text(c, "tool").ok_or("`tool` is missing")?;
@@ -576,7 +597,7 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
             .collect::<Result<_, _>>()?,
         None => vec![(need(c, "x")?, need(c, "y")?)],
     };
-    for (i, &(x, y)) in points.iter().enumerate() {
+    for (i, &(x, y)) in along(&points, b.size).iter().enumerate() {
         let (origin, dir) = down(s, x, y);
         s.lay(origin, dir, &b, i == 0);
     }
@@ -614,21 +635,29 @@ fn picture(s: &Session, c: &Value) -> Result<Value, String> {
         None => 1024u32.div_ceil(side).clamp(1, 16),
     };
     let mut p = crate::picture::picture(&s.game, t, scale);
+    crate::picture::cliffs(t, &mut p, scale);
     if c.get("things").and_then(Value::as_bool) != Some(false) {
         let o = s.drawn.as_ref().map_or([t.offset_x, t.offset_y], |d| d.offset);
         let (w, h) = (p.width as i64, p.height as i64);
+        let tree = |id: &str| s.types.as_ref().and_then(|t| t.get(w3abdhqtu_rs::Kind::Destructable, id, "targType")).is_some_and(|v| v.split(',').any(|v| v.trim().eq_ignore_ascii_case("tree")));
         for (_, _, k, at, player) in placed(s) {
+            let tree = k == 1 && tree(&at.id.to_string());
             let colour = match k {
                 0 => [150, 150, 150],
+                1 if tree => [20, 70, 25],
                 1 => [140, 90, 40],
                 3 => [255, 220, 0],
                 _ => player.and_then(|p| crate::minimap::PLAYER_COLORS.get(p as usize).copied()).unwrap_or([255; 3]),
             };
-            let r: i64 = if k == 2 { 2 } else { 1 };
+            // A tree is a cell across, the rest less; seen at any scale.
+            let r = (scale as f32 * if tree { 0.5 } else { 0.35 }).round().max(if k == 2 { 2.0 } else { 1.0 }) as i64;
             let px = ((at.x - o[0]) / 128.0 * scale as f32) as i64;
             let py = h - 1 - ((at.y - o[1]) / 128.0 * scale as f32) as i64;
             for y in (py - r).max(0)..=(py + r).min(h - 1) {
                 for x in (px - r).max(0)..=(px + r).min(w - 1) {
+                    if (x - px).pow(2) + (y - py).pow(2) > r * r + r {
+                        continue;
+                    }
                     let at = ((y * w + x) * 4) as usize;
                     p.rgba[at..at + 3].copy_from_slice(&colour);
                 }

@@ -664,8 +664,9 @@ the system's file manager); typing completes from the disk (folders for
 - **New Project from Map…** (`.w3x`/`.w3m`): the project in the map's
   folder; the map kept in `.backup/` as `YYYY-MM-DD_HH:MM:SS_<name>`
   (local time; `HH-MM-SS` on Windows); the project's copy `map.w3x`
-  (`.w3m`) the lowest root, `root/` over it. A map in `.backup/` or in a
-  project makes none.
+  (`.w3m`) the lowest root, `root/` over it. Or, asked first, the map
+  kept as it is: its own name, the one root, the code in `src/` (MCP
+  `project_new` `keep`). A map in `.backup/` or in a project makes none.
 - Both write the game's folder into `wc3.local.bni` (this person's; in the
   project's own folder: into `wc3.bni`). A map in its author's AngelScript
   (`wc3 angelscript <map>`) gets `script=as` and `[test] ujapi=1`. A backup
@@ -1272,6 +1273,13 @@ reads the disk); `wc3 build` runs as its own process; its output goes to
 **WC3 Build** (shown on failure; a built map offers to reveal it; exit 2
 for errors in the script, the map written). Show JASS, Show Lua, Show
 AngelScript of a trigger: live, from unsaved text ([Triggers](#triggers)).
+
+**A root's old script** (`Workspace::check_remade`,
+`build::makes_script`): the `war3map.j` a root has, when a build makes it
+anew (the project has code, or the map triggers), is read by nothing: its
+problems aren't said (the lens over it says it's generated), in the editor
+and MCP's `code_check` alike. Without such code it's the map's own, and
+they are.
 
 **WC3: Split into Files…** (button over any `.j`, its Explorer menu; `wc3
 split <file.j> [--to <folder>] [--dry] [--remove]`, MCP `jass_split`,
@@ -2186,6 +2194,18 @@ laboratory's Reveal is grey with units near.
   the one wc3-run has: change both. What was set is kept between runs.
   Checked: e2e `transitions` (every shader made by WebGL, a card's
   picture, a parameter, a texture, the script inserted).
+- **An agent's tools by hand** (`extension/agent-tools.js`): the rule is
+  that what an agent does by MCP a person does by a command, by the same
+  code; `wc3 tool <name>` runs a tool (arguments JSON on stdin, the
+  answer JSON). **Take Code out of Triggers…** (a map's Explorer menu;
+  `wct_extract`: which ones is picked, `sources=src` added when there's
+  none), **Run a Scenario in the Game** (`game_play`: a `.scenario` file,
+  a lens over it; elsewhere a new one with an example; the pictures on a
+  page, `.wc3/play/result.md`), **Run the Map's Script without the Game…**
+  (`jass_state` of the map built), **Set Up AI Agents for Every Folder**
+  (`wc3 install --user`: `claude mcp add --scope user`, so an agent has the
+  server where there's no project yet; without Claude Code, the command to
+  copy). Checked: e2e `agent-tools`.
 - **Frames** (`wc3.fdf.view`, the button in an `.fdf`'s title;
   `extension/fdf-view.js`, `webview/fdf-view.js`, `editor/src/frames.rs`):
   a view beside the text of one of the file's frames as the game lays it
@@ -3202,7 +3222,8 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   picked again in a crowded place; `groups.rs`, `GroupEdit`, `Groups`):
   the Select tool's panel: New of picked, a group's name picks its things
   (Select), + and − the things picked added and taken out, rename, delete
-  (pressed twice; its things stay). Kept in `groups.bni` beside `wc3.bni`
+  (pressed twice; its things stay). Kept (as the brushes and the
+  symmetry, the file gone with the last) in `groups.bni` beside `wc3.bni`
   (a section a group, `doodads=` and `units=` its things' numbers in
   `war3map.doo` and `war3mapUnits.doo`), never in the map; written at
   once, no undo, no Save. By number, not place: a thing deleted is
@@ -3219,7 +3240,9 @@ new models sent). MCP tools that change the same files: `w3e_brush`,
   coordinates: info, things, place, set, move, delete, stamp, brush,
   group, picture, history, undo/redo (steps), save; refs `d12`/`u5` by
   number. One command is one undo (`Edits::join`); undo says what it took
-  back, history lists the steps. Through the bridge (`editor.do`,
+  back, history lists the steps. A brush's `points` are led through as the
+  mouse leads it (a step each quarter of the brush); a refusal says the
+  room's own reason; `picture` has the cliffs and the trees. Through the bridge (`editor.do`,
   `editors.command`) into the editor open on the project, the page showing
   each change, not saved; with none open, wc3-mcp opens a session of its
   own under the project's lock and saves.

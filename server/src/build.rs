@@ -482,6 +482,37 @@ fn trigger_count(game: &Game, names: &crate::names::Names) -> usize {
     }
 }
 
+/// Does a build make the map's script anew (of the project's code, the
+/// map's triggers), the script a root has read by nothing then? Else that
+/// one is the map's code, kept as it is.
+pub fn makes_script(project: &Project) -> bool {
+    if !code_files(project, &["j", "zn", "lua", "as"]).is_empty() {
+        return true;
+    }
+    let lookup = Lookup::of(project);
+    let game = lookup.open().0;
+    let names = crate::names::names(&lookup);
+    let Ok((code, _, _, triggers)) = code(project, &game, &names, false, false) else { return false };
+    match triggers.as_str() {
+        "none" => false,
+        "war3map.wtg" if trigger_count(&game, &names) == 0 && code.iter().all(|c| c.name.starts_with("war3map.wtg: ")) => {
+            !["war3map.j", "Scripts\\war3map.j", "war3map.lua"].iter().find_map(|n| game.read(n).map(|(b, _)| (n, b))).is_some_and(|(n, b)| authored(n, &b))
+        }
+        _ => true,
+    }
+}
+
+/// Is `path` the map's script (`war3map.j`, `Scripts\war3map.j`,
+/// `war3map.lua`) in a root of `project`, a folder's or a map's?
+pub fn is_root_script(project: &Project, path: &Path) -> bool {
+    project.roots.iter().any(|r| {
+        path.strip_prefix(r).is_ok_and(|rel| {
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            ["war3map.j", "Scripts/war3map.j", "war3map.lua"].iter().any(|n| rel.eq_ignore_ascii_case(n))
+        })
+    })
+}
+
 /// Has the map's script `name` code of its author's: a function World
 /// Editor makes none of (a build of the map's files wouldn't have it)?
 fn authored(name: &str, bytes: &[u8]) -> bool {

@@ -118,6 +118,10 @@ struct Entry {
     /// A script a build made (`Project::is_generated`), from its last
     /// analysis: the next build makes it anew.
     generated: bool,
+    /// One of a root of the project that a build makes anew
+    /// (`build::makes_script`): read by no build, nobody's to mend, its
+    /// problems not said.
+    remade: bool,
     /// What AngelScript's compiler said in it, at its last build of the
     /// file's map (`as_worker`).
     compiler: Vec<analysis::Diagnostic>,
@@ -160,6 +164,7 @@ impl Entry {
             settings: None,
             strict: false,
             generated: false,
+            remade: false,
         }
     }
 
@@ -992,6 +997,12 @@ impl Workspace {
                 }
             }
         }
+        // The scripts roots have that a build makes anew: asked again when
+        // what they'd be made of may have changed.
+        let of_a_build = |e: &Entry| e.doc.path.as_deref().and_then(|p| p.extension()).is_some_and(|x| ["wtg", "wct", "trg", "bni"].iter().any(|k| x.eq_ignore_ascii_case(k)));
+        if changed || analyzed.iter().any(|id| self.files.get(id).is_some_and(|e| e.generated || of_a_build(e))) {
+            ids.extend(self.check_remade());
+        }
         self.poll_background();
         ids.extend(std::mem::take(&mut self.republish).into_iter().filter(|f| self.files.contains_key(f)));
         ids.sort();
@@ -1002,6 +1013,10 @@ impl Workspace {
             // one: left out (the same problem said once, ours). One of the
             // compiler's alone is a case as-rs doesn't catch.
             let ours: HashSet<u32> = e.own.iter().filter(|d| d.level == parser_rs::Level::Error).map(|d| d.range.start.line).collect();
+            if e.remade {
+                out.push(ServerMsg::File { id: id.clone(), version: e.doc.version, diagnostics: Vec::new(), tokens: e.tokens.clone(), generated: e.generated });
+                continue;
+            }
             let mut diagnostics = e.own.clone();
             diagnostics.extend(e.named.iter().cloned());
             diagnostics.extend(e.unused.iter().cloned());
@@ -2264,6 +2279,33 @@ impl Workspace {
             .filter(|id| is_script_in(map, id) && self.files.contains_key(*id))
             .map(String::as_str)
             .collect()
+    }
+
+    /// Which of the roots' scripts (`war3map.j` ...) a build makes anew,
+    /// asked again; the ids of those it's otherwise for than before.
+    fn check_remade(&mut self) -> Vec<String> {
+        let scripts: Vec<(String, bool)> = {
+            let mut makes: HashMap<PathBuf, bool> = HashMap::new();
+            self.files
+                .iter()
+                .filter(|(_, e)| e.generated && !e.game)
+                .filter_map(|(id, e)| {
+                    let (p, path) = (e.settings.as_deref()?, e.doc.path.as_deref()?);
+                    let remade = crate::build::is_root_script(p, path) && *makes.entry(p.root.clone()).or_insert_with(|| crate::build::makes_script(p));
+                    (remade != e.remade).then(|| (id.clone(), remade))
+                })
+                .collect()
+        };
+        for (id, remade) in &scripts {
+            self.files.get_mut(id).expect("listed").remade = *remade;
+        }
+        scripts.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Is `id` a script of a root that a build makes anew (its problems
+    /// aren't said)?
+    pub fn is_remade(&self, id: &str) -> bool {
+        self.files.get(id).is_some_and(|e| e.remade)
     }
 
     /// Is `id` the own copy of one of the game's scripts of a map that

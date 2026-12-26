@@ -13,7 +13,7 @@ const os = require('os')
  * The steps of the work in hand (`node e2e/run.js current`); `all` runs
  * every step.
  */
-const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions']
+const CURRENT = ['keys', 'lift-and-grid', 'texture-again', 'ramps', 'strokes', 'custom-only', 'stands', 'transitions', 'agent-tools']
 
 const out = process.env.E2E_OUT
 const map = process.env.E2E_MAP
@@ -2161,6 +2161,44 @@ async function steps(only) {
             check(true, 'the script put where the cursor was')
             await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
             page.panel.dispose()
+        }},
+        {name: 'agent-tools', run: async () => {
+            log('What an agent does, by commands: a project keeping its map, code out of triggers, a scenario, the script without the game')
+            const root = vscode.workspace.workspaceFolders[0].uri.fsPath
+            const game = /game=(.*)/.exec(fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8'))[1].replace(/^"|"$/g, '')
+            // A project of a map kept as it is (the workspace's map, in a folder of its own).
+            const own = path.join(root, 'kept')
+            fs.mkdirSync(own)
+            const map = path.join(own, 'Hero Map.w3x')
+            fs.copyFileSync(path.join(root, 'map.w3x'), map)
+            await vscode.commands.executeCommand('wc3.project.fromMap', vscode.Uri.file(map), {game, keep: true})
+            const bni = () => fs.readFileSync(path.join(own, 'wc3.bni'), 'utf8')
+            check(fs.existsSync(map) && !fs.existsSync(path.join(own, 'root')) && /^root="Hero Map\.w3x"$/m.test(bni()) && /^sources=src$/m.test(bni()), 'the map kept under its name, the code in src')
+            const took = await vscode.commands.executeCommand('wc3.wct.takeOut', vscode.Uri.file(map), {})
+            check(took?.files.length > 0 && took.files.every(f => fs.existsSync(path.join(own, 'src', f))), `code out of its triggers: ${took?.files.join(', ')}`)
+            check(fs.existsSync(took.backup), 'the map as it was kept')
+            // The root's old script: nothing said of it; the code's checked.
+            const code = vscode.Uri.file(path.join(own, 'src', took.files.at(-1)))
+            await vscode.window.showTextDocument(code)
+            await until(() => vscode.languages.getDiagnostics(code).length, 'the code checked', 60000)
+            const old = vscode.languages.getDiagnostics().filter(([u, d]) => u.path.includes('/kept/') && u.path.endsWith('/war3map.j') && d.length)
+            check(!old.length, 'nothing said of the war3map.j a build makes anew')
+            // A scenario: the example elsewhere, its pictures of a file's.
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+            await vscode.commands.executeCommand('wc3.game.play')
+            check(vscode.window.activeTextEditor?.document.languageId === 'wc3-scenario', 'a new scenario with an example')
+            await sleep(1000)
+            await shot('scenario')
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+            const file = path.join(own, 'look.scenario')
+            fs.writeFileSync(file, '// The start.\n2s shot start\n2500ms click 0.5 0.45\n3s shot\n')
+            const played = await vscode.commands.executeCommand('wc3.game.play', vscode.Uri.file(file))
+            check(played?.shots.length === 2 && played.shots.every(s => fs.existsSync(s.file)), 'two pictures of the game')
+            await sleep(3000)
+            await shot('scenario-result')
+            const state = await vscode.commands.executeCommand('wc3.jass.state', vscode.Uri.file(path.join(own, 'wc3.bni')), {seconds: 1})
+            check(state?.objects?.total > 0 && vscode.window.activeTextEditor?.document.languageId === 'json', `the script's state: ${state?.objects?.total} objects`)
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
         }},
         {name: 'stands', editor: true, run: async () => {
             log('Units by their required animations: the towers of one HumanTower each its own (a map with them round its middle)')

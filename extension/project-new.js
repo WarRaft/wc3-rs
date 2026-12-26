@@ -11,7 +11,9 @@
  * - **New Project from Map…** (a `.w3x` / `.w3m`): the project in its
  *   folder; the map kept as it was in `.backup/`, the project's own copy
  *   `map.w3x` (`map.w3m`) the lowest root, `root/` over it (the
- *   map's files taken out go there: Convert Map to Folder).
+ *   map's files taken out go there: Convert Map to Folder); or, asked,
+ *   the map kept as the `.w3x` it is, under its own name, the one root,
+ *   the code in `src/` (MCP's `project_new` `keep`).
  *
  * - **Create Project** of a map kept as a folder (`wc3.project.fromFolder`,
  *   offered where a thing needs a project): beside the folder, its root.
@@ -74,7 +76,7 @@ function manifest(o) {
  * A new project's settings written: `wc3.bni`, and the game's folder,
  * this person's own, in `wc3.local.bni` (in the project's folder: in
  * `wc3.bni`, for everyone).
- * @param {string} project @param {string | null} game @param {{roots: string[], angelscript?: boolean}} o
+ * @param {string} project @param {string | null} game @param {{roots: string[], code?: string, angelscript?: boolean}} o
  */
 function settings(project, game, o) {
     const at = game ? relative(project, game) : undefined
@@ -208,7 +210,7 @@ function registerNewProject(context, games, binary = null) {
      * New Project from Map… (see the header): the project in the map's
      * folder.
      * @param {import('vscode').Uri} [uri]
-     * @param {{game?: string | null}} [given]
+     * @param {{game?: string | null, keep?: boolean}} [given] `keep` instead of asking: the tests, a page that made its choice
      */
     const fromMap = async (uri, given = {}) => {
         let map = uri instanceof Uri ? pathOf(uri) : undefined
@@ -227,8 +229,14 @@ function registerNewProject(context, games, binary = null) {
             await window.showTextDocument(Uri.file(path.join(project, 'wc3.bni')))
             return null
         }
-        const base = `map${path.extname(map).toLowerCase()}`
-        const same = path.basename(map).toLowerCase() === base
+        const picked = 'keep' in given || 'game' in given ? given : await window.showQuickPick([
+            {label: 'Files in a Folder', detail: 'The map is renamed map' + path.extname(map).toLowerCase() + ', its files can be taken out into root/: for version control and work on it together.', keep: false},
+            {label: 'Keep the Map as It Is', detail: `${path.basename(map)} stays what the World Editor edits; the code goes in src/, a build puts them together.`, keep: true},
+        ], {title: `A project of ${path.basename(map)}: how is its map kept?`})
+        if (!picked) return null
+        const keep = !!picked.keep
+        const base = keep ? path.basename(map) : `map${path.extname(map).toLowerCase()}`
+        const same = keep || path.basename(map).toLowerCase() === base
         if (!same && fs.existsSync(path.join(project, base))) {
             window.showWarningMessage(`${path.join(project, base)} is there already: the project's map would be it. Move it away first.`)
             return null
@@ -239,8 +247,8 @@ function registerNewProject(context, games, binary = null) {
         // project's own copy the lowest root.
         const backup = backUp(project, map, false)
         if (!same) fs.renameSync(map, path.join(project, base))
-        fs.mkdirSync(path.join(project, ROOT), {recursive: true})
-        settings(project, game, {roots: [base, ROOT], angelscript: await isAngelScript(binary, path.join(project, base))})
+        fs.mkdirSync(path.join(project, keep ? 'src' : ROOT), {recursive: true})
+        settings(project, game, {...(keep ? {roots: [base], code: 'src'} : {roots: [base, ROOT]}), angelscript: await isAngelScript(binary, path.join(project, base))})
         ignore(project, [...IGNORED, `${BACKUP}/`, ...(fs.statSync(backup).size > BIG ? [`/${base}`] : [])])
         await connect(binary, project)
         if ('game' in given) return project

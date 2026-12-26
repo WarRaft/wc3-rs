@@ -145,10 +145,10 @@ fn what_is_done_in_a_symmetry_area_done_again_in_its_mirrors_one_undo_and_kept_b
     ok(&mut s, json!({"do": "symmetry", "op": "set", "area": "Middle", "on": false}));
     ok(&mut s, json!({"do": "place", "kind": "doodad", "id": "LTrc", "x": 128, "y": 128, "meet": "ignored"}));
     assert_eq!(at(&s).len(), 2);
-    // Deleted: the file too goes on saying none.
+    // Deleted: the file goes with the last one.
     let said = s.symmetry_edit(2, 0, "", 0, false, [0; 4]);
     assert!(matches!(&said[0], ServerMsg::Symmetry { areas, .. } if areas.is_empty()));
-    assert!(!std::fs::read_to_string(dir.path().join("symmetry.bni")).unwrap().contains("[Middle]"));
+    assert!(!dir.path().join("symmetry.bni").exists());
 }
 
 #[test]
@@ -175,4 +175,30 @@ fn a_brush_saved_beside_wc3_bni_laid_by_its_name_its_settings_given_over_them() 
     // Read again on opening.
     let s = Session::open(dir.path()).unwrap();
     assert_eq!(s.brushes[0].get("id"), Some("LTrc"));
+}
+
+/// A stroke led through its points: a step each quarter of the brush, no
+/// gap between; a refusal says why, not that it's off the map; the cliffs
+/// in the picture.
+#[test]
+fn a_stroke_led_through_its_points_a_refusal_with_its_reason_and_cliffs_in_the_picture() {
+    let steps = along(&[(0.0, 0.0), (512.0, 0.0), (512.0, 0.0)], 4.0);
+    assert_eq!(steps, [(0.0, 0.0), (128.0, 0.0), (256.0, 0.0), (384.0, 0.0), (512.0, 0.0), (512.0, 0.0)]);
+    assert!(steps.iter().all(|p| p.0.is_finite()));
+    let state = |m: &str| ServerMsg::State(crate::protocol::StateMsg { message: m.into(), ..Default::default() });
+    assert_eq!(refused(&[state("Can't stand here"), state("")]).as_deref(), Some("Can't stand here"));
+    let (_dir, mut s) = session("commands-cliffs");
+    let (answers, _) = run(&mut s, &json!({"do": "place", "kind": "doodad", "id": "LTrc", "x": 5000, "y": 0}));
+    assert!(answers[0]["error"].as_str().unwrap().ends_with("outside the map"), "{answers}");
+    let mut p = crate::picture::Picture { width: s.terrain.width * 2, height: s.terrain.height * 2, rgba: vec![200; (s.terrain.width * s.terrain.height * 16) as usize], notes: Vec::new() };
+    for c in &mut s.terrain.points {
+        c.set_layer_height(2);
+    }
+    crate::picture::cliffs(&s.terrain, &mut p, 2);
+    assert!(p.rgba.iter().all(|v| *v == 200), "flat");
+    s.terrain.points[0].set_layer_height(3);
+    crate::picture::cliffs(&s.terrain, &mut p, 2);
+    let dark = p.rgba.chunks(4).enumerate().filter(|(_, c)| c[0] < 120).map(|(i, _)| (i as u32 % p.width, i as u32 / p.width)).collect::<Vec<_>>();
+    let bottom = p.height - 2;
+    assert_eq!(dark, [(0, bottom), (1, bottom), (0, bottom + 1), (1, bottom + 1)]);
 }

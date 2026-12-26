@@ -90,7 +90,7 @@ pub struct Session {
     /// What's placed, as its files have it (and the edits change it).
     pub placed: crate::placed::Files,
     /// The types of what's placed, once read.
-    types: Option<crate::types::Types>,
+    pub(crate) types: Option<crate::types::Types>,
     /// A region's drag: the region (`None` until a new one is made) and
     /// its bounds when it started.
     region_drag: Option<(Option<usize>, [f32; 4])>,
@@ -985,7 +985,7 @@ impl Session {
             _ => return Vec::new(),
         };
         let path = self.brushes_path();
-        let written = if self.brushes.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::brushes::write(&self.brushes)) };
+        let written = write_kept(&path, self.brushes.is_empty(), crate::brushes::write(&self.brushes));
         let said = match written {
             Ok(()) => said,
             Err(e) => format!("{said} Not written to {}: {e}", path.display()),
@@ -1068,7 +1068,7 @@ impl Session {
             _ => return Vec::new(),
         };
         let path = self.symmetry_path();
-        let written = if self.symmetry.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::symmetry::write(&self.symmetry)) };
+        let written = write_kept(&path, self.symmetry.is_empty(), crate::symmetry::write(&self.symmetry));
         let said = match written {
             Ok(()) => said,
             Err(e) => format!("{said} Not written to {}: {e}", path.display()),
@@ -1203,7 +1203,7 @@ impl Session {
             _ => return Vec::new(),
         };
         let path = self.groups_path();
-        let written = if self.groups.is_empty() && !path.exists() { Ok(()) } else { std::fs::write(&path, crate::groups::write(&self.groups)) };
+        let written = write_kept(&path, self.groups.is_empty(), crate::groups::write(&self.groups));
         let said = match written {
             Ok(()) => said,
             Err(e) => format!("{said} Not written to {}: {e}", path.display()),
@@ -5526,6 +5526,16 @@ impl Session {
             tileset_name: self.names.tileset(letter).unwrap_or_default().to_string(),
             notes: self.notes.clone(),
         })
+    }
+}
+
+/// One of the editor's own files beside `wc3.bni` (`groups.bni` ...)
+/// written, taken away with the last of what it keeps.
+fn write_kept(path: &Path, empty: bool, text: String) -> std::io::Result<()> {
+    match empty {
+        true if path.exists() => std::fs::remove_file(path),
+        true => Ok(()),
+        false => std::fs::write(path, text),
     }
 }
 
