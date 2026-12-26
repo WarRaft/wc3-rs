@@ -315,8 +315,7 @@ async function steps(only) {
                 page({type: 'mouse', events: [['click', 0, 0]], on: '#brush-list .group-row .group-op:last-child'})
                 await until(() => we.brushes.length === n - 1, 'a brush deleted')
             }
-            check(fs.readFileSync(file, 'utf8') === '', 'none left')
-            fs.unlinkSync(file)
+            check(!fs.existsSync(file), 'none left: no file')
             key('Escape')
         }},
         {name: 'parameters', run: async () => {
@@ -2700,14 +2699,18 @@ async function steps(only) {
             const sides = f => ({left: f.handles.at[0] + f.handles.lo[0], right: f.handles.at[0] + f.handles.hi[0], low: f.handles.at[1] + f.handles.lo[1], high: f.handles.at[1] + f.handles.hi[1]})
             const near = (a, b, by = 0.02) => Math.abs(a - b) < by
             page({type: 'show', show: {selection: true, around: true}})
-            page({type: 'look', world: true, x: 0, y: -900, distance: 9, horizontal: 0, vertical: -0.8})
+            // (Flat ground with nothing on it: 8 by 5 cells.)
+            page({type: 'look', world: true, x: -4544, y: -7680, distance: 9, horizontal: 0, vertical: -0.8})
             const put = async (kind, id, x, y) => {
                 const had = thing && `${thing.file}:${thing.index}`
                 page({type: 'place', kind, id, x, y})
                 await sleep(500)
                 page({type: 'tool', tool: 'select'})
-                page({type: 'click', x, y: y + 0.03})
-                await until(() => thing && `${thing.file}:${thing.index}` !== had && thing.texts.some(([k, v]) => k === 'type' && v === id), `${id} put`)
+                // (Boxed until it's drawn; a click may go between small mushrooms.)
+                await until(() => {
+                    if (thing && `${thing.file}:${thing.index}` !== had && thing.texts.some(([k, v]) => k === 'type' && v === id)) return true
+                    page({type: 'box', x0: x - 0.08, y0: y - 0.1, x1: x + 0.08, y1: y + 0.1})
+                }, `${id} put`)
                 return {file: thing.file, index: thing.index}
             }
             const things = [await put(0, 'CPms', -0.2, 0), await put(0, 'CPms', 0.1, 0.1), await put(0, 'CPms', 0.2, -0.2)]
@@ -2815,7 +2818,7 @@ async function steps(only) {
             heard.dispose()
         }},
         {name: 'doodads', editor: true, run: async () => {
-            log('Destructables placed with the button held: one at every free spot, what they cover shown; not on each other; several picked: a height typed at the side goes to all, one undo')
+            log('Destructables placed with the button held: one at every free spot, what they cover shown; not on each other; several picked: a height typed goes to all (Set for all), one undo')
             const page = m => we.panel.webview.postMessage(m)
             let spot = null
             let covered = null
@@ -2826,7 +2829,8 @@ async function steps(only) {
                 if (m.type === 'thing') thing = m.thing
             })
             const mouse = (events, more = {}) => page({type: 'mouse', events, ...more})
-            page({type: 'look', world: true, x: 0, y: 0, distance: 20, horizontal: 0, vertical: -1})
+            // (Flat ground with nothing on it: 8 by 5 cells.)
+            page({type: 'look', world: true, x: -4544, y: -7744, distance: 7, horizontal: 0, vertical: -1})
             page({type: 'tool', tool: 'place'})
             mouse([['click', 0, 0]], {on: '#tool-strip [data-tool="place"][data-kind="1"]'})
             await sleep(500)
@@ -2865,11 +2869,13 @@ async function steps(only) {
             await shot('picked')
             const z = () => thing.fields.find(([n]) => n === 'z')[1]
             const was = z()
+            page({type: 'show', show: {typed: 'set'}})
             page({type: 'thingField', field: 'z', value: was + 200})
             await until(() => z() === was + 200, 'the height set')
             await shot('raised')
             page({type: 'button', id: 'undo'})
             await until(() => z() === was, 'one undo')
+            page({type: 'show', show: {typed: 'add'}})
             // A destructable's scale is one, a doodad's three; both picked: both.
             const fields = () => thing.fields.map(([n]) => n).filter(n => n.startsWith('scale')).join(' ')
             check(fields() === 'scale', 'a destructable has one scale')
