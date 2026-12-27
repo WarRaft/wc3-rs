@@ -356,8 +356,9 @@ void main() {
 }`
 
     /**
-     * A unit's or an item's shadow: its picture on the ground's cells it
-     * reaches (Terrain_MakeCover 0x6F75A7B0), 3 units over them.
+     * A picture laid on the ground's cells it reaches (Terrain_MakeCover
+     * 0x6F75A7B0): a unit's or an item's shadow, 3 units over them; a
+     * building's splat, 0.8, lit as the ground, the shadows over it.
      */
     const IMAGE_VS = `#version 300 es
 precision highp float;
@@ -366,6 +367,9 @@ precision highp sampler2D;
 layout(location = 0) in vec2 a_cell;
 layout(location = 1) in vec4 a_rect;
 layout(location = 2) in vec2 a_look;
+layout(location = 3) in vec4 a_color;
+uniform bool u_splat;
+uniform sampler2D u_ground;
 uniform mat4 u_mvp;
 uniform ivec2 u_size;
 uniform sampler2D u_heights;
@@ -374,13 +378,20 @@ uniform vec3 u_eye;
 out vec2 v_uv;
 out float v_dist;
 flat out float v_layer;
+flat out vec4 v_color;
+out vec3 v_normal;
+out vec3 v_at;
+float ground(ivec2 c) { return texelFetch(u_ground, clamp(c, ivec2(0), u_size - 1), 0).r; }
 const vec2 P[6] = vec2[6](vec2(1, 1), vec2(0, 1), vec2(0, 0), vec2(0, 0), vec2(1, 0), vec2(1, 1));
 void main() {
     vec2 at = a_cell + P[gl_VertexID];
     ivec2 c = clamp(ivec2(at), ivec2(0), u_size - 1);
     float z = texelFetch(u_heights, c, 0).r;
     if (a_look.y > 0.0) z = max(z, texelFetch(u_water, c, 0).r);
-    z += 3.0 / 128.0;
+    z += (u_splat ? 0.8 : 3.0) / 128.0;
+    v_normal = normalize(vec3(ground(c - ivec2(1, 0)) - ground(c + ivec2(1, 0)), ground(c - ivec2(0, 1)) - ground(c + ivec2(0, 1)), 2.0));
+    v_color = a_color;
+    v_at = vec3(at, z);
     v_uv = (at - a_rect.xy) / a_rect.zw;
     v_layer = a_look.x;
     v_dist = distance(vec3(at, z), u_eye) * 128.0;
@@ -391,17 +402,23 @@ void main() {
 precision highp float;
 precision highp sampler2DArray;
 uniform sampler2DArray u_images;
-uniform vec4 u_color;
+uniform bool u_splat;
+uniform vec3 u_light;
 ${EditorLight.GLSL}
+${SHADOW_GLSL}
 in vec2 v_uv;
 in float v_dist;
 flat in float v_layer;
+flat in vec4 v_color;
+in vec3 v_normal;
+in vec3 v_at;
 out vec4 color;
 void main() {
     vec4 t = texture(u_images, vec3(v_uv.x, 1.0 - v_uv.y, v_layer));
     if (any(lessThan(v_uv, vec2(0.0))) || any(greaterThan(v_uv, vec2(1.0)))) discard;
-    color = t * u_color;
+    color = t * v_color;
     if (color.a < 4.0 / 255.0) discard;
+    if (u_splat) color.rgb = shadowed(lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy), v_at.xy);
     color.rgb = fogged(color.rgb, v_dist);
 }`
 
@@ -601,15 +618,18 @@ void main() {
             this.baked = null
             this.shades = null
             this.casts = {destructables: true, units: true}
-            /** The units' and items' shadows: their textures, the cells they're on. */
-            this.images = {textures: null, count: 0, vao: gl.createVertexArray(), buffer: gl.createBuffer()}
-            gl.bindVertexArray(this.images.vao)
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.images.buffer)
-            for (const [i, n, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6]]) {
-                gl.enableVertexAttribArray(i)
-                gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, from * 4)
-                gl.vertexAttribDivisor(i, 1)
-            }
+            /** What's laid on the ground (`IMAGE_VS`), the units' and items' shadows and the splats: their textures, the cells they're on. */
+            this.images = [0, 1].map(() => {
+                const laid = {textures: null, count: 0, vao: gl.createVertexArray(), buffer: gl.createBuffer()}
+                gl.bindVertexArray(laid.vao)
+                gl.bindBuffer(gl.ARRAY_BUFFER, laid.buffer)
+                for (const [i, n, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6], [3, 4, 8]]) {
+                    gl.enableVertexAttribArray(i)
+                    gl.vertexAttribPointer(i, n, gl.FLOAT, false, 48, from * 4)
+                    gl.vertexAttribDivisor(i, 1)
+                }
+                return laid
+            })
             gl.bindVertexArray(null)
             /** The light (`EditorLight.Light`), the hour, the camera's place: set before drawing. */
             this.light = null
@@ -754,24 +774,29 @@ void main() {
             this.shadeCells()
         }
 
-        /** The shadows of what's placed (`Shades`). */
+        /** The shadows and the splats of what's placed (`Shades`). */
         setShades(msg) {
             const gl = this.gl
             this.shades = msg
             this.shadeCells()
-            const images = this.images
-            if (msg.count) {
-                if (images.textures) gl.deleteTexture(images.textures)
-                images.textures = arrayTexture(gl, msg.size, msg.count, msg.rgba, gl.CLAMP_TO_EDGE)
-            }
-            const out = []
-            for (let i = 0; i < msg.images.length; i += 6) {
-                const [x, y, w, h, layer, water] = msg.images.subarray(i, i + 6)
-                for (let cy = Math.floor(y); cy < y + h; cy++) for (let cx = Math.floor(x); cx < x + w; cx++) out.push(cx, cy, x, y, w, h, layer, water)
-            }
-            images.count = out.length / 8
-            gl.bindBuffer(gl.ARRAY_BUFFER, images.buffer)
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW)
+            this.images.forEach((laid, of) => {
+                const pictures = msg.textures?.[of]
+                if (pictures) {
+                    if (laid.textures) gl.deleteTexture(laid.textures)
+                    laid.textures = pictures.count ? arrayTexture(gl, pictures.size, pictures.count, pictures.rgba, gl.CLAMP_TO_EDGE) : null
+                }
+                const [list, n] = of ? [msg.splats, 9] : [msg.images, 6]
+                const shadow = msg.color.map(c => c / 255)
+                const out = []
+                for (let i = 0; i < list.length; i += n) {
+                    const [x, y, w, h, layer, ...more] = list.subarray(i, i + n)
+                    const look = of ? [layer, 0, ...more] : [layer, more[0], ...shadow]
+                    for (let cy = Math.floor(y); cy < y + h; cy++) for (let cx = Math.floor(x); cx < x + w; cx++) out.push(cx, cy, x, y, w, h, ...look)
+                }
+                laid.count = out.length / 12
+                gl.bindBuffer(gl.ARRAY_BUFFER, laid.buffer)
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW)
+            })
         }
 
         /** Whose shadows show: what isn't drawn casts none. */
@@ -810,26 +835,38 @@ void main() {
             this.shadows = dataTexture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, w || 1, h || 1, new Uint8Array(colors.buffer))
         }
 
-        /** The units' and items' shadows on the ground. */
+        /** The buildings' splats on the ground, then the units' and items' shadows. */
         drawImages(mvp) {
-            const {textures, count, vao} = this.images
-            if (!this.showShadows || !this.casts.units || !textures || !count) return
+            if (!this.casts.units) return
+            this.drawLaid(mvp, true)
+            if (this.showShadows) this.drawLaid(mvp, false)
+        }
+
+        drawLaid(mvp, splat) {
+            const {textures, count, vao} = this.images[splat ? 1 : 0]
+            if (!textures || !count) return
             const gl = this.gl
             const p = this.imageProgram
             const t = this.terrain
             gl.useProgram(p.program)
             gl.uniformMatrix4fv(p.uniforms.u_mvp, false, mvp)
             gl.uniform2i(p.uniforms.u_size, t.width, t.height)
-            gl.uniform4fv(p.uniforms.u_color, this.shades.color.map(c => c / 255))
+            gl.uniform1i(p.uniforms.u_splat, splat ? 1 : 0)
+            gl.uniform3fv(p.uniforms.u_light, LIGHT)
             this.bind(0, gl.TEXTURE_2D, t.textures.heights, p.uniforms.u_heights)
             this.bind(1, gl.TEXTURE_2D, t.textures.water, p.uniforms.u_water)
             this.bind(2, gl.TEXTURE_2D_ARRAY, textures, p.uniforms.u_images)
+            this.bind(3, gl.TEXTURE_2D, t.textures.ground, p.uniforms.u_ground)
             this.bindLight(p)
             gl.bindVertexArray(vao)
             gl.enable(gl.BLEND)
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
             gl.depthMask(false)
+            // (Seen from far, 0.8 of a unit is less than the depth tells apart.)
+            gl.enable(gl.POLYGON_OFFSET_FILL)
+            gl.polygonOffset(-1, -1)
             gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count)
+            gl.disable(gl.POLYGON_OFFSET_FILL)
             gl.depthMask(true)
             gl.bindVertexArray(this.vao)
         }

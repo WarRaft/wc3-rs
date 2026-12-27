@@ -835,8 +835,9 @@ pub enum ServerMsg {
     /// The shadows of what's placed (`crate::shades`): how many stamps
     /// cover each cell (`u32` width, height, a byte a cell), the colour
     /// of each byte of the fog (`u8` r, g, b, a, 256 of them), the pictures', the
-    /// pictures laid (`f32`s, six each), their textures (`u32` size, count,
-    /// the layers; count 0: as they were).
+    /// pictures laid (`f32`s, six each), the splats (nine each), the textures
+    /// of both (`u8` 0: as they were; else `u32` size, count, the layers,
+    /// twice).
     Shades(crate::shades::ShadesMsg),
     Sky(ObjectsMsg, Vec<f32>),
     /// Kind 146.
@@ -1572,11 +1573,13 @@ impl ServerMsg {
                     w.buf.extend_from_slice(c);
                 }
                 w.f32s(&s.images);
-                let none = Default::default();
-                let layers = s.textures.as_ref().unwrap_or(&none);
-                w.u32(layers.size);
-                w.u32(layers.count);
-                w.bytes(&layers.rgba);
+                w.f32s(&s.splats);
+                w.u8(s.textures.is_some() as u8);
+                for layers in s.textures.iter().flatten() {
+                    w.u32(layers.size);
+                    w.u32(layers.count);
+                    w.bytes(&layers.rgba);
+                }
                 kind::SHADES
             }
             ServerMsg::Spot(s) => {
@@ -2023,9 +2026,10 @@ impl ServerMsg {
                 for c in fog.iter_mut().chain([&mut color]) {
                     c.copy_from_slice(r.take(4)?);
                 }
-                let images = r.f32s()?;
-                let layers = crate::textures::Layers { size: r.u32()?, count: r.u32()?, rgba: r.bytes()? };
-                ServerMsg::Shades(crate::shades::ShadesMsg { cells, fog, color, images, textures: (layers.count > 0).then_some(layers) })
+                let (images, splats) = (r.f32s()?, r.f32s()?);
+                let layers = |r: &mut Reader| -> Result<_, DecodeError> { Ok(crate::textures::Layers { size: r.u32()?, count: r.u32()?, rgba: r.bytes()? }) };
+                let textures = if r.u8()? != 0 { Some([layers(&mut r)?, layers(&mut r)?]) } else { None };
+                ServerMsg::Shades(crate::shades::ShadesMsg { cells, fog, color, images, splats, textures })
             }
             kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),

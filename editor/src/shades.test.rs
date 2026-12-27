@@ -45,3 +45,22 @@ fn stamps_are_counted_on_their_cells() {
     }
     assert_eq!(cells[..8], [7, 0, 0, 0, 7, 0, 0, 0]);
 }
+
+/// A splat is twice its scale wide around its thing, in the middle colour;
+/// one the table hasn't, none.
+#[test]
+fn a_splat_is_laid_around_its_building() {
+    let dir = TestDir::new("shades-splat");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write(
+        "map/Splats/UberSplatData.slk",
+        &testdir::slk(&[&["Name", "Dir", "file", "Scale", "MiddleR", "MiddleG", "MiddleB", "MiddleA"], &["HTOW", "Splats", "Hall", "256", "255", "0", "51", "255"]]),
+    );
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let mut shades = Shades::default();
+    assert_eq!(shades.splat(&s.game, "HTOW"), Some(("Splats\\Hall".into(), 256.0, [1.0, 0.0, 0.2, 1.0])));
+    assert_eq!(shades.splat(&s.game, "_"), None);
+    assert_eq!([shades.layer(1, "a".into()), shades.layer(1, "B".into()), shades.layer(1, "A".into()), shades.layer(0, "b".into())], [0, 1, 0, 0]);
+}

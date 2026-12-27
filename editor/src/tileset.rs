@@ -16,7 +16,7 @@ use wc3_server::game::Game;
 
 /// A SLK table's rows by their first column, each a map of column name
 /// (lower case) to text.
-#[derive(Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Slk {
     rows: HashMap<String, HashMap<String, String>>,
 }
