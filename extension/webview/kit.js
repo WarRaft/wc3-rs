@@ -18,6 +18,10 @@
  *   set it by the mouse; each follows the others, however one is changed.
  *   The input is the page's still: it has the value the file takes, and
  *   the page hears `input` (and `change` at the end), whatever was edited.
+ * - **Files dropped.** `data-drop="texture"` on an input (`model`,
+ *   `sound`, `any`; `file`, `folder`, `folderOrMap`; with ` list`: added
+ *   to a list): a file dropped there from VS Code's Explorer becomes its
+ *   text (`file-drop.js` checks it), heard by the page as if typed.
  * - **`esc`**: text in HTML (the extension's side: `webview-kit.js`).
  */
 ;(() => {
@@ -308,6 +312,84 @@
     adoptAngles(document)
     new MutationObserver(records => {
         for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) adoptAngles(n)
+    }).observe(document, {childList: true, subtree: true})
+
+    // The page's `vscode`, which can be asked for once: kept for the kit too.
+    /** @type {any} */
+    let api
+    const acquire = /** @type {any} */ (window).acquireVsCodeApi
+    if (acquire) Object.assign(window, {acquireVsCodeApi: () => (api ??= acquire())})
+
+    // A file from VS Code's Explorer over the page, and dropped on a field.
+    const URIS = 'application/vnd.code.uri-list'
+    const TAKES = /** @type {Record<string, string>} */ ({texture: 'texture', model: 'model', sound: 'sound', any: 'file', file: 'file', folder: 'folder', folderOrMap: 'folder or map'})
+    const fieldAt = (/** @type {Event} */ e) => {
+        const at = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null)
+        const own = at?.closest('input, textarea')
+        // (What's beside the input is its too: an icon's picture, a label.)
+        return /** @type {HTMLInputElement | null} */ (own ?? at?.closest('label, .obj-value-box')?.querySelector('input[data-drop]') ?? null)
+    }
+    /** @type {HTMLInputElement | null} */
+    let under = null
+    let away = 0
+    const mark = (/** @type {HTMLInputElement | null} */ field) => {
+        if (under !== field) {
+            under?.classList.remove('kit-drop')
+            under = field
+            if (field?.dataset.drop && !field.disabled) field.classList.add('kit-drop')
+        }
+        // (No event says the drag left the page for good: they stop coming.)
+        clearTimeout(away)
+        if (field) away = window.setTimeout(() => mark(null), 400)
+    }
+    document.addEventListener('dragover', e => {
+        if (!e.dataTransfer?.types.includes(URIS)) return
+        const field = fieldAt(e)
+        mark(field)
+        if (!field) return
+        e.preventDefault()
+        e.stopPropagation()
+        e.dataTransfer.dropEffect = 'copy'
+    }, true)
+    let asked = 0
+    /** @type {Map<number, {field: HTMLInputElement, list: boolean}>} */
+    const waiting = new Map()
+    document.addEventListener('drop', e => {
+        if (!e.dataTransfer?.types.includes(URIS)) return
+        const field = fieldAt(e)
+        mark(null)
+        if (!field) return
+        e.preventDefault()
+        e.stopPropagation()
+        const [kind, list] = field.disabled ? [] : (field.dataset.drop ?? '').split(' ')
+        const uris = e.dataTransfer.getData(URIS).split(/\r?\n/).filter(u => u && !u.startsWith('#'))
+        waiting.set(++asked, {field, list: list === 'list'})
+        api?.postMessage({type: 'fileDrop', id: asked, uris, kind: kind ?? ''})
+    }, true)
+    window.addEventListener('message', e => {
+        if (e.data?.type !== 'fileDropped') return
+        e.stopImmediatePropagation()
+        const w = waiting.get(e.data.id)
+        waiting.delete(e.data.id)
+        if (!w || e.data.error) return
+        const {field, list} = w
+        field.value = list && field.value.trim() ? `${field.value.trim()},${e.data.value}` : e.data.value
+        field.dispatchEvent(new Event('focusin', {bubbles: true}))
+        field.dispatchEvent(new Event('input', {bubbles: true}))
+        field.dispatchEvent(new Event('change', {bubbles: true}))
+    })
+    // What a field that takes a file says of it.
+    const adoptDrops = (/** @type {Document | Element} */ root) => [root, ...root.querySelectorAll('input[data-drop]')].forEach(i => {
+        if (!(i instanceof HTMLInputElement && i.dataset.drop)) return
+        adopt(i)
+        const [kind, list] = i.dataset.drop.split(' ')
+        const how = `Drop a ${TAKES[kind]} here from the Explorer, holding Shift${list ? ': added to the list' : ''}`
+        if (!i.dataset.tip) i.dataset.tip = how
+        else if (!i.dataset.more?.includes(how)) i.dataset.more = [i.dataset.more, how].filter(Boolean).join('\n')
+    })
+    adoptDrops(document)
+    new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) adoptDrops(n)
     }).observe(document, {childList: true, subtree: true})
 
     /** The key of a key press, as `data-hotkey` writes it. */

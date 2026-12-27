@@ -20,6 +20,7 @@ const {FrameReader, frameOf: frame, partsOf} = require('./protocol')
 const {applyText, manifestOf} = require('./project')
 const {versionOf} = require('./game-folder')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {takeDrops} = require('./file-drop')
 const {GAME_SCHEME, fileUri, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
@@ -660,6 +661,7 @@ ${viewerBody(asset, nonce)}</body></html>`
                 clearTimeout(timer)
                 timer = setTimeout(() => ask(view), 300)
             })
+            takeDrops(webview, () => pathOf(document.uri))
             webview.onDidReceiveMessage(msg => handle(view, msg))
             panel.onDidDispose(() => {
                 view.disposed = true

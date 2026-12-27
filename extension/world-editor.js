@@ -22,6 +22,7 @@ const {spawn} = require('child_process')
 const {triggerMarkup, triggerHead} = require('./trigger-markup.js')
 const {window, workspace, commands, env, ConfigurationTarget, Uri, ViewColumn, EventEmitter, TreeItem, TreeItemCollapsibleState, ThemeIcon, ThemeColor, WorkspaceEdit, Range} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {takeDrops} = require('./file-drop')
 const {triggersOf} = require('./no-triggers')
 const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
@@ -263,7 +264,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   </div>
   <div id="sound-panel" class="region-panel" hidden>
     <select id="sound-list" class="camera-list" size="8"></select>
-    <input id="sound-new-file" type="text" placeholder="Sound\\Ambient\\…\\….wav">
+    <input id="sound-new-file" type="text" data-drop="sound" placeholder="Sound\\Ambient\\…\\….wav">
     <button id="sound-browse" title="The game's and the map's sound files, to pick from">Browse…</button>
     <div id="sound-browser" class="sound-browser" hidden>
       <input id="sound-browse-search" type="search" placeholder="Search the sound files">
@@ -686,6 +687,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
         const editor = {root, panel, child: null, map: null, error: null, drawn: null}
         editors.set(root, editor)
         panel.webview.html = html(panel.webview, views.get(root) ?? context.globalState.get(viewKey(root)))
+        takeDrops(panel.webview, () => path.join(root, 'wc3.bni'))
         panel.webview.onDidReceiveMessage(msg => {
             if (msg.type === 'frame') {
                 editor.child?.stdin.write(bytesOf(msg.data))

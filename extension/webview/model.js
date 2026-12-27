@@ -1501,13 +1501,13 @@ void main() { color = v_color; }`
             const openable = !t.replaceableId ? !!t.path : t.replaceableId <= 2
             html += `<div class="card texture${t.error ? ' missing' : ''}"${t.error ? ` title="${esc(t.error)}"` : ''}><div class="tex"><canvas class="thumb big" width="64" height="64" data-thumb="${ti}"></canvas><div class="layer-body">`
             html += `<div class="row"><b class="name">${ti}: ${esc(name)}</b><span class="spacer"></span><button class="icon" data-act="open-texture" data-t="${ti}" title="Open it in the texture viewer"${openable ? '' : ' disabled'}><i class="fa-solid fa-up-right-from-square"></i></button></div>`
-            if (!t.replaceableId) html += `<div class="row"><input type="text" class="grow" data-act="path" data-t="${ti}" value="${esc(t.path)}" title="The file (Enter)"></div>`
+            if (!t.replaceableId) html += `<div class="row"><input type="text" class="grow" data-drop="texture" data-act="path" data-t="${ti}" value="${esc(t.path)}" title="The file (Enter)"></div>`
             if (t.error) html += `<div class="row error">${esc(t.error)}</div>`
             html += `<div class="row"><select data-act="replaceable" data-t="${ti}" title="Its file, or the game's replaceable texture">${opts(REPLACEABLE, t.replaceableId)}</select><label class="check"><input type="checkbox" data-act="wrap-w" data-t="${ti}"${t.flags & 1 ? ' checked' : ''}>Wrap W</label><label class="check"><input type="checkbox" data-act="wrap-h" data-t="${ti}"${t.flags & 2 ? ' checked' : ''}>Wrap H</label></div>`
             html += `<div class="row dim">${users[ti].length ? `Material ${users[ti].join(', ')}` : 'Unused'}</div>`
             html += '</div></div></div>'
         })
-        html += `<div class="row"><input type="text" class="grow" id="new-texture" placeholder="Textures\\New.blp"><button class="ghost" data-act="add-texture"><i class="fa-solid fa-plus"></i> Texture</button></div>`
+        html += `<div class="row"><input type="text" class="grow" data-drop="texture" id="new-texture" placeholder="Textures\\New.blp"><button class="ghost" data-act="add-texture"><i class="fa-solid fa-plus"></i> Texture</button></div>`
         root.innerHTML = html
         paintThumbs(root)
         root.scrollTop = top
@@ -1724,7 +1724,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
 <div class="row"><label>name <input type="text" list="attach-names" data-at="${esc(a.name)}" data-k="rename" value="${esc(a.name)}" title="Where things attach (Enter)"></label></div>
 <div class="row"><label>under <select data-at="${esc(a.name)}" data-k="parent">${parents(a.parent)}</select></label></div>
 <div class="row">pivot ${a.pivot.map((v, i) => `<input type="number" step="1" data-at="${esc(a.name)}" data-k="pivot" data-i="${i}" value="${Math.round(v * 1000) / 1000}" class="small">`).join('')}</div>
-<div class="row"><label>model <input type="text" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div>
+<div class="row"><label>model <input type="text" data-drop="model" data-at="${esc(a.name)}" data-k="path" value="${esc(a.path)}" placeholder="(none)" title="A model on it (Enter)"></label></div>
 <div class="row"><button data-del-node="${esc(a.name)}" title="Delete it (the nodes after it renumbered)"><i class="fa-solid fa-trash"></i></button></div></details>`
         }
         html += `<div class="row"><input type="text" id="attach-name" list="attach-names" placeholder="Origin Ref"> <button id="attach-add" title="An attachment point under the bone picked above, at its pivot">+ Attachment</button></div>`

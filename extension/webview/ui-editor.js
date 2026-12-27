@@ -168,12 +168,12 @@ function drawForm(force = false) {
         // The textures the game sets (a file of its, `.blp` by itself;
         // empty: none), the others as they are.
         ...editable.map(field => el('label', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, `${field} `),
-            el('input', {class: 'ui-texture', 'data-field': field, type: 'text', placeholder: 'none', value: f.textures.find(x => x.field === field)?.file ?? '',
+            el('input', {class: 'ui-texture', 'data-field': field, 'data-drop': 'texture', type: 'text', placeholder: 'none', value: f.textures.find(x => x.field === field)?.file ?? '',
                 onchange: e => set({textures: [{field, file: e.target.value.trim()}]})}))),
         ...f.textures.filter(x => !editable.includes(x.field)).map(x => el('div', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, `${x.field} `), x.file)),
         // A sprite's model (the game reads its .mdx; empty: none).
         sprite ? el('label', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, 'BackgroundArt '),
-            el('input', {class: 'ui-texture', id: 'model', type: 'text', placeholder: 'none', value: f.model ?? '', onchange: e => set({model: e.target.value.trim()})}))
+            el('input', {class: 'ui-texture', id: 'model', 'data-drop': 'model', type: 'text', placeholder: 'none', value: f.model ?? '', onchange: e => set({model: e.target.value.trim()})}))
             : f.model ? el('div', {class: 'ui-file'}, el('span', {class: 'ui-dim'}, 'BackgroundArt '), f.model) : null,
         changed.has(f.id) ? el('p', {}, el('button', {onclick: () => vscode.postMessage({type: 'revert', id: f.id})}, 'Undo this frame\'s changes')) : null,
     ].filter(Boolean))

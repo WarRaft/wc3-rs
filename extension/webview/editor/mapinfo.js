@@ -75,10 +75,11 @@ const EditorMapInfo = (() => {
         }
 
         /** A text, a number, a choice or a checkbox of `field`. */
-        text(field, label, multi = false) {
+        text(field, label, multi = false, drop = '') {
             const input = el(multi ? 'textarea' : 'input', {value: this.get(field), rows: multi ? 4 : undefined})
             input.dataset.field = field
             input.dataset.live = 'text'
+            if (drop) input.dataset.drop = drop
             let timer = 0
             input.oninput = () => {
                 clearTimeout(timer)
@@ -210,8 +211,8 @@ const EditorMapInfo = (() => {
             const parts = [
                 this.block('Map', {}, cards(
                     this.card('Description', {}, this.text('name', 'Name'), this.text('author', 'Author'), this.text('players_recommended', 'Suggested players'), this.text('description', 'Description', true)),
-                    this.card('Loading screen', {}, this.text('loading_screen', 'Screen (-1: none)'), ...(tft ? [this.text('loading_screen_model', 'Custom model')] : []), this.text('loading_title', 'Title'), this.text('loading_subtitle', 'Subtitle'), this.text('loading_text', 'Text', true)),
-                    this.card('Prologue', {}, ...(tft ? [this.text('prologue_path', 'Custom screen')] : []), this.text('prologue_title', 'Title'), this.text('prologue_subtitle', 'Subtitle'), this.text('prologue_text', 'Text', true)))),
+                    this.card('Loading screen', {}, this.text('loading_screen', 'Screen (-1: none)'), ...(tft ? [this.text('loading_screen_model', 'Custom model', false, 'model')] : []), this.text('loading_title', 'Title'), this.text('loading_subtitle', 'Subtitle'), this.text('loading_text', 'Text', true)),
+                    this.card('Prologue', {}, ...(tft ? [this.text('prologue_path', 'Custom screen', false, 'model')] : []), this.text('prologue_title', 'Title'), this.text('prologue_subtitle', 'Subtitle'), this.text('prologue_text', 'Text', true)))),
                 this.playersBlock(players),
                 this.forcesBlock(players),
                 this.block('Options', {}, cards(

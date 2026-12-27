@@ -287,3 +287,30 @@ fn a_maps_data_set_is_read_as_the_game_does() {
     assert_eq!(game.name_of("Units\\B.txt"), "Units\\B.txt");
     assert_eq!(text(&lookup.open_in(None).0, "Units\\A.txt").as_deref(), Some("latest"));
 }
+
+#[test]
+fn a_files_path_for_a_field() {
+    use wc3_build::resource::Kind;
+    let tmp = TempDir::new("game-path-of");
+    let (src, over, map) = (tmp.0.join("src"), tmp.0.join("over"), tmp.0.join("map.w3x"));
+    for (dir, file) in [(&src, "Units/A.mdx"), (&src, "Units/A.blp"), (&src, "Units/B.blp"), (&src, "Units/B.dds"), (&src, "Units/C.tga"), (&over, "Units/C.tga"), (&src, "m.mp3"), (&src, "notes.txt")] {
+        let at = dir.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, "x").unwrap();
+    }
+    mpq(&map, &[("Icons\\I.blp", "x")]);
+    let lookup = Lookup { roots: vec![map.clone(), src.clone(), over.clone()], ..Default::default() };
+    let path = |f: PathBuf, k| lookup.path_of(&f, k);
+    assert_eq!(path(src.join("Units/A.mdx"), Some(Kind::Model)).as_deref(), Ok("Units\\A.mdx"));
+    assert_eq!(path(src.join("Units/A.blp"), Some(Kind::Texture)).as_deref(), Ok("Units\\A.blp"));
+    assert_eq!(path(src.join("m.mp3"), Some(Kind::Sound)).as_deref(), Ok("m.mp3"));
+    assert_eq!(path(src.join("notes.txt"), None).as_deref(), Ok("notes.txt"));
+    // Inside a map.
+    assert_eq!(path(map.join("Icons/I.blp"), Some(Kind::Texture)).as_deref(), Ok("Icons\\I.blp"));
+    // Another kind, in no root, not what the game takes.
+    assert!(path(src.join("Units/A.mdx"), Some(Kind::Texture)).unwrap_err().contains("isn't a texture"));
+    assert!(path(tmp.0.join("X.blp"), Some(Kind::Texture)).unwrap_err().contains("none of the map's folders"));
+    assert!(path(src.join("Units/B.blp"), Some(Kind::Texture)).unwrap_err().contains("B.dds"));
+    assert!(path(src.join("Units/C.tga"), Some(Kind::Texture)).unwrap_err().contains("over"));
+    assert!(path(over.join("Units/C.tga"), Some(Kind::Texture)).is_ok());
+}

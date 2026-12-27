@@ -3154,7 +3154,7 @@
     const SOUND_FLAGS = [[1, 'Looping'], [2, '3D sound'], [4, 'Stop when out of range'], [8, 'Music']]
     const SOUND_FIELDS = [
         {field: 'name', label: 'Variable', text: true},
-        {field: 'file', label: 'File', text: true},
+        {field: 'file', label: 'File', text: true, drop: 'sound'},
         {field: 'eax', label: 'EAX', text: true, list: ['DefaultEAXON', 'CombatSoundsEAX', 'KotoDrumsEAX', 'SpellsEAX', 'MissilesEAX', 'HeroAcksEAX', 'DoodadsEAX']},
         ...SOUND_FLAGS.map(([bit, label]) => ({field: 'flags', bit, label})),
         {field: 'channel', label: 'Channel', options: CHANNELS.map((name, i) => [i - 1, name])},
@@ -3208,6 +3208,7 @@
             f.row.append(f.input)
         }
         f.input.dataset.field = f.field
+        if (f.drop) f.input.dataset.drop = f.drop
         $('sound-fields').append(f.row)
     }
     function showSounds() {

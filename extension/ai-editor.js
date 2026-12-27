@@ -12,6 +12,7 @@
 const path = require('path')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {takeDrops} = require('./file-drop')
 const {idOf, textUri, pathOf} = require('./uris')
 
 /**
@@ -77,6 +78,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
             const changed = workspace.onDidChangeTextDocument(e => {
                 if (e.document === document && document.getText() !== state.shown) send()
             })
+            takeDrops(webview, () => pathOf(document.uri))
             webview.onDidReceiveMessage(async msg => {
                 if (msg.type === 'ready') send()
                 else if (msg.type === 'edit' && msg.text !== document.getText()) {

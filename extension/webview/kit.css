@@ -278,3 +278,10 @@ kbd {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
 }
+
+/* The field a file dragged from the Explorer would drop in. */
+:root:root input.kit-drop {
+    outline: 2px dashed var(--vscode-focusBorder);
+    outline-offset: 1px;
+    background: var(--vscode-editor-dropIntoPromptBackground, var(--vscode-list-dropBackground));
+}

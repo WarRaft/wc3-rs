@@ -152,6 +152,9 @@ const EditorConstants = (() => {
                 }
             }
             input.dataset.field = f.id
+            // A file it names: dropped on it too (`kit.js`).
+            const drop = {icon: 'texture', model: 'model', musicFile: 'sound'}[f.ty]
+            if (drop) input.dataset.drop = drop
             // An angle (which way buildings face): the page's own control.
             if (ANGLES.has(f.key)) {
                 box = angleInput(input, 'deg', 'turn')

@@ -319,6 +319,63 @@ impl Lookup {
         (game, errors)
     }
 
+    /// The path a map's data names the file `file` by, for a field that
+    /// takes a `kind` (`None`: any): its place in the root it's in, when
+    /// the game, asked for that path, takes this very file. Else why not,
+    /// for the user: another kind of file, one in no root, or one that
+    /// something else is taken instead of (a root over it has the path, or
+    /// a `.dds` is there beside the `.blp`).
+    pub fn path_of(&self, file: &Path, kind: Option<wc3_build::resource::Kind>) -> Result<String, String> {
+        use wc3_build::resource::Kind;
+        let file = crate::project::normalize(file);
+        let shown = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if let Some(kind) = kind {
+            // (A sound's `.mp3` is read as written.)
+            let music = kind == Kind::Sound && file.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+            if Kind::of(&shown) != Some(kind) && !music {
+                let (what, more) = match kind {
+                    Kind::Texture => ("a texture", ""),
+                    Kind::Model => ("a model", ""),
+                    Kind::Sound => ("a sound", ", .mp3"),
+                };
+                return Err(format!("{shown} isn't {what} ({}{more})", kind.extensions().join(", ")));
+            }
+        }
+        // Its path in each root it's in (one may be in another), the topmost first.
+        let names: Vec<String> = self
+            .generated
+            .iter()
+            .chain(self.roots.iter().rev())
+            .filter_map(|r| file.strip_prefix(crate::project::normalize(r)).ok())
+            .map(|n| n.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\"))
+            .filter(|n| !n.is_empty())
+            .collect();
+        if names.is_empty() {
+            return Err(format!("{shown} is in none of the map's folders ([map] root= in wc3.bni): the map won't have it"));
+        }
+        let (game, _) = self.open();
+        let mut other = None;
+        for name in names {
+            let found = match kind.or(Kind::of(&name)) {
+                Some(k) => game.find_resource(&name, k).map(|(n, _, s)| (n, s)),
+                None => game.find(&name).map(|s| (name.clone(), s)),
+            };
+            let Some((found, from)) = found else { continue };
+            let at = match &from {
+                Source::File(p) => p.clone(),
+                Source::Archive(p) | Source::Storage(p, _) => found.split('\\').fold(p.clone(), |p, n| p.join(n)),
+            };
+            if at.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase() {
+                return Ok(name);
+            }
+            other.get_or_insert((name, at));
+        }
+        Err(match other {
+            Some((name, at)) => format!("the game takes another file by the path {name}: {}", at.display()),
+            None => format!("{shown} can't be read as the map's file"),
+        })
+    }
+
     /// The roots' files alone.
     pub(crate) fn map(&self) -> Game {
         let mut roots = Game::default();

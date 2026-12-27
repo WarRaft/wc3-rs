@@ -12,6 +12,7 @@
 const vscode = require('vscode')
 const net = require('net')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {takeDrops} = require('./file-drop')
 
 /**
  * @typedef {{point: string, to?: number, toPoint?: string, x: number, y: number}} Point
@@ -197,6 +198,7 @@ class UiEditor {
         this.before.clear()
         this.post({type: 'code', ...code(this.byId, this.changes), changed: []})
         this.say('the map is built, the game starts…')
+        this.manifest = manifest
         const r = await this.start(manifest, await this.env())
         if (r?.code !== 0) this.say(`Test Map failed: ${r?.output ?? ''}`.trim())
         return r
@@ -214,6 +216,7 @@ ${kitHead(panel.webview, this.context.extensionUri, nonce)}
 <link rel="stylesheet" href="${asset('ui-editor.css')}">
 </head><body><script nonce="${nonce}">window.POINTS = ${JSON.stringify(POINTS)}</script>
 <script nonce="${nonce}" src="${asset('ui-editor.js')}"></script></body></html>`
+        takeDrops(panel.webview, () => this.manifest)
         panel.webview.onDidReceiveMessage(m => this.message(m))
         panel.onDidDispose(() => { this.panel = undefined })
         this.panel = panel

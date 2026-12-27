@@ -160,6 +160,7 @@ const {
     TabInputCustom,
 } = require('vscode')
 const {kitHead, nonceOf, esc, saidWhileBusy, waitingPage} = require('./webview-kit')
+const {takeDrops, useBinary} = require('./file-drop')
 const noTriggers = require('./no-triggers')
 const {encode, decode, FrameReader, QUERY, FS_OP, FS_FLAG, OBJECTS_OP} = require('./protocol.js')
 const {registerWorldEditor} = require('./world-editor.js')
@@ -2876,6 +2877,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 workspace.onDidChangeTextDocument(e => {
                     if (e.document.uri.toString() === document.uri.toString()) refresh()
                 }),
+                takeDrops(webview, () => pathOf(document.uri)),
                 webview.onDidReceiveMessage(msg => {
                     if (msg.type === 'ready') post()
                     else if (msg.type === 'set') setCell(msg.row, msg.col, msg.text).catch(e => window.showErrorMessage(`WC3: ${e.message}`))
@@ -3479,6 +3481,7 @@ window.addEventListener('message', e => page.receive(e.data))
             // One at a time: each edit is worked out on the text the one
             // before left (typing a name sends one after another).
             webview.onDidReceiveMessage(receive),
+            takeDrops(webview, () => pathOf(document.uri)),
             // Another theme, or the user's colors changed: the page's tokens too.
             window.onDidChangeActiveColorTheme(() => webview.postMessage({type: 'tokenColors', css: themeTokenCss()})),
             workspace.onDidChangeConfiguration(e => {
@@ -4619,6 +4622,7 @@ module.exports = {
         registerExpand(context)
         const {settingsPages, uiEditor} = registerBuild(context, command, games)
         registerSplit(context, command)
+        useBinary(command)
         const agentTools = require('./agent-tools').registerAgentTools(context, command, pickManifest)
         const warraft = require('./warraft').registerWarRaft(context, pickManifest, () => serverBinaryPath(context), games)
         registerTxt2Preview(context)

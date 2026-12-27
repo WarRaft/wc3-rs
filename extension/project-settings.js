@@ -25,6 +25,7 @@ const {gamesOf, projectGame} = require('./game-folder')
 const disk = require('./disk')
 const {pathOf} = require('./uris')
 const {kitHead, nonceOf} = require('./webview-kit')
+const {takeDrops} = require('./file-drop')
 
 /**
  * What `wc3 settings` says of the project in `root` whose settings in
@@ -207,6 +208,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
                 await window.showTextDocument(m.local ? await documentOf(localOf(manifest)) : doc, ViewColumn.Beside)
             } else if (m.type === 'ready') post()
         }
+        takeDrops(panel.webview, () => manifest)
         panel.webview.onDidReceiveMessage(m => me.receive(m).catch(e => window.showErrorMessage(`WC3: ${e.message}`)))
         let timer
         const again = () => {

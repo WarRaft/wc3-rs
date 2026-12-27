@@ -88,6 +88,8 @@ const EditorObjectEditor = (() => {
         buffList: [5], buffCode: [5], effectList: [5], techList: [0, 6, 1], destructableList: [2], destructableCode: [2],
     }
     /** The lists a field of type `ty` is picked from (none: typed). */
+    /** The file a field of type `ty` names, as `data-drop` says it. */
+    const dropOf = ty => /^model/i.test(ty) ? 'model' : ['icon', 'texture', 'pathingTexture'].includes(ty) ? 'texture' : ''
     const pickKinds = ty => /^model/i.test(ty) ? [ASSET_MODELS] : ty === 'icon' ? [ASSET_TEXTURES] : ID_KINDS[ty]
 
     /** An icon (`ImageData`) drawn on a canvas, its size. */
@@ -525,6 +527,8 @@ const EditorObjectEditor = (() => {
                 return boxes
             }
             const input = el('input', {type: 'text', value: r.value, className: 'obj-value'})
+            const drop = dropOf(r.ty)
+            if (drop) input.dataset.drop = /List$/.test(r.ty) ? `${drop} list` : drop
             let timer = 0
             input.oninput = () => {
                 clearTimeout(timer)

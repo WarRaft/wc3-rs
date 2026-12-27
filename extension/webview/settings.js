@@ -78,7 +78,7 @@
             return h('input', {
                 type: k.kind === 'number' ? 'number' : 'text', step: k.kind === 'number' ? 'any' : undefined, value: v, spellcheck: false,
                 placeholder: k.kind === 'player' ? 'player2=computer,orc,hard' : k.kind === 'mask' ? 'src/**/*.j' : k.many ? '' : placeholder,
-                dataset: {id: fid, list: id, ...(isExtra ? {extra: '1'} : {})}, oninput: () => typed(id),
+                dataset: {id: fid, list: id, ...(path ? {drop: k.kind} : {}), ...(isExtra ? {extra: '1'} : {})}, oninput: () => typed(id),
             })
         }
         const row = (/** @type {string} */ v, /** @type {number} */ slot, /** @type {boolean} */ isExtra = false) => h('div', {class: 'row'},

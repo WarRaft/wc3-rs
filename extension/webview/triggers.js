@@ -1410,6 +1410,9 @@ function pickList(items, current, onPick) {
     return {filter, list, only}
 }
 
+/** The types whose value names a file, as `data-drop` says it (`kit.js`). @type {Record<string, string>} */
+const DROPS = {modelfile: 'model', skymodelstring: 'model', imagefile: 'texture', musicfile: 'sound', anyfile: 'any', preloadfile: 'any', string: 'any', StringExt: 'any'}
+
 /**
  * The dialog of a parameter, as World Editor's: preset, variable,
  * function or value, whichever its type has.
@@ -1500,6 +1503,7 @@ function paramDialog(line, path, c) {
                 }
             })
         }
+        if (DROPS[c.type] && !lines) input.dataset.drop = DROPS[c.type]
         if (c.current.kind === 'value') input.value = c.current.value
         option('value', 'Value', [input], () => ['value', input.value])
     }
