@@ -2841,23 +2841,25 @@
     }
     const positionRow = popupRow('Position', popupInput('x', 'X'), popupInput('y', 'Y'), popupInput('z', 'Z'), groundButton())
     // The dial: which way it faces on the map (north up), turned by the mouse.
-    const dial = el('div', {className: 'thing-popup-dial'}, el('i'))
+    const dial = angleDial()
     dial.dataset.tip = 'Drag to turn (with Shift: by 15°); on the map: Alt and a drag'
-    const dialAngle = e => {
-        const r = dial.getBoundingClientRect()
-        return Math.atan2(r.top + r.height / 2 - e.clientY, e.clientX - r.left - r.width / 2)
-    }
     dial.onmousedown = e => {
         if (!selected || e.button !== 0) return
         e.preventDefault()
-        startTurn(dialAngle)
+        startTurn(dial.at)
         turn.snap = e.shiftKey
         // Faces where it's pressed.
         turn.last = turn.from
-        turnTo(dialAngle(e))
+        turnTo(dial.at(e))
     }
     const facingBox = popupInput('facing', '°')
     facingBox.classList.add('after')
+    // The same in radians under it.
+    const facing = popupFields.find(f => f.name === 'facing')
+    facing.other = angleOther(facing.input, 'deg').other
+    const radiansBox = el('label', {className: 'thing-popup-input after'}, el('span', {textContent: 'rad', className: 'still'}), facing.other)
+    /** Is it being typed in, in either unit? */
+    const typedIn = f => document.activeElement === f.input || (f.other && document.activeElement === f.other)
     // Several: turned and scaled around their common centre, or each where it stands.
     const aroundButtons = [[true, 'Common centre'], [false, 'Each in place']].map(([around, textContent]) => el('button', {textContent, onclick: () => {
         endShift()
@@ -2872,7 +2874,7 @@
     const typedRow = popupRow('What\'s typed is', el('div', {className: 'thing-popup-choice'}, ...typedButtons))
     $('thing-popup-fields').prepend(typedRow)
     const aroundRow = popupRow('Turn and scale around', el('div', {className: 'thing-popup-choice'}, ...aroundButtons))
-    const facingRow = popupRow('Facing', facingBox, dial)
+    const facingRow = popupRow('Facing', el('div', {className: 'thing-popup-angle'}, facingBox, radiansBox), dial)
     const scaleLink = el('button', {className: 'thing-popup-link'}, el('i'))
     function showLink() {
         scaleLink.classList.toggle('on', scaleLinked)
@@ -3032,7 +3034,7 @@
             f.box.hidden = !all.length || !of || (set && (f.name === 'x' || f.name === 'y'))
             if (set) {
                 // The first's; of the others' kind: none said.
-                if (document.activeElement !== f.input) f.input.value = first.has(f.name) ? String(Math.round(first.get(f.name) * 100) / 100) : ''
+                if (!typedIn(f)) f.input.value = first.has(f.name) ? String(Math.round(first.get(f.name) * 100) / 100) : ''
                 continue
             }
             const v = f.name === 'facing' && turn ? Math.round(turn.told * 18000 / Math.PI) / 100 : still(f.name)
@@ -3043,7 +3045,7 @@
         scaleRow.hidden = !doodads
         oneScaleRow.hidden = !destructables
         dial.hidden = set
-        dial.firstChild.style.transform = `rotate(${-(turn?.told ?? 0)}rad)`
+        dial.point(turn?.told ?? 0)
         const button = $('thing-popup-object')
         button.hidden = true
         button.dataset.type = ''
@@ -3100,7 +3102,7 @@
         $('thing-popup-fields').hidden = positionRow.hidden = dial.hidden = false
         for (const f of popupFields) {
             f.box.hidden = !values.has(f.name)
-            if (values.has(f.name) && (other || document.activeElement !== f.input)) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
+            if (values.has(f.name) && (other || !typedIn(f))) f.input.value = String(Math.round(values.get(f.name) * 100) / 100)
         }
         scaleRow.hidden = !values.has('scale_x')
         oneScaleRow.hidden = !values.has('scale')
@@ -3109,7 +3111,7 @@
             scaleLinked = values.get('scale_x') === values.get('scale_y') && values.get('scale_y') === values.get('scale_z')
             showLink()
         }
-        dial.firstChild.style.transform = `rotate(${-(values.get('facing') ?? 0)}deg)`
+        dial.point((values.get('facing') ?? 0) * Math.PI / 180)
         const button = $('thing-popup-object')
         button.hidden = false
         button.disabled = !type || list == null
@@ -3489,11 +3491,11 @@
      */
     const CAMERA_FIELDS = [
         {field: 'z_offset', label: 'Height', at: 4, min: -100000, max: 100000, step: 10},
-        {field: 'rotation', label: 'Rotation', at: 0, min: 0, max: 360, step: 1},
-        {field: 'angle_of_attack', label: 'Angle of attack', at: 1, min: 0, max: 360, step: 1},
+        {field: 'rotation', label: 'Rotation', at: 0, min: 0, max: 360, step: 1, angle: 'turn'},
+        {field: 'angle_of_attack', label: 'Angle of attack', at: 1, min: 0, max: 360, step: 1, angle: 'turn'},
         {field: 'distance', label: 'Distance', at: 2, min: 1, max: 100000, step: 50},
-        {field: 'roll', label: 'Roll', at: 5, min: 0, max: 360, step: 1},
-        {field: 'field_of_view', label: 'Field of view', at: 3, min: 1, max: 179, step: 1},
+        {field: 'roll', label: 'Roll', at: 5, min: 0, max: 360, step: 1, angle: 'turn'},
+        {field: 'field_of_view', label: 'Field of view', at: 3, min: 1, max: 179, step: 1, angle: 'half'},
     ]
     for (const f of CAMERA_FIELDS) {
         const label = Object.assign(document.createElement('label'), {className: 'camera-field', textContent: f.label + ' '})
@@ -3508,6 +3510,7 @@
             timer = setTimeout(() => send(encode.cameraSet(index, f.field, v)), 250)
         }
         label.append(f.input)
+        if (f.angle) angleInput(f.input, 'deg', f.angle)
         $('camera-fields').append(label)
     }
     const aspect = () => {
@@ -3547,7 +3550,7 @@
         if (document.activeElement !== $('camera-name')) $('camera-name').value = c ? c.name : ''
         for (const f of CAMERA_FIELDS) {
             f.input.disabled = !c
-            if (document.activeElement !== f.input) f.input.value = c ? String(Math.round(c.view[f.at] * 100) / 100) : ''
+            if (document.activeElement !== f.input && !f.input.closest('.kit-angle')?.matches('.turning, :focus-within')) f.input.value = c ? String(Math.round(c.view[f.at] * 100) / 100) : ''
         }
         $('camera-hint').hidden = !!c
         $('camera-hint').textContent = 'Click a camera, or make one from the view'

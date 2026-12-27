@@ -1471,7 +1471,7 @@ void main() { color = v_color; }`
                 html += `<span class="spacer"></span><button class="ghost" data-act="ta-key" data-a="${ai}" data-k="${k}" title="A key at frame ${here}: the value it has there"><i class="fa-solid fa-plus"></i> ${here}</button></div>`
                 for (const key of t?.keys ?? []) {
                     const vals = k === 'rotation' ? [key.value] : key.value.slice(0, 2)
-                    html += `<div class="row"><span class="dim frame">${key.frame}</span>${vals.map((v, i) => `<input type="number" step="${k === 'rotation' ? 5 : 0.05}" data-act="ta-value" data-a="${ai}" data-k="${k}" data-f="${key.frame}" data-i="${i}" value="${Math.round(v * 1000) / 1000}">`).join('')}${icon('ta-del-key', `data-a="${ai}" data-k="${k}" data-f="${key.frame}"`, 'trash', 'Delete the key')}</div>`
+                    html += `<div class="row"><span class="dim frame">${key.frame}</span>${vals.map((v, i) => `<input type="number" step="${k === 'rotation' ? 5 : 0.05}"${k === 'rotation' ? ' data-angle="deg free"' : ''} data-act="ta-value" data-a="${ai}" data-k="${k}" data-f="${key.frame}" data-i="${i}" value="${Math.round(v * 1000) / 1000}">`).join('')}${icon('ta-del-key', `data-a="${ai}" data-k="${k}" data-f="${key.frame}"`, 'trash', 'Delete the key')}</div>`
                 }
                 html += '</div>'
             }
@@ -1664,7 +1664,7 @@ void main() { color = v_color; }`
         // (Ribbons and particle emitters alike.)
         if (root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return
         const top = root.scrollTop
-        const num = (e, k, step = 1, title = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${e.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}" data-e="${esc(e.name)}" data-k="${k}" value="${e[k]}"></label>`
+        const num = (e, k, step = 1, title = '', angle = '') => `<label title="${esc(title)}">${k.replace(/_/g, ' ')}${e.keyed.includes(k) ? ' <i class="fa-solid fa-key" title="A track keys it: its keys stand"></i>' : ''} <input type="number" step="${step}"${angle && ` data-angle="${angle}"`} data-e="${esc(e.name)}" data-k="${k}" value="${e[k]}"></label>`
         const three = (e, k, step) => `<label>${k} ${e[k].map((v, i) => `<input type="number" step="${step}" data-e="${esc(e.name)}" data-k="${k}" data-i="${i}" value="${v}" class="small">`).join('')}</label>`
         const flag = (e, k, label) => `<label><input type="checkbox" data-e="${esc(e.name)}" data-k="${k}"${e[k] ? ' checked' : ''}>${label}</label>`
         const texOpts = sel => info.textures.map((t, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${i}: ${esc(t.replaceableId ? `replaceable ${t.replaceableId}` : t.path.split(/[\\/]/).pop())}</option>`).join('')
@@ -1672,7 +1672,7 @@ void main() { color = v_color; }`
         for (const e of info.emitters) {
             html += `<details class="emitter" data-name="${esc(e.name)}"${state.openEmitters?.has(e.name) ? ' open' : ''}><summary><b>${esc(e.name)}</b>${e.parent ? ` <span class="dim">under ${esc(e.parent)}</span>` : ''}</summary>
 <div class="row">${num(e, 'emission_rate', 1, 'Particles a second')}${num(e, 'life_span', 0.1, 'Seconds')}</div>
-<div class="row">${num(e, 'speed')}${num(e, 'variation', 0.05)}${num(e, 'latitude', 1, 'Degrees from straight up')}${num(e, 'gravity')}</div>
+<div class="row">${num(e, 'speed')}${num(e, 'variation', 0.05)}${num(e, 'latitude', 1, 'Degrees from straight up', 'deg half')}${num(e, 'gravity')}</div>
 <div class="row">${num(e, 'width')}${num(e, 'length')}${num(e, 'time_middle', 0.05, "The middle of a particle's life, 0 to 1")}${num(e, 'tail_length', 0.1)}</div>
 <div class="row"><label>filter <select data-e="${esc(e.name)}" data-k="filter_mode">${EMITTER_FILTERS.map((f, i) => `<option value="${i}"${i === e.filter_mode ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
 <label>shows <select data-e="${esc(e.name)}" data-k="head_or_tail">${['Head', 'Tail', 'Both'].map((f, i) => `<option value="${i}"${i === e.head_or_tail ? ' selected' : ''}>${f}</option>`).join('')}</select></label></div>
@@ -1738,7 +1738,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             html += `<details class="emitter" data-name="cam:${esc(c.name)}"${state.openEmitters?.has('cam:' + c.name) ? ' open' : ''}><summary><b>${esc(c.name)}</b>${show.camera === ci ? ' <span class="dim">(looked through)</span>' : ''}</summary>
 <div class="row"><label>name <input type="text" data-cam="${esc(c.name)}" data-k="rename" value="${esc(c.name)}" title="(Enter)"></label></div>
 <div class="row">position ${v3('position')}</div><div class="row">target ${v3('target')}</div>
-<div class="row"><label>field of view <input type="number" step="1" data-cam="${esc(c.name)}" data-k="fov" value="${deg(c.fov)}" title="Degrees"></label>°</div>
+<div class="row"><label>field of view <input type="number" step="1" data-cam="${esc(c.name)}" data-k="fov" data-angle="deg half" value="${deg(c.fov)}"></label></div>
 <div class="row"><label>near <input type="number" step="1" data-cam="${esc(c.name)}" data-k="near" value="${c.near}"></label><label>far <input type="number" step="10" data-cam="${esc(c.name)}" data-k="far" value="${c.far}"></label></div>
 <div class="row"><button data-cam-look="${ci}" title="See through it (the view's camera menu)">Look through</button> <button data-cam-take="${esc(c.name)}" title="Its position and target the view's now">From the view</button> <button data-cam-copy="${esc(c.name)}">Copy</button> <button data-cam-del="${esc(c.name)}" title="Delete it"><i class="fa-solid fa-trash"></i></button></div></details>`
         })

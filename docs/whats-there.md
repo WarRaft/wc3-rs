@@ -19,6 +19,7 @@ or a chain changed: this file changes in the same commit.
 | Which project a command is about | `pickManifest` (`extension.js`) |
 | Frames to and from `wc3 server`, `editor`, `model` | `protocol.js` (`FrameReader`, `frameOf`, `partsOf`); Rust: `server/src/protocol.rs`. `wc3 rmbg` has its own, two-part |
 | A page's head, nonce, HTML escaping, tooltips, keys | `webview-kit.js`, in the page `webview/kit.js` (`esc`); on or off is a switch: every `input type=checkbox` is drawn as one by `webview/kit.css`, no page styles its own; `hex.js` and the previews' panel have no kit, so an `esc` of their own |
+| An angle to edit, anywhere | `angleInput` (`webview/kit.js`), or `data-angle="deg turn"` on an input: the value the file takes, the other unit under it, the dial, each following the others; the page listens to its own input only. A new angle field uses it, no dial of its own |
 | What a page waits for, said while it waits (the server's step, the seconds) | `saidWhileBusy`, `waitingPage` (`webview-kit.js`); in the page `{type: 'busy', text}` and `.kit-busy` |
 | A map without `war3map.wtg`: what's offered, the files begun and made, which root's triggers are the map's | `no-triggers.js` (`plan`, `begin`, `triggersOf`); a project of a map's folder, `project-new.js` (`fromFolder`) |
 | The game's files through the layers | `game.rs` (`Lookup`, `Game`); which extension a resource has, `wc3_build::resource` |

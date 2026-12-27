@@ -13,6 +13,11 @@
  *   its tooltip; not while typing in a field.
  * - **`onlySwitch`**: a list's filter to what's the map's own (or changed),
  *   the same wherever a list mixes it with the game's.
+ * - **Angles.** `angleInput(input, unit, kind)`, or `data-angle="deg turn"`
+ *   on an input: the same angle under it in the other unit, and a dial to
+ *   set it by the mouse; each follows the others, however one is changed.
+ *   The input is the page's still: it has the value the file takes, and
+ *   the page hears `input` (and `change` at the end), whatever was edited.
  * - **`esc`**: text in HTML (the extension's side: `webview-kit.js`).
  */
 ;(() => {
@@ -115,6 +120,195 @@
         })
     }
     Object.assign(window, {onlySwitch})
+
+    const el = (/** @type {string} */ tag, /** @type {string} */ className, /** @type {Node[]} */ ...inside) => {
+        const e = document.createElement(tag)
+        e.className = className
+        e.append(...inside)
+        return e
+    }
+    const FULL = 2 * Math.PI
+    /**
+     * The dial: a circle, a needle from its middle. `point(a)` turns the
+     * needle to `a` (radians, 0 to the right, up from there; null: none),
+     * `at(e)` is where the mouse is round it.
+     */
+    function angleDial() {
+        const needle = el('i', '')
+        const dial = el('span', 'kit-dial', needle)
+        dial.dataset.tip = 'Drag to turn (with Shift: by 15°)'
+        // (In a label: not its field's click.)
+        dial.onclick = e => e.preventDefault()
+        return Object.assign(dial, {
+            point: (/** @type {number | null} */ a) => {
+                needle.hidden = a === null || !Number.isFinite(a)
+                needle.style.transform = `rotate(${-(a ?? 0)}rad)`
+            },
+            at: (/** @type {MouseEvent} */ e) => {
+                const r = dial.getBoundingClientRect()
+                return Math.atan2(r.top + r.height / 2 - e.clientY, e.clientX - r.left - r.width / 2)
+            },
+        })
+    }
+
+    /**
+     * An angle's `input` with the other unit's under it, linked.
+     * @param {HTMLInputElement} input
+     * @param {'deg' | 'rad'} unit  what the input is in
+     * @param {boolean} [any]  below 0 it's no angle (any): the other's empty
+     */
+    function angleOther(input, unit, any) {
+        const other = Object.assign(document.createElement('input'), {type: 'number', step: unit === 'deg' ? '0.01' : '1'})
+        const digits = unit === 'deg' ? 1e4 : 100
+        const write = (/** @type {number} */ v, /** @type {number} */ d) => String(Math.round(v * d) / d)
+        const follow = () => {
+            if (document.activeElement === other) return
+            const v = input.value.trim() === '' ? NaN : Number(input.value)
+            other.value = Number.isFinite(v) && !(any && v < 0) ? write(unit === 'deg' ? v * Math.PI / 180 : v * 180 / Math.PI, digits) : ''
+        }
+        other.oninput = e => {
+            e.stopPropagation()
+            const v = Number(other.value)
+            if (other.value === '' || !Number.isFinite(v)) return
+            input.value = unit === 'deg' ? write(v * 180 / Math.PI, 100) : write(v * Math.PI / 180, 1e5)
+            input.dispatchEvent(new Event('input', {bubbles: true}))
+        }
+        other.onchange = e => {
+            e.stopPropagation()
+            input.dispatchEvent(new Event('change', {bubbles: true}))
+        }
+        other.onkeydown = e => {
+            if (e.key === 'Enter') input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}))
+        }
+        other.onblur = () => {
+            input.dispatchEvent(new FocusEvent('blur'))
+            follow()
+        }
+        /** @type {(() => void)[]} */
+        const heard = [follow]
+        const tell = () => heard.forEach(f => f())
+        input.addEventListener('input', tell)
+        // What the page writes in it, and whether it's off, too.
+        for (const key of /** @type {const} */ (['value', 'disabled'])) {
+            const own = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, key))
+            Object.defineProperty(input, key, {
+                configurable: true,
+                get() { return own.get?.call(this) },
+                set(v) {
+                    own.set?.call(this, v)
+                    if (key === 'disabled') other.disabled = !!v
+                    tell()
+                },
+            })
+        }
+        other.disabled = input.disabled
+        follow()
+        return {other, heard}
+    }
+
+    /**
+     * An angle's whole control round `input` (put where it was): the
+     * input, the other unit under it, the dial.
+     * @param {HTMLInputElement} input
+     * @param {'deg' | 'rad'} unit  what the input is in
+     * @param {'turn' | 'half' | 'free' | 'lean'} kind  what the dial gives:
+     *   0 to 360° (below 0: any, no needle), 0 to 180°, any number of turns
+     *   on from what it is, or a `maxPitch` or `maxRoll`: below 0 a turn of
+     *   its own, above 0 the most it leans with the ground
+     */
+    function angleInput(input, unit, kind) {
+        const dial = angleDial()
+        const mark = (/** @type {string} */ u) => el('span', 'kit-angle-unit', document.createTextNode(u === 'deg' ? '°' : 'rad'))
+        const box = el('span', 'kit-angle')
+        input.replaceWith(box)
+        const {other, heard} = angleOther(input, unit, kind === 'turn')
+        box.append(el('span', 'kit-angle-fields',
+            el('span', 'kit-angle-field', input, mark(unit)),
+            el('span', 'kit-angle-field', other, mark(unit === 'deg' ? 'rad' : 'deg'))), dial)
+        const per = unit === 'deg' ? 180 / Math.PI : 1
+        const now = () => input.value.trim() === '' ? NaN : Number(input.value) / per
+        const put = (/** @type {number} */ a) => {
+            const d = unit === 'deg' ? 100 : 1e5
+            input.value = String(Math.round(a * per * d) / d || 0)
+            input.dispatchEvent(new Event('input', {bubbles: true}))
+        }
+        const change = () => input.dispatchEvent(new Event('change', {bubbles: true}))
+        // A lean at 0 is neither: what the dial makes it, a turn unless said.
+        let leans = false
+        /** @type {HTMLButtonElement[]} */
+        let ways = []
+        if (kind === 'lean') {
+            ways = [['Turned', 'A turn of its own (a value below 0), whatever the ground'], ['With the ground', 'It leans as the ground does, at most so far (a value above 0)']].map(([text, more], i) => {
+                const b = /** @type {HTMLButtonElement} */ (el('button', '', document.createTextNode(text)))
+                b.type = 'button'
+                Object.assign(b.dataset, {tip: text, more})
+                b.onclick = e => {
+                    e.preventDefault()
+                    leans = !!i
+                    const a = now()
+                    if (a && a > 0 !== leans) {
+                        put(-a)
+                        change()
+                    } else show()
+                }
+                return b
+            })
+            box.append(el('span', 'kit-angle-ways', ...ways))
+        }
+        const show = () => {
+            const a = now()
+            if (a) leans = a > 0
+            dial.point(Number.isNaN(a) || (kind === 'turn' && a < 0) ? null : kind === 'lean' ? Math.abs(a) : a)
+            dial.classList.toggle('off', input.disabled)
+            ways.forEach((b, i) => {
+                b.classList.toggle('on', leans === !!i)
+                b.disabled = input.disabled
+            })
+        }
+        const turnTo = (/** @type {MouseEvent} */ e) => {
+            let a = dial.at(e)
+            const step = Math.PI / (e.shiftKey ? 12 : 180)
+            a = Math.round(a / step) * step
+            const round = ((a % FULL) + FULL) % FULL
+            const half = a >= 0 ? a : a < -Math.PI / 2 ? Math.PI : 0
+            const was = now() || 0
+            if (kind === 'turn') a = round
+            else if (kind === 'half') a = half
+            else if (kind === 'lean') a = leans ? half : -round
+            else a = was + ((((a - was) % FULL) + FULL + Math.PI) % FULL) - Math.PI
+            put(a)
+        }
+        dial.onpointerdown = e => {
+            if (e.button !== 0 || input.disabled) return
+            e.preventDefault()
+            box.classList.add('turning')
+            turnTo(e)
+            const end = () => {
+                window.removeEventListener('pointermove', turnTo)
+                window.removeEventListener('pointerup', end)
+                window.removeEventListener('pointercancel', end)
+                box.classList.remove('turning')
+                change()
+            }
+            window.addEventListener('pointermove', turnTo)
+            window.addEventListener('pointerup', end)
+            window.addEventListener('pointercancel', end)
+        }
+        heard.push(show)
+        show()
+        return box
+    }
+    Object.assign(window, {angleDial, angleOther, angleInput})
+    const adoptAngles = (/** @type {Document | Element} */ root) => [root, ...root.querySelectorAll('input[data-angle]')].forEach(i => {
+        if (!(i instanceof HTMLInputElement && i.dataset.angle)) return
+        const [unit, kind] = i.dataset.angle.split(' ')
+        i.removeAttribute('data-angle')
+        angleInput(i, /** @type {'deg'} */ (unit), /** @type {'turn'} */ (kind))
+    })
+    adoptAngles(document)
+    new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) adoptAngles(n)
+    }).observe(document, {childList: true, subtree: true})
 
     /** The key of a key press, as `data-hotkey` writes it. */
     const keyOf = (/** @type {KeyboardEvent} */ e) => {

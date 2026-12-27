@@ -722,6 +722,10 @@ button:hover {
     width: 5em;
 }
 
+.tools .camera-field .kit-angle {
+    width: 10.5em;
+}
+
 .tools .camera-field.sound-text {
     flex-direction: column;
     align-items: stretch;
@@ -1930,36 +1934,6 @@ kbd {
 .thing-popup-input input::-webkit-inner-spin-button {
     display: none;
 }
-/* The dial: a needle from the middle, where it faces. */
-.thing-popup-dial {
-    flex: none;
-    position: relative;
-    width: 34px;
-    height: 34px;
-    box-sizing: border-box;
-    border: 2px solid var(--vscode-descriptionForeground);
-    border-radius: 50%;
-    background: var(--vscode-input-background);
-    cursor: grab;
-    touch-action: none;
-}
-.thing-popup-dial:hover, .thing-popup-dial:active {
-    border-color: var(--vscode-focusBorder);
-}
-.thing-popup-dial:active {
-    cursor: grabbing;
-}
-.thing-popup-dial i {
-    position: absolute;
-    left: 50%;
-    top: calc(50% - 1px);
-    width: 13px;
-    height: 2px;
-    border-radius: 1px;
-    background: var(--vscode-focusBorder);
-    transform-origin: 0 50%;
-    pointer-events: none;
-}
 .thing-popup-choice {
     flex: 1;
     display: flex;
@@ -2346,4 +2320,16 @@ kbd {
 
 .variations button.variation.on {
     border-color: var(--vscode-focusBorder, var(--vscode-button-background));
+}
+
+/* The facing's two units, one over the other. */
+.thing-popup-angle {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.thing-popup-angle[hidden] {
+    display: none;
 }

@@ -1258,23 +1258,29 @@ pub fn turn(angle: f32, about_y: f32, about_x: f32) -> [[f32; 3]; 3] {
 }
 
 /// A thing's tilt, `[about y, about x]` in radians, by its type's
-/// `maxPitch` and `maxRoll` (a doodad's, a destructable's, a unit's): a
-/// value below 0 is a fixed turn, in radians (maps lay a wall down as a
-/// floor with `maxRoll=-180.64`: 3π/2 more 28 turns); above 0 the most it
-/// leans with the ground, in degrees, the ground's slope 32 units before
-/// and behind it (beside it for the roll). As Waric's
-/// `G_ApplyObjectTerrainTilt`, its fixed turn in radians.
+/// `maxPitch` and `maxRoll`: a value below 0 is a fixed turn (maps lay a
+/// wall down as a floor with `maxRoll=-180.64`: 3π/2 more 28 turns); above
+/// 0 the most it leans with the ground, the ground's slope 32 units before
+/// and behind it (beside it for the roll). A doodad's and a destructable's
+/// are in radians (the tables' 10 limits nothing), a unit's in degrees, and
+/// a unit with no `elevPts` doesn't lean: tried in 1.26a on a slope of 45°.
 fn tilt(types: &Types, draw: &Draw, kind: Kind, id: &str, [x, y]: [f32; 2], angle: f32) -> [f32; 2] {
-    let max_pitch = types.number(kind, id, "maxPitch").unwrap_or(0.0);
-    let max_roll = types.number(kind, id, "maxRoll").unwrap_or(0.0);
+    let unit = kind == Kind::Unit;
+    let leans = !unit || types.number(kind, id, "elevPts").is_some_and(|n| n > 0.0);
+    let max = |key: &str| match types.number(kind, id, key).unwrap_or(0.0) {
+        m if m > 0.0 && !leans => 0.0,
+        m if unit => m.to_radians(),
+        m => m,
+    };
+    let (max_pitch, max_roll) = (max("maxPitch"), max("maxRoll"));
     let (s, c) = angle.sin_cos();
-    // The ground's slope (degrees) along (dx, dy), 32 units each way.
+    // The ground's slope along (dx, dy), 32 units each way.
     let slope = |dx: f32, dy: f32| {
         let r = 32.0 / 128.0;
         let (h1, h2) = (terrain_at(draw, x - r * dx, y - r * dy), terrain_at(draw, x + r * dx, y + r * dy));
-        ((h2 - h1) * 128.0).atan2(64.0).to_degrees()
+        ((h2 - h1) * 128.0).atan2(64.0)
     };
-    let lean = |max: f32, dx: f32, dy: f32| slope(dx, dy).clamp(-max, max).to_radians();
+    let lean = |max: f32, dx: f32, dy: f32| slope(dx, dy).clamp(-max, max);
     let pitch = if max_pitch < 0.0 { max_pitch } else if max_pitch > 0.0 { lean(max_pitch, c, s) } else { 0.0 };
     let roll = if max_roll < 0.0 { -max_roll } else if max_roll > 0.0 { lean(max_roll, -s, c) } else { 0.0 };
     [-pitch, roll]

@@ -30,6 +30,9 @@ const EditorConstants = (() => {
         return x.length === y.length && x.every((v, i) => (v !== '' && y[i] !== '' && !isNaN(v) && !isNaN(y[i]) ? Math.abs(Number(v) - Number(y[i])) < 1e-6 : v.toLowerCase() === y[i].toLowerCase()))
     }
 
+    /** The constants that are angles, in degrees. */
+    const ANGLES = new Set(['BuildingAngle', 'RootAngle'])
+
     class Panel {
         /**
          * @param book 0 the gameplay constants, 1 the game interface (`constants::BOOKS`)
@@ -121,13 +124,22 @@ const EditorConstants = (() => {
             const changed = found.filter(f => !same(f.value, f.game))
             this.only.show(this.changedOnly, changed.length)
             const shown = this.changedOnly ? changed : found
-            this.body.replaceChildren(...shown.map(f => this.row(f)))
+            // An angle being set stays as it is: a drag of its dial goes on.
+            const held = /** @type {HTMLElement | null} */ (this.body.querySelector('.kit-angle.turning, .kit-angle:focus-within'))
+            const active = /** @type {HTMLElement} */ (document.activeElement)
+            this.body.replaceChildren(...shown.map(f => {
+                const row = this.row(f)
+                if (held && held.dataset.angleOf === f.id) row.querySelector('.kit-angle')?.replaceWith(held)
+                return row
+            }))
+            if (held?.contains(active)) active.focus({preventScroll: true})
         }
 
         /** A constant's row: its name, its value (a checkbox for a `bool`), ↺. */
         row(f) {
             const changed = !same(f.value, f.game)
             let input
+            let box
             if (f.ty === 'bool') {
                 input = el('input', {type: 'checkbox', checked: f.value === '1', disabled: !this.custom})
                 input.onchange = () => this.set(f.id, input.checked ? '1' : '0')
@@ -140,6 +152,11 @@ const EditorConstants = (() => {
                 }
             }
             input.dataset.field = f.id
+            // An angle (which way buildings face): the page's own control.
+            if (ANGLES.has(f.key)) {
+                box = angleInput(input, 'deg', 'turn')
+                box.dataset.angleOf = f.id
+            }
             // An icon's picture beside it, asked for once.
             let picture = el('span')
             if (f.ty === 'icon' && f.value.trim()) {
@@ -154,7 +171,7 @@ const EditorConstants = (() => {
                 }
             }
             const reset = el('button', {textContent: '↺', title: `The game's: ${f.game}`, disabled: !this.custom || !changed, onclick: () => this.set(f.id, f.game)})
-            return el('label', {className: changed ? 'info-field constant changed' : 'info-field constant', title: f.key}, el('span', {textContent: f.name}), picture, input, reset)
+            return el('label', {className: changed ? 'info-field constant changed' : 'info-field constant', title: f.key}, el('span', {textContent: f.name}), picture, box ?? input, reset)
         }
 
         /** A constant typed as its input would be: for the tests. */

@@ -229,10 +229,12 @@ has them.
   (`uani`) and the least besides: one `HumanTower.mdx` is the Scout, Guard,
   Cannon and Arcane Towers; a sea turtle isn't in its `Stand Swim`, a lumber
   mill not in its `Stand Work`.
-- **Tilt** (`placed::tilt`, as Waric's `G_ApplyObjectTerrainTilt`): `maxPitch`
-  and `maxRoll` below 0 a fixed turn in radians (`maxRoll=-180.64` is a wall
-  laid down as a floor, 3π/2), above 0 the most it leans with the ground,
-  degrees. Applied after the stretch; turned `Rz·Ry·Rx` (`placed::turn`, the
+- **Tilt** (`placed::tilt`): `maxPitch` and `maxRoll` below 0 are a fixed turn
+  (`maxRoll=-180.64` is a wall laid down as a floor, 3π/2), above 0 the most it
+  leans with the ground. A doodad's and a destructable's are in **radians**
+  whatever World Editor's names say, so the tables' 10 limits nothing; a unit's
+  in degrees, and a unit without `elevPts` doesn't lean (tried in 1.26a on a
+  slope of 45°: limits 10, 0.17, 1.5, 40, 20, -30). Applied after the stretch; turned `Rz·Ry·Rx` (`placed::turn`, the
   page's `placeTurn`, instance floats 16–17).
 - **Start locations** are WE's own model (`[WorldEditArt] StartLocation`,
   `placed::world_edit_art`) in the player's colour (HiveWE omits them); random
@@ -330,6 +332,9 @@ draw per emitter for all things.
   `shadowW` …) and items (`Units\MiscData.txt` `ItemShadow…`) have their picture
   itself on the ground. What's hidden (O, Ctrl+U) casts none; a dead
   destructable neither.
+- **Splats** under buildings (`uberSplat`, `Splats\UberSplatData.slk`; `shades.rs`):
+  a picture twice its `Scale` wide on the ground, lit as it, the shadows over
+  it. Shown and hidden with the units.
 - **Sky** (`sky.rs`, off at first, on in the game view): the model the map's
   script gives `SetSkyModel` (the first found in the code, `war3map.j`, the
   triggers; a build whose script is only `jvm` has none to find), read as the

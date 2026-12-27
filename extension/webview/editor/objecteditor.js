@@ -13,6 +13,20 @@ const EditorObjectEditor = (() => {
     const KINDS = ['Units', 'Items', 'Destructables', 'Doodads', 'Abilities', 'Buffs', 'Upgrades']
     /** The map's `assets.bni` as kinds: its models, its textures (the editor's `ASSET_MODELS`, `ASSET_TEXTURES`). */
     const ASSET_MODELS = 100, ASSET_TEXTURES = 101
+    /**
+     * The fields that are angles: the unit the game takes, what the dial
+     * gives. A doodad's and a destructable's lean is in radians, whatever
+     * "(degrees)" its name says; a unit's in degrees (tried in 1.26a on a
+     * slope of 45°).
+     */
+    const ANGLES = {
+        ...Object.fromEntries(['dmap', 'dmar', 'bmap', 'bmar'].map(f => [f, ['rad', 'lean']])),
+        umxp: ['deg', 'lean'],
+        umxr: ['deg', 'lean'],
+        dfxr: ['deg', 'turn'],
+        bfxr: ['deg', 'turn'],
+        uprw: ['deg', 'half'],
+    }
     /** The kinds' icons (Font Awesome's), in `KINDS`' order. */
     const KIND_ICONS = ['chess-rook', 'gem', 'tree', 'mountain-sun', 'wand-sparkles', 'hand-sparkles', 'angles-up']
     /**
@@ -516,6 +530,8 @@ const EditorObjectEditor = (() => {
                 clearTimeout(timer)
                 timer = setTimeout(() => send(input.value), 400)
             }
+            const angle = this.raw ? undefined : ANGLES[r.field]
+            if (angle) return angleInput(input, ...angle)
             const model = /^model/i.test(r.ty)
             const kinds = this.raw ? undefined : pickKinds(r.ty)
             const hint = this.raw ? '' : r.hint
@@ -664,7 +680,9 @@ const EditorObjectEditor = (() => {
             const own = f.id !== f.base ? ` · based on ${f.base}` : ''
             this.title.textContent = `${f.name} (${f.id})${own}${f.levels > 1 ? ` · ${f.levels} levels` : ''}`
             // A field being typed in keeps what's typed.
-            const focused = document.activeElement?.dataset?.key
+            const active = document.activeElement
+            const angle = this.table.querySelector('.kit-angle.turning') ?? active?.closest?.('.kit-angle')
+            const focused = angle?.dataset.key ?? active?.dataset?.key
             const rows = []
             let category = null
             for (const r of f.fields) {
@@ -692,7 +710,8 @@ const EditorObjectEditor = (() => {
             }
             this.table.replaceChildren(...rows)
             const keep = focused && this.table.querySelector(`[data-key="${CSS.escape(focused)}"]`)
-            keep?.focus()
+            if (angle && keep) active.focus()
+            else keep?.focus()
             this.report()
         }
 
