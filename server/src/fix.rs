@@ -407,7 +407,7 @@ pub fn actions(ws: &Workspace, id: &str, from: u32, to: u32) -> String {
         }
         Language::Zinc => other(zinc_rs::fix::actions(&doc.text, from, to)),
         Language::Lua => other(lua_rs::fix::actions(&doc.text, from, to)),
-        Language::AngelScript => other(as_rs::fix::actions_with_types(&doc.text, Some(&ws.as_types_seen()), from, to)),
+        Language::AngelScript => other(as_rs::fix::actions_with_types(&doc.text, Some(&ws.as_types_seen(id)), from, to)),
         _ => return "[]".into(),
     };
     let lines = doc.lines();

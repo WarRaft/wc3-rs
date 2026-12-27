@@ -396,3 +396,18 @@ fn cjass_features_used_while_off() {
     assert_eq!(d.iter().map(|d| (d.range.start.line, d.message.as_str())).collect::<Vec<_>>(), [(4, "cJass's increment (`++` and `--`) is off (cjass.increment=0): used 2 times, first here")], "{d:?}");
     assert_eq!(d[0].fix.as_ref().unwrap().edits[0].1, "// @cjass.increment=1\n");
 }
+
+#[test]
+fn angelscript_types_of_the_project_are_highlighted() {
+    let d = doc(Language::AngelScript, "ItemBase@ a = ItemBase();", None);
+    let types = std::collections::HashSet::from(["ItemBase".to_string()]);
+    let call = |as_types| {
+        let a = analyze_with(&d, None, true, None, None, &jass_rs::Around::new(), Seen { as_types, ..Seen::default() });
+        // (`ItemBase @ a = ItemBase`: each token's third number after its place.)
+        let types: Vec<u32> = a.tokens.chunks(5).map(|t| t[3]).collect();
+        (types[0], types[4])
+    };
+    let (ty, known) = call(Some(&types));
+    assert_eq!(ty, known);
+    assert_ne!(ty, call(None).1);
+}

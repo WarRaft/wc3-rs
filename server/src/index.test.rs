@@ -353,7 +353,7 @@ void main() {
 
 #[test]
 fn angelscript_classes_members_and_enums_cross_files() {
-    let (tmp, ws) = workspace("index-as", &[("unit.as", AS_UNIT), ("main.as", AS_MAIN)]);
+    let (tmp, ws) = workspace("index-as", &[("unit.as", AS_UNIT), ("main.as", &format!("{}#include \"unit.as\"\n", AS_MAIN))]);
     // `Unit` as a type in main.as → the class.
     let a = ask_in(&ws, &tmp, "main.as", QueryKind::Definition, 1, 5);
     assert_eq!(places(&a), vec![("unit.as".into(), 0, 6)]);
@@ -456,7 +456,7 @@ fn angelscript_hover_and_outline_show_the_namespace() {
 #[test]
 fn angelscript_namespaces_split_across_files_are_one() {
     let a = "namespace Game { void Start() { } }\n";
-    let b = "namespace Game { void Run() { Start(); } }\nvoid main() { Game::Start(); }\n";
+    let b = "namespace Game { void Run() { Start(); } }\nvoid main() { Game::Start(); }\n#include \"a.as\"\n";
     let (tmp, ws) = workspace("index-as-ns-files", &[("a.as", a), ("b.as", b)]);
     let r = ask_in(&ws, &tmp, "a.as", QueryKind::References, 0, 23);
     assert_eq!(places(&r), vec![("a.as".into(), 0, 22), ("b.as".into(), 0, 30), ("b.as".into(), 1, 20)]);
@@ -630,4 +630,73 @@ fn a_line_break_closes_by_the_files_blocks() {
     assert_eq!(close(&ws, "c.zn", 1), r#"{"at":null,"closer":"}","insert":null}"#);
     // Closed already: nothing.
     assert_eq!(close(&ws, "a.j", 0), "");
+}
+
+/// An AngelScript file sees its module: the script and all its includes
+/// reach, whoever includes it; no file no script of its includes.
+#[test]
+fn angelscript_files_are_linked_by_their_includes() {
+    let (tmp, ws) = workspace("index-as-modules", &[
+        ("war3map.as", "#include \"b.as\"\nnamespace X {\n#include \"c.as\"\n}\nvoid main() { InC(); Lone(); }\n"),
+        ("b.as", "void InB() { InC(); }\n"),
+        ("c.as", "void InC() { }\n"),
+        // In no script: a script of its own, c.as in both.
+        ("lone.as", "#include \"C.as\"\nvoid Lone() { InC(); InB(); }\n"),
+        ("round1.as", "#include \"round2.as\"\nvoid R1() { R2(); }\n"),
+        ("round2.as", "#include \"round1.as\"\nvoid R2() { R1(); }\n"),
+    ]);
+    let definition = |file: &str, line, col| places(&ask_in(&ws, &tmp, file, QueryKind::Definition, line, col));
+    // Neither includes the other; `c.as` in a namespace is outside of it.
+    assert_eq!(definition("b.as", 0, 14), vec![("c.as".into(), 0, 5)]);
+    assert_eq!(definition("war3map.as", 4, 15), vec![("c.as".into(), 0, 5)]);
+    assert_eq!(definition("war3map.as", 4, 23), vec![]);
+    assert_eq!(definition("lone.as", 1, 15), vec![("c.as".into(), 0, 5)]);
+    assert_eq!(definition("lone.as", 1, 22), vec![]);
+    assert_eq!(definition("round2.as", 1, 13), vec![("round1.as".into(), 1, 5)]);
+    assert_eq!(definition("round1.as", 1, 13), vec![("round2.as".into(), 1, 5)]);
+    // From one module, the uses in the other its declaration is in too.
+    let all = vec![("b.as".into(), 0, 13), ("c.as".into(), 0, 5), ("lone.as".into(), 1, 14), ("war3map.as".into(), 4, 14)];
+    assert_eq!(places(&ask_in(&ws, &tmp, "lone.as", QueryKind::References, 1, 15)), all);
+}
+
+/// `using namespace`: for the namespace it's in, in all the module's files,
+/// before it too; in a function its block's.
+#[test]
+fn angelscript_using_namespace_shows_names() {
+    let (tmp, ws) = workspace("index-as-using", &[
+        ("war3map.as", "#include \"n.as\"\n#include \"u.as\"\nvoid main() { h(); ::h(); }\nnamespace P {\n  void g() { deep(); }\n  using namespace N::M;\n}\nvoid o() { deep(); }\nvoid i() {\n  using namespace N::M;\n  deep();\n}\n"),
+        ("n.as", "namespace N {\n  void h() { }\n  namespace M { void deep() { } }\n}\n"),
+        ("u.as", "using namespace N;\n"),
+    ]);
+    let definition = |file: &str, line, col| places(&ask_in(&ws, &tmp, file, QueryKind::Definition, line, col));
+    let (h, deep) = (vec![("n.as".into(), 1, 7)], vec![("n.as".into(), 2, 21)]);
+    assert_eq!(definition("war3map.as", 2, 14), h);
+    assert_eq!(definition("war3map.as", 2, 21), vec![]);
+    assert_eq!(definition("war3map.as", 4, 14), deep);
+    assert_eq!(definition("war3map.as", 7, 12), vec![]);
+    assert_eq!(definition("war3map.as", 10, 3), deep);
+    // The namespace it names.
+    assert_eq!(definition("u.as", 0, 16), vec![("n.as".into(), 0, 10)]);
+    assert_eq!(places(&ask_in(&ws, &tmp, "n.as", QueryKind::References, 1, 8)), vec![("n.as".into(), 1, 7), ("war3map.as".into(), 2, 14)]);
+}
+
+/// `Jass::X`, or `X` where `using namespace Jass` is: the native of
+/// `common.j`, from JASS too; the script's own `X` another.
+#[test]
+fn angelscript_natives_are_in_jass() {
+    let (tmp, ws) = workspace("index-as-natives", &[
+        ("common.j", "type timer extends handle\nnative CreateTimer takes nothing returns timer\nnative Sin takes real r returns real\n"),
+        ("a.j", "function A takes nothing returns nothing\n    call CreateTimer()\nendfunction\n"),
+        ("war3map.as", "#include \"b.as\"\nfloat Sin(float r) { return r; }\nvoid main() { timer t = Jass::CreateTimer(); Sin(1); Jass::Sin(1); }\n"),
+        ("b.as", "namespace P { using namespace Jass; void f() { CreateTimer(); } }\n"),
+    ]);
+    let definition = |file: &str, line, col| places(&ask_in(&ws, &tmp, file, QueryKind::Definition, line, col));
+    let native = vec![("common.j".into(), 1, 7)];
+    assert_eq!(definition("war3map.as", 2, 32), native);
+    assert_eq!(definition("b.as", 0, 49), native);
+    assert_eq!(definition("war3map.as", 2, 15), vec![("common.j".into(), 0, 5)]);
+    assert_eq!(definition("war3map.as", 2, 46), vec![("war3map.as".into(), 1, 6)]);
+    assert_eq!(definition("war3map.as", 2, 60), vec![("common.j".into(), 2, 7)]);
+    let uses = vec![("a.j".into(), 1, 9), ("b.as".into(), 0, 47), ("common.j".into(), 1, 7), ("war3map.as".into(), 2, 30)];
+    assert_eq!(places(&ask_in(&ws, &tmp, "a.j", QueryKind::References, 1, 10)), uses);
 }

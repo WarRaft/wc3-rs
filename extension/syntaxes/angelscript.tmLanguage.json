@@ -59,6 +59,20 @@
         "declaration": {
             "patterns": [
                 {
+                    "begin": "\\b(class|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)(?!:)",
+                    "beginCaptures": {
+                        "1": { "name": "storage.type.angelscript" },
+                        "2": { "name": "entity.name.type.angelscript" },
+                        "3": { "name": "keyword.operator.angelscript" }
+                    },
+                    "end": "(?=[{;])",
+                    "patterns": [
+                        { "include": "#comment" },
+                        { "name": "keyword.operator.scope.angelscript", "match": "::" },
+                        { "name": "entity.other.inherited-class.angelscript", "match": "[A-Za-z_][A-Za-z0-9_]*" }
+                    ]
+                },
+                {
                     "match": "\\b(class|interface|enum|namespace)\\s+([A-Za-z_][A-Za-z0-9_]*)",
                     "captures": {
                         "1": { "name": "storage.type.angelscript" },

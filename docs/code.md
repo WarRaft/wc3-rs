@@ -25,7 +25,8 @@ apart from code's names). BNI has none.
   the type a use is on (a local's, parameter's, global's, field's, `this`)
   and by name after a call; AngelScript's implicit `this`; AngelScript
   namespaces looked up as AngelScript does (from the use's namespace
-  outwards; `::X::C` exact; `Color::Red` and `Red` the same); everything
+  outwards, `using namespace` too; `::X::C` exact; `Color::Red` and `Red` the
+  same) among the files its `#include`s link ([languages](languages.md)); everything
   else project-wide across languages (so F12 on `CreateTimer` from JASS,
   Zinc or Lua reaches `common.j`'s `native`).
 - **vJASS:** a `public` name is one symbol however spelled (`Lib_name`

@@ -865,8 +865,35 @@ pub fn at<'a>(ws: &'a Workspace, id: &str, pos: Position) -> Option<&'a Occurren
 }
 
 /// Every occurrence of `target`'s symbol that `id` sees (see
-/// `Workspace::scope`), sorted by file and position.
+/// `Workspace::scope`), sorted by file and position. Declared in another
+/// AngelScript file: what that one sees too (it may be in modules `id`
+/// isn't in: a file two scripts include).
 pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(&'a str, &'a Document, &'a Occurrence)> {
+    let mut found = matches_seen(ws, id, target);
+    if ws.file(id).is_some_and(|(d, _)| d.language == crate::document::Language::AngelScript) && !matches!(target.scope, Scope::Local(_)) {
+        let mut asked: HashSet<&str> = HashSet::from([id]);
+        let declared: Vec<(&str, &Occurrence)> = found.iter().filter(|(fid, d, o)| o.declaration && d.language == crate::document::Language::AngelScript && !ws.is_game(fid)).map(|(fid, _, o)| (*fid, *o)).collect();
+        for (fid, o) in declared {
+            if asked.insert(fid) {
+                found.extend(matches_seen(ws, fid, o));
+            }
+        }
+        found.sort_by_key(|(id, _, o)| (*id, o.line, o.col));
+        found.dedup_by_key(|(id, _, o)| (*id, o.line, o.col));
+    }
+    found
+}
+
+/// The namespace AngelScript has JASS's natives and their constants in.
+const JASS: &str = "Jass";
+
+/// Is the file the natives' (`common.j`, `common.ai`)?
+fn is_natives(id: &str) -> bool {
+    use crate::game::Script;
+    matches!(Script::of(std::path::Path::new(id)), Some(Script::Common | Script::Ai))
+}
+
+fn matches_seen<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(&'a str, &'a Document, &'a Occurrence)> {
     let mut found: Vec<(&str, &Document, &Occurrence)> = match target.scope {
         Scope::Local(_) => ws
             .file(id)
@@ -908,12 +935,32 @@ pub fn matches<'a>(ws: &'a Workspace, id: &'a str, target: &Occurrence) -> Vec<(
                 .filter(|o| o.declaration && o.same_symbol(target))
                 .map(|o| o.namespace.as_str())
                 .collect();
-            let declares = |ns: &str| declared.contains(ns);
-            let namespace = target.resolve(declares);
-            ws.scope(id)
-                .flat_map(|(id, doc, symbols)| symbols.iter().map(move |o| (id, doc, o)))
-                .filter(|(_, _, o)| o.same_symbol(target) && o.resolve(declares) == namespace)
-                .collect()
+            // A native in AngelScript: `Jass::X` (its types global), where
+            // JASS has the name global.
+            let native = !declared.contains(JASS) && ws.scope(id).any(|(fid, _, symbols)| is_natives(fid) && symbols.iter().any(|o| o.declaration && o.kind != SymbolKind::Type && o.same_symbol(target)));
+            // (Global too: an AngelScript file's own of the name.)
+            let own = native && ws.scope(id).any(|(_, doc, symbols)| doc.language == crate::document::Language::AngelScript && symbols.iter().any(|o| o.declaration && o.namespace.is_empty() && o.same_symbol(target)));
+            let resolve = |doc: &Document, o: &Occurrence, shown: &dyn Fn(&str, usize) -> Vec<String>| {
+                let is_as = doc.language == crate::document::Language::AngelScript;
+                if native && !is_as {
+                    return JASS.to_string();
+                }
+                let found = o.resolve_with(|ns| if native && ns.is_empty() { own } else { declared.contains(ns) || (native && ns == JASS) }, |ns| shown(ns, o.line));
+                // (Written without `Jass::`: an error, the native meant.)
+                if native && !own && found.is_empty() { JASS.to_string() } else { found }
+            };
+            let Some((doc, _)) = ws.file(id) else { return Vec::new() };
+            let namespace = resolve(doc, target, &ws.shown_namespaces(id));
+            let mut found = Vec::new();
+            for (id, doc, symbols) in ws.scope(id) {
+                let mut same = symbols.iter().filter(|o| o.same_symbol(target)).peekable();
+                if same.peek().is_none() {
+                    continue;
+                }
+                let shown = ws.shown_namespaces(id);
+                found.extend(same.filter(|o| resolve(doc, o, &shown) == namespace).map(|o| (id, doc, o)));
+            }
+            found
         }
     };
     found.sort_by_key(|(id, _, o)| (*id, o.line, o.col));

@@ -128,6 +128,10 @@ struct Entry {
     /// An AngelScript file's types (`as_rs::declared_types`), when it was
     /// last read: its map's other files read again when they change.
     declared_types: Vec<String>,
+    /// What it includes and the namespaces it shows (`as_rs::includes`,
+    /// `usings`), read with them.
+    includes: Vec<String>,
+    usings: Vec<as_rs::Using>,
     /// The map (an archive) it's inside.
     map: Option<PathBuf>,
 }
@@ -151,6 +155,8 @@ impl Entry {
             expansion: None,
             compiler: Vec::new(),
             declared_types: Vec::new(),
+            includes: Vec::new(),
+            usings: Vec::new(),
             declarations: None,
             parsed: None,
             facts: Default::default(),
@@ -313,10 +319,33 @@ pub struct Workspace {
     /// The types of the natives last read for AngelScript, by their texts'
     /// hash (`as_types`).
     as_host_types: Option<(u64, Arc<Vec<String>>)>,
+    /// The AngelScript files' modules (`link_angelscript`).
+    as_modules: Modules,
     /// AngelScript's compiler, a worker per map (`as_worker`).
     as_workers: crate::as_worker::Workers,
     /// Files whose compiler's problems changed since they were reported.
     republish: HashSet<String>,
+}
+
+/// AngelScript's modules: a script and all its `#include`s reach, each a
+/// section of one program, seeing every other wherever it's included. A
+/// file no script includes is a script of its own.
+#[derive(Default)]
+struct Modules {
+    /// Of what they were made: each file, its settings, what it includes.
+    made_of: u64,
+    /// Each file's modules, by number, in order.
+    of: HashMap<String, Vec<usize>>,
+}
+
+impl Modules {
+    /// Are the two files in one module? (A file not read yet: with any.)
+    fn together(&self, a: &str, b: &str) -> bool {
+        match (self.of.get(a), self.of.get(b)) {
+            (Some(x), Some(y)) => a == b || x.iter().any(|m| y.contains(m)),
+            _ => true,
+        }
+    }
 }
 
 /// A map's triggers read from its `war3map.wtg`, and the names (the
@@ -1176,6 +1205,8 @@ impl Workspace {
         for id in ids {
             let Some(e) = self.files.get_mut(id).filter(|e| !e.game && e.doc.language == Language::AngelScript) else { continue };
             let declared = as_rs::declared_types(&e.doc.text);
+            e.includes = as_rs::includes(&e.doc.text).into_iter().map(|(name, _)| name).collect();
+            e.usings = as_rs::usings(&e.doc.text);
             if e.declared_types != declared {
                 e.declared_types = declared;
                 if let Some(p) = e.doc.path.clone() {
@@ -1183,69 +1214,151 @@ impl Workspace {
                 }
             }
         }
+        let moved = self.link_angelscript();
         let maps: Vec<crate::game::Lookup> = maps.iter().map(|p| self.lookup(p)).filter(|l| *l != crate::game::Lookup::default()).collect();
         if maps.is_empty() {
-            return Vec::new();
+            return moved;
         }
         let others: Vec<(String, PathBuf)> = self.files.iter().filter(|(id, e)| !e.game && e.doc.language == Language::AngelScript && !ids.contains(id)).filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?))).collect();
-        others.into_iter().filter(|(_, p)| maps.contains(&self.lookup(p))).map(|(id, _)| id).collect()
+        others.into_iter().filter(|(id, p)| moved.contains(id) || maps.contains(&self.lookup(p))).map(|(id, _)| id).collect()
+    }
+
+    /// The AngelScript files put in their modules again ([`Modules`]) when
+    /// what one includes, its settings or the files themselves changed: the
+    /// files now in others than before.
+    fn link_angelscript(&mut self) -> Vec<String> {
+        let mut files: Vec<(String, PathBuf)> = self.files.iter().filter(|(_, e)| !e.game && e.doc.language == Language::AngelScript).filter_map(|(id, e)| Some((id.clone(), e.doc.path.clone()?))).collect();
+        files.sort();
+        let settings: Vec<Option<Arc<Project>>> = files.iter().map(|(_, p)| self.settings_for(p)).collect();
+        let made_of = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for ((id, _), s) in files.iter().zip(&settings) {
+                (id, &self.files[id].includes, s.as_ref().map(|s| Arc::as_ptr(s) as usize)).hash(&mut h);
+            }
+            h.finish()
+        };
+        if self.as_modules.made_of == made_of {
+            return Vec::new();
+        }
+        let at: HashMap<String, usize> = files.iter().enumerate().map(|(i, (id, _))| (id.to_lowercase(), i)).collect();
+        let includes: Vec<Vec<usize>> = files
+            .iter()
+            .zip(&settings)
+            .map(|((id, _), s)| self.files[id].includes.iter().filter_map(|i| at.get(&self.as_included_by(id, i, s.as_deref())?.to_lowercase()).copied()).collect())
+            .collect();
+        let mut included = vec![false; files.len()];
+        for (i, to) in includes.iter().enumerate() {
+            to.iter().filter(|t| **t != i).for_each(|t| included[*t] = true);
+        }
+        // The scripts: what the game begins at, and what nothing includes;
+        // then the first of each circle none of them reaches.
+        let script = |i: usize| files[i].1.file_name().is_some_and(|n| n.eq_ignore_ascii_case("war3map.as"));
+        let (first, rest): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| script(i) || !included[i]);
+        let mut of: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
+        for (n, &root) in first.iter().chain(&rest).enumerate() {
+            if n >= first.len() && !of[root].is_empty() {
+                continue;
+            }
+            let mut left = vec![root];
+            while let Some(i) = left.pop() {
+                if of[i].last() != Some(&n) {
+                    of[i].push(n);
+                    left.extend(&includes[i]);
+                }
+            }
+        }
+        let of: HashMap<String, Vec<usize>> = files.into_iter().map(|(id, _)| id).zip(of).collect();
+        // Which files each sees: a number alone says nothing (they shift).
+        let groups = |of: &HashMap<String, Vec<usize>>| {
+            let mut by: HashMap<usize, Vec<String>> = HashMap::new();
+            for (id, ms) in of {
+                ms.iter().for_each(|m| by.entry(*m).or_default().push(id.clone()));
+            }
+            by.values_mut().for_each(|v| v.sort());
+            by
+        };
+        let (was, now) = (groups(&self.as_modules.of), groups(&of));
+        let seen = |of: &HashMap<String, Vec<usize>>, by: &HashMap<usize, Vec<String>>, id: &str| -> Vec<Vec<String>> {
+            let mut v: Vec<Vec<String>> = of.get(id).into_iter().flatten().map(|m| by[m].clone()).collect();
+            v.sort();
+            v
+        };
+        let moved = of.keys().filter(|id| seen(&of, &now, id) != seen(&self.as_modules.of, &was, id)).cloned().collect();
+        self.as_modules = Modules { made_of, of };
+        moved
+    }
+
+    /// The namespaces `ns` shows to the AngelScript file `id` at `line`
+    /// (`using namespace`): what its module's files say in `ns`, and its own
+    /// function around the line.
+    pub fn shown_namespaces<'a>(&'a self, id: &'a str) -> impl Fn(&str, usize) -> Vec<String> + 'a {
+        let is_as = |e: &Entry| e.doc.language == Language::AngelScript;
+        let all: Vec<(&str, &as_rs::Using)> = match self.files.get(id).filter(|e| is_as(e)) {
+            None => Vec::new(),
+            Some(_) => self.files.iter().filter(|(fid, e)| is_as(e) && !e.usings.is_empty() && self.as_modules.together(id, fid)).flat_map(|(fid, e)| e.usings.iter().map(|u| (fid.as_str(), u))).collect(),
+        };
+        move |ns, line| {
+            all.iter()
+                .filter(|(fid, u)| u.namespace == ns && u.within.is_none_or(|(a, b)| *fid == id && a <= line && line <= b))
+                .map(|(_, u)| u.target.clone())
+                .collect()
+        }
     }
 
     /// The types AngelScript's parser knows in the AngelScript files of
     /// `ids`, by file (those of a map: its natives' types and its add-ons'
     /// (`as_cpp::wc3::types`, kept while the natives stay the same), the
-    /// types its AngelScript files declare): as-rs asks them where
+    /// types its module's files declare): as-rs asks them where
     /// AngelScript's parser does.
-    /// The AngelScript types known without reading the game again: the
-    /// host's last read (`as_types`') and those every AngelScript file
-    /// here declares. For what reads one file now (its quick fixes).
-    pub fn as_types_seen(&self) -> HashSet<String> {
-        let mut types: HashSet<String> = self.as_host_types.as_ref().map(|(_, t)| t.iter().cloned().collect()).unwrap_or_default();
-        for e in self.files.values().filter(|e| !e.game && e.doc.language == Language::AngelScript) {
-            types.extend(as_rs::declared_types(&e.doc.text));
-        }
-        types
-    }
-
     fn as_types(&mut self, ids: &[String]) -> HashMap<String, Arc<HashSet<String>>> {
         let mut out = HashMap::new();
-        let mut by_map: HashMap<crate::game::Lookup, Arc<HashSet<String>>> = HashMap::new();
+        let mut by_map: HashMap<(crate::game::Lookup, Vec<usize>), Arc<HashSet<String>>> = HashMap::new();
         for id in ids {
             let Some(path) = self.files.get(id).filter(|e| !e.game && e.doc.language == Language::AngelScript).and_then(|e| e.doc.path.clone()) else { continue };
             let lookup = self.lookup(&path);
             if lookup == crate::game::Lookup::default() {
                 continue;
             }
-            if !by_map.contains_key(&lookup) {
+            let key = (lookup.clone(), self.as_modules.of.get(id).cloned().unwrap_or_default());
+            if !by_map.contains_key(&key) {
                 let read = self.as_reader(&lookup);
                 let natives = self.as_natives(&path, &read);
-                let key = {
+                let hash = {
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     natives.hash(&mut h);
                     h.finish()
                 };
                 let host = match &self.as_host_types {
-                    Some((k, t)) if *k == key => t.clone(),
+                    Some((k, t)) if *k == hash => t.clone(),
                     _ => {
                         let files: Vec<(&str, &str)> = natives.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
                         let t = Arc::new(as_cpp::wc3::types(&files));
-                        self.as_host_types = Some((key, t.clone()));
+                        self.as_host_types = Some((hash, t.clone()));
                         t
                     }
                 };
                 let mut types: HashSet<String> = host.iter().cloned().collect();
-                let mine: Vec<(PathBuf, String)> = self.files.values().filter(|e| !e.game && e.doc.language == Language::AngelScript).filter_map(|e| Some((e.doc.path.clone()?, e.doc.text.clone()))).collect();
-                for (p, text) in mine {
-                    if self.lookup(&p) == lookup {
-                        types.extend(as_rs::declared_types(&text));
-                    }
-                }
-                by_map.insert(lookup.clone(), Arc::new(types));
+                types.extend(self.module_types(id));
+                by_map.insert(key.clone(), Arc::new(types));
             }
-            out.insert(id.clone(), by_map[&lookup].clone());
+            out.insert(id.clone(), by_map[&key].clone());
         }
         out
+    }
+
+    /// The types the files of `id`'s module declare.
+    fn module_types(&self, id: &str) -> impl Iterator<Item = String> {
+        self.files.iter().filter(|(fid, e)| !e.game && e.doc.language == Language::AngelScript && self.as_modules.together(id, fid)).flat_map(|(_, e)| e.declared_types.iter().cloned())
+    }
+
+    /// The AngelScript types `id` knows, without reading the game again: the
+    /// host's last read (`as_types`') and its module's. For what reads one
+    /// file now (its quick fixes).
+    pub fn as_types_seen(&self, id: &str) -> HashSet<String> {
+        let host = self.as_host_types.iter().flat_map(|(_, t)| t.iter().cloned());
+        host.chain(self.module_types(id)).collect()
     }
 
     /// The problems the bodies of the textmacros file `id` declares cause
@@ -1896,11 +2009,15 @@ impl Workspace {
     /// it, else from the map's root (`angelscript::include_places`), in its
     /// map or folder, the project's sources or another of its roots. Its id.
     pub fn as_included(&self, id: &str, include: &str) -> Option<String> {
+        self.as_included_by(id, include, self.files.get(id)?.settings.as_deref())
+    }
+
+    /// The same with its project's settings given (before it's analyzed).
+    fn as_included_by(&self, id: &str, include: &str, project: Option<&Project>) -> Option<String> {
         let entry = self.files.get(id)?;
         let path = entry.doc.path.as_deref()?;
         let there = |p: &Path| self.files.contains_key(&path_id(p)) || p.is_file() || crate::map::bytes(p).is_some();
         let include = crate::angelscript::include_name(include).replace('\\', "/");
-        let project = entry.settings.as_deref();
         // The map a file is inside of, then the project's roots.
         let map = path.ancestors().skip(1).find(|a| a.is_file());
         // (A map no project takes in: its own files alone.)
@@ -2182,7 +2299,8 @@ impl Workspace {
     /// ([`Workspace::apart`]), that map's alone, and no other file sees it.
     /// An AI script runs on its own, so among the
     /// project's files it sees only itself, and the other files don't see
-    /// it.
+    /// it. Of the AngelScript files, an AngelScript file sees its module's
+    /// ([`Modules`]).
     pub fn scope<'a>(&'a self, id: &str) -> impl Iterator<Item = (&'a str, &'a Document, &'a [Occurrence])> + 'a {
         self.scope_of(id, |_, _| true)
     }
@@ -2207,7 +2325,12 @@ impl Workspace {
         let me_strict = me.is_some_and(|e| e.strict);
         let me_rank = self.strict_rank(id);
         let my_map = me.and_then(|e| self.apart_of(e));
+        let is_as = |e: &Entry| e.doc.language == Language::AngelScript;
+        let me_as = me.is_some_and(is_as);
         let shares = move |fid: &str| {
+            if me_as && self.files.get(fid).is_some_and(is_as) && !self.as_modules.together(&me_id, fid) {
+                return false;
+            }
             // A map apart: its files, itself alone.
             if self.files.get(fid).and_then(|e| self.apart_of(e)) != my_map {
                 return false;

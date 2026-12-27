@@ -137,6 +137,20 @@ unsaved text too: problems in each file (rule `as-compiler`). Code:
   their files stay the same (~0.2 s for UjAPI's 3900); killed and restarted
   when a newer text comes; a crash said in `war3map.as`; results come as an
   event, the server not kept waiting.
+- **Linked by its includes, not gathered** (`workspace::Modules`; held against
+  UjAPI's parser): a script (`war3map.as`, or a file nothing includes) and all
+  its `#include`s reach are one module, each file seeing every other whoever
+  includes it; what no `#include` reaches isn't seen. Names, references, rename,
+  completion and the types as-rs is told go by the module; a rename from a file
+  of two modules changes both. An included file's names are global wherever the
+  `#include` stands: one in a function is an error, in a namespace or a class
+  a hint (rule `include-place`, `[lint]` switches it).
+- **`using namespace N`** acts for the namespace it's written in, in the whole
+  module, before its line too, in the nested ones, and through another's
+  `using`; `N` is read from the global one; not through a qualifier (`P::h`,
+  `::h`); in a function, its block alone (`as_rs::usings`,
+  `Workspace::shown_namespaces`, `Occurrence::resolve_with`).
+- **`common.j`'s natives** are `Jass::X` there, their types global.
 - **An `#include`** is the map's file beside the one it's in (`..` a folder
   up), else from the map's root (`angelscript::include_places`; the map's files
   are the roots' and the sources', [build](build.md)): AngelScript.dll has the

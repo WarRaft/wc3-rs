@@ -565,7 +565,7 @@ fn diagnostics_found(doc: &Document, project: Option<&Project>, objects: Option<
             Some(types) => as_rs::parse_with_types(text, types),
             None => as_rs::parse(text),
         }
-        .map(|s| as_rs::lint(&s)),
+        .map(|s| [as_rs::lint(&s), as_rs::include_places(text)].concat()),
         Language::Bni => return (bni(doc, project, objects, &out), Vec::new()),
         Language::Slk => return (slk(doc, project, &out), Vec::new()),
         Language::Wts => return (wts(project, &out), Vec::new()),
@@ -1027,7 +1027,7 @@ pub fn analyze_with(doc: &Document, project: Option<&Project>, highlight: bool, 
             (tokens, symbols)
         }
         Language::AngelScript => {
-            let (tokens, symbols) = as_rs::semantic_tokens_and_symbols(text);
+            let (tokens, symbols) = as_rs::semantic_tokens_and_symbols_with(text, as_types);
             let tokens = if highlight { with_settings(game_library(tokens, text, natives), text, doc.language) } else { Vec::new() };
             (tokens, symbols)
         }
