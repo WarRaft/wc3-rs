@@ -245,16 +245,16 @@ const EditorHandles = (() => {
     }
 
     class Handles {
-        /** @param {HTMLElement} stage what the view's in; `project` a point's place on the screen (pixels of the view, null behind it) */
-        constructor(stage, project) {
+        /** @param {HTMLElement} view the map's canvas: drawn right over it, under every window beside it; `project` a point's place on the screen (pixels of the view, null behind it) */
+        constructor(view, project) {
             this.project = project
             const make = (tag, className, into) => {
                 const e = document.createElementNS(SVG, tag)
                 e.setAttribute('class', className)
-                into.append(e)
+                into?.append(e)
                 return e
             }
-            this.svg = make('svg', 'handles', stage)
+            this.svg = make('svg', 'handles')
             this.svg.setAttribute('hidden', '')
             this.ring = make('path', 'handle-ring', this.svg)
             this.lines = make('path', 'handle-box', this.svg)
@@ -273,7 +273,7 @@ const EditorHandles = (() => {
             this.label = document.createElement('div')
             this.label.className = 'handle-label'
             this.label.hidden = true
-            stage.append(this.label)
+            view.after(this.svg, this.label)
             this.box = null
             this.hot = ''
             this.drawn = ''

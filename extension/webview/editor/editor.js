@@ -2354,7 +2354,7 @@
     // is (with Alt both, from its middle), a corner all three ways, the top
     // its height, the ring turns it; with Shift by steps, a side to the edges
     // of its neighbours. One undo a pull.
-    const handles = new EditorHandles.Handles(canvas.parentElement, p => onScreen(p))
+    const handles = new EditorHandles.Handles(canvas, p => onScreen(p))
     /** The handle being pulled: `start` (`EditorHandles.pulled`'s), the thing, where from, the last mouse. */
     let pull = null
     /** The frame round several things: worked out again when they or where they stand change. */
