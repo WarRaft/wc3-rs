@@ -157,6 +157,8 @@ pub struct Session {
     footprints_stale: bool,
     /// The special doodads' shapes read (`crate::specials`).
     special_shapes: crate::specials::Shapes,
+    /// The shadows of what's placed.
+    shades: crate::shades::Shades,
     /// A doodad's drag: which, how far over what it lay on it was.
     thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
@@ -374,6 +376,7 @@ impl Session {
             place_stroke: None,
             footprints_stale: false,
             special_shapes: Default::default(),
+            shades: Default::default(),
             thing_drag: None,
             constants: [None, None],
         };
@@ -631,6 +634,7 @@ impl Session {
         // All of it again: the page (re)loaded.
         self.enums_sent = false;
         self.objects = None;
+        self.shades = Default::default();
         self.sent = None;
         let objects_msg = self.place_objects();
         let objects = self.objects.as_ref().unwrap();
@@ -936,6 +940,8 @@ impl Session {
         let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
         let objects = self.objects.as_ref().expect("placed");
         out.push(ServerMsg::Instances(objects.models.iter().map(|m| m.instances.clone()).collect()));
+        let types = self.types.as_ref().expect("loaded just now");
+        out.extend(self.shades.msg(&self.game, &self.terrain, types, &self.placed).map(ServerMsg::Shades));
         out.push(self.groups_msg());
         out
     }

@@ -40,6 +40,7 @@ const EditorProtocol = (() => {
         RELOAD: 16,
         LIGHT: 145,
         SKY: 173,
+        SHADES: 174,
         MAP_ASK: 19,
         RESIZE: 20,
         TILES: 21,
@@ -780,6 +781,12 @@ const EditorProtocol = (() => {
             case KIND.FOOTPRINTS: {
                 const grid = r => ({width: r.u32(), height: r.u32(), data: r.bytes()})
                 return {kind: 'footprints', pathing: grid(r), destructables: grid(r)}
+            }
+            case KIND.SHADES: {
+                const cells = {width: r.u32(), height: r.u32(), data: r.bytes()}
+                const rgba = () => [r.u8(), r.u8(), r.u8(), r.u8()]
+                const fog = Array.from({length: 256}, rgba)
+                return {kind: 'shades', cells, fog, color: rgba(), images: r.f32s(), size: r.u32(), count: r.u32(), rgba: r.bytes()}
             }
             case KIND.SPOT:
                 return {kind: 'spot', x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32(), cells: r.bytes(), why: r.string()}

@@ -511,6 +511,7 @@
         // (The destructables' pathing is the pathing's: shown with it, hidden ones' too.)
         const shown = seen()
         if (terrain) terrain.show = {pathing: shown.pathing, regions: shown.regions, destructables: true}
+        terrain?.castShadows(!!shown.destructableModels, !!shown.units)
         if (objects) {
             if (objects.setHidden(15 & ~shownKinds())) setLamps()
             reportDrawn()
@@ -3792,6 +3793,8 @@
                     },
                 }))
             }
+        } else if (msg.kind === 'shades' && terrain) {
+            terrain.setShades(msg)
         } else if (msg.kind === 'footprints' && terrain) {
             lastPathing = msg.pathing
             terrain.setFootprints(msg)

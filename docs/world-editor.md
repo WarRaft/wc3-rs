@@ -321,7 +321,15 @@ draw per emitter for all things.
   BGR). A zero-length global sequence doesn't move a track (the game's reading;
   HiveWE's differs). `LITE` of 1800 is read (Reforged's models). The page picks
   the time: noon, the slider, or Day cycle (8 minutes a day as the game).
-- **Shadows** (`war3map.shd`) are laid on ground and cliffs.
+- **Shadows** as the game's (`shades.rs`, `terrain.js`): the shadow map (four
+  cells a tile) is `war3map.shd`'s cells and, over them, the pictures of
+  `ReplaceableTextures\Shadows` that buildings (`buildingShadow`) and
+  destructables (`shadow`) stamp on it, a pixel a cell; the more on a cell, the
+  darker (the fog of war's colours: `UI\MiscData.txt` `[FogOfWar]`). It is laid
+  smooth, 16 cells of texture on each 4 by 4 tiles. Units (`unitShadow`,
+  `shadowW` …) and items (`Units\MiscData.txt` `ItemShadow…`) have their picture
+  itself on the ground. What's hidden (O, Ctrl+U) casts none; a dead
+  destructable neither.
 - **Sky** (`sky.rs`, off at first, on in the game view): the model the map's
   script gives `SetSkyModel` (the first found in the code, `war3map.j`, the
   triggers; a build whose script is only `jvm` has none to find), read as the

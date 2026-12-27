@@ -66,6 +66,29 @@ vec3 drawBrush(vec3 c, vec2 pos) {
     return c;
 }`
 
+    /**
+     * The shadow map laid as the game lays it (Terrain_DrawPieceFog
+     * 0x6F75ED60): a texture of 16 by 16 cells over each 4 by 4 tiles
+     * (its middle 15 of them: u = x * 0.9375 + 0.0390625), smooth inside
+     * it, each cell a colour over the lit ground.
+     */
+    const SHADOW_GLSL = `uniform sampler2D u_shadows;
+uniform bool u_showShadows;
+vec4 shadowCell(ivec2 cell) {
+    return any(greaterThanEqual(cell, textureSize(u_shadows, 0))) ? vec4(0.0) : texelFetch(u_shadows, cell, 0);
+}
+vec3 shadowed(vec3 c, vec2 pos) {
+    if (!u_showShadows || any(lessThan(pos, vec2(0.0)))) return c;
+    vec2 piece = floor(pos / 4.0);
+    vec2 t = (pos - piece * 4.0) * 3.75 + 0.125;
+    ivec2 from = ivec2(piece) * 16;
+    ivec2 a = ivec2(t);
+    ivec2 b = min(a + 1, 15);
+    vec2 f = fract(t);
+    vec4 s = mix(mix(shadowCell(from + a), shadowCell(from + ivec2(b.x, a.y)), f.x), mix(shadowCell(from + ivec2(a.x, b.y)), shadowCell(from + b), f.x), f.y);
+    return mix(c, s.rgb, s.a);
+}`
+
     const GROUND_VS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -120,16 +143,7 @@ uniform sampler2DArray u_layers;
 uniform uint u_first[64];
 uniform vec3 u_light;
 ${EditorLight.GLSL}
-uniform sampler2D u_shadows;
-uniform bool u_showShadows;
-// The map's baked shadows (war3map.shd, four cells a terrain cell).
-float shadowed(vec2 pos) {
-    if (!u_showShadows) return 1.0;
-    ivec2 cell = ivec2(floor(pos * 4.0));
-    ivec2 size = textureSize(u_shadows, 0);
-    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) return 1.0;
-    return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
-}
+${SHADOW_GLSL}
 uniform bool u_grid;
 ${BRUSH_GLSL}
 uniform highp usampler2D u_pathing;
@@ -224,7 +238,7 @@ void main() {
     float alpha = color.a;
     color.rgb /= alpha;
     color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
-    color.rgb *= shadowed(v_pos);
+    color.rgb = shadowed(color.rgb, v_pos);
     color.rgb *= 1.0 - 0.55 * v_boundary;
     color.rgb = marks(color.rgb);
     color = vec4(fogged(color.rgb, v_dist) * alpha, alpha);
@@ -275,16 +289,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray u_cliffs;
 uniform vec3 u_light;
 ${EditorLight.GLSL}
-uniform sampler2D u_shadows;
-uniform bool u_showShadows;
-// The map's baked shadows (war3map.shd, four cells a terrain cell).
-float shadowed(vec2 pos) {
-    if (!u_showShadows) return 1.0;
-    ivec2 cell = ivec2(floor(pos * 4.0));
-    ivec2 size = textureSize(u_shadows, 0);
-    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) return 1.0;
-    return 1.0 - 0.45 * texelFetch(u_shadows, cell, 0).r;
-}
+${SHADOW_GLSL}
 ${BRUSH_GLSL}
 uniform highp usampler2D u_pathing;
 uniform highp usampler2D u_destructables;
@@ -344,10 +349,60 @@ void main() {
     float alpha = color.a;
     if (alpha < 4.0 / 255.0) discard;
     color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
-    color.rgb *= shadowed(v_pos);
+    color.rgb = shadowed(color.rgb, v_pos);
     color.rgb = overlays(color.rgb, v_pos);
     color.rgb = drawBrush(color.rgb, v_pos);
     color = vec4(fogged(color.rgb, v_dist) * alpha, alpha);
+}`
+
+    /**
+     * A unit's or an item's shadow: its picture on the ground's cells it
+     * reaches (Terrain_MakeCover 0x6F75A7B0), 3 units over them.
+     */
+    const IMAGE_VS = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+layout(location = 0) in vec2 a_cell;
+layout(location = 1) in vec4 a_rect;
+layout(location = 2) in vec2 a_look;
+uniform mat4 u_mvp;
+uniform ivec2 u_size;
+uniform sampler2D u_heights;
+uniform sampler2D u_water;
+uniform vec3 u_eye;
+out vec2 v_uv;
+out float v_dist;
+flat out float v_layer;
+const vec2 P[6] = vec2[6](vec2(1, 1), vec2(0, 1), vec2(0, 0), vec2(0, 0), vec2(1, 0), vec2(1, 1));
+void main() {
+    vec2 at = a_cell + P[gl_VertexID];
+    ivec2 c = clamp(ivec2(at), ivec2(0), u_size - 1);
+    float z = texelFetch(u_heights, c, 0).r;
+    if (a_look.y > 0.0) z = max(z, texelFetch(u_water, c, 0).r);
+    z += 3.0 / 128.0;
+    v_uv = (at - a_rect.xy) / a_rect.zw;
+    v_layer = a_look.x;
+    v_dist = distance(vec3(at, z), u_eye) * 128.0;
+    gl_Position = u_mvp * vec4(at, z, 1.0);
+}`
+
+    const IMAGE_FS = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_images;
+uniform vec4 u_color;
+${EditorLight.GLSL}
+in vec2 v_uv;
+in float v_dist;
+flat in float v_layer;
+out vec4 color;
+void main() {
+    vec4 t = texture(u_images, vec3(v_uv.x, 1.0 - v_uv.y, v_layer));
+    if (any(lessThan(v_uv, vec2(0.0))) || any(greaterThan(v_uv, vec2(1.0)))) discard;
+    color = t * u_color;
+    if (color.a < 4.0 / 255.0) discard;
+    color.rgb = fogged(color.rgb, v_dist);
 }`
 
     const WATER_VS = `#version 300 es
@@ -526,6 +581,7 @@ void main() {
             this.gl = gl
             this.ground = program(gl, GROUND_VS, GROUND_FS)
             this.waterProgram = program(gl, WATER_VS, WATER_FS)
+            this.imageProgram = program(gl, IMAGE_VS, IMAGE_FS)
             this.cliffProgram = program(gl, CLIFF_VS, CLIFF_FS)
             /** Each cliff model's vertex array, index count and instances. */
             this.cliffs = []
@@ -538,8 +594,23 @@ void main() {
             this.spot = null
             this.spotCells = dataTexture(gl, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
             this.show = {pathing: false, regions: false, destructables: false}
-            this.shadows = dataTexture(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
+            /** The shadow map as it's drawn: a colour a cell (`shadeCells`). */
+            this.shadows = dataTexture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(4))
             this.showShadows = true
+            /** The baked shadows (`war3map.shd`), those of what's placed (`Shades`), whose of them show (`castShadows`). */
+            this.baked = null
+            this.shades = null
+            this.casts = {destructables: true, units: true}
+            /** The units' and items' shadows: their textures, the cells they're on. */
+            this.images = {textures: null, count: 0, vao: gl.createVertexArray(), buffer: gl.createBuffer()}
+            gl.bindVertexArray(this.images.vao)
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.images.buffer)
+            for (const [i, n, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6]]) {
+                gl.enableVertexAttribArray(i)
+                gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, from * 4)
+                gl.vertexAttribDivisor(i, 1)
+            }
+            gl.bindVertexArray(null)
             /** The light (`EditorLight.Light`), the hour, the camera's place: set before drawing. */
             this.light = null
             this.hours = 12
@@ -679,9 +750,88 @@ void main() {
 
         /** The map's shadows (`war3map.shd`): a byte a cell, rows from the bottom. */
         setShadows(grid) {
+            this.baked = grid
+            this.shadeCells()
+        }
+
+        /** The shadows of what's placed (`Shades`). */
+        setShades(msg) {
             const gl = this.gl
+            this.shades = msg
+            this.shadeCells()
+            const images = this.images
+            if (msg.count) {
+                if (images.textures) gl.deleteTexture(images.textures)
+                images.textures = arrayTexture(gl, msg.size, msg.count, msg.rgba, gl.CLAMP_TO_EDGE)
+            }
+            const out = []
+            for (let i = 0; i < msg.images.length; i += 6) {
+                const [x, y, w, h, layer, water] = msg.images.subarray(i, i + 6)
+                for (let cy = Math.floor(y); cy < y + h; cy++) for (let cx = Math.floor(x); cx < x + w; cx++) out.push(cx, cy, x, y, w, h, layer, water)
+            }
+            images.count = out.length / 8
+            gl.bindBuffer(gl.ARRAY_BUFFER, images.buffer)
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW)
+        }
+
+        /** Whose shadows show: what isn't drawn casts none. */
+        castShadows(destructables, units) {
+            if (this.casts.destructables === destructables && this.casts.units === units) return
+            this.casts = {destructables, units}
+            this.shadeCells()
+        }
+
+        /**
+         * Each cell's colour: the fog of war's at its byte, by the baked
+         * shadow and the stamps on it (0x6F748890); the bytes on both sides of
+         * a piece's edge their average, so no seam shows (0x6F742F30).
+         */
+        shadeCells() {
+            const gl = this.gl
+            const [baked, shades] = [this.baked, this.shades]
             gl.deleteTexture(this.shadows)
-            this.shadows = grid.width ? dataTexture(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, grid.width, grid.height, grid.data) : dataTexture(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1, 1, new Uint8Array(1))
+            const {width: w, height: h} = shades?.cells ?? {width: 0, height: 0}
+            const colors = new Uint32Array(Math.max(1, w * h))
+            if (w * h) {
+                const bytes = new Uint8Array(w * h)
+                const shd = baked?.width === w && baked.height === h ? baked.data : null
+                const {destructables, units} = this.casts
+                for (let i = 0; i < w * h; i++) {
+                    const c = shades.cells.data[i]
+                    const n = (shd?.[i] ? 1 : 0) + (destructables ? c & 15 : 0) + (units ? c >> 4 : 0)
+                    if (n) bytes[i] = Math.min((n + 2) * 32, 0xF0) & 0xE0
+                }
+                const even = (a, b) => { bytes[a] = bytes[b] = (bytes[a] + bytes[b]) >> 1 }
+                for (let y = 16; y < h; y += 16) for (let x = 0; x < w; x++) even((y - 1) * w + x, y * w + x)
+                for (let y = 0; y < h; y++) for (let x = 16; x < w; x += 16) even(y * w + x - 1, y * w + x)
+                const fog = new Uint32Array(new Uint8Array(shades.fog.flat()).buffer)
+                for (let i = 0; i < w * h; i++) if (bytes[i]) colors[i] = fog[bytes[i]]
+            }
+            this.shadows = dataTexture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, w || 1, h || 1, new Uint8Array(colors.buffer))
+        }
+
+        /** The units' and items' shadows on the ground. */
+        drawImages(mvp) {
+            const {textures, count, vao} = this.images
+            if (!this.showShadows || !this.casts.units || !textures || !count) return
+            const gl = this.gl
+            const p = this.imageProgram
+            const t = this.terrain
+            gl.useProgram(p.program)
+            gl.uniformMatrix4fv(p.uniforms.u_mvp, false, mvp)
+            gl.uniform2i(p.uniforms.u_size, t.width, t.height)
+            gl.uniform4fv(p.uniforms.u_color, this.shades.color.map(c => c / 255))
+            this.bind(0, gl.TEXTURE_2D, t.textures.heights, p.uniforms.u_heights)
+            this.bind(1, gl.TEXTURE_2D, t.textures.water, p.uniforms.u_water)
+            this.bind(2, gl.TEXTURE_2D_ARRAY, textures, p.uniforms.u_images)
+            this.bindLight(p)
+            gl.bindVertexArray(vao)
+            gl.enable(gl.BLEND)
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+            gl.depthMask(false)
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count)
+            gl.depthMask(true)
+            gl.bindVertexArray(this.vao)
         }
 
         /** The light, the shadows (unit 8) and the camera's place for program `p`. */
@@ -898,6 +1048,7 @@ void main() {
                 gl.bindVertexArray(this.vao)
             }
 
+            this.drawImages(mvp)
             gl.disable(gl.BLEND)
             if (!this.water) return
             const wp = this.waterProgram

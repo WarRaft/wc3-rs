@@ -43,6 +43,7 @@ pub mod newmap;
 pub mod protocol;
 pub mod resize;
 pub mod session;
+pub mod shades;
 pub mod shadows;
 pub mod sky;
 pub mod specials;

@@ -247,6 +247,7 @@ pub(crate) mod kind {
     pub const SAVE_DOCS: u8 = 144;
     pub const LIGHT: u8 = 145;
     pub const SKY: u8 = 173;
+    pub const SHADES: u8 = 174;
     pub const MAP_SETTINGS: u8 = 146;
     pub const ICONS_ANSWER: u8 = 141;
     pub const OBJECTS: u8 = 134;
@@ -831,6 +832,12 @@ pub enum ServerMsg {
     SaveDocs(Vec<String>),
     /// Kind 145.
     Light(LightMsg),
+    /// The shadows of what's placed (`crate::shades`): how many stamps
+    /// cover each cell (`u32` width, height, a byte a cell), the colour
+    /// of each byte of the fog (`u8` r, g, b, a, 256 of them), the pictures', the
+    /// pictures laid (`f32`s, six each), their textures (`u32` size, count,
+    /// the layers; count 0: as they were).
+    Shades(crate::shades::ShadesMsg),
     Sky(ObjectsMsg, Vec<f32>),
     /// Kind 146.
     MapSettings(MapSettingsMsg),
@@ -1557,6 +1564,21 @@ impl ServerMsg {
                 }
                 kind::FOOTPRINTS
             }
+            ServerMsg::Shades(s) => {
+                w.u32(s.cells.width);
+                w.u32(s.cells.height);
+                w.bytes(&s.cells.data);
+                for c in s.fog.iter().chain([&s.color]) {
+                    w.buf.extend_from_slice(c);
+                }
+                w.f32s(&s.images);
+                let none = Default::default();
+                let layers = s.textures.as_ref().unwrap_or(&none);
+                w.u32(layers.size);
+                w.u32(layers.count);
+                w.bytes(&layers.rgba);
+                kind::SHADES
+            }
             ServerMsg::Spot(s) => {
                 for v in [s.x, s.y, s.width, s.height] {
                     w.u32(v);
@@ -1993,6 +2015,17 @@ impl ServerMsg {
             kind::FOOTPRINTS => {
                 let grid = |r: &mut Reader| -> Result<crate::overlays::Grid, DecodeError> { Ok(crate::overlays::Grid { width: r.u32()?, height: r.u32()?, data: r.bytes()? }) };
                 ServerMsg::Footprints { pathing: grid(&mut r)?, destructables: grid(&mut r)? }
+            }
+            kind::SHADES => {
+                let cells = crate::overlays::Grid { width: r.u32()?, height: r.u32()?, data: r.bytes()? };
+                let mut fog = vec![[0u8; 4]; 256];
+                let mut color = [0u8; 4];
+                for c in fog.iter_mut().chain([&mut color]) {
+                    c.copy_from_slice(r.take(4)?);
+                }
+                let images = r.f32s()?;
+                let layers = crate::textures::Layers { size: r.u32()?, count: r.u32()?, rgba: r.bytes()? };
+                ServerMsg::Shades(crate::shades::ShadesMsg { cells, fog, color, images, textures: (layers.count > 0).then_some(layers) })
             }
             kind::SPOT => ServerMsg::Spot(SpotMsg { x: r.u32()?, y: r.u32()?, width: r.u32()?, height: r.u32()?, cells: r.bytes()?, why: r.string()? }),
             kind::PASTED => ServerMsg::Pasted(r.things()?),
