@@ -23,6 +23,9 @@
     let lastTerrain = null
     let objects = null
     let lines = null
+    /** The map's sky (`Sky`), null without one; the grid shown (G). */
+    let sky = null
+    let grid = false
     let shaderError = ''
     try {
         terrain = gl && new EditorTerrain.Terrain(gl)
@@ -42,6 +45,7 @@
     /** Where the camera was before `focusEffect`. */
     let focusedFrom = null
     let lightNotes = []
+    let skyNotes = []
     const camera = new EditorCamera.Camera()
     camera.heightAt = (x, y) => terrain?.heightAt(x, y) ?? 0
     camera.smoothHeightAt = (x, y, sigma) => terrain?.smoothHeightAt(x, y, sigma) ?? 0
@@ -51,7 +55,7 @@
     /** The time (seconds) the last picture's animations were at. */
     let drawnTime = 0
     /** How things are drawn (at `time`), for what's clicked to be met as it's seen. */
-    const poseNow = (time = drawnTime) => ({time, still: !show.animate, ...camera.basis(), forward: camera.direction})
+    const poseNow = (time = drawnTime) => ({time, still: !seen().animate, ...camera.basis(), forward: camera.direction})
     let overlayNotes = []
 
     function draw(now) {
@@ -64,25 +68,32 @@
         }
         if (!gl) return
         gl.viewport(0, 0, w, h)
-        gl.clearColor(0.08, 0.09, 0.1, 1)
+        // (The game's own is black.)
+        if (show.gameView) gl.clearColor(0, 0, 0, 1)
+        else gl.clearColor(0.08, 0.09, 0.1, 1)
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
         if (terrain?.ready) {
             const mvp = camera.matrix(w / h)
             const hours = light.now(now / 1000, show.cycle)
             showHours(hours)
+            const shown = seen()
+            const {right, up} = camera.basis()
+            const {forward} = camera.axes()
+            const from = {right, up, forward, view: camera.direction, eye: camera.eye()}
             terrain.light = light
             terrain.hours = hours
             terrain.eye = camera.eye()
-            terrain.showShadows = show.shadows
-            light.showFog = show.fog
-            light.showLamps = show.lamps
-            light.lamps?.update(show.animate ? now / 1000 : 0)
+            terrain.showShadows = shown.shadows
+            terrain.grid = grid && !show.gameView
+            light.showFog = shown.fog
+            light.showLamps = shown.lamps
+            light.lamps?.update(shown.animate ? now / 1000 : 0)
+            if (shown.sky) sky?.drawSky(mvp, from, light, hours, sky.light)
             terrain.draw(mvp, now / 1000)
-            const {forward} = camera.axes()
-            const {right, up} = camera.basis()
             drawnTime = now / 1000
-            objects?.draw(mvp, drawnTime, {right, up, forward, view: camera.direction, eye: camera.eye()}, light, hours)
-            lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true, area: true, block: true})
+            objects?.draw(mvp, drawnTime, from, light, hours)
+            terrain.drawMarks(mvp)
+            if (!show.gameView) lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true, area: true, block: true})
         }
     }
 
@@ -227,7 +238,7 @@
         // Clicked again: as it was at the first click, though all moves.
         if (!after) lastPick = {nx, ny, camera: cameraNow(), time: drawnTime}
         pickAdds = adds
-        send(encode.pick(origin, dir, poseNow(lastPick.time), show.helpers, after, show.pickKinds & shownKinds()))
+        send(encode.pick(origin, dir, poseNow(lastPick.time), seen().helpers, after, show.pickKinds & shownKinds()))
     }
     canvas.addEventListener('mousedown', e => {
         if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
@@ -329,9 +340,15 @@
         {key: 'lamps', label: 'Lights', icon: 'lightbulb', keys: ['L'], title: 'The lights of the models placed: torches, lamps, light sources'},
         {key: 'collisions', label: 'Collisions', icon: 'object-ungroup', keys: ['J'], title: 'What\'s placed, moved or pasted not on others, as in World Editor (with Shift: doodads on doodads); off, anything on anything, on the grid all the same: a tree growing out of a rock'},
         {key: 'fog', label: 'Fog', icon: 'smog', keys: ['F']},
+        {key: 'sky', label: 'Sky', icon: 'cloud', title: 'The sky the map\'s script sets (SetSkyModel): around, and through see-through ground'},
         {key: 'cycle', label: 'Day cycle', icon: 'sun', title: 'The time of day going round'},
         {key: 'gameCamera', label: 'Game camera', icon: 'mountain', keys: ['C'], title: 'Moved, the camera follows the ground as the game\'s does (into hollows, up hills); off, the developer\'s goes to it slowly, no jump at a cliff'},
+        {key: 'gameView', label: 'Game view', icon: 'eye', keys: ['V'], title: 'The map as the game shows it: its lights, shadows, fog and sky, nothing of the editor\'s (grid, pathing, regions, frames). Off, the layers are as they were'},
     ]
+    /** What the game view has shown and not, over the layers' switches. */
+    const GAME_VIEW = {pathing: false, regions: false, cameras: false, bounds: false, helpers: false, doodads: true, destructableModels: true, units: true, animate: true, shadows: true, lamps: true, fog: true, sky: true}
+    /** What's shown now. */
+    const seen = () => show.gameView ? {...show, ...GAME_VIEW} : show
     const macKeys = /Mac/.test(navigator.platform)
     const click = id => () => {
         if ($(id).disabled) return false
@@ -432,9 +449,10 @@
         {part: 'The view', id: 'view.all', label: 'All of the map', keys: ['Home'], run: () => terrain?.terrain ? camera.reset(terrain.terrain.width - 1, terrain.terrain.height - 1) : false},
         {part: 'The view', id: 'view.game', label: 'The game\'s view of the same place', keys: ['Ctrl+Shift+C'], anywhere: true, run: () => camera.gameView()},
         {part: 'Shown over the map', id: 'grid', label: 'Grid', keys: ['G'], run: () => {
-            if (terrain) terrain.grid = !terrain.grid
+            grid = !grid
         }},
         ...TOGGLES.map(t => ({part: 'Shown over the map', id: `layer.${t.key}`, label: t.label, keys: t.keys ?? [], anywhere: true, run: () => {
+            if (show.gameView && t.key in GAME_VIEW) return false
             show[t.key] = !show[t.key]
             applyShow()
         }})),
@@ -471,7 +489,7 @@
     } catch {
         saved = {}
     }
-    const show = {pathing: false, destructableModels: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, groundParts: 31, typed: 'add', ...(vscode.getState()?.show ?? saved.show ?? {})}
+    const show = {pathing: false, destructableModels: true, regions: false, cameras: false, bounds: true, minimap: true, selection: false, around: true, animate: true, helpers: true, shadows: true, lamps: true, fog: false, sky: false, gameView: false, cycle: false, gameCamera: false, collisions: true, doodads: true, units: true, pickKinds: 15, groundParts: 31, typed: 'add', ...(vscode.getState()?.show ?? saved.show ?? {})}
     if (typeof saved.hours === 'number') light.hours = saved.hours
     /** Where the minimap was dragged to (its top left in the view, px), or null: the view's top left corner. */
     let minimapAt = saved.minimapAt && Number.isFinite(saved.minimapAt.x) && Number.isFinite(saved.minimapAt.y) ? saved.minimapAt : null
@@ -482,7 +500,7 @@
     /** How what's placed or moved meets what stands there (`pathing::Meet`): 0 not on it, 1 Shift held, 2 Collisions off. */
     const meets = shift => !show.collisions ? 2 : shift ? 1 : 0
     /** The kinds drawn, a bit each (hidden ones aren't picked). */
-    const shownKinds = () => (show.doodads === false ? 0 : 1) | (show.destructableModels === false ? 0 : 2) | (show.units === false ? 0 : 12)
+    const shownKinds = () => (seen().doodads === false ? 0 : 1) | (seen().destructableModels === false ? 0 : 2) | (seen().units === false ? 0 : 12)
     /** The selection's window filled, once the page has all it shows. */
     let selectionShown = () => {}
     const keepView = () => vscode.postMessage({type: 'view', view: {show, hours: light.hours, minimapAt, selectionAt, objectsClosed}})
@@ -491,19 +509,24 @@
     const reportDrawn = () => vscode.postMessage({type: 'drawnKinds', drawn: objects?.models.reduce((n, m) => n + (m.instances ?? 0), 0) ?? 0, doodads: show.doodads, destructables: show.destructableModels, units: show.units, pathing: show.pathing})
     function applyShow() {
         // (The destructables' pathing is the pathing's: shown with it, hidden ones' too.)
-        if (terrain) terrain.show = {pathing: show.pathing, regions: show.regions, destructables: true}
+        const shown = seen()
+        if (terrain) terrain.show = {pathing: shown.pathing, regions: shown.regions, destructables: true}
         if (objects) {
             if (objects.setHidden(15 & ~shownKinds())) setLamps()
             reportDrawn()
-            objects.animate = show.animate
-            objects.helpers = show.helpers
+            objects.animate = shown.animate
+            objects.helpers = shown.helpers
+            objects.plain = !!show.gameView
         }
         camera.game = !!show.gameCamera
         $('minimap').hidden = !show.minimap
         placeMinimap()
         $('thing-popup').hidden = !show.selection
         selectionShown()
-        for (const b of toggles.children) b.classList.toggle('on', !!show[b.dataset.show])
+        for (const b of toggles.children) {
+            b.classList.toggle('on', !!shown[b.dataset.show])
+            b.disabled = !!show.gameView && b.dataset.show in GAME_VIEW
+        }
         vscode.setState({...(vscode.getState() ?? {}), show})
         keepView()
     }
@@ -835,11 +858,12 @@
         if (document.activeElement !== $('pathing-size-num')) $('pathing-size-num').value = String(brush.pathingSize)
         // A tool of a layer shows the layer (placing, its kind's things).
         const placedLayer = ['doodads', 'destructableModels', 'units', 'units'][placing.kind]
-        if (brush.tool === 'place' && !show[placedLayer]) {
+        if (brush.tool === 'place' && !seen()[placedLayer]) {
             show[placedLayer] = true
             applyShow()
         }
-        if ((pathing && !show.pathing) || (brush.tool === 'regions' && !show.regions) || (brush.tool === 'cameras' && !show.cameras)) {
+        if ((pathing && !seen().pathing) || (brush.tool === 'regions' && !seen().regions) || (brush.tool === 'cameras' && !seen().cameras)) {
+            show.gameView = false
             if (pathing) show.pathing = true
             else if (brush.tool === 'regions') show.regions = true
             else show.cameras = true
@@ -1371,11 +1395,13 @@
     function startMapPick(type, resolve) {
         mapPick = {type, resolve}
         triggersPanel.close()
-        if (type === 'rect' && !show.regions) {
+        if (type === 'rect' && !seen().regions) {
+            show.gameView = false
             show.regions = true
             applyShow()
         }
-        if (type === 'camerasetup' && !show.cameras) {
+        if (type === 'camerasetup' && !seen().cameras) {
+            show.gameView = false
             show.cameras = true
             applyShow()
         }
@@ -2375,7 +2401,7 @@
     }
     /** What the frame's of: its box as it's drawn now, its type's limits, its scales; null: no frame. */
     function framed() {
-        if (brush.tool !== 'select' || !terrain?.ready || !selected || stamp || !objects) return null
+        if (brush.tool !== 'select' || !terrain?.ready || !selected || stamp || !objects || show.gameView) return null
         const t = thing && thing.file === selected.file && thing.index === selected.index && thing.frame?.count === group.length + 1 ? thing : null
         if (group.length) {
             const {box, sizes} = severalBox()
@@ -3632,7 +3658,7 @@
     }
 
     function showNotes() {
-        const all = [...mapNotes, ...(terrain?.notes ?? []), ...(terrain?.cliffNotes ?? []), ...(objects?.notes ?? []), ...overlayNotes, ...lightNotes]
+        const all = [...mapNotes, ...(terrain?.notes ?? []), ...(terrain?.cliffNotes ?? []), ...(objects?.notes ?? []), ...overlayNotes, ...lightNotes, ...skyNotes]
         const notes = $('notes')
         notes.replaceChildren(...all.map(n => Object.assign(document.createElement('li'), {textContent: n})))
         notes.hidden = !all.length
@@ -3858,6 +3884,18 @@
             // The object editor's list and fields as they are now (an undo
             // of a string of the map's changes no object data).
             if (objectsPanel.isOpen && !msg.message) send(encode.objectList(objectsPanel.kind))
+        } else if (msg.kind === 'sky' && gl) {
+            sky?.clear()
+            sky = null
+            if (msg.models.length) {
+                sky = new EditorObjects.Objects(gl)
+                sky.set(msg)
+                sky.light = msg.light
+                sky.setInstances(msg.models.map(m => m.instances))
+            }
+            skyNotes = msg.notes
+            showNotes()
+            vscode.postMessage({type: 'sky', path: msg.models[0]?.path ?? ''})
         } else if (msg.kind === 'light' && terrain) {
             light.set(msg)
             terrain.setShadows(msg.shadows)
@@ -4054,7 +4092,7 @@
                 showHelp(msg.open)
                 showHelpPage(true)
             }
-            vscode.postMessage({type: 'keyList', keyList: {rows: Object.fromEntries([...document.querySelectorAll('.key-row')].map(r => [r.dataset.action, [...r.querySelectorAll('.key-cap')].map(c => c.textContent)])), taken: document.querySelector('.key-taken')?.textContent ?? '', tips: Object.fromEntries([...document.querySelectorAll('button[data-action]')].map(b => [b.dataset.action, b.dataset.key ?? ''])), grid: !!terrain?.grid}})
+            vscode.postMessage({type: 'keyList', keyList: {rows: Object.fromEntries([...document.querySelectorAll('.key-row')].map(r => [r.dataset.action, [...r.querySelectorAll('.key-cap')].map(c => c.textContent)])), taken: document.querySelector('.key-taken')?.textContent ?? '', tips: Object.fromEntries([...document.querySelectorAll('button[data-action]')].map(b => [b.dataset.action, b.dataset.key ?? ''])), grid}})
         } else if (msg.type === 'historyWindow') {
             toggleHistory(msg.open ?? $('history').hidden)
         } else if (msg.type === 'gameView') {
@@ -4205,8 +4243,8 @@
             if (msg.mode === 0) selectNewRegion = true
         } else if (msg.type === 'fov') {
             // The view's field of view (and roll): for the tests.
-            camera.fov = msg.fov
-            if (msg.roll !== undefined) camera.roll = msg.roll
+            // And where it looks from.
+            for (const k of ['fov', 'roll', 'vertical', 'horizontal', 'distance', 'position']) if (msg[k] !== undefined) camera[k] = msg[k]
         } else if (msg.type === 'camera') {
             // The Cameras tool's, for the tests: `new` from the view, `pick`
             // one (`index`), `drag` the one picked to a point of the view,

@@ -369,7 +369,7 @@ void main() {
             this.models.length = msg.firstModel
             this.notes = msg.notes
             for (const m of msg.models) {
-                const model = {path: m.path, min: m.min, max: m.max, positions: m.geosets.filter(g => g.indices.length).map(g => g.positions), geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
+                const model = {path: m.path, start: /(^|\\)StartLocation\.md[lx]$/i.test(m.path), min: m.min, max: m.max, positions: m.geosets.filter(g => g.indices.length).map(g => g.positions), geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
                 this.models.push(model)
                 if (m.error) {
                     this.notes.push(m.error)
@@ -666,8 +666,8 @@ void main() {
             gl.depthFunc(gl.LEQUAL)
             for (const pass of [0, 1]) {
                 this.models.forEach((m, mi) => {
-                    if (!m.instances || (m.helper && !this.helpers)) return
-                    gl.uniform1i(p.u_selected, this.selected.model === mi ? this.selected.instance : -1)
+                    if (!m.instances || (m.helper && !this.helpers) || (this.plain && m.start)) return
+                    gl.uniform1i(p.u_selected, this.selected.model === mi && !this.plain ? this.selected.instance : -1)
                     gl.uniform1i(p.u_helper, m.helper ? 1 : 0)
                     gl.uniform1i(p.u_animated, m.anim ? 1 : 0)
                     gl.uniform1i(p.u_skinned, m.anim?.bones ? 1 : 0)
@@ -724,6 +724,26 @@ void main() {
             if (camera && this.animate && this.showParticles !== false) {
                 this.particles.draw(mvp, time, camera, i => this.models[i]?.instances ?? 0, i => (i >= 0 ? this.textures[i] : null) ?? this.white)
             }
+        }
+
+        /**
+         * The sky (its one model): around the eye, behind everything,
+         * however big, in its own model's light, its animation through
+         * the day (the world's stage 0 in the game).
+         */
+        drawSky(mvp, camera, light, hours, samples) {
+            const gl = this.gl
+            const m = Float32Array.from(mvp)
+            const [x, y, z] = camera.eye
+            for (let r = 0; r < 4; r++) m[12 + r] += mvp[r] * x + mvp[4 + r] * y + mvp[8 + r] * z
+            // (No depth: neither near nor far cuts it.)
+            for (const i of [2, 6, 10, 14]) m[i] = 0
+            const {showFog, showLamps, units} = light
+            Object.assign(light, {showFog: false, showLamps: false, units: samples})
+            const anim = this.models[0]?.anim
+            this.draw(m, anim ? hours / 24 * anim.frames / anim.fps : 0, {...camera, eye: [0, 0, 0]}, light, hours)
+            Object.assign(light, {showFog, showLamps, units})
+            gl.clear(gl.DEPTH_BUFFER_BIT)
         }
 
         /**

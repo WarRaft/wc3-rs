@@ -171,6 +171,7 @@ key, modifiers 1 Shift 2 Ctrl):
 | Space, T D U R M | select; its palettes: terrain, doodads, units, regions, cameras |
 | A, Enter | the palette, the properties |
 | P S L F B G C | its layers: pathing, shadows, lights, fog, bounds, grid, game camera |
+| V | the game view: the map as the game shows it (`GAME_VIEW`: its layers' switches held till it's off) |
 | Ctrl+R, Ctrl+M | regions, cameras shown |
 | Ctrl+1 … 6 | brush size 1 2 3 5 8 12 (12 and its key ours) |
 | Ctrl+F9, F4, F5, F6 | Test Map, triggers, sounds, the object editor |
@@ -187,7 +188,11 @@ has them.
   sent once and cached; a tile up to four layers with variations (HiveWE's
   `get_tile_variation` and blend order; a tile `u32` texture | cell << 16,
   flags: cliff, ramp's ground or side); corner heights with the layer's;
-  `texelFetch`, a quad per tile instanced. In HD a ground or cliff texture is
+  `texelFetch`, a quad per tile instanced. Seen through as in the game
+  (1.26a `Terrain_DrawTiles` 0x6F751D20, and its picture): the map's first
+  tile never, its alpha not read; the others blended by theirs, under 4 of 255
+  nothing, not even depth; cliffs too. What the editor lays on the ground is
+  drawn there after the things (`drawMarks`), hiding nothing. In HD a ground or cliff texture is
   its `_Diffuse.dds` first.
 - **Water** at its height, colours `TerrainArt\Water.slk`'s by depth times the
   map's own (`war3map.w3i` flag 0x10000, Game.dll 0x6F752AB0). Boundary and
@@ -317,6 +322,11 @@ draw per emitter for all things.
   HiveWE's differs). `LITE` of 1800 is read (Reforged's models). The page picks
   the time: noon, the slider, or Day cycle (8 minutes a day as the game).
 - **Shadows** (`war3map.shd`) are laid on ground and cliffs.
+- **Sky** (`sky.rs`, off at first, on in the game view): the model the map's
+  script gives `SetSkyModel` (the first found in the code, `war3map.j`, the
+  triggers; a build whose script is only `jvm` has none to find), read as the
+  map opens. As the game: around the eye, behind everything, unfogged, in the
+  light its own model has, light and animation going through the day.
 - **Fog:** the map's (the info's flag 0x2000), style 0 linear. It and the
   water's colour are told anew when the info changes (`Session::info_changed`).
 - **The models' lights** (`mdx_rs::view::lights`, `light.js` `Lamps`; L):

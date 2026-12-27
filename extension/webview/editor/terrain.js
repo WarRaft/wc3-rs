@@ -186,28 +186,48 @@ in float v_boundary;
 in float v_dist;
 in vec3 v_at;
 out vec4 color;
-vec4 layer(uint e) {
+// Drawn again over what's under the see-through ground: only what the
+// editor shows on it (the grid, the brush, the pathing, the regions).
+uniform bool u_marks;
+// The ground so far \`c\` (its colour times its alpha), a layer of a tile
+// under it. As the game draws them (Game.dll 1.26a Terrain_DrawTiles
+// 0x6F751D20): the map's first tile without its alpha, the others blended
+// by theirs, nothing where it's under 4 of 255.
+vec4 under(vec4 c, uint e) {
     uint t = e & 0xFFFFu;
-    if (t == 0xFFFFu) return vec4(0.0);
-    return texture(u_layers, vec3(v_uv, float(u_first[t] + (e >> 16))));
+    if (t == 0xFFFFu) return c;
+    vec4 l = texture(u_layers, vec3(v_uv, float(u_first[t] + (e >> 16))));
+    if (t == 0u) l.a = 1.0;
+    if (l.a < 4.0 / 255.0) return c;
+    return c + (1.0 - c.a) * vec4(l.rgb * l.a, l.a);
+}
+vec3 marks(vec3 c) {
+    c = drawBrush(overlays(c, v_pos), v_pos);
+    if (u_grid) {
+        vec2 g = abs(fract(v_pos - 0.5) - 0.5) / fwidth(v_pos);
+        c = mix(c, vec3(1.0), (1.0 - clamp(min(g.x, g.y), 0.0, 1.0)) * 0.25);
+    }
+    return c;
 }
 void main() {
-    color = layer(v_tex.a);
-    color = mix(layer(v_tex.b), color, color.a);
-    color = mix(layer(v_tex.g), color, color.a);
-    color = mix(layer(v_tex.r), color, color.a);
+    color = under(under(under(under(vec4(0.0), v_tex.a), v_tex.b), v_tex.g), v_tex.r);
+    if (u_marks) {
+        if (color.a > 0.0) discard;
+        // How much they cover: what black and white under them differ by.
+        vec3 c = marks(vec3(0.0));
+        float a = 1.0 - dot(marks(vec3(1.0)) - c, vec3(1.0 / 3.0));
+        if (a < 0.004) discard;
+        color = vec4(c, a);
+        return;
+    }
+    if (color.a == 0.0) discard;
+    float alpha = color.a;
+    color.rgb /= alpha;
     color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
     color.rgb *= shadowed(v_pos);
     color.rgb *= 1.0 - 0.55 * v_boundary;
-    color.rgb = overlays(color.rgb, v_pos);
-    color.rgb = drawBrush(color.rgb, v_pos);
-    if (u_grid) {
-        vec2 g = abs(fract(v_pos - 0.5) - 0.5) / fwidth(v_pos);
-        float line = 1.0 - clamp(min(g.x, g.y), 0.0, 1.0);
-        color.rgb = mix(color.rgb, vec3(1.0), line * 0.25);
-    }
-    color.rgb = fogged(color.rgb, v_dist);
-    color.a = 1.0;
+    color.rgb = marks(color.rgb);
+    color = vec4(fogged(color.rgb, v_dist) * alpha, alpha);
 }`
 
     const CLIFF_VS = `#version 300 es
@@ -320,12 +340,14 @@ in vec3 v_at;
 out vec4 color;
 void main() {
     color = texture(u_cliffs, v_uv);
+    // As the ground's layers (Terrain_DrawPieceCliffs 0x6F75CA30).
+    float alpha = color.a;
+    if (alpha < 4.0 / 255.0) discard;
     color.rgb = lit(color.rgb, v_normal, clamp((dot(-u_light, normalize(v_normal)) + 1.0) * 0.5, 0.0, 1.0), v_at, v_at.xy);
     color.rgb *= shadowed(v_pos);
     color.rgb = overlays(color.rgb, v_pos);
     color.rgb = drawBrush(color.rgb, v_pos);
-    color.rgb = fogged(color.rgb, v_dist);
-    color.a = 1.0;
+    color = vec4(fogged(color.rgb, v_dist) * alpha, alpha);
 }`
 
     const WATER_VS = `#version 300 es
@@ -535,6 +557,8 @@ void main() {
             this.first = new Uint32Array(64)
             this.water = null
             this.grid = false
+            /** Any of the ground seen through (`drawMarks`). */
+            this.hollow = false
             /** What it couldn't do, for the page to say. */
             this.notes = []
         }
@@ -547,6 +571,13 @@ void main() {
             this.layers = arrayTexture(gl, msg.size, Math.min(msg.count, max), msg.rgba.subarray(0, msg.size * msg.size * 4 * Math.min(msg.count, max)), gl.CLAMP_TO_EDGE)
             this.first.fill(0)
             msg.textures.forEach((t, i) => { if (i < 64) this.first[i] = t.first })
+            // Is any tile but the first seen through: a hole in a layer that fills a cell (0, 15, a wide one's second half)?
+            const texels = msg.size * msg.size * 4
+            const hole = n => {
+                for (let i = n * texels + 3; i < (n + 1) * texels; i += 4) if (msg.rgba[i] < 4) return true
+                return false
+            }
+            this.hollow = msg.textures.some((t, i) => i > 0 && !t.error && Array.from({length: t.count}, (_, k) => k).some(k => (k === (t.count > 16 ? 16 : 0) || k >= 15) && hole(t.first + k)))
         }
 
         setWater(msg) {
@@ -783,22 +814,18 @@ void main() {
             return !!(this.terrain && this.layers)
         }
 
-        /** Draws it with `mvp`; `time` in seconds animates the water. */
-        draw(mvp, time) {
-            if (!this.ready) return
+        bind(unit, target, texture, location) {
+            const gl = this.gl
+            gl.activeTexture(gl.TEXTURE0 + unit)
+            gl.bindTexture(target, texture)
+            gl.uniform1i(location, unit)
+        }
+
+        /** The ground's cells; `marks`: only what the editor shows where it's seen through. */
+        drawGround(mvp, marks) {
             const gl = this.gl
             const t = this.terrain
-            const tiles = (t.width - 1) * (t.height - 1)
-            const bind = (unit, target, texture, location) => {
-                gl.activeTexture(gl.TEXTURE0 + unit)
-                gl.bindTexture(target, texture)
-                gl.uniform1i(location, unit)
-            }
-            gl.bindVertexArray(this.vao)
-            gl.enable(gl.DEPTH_TEST)
-            gl.disable(gl.BLEND)
-            gl.depthMask(true)
-
+            const bind = (...a) => this.bind(...a)
             const g = this.ground
             gl.useProgram(g.program)
             gl.uniformMatrix4fv(g.uniforms.u_mvp, false, mvp)
@@ -818,7 +845,37 @@ void main() {
             bind(5, gl.TEXTURE_2D, t.textures.tileFlags, g.uniforms.u_tileFlags)
             this.bindOverlays(g)
             this.bindLight(g)
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, tiles)
+            gl.uniform1i(g.uniforms.u_marks, marks ? 1 : 0)
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, (t.width - 1) * (t.height - 1))
+        }
+
+        /** After what stands on the map: the grid, the brush, the pathing where the ground is seen through (they hide nothing under it). */
+        drawMarks(mvp) {
+            if (!this.ready || !this.hollow) return
+            const gl = this.gl
+            gl.bindVertexArray(this.vao)
+            gl.enable(gl.DEPTH_TEST)
+            gl.enable(gl.BLEND)
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+            gl.depthMask(false)
+            this.drawGround(mvp, true)
+            gl.depthMask(true)
+            gl.disable(gl.BLEND)
+        }
+
+        /** Draws it with `mvp`; `time` in seconds animates the water. */
+        draw(mvp, time) {
+            if (!this.ready) return
+            const gl = this.gl
+            const t = this.terrain
+            const tiles = (t.width - 1) * (t.height - 1)
+            const bind = (...a) => this.bind(...a)
+            gl.bindVertexArray(this.vao)
+            gl.enable(gl.DEPTH_TEST)
+            gl.enable(gl.BLEND)
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+            gl.depthMask(true)
+            this.drawGround(mvp, false)
 
             if (this.cliffs.length && this.cliffTextures) {
                 const c = this.cliffProgram
@@ -841,6 +898,7 @@ void main() {
                 gl.bindVertexArray(this.vao)
             }
 
+            gl.disable(gl.BLEND)
             if (!this.water) return
             const wp = this.waterProgram
             gl.useProgram(wp.program)

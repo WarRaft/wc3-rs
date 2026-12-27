@@ -646,6 +646,8 @@ impl Session {
         terrain.push(self.sounds_msg());
         terrain.push(ServerMsg::Follow(self.follow()));
         terrain.push(ServerMsg::Light(self.light()));
+        let (sky, light) = crate::sky::load(&self.project, &self.game);
+        terrain.push(ServerMsg::Sky(sky, light));
         terrain.push(ServerMsg::State(self.state(String::new())));
         terrain
     }

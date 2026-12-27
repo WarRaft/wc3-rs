@@ -108,6 +108,7 @@
 //! | 143 | `TextOut` | a piece's text form as the editor changed it: path, text; the extension puts it in the open document |
 //! | 144 | `SaveDocs` | the documents VS Code saves (their paths), the rest the editor saved |
 //! | 146 | `MapSettings` | the map's size, tiles, the game's tiles: see [`MapSettingsMsg`] |
+//! | 173 | `Sky` | the model of the sky the map's script sets (`sky`), placed: `Objects`' form, then its own light through the day (an array: `light`'s samples); no models: none |
 //! | 145 | `Light` | the light through the day, the shadows, the fog: see [`LightMsg`] |
 //! | 147 | `Thing` | a thing's fields: `u8` file, `u32` index, a list of (name, `f32` value), a list of (name, its text: `items`, `abilities`, `drops`); none for no such thing; `u8` 1 and its frame of handles' (`ThingFrame`): `u32` of how many things, `f32` the least each way, the most, `u8` whether it stands on the grid, `u8` whether it turns; 0 without |
 //! | 148 | `Sounds` | the map's sounds: a list of (name, file, EAX label, `u32` flags, `f32` array of `w3s_rs::Sound::numbers`' 16) |
@@ -245,6 +246,7 @@ pub(crate) mod kind {
     pub const TEXT_OUT: u8 = 143;
     pub const SAVE_DOCS: u8 = 144;
     pub const LIGHT: u8 = 145;
+    pub const SKY: u8 = 173;
     pub const MAP_SETTINGS: u8 = 146;
     pub const ICONS_ANSWER: u8 = 141;
     pub const OBJECTS: u8 = 134;
@@ -829,6 +831,7 @@ pub enum ServerMsg {
     SaveDocs(Vec<String>),
     /// Kind 145.
     Light(LightMsg),
+    Sky(ObjectsMsg, Vec<f32>),
     /// Kind 146.
     MapSettings(MapSettingsMsg),
     /// Kind 161: (what, value) rows; see the table.
@@ -1470,10 +1473,15 @@ impl ServerMsg {
                 w.list(&c.notes, |w, n| w.string(n));
                 if matches!(self, ServerMsg::Cliffs(_)) { kind::CLIFFS } else { kind::CLIFFS_PART }
             }
-            ServerMsg::Objects(o) => {
+            ServerMsg::Objects(o) | ServerMsg::Sky(o, _) => {
                 // mdx-rs `view`'s form (WarRaft's viewer reads it too).
                 w.buf.extend(mdx_rs::view::encode_objects(o.first_texture, o.first_model, &o.textures, &o.models, &o.notes));
-                kind::OBJECTS
+                if let ServerMsg::Sky(_, light) = self {
+                    w.f32s(light);
+                    kind::SKY
+                } else {
+                    kind::OBJECTS
+                }
             }
             ServerMsg::Picked(p) => {
                 w.u8(p.found as u8);
@@ -1887,7 +1895,7 @@ impl ServerMsg {
                 let msg = CliffsMsg { textures, texture_paths, meshes, notes: r.list(|r| r.string())? };
                 if kind == kind::CLIFFS { ServerMsg::Cliffs(msg) } else { ServerMsg::CliffsPart(msg) }
             }
-            kind::OBJECTS => {
+            kind::OBJECTS | kind::SKY => {
                 let (first_texture, first_model) = (r.u32()?, r.u32()?);
                 let textures = r.list(|r| {
                     Ok(crate::placed::Texture { path: r.string()?, width: r.u32()?, height: r.u32()?, rgba: r.bytes()?, error: r.string()? })
@@ -1952,7 +1960,8 @@ impl ServerMsg {
                     let lights = r.list(|r| Ok(mdx_rs::view::lights::Light { fps: r.f32()?, frames: r.f32s()? }))?;
                     Ok(crate::placed::Model { path, min, max, geosets, instances, error, anim, emitters, ribbons, lights })
                 })?;
-                ServerMsg::Objects(ObjectsMsg { first_texture, first_model, textures, models, notes: r.list(|r| r.string())? })
+                let msg = ObjectsMsg { first_texture, first_model, textures, models, notes: r.list(|r| r.string())? };
+                if kind == kind::SKY { ServerMsg::Sky(msg, r.f32s()?) } else { ServerMsg::Objects(msg) }
             }
             kind::PICKED => {
                 let (found, model, instance, file, index) = (r.u8()? != 0, r.u32()?, r.u32()?, r.u8()?, r.u32()?);

@@ -39,6 +39,7 @@ const EditorProtocol = (() => {
         REGION_DELETE: 15,
         RELOAD: 16,
         LIGHT: 145,
+        SKY: 173,
         MAP_ASK: 19,
         RESIZE: 20,
         TILES: 21,
@@ -729,6 +730,7 @@ const EditorProtocol = (() => {
                 }))
                 return {kind: kind === KIND.CLIFFS ? 'cliffs' : 'cliffsPart', size, count, rgba, textures, meshes, notes: r.list(r => r.string())}
             }
+            case KIND.SKY:
             case KIND.OBJECTS: {
                 const firstTexture = r.u32()
                 const firstModel = r.u32()
@@ -754,7 +756,8 @@ const EditorProtocol = (() => {
                     ribbons: r.list(r => ({params: r.f32s(), color: r.f32s(), texture: r.i32(), fps: r.f32(), frames: r.f32s()})),
                     lights: r.list(r => ({fps: r.f32(), frames: r.f32s()})),
                 }))
-                return {kind: 'objects', firstTexture, firstModel, textures, models, notes: r.list(r => r.string())}
+                const notes = r.list(r => r.string())
+                return {kind: kind === KIND.SKY ? 'sky' : 'objects', firstTexture, firstModel, textures, models, notes, light: kind === KIND.SKY ? r.f32s() : null}
             }
             case KIND.PICKED: {
                 const m = {kind: 'picked', found: r.u8() !== 0, model: r.u32(), instance: r.u32(), file: r.u8(), index: r.u32()}

@@ -40,6 +40,7 @@ fn hello_is_answered_with_the_map_each_time() {
             ServerMsg::Sounds(_) => "sounds",
             ServerMsg::Follow(_) => "follow",
             ServerMsg::Light(_) => "light",
+            ServerMsg::Sky(..) => "sky",
             ServerMsg::Groups(_) => "groups",
             ServerMsg::History { .. } => "history",
             ServerMsg::Symmetry { .. } => "symmetry",
@@ -49,8 +50,8 @@ fn hello_is_answered_with_the_map_each_time() {
         })
         .collect();
     assert_eq!(kinds, [
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry", "brushes",
-        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "state", "history", "symmetry", "brushes",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "sky", "state", "history", "symmetry", "brushes",
+        "map", "ground", "water", "cliffs", "terrain", "objects", "instances", "groups", "overlays", "palette", "objects palette", "sounds", "follow", "light", "sky", "state", "history", "symmetry", "brushes",
     ]);
 }
 
