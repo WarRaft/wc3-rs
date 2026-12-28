@@ -20,4 +20,4 @@ NAME="$(jq -r '.packages[0].name' <<<"$META")"
 TARGET_DIR="$(jq -r '.target_directory' <<<"$META")"
 
 export RUSTFLAGS="${RUSTFLAGS:-} -C strip=symbols"
-build() { cargo build --release --manifest-path "$MANIFEST" --target "$1"; }
+build() { cargo build --release --features native --manifest-path "$MANIFEST" --target "$1"; }
