@@ -4422,6 +4422,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc3-guest"
+version = "0.0.0"
+
+[[package]]
 name = "wc3-mcp"
 version = "0.1.0"
 dependencies = [
@@ -4467,6 +4471,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc3-native"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+ "wc3-native-0",
+ "wc3-native-1",
+ "wc3-native-2",
+ "wc3-native-3",
+ "wc3-native-4",
+ "wc3-native-5",
+ "wc3-native-6",
+ "wc3-native-7",
+]
+
+[[package]]
+name = "wc3-native-0"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-1"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-2"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-3"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-4"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-5"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-6"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
+name = "wc3-native-7"
+version = "0.0.0"
+dependencies = [
+ "wc3-guest",
+]
+
+[[package]]
 name = "wc3-run"
 version = "0.0.0"
 dependencies = [
@@ -4507,6 +4582,8 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wc3-build",
+ "wc3-guest",
+ "wc3-native",
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
