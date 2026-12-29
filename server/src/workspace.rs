@@ -553,7 +553,7 @@ impl Workspace {
         if self.objects.disk_changed(paths) {
             let texts = self.files.iter().filter(|(_, e)| {
                 e.doc.language == Language::Bni
-                    && e.doc.path.as_deref().is_some_and(|p| Kind::from_path(&p.to_string_lossy()).is_some())
+                    && e.doc.path.as_deref().is_some_and(|p| crate::text_form::kind_of(&p.to_string_lossy()).is_some())
             });
             let ids: Vec<String> = texts.map(|(id, _)| id.clone()).collect();
             self.dirty.extend(ids);
@@ -2219,7 +2219,7 @@ impl Workspace {
     fn map_names(&self, dir: &Path, types: Option<&wc3_build::objects::Objects>) -> Placed {
         let folder = dir.is_dir();
         let stamp = if folder {
-            NAMING.iter().filter_map(|n| std::fs::metadata(dir.join(n)).and_then(|m| m.modified()).ok()).max()
+            NAMING.iter().flat_map(|n| [n.to_string(), crate::text_form::text_of(n)]).filter_map(|n| std::fs::metadata(dir.join(n)).and_then(|m| m.modified()).ok()).max()
         } else {
             crate::map::split(&dir.join("x")).and_then(|(map, _)| std::fs::metadata(map).and_then(|m| m.modified()).ok())
         };
@@ -2811,7 +2811,7 @@ impl Workspace {
         let kinds: Vec<Kind> = if crate::objects::is_collection_file(path) {
             w3o_rs::KINDS.to_vec()
         } else {
-            vec![Kind::from_path(&path.to_string_lossy())?]
+            vec![crate::text_form::kind_of(&path.to_string_lossy())?]
         };
         let lookup = self.lookup(path);
         Some(Arc::new(Metadata(kinds.into_iter().map(|k| (k, self.objects.get(&lookup, k))).collect())))

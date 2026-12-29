@@ -421,6 +421,23 @@ pub struct Game {
     /// With a Reforged folder's HD files.
     hd: bool,
     set: Option<DataSet>,
+    /// What the text forms on disk were read with and into
+    /// (`crate::text_form`), once each.
+    forms: std::sync::Mutex<Forms>,
+}
+
+/// The metadata read, by kind; a text form as the game's file, by its
+/// path and text.
+#[derive(Default)]
+struct Forms {
+    meta: std::collections::HashMap<w3abdhqtu_rs::Kind, std::sync::Arc<w3abdhqtu_rs::Metadata>>,
+    made: std::collections::HashMap<PathBuf, (Vec<u8>, Result<Vec<u8>, String>)>,
+}
+
+impl std::fmt::Debug for Forms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Forms").finish_non_exhaustive()
+    }
 }
 
 /// The folder of a map's game data set, and where it goes among the
@@ -494,7 +511,7 @@ impl Game {
             tops.push(layers.len() - folder.is_dir() as usize);
         }
         tops.push(layers.len());
-        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }) }, errors)
+        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }), forms: Default::default() }, errors)
     }
 
     /// The map or archive at `path` written over: read as it is now.
@@ -513,9 +530,60 @@ impl Game {
         self.set.as_ref().map(|s| s.folder)
     }
 
+    /// The text form of `name` (`war3map.w3u.bni`) and its path, when
+    /// that's what the layers have of it: in the topmost that has either
+    /// (both in one is an error the build says; the text is read). On
+    /// disk alone: an archive holds the game's files.
+    fn form(&self, name: &str) -> Option<(Vec<u8>, PathBuf)> {
+        if !crate::text_form::has_form(name) {
+            return None;
+        }
+        let text = crate::text_form::text_of(name);
+        let (at, found) = self.layers.holders(&text).into_iter().rev().find_map(|l| match self.layers.read_in(l, &text)? {
+            (bytes, Source::File(path)) => Some((l, (bytes, path))),
+            _ => None,
+        })?;
+        self.layers.holders(name).last().is_none_or(|l| *l <= at).then_some(found)
+    }
+
+    /// The metadata of `kind` by these layers, read once.
+    pub fn object_metadata(&self, kind: w3abdhqtu_rs::Kind) -> std::sync::Arc<w3abdhqtu_rs::Metadata> {
+        if let Some(m) = self.forms.lock().ok().and_then(|f| f.meta.get(&kind).cloned()) {
+            return m;
+        }
+        let m = std::sync::Arc::new(crate::objects::metadata_in(self, kind));
+        if let Ok(mut f) = self.forms.lock() {
+            f.meta.insert(kind, m.clone());
+        }
+        m
+    }
+
+    /// `name` read of its text form, when that's what there is of it.
+    fn read_form(&self, name: &str) -> Option<Result<(Vec<u8>, Source), String>> {
+        let (text, path) = self.form(name)?;
+        let source = Source::File(path.clone());
+        if let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(t, _)| *t == text).map(|(_, m)| m.clone())) {
+            return Some(made.map(|b| (b, source)));
+        }
+        let kind = crate::text_form::kind_of(name)?;
+        let made = crate::text_form::to_bytes(&path.to_string_lossy(), &text, &self.object_metadata(kind));
+        if let Ok(mut f) = self.forms.lock() {
+            f.made.insert(path, (text, made.clone()));
+        }
+        Some(made.map(|b| (b, source)))
+    }
+
+    /// Why `name` can't be read though it's there: its text form's error.
+    pub fn form_error(&self, name: &str) -> Option<String> {
+        self.read_form(name)?.err()
+    }
+
     /// Where `name` comes from: the topmost layer that has it (without
-    /// reading it).
+    /// reading it); its text form's place when that's what there is.
     pub fn find(&self, name: &str) -> Option<Source> {
+        if let Some((_, path)) = self.form(name) {
+            return Some(Source::File(path));
+        }
         match self.in_set(name) {
             Some((_, n)) => self.layers.find(&n),
             None => self.layers.find(name),
@@ -541,13 +609,30 @@ impl Game {
 
     /// Every file's name its layers know (`storm_rs::archive::Layers::
     /// names`): sorted, each once.
+    /// A text form's is its binary's.
     pub fn names(&self) -> Vec<String> {
-        self.layers.names()
+        let mut names = self.layers.names();
+        let mut forms = false;
+        for n in &mut names {
+            if let Some(b) = crate::text_form::binary_of(n) {
+                *n = b.to_string();
+                forms = true;
+            }
+        }
+        if forms {
+            names.sort_by_key(|n| n.to_ascii_lowercase());
+            names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        }
+        names
     }
 
     /// The contents of `name` from the topmost layer that has it, and
-    /// where it came from.
+    /// where it came from. One kept as its text (`war3map.w3u.bni`) as
+    /// the game's file; none when the text doesn't read ([`form_error`](Self::form_error)).
     pub fn read(&self, name: &str) -> Option<(Vec<u8>, Source)> {
+        if let Some(made) = self.read_form(name) {
+            return made.ok();
+        }
         self.in_set(name).and_then(|(l, n)| self.layers.read_in(l, &n)).or_else(|| self.layers.read(name))
     }
 

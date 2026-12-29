@@ -173,7 +173,7 @@ const SETTINGS_PATTERN = '**/{wc3,wc3.local}.bni'
 const disk = require('./disk')
 const {manifestOf, manifests, runWc3, saveFiles, isSettings, settingsText, fileFor, applyText, addText} = require('./project')
 const {
-    MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
+    TEXT_FORM, MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
     MAP_NAME, mapOf, fileUri, mapUri, textUri, pieceUri, pieceScript,
     sourceOfView, builtUri, expandedUri, mergeUri, madeUri, allSettingsUri, manifestOfSettings,
     sibling, withExtension, pathOf, hasPath, idOf, uriOf,
@@ -458,7 +458,8 @@ function send(frame) {
 function supported(doc) {
     if (!LANGUAGES.has(doc.languageId)) return false
     // A game's model (`wc3game:`) is its MDL text as the objects' are.
-    if (OBJECT_LANGUAGES.has(doc.languageId)) return doc.uri.scheme === OBJECTS_SCHEME || (doc.languageId === 'mdx' && doc.uri.scheme === GAME_SCHEME)
+    // (Or kept on disk as that text: `war3map.w3u.bni`.)
+    if (OBJECT_LANGUAGES.has(doc.languageId) && !(doc.uri.scheme === 'file' && TEXT_FORM.test(doc.uri.path))) return doc.uri.scheme === OBJECTS_SCHEME || (doc.languageId === 'mdx' && doc.uri.scheme === GAME_SCHEME)
     // A trigger's JASS (Show JASS), a project's all settings: analyzed as
     // any text of their language without a file, for their highlighting.
     return hasPath(doc.uri) || doc.uri.scheme === 'untitled' || doc.uri.scheme === ALL_SETTINGS_SCHEME
@@ -2544,14 +2545,14 @@ function registerObjects(context) {
 
     // A map's `.w3u` ... in the object editor (World Editor's: the
     // project's map's objects), on its kind's tab; this panel closed. A
-    // file not in a map has no editor of its own: the panel says so.
+    // file in no map nor project has no editor of its own: the panel says so.
     const KINDS = {w3u: 'unit', w3t: 'item', w3b: 'destructable', w3d: 'doodad', w3a: 'ability', w3h: 'buff', w3q: 'upgrade'}
     const objectEditor = {
         openCustomDocument: uri => ({uri, dispose() {}}),
         async resolveCustomEditor(document, panel) {
             const file = pathOf(document.uri)
-            const kind = KINDS[path.extname(file).slice(1).toLowerCase()]
-            if (mapOf(file) !== null) {
+            const kind = KINDS[path.extname(file.replace(/\.bni$/i, '')).slice(1).toLowerCase()]
+            if (mapOf(file) !== null || manifestOf(file)) {
                 panel.dispose()
                 await commands.executeCommand('wc3.showObject', {file, kinds: [kind]})
                 return
@@ -2559,7 +2560,7 @@ function registerObjects(context) {
             panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>body { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); padding: 2em; }</style>
-</head><body><p>The object editor shows a map's objects: open this file from inside its map.</p></body></html>`
+</head><body><p>The object editor shows a map's objects: open this file from inside its map or its project.</p></body></html>`
         },
     }
 
@@ -2581,7 +2582,7 @@ function registerObjects(context) {
             })
         },
     }
-    const selector = [...OBJECT_LANGUAGES].map(language => ({language, scheme: OBJECTS_SCHEME}))
+    const selector = [...OBJECT_LANGUAGES].flatMap(language => [{language, scheme: OBJECTS_SCHEME}, {language, scheme: 'file', pattern: '**/*.bni'}])
 
     // A region's or a minimap icon's `color=red,green,blue,alpha` as a
     // color: a swatch before

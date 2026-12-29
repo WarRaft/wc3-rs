@@ -73,7 +73,10 @@ pub fn colors_of(text: &str, lines: &LineIndex, doc: &bni_rs::Document, path: &P
 
 /// Does the text form of the file at `path` have hints?
 pub fn has_names(path: &Path) -> bool {
-    path.extension()
+    let name = path.to_string_lossy();
+    // (Kept on disk as its text: `war3map.w3u.bni`.)
+    Path::new(crate::text_form::binary_of(&name).unwrap_or(&name))
+        .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| TYPES.iter().any(|t| e.eq_ignore_ascii_case(t)))
 }

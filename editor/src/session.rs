@@ -1801,6 +1801,9 @@ impl Session {
             let h = hash(&bytes);
             match self.write_file(&name, bytes) {
                 Ok(to) => {
+                    // (Kept as its text: as that reads back.)
+                    let text = wc3_server::text_form::binary_of(&to.to_string_lossy()).is_some();
+                    let h = if text { self.game.read(&name).map_or(h, |(b, _)| hash(&b)) } else { h };
                     if let Some(piece) = Self::PIECES.iter().find(|p| **p == name) {
                         self.disk.insert(piece, Some(h));
                     }
@@ -1873,7 +1876,7 @@ impl Session {
 
     fn write_where_it_is(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, String> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
-        let source = self.game.read(name).map(|(_, s)| s);
+        let source = self.game.find(name);
         let into_map = |map: &Path| -> Result<PathBuf, String> {
             let path = map.join(name);
             wc3_server::mapfs::MapFs::default().write(&path, bytes.clone(), true, true).map_err(|e| format!("{}: {e:?}", path.display()))?;
@@ -1894,6 +1897,15 @@ impl Session {
         };
         match source {
             Some(wc3_server::game::Source::File(file)) if roots.iter().any(|r| project::normalize(&file).starts_with(r)) => {
+                // Kept as its text: that written, only its lines that change.
+                if let (Some(_), Some(kind)) = (wc3_server::text_form::binary_of(&file.to_string_lossy()), crate::objdata::kind_of(name)) {
+                    let old = std::fs::read(&file).map(wc3_server::document::decode).map_err(|e| format!("{}: {e}", file.display()))?;
+                    let text = wc3_server::text_form::updated(&file.to_string_lossy(), &old, &bytes, &self.game.object_metadata(kind))?;
+                    if text != old {
+                        wc3_server::text_form::write_whole(&file, text.as_bytes())?;
+                    }
+                    return Ok(file);
+                }
                 std::fs::write(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
                 Ok(file)
             }
@@ -2054,8 +2066,12 @@ impl Session {
         let (game, _) = Lookup::of(&self.project).open_in(self.game.set());
         let now = Self::disk_hashes(&game);
         let changed: Vec<&str> = Self::PIECES.iter().copied().filter(|n| now.get(n) != self.disk.get(n)).collect();
+        // A text that doesn't read (being written, a merge's marks): what
+        // the editor has stays till it does.
+        let (broken, changed): (Vec<&str>, Vec<&str>) = changed.into_iter().partition(|n| game.form_error(n).is_some());
+        let broken = broken.iter().filter_map(|n| game.form_error(n)).collect::<Vec<_>>().join("; ");
         if changed.is_empty() {
-            return Vec::new();
+            return if broken.is_empty() { Vec::new() } else { vec![ServerMsg::State(self.state(broken))] };
         }
         self.game = game;
         // The game's values may be what changed.
@@ -2157,6 +2173,7 @@ impl Session {
             (false, true) => format!("Read again, changed on disk: {}.", taken.join(", ")),
             _ => String::new(),
         };
+        let message = [message, broken].into_iter().filter(|m| !m.is_empty()).collect::<Vec<_>>().join(" ");
         out.push(ServerMsg::State(self.state(message)));
         out
     }
@@ -2173,7 +2190,7 @@ impl Session {
     /// would be written: the top root's.
     fn path_of(&self, name: &str) -> Option<PathBuf> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
-        Some(match self.game.read(name).map(|(_, s)| s) {
+        Some(match self.game.find(name) {
             Some(wc3_server::game::Source::File(f)) if roots.iter().any(|r| project::normalize(&f).starts_with(r)) => f,
             Some(wc3_server::game::Source::Archive(map)) if roots.contains(&project::normalize(&map)) => map.join(name),
             _ => roots.last()?.join(name),
@@ -2209,6 +2226,12 @@ impl Session {
             return self.placed.books[book.index()].clone();
         } else if let Some(kind) = crate::objdata::kind_of(name) {
             self.object_tables.load(&self.game, kind);
+            if wc3_server::text_form::binary_of(path).is_some() {
+                // Kept as its text: the author's, with what's changed.
+                let open = self.docs.get(name).filter(|(p, _)| p.eq_ignore_ascii_case(path)).map(|(_, t)| t.clone());
+                let old = open.or_else(|| std::fs::read(path).ok().map(wc3_server::document::decode))?;
+                return wc3_server::text_form::updated(path, &old, &bytes, &self.object_tables.meta[&kind]).ok();
+            }
             wc3_server::objects::convert(wc3_server::objects::TO_TEXT, path, &bytes, &self.object_tables.meta[&kind])
         } else if name == "war3map.w3r" {
             wc3_server::regions::convert(wc3_server::objects::TO_TEXT, path, &bytes)
@@ -3778,7 +3801,7 @@ impl Session {
     /// file, or the root map's; what was done (empty: nothing had it).
     fn delete_file(&self, name: &str) -> Result<String, String> {
         let roots: Vec<PathBuf> = self.project.roots.iter().map(|r| project::normalize(r)).collect();
-        match self.game.read(name).map(|(_, s)| s) {
+        match self.game.find(name) {
             Some(wc3_server::game::Source::File(file)) if roots.iter().any(|r| project::normalize(&file).starts_with(r)) => {
                 std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
                 Ok(format!("{} removed", file.display()))

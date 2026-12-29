@@ -794,7 +794,7 @@ fn baked_shadows_are_the_original_games() {
     let shadows = |bni: &str| {
         let (project, issues) = crate::project::load(root, bni);
         assert!(!project.builds.is_empty(), "{issues:?}");
-        let (files, _) = map_files(&project, &project.builds[0], &root.join("out.w3x")).unwrap();
+        let (files, _) = map_files(&project, &project.builds[0], &Lookup::of(&project).open().0, &root.join("out.w3x")).unwrap();
         match files.get("war3map.shd") {
             Some((_, From::Disk(p))) => String::from_utf8(std::fs::read(p).unwrap()).unwrap(),
             Some(_) => panic!("of an archive"),

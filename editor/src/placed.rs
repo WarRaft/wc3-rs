@@ -389,7 +389,10 @@ impl Files {
         let mut objects = HashMap::new();
         for kind in crate::objdata::KINDS {
             let name = crate::objdata::file_name(kind);
-            let Some((bytes, _)) = game.read(&name) else { continue };
+            let Some((bytes, _)) = game.read(&name) else {
+                notes.extend(game.form_error(&name));
+                continue;
+            };
             match w3abdhqtu_rs::parse(&bytes, kind) {
                 Ok(data) => {
                     objects.insert(kind, data);

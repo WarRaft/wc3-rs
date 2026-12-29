@@ -87,7 +87,7 @@ pub fn convert(op: u8, name: &str, data: &[u8], meta: &Metadata) -> Result<Vec<u
     let file = Path::new(name)
         .file_name()
         .map_or(name.into(), |n| n.to_string_lossy());
-    let kind = Kind::from_path(name).ok_or(format!(
+    let kind = crate::text_form::kind_of(name).ok_or(format!(
         "{file} isn't object data (.w3a .w3b .w3d .w3h .w3q .w3t .w3u)"
     ))?;
     match op {

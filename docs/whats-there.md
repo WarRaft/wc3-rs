@@ -31,6 +31,7 @@ or a chain changed: this file changes in the same commit.
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
 | String literals of code | `analysis::literals` |
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
+| A binary kept on disk as its text (`war3map.w3u.bni`) | `text_form.rs`: which names, read, written by its lines, converted; read through `Game` |
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |
 | Refactorings: Move to File, Extract to Function, Extract to Local, Inline ([code](code.md#refactoring)) | `server/src/refactor.rs` (what moves where the cursor is: `jass_rs::fix::top_at`/`tops`; the extractions `jass_rs::extract`; inlining `jass_rs::inline_at`); the editor's Refactor menu (`registerRefactors`: `refactor.move.file`, a file picked, one edit; `refactor.extract.function`, `refactor.extract.local`, a name asked; `refactor.inline`, several files one edit), MCP `code_move`, `code_extract`, `code_extract_local`, `code_inline` |

@@ -86,6 +86,9 @@ function textUri(file) {
     return Uri.file(file).with({scheme: OBJECTS_SCHEME})
 }
 
+/** A binary kept on disk as its text (`war3map.w3u.bni`; the server's `text_form.rs`). */
+const TEXT_FORM = /\.w3[abdhqtu]\.bni$/i
+
 /** What the model viewer opens of a model's file: a `.mdx`'s text (the file itself is binary), a `.mdl` as it is. @param {string} file */
 function modelUri(file) {
     return /\.mdx$/i.test(file) ? textUri(file) : fileUri(file)
@@ -193,7 +196,7 @@ function uriOf(id) {
 
 module.exports = {
     MAP_SCHEME, OBJECTS_SCHEME, PIECE_SCHEME, GAME_SCHEME, BUILT_SCHEMES, EXPANDED_SCHEME, MADE_SCHEME, MERGE_SCHEME, ALL_SETTINGS_SCHEME,
-    MAP_NAME, mapOf, fileUri, mapUri, textUri, modelUri, pieceUri, pieceScript, gameUri, gameFileOf,
+    MAP_NAME, TEXT_FORM, mapOf, fileUri, mapUri, textUri, modelUri, pieceUri, pieceScript, gameUri, gameFileOf,
     sourceOfView, builtUri, expandedUri, mergeUri, madeUri, allSettingsUri, manifestOfSettings,
     sibling, withExtension, pathOf, hasPath, idOf, uriOf,
 }

@@ -564,7 +564,7 @@ impl Cache {
             crate::game::is_archive_name(path) && path.parent() == Some(folder)
                 || FILES.iter().map(|f| f.to_string()).chain(object_files()).any(|f| {
                     let rel = path.strip_prefix(folder).map(|r| r.to_string_lossy().replace('/', "\\"));
-                    rel.is_ok_and(|r| r.eq_ignore_ascii_case(&f))
+                    rel.is_ok_and(|r| crate::text_form::binary_of(&r).unwrap_or(&r).eq_ignore_ascii_case(&f))
                 })
         };
         self.read.retain(|lookup, _| !paths.iter().any(|p| lookup.affected_by(p, in_game)));

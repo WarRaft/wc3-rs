@@ -43,6 +43,7 @@ pub mod build;
 pub mod cameras;
 pub mod models;
 pub mod terrain;
+pub mod text_form;
 pub mod mapinfo;
 pub mod names;
 pub mod hints;

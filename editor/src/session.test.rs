@@ -2562,3 +2562,55 @@ fn a_tiles_pathing_wherever_it_lies_now_painted_later_and_opened_again() {
     save(&mut s);
     assert!(!dir.path().join("tiles.bni").exists());
 }
+
+/// Object data kept on disk as its text (`war3map.w3u.bni`): read as the
+/// binary, saved with only the lines that change, open in VS Code as the
+/// author wrote it; one that doesn't read leaves the editor's.
+#[test]
+fn objects_kept_as_their_text() {
+    use w3abdhqtu_rs::{Kind, Value};
+    let dir = TestDir::new("session-text-form");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/war3map.w3i", &testdir::info());
+    dir.write("map/Units/UnitMetaData.slk", &testdir::slk(&[&["ID", "field", "type", "displayName"], &["uhpm", "HP", "int", "HP"], &["unam", "Name", "string", "Name"]]));
+    let text = "// my units\n[w3u]\nversion=2\n\n// the hero\n[h000] // Alice\n_parent=hfoo\nHP=500 // was 400\nName=\"Alice\"\n";
+    dir.write("map/war3map.w3u.bni", text.as_bytes());
+    let file = dir.path().join("map/war3map.w3u.bni");
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let hp = |s: &Session| s.placed.objects[&Kind::Unit].customs[0].mods().next().unwrap().value.clone();
+    assert_eq!(hp(&s), Value::Int(500));
+    let path = s.follow().into_iter().find(|(n, _)| n == "war3map.w3u").unwrap().1;
+    assert!(path.ends_with("war3map.w3u.bni"), "{path}");
+    // Edited and saved: its line, the comments as they were, no binary made.
+    let set = |s: &mut Session, hp: i32| {
+        s.placed.objects.get_mut(&Kind::Unit).unwrap().customs[0].sets[0].mods[0].value = Value::Int(hp);
+        s.edits.dirty.objects |= crate::objdata::bit(Kind::Unit);
+    };
+    set(&mut s, 650);
+    save(&mut s);
+    let saved = text.replace("HP=500", "HP=650");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    assert!(!dir.path().join("map/war3map.w3u").exists());
+    // Its own save isn't a change.
+    assert!(s.disk_changed(&[file.clone()]).is_empty());
+    // Open in VS Code: the author's text is the editor's, a change goes into it.
+    assert!(s.text_changed(&path, &saved).is_empty());
+    set(&mut s, 700);
+    let out = s.sync_docs();
+    assert!(matches!(&out[..], [ServerMsg::TextOut { text, .. }] if *text == saved.replace("HP=650", "HP=700")), "{out:?}");
+    assert_eq!(s.edits.dirty.objects, 0);
+    s.text_changed(&path, &saved.replace("HP=650", "HP=800"));
+    assert_eq!(hp(&s), Value::Int(800));
+    s.text_closed(&path);
+    // A merge's marks in it: the editor's stay, said; mended, read.
+    s.edits.dirty = Default::default();
+    std::fs::write(&file, saved.replace("HP=650", "<<<<<<< HEAD\nHP=")).unwrap();
+    let msgs = s.disk_changed(&[file.clone()]);
+    assert!(matches!(&msgs[..], [ServerMsg::State(m)] if m.message.contains("war3map.w3u.bni:")), "{msgs:?}");
+    assert_eq!(hp(&s), Value::Int(800));
+    std::fs::write(&file, saved.replace("HP=650", "HP=900")).unwrap();
+    s.disk_changed(&[file]);
+    assert_eq!(hp(&s), Value::Int(900));
+}

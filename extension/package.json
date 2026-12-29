@@ -151,6 +151,16 @@
         "icon": "$(list-tree)"
       },
       {
+        "command": "wc3.map.toText",
+        "title": "Convert to Text",
+        "category": "WC3"
+      },
+      {
+        "command": "wc3.map.toBinary",
+        "title": "Convert to Binary",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.map.toFolder",
         "title": "Convert Map to Folder",
         "category": "WC3",
@@ -618,6 +628,9 @@
           },
           {
             "filenamePattern": "*.{w3u,W3U}"
+          },
+          {
+            "filenamePattern": "*.{w3a,w3b,w3d,w3h,w3q,w3t,w3u}.bni"
           }
         ],
         "priority": "option"
@@ -940,6 +953,16 @@
           "command": "wc3.map.restoreNames",
           "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3x|w3m)$/i || resourceScheme == wc3map && explorerResourceIsRoot",
           "group": "navigation"
+        },
+        {
+          "command": "wc3.map.toText",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.w3[abdhqtu]$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "group": "7_modification"
+        },
+        {
+          "command": "wc3.map.toBinary",
+          "when": "resourceScheme == file && resourceFilename =~ /\\.w3[abdhqtu]\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "group": "7_modification"
         },
         {
           "command": "wc3.map.toFolder",
@@ -1368,7 +1391,8 @@
           "Abilities"
         ],
         "extensions": [
-          ".w3a"
+          ".w3a",
+          ".w3a.bni"
         ],
         "icon": {
           "light": "./icons/w3a.svg",
@@ -1382,7 +1406,8 @@
           "Destructibles"
         ],
         "extensions": [
-          ".w3b"
+          ".w3b",
+          ".w3b.bni"
         ],
         "icon": {
           "light": "./icons/w3b.svg",
@@ -1396,7 +1421,8 @@
           "Doodad Types"
         ],
         "extensions": [
-          ".w3d"
+          ".w3d",
+          ".w3d.bni"
         ],
         "icon": {
           "light": "./icons/w3d.svg",
@@ -1424,7 +1450,8 @@
           "Buffs"
         ],
         "extensions": [
-          ".w3h"
+          ".w3h",
+          ".w3h.bni"
         ],
         "icon": {
           "light": "./icons/w3h.svg",
@@ -1465,7 +1492,8 @@
           "Upgrades"
         ],
         "extensions": [
-          ".w3q"
+          ".w3q",
+          ".w3q.bni"
         ],
         "icon": {
           "light": "./icons/w3q.svg",
@@ -1521,7 +1549,8 @@
           "Items"
         ],
         "extensions": [
-          ".w3t"
+          ".w3t",
+          ".w3t.bni"
         ],
         "icon": {
           "light": "./icons/w3t.svg",
@@ -1535,7 +1564,8 @@
           "Units"
         ],
         "extensions": [
-          ".w3u"
+          ".w3u",
+          ".w3u.bni"
         ],
         "icon": {
           "light": "./icons/w3u.svg",

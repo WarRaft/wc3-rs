@@ -92,6 +92,8 @@ type Files = BTreeMap<String, (String, From)>;
 enum From {
     /// A file on disk, in a root folder.
     Disk(PathBuf),
+    /// A file on disk kept as its text form (`crate::text_form`).
+    Text(PathBuf),
     /// A root map (by its root's number), the file's name in it.
     Archive(usize, String),
 }
@@ -216,7 +218,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     if b.script == wc3_build::jass::Script::Jvm && b.vm == Some(false) {
         return Err(vec![format!("{}: script=jvm puts only war3map.jvm in the map, which runs on wc3-run's VM, and vm=0 asks for the game's", b.title())]);
     }
-    let (files, base) = map_files(project, &b, &out)?;
+    let (files, base) = map_files(project, &b, &game, &out)?;
     // Its author's AngelScript (World Editor makes none), with what it
     // includes. `script=as`: one script with what's made (`joined`), so
     // each sees the other's names; `j`: put in beside war3map.j, and the
@@ -724,7 +726,7 @@ fn derived(project: &Project, b: &crate::project::Build, files: &Files, made: &m
 fn is_kept(files: &Files, project: &Project, name: &str) -> bool {
     match files.get(&name.to_ascii_lowercase()) {
         Some((_, From::Disk(p))) => !p.starts_with(project.root.join(crate::project::GENERATED)),
-        Some((_, From::Archive(..))) => true,
+        Some((_, From::Archive(..) | From::Text(_))) => true,
         None => false,
     }
 }
@@ -1074,10 +1076,19 @@ fn left_out(name: &str) -> bool {
         || file.contains(".patch.")
 }
 
+/// The file `path`, `name` in its root: under its binary's name when
+/// it's a text form.
+fn as_form(name: String, path: PathBuf) -> (String, From) {
+    match crate::text_form::binary_of(&name).map(String::from) {
+        Some(binary) => (binary, From::Text(path)),
+        None => (name, From::Disk(path)),
+    }
+}
+
 /// The map's files, by their names in lowercase: the name to write, where
 /// it comes from. And the map whose files without names are carried: the first
 /// root, when it's a map.
-fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
+fn map_files(project: &Project, build: &crate::project::Build, game: &Game, out: &Path) -> Result<(Files, Option<PathBuf>), Vec<String>> {
     let mut files: BTreeMap<String, (String, From)> = BTreeMap::new();
     let mut errors = Vec::new();
     // Made by the build, but for those it keeps the roots' of.
@@ -1125,6 +1136,7 @@ fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Re
         } else if root.is_dir() {
             match folder_files(root) {
                 Ok(list) => {
+                    let mut here: std::collections::HashMap<String, PathBuf> = Default::default();
                     for (path, name) in list {
                         let hidden = path.strip_prefix(root).is_ok_and(|r| r.components().any(|c| crate::project::is_hidden(c.as_os_str())));
                         // Among the sources too (a package: a hero's code, model
@@ -1135,7 +1147,14 @@ fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Re
                         if hidden || path == out || crate::map::is_map_name(&path) || left_out(&name) || is_generated_name(&name) || path.starts_with(&project.icons.source) {
                             continue;
                         }
-                        files.insert(name.to_ascii_lowercase(), (name, From::Disk(path)));
+                        let (name, from) = as_form(name, path.clone());
+                        // One file in two forms: which is the map's?
+                        if crate::text_form::has_form(&name)
+                            && let Some(other) = here.insert(name.to_ascii_lowercase(), path.clone())
+                        {
+                            errors.push(crate::text_form::both(&other, &path));
+                        }
+                        files.insert(name.to_ascii_lowercase(), (name, from));
                     }
                 }
                 Err(e) => errors.push(format!("{}: {e}", root.display())),
@@ -1144,12 +1163,15 @@ fn map_files(project: &Project, build: &crate::project::Build, out: &Path) -> Re
             // A file is a layer of itself, under its name.
             let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if !left_out(&name) && !is_generated_name(&name) {
-                files.insert(name.to_ascii_lowercase(), (name, From::Disk(root.clone())));
+                let (name, from) = as_form(name, root.clone());
+                files.insert(name.to_ascii_lowercase(), (name, from));
             }
         } else {
             errors.push(format!("{}: the root doesn't exist", root.display()));
         }
     }
+    // Read first: what the build makes is made of these.
+    errors.extend(files.values().filter(|(_, f)| matches!(f, From::Text(_))).filter_map(|(n, _)| game.form_error(n)));
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -1376,7 +1398,7 @@ fn write(project: &Project, files: &Files, base: Option<&Path>, made: &[(String,
         .values()
         .filter_map(|(_, f)| match f {
             From::Archive(i, _) => Some(*i),
-            From::Disk(_) => None,
+            From::Disk(_) | From::Text(_) => None,
         })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -1385,6 +1407,12 @@ fn write(project: &Project, files: &Files, base: Option<&Path>, made: &[(String,
     let bytes = |f: &From| -> Result<Vec<u8>, String> {
         match f {
             From::Disk(p) => std::fs::read(p).map_err(|e| format!("{}: {e}", p.display())),
+            From::Text(p) => {
+                let name = p.to_string_lossy();
+                let kind = crate::text_form::kind_of(&name).ok_or_else(|| format!("{name}: has no text form"))?;
+                let text = std::fs::read(p).map_err(|e| format!("{name}: {e}"))?;
+                crate::text_form::to_bytes(&name, &text, &game.object_metadata(kind))
+            }
             From::Archive(i, name) => archives[i].read_file(name).map_err(|e| format!("{}\\{name}: {e}", project.roots[*i].display())),
         }
     };

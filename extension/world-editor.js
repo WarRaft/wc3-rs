@@ -28,7 +28,7 @@ const {FrameReader, frameOf: frame, frameRaw, uint32} = require('./protocol')
 const {addRoot} = require('./roots.js')
 const disk = require('./disk')
 const {manifests} = require('./project')
-const {OBJECTS_SCHEME, sibling, textUri, pathOf} = require('./uris')
+const {OBJECTS_SCHEME, TEXT_FORM, sibling, textUri, pathOf} = require('./uris')
 
 /** The donate link (the README's). */
 const DONATE = 'https://send.monobank.ua/jar/7uKvD6jK8T'
@@ -624,9 +624,9 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     // what's typed in them goes to the editor, what the editor changes
     // goes into them (they have it unsaved then), saving them is theirs.
     const key = p => p.toLowerCase()
-    // A text form (war3map.doo as text ...), or the map's strings, text
-    // themselves (on disk, or inside the map).
-    const followed = d => d.uri.scheme === OBJECTS_SCHEME || /\.wts$/i.test(d.uri.path)
+    // A text form (war3map.doo as text ..., or kept so on disk), or the
+    // map's strings, text themselves (on disk, or inside the map).
+    const followed = d => d.uri.scheme === OBJECTS_SCHEME || TEXT_FORM.test(d.uri.path) || /\.wts$/i.test(d.uri.path)
     const docOf = path => workspace.textDocuments.find(d => followed(d) && key(pathOf(d.uri)) === key(path))
     const editorOf = doc => followed(doc) && [...editors.values()].find(e => e.follow?.has(key(pathOf(doc.uri))))
     const sendText = doc => {

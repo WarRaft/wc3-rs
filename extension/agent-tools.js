@@ -26,7 +26,7 @@ const path = require('path')
 const {commands, env, languages, window, workspace, CodeLens, EventEmitter, ProgressLocation, Range, Uri} = require('vscode')
 const edit = require('./manifest-edit')
 const {fileFor, manifestOf, runWc3, saveFiles, settingsText, writeSettings} = require('./project')
-const {pathOf} = require('./uris')
+const {TEXT_FORM, pathOf} = require('./uris')
 
 const SCENARIO = 'wc3-scenario'
 
@@ -160,6 +160,45 @@ function registerAgentTools(context, binary, pickManifest) {
         return r
     }
 
+    /**
+     * The binaries of `arg` (a file, a folder, a project's wc3.bni) kept as
+     * their text, or back.
+     * @param {'text' | 'binary'} to
+     * @param {Uri} [arg]
+     * @param {{replace?: boolean}} [given] instead of asking: the tests
+     */
+    const convert = async (to, arg, given) => {
+        const at = arg instanceof Uri ? pathOf(arg) : await pickManifest(undefined, `Convert the map of which project to ${to}?`)
+        if (!at) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.'), null
+        // What's typed and not saved is lost with the file: saved first.
+        const under = d => d.uri.scheme !== 'untitled' && (pathOf(d.uri) === at || pathOf(d.uri).startsWith((/\.bni$/i.test(at) && !TEXT_FORM.test(at) ? path.dirname(at) : at) + path.sep))
+        for (const d of workspace.textDocuments.filter(d => d.isDirty && under(d))) if (!await d.save()) throw new Error(`${path.basename(pathOf(d.uri))} isn't saved`)
+        const r = await busy(`converting to ${to}…`, () => tool('map_text', {path: at, to}))
+        const both = r.files.filter(f => f.both)
+        if (both.length) {
+            const names = both.map(f => path.basename(f.from)).join(', ')
+            const go = given ? given.replace && 'Replace' : await window.showWarningMessage(
+                `${names}: both forms are there. Keep ${both.length > 1 ? 'these' : 'this one'}?`,
+                {modal: true, detail: `${both.map(f => path.basename(f.to)).join(', ')} is made anew of ${both.length > 1 ? 'them' : 'it'}, and what it has now is lost.`},
+                'Replace',
+            )
+            if (go === 'Replace') {
+                for (const f of both) {
+                    const again = await tool('map_text', {path: f.from, to, replace: true})
+                    r.converted += again.converted
+                    r.files.splice(r.files.indexOf(f), 1, ...again.files)
+                }
+            }
+        }
+        const gone = new Set(r.files.filter(f => !f.error).map(f => f.from))
+        for (const tab of window.tabGroups.all.flatMap(g => g.tabs)) if (tab.input?.uri && gone.has(pathOf(tab.input.uri))) await window.tabGroups.close(tab)
+        const errors = r.files.filter(f => f.error && !f.both).map(f => f.error)
+        if (errors.length) window.showErrorMessage(`WC3: kept as they were: ${errors.join('; ')}`)
+        if (r.converted) window.showInformationMessage(`WC3: ${r.converted} file${r.converted > 1 ? 's' : ''} kept as ${to === 'text' ? 'text' : 'the game\'s'}.`)
+        else if (!r.files.length) window.showInformationMessage(`WC3: nothing to convert to ${to} there.`)
+        return r
+    }
+
     const everywhere = async () => {
         const {code, out, err} = await runWc3(binary, ['install', '--user'])
         if (code) throw new Error(err.trim())
@@ -181,6 +220,8 @@ function registerAgentTools(context, binary, pickManifest) {
         command('wc3.wct.takeOut', takeOut),
         command('wc3.game.play', play),
         command('wc3.jass.state', state),
+        command('wc3.map.toText', (uri, _, given) => convert('text', uri, given)),
+        command('wc3.map.toBinary', (uri, _, given) => convert('binary', uri, given)),
         command('wc3.mcp.everywhere', everywhere),
         languages.registerCodeLensProvider({language: SCENARIO}, {
             provideCodeLenses: doc => [new CodeLens(new Range(0, 0, 0, 0), {title: '$(play) Run in the Game', command: 'wc3.game.play', arguments: [doc.uri], tooltip: 'The map built and played out of sight, its pictures shown after'})],

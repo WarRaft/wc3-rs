@@ -24,22 +24,30 @@ modules are in `server/src/`, the hints in `hints.rs`. Triggers:
 - **Colours** (`r,g,b,a`) get a swatch and the colour picker, written back
   as the same numbers.
 
-## Text forms on disk (planned, agreed 2026-12-29)
+## Text forms on disk (object data; the others planned)
 
 For version control a map's binary may be kept as its text: the file's name
 and `.bni` (`war3map.w3u.bni` is `war3map.w3u`; without `.bni`, the game's
 file the build makes). The text is the one above, comments kept.
 
-- **Converted by a command**, a file or a whole map ("Convert to Text", and
-  back; MCP the same), never by itself; a map may have some files so and
-  some not. The binary goes only when the text gives it back byte for byte;
-  else it stays and what differs is said. `.gitattributes` written with it
-  (`*.bni` text, the binaries `binary`).
-- **Both forms in one root: an error**, with a choice of which stays.
+- **Converted by a command**: WC3: Convert to Text, Convert to Binary on a
+  file, a folder, `wc3.bni` (its folder roots); MCP's `map_text`, the same
+  code (`text_form::convert`). Never by itself; a map may have some files so
+  and some not. The binary goes only when the text gives the same file back
+  (of objects, but each field's `end` id, below); else it stays and what
+  differs is said. `.gitattributes` written with it (`*.bni` text, the
+  binaries `binary`).
+- **Read by `Game`** (`server/src/game.rs`, `text_form.rs`) under the
+  binary's name: the build, the World Editor, names and checks know no
+  other. Only on disk: an archive holds the game's files.
+- **Both forms in one root: a build's error**; the command asks which stays.
   Between roots, the layers' order as ever.
-- **The editors write the form that's there**, in a text only the lines that
-  change.
-- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `doo`, `imp`, `wai`.
+- **The editors write the form that's there** (`text_form::updated`), in a
+  text only the lines that change: comments and the author's order stay.
+- **A text that doesn't read** (a merge's marks): the build says its line,
+  the World Editor keeps what it had, and nothing is written over it.
+- **It needs `[project] game=`**, whose tables name the fields.
+- **Which:** objects (done), `w3i`, `w3r`, `w3c`, `w3s`, `doo`, `imp`, `wai`.
   `wtg` and `wct` are `.trg`; `wts` is text; `shd`, `mmp` and the minimap
   are made (`.generated`). `wpm`: only what the pathing brush painted (what
   differs from what's worked out), the build works out the rest.
@@ -75,7 +83,7 @@ codes the points were written with.
   points only.
 - **Reforged is checked by eye**: maps given to it, never reversed.
 
-Order: objects; the small ones; `doo`; the terrain; `wpm`.
+Order: the small ones; `doo`; the terrain; `wpm`.
 
 ## Object data
 
