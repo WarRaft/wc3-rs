@@ -408,7 +408,8 @@ fn set_in(o: &mut Object, at: &impl Fn(&Mod) -> bool, field: Rawcode, level: u32
             if o.sets.is_empty() {
                 o.sets.push(Set { flags: 0, mods: Vec::new() });
             }
-            o.sets[0].mods.push(Mod { field, level, column, value, end: Rawcode::NONE });
+            let end = o.end_of_all();
+            o.sets[0].mods.push(Mod { field, level, column, value, end });
         }
         None => {
             for s in &mut o.sets {

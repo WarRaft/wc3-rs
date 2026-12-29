@@ -20,8 +20,7 @@ fn changed(old: &str, f: impl FnOnce(&mut w3abdhqtu_rs::ObjectData)) -> String {
     f(&mut data);
     let bytes = data.to_bytes().unwrap();
     let text = updated("war3map.w3u.bni", old, &bytes, &m).unwrap();
-    data.clear_ends();
-    assert_eq!(to_bytes("war3map.w3u.bni", text.as_bytes(), &m).unwrap(), data.to_bytes().unwrap(), "{text}");
+    assert_eq!(to_bytes("war3map.w3u.bni", text.as_bytes(), &m).unwrap(), bytes, "{text}");
     text
 }
 
@@ -59,6 +58,12 @@ fn only_the_lines_that_change() {
         m.field = w3abdhqtu_rs::Rawcode::parse("umvs").unwrap();
         mods.push(m);
     });
+    // The ids after the fields (`_tail`): a line of the object's.
+    let foot = w3abdhqtu_rs::Rawcode::parse("hfoo").unwrap();
+    let some = changed(TEXT, |d| d.customs[0].sets[0].mods[0].end = foot);
+    assert_eq!(some, TEXT.replace("_parent=hfoo\n", "_parent=hfoo\n_tail=hfoo,HP\n"));
+    let all = changed(&some, |d| d.customs[0].sets[0].mods[1].end = foot);
+    assert_eq!(all, TEXT.replace("_parent=hfoo\n", "_parent=hfoo\n_tail=hfoo\n"));
     assert!(!field.contains("HP=500") && field.contains("// strong\nName=\"Alice\"\nspd=500\n"), "{field}");
 }
 

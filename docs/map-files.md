@@ -33,9 +33,8 @@ file the build makes). The text is the one above, comments kept.
 - **Converted by a command**: WC3: Convert to Text, Convert to Binary on a
   file, a folder, `wc3.bni` (its folder roots); MCP's `map_text`, the same
   code (`text_form::convert`). Never by itself; a map may have some files so
-  and some not. The binary goes only when the text gives the same file back
-  (of objects, but each field's `end` id, below); else it stays and what
-  differs is said. `.gitattributes` written with it (`*.bni` text, the
+  and some not. The binary goes only when the text gives the same file back,
+  byte for byte; else it stays and what differs is said. `.gitattributes` written with it (`*.bni` text, the
   binaries `binary`).
 - **Read by `Game`** (`server/src/game.rs`, `text_form.rs`) under the
   binary's name: the build, the World Editor, names and checks know no
@@ -113,7 +112,9 @@ the right column is hints (`objects::hints`).
   `.column` (`.A`). Both forms read; the hover shows the id.
 - **Types from the metadata** (integer, real, unreal): only a value of
   another type, or an unreal without metadata, says it (`unreal 0.25`).
-  The trailing `end` id isn't shown, saved as 0.
+- **`_tail=hfoo`:** the id written after each field, which the game doesn't
+  read, kept so the file comes back the same: in every field, or in those
+  named (`_tail=hfoo,HP,Name`); 0s have no line.
 - **Metadata only from the `game=` folders,** never the project or map
   (which may replace them): the game's version decides the fields. No
   `wc3.bni` above or no `game=`: no names, no checks. A map next to its

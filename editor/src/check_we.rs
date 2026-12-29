@@ -355,15 +355,9 @@ fn files(out: &mut Checked, saved: &Path, archive: &MpqArchive) {
 }
 
 /// World Editor's file less what its text form leaves out on purpose:
-/// the id after each field of object data (nothing reads it), and the
-/// odd line breaks of custom text (made `\r\n`).
+/// the odd line breaks of custom text (made `\r\n`).
 fn as_text_keeps(name: &str, b: Vec<u8>) -> Vec<u8> {
-    let again = if let Some(kind) = w3abdhqtu_rs::Kind::from_path(name) {
-        w3abdhqtu_rs::parse(&b, kind).ok().and_then(|mut d| {
-            d.clear_ends();
-            d.to_bytes().ok()
-        })
-    } else if name.to_ascii_lowercase().ends_with(".wct") {
+    let again = if name.to_ascii_lowercase().ends_with(".wct") {
         wct_rs::parse(&b).ok().and_then(|mut f| {
             for c in std::iter::once(&mut f.header).chain(&mut f.triggers) {
                 if let Some(t) = &mut c.0 {

@@ -4,10 +4,8 @@
 //! game's file ([`crate::game::Game`]'s layers, so the build, the editor
 //! and the checks have it by the binary's name), written with only the
 //! lines that change ([`updated`]), converted ([`convert`], a file or a
-//! folder, by the person's command alone). Object data so far.
-//!
-//! What a text gives back is the same file but the `end` id of each
-//! field, which the game doesn't read (`ObjectData::clear_ends`).
+//! folder, by the person's command alone). Object data so far. What a
+//! text gives back is the same file, byte for byte.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -65,17 +63,16 @@ pub fn to_bytes(name: &str, text: &[u8], meta: &Metadata) -> Result<Vec<u8>, Str
 }
 
 /// The binary `bytes` (of the file `name`) as its text form, one that
-/// gives the same back (but the `end` ids); else what differs.
+/// gives the same back; else what differs.
 fn to_text(name: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> {
     if meta.is_empty() {
         return Err(format!("{name}: its fields are named by the game's tables, and there are none: the project has no [project] game="));
     }
     let text = crate::objects::convert(TO_TEXT, name, bytes, meta)?;
     let back = to_bytes(name, &text, meta)?;
-    let was = plain(name, bytes)?;
-    if back != was {
-        let at = back.iter().zip(&was).position(|(a, b)| a != b).unwrap_or(back.len().min(was.len()));
-        return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", was.len(), back.len()));
+    if back != bytes {
+        let at = back.iter().zip(bytes).position(|(a, b)| a != b).unwrap_or(back.len().min(bytes.len()));
+        return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", bytes.len(), back.len()));
     }
     let text = String::from_utf8(text).map_err(|_| format!("{name}: its text isn't UTF-8"))?;
     // The head says it's saved as a binary; this one is itself the file.
@@ -85,28 +82,19 @@ fn to_text(name: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> 
     })
 }
 
-/// `bytes` without what the game doesn't read.
-fn plain(name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let kind = kind_of(name).ok_or(format!("{name}: has no text form"))?;
-    let mut data = w3abdhqtu_rs::parse(bytes, kind).map_err(|e| format!("{name}: {e}"))?;
-    data.clear_ends();
-    data.to_bytes().map_err(|e| format!("{name}: {e}"))
-}
-
 /// The text form `old` holding `bytes`: only the lines of what changed
 /// are other, comments and the author's order stay. `old` that doesn't
 /// read is an error: nothing of it is lost by a save.
 pub fn updated(name: &str, old: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> {
     let was = to_bytes(name, old.as_bytes(), meta).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
-    let now = plain(name, bytes)?;
-    if was == now {
+    if was == bytes {
         return Ok(old.to_string());
     }
     let (from, to) = (to_text(name, &was, meta)?, to_text(name, bytes, meta)?);
     let merged = merge(old, &from, &to);
     // An order of the objects the lines alone can't tell: as it's made.
     match to_bytes(name, merged.as_bytes(), meta) {
-        Ok(b) if b == now => Ok(merged),
+        Ok(b) if b == bytes => Ok(merged),
         _ => Ok(to),
     }
 }

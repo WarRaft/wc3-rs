@@ -13,24 +13,17 @@ const UNITS: &[u8] = &[
     0, 0, 0, 0, // no customs
 ];
 
-/// [`UNITS`] as saved from its text: `uhpm` ends with 0, not `hfoo`, since
-/// the text leaves the `end` id out (the game doesn't read it).
-const UNITS_SAVED: &[u8] = &[
-    2, 0, 0, 0, 1, 0, 0, 0, b'h', b'f', b'o', b'o', 0, 0, 0, 0, 1, 0, 0, 0, b'u', b'h', b'p', b'm', 0, 0, 0, 0, 0xF4, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-];
-
 #[test]
 fn to_text_and_back() {
     let text = convert(TO_TEXT, "/maps/x.w3x/war3map.w3u", UNITS, &Metadata::default()).unwrap();
     let text = String::from_utf8(text).unwrap();
     assert!(
-        text.contains("[w3u]\nversion=2\n\n[hfoo]\nuhpm=500\n"),
+        text.contains("[w3u]\nversion=2\n\n[hfoo]\n_tail=hfoo\nuhpm=500\n"),
         "{text}"
     );
     assert_eq!(
         convert(TO_BYTES, "war3map.w3u", text.as_bytes(), &Metadata::default()).unwrap(),
-        UNITS_SAVED
+        UNITS
     );
 }
 
@@ -104,7 +97,7 @@ fn names_from_the_game() {
     let text = String::from_utf8(text).unwrap();
     // The name isn't in the text: it's an inlay hint, after the value.
     assert!(text.contains("\nuhpm=500\n"), "{text}");
-    assert_eq!(convert(TO_BYTES, "war3map.w3u", text.as_bytes(), &units).unwrap(), UNITS_SAVED);
+    assert_eq!(convert(TO_BYTES, "war3map.w3u", text.as_bytes(), &units).unwrap(), UNITS);
     let line = text.lines().position(|l| l == "uhpm=500").unwrap() as u32;
     assert_eq!(hints_with(&text, &crate::document::LineIndex::new(&text), &bni_rs::parse_text(&text), line, line, &units), format!("[[{line},8,\"Hit Points Maximum\"]]"));
     assert_eq!(hints_with(&text, &crate::document::LineIndex::new(&text), &bni_rs::parse_text(&text), 0, 1, &units), "[]");
