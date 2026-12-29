@@ -24,6 +24,59 @@ modules are in `server/src/`, the hints in `hints.rs`. Triggers:
 - **Colours** (`r,g,b,a`) get a swatch and the colour picker, written back
   as the same numbers.
 
+## Text forms on disk (planned, agreed 2026-12-29)
+
+For version control a map's binary may be kept as its text: the file's name
+and `.bni` (`war3map.w3u.bni` is `war3map.w3u`; without `.bni`, the game's
+file the build makes). The text is the one above, comments kept.
+
+- **Converted by a command**, a file or a whole map ("Convert to Text", and
+  back; MCP the same), never by itself; a map may have some files so and
+  some not. The binary goes only when the text gives it back byte for byte;
+  else it stays and what differs is said. `.gitattributes` written with it
+  (`*.bni` text, the binaries `binary`).
+- **Both forms in one root: an error**, with a choice of which stays.
+  Between roots, the layers' order as ever.
+- **The editors write the form that's there**, in a text only the lines that
+  change.
+- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `doo`, `imp`, `wai`.
+  `wtg` and `wct` are `.trg`; `wts` is text; `shd`, `mmp` and the minimap
+  are made (`.generated`). `wpm`: only what the pathing brush painted (what
+  differs from what's worked out), the build works out the rest.
+
+**The terrain is two files:** `war3map.w3e.bni`, the header (as "Terrain"
+above, textures by their codes), and `war3map.w3e.bin`, the points, so one is
+read and written by its offset:
+
+| At (u32 each) | |
+|---|---|
+| 0 | `W3EP` |
+| 4 | this form's version |
+| 8 | bytes a point: 7, 8 in Reforged's 12 |
+| 12 | the `w3e` version its bits are of (11: 4 bits of texture, 12: 6) |
+| 16, 20 | width, height, in points |
+| 24 | where the points start (32) |
+| 28 | where the lists start: after the points |
+
+Point (`x`, `y`) is at `start + (y * width + x) * size`, as the game has it;
+the build puts them after the header. The lists: the ground's and cliffs'
+codes the points were written with.
+
+- **The lists are compared with the text's, by codes**, when the text is
+  saved, the map opened in the World Editor, and in a build (in memory: the
+  project's files stay): moved or added, the points renumbered; another code
+  in one's place, retextured; removed while points use it, or a replacement
+  that can't be told from a move: an error (which, how many points).
+- **Size:** only by the resize command; one that differs is an error.
+- **`version=` changed:** the points written anew in the other size; to 11
+  refused where a texture past the 16th is used.
+- **Written** each to a temporary file put in place, the `.bin` first: broken
+  off between them, the comparison mends it. A brush's stroke writes its
+  points only.
+- **Reforged is checked by eye**: maps given to it, never reversed.
+
+Order: objects; the small ones; `doo`; the terrain; `wpm`.
+
 ## Object data
 
 `.w3a .w3b .w3d .w3h .w3q .w3t .w3u` ([w3abdhqtu-rs](../../w3abdhqtu-rs/README.md),
