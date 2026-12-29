@@ -95,11 +95,7 @@ pub fn decode_file(name: &str, bytes: &[u8]) -> Texture {
 /// flag, `shadow`).
 fn shadows(path: &std::path::Path, bytes: &[u8]) -> Texture {
     let failed = |error: String| Texture { error, ..Default::default() };
-    let Some(w3e) = path.parent().map(|p| p.join("war3map.w3e")) else {
-        return failed("A shadow map's size is its terrain's, and there's no war3map.w3e beside it.".into());
-    };
-    let terrain = if w3e.is_file() { std::fs::read(&w3e).ok() } else { crate::map::bytes(&w3e) };
-    let Some(terrain) = terrain.and_then(|b| w3e_rs::parse(&b).ok()) else {
+    let Some(terrain) = crate::text_form::beside(path, "war3map.w3e").and_then(|b| w3e_rs::parse(&b).ok()) else {
         return failed("A shadow map's size is its terrain's: war3map.w3e beside it can't be read.".into());
     };
     let (width, height) = shd_rs::size_for_terrain(terrain.width, terrain.height);

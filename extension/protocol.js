@@ -44,10 +44,11 @@ const KIND = {
     STATUS: 134,
 }
 
-/** What `encode.objects` asks for (`objects::TO_TEXT` / `TO_BYTES`). */
+/** What `encode.objects` asks for (`objects::TO_TEXT` / `TO_BYTES` / `SETTLE`). */
 const OBJECTS_OP = {
     TO_TEXT: 0,
     TO_BYTES: 1,
+    SETTLE: 2,
 }
 
 /** File system operations inside maps (`protocol::FsOp` on the Rust side). */

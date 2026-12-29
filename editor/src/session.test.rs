@@ -2691,3 +2691,57 @@ fn doodads_kept_as_their_text() {
     assert!(!now.contains("a rock") && now.ends_with(&text[text.find("\n// another").unwrap()..]), "{now}");
     assert!(!dir.path().join("map/war3map.doo").exists());
 }
+
+/// The terrain kept as its text and points: brushes write the points, the
+/// text's lists are taken in by their codes.
+#[test]
+fn a_terrain_kept_as_its_text() {
+    let dir = TestDir::new("session-w3e-text");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    let t = w3e_rs::parse(&testdir::terrain()).unwrap();
+    let text = format!("// mine\n{}", w3e_rs::text::to_text(&t));
+    dir.write("map/war3map.w3e.bni", text.as_bytes());
+    let (file, half) = (dir.path().join("map/war3map.w3e.bni"), dir.path().join("map/war3map.w3e.bin"));
+    // Without its points: said, not "no terrain".
+    let e = Session::open(dir.path()).err().unwrap();
+    assert!(e.contains("war3map.w3e.bin"), "{e}");
+    dir.write("map/war3map.w3e.bin", &w3e_rs::points::to_bytes(&t).unwrap());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    assert_eq!(s.terrain, t);
+    s.terrain.points[1].height += 7;
+    s.edits.dirty.terrain = true;
+    save(&mut s);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let kept = w3e_rs::points::parse(&std::fs::read(&half).unwrap()).unwrap();
+    assert_eq!(kept.points, s.terrain.points);
+    assert!(!dir.path().join("map/war3map.w3e").exists() && s.disk_changed(&[file.clone(), half.clone()]).is_empty());
+    // Open in VS Code, a point changed and not saved: the text's own is no
+    // change; its list moved is, by the codes.
+    let path = s.follow().into_iter().find(|(n, _)| n == "war3map.w3e").unwrap().1;
+    s.terrain.points[1].height += 7;
+    assert!(s.text_changed(&path, &text).is_empty());
+    let v = s.terrain.flags_version();
+    let codes = |s: &Session| s.terrain.points.iter().map(|p| s.terrain.ground[p.texture(v) as usize]).collect::<Vec<_>>();
+    let (before, height) = (codes(&s), s.terrain.points[1].height);
+    let ground = text.lines().find(|l| l.starts_with("ground=")).unwrap();
+    let moved = text.replace(ground, &format!("ground=Xnew,{}", &ground["ground=".len()..]));
+    s.text_changed(&path, &moved);
+    assert!(s.terrain.ground[0].to_string() == "Xnew" && codes(&s) == before && s.terrain.points[1].height == height);
+    assert!(s.sync_docs().is_empty());
+    // Its document saves the text; the editor the points.
+    s.edits.dirty.terrain = true;
+    save(&mut s);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert_eq!(w3e_rs::points::parse(&std::fs::read(&half).unwrap()).unwrap().ground, s.terrain.ground);
+    // Read from disk by a brush's change made elsewhere: the points alone.
+    s.text_closed(&path);
+    std::fs::write(&file, &moved).unwrap();
+    s.disk_changed(&[file.clone()]);
+    let mut other = s.terrain.clone();
+    other.points[0].height += 1;
+    std::fs::write(&half, w3e_rs::points::to_bytes(&other).unwrap()).unwrap();
+    s.edits.dirty = Default::default();
+    s.disk_changed(&[half]);
+    assert_eq!(s.terrain, other);
+}

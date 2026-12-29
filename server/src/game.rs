@@ -426,8 +426,8 @@ pub struct Game {
     forms: std::sync::Mutex<Forms>,
 }
 
-/// What a text form is made of: its text, and the `war3map.w3i` when that
-/// says its layout.
+/// What a text form is made of: its text, and the other file it's read
+/// with (`crate::text_form::other`).
 type FormKey = (Vec<u8>, Option<Vec<u8>>);
 
 /// The metadata read, by kind; a text form as the game's file, by its
@@ -566,9 +566,9 @@ impl Game {
     fn read_form(&self, name: &str) -> Option<Result<(Vec<u8>, Source), String>> {
         let (text, path) = self.form(name)?;
         let source = Source::File(path.clone());
-        // (Kept: a big one takes its time. By the `war3map.w3i` too, for one
-        // whose layout that says.)
-        let key = (text, crate::text_form::info(&path.to_string_lossy(), self));
+        // (Kept: a big one takes its time. By the other file it's read
+        // with too.)
+        let key = (text, crate::text_form::other(&path.to_string_lossy(), self));
         if let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(k, _)| *k == key).map(|(_, m)| m.clone())) {
             return Some(made.map(|b| (b, source)));
         }
@@ -625,6 +625,7 @@ impl Game {
     /// A text form's is its binary's.
     pub fn names(&self) -> Vec<String> {
         let mut names = self.layers.names();
+        names.retain(|n| !crate::text_form::is_points(n));
         let mut forms = false;
         for n in &mut names {
             if let Some(b) = crate::text_form::binary_of(n) {

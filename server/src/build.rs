@@ -1074,6 +1074,7 @@ fn left_out(name: &str) -> bool {
         || file == crate::project::LOCAL
         || file.ends_with(".trg")
         || file.contains(".patch.")
+        || crate::text_form::is_points(name)
 }
 
 /// The file `path`, `name` in its root: under its binary's name when
@@ -1138,6 +1139,10 @@ fn map_files(project: &Project, build: &crate::project::Build, game: &Game, out:
                 Ok(list) => {
                     let mut here: std::collections::HashMap<String, PathBuf> = Default::default();
                     for (path, name) in list {
+                        // (Half of a terrain's text form.)
+                        if crate::text_form::is_points(&name) && !path.with_extension("bni").is_file() {
+                            errors.push(format!("{}: a terrain's points without their text (war3map.w3e.bni) beside them: put it back, or delete them", path.display()));
+                        }
                         let hidden = path.strip_prefix(root).is_ok_and(|r| r.components().any(|c| crate::project::is_hidden(c.as_os_str())));
                         // Among the sources too (a package: a hero's code, model
                         // and textures together), a file is the map's unless it's

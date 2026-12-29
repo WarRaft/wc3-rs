@@ -302,7 +302,7 @@ impl Session {
         notes.extend(errors);
 
         let read = |name: &str| game.read(name).map(|(bytes, _)| bytes);
-        let terrain = read("war3map.w3e").ok_or(NO_TERRAIN)?;
+        let terrain = read("war3map.w3e").ok_or_else(|| game.form_error("war3map.w3e").unwrap_or_else(|| NO_TERRAIN.into()))?;
         let terrain = w3e_rs::parse(&terrain).map_err(|e| format!("Can't read war3map.w3e: {e}"))?;
         let info = match read("war3map.w3i").map(|b| w3i_rs::parse(&b)) {
             Some(Ok(info)) => Some(info),
@@ -1900,10 +1900,13 @@ impl Session {
             Some(wc3_server::game::Source::File(file)) if roots.iter().any(|r| project::normalize(&file).starts_with(r)) => {
                 // Kept as its text: that written, only its lines that change.
                 if wc3_server::text_form::binary_of(&file.to_string_lossy()).is_some() {
-                    let old = std::fs::read(&file).map(wc3_server::document::decode).map_err(|e| format!("{}: {e}", file.display()))?;
-                    let text = wc3_server::text_form::updated(&file.to_string_lossy(), &old, &bytes, &self.game)?;
-                    if text != old {
-                        wc3_server::text_form::write_whole(&file, text.as_bytes())?;
+                    // (The terrain's text open in VS Code: its document
+                    // saves it, the points are the editor's.)
+                    let open = self.docs.get(name).is_some_and(|(p, _)| p.eq_ignore_ascii_case(&file.to_string_lossy()));
+                    if open && name == "war3map.w3e" {
+                        wc3_server::text_form::save_points(&file, &bytes)?;
+                    } else {
+                        wc3_server::text_form::save(&file, &bytes, &self.game)?;
                     }
                     return Ok(file);
                 }
@@ -2260,8 +2263,11 @@ impl Session {
         if !echo {
             self.doc_bytes.remove(name);
         }
-        // (Kept as its text: the same when it reads as the same file.)
-        let same = if wc3_server::text_form::binary_of(path).is_some() {
+        // (Kept as its text: the same when it reads as the same file.
+        // The terrain's is its header, told when it's put on.)
+        let same = if wc3_server::text_form::points_of(path).is_some() && name == "war3map.w3e" {
+            false
+        } else if wc3_server::text_form::binary_of(path).is_some() {
             !echo && self.doc_reads(name).is_some_and(|t| self.piece_bytes(name).is_some_and(|b| t == b))
         } else {
             !echo && self.piece_text(name, path).as_deref() == Some(text)
@@ -2385,6 +2391,9 @@ impl Session {
         if let Err(e) = header.apply(&mut terrain) {
             return vec![ServerMsg::State(self.state(format!("war3map.w3e's text: {e}")))];
         }
+        if terrain == self.terrain {
+            return Vec::new();
+        }
         let before = std::mem::replace(&mut self.terrain, terrain);
         let changed = before.tileset != self.terrain.tileset;
         self.edits.record(crate::edit::Snapshot::Whole(Box::new(before)));
@@ -2411,10 +2420,14 @@ impl Session {
     /// The text of `name` ([`doc_reads`](Self::doc_reads)) with what the
     /// editor changed; none when it doesn't read (kept as it is).
     fn doc_text(&mut self, name: &'static str) -> Option<String> {
-        let (was, now) = (self.doc_reads(name)?, self.piece_bytes(name)?);
+        // (The terrain's header needs no points to be read with.)
+        let header = name == "war3map.w3e";
+        let (was, now) = (if header { Vec::new() } else { self.doc_reads(name)? }, self.piece_bytes(name)?);
         let (path, old) = &self.docs[name];
         let text = wc3_server::text_form::updated_from(path, old, &was, &now, &self.game).ok()?;
-        self.doc_bytes.insert(name, Some(now));
+        if !header {
+            self.doc_bytes.insert(name, Some(now));
+        }
         Some(text)
     }
 

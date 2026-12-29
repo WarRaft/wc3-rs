@@ -959,12 +959,12 @@
         },
         {
           "command": "wc3.map.toText",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3[abcdhiqrstu]|imp|wai|doo)$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3[abcdehiqrstu]|imp|wai|doo)$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
           "command": "wc3.map.toBinary",
-          "when": "resourceScheme == file && resourceFilename =~ /\\.(w3[abcdhiqrstu]|imp|wai|doo)\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceFilename =~ /\\.(w3[abcdehiqrstu]|imp|wai|doo)\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
@@ -1440,7 +1440,8 @@
           "Terrain"
         ],
         "extensions": [
-          ".w3e"
+          ".w3e",
+          ".w3e.bni"
         ],
         "icon": {
           "light": "./icons/w3e.svg",

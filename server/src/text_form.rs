@@ -6,6 +6,12 @@
 //! written with only the lines that change ([`updated`]), converted
 //! ([`convert`], a file or a folder, by the person's command alone). What a
 //! text gives back is the same file, byte for byte.
+//!
+//! The terrain's is two files: its header the text, `war3map.w3e.bni`, and
+//! its points beside it, `war3map.w3e.bin` ([`points_of`];
+//! `w3e_rs::points`). Their texture lists are compared by codes whenever
+//! they're read; one saved in VS Code has its points written so
+//! ([`settle`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,10 +34,11 @@ enum Form {
     Imports,
     Ai,
     Placed,
+    Terrain,
 }
 
 /// The kinds but the object data's ([`Kind::ALL`]), by extension.
-const OTHERS: [(&str, Form); 7] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai), ("doo", Form::Placed)];
+const OTHERS: [(&str, Form); 8] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai), ("doo", Form::Placed), ("w3e", Form::Terrain)];
 
 /// The extensions of the binaries that have a text form.
 fn extensions() -> impl Iterator<Item = &'static str> {
@@ -83,6 +90,19 @@ pub fn text_of(name: &str) -> String {
     format!("{name}{SUFFIX}")
 }
 
+/// The file of points beside the text form `name` of a terrain (or its
+/// binary's name): `war3map.w3e.bin`.
+pub fn points_of(name: &str) -> Option<String> {
+    let binary = binary_of(name).unwrap_or(name);
+    (form(binary) == Some(Form::Terrain)).then(|| format!("{binary}.bin"))
+}
+
+/// Is `name` a terrain's points, half of its text form and no file of the
+/// game's?
+pub fn is_points(name: &str) -> bool {
+    name.len().checked_sub(8).and_then(|i| name.get(i..)).is_some_and(|e| e.eq_ignore_ascii_case(".w3e.bin"))
+}
+
 /// The object data `path` holds: a binary's, or its text form's.
 pub fn kind_of(path: &str) -> Option<Kind> {
     Kind::from_path(binary_of(path).unwrap_or(path))
@@ -100,11 +120,21 @@ pub fn read(path: &Path, game: &Game) -> Option<Result<Vec<u8>, String>> {
     path.is_file().then(|| std::fs::read(path).map_err(|e| format!("{name}: {e}")))
 }
 
-/// The `war3map.w3i` that says the layout of the file `name`, for a form
-/// that has one: beside it, else the map's.
-pub fn info(name: &str, game: &Game) -> Option<Vec<u8>> {
-    let form = form(binary_of(name).unwrap_or(name))?;
-    matches!(form, Form::Cameras | Form::Placed).then(|| crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b)))?
+/// The map's file `name` beside `path`, on disk (or its text form there,
+/// one that needs nothing of the game's) or in the same map.
+pub fn beside(path: &Path, name: &str) -> Option<Vec<u8>> {
+    let file = path.parent()?.join(name);
+    read(&file, &Default::default()).and_then(Result::ok).or_else(|| crate::map::bytes(&file))
+}
+
+/// The other file the text form `name` is read with: the `war3map.w3i`
+/// that says its layout (beside it, else the map's); a terrain's points.
+pub fn other(name: &str, game: &Game) -> Option<Vec<u8>> {
+    match form(binary_of(name).unwrap_or(name))? {
+        Form::Cameras | Form::Placed => crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b)),
+        Form::Terrain => std::fs::read(points_of(name)?).ok(),
+        _ => None,
+    }
 }
 
 /// `data` of the file `name` through its format's text form, `op` which
@@ -120,8 +150,13 @@ fn through(op: u8, name: &str, data: &[u8], game: &Game) -> Result<Vec<u8>, Stri
         }
         Form::Info => crate::mapinfo::convert(op, name, data),
         Form::Regions => crate::regions::convert(op, name, data),
-        Form::Cameras => crate::cameras::convert_as(op, name, data, info(name, game).as_deref().and_then(w3c_rs::Layout::from_w3i).unwrap_or_default()),
-        Form::Placed => crate::placement::convert_as(op, name, data, info(name, game).as_deref().and_then(doo_rs::Layout::from_w3i)),
+        Form::Cameras => crate::cameras::convert_as(op, name, data, other(name, game).as_deref().and_then(w3c_rs::Layout::from_w3i).unwrap_or_default()),
+        Form::Placed => crate::placement::convert_as(op, name, data, other(name, game).as_deref().and_then(doo_rs::Layout::from_w3i)),
+        Form::Terrain if op == TO_TEXT => crate::terrain::convert(op, name, data),
+        Form::Terrain => {
+            let points = other(name, game).ok_or_else(|| format!("{name}: its points aren't beside it ({})", points_of(name).unwrap_or_default()))?;
+            crate::terrain::join(name, data, &points)
+        }
         Form::Sounds => crate::sounds::convert(op, name, data),
         Form::Imports => crate::imports::text_form(op, name, data),
         // (How many parameters a function takes: only to read the binary.)
@@ -153,7 +188,11 @@ fn made(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
 /// [`made`], one that gives the same back; else what differs.
 fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
     let text = made(name, bytes, game)?;
-    let back = to_bytes(name, text.as_bytes(), game)?;
+    let back = match form(binary_of(name).unwrap_or(name)) {
+        // (Its points not on disk yet.)
+        Some(Form::Terrain) => crate::terrain::join(name, text.as_bytes(), &points(name, bytes)?)?,
+        _ => to_bytes(name, text.as_bytes(), game)?,
+    };
     if back != bytes {
         let at = back.iter().zip(bytes).position(|(a, b)| a != b).unwrap_or(back.len().min(bytes.len()));
         return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", bytes.len(), back.len()));
@@ -164,13 +203,21 @@ fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
 /// The text form `old` holding `bytes`: only the lines of what changed
 /// are other, comments and the author's order stay. `old` that doesn't
 /// read is an error: nothing of it is lost by a save.
+///
+/// A terrain's text is its header: its points are [`save`]'s.
 pub fn updated(name: &str, old: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
+    if points_of(name).is_some() {
+        return updated_header(name, old, bytes);
+    }
     let was = to_bytes(name, old.as_bytes(), game).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
     updated_from(name, old, &was, bytes, game)
 }
 
 /// [`updated`] for `old` known to read as `was`.
 pub fn updated_from(name: &str, old: &str, was: &[u8], bytes: &[u8], game: &Game) -> Result<String, String> {
+    if points_of(name).is_some() {
+        return updated_header(name, old, bytes);
+    }
     if was == bytes {
         return Ok(old.to_string());
     }
@@ -179,6 +226,84 @@ pub fn updated_from(name: &str, old: &str, was: &[u8], bytes: &[u8], game: &Game
         Some(text) => Ok(text),
         None => to_text(name, bytes, game),
     }
+}
+
+/// [`updated`] for a terrain: its header alone, whatever points `old` was
+/// with.
+fn updated_header(name: &str, old: &str, bytes: &[u8]) -> Result<String, String> {
+    let to = w3e_rs::Terrain { points: Vec::new(), ..w3e_rs::parse(bytes).map_err(|e| format!("{name}: {e}"))? };
+    let header = |text: &str| {
+        let parsed = w3e_rs::text::from_text(text);
+        parsed.header.map(|h| h.over(&to)).ok_or_else(|| format!("{name}:{}: {}", parsed.errors[0].line, parsed.errors[0].message))
+    };
+    let from = header(old).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
+    if from == to {
+        return Ok(old.to_string());
+    }
+    let (from, made) = (w3e_rs::text::to_text(&from), w3e_rs::text::to_text(&to));
+    Ok(closest(old, &from, &made, |t| header(t).is_ok_and(|h| h == to)).unwrap_or(made))
+}
+
+/// The points of the terrain `bytes`, as they're kept beside its text.
+fn points(name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    w3e_rs::parse(bytes).and_then(|t| w3e_rs::points::to_bytes(&t)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The game's file `bytes` written as it's kept, into the text form
+/// `text` on disk: only the lines that change, and a terrain's points.
+pub fn save(text: &Path, bytes: &[u8], game: &Game) -> Result<(), String> {
+    let name = text.to_string_lossy();
+    let old = std::fs::read(text).map(crate::document::decode).map_err(|e| format!("{name}: {e}"))?;
+    let now = updated(&name, &old, bytes, game)?;
+    if points_of(&name).is_some() {
+        if crate::terrain::join(&name, now.as_bytes(), &points(&name, bytes)?)? != bytes {
+            return Err(format!("{name}: its text and points don't give the same file back"));
+        }
+        // The points first: broken off between the two, their lists are
+        // compared with the text's as ever.
+        save_points(text, bytes)?;
+    }
+    if now != old { write_whole(text, now.as_bytes()) } else { Ok(()) }
+}
+
+/// The points of the terrain `bytes` alone, beside its text form `text`
+/// (whose document VS Code saves): the ones that change in place, all of
+/// them when the grid or the lists do.
+pub fn save_points(text: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = text.to_string_lossy();
+    let file = PathBuf::from(points_of(&name).ok_or_else(|| format!("{name}: has no points"))?);
+    write_points(&file, &points(&name, bytes)?)
+}
+
+fn write_points(file: &Path, new: &[u8]) -> Result<(), String> {
+    let old = std::fs::read(file).unwrap_or_default();
+    let Some(runs) = w3e_rs::points::changed(&old, new) else { return write_whole(file, new) };
+    if runs.is_empty() {
+        return Ok(());
+    }
+    use std::io::{Seek, SeekFrom, Write};
+    let put = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().write(true).open(file)?;
+        for (from, to) in runs {
+            f.seek(SeekFrom::Start(from as u64))?;
+            f.write_all(&new[from..to])?;
+        }
+        Ok(())
+    };
+    put().map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The points beside the text form `text` of a terrain, saved with other
+/// texture lists or another version: written as it has them now. Whether
+/// they were.
+pub fn settle(text: &Path) -> Result<bool, String> {
+    let name = text.to_string_lossy();
+    let file = PathBuf::from(points_of(&name).ok_or_else(|| format!("{name}: has no points"))?);
+    let new = points(&name, &read(text, &Default::default()).ok_or_else(|| format!("{name}: no such file"))??)?;
+    if std::fs::read(&file).is_ok_and(|old| old == new) {
+        return Ok(false);
+    }
+    write_points(&file, &new).map(|_| true)
 }
 
 /// [`updated`] for an AI file's text `new` written whole (the AI editor's
@@ -595,11 +720,23 @@ fn one(from: &Path, to: &Path, text: bool, replace: bool, game: &Game) -> Result
     let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let bytes = std::fs::read(from).map_err(|e| said(from, e))?;
     let made = if text { to_text(&name(from), &bytes, game)?.into_bytes() } else { to_bytes(&name(from), &bytes, game)? };
+    let half = points_of(&name(from)).map(PathBuf::from);
+    if let Some(half) = half.as_ref().filter(|_| text) {
+        if half.exists() && !replace {
+            return Err(format!("{}: a terrain's points are there already, without their text: delete it", half.display()));
+        }
+        write_whole(half, &points(&name(from), &bytes)?)?;
+    }
     write_whole(to, &made)?;
-    if std::fs::read(to).map_err(|e| said(to, e))? != made {
+    let back = if half.is_some() && text { read(to, game).unwrap_or(Ok(Vec::new()))? == bytes } else { std::fs::read(to).map_err(|e| said(to, e))? == made };
+    if !back {
         return Err(format!("{}: isn't on disk as it was written; {} stays", to.display(), name(from)));
     }
-    std::fs::remove_file(from).map_err(|e| said(from, e))
+    std::fs::remove_file(from).map_err(|e| said(from, e))?;
+    match half.filter(|_| !text) {
+        Some(half) => std::fs::remove_file(&half).map_err(|e| said(&half, e)),
+        None => Ok(()),
+    }
 }
 
 /// Why two forms of one file are an error.
@@ -640,7 +777,7 @@ pub fn attributes(folder: &Path) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
-    let wanted = std::iter::once(("*.bni".to_string(), "text")).chain(extensions().map(|e| (format!("*.{e}"), "binary")));
+    let wanted = std::iter::once(("*.bni".to_string(), "text")).chain(extensions().map(|e| (format!("*.{e}"), "binary")).chain([("*.w3e.bin".to_string(), "binary")]));
     let has = |mask: &str| was.lines().any(|l| l.split_whitespace().next() == Some(mask));
     let lacks: String = wanted.filter(|(m, _)| !has(m)).map(|(m, a)| format!("{m} {a}\n")).collect();
     if lacks.is_empty() {

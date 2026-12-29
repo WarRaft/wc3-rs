@@ -18,9 +18,7 @@ pub fn is_info_file(path: &Path) -> bool {
 /// The map's `war3map.w3i` beside `path`, on disk (or its text form) or in
 /// the same map.
 pub fn beside(path: &Path) -> Option<Vec<u8>> {
-    let w3i = path.parent()?.join("war3map.w3i");
-    // (Its text needs nothing of the game's.)
-    crate::text_form::read(&w3i, &Default::default()).and_then(Result::ok).or_else(|| crate::map::bytes(&w3i))
+    crate::text_form::beside(path, "war3map.w3i")
 }
 
 /// Converts for the editor: the bytes of the map info file `name` to its

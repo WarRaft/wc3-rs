@@ -529,7 +529,10 @@ impl Workspace {
         // The game's metadata changed: check the object-data texts again.
         // A terrain file (or its map) changed: count its points again.
         let before = self.usage.len();
-        self.usage.retain(|file, _| !paths.iter().any(|p| file == p || file.starts_with(p)));
+        self.usage.retain(|file, _| {
+            let points = crate::text_form::points_of(&file.to_string_lossy()).map(PathBuf::from);
+            !paths.iter().any(|p| file == p || file.starts_with(p) || points.as_ref() == Some(p))
+        });
         if self.usage.len() != before {
             let texts = self.files.iter().filter(|(_, e)| e.usage.is_some());
             let ids: Vec<String> = texts.map(|(id, _)| id.clone()).collect();
@@ -2819,7 +2822,7 @@ impl Workspace {
     }
 
     /// A binary file as text, or its text as the file's bytes
-    /// (`objects::TO_TEXT`, `TO_BYTES`), whatever its kind: by its name,
+    /// (`objects::TO_TEXT`, `TO_BYTES`; `SETTLE`), whatever its kind: by its name,
     /// with its project's game. The error is a message to show.
     pub fn convert(&mut self, op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         let path = Path::new(name);
@@ -2827,6 +2830,8 @@ impl Workspace {
             crate::models::convert(op, name, data)
         } else if crate::cameras::is_camera_file(path) {
             crate::cameras::convert(op, name, data)
+        } else if op == crate::objects::SETTLE {
+            crate::text_form::settle(path).map(|_| Vec::new())
         } else if crate::terrain::is_terrain_file(path) {
             crate::terrain::convert(op, name, data)
         } else if crate::mapinfo::is_info_file(path) {
@@ -2919,7 +2924,7 @@ impl Workspace {
         self.usage
             .entry(path.to_path_buf())
             .or_insert_with(|| {
-                let bytes = if path.is_file() { std::fs::read(path).ok() } else { map::bytes(path) }?;
+                let bytes = crate::text_form::read(path, &Default::default()).and_then(Result::ok).or_else(|| map::bytes(path))?;
                 let terrain = w3e_rs::parse(&bytes).ok()?;
                 Some(Arc::new(w3e_rs::text::Usage::of(&terrain)))
             })

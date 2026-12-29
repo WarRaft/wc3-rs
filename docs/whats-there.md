@@ -31,7 +31,7 @@ or a chain changed: this file changes in the same commit.
 | Masks | `glob.rs` (an archive's names: storm-rs `find_files`) |
 | String literals of code | `analysis::literals` |
 | A binary file as text and back | `objects.rs`'s conversions (`OBJECTS_OP`), the format's own crate beneath |
-| A binary kept on disk as its text (`war3map.w3u.bni`) | `text_form.rs`: which names (`extension`: a file's kind in either form), read, written by its lines, converted; read through `Game`; one with no project `text_form::read` |
+| A binary kept on disk as its text (`war3map.w3u.bni`) | `text_form.rs`: which names (`extension`: a file's kind in either form), read, written by its lines (`save`), converted; read through `Game`; one with no project `text_form::read`, a map's file beside another `beside`; a terrain's points `points_of`, `settle` (format: `w3e-rs` `points.rs`) |
 | The map's `war3map.w3i` beside a file, in either form | `mapinfo::beside` |
 | A tool's arguments, files read and written, numbers | wc3-mcp `source.rs` |
 | A build, Test Map | `server/src/build.rs`, `test_map.rs`: the command, the CLI, the World Editor and MCP all come there |

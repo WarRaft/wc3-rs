@@ -24,7 +24,7 @@ modules are in `server/src/`, the hints in `hints.rs`. Triggers:
 - **Colours** (`r,g,b,a`) get a swatch and the colour picker, written back
   as the same numbers.
 
-## Text forms on disk (done but the terrain and `wpm`: planned)
+## Text forms on disk (done but `wpm`: planned)
 
 For version control a map's binary may be kept as its text: the file's name
 and `.bni` (`war3map.w3u.bni` is `war3map.w3u`; without `.bni`, the game's
@@ -55,7 +55,7 @@ file the build makes). The text is the one above, comments kept.
   the World Editor keeps what it had, and nothing is written over it.
 - **`[project] game=` is needed** by the objects (its tables name the
   fields) and to put a `.wai` into text (its functions' parameters).
-- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai`, `doo` (done).
+- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai`, `doo`, `w3e` (done).
   `wtg` and `wct` are `.trg`; `wts` is text; `shd`, `mmp` and the minimap
   are made (`.generated`). `wpm`: only what the pathing brush painted (what
   differs from what's worked out), the build works out the rest.
@@ -67,7 +67,7 @@ read and written by its offset:
 | At (u32 each) | |
 |---|---|
 | 0 | `W3EP` |
-| 4 | this form's version |
+| 4 | this form's version (1) |
 | 8 | bytes a point: 7, 8 in Reforged's 12 |
 | 12 | the `w3e` version its bits are of (11: 4 bits of texture, 12: 6) |
 | 16, 20 | width, height, in points |
@@ -76,22 +76,29 @@ read and written by its offset:
 
 Point (`x`, `y`) is at `start + (y * width + x) * size`, as the game has it;
 the build puts them after the header. The lists: the ground's and cliffs'
-codes the points were written with.
+codes the points were written with. Code: `w3e-rs`'s `points.rs`
+(`to_bytes`, `parse`, `join`), `text_form.rs` (`save`, `save_points`,
+`settle`).
 
-- **The lists are compared with the text's, by codes**, when the text is
-  saved, the map opened in the World Editor, and in a build (in memory: the
-  project's files stay): moved or added, the points renumbered; another code
+- **The lists are compared with the text's, by codes**, whenever the two are
+  read (a build, the World Editor, checks: in memory, the files stay);
+  saving the text in VS Code writes the points so (`settle`). Moved or added, the points renumbered; another code
   in one's place, retextured; removed while points use it, or a replacement
   that can't be told from a move: an error (which, how many points).
 - **Size:** only by the resize command; one that differs is an error.
 - **`version=` changed:** the points written anew in the other size; to 11
   refused where a texture past the 16th is used.
-- **Written** each to a temporary file put in place, the `.bin` first: broken
-  off between them, the comparison mends it. A brush's stroke writes its
-  points only.
+- **Written** the `.bin` first, then the text if its header changed: broken
+  off between them, the comparison mends it. With the same grid and lists
+  only the points that differ are written, in place; else each file goes to
+  a temporary one put in place.
+- **The header open in VS Code:** the World Editor saves the points, the
+  document its text.
+- **One without the other** is an error: the text (its points are needed)
+  or the points (`Game` doesn't show them as a map's file).
 - **Reforged is checked by eye**: maps given to it, never reversed.
 
-Order: the terrain; `wpm`.
+Next: `wpm`.
 
 ## Object data
 

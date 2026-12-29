@@ -215,3 +215,50 @@ fn the_same_ones_in_order_when_many() {
     let b: Vec<usize> = (0..3000).filter(|i| i % 700 != 5).collect();
     assert_eq!(in_order(a.len(), b.len(), |i, j| a[i] == b[j]).len(), b.len());
 }
+
+/// The terrain in two files: its header the text, its points beside it.
+#[test]
+fn a_terrain_in_two_files() {
+    let dir = std::env::temp_dir().join(format!("wc3-text-form-terrain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let g = Game::default();
+    let (binary, text, half) = (dir.join("war3map.w3e"), dir.join("war3map.w3e.bni"), dir.join("war3map.w3e.bin"));
+    let mut t = crate::terrain::tests::terrain();
+    let bytes = t.to_bytes().unwrap();
+    std::fs::write(&binary, &bytes).unwrap();
+    // Points without their text aren't written over.
+    std::fs::write(&half, b"mine").unwrap();
+    assert!(convert(&dir, true, false, &g).unwrap()[0].error.as_ref().unwrap().contains("without their text"));
+    std::fs::remove_file(&half).unwrap();
+    assert!(convert(&dir, true, false, &g).unwrap()[0].error.is_none());
+    assert!(!binary.exists() && half.exists());
+    let read_back = || read(&binary, &g).unwrap();
+    assert_eq!(read_back().unwrap(), bytes);
+    // The editor's save: a point alone changes the points alone, in place.
+    let kept = format!("// the ground\n{}", std::fs::read_to_string(&text).unwrap()).replace("tileset=L\n", "tileset=L // Lordaeron\n");
+    std::fs::write(&text, &kept).unwrap();
+    t.points[2].height += 5;
+    save(&text, &t.to_bytes().unwrap(), &g).unwrap();
+    assert_eq!((std::fs::read_to_string(&text).unwrap(), read_back().unwrap()), (kept.clone(), t.to_bytes().unwrap()));
+    // A texture more, before the others.
+    t.ground.insert(0, w3e_rs::Rawcode(*b"Ldro"));
+    for p in &mut t.points {
+        p.set_texture(w3e_rs::Version::of(11), 2);
+    }
+    save(&text, &t.to_bytes().unwrap(), &g).unwrap();
+    let kept = kept.replace("Ldrt,Lgrs", "Ldro,Ldrt,Lgrs");
+    assert_eq!((std::fs::read_to_string(&text).unwrap(), read_back().unwrap()), (kept.clone(), t.to_bytes().unwrap()));
+    // The lists moved by hand: read so at once, the points written so when
+    // it's settled.
+    std::fs::write(&text, kept.replace("Ldro,Ldrt,Lgrs", "Lgrs,Ldrt")).unwrap();
+    let was = std::fs::read(&half).unwrap();
+    let now = w3e_rs::parse(&read_back().unwrap()).unwrap();
+    assert!(now.points.iter().all(|p| p.texture(w3e_rs::Version::of(11)) == 0) && std::fs::read(&half).unwrap() == was);
+    assert!(settle(&text).unwrap() && !settle(&text).unwrap() && std::fs::read(&half).unwrap() != was);
+    assert_eq!(read_back().unwrap(), now.to_bytes().unwrap());
+    // Back into the game's file: both halves away.
+    assert!(convert(&dir, false, false, &g).unwrap().iter().all(|c| c.error.is_none()));
+    assert!(!text.exists() && !half.exists() && std::fs::read(&binary).unwrap() == now.to_bytes().unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

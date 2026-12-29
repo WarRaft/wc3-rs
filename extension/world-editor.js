@@ -727,7 +727,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 // logic (`triggers.host`) through a stand-in of its tab.
                 if (editor.triggers) return
                 // (The map being read yet: waited for.)
-                const terrain = () => [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
+                const terrain = () => [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e(\.bni)?$/i.test(p))
                 // What the page says before the logic listens (its `ready`) waits.
                 const t = {listeners: new Set(), waiting: [], disposed: new EventEmitter(), uri: null}
                 editor.triggers = t
@@ -764,7 +764,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
                 // The triggers that use a name of the map's script
                 // (`gg_unit_hfoo_0012`, `gg_rct_Spawn` ...): each line of
                 // war3map.wtg's text naming it, by its trigger.
-                const terrain = [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e$/i.test(p))
+                const terrain = [...(editor.follow?.values() ?? [])].find(p => /war3map\.w3e(\.bni)?$/i.test(p))
                 if (!terrain) return
                 triggersOf(path.dirname(terrain)).then(wtg => workspace.openTextDocument(textUri(wtg))).then(doc => triggers.usesOf(doc, msg.name)).then(uses => {
                     panel.webview.postMessage({type: 'usedBy', name: msg.name, uses})

@@ -78,6 +78,9 @@ pub fn convert_collection(op: u8, name: &str, data: &[u8], meta: &Meta) -> Resul
 /// `ClientMsg::Objects`' ops.
 pub const TO_TEXT: u8 = 0;
 pub const TO_BYTES: u8 = 1;
+/// `convert`'s op for a terrain's text form saved on disk: its points
+/// written as it has them now (`text_form::settle`); no answer.
+pub const SETTLE: u8 = 2;
 
 /// Converts for the editor: the bytes of the file `name` to its text form
 /// (`TO_TEXT`), or a text form to the bytes of `name` (`TO_BYTES`). The

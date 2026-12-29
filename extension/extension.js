@@ -3057,6 +3057,13 @@ function registerTrigger(context) {
     // of its triggers of custom text is in the one by their places in the
     // other, so one without the other would put code to the wrong trigger.
     context.subscriptions.push(workspace.onDidSaveTextDocument(doc => {
+        // A terrain kept as its text: its points beside it written with the
+        // texture lists it has now (what they don't allow is an error
+        // shown in the text).
+        if (doc.uri.scheme === 'file' && /\.w3e\.bni$/i.test(doc.uri.path)) {
+            objectsRequest(OBJECTS_OP.SETTLE, pathOf(doc.uri), new Uint8Array()).catch(() => {})
+            return
+        }
         const other = PAIRED[path.posix.basename(doc.uri.path).toLowerCase()]
         if (!other || doc.uri.scheme !== OBJECTS_SCHEME) return
         const twin = sibling(doc.uri, other).toString().toLowerCase()

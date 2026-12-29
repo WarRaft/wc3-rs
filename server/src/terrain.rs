@@ -10,9 +10,10 @@ use std::path::Path;
 
 use crate::objects::{TO_BYTES, TO_TEXT};
 
-/// Is `path` a terrain file, by its extension?
+/// Is `path` a terrain file, by its extension (its text
+/// form on disk too)?
 pub fn is_terrain_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("w3e"))
+    crate::text_form::extension(path) == "w3e"
 }
 
 /// Converts for the editor: the bytes of the terrain file `name` to its
@@ -45,6 +46,29 @@ pub fn convert(op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The terrain file of the text `data` (the file `name`, kept on disk as
+/// its text) and the `points` beside it (`w3e_rs::points`).
+pub fn join(name: &str, data: &[u8], points: &[u8]) -> Result<Vec<u8>, String> {
+    let file = Path::new(name).file_name().map_or(name.into(), |n| n.to_string_lossy());
+    let text = std::str::from_utf8(data).map_err(|_| "the text isn't UTF-8".to_string())?;
+    let doc = bni_rs::parse_text(text);
+    let points = w3e_rs::points::parse(points).map_err(|e| format!("{}: {e}", crate::text_form::points_of(name).unwrap_or_default()))?;
+    let terrain = joined(&doc, points).map_err(|e| format!("Can't save {file}: line {}: {}", e.line, e.message))?;
+    terrain.to_bytes().map_err(|e| format!("Can't save {file}: {e}"))
+}
+
+/// The text `doc` with its `points`; else its first error, at its line.
+fn joined(doc: &bni_rs::Document, points: w3e_rs::Terrain) -> Result<w3e_rs::Terrain, parser_rs::ParseError> {
+    let mut parsed = w3e_rs::text::from_bni(doc);
+    let Some(header) = parsed.header else { return Err(parsed.errors.swap_remove(0)) };
+    w3e_rs::points::join(&header, points).map_err(|e| {
+        let section = &doc.sections[0];
+        let item = section.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text.trim() == e.key));
+        let span = item.and_then(|i| i.key.as_ref()).map_or(section.name.span, |k| k.span);
+        parser_rs::ParseError { message: e.message, line: span.start_line, col: span.start_col, end_col: span.end_col.max(span.start_col + 1) }
+    })
+}
+
 /// What would stop the text form of the terrain file at `path` from
 /// saving, past its BNI errors (which the caller has); what only the
 /// points can say, saving says. Nothing for other BNI.
@@ -54,9 +78,21 @@ pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document) -> Vec<parser_rs
     }
     let mut errors = w3e_rs::text::from_bni(doc).errors;
     errors.drain(..doc.errors.len());
+    // Kept on disk as its text: what its points beside it don't allow.
+    let half = path.and_then(|p| crate::text_form::binary_of(&p.to_string_lossy()).and_then(crate::text_form::points_of));
+    if let Some(half) = half.filter(|_| errors.is_empty() && doc.errors.is_empty()) {
+        let read = std::fs::read(&half).map_err(|e| e.to_string()).and_then(|b| w3e_rs::points::parse(&b).map_err(|e| e.to_string()));
+        errors.extend(match read {
+            Ok(points) => joined(doc, points).err(),
+            Err(e) => {
+                let at = doc.sections[0].name.span;
+                Some(parser_rs::ParseError { message: format!("its points can't be read, {half}: {e}"), line: at.start_line, col: at.start_col, end_col: at.end_col.max(at.start_col + 1) })
+            }
+        });
+    }
     errors
 }
 
 #[cfg(test)]
 #[path = "terrain.test.rs"]
-mod tests;
+pub(crate) mod tests;
