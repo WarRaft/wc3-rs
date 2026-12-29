@@ -27,6 +27,8 @@ pub enum Kind {
     Text,
     /// Quoted words, comma-separated: a program and its arguments.
     Command,
+    /// Two whole numbers, `800,600`.
+    Pair,
     /// A slot of the game: `player<N>=user,human,...` (`crate::wgc`).
     Player,
 }
@@ -43,6 +45,7 @@ impl Kind {
             Kind::Choice => "choice",
             Kind::Text => "text",
             Kind::Command => "command",
+            Kind::Pair => "pair",
             Kind::Player => "player",
         }
     }
@@ -153,13 +156,16 @@ pub const SECTIONS: &[Section] = &[
     },
     Section {
         name: "test",
-        many: false,
+        many: true,
         title: "Test Map",
-        help: "How Test Map runs the game with the build: as World Editor's, the map copied into the game's `Maps\\Test` and the game started with it.",
+        help: "How Test Map runs the game with the build: as World Editor's, the map copied into the game's `Maps\\Test` and the game started with it. Another [test] with a name is another way to run it: another build, window, game, players ...",
         keys: &[
-            key("build", Kind::Text, "the default build", "Which build is tested."),
+            key("name", Kind::Text, "the default test", "The test's name, unique in the project. Left out: the default test (one at most), the one Test Map runs."),
+            key("build", Kind::Text, "default", "Which build is tested: a [build]'s name, or `default`, the one with none."),
             key("game", Kind::Folder, "the last game folder with the game", "The game's folder the map is copied into and the game run in: Warcraft III 1.26a, or Reforged."),
-            key("window", Kind::Flag, "1 (0 on Windows for Reforged and a version other than 1.26a)", "The game in a window (`-window`), else the whole screen."),
+            key("window", Kind::Flag, "1 (0 on Windows for Reforged and a version other than 1.26a)", "The game in a window, or `0`: on the whole screen. Alt+Enter changes it in the game (1.26a)."),
+            key("window_size", Kind::Pair, "4:3, three quarters of the screen's height", "The window's width and height: `window_size=800,600`. In the system's points: on a screen of scale 2 (Retina) the game draws 1600 by 1200 pixels in it. With `window=0`: the window Alt+Enter goes to. Warcraft III 1.26a."),
+            key("window_pos", Kind::Pair, "where the system puts it", "Where the window's top left corner is, from the main screen's: `window_pos=10,20`; less than 0 on a screen to the left or above. Not on Linux's Wayland, where the system alone places windows. Warcraft III 1.26a."),
             key("ujapi", Kind::Flag, "0", "The game with UjAPI (its author's own DLL, an experiment): its natives work, the game's own JASS VM runs the script. Warcraft III 1.26a."),
             key(
                 "command",

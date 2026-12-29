@@ -18,17 +18,17 @@ fn the_games_command_line_or_the_projects_command_filled_in() {
     assert_eq!((l.program.as_str(), l.args.clone(), l.cwd.clone()), (exe.as_str(), vec!["-loadfile".to_string(), TEST_MAP.to_string()], game.clone()));
     // Elsewhere: wc3-run, and only for 1.26a (no Game.dll here: said).
     assert!(launch_with(&project, &game, false, true, &dir, None).unwrap_err().contains("Test Map runs Warcraft III 1.26a"));
-    let src = format!("{src}[test]\nwindow=1\nbuild=release\ncommand=\"runner\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
+    let src = format!("{src}[build]\nname=release\n[test]\nwindow=1\nbuild=release\ncommand=\"runner\",\"{{exe}}\",\"-loadfile\",\"{{map}}\"\n");
     let (project, issues) = crate::project::load(&dir, &src);
     assert!(issues.iter().all(|i| i.level != parser_rs::Level::Error), "{issues:?}");
     assert_eq!(project.test.build.as_deref(), Some("release"));
     let l = launch_with(&project, &game, false, true, &dir, None).unwrap();
     assert_eq!((l.program.as_str(), l.args), ("runner", vec![exe, "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
-    // A game folder of its own (a wrapper's): that one.
+    // A game folder of its own (a wrapper's): that one (`src` ends in its [test]).
     let wrapped = dir.join("wrapper/drive_c/Warcraft III");
     std::fs::create_dir_all(&wrapped).unwrap();
     std::fs::write(wrapped.join("War3.exe"), b"").unwrap();
-    let (project, _) = crate::project::load(&dir, &format!("{src}[test]\ngame=wrapper/drive_c/Warcraft III\n"));
+    let (project, _) = crate::project::load(&dir, &format!("{src}game=wrapper/drive_c/Warcraft III\n"));
     assert_eq!(game_folder(&project), Some(wrapped));
     // A wrong setting said.
     let (_, issues) = crate::project::load(&dir, "[test]\nwindow=yes\nspeed=fast\n");
@@ -109,6 +109,14 @@ fn the_classic_game_run_by_wc3_run() {
         let l = launch_with(&project, &game, windows, macos, &home, run()).unwrap();
         assert_eq!((l.program.as_str(), l.args), ("wc3", vec!["run".into(), exe.clone(), "-loadfile".into(), TEST_MAP.into(), "-window".into()]));
     }
+    // Its window's size and place: wc3-run's; another way of running it isn't
+    // given them, and it's said.
+    let (sized, _) = crate::project::load(&dir, &format!("{src}[test]\nwindow_size=800,600\nwindow_pos=-10,20\n"));
+    assert_eq!(launch_with(&sized, &game, false, true, &home, run()).unwrap().args[4..], ["-windowsize", "800,600", "-windowpos", "-10,20", "-window"]);
+    assert_eq!(not_taken(&sized, &game), None);
+    let (other, _) = crate::project::load(&dir, &format!("{src}[test]\nwindow_size=800,600\ncommand=\"{{exe}}\"\n"));
+    assert!(not_taken(&other, &game).unwrap().starts_with("window_size not used"));
+    assert_eq!(launch_with(&other, &game, false, true, &home, run()).unwrap().args, ["-window"]);
     // With UjAPI: only when asked, its files beside the program's folder.
     let own = dir.join("extension/bin/wc3").to_string_lossy().into_owned();
     let with = |project: &Project| launch_with(project, &game, false, true, &home, Some(vec![own.clone(), "run".into()]));

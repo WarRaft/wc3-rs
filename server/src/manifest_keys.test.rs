@@ -64,6 +64,7 @@ fn every_setting_written_out_with_the_manifests_over_the_defaults() {
     assert_eq!(hint("// locale="), Some("default: the installed one"));
     // No comment after a value: BNI has none.
     assert!(!f.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("//")), "{f}");
+    assert!(has("build=default") && has("// window_size="), "{f}");
     // Not known: kept.
     assert!(has("[nope]") && has("x=1") && has("odd=2"), "{f}");
     // Read as a manifest: nothing set differently.

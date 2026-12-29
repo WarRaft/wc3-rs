@@ -623,3 +623,31 @@ fn a_root_is_added_where_the_map_s_roots_are() {
     assert_eq!(local_text(&tmp.0), "[map]\nroot=mine\nroot=over\n");
     assert_eq!(std::fs::read_to_string(tmp.0.join(MANIFEST)).unwrap(), "[map]\nroot=root\n");
 }
+
+/// Several `[test]`s, as builds: by name, the one without the default.
+#[test]
+fn several_tests_each_by_its_name() {
+    let src = "[build]\n[build]\nname=release\n[test]\nname=big\nbuild=release\nwindow_size=1280,720\nwindow_pos=-300,20\n[test]\nbuild=default\nwindow=0\n[test]\nname=uj\nujapi=1\n";
+    let (p, issues) = load(Path::new("/p"), src);
+    assert!(issues.iter().all(|i| i.level != Level::Error), "{issues:?}");
+    assert_eq!((p.tests.len(), p.test.name.as_str(), p.test.window), (3, "", Some(false)));
+    assert!(p.build_named(p.test.build.as_deref()).unwrap().name.is_empty() && p.has_ujapi() && !p.test.ujapi);
+    let big = p.clone().with_test(Some("big")).unwrap().test;
+    assert_eq!((big.build.as_deref(), big.window_size, big.window_pos), (Some("release"), Some((1280, 720)), Some((-300, 20))));
+    assert_eq!(p.clone().with_test(Some("default")).unwrap().test, p.test);
+    assert_eq!(p.with_test(Some("no")).unwrap_err(), "there's no [test] with name=no; it has big, default, uj");
+    // None without a name: the first.
+    let (p, _) = load(Path::new("/p"), "[test]\nname=a\n[test]\nname=b\n");
+    assert_eq!(p.test.name, "a");
+    // What's wrong, where.
+    let (_, issues) = load(Path::new("/p"), "[test]\nbuild=x\nwindow_size=800\nwindow_pos=a,b\n[test]\n[test]\nname=a\nwindow_size=80,60\n[test]\nname=a\n");
+    let at: Vec<(usize, &str)> = issues.iter().map(|i| (i.line, i.message.split(':').next().unwrap())).collect();
+    assert_eq!(at, [
+        (3, "'window_size' is the width and the height, from 320,240"),
+        (4, "'window_pos' is the place of the window's top left corner"),
+        (5, "there's a default test already (a [test] without a 'name')"),
+        (8, "'window_size' is the width and the height, from 320,240"),
+        (10, "there's already a test named 'a'"),
+        (2, "there's no [build] with name=x"),
+    ]);
+}

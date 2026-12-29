@@ -53,7 +53,13 @@
     function sendKey(/** @type {string} */ id) {
         const [section, index, key] = id.split('|')
         const fields = /** @type {HTMLInputElement[]} */ ([...page.querySelectorAll(`[data-list="${CSS.escape(id)}"]`)])
-        send({type: 'set', section, index: Number(index), key, values: fields.map(f => f.value)})
+        let values = fields.map(f => f.value)
+        if (fields[0]?.dataset.pair) {
+            // Two numbers of one value: sent when both are there, or neither.
+            if (!values[0].trim() !== !values[1].trim()) return
+            values = values[0].trim() ? [values.join(',')] : []
+        }
+        send({type: 'set', section, index: Number(index), key, values})
         if (fields.some(f => f.value.trim()) && extra.get(id)) extra.set(id, Math.max(0, extra.get(id) - fields.filter(f => f.dataset.extra && f.value.trim()).length))
     }
     const typed = (/** @type {string} */ id) => {
@@ -74,6 +80,11 @@
                 return h('select', {dataset: {id: fid, list: id}, onchange: () => sendKey(id)},
                     h('option', {value: ''}, k.default ? `left out (${k.default})` : 'left out'),
                     ...options.map(([val, label]) => h('option', {value: val, selected: v === val}, label)))
+            }
+            if (k.kind === 'pair') {
+                const two = v.split(',')
+                const shown = k.name === 'window_size' ? ['800', '600'] : ['10', '20']
+                return h('span', {class: 'pair', title: placeholder}, ...shown.map((p, i) => h('input', {type: 'number', step: 1, value: (two[i] ?? '').trim(), placeholder: p, dataset: {id: `${fid}|${i}`, list: id, pair: '1'}, oninput: () => typed(id)})))
             }
             return h('input', {
                 type: k.kind === 'number' ? 'number' : 'text', step: k.kind === 'number' ? 'any' : undefined, value: v, spellcheck: false,
@@ -105,25 +116,26 @@
         return h('div', {class: 'setting'},
             h('div', {class: 'name'}, h('code', {}, k.kind === 'player' ? 'playerN' : k.name)),
             h('div', {class: 'value'}, ...rows, add,
-                h('div', {class: 'help'}, md(k.help), k.many && k.default ? h('div', {class: 'default'}, `Left out: ${k.default}.`) : null)))
+                h('div', {class: 'help'}, md(k.help), (k.many || k.kind === 'pair') && k.default ? h('div', {class: 'default'}, `Left out: ${k.default}.`) : null)))
     }
 
-    /** Test Map's state, with what to do about it. */
-    function testCard() {
-        const t = state.test
+    /** Test Map's state by each `[test]`, with what to do about it. */
+    const testCards = () => state.tests?.length ? state.tests.map((/** @type {any} */ t) => testCard(t, state.tests.length > 1)) : [testCard(null, false)]
+    function testCard(/** @type {any} */ t, /** @type {boolean} */ named) {
         if (!t) return h('section', {class: 'card'}, h('p', {class: 'muted'}, state.said || 'Asking…'))
         const ok = !!t.launch
         const what = t.runner === 'wc3-run' ? 'wc3-run (the original Game.dll, no Wine)' : t.runner === 'reforged' ? 'Reforged itself' : t.runner === 'command' ? 'the project\'s command' : 'the game itself'
         return h('section', {class: 'card test'},
-            h('h2', {}, icon('play test-map'), ' Test Map'),
+            h('h2', {}, icon('play test-map'), ` Test Map${named ? `: ${t.name || 'the default'}` : ''}`),
             h('div', {class: 'facts'},
                 h('div', {}, h('span', {class: 'label'}, 'Game'), t.game ? h('code', {}, t.game) : h('span', {class: 'bad'}, 'not chosen')),
                 t.version && h('div', {}, h('span', {class: 'label'}, 'Version'), h('code', {}, t.version)),
                 ok && h('div', {}, h('span', {class: 'label'}, 'Runs with'), what)),
             ok ? h('p', {class: 'good'}, icon('circle-check'), ' Ready.') : h('p', {class: 'bad'}, icon('circle-xmark'), ` ${t.error}`),
+            t.note && h('p', {class: 'muted'}, icon('circle-info'), ` ${t.note}`),
             h('div', {class: 'buttons'},
-                button(t.game ? 'Choose Another Folder…' : 'Choose the Game Folder…', () => send({type: 'chooseGame'}), ['folder-open']),
-                ok && button('Test Map', () => send({type: 'test'}), ['play test-map'])),
+                button(t.game ? 'Choose Another Folder…' : 'Choose the Game Folder…', () => send({type: 'chooseGame', name: t.name}), ['folder-open']),
+                ok && button('Test Map', () => send({type: 'test', name: t.name}), ['play test-map'])),
             state.said && h('p', {class: 'muted'}, state.said))
     }
 
@@ -141,10 +153,10 @@
             if (s.many) {
                 places.forEach((/** @type {any} */ values, /** @type {number} */ i) => cards.push(h('section', {class: 'card'},
                     h('h2', {}, `${s.title}: ${values.name?.[0] || 'the default'}`, h('span', {class: 'section'}, ` [${s.name}]`), mine(s),
-                        button('', () => send({type: 'removeBuild', index: i}), ['trash', 'Remove this build', 'icon right'])),
+                        state.written?.[s.name] > 0 && button('', () => send({type: 'removePart', section: s.name, index: i}), ['trash', `Remove this [${s.name}]`, 'icon right'])),
                     i === 0 ? h('p', {class: 'help'}, md(s.help)) : null,
                     ...s.keys.map((/** @type {any} */ k) => setting(s, i, k, values[k.name] ?? [])))))
-                cards.push(h('div', {class: 'add-section'}, button('Add Build', () => send({type: 'addBuild'}), ['plus'])))
+                cards.push(h('div', {class: 'add-section'}, button(s.name === 'build' ? 'Add Build' : 'Add Test', () => send({type: 'addPart', section: s.name}), ['plus'])))
             } else {
                 const values = places[0] ?? {}
                 cards.push(h('section', {class: 'card'},
@@ -152,7 +164,7 @@
                     h('p', {class: 'help'}, md(s.help)),
                     ...s.keys.map((/** @type {any} */ k) => setting(s, 0, k, values[k.name] ?? []))))
             }
-            if (s.name === 'project') cards.push(testCard())
+            if (s.name === 'project') cards.push(...testCards())
         }
         page.replaceChildren(
             h('header', {},

@@ -182,9 +182,12 @@ uglify=1
 | `[external]` | a tool's name | program and first arguments, BNI strings (`"wine","tools/ObjectMerger.exe"`; with a `/`: project-relative) | what `//! external NAME` runs ([External tools](#external-tools)) |
 | `[icons]` | `source`, `set`, `quality` | a folder (`icons`), a frame set (`classic`), 1–100 (90) | icons made from pictures ([Pictures](pictures.md)); the folder is never built into the map |
 | `[publish]` | `version`, `post` | a semantic version, a post's id | what Publish to WarRaft published last; written by the command, the next version must be higher |
-| `[test]` | `build` | a build's name | what Test Map builds; the default without |
+| `[test]` | `name` | unique | a way to run the game ([Test Map](#test-map)); one unnamed is the default |
+| `[test]` | `build` | a build's name, `default` (without it) | what Test Map builds; `default`: the build with no name |
 | `[test]` | `game` | a path | Test Map's game folder; without it the last `[project] game` that has the game |
 | `[test]` | `window` | `1`/`0` | `-window` (Reforged `-windowmode windowed`); default: a window, but full screen on Windows for Reforged and a version other than 1.26a |
+| `[test]` | `window_size` | `800,600` (from `320,240`) | the window's size in points (wc3-run's `-windowsize`); default 4:3, three quarters of the screen's height. With `window=0`: the window Alt+Enter goes to |
+| `[test]` | `window_pos` | `10,20` | its top left corner from the main screen's, in points (wc3-run's `-windowpos`); default: the system's choice (always, on Wayland) |
 | `[test]` | `ujapi` | `1`/`0` (0 by default) | 1.26a with [UjAPI](#ujapi) |
 | `[test]` | `command` | program and arguments; `{exe}`, `{game}`, `{map}` filled | runs the game instead (default: 1.26a by wc3-run) |
 | `[test]` | `map` | a map in the game's folder (`Maps\Melee\(2)HillsOfGlory.w3m`) | run instead of a build |
@@ -239,9 +242,9 @@ a note. Code alone (no `[map]`) makes no map: an error.
   default such as `locale` and per-value keys commented out); which are
   defaults is said by inlay hints. Follows the text as typed.
 - **Project Settings** (`wc3.projectSettings`, the gear): `[project]`,
-  `[map]`, `[code]`, each `[build]`, `[test]`, `[icons]` on one page, each
+  `[map]`, `[code]`, each `[build]`, each `[test]`, `[icons]` on one page, each
   with what it does and its default, edited there (folder dialogs, lists,
-  builds added/removed), Test Map's state over it (game folder, version,
+  builds and tests added/removed), Test Map's state by each test over it (game folder, version,
   runner, ready or what's wrong, Choose Folder…, Test Map). Another way to
   edit the text: each change goes into `wc3.bni` as made (comments and
   order kept: `manifest-edit.js`); the page follows the text. A section of
@@ -314,9 +317,18 @@ into the game's folder as `Maps\Test\WorldEditTestMap.w3x` and the game
 run with it (`War3.exe -loadfile …` in its folder, not waited for); a
 script with errors isn't run.
 
+- **Several `[test]`s**, each a `name=`: another build, window, game, players.
+  As with builds, the one without a name runs when none is named (`Project::
+  test_named`); with several and no such, VS Code asks which. By name: the
+  lens over each `[test]`, Test Map As… (`wc3.testMapAs`), `wc3 test <name>`,
+  MCP's `name`, a launch configuration's `test`.
+- **The window's size and place** are wc3-run's: with Reforged, another
+  version or `command=` they aren't used, and it's said
+  (`test_map::not_taken`). (Reforged's own arguments for them: not known.)
+
 - **Started by** the button in the title of every file of a project
   (`wc3.inProject`: a `wc3.bni` above the active file), the World Editor's
-  Test map (saves first), `wc3 test [name] [--project <path>]`, MCP's
+  Test map (saves first), `wc3 test [name] [--build <name>] [--project <path>]`, MCP's
   `test_map`.
 - **From the editor** the game runs in a terminal of its own ("Warcraft
   III", `extension/debug.js`): wc3-run's log there, closing it ends the

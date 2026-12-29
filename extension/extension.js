@@ -3995,20 +3995,21 @@ ${kitHead(webview, context.extensionUri, nonce)}
 }
 
 /**
- * The `[build]`s of a `wc3.bni`'s text: each one's name and the line of
- * its `[build]`; `''` for one without a name, the default build.
+ * The `[build]`s (or the `[test]`s) of a `wc3.bni`'s text: each one's name
+ * and the line of its header; `''` for one without a name, the default.
  *
  * @param {string} text
+ * @param {'build'|'test'} of
  * @returns {{name: string, line: number}[]}
  */
-function manifestBuilds(text) {
+function manifestParts(text, of) {
     const out = []
     let current = null
     text.split(/\r\n|\r|\n/).forEach((raw, line) => {
         const t = raw.replace(/\/\/.*$/, '').trim()
         const section = /^\[([^\]]*)\]/.exec(t)
         if (section) {
-            current = section[1].trim() === 'build' ? {line, name: ''} : null
+            current = section[1].trim() === of ? {line, name: ''} : null
             if (current) out.push(current)
             return
         }
@@ -4130,7 +4131,7 @@ function allSettings(binary) {
  * Building a project's map (`wc3.build`): from the command palette (the
  * project of the active file, else of the workspace), the Explorer's
  * menu of a `wc3.bni`, the button over an open `wc3.bni`, and a lens over
- * each of its `[build]`s. The build runs in a process of its own (`wc3
+ * each of its `[build]`s (Test Map's over each `[test]`). The build runs in a process of its own (`wc3
  * build`, the binary the extension ships), so the language server goes
  * on answering; what it says goes to the output "WC3 Build". The
  * project's files open with changes are saved first: the build reads
@@ -4151,7 +4152,7 @@ function registerBuild(context, binary, games) {
         const manifest = await pickManifest(arg, 'Build the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
-        const builds = manifestBuilds(settingsText(manifest))
+        const builds = manifestParts(settingsText(manifest), 'build')
         // No name: the default build ([build] without one); with none and
         // several, which.
         if (name === undefined && builds.length > 1 && !builds.some(b => b.name === '')) {
@@ -4201,23 +4202,37 @@ function registerBuild(context, binary, games) {
     // none; then the map built, copied into the game's folder, the game run
     // with it (`wc3 test`, `wc3_server::test_map`); what it says to the
     // same output; the game in a terminal of its own ("Warcraft III": its
-    // log there, debug.js).
-    const test = async (arg, env = undefined) => {
+    // log there, debug.js). `name`: the [test] run; without it the default
+    // one ([test] without a name), with none and several, which; `null`:
+    // asked whenever there are several.
+    const test = async (arg, name = undefined, env = undefined) => {
         if (running) return window.showWarningMessage('WC3: a build is running.')
         const manifest = await pickManifest(arg, 'Test the map of which project?')
         if (!manifest) return window.showWarningMessage('WC3: no wc3.bni in the workspace or above the active file.')
         const root = path.dirname(manifest)
+        const names = manifestParts(settingsText(manifest), 'test').map(t => t.name)
+        if (name === null || name === undefined) {
+            if (names.length > 1 && (name === null || !names.includes(''))) {
+                const picked = await window.showQuickPick(names.map(n => ({label: n || 'default', name: n})), {title: `Test the map of ${path.basename(root)} by which [test]?`})
+                if (!picked) return
+                name = picked.name
+            } else name = names.length === 1 ? names[0] : ''
+        }
         await saveFiles(root)
-        let status = (await settings.settingsOf(binary, root, settingsText(manifest))).test
+        const statusOf = async () => {
+            const {tests} = await settings.settingsOf(binary, root, settingsText(manifest))
+            return tests.find(t => t.name === name) ?? tests[0]
+        }
+        let status = await statusOf()
         if (!status.game) {
             const go = await window.showInformationMessage('WC3: Test Map needs the Warcraft III folder: 1.26a (War3.exe, Game.dll) or Reforged.', 'Choose Folder…')
-            if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest, games)) return {code: -1, output: 'no game folder'}
-            status = (await settings.settingsOf(binary, root, settingsText(manifest))).test
+            if (go !== 'Choose Folder…' || !await settings.chooseGame(binary, manifest, games, name)) return {code: -1, output: 'no game folder'}
+            status = await statusOf()
         }
         if (status.error) {
             window.showErrorMessage(`WC3: Test Map: ${status.error}`, 'Choose Another Folder…', 'Settings').then(go => {
                 if (go === 'Settings') pages.open(manifest)
-                else if (go) settings.chooseGame(binary, manifest, games)
+                else if (go) settings.chooseGame(binary, manifest, games, name)
             })
             return {code: 1, output: status.error}
         }
@@ -4225,7 +4240,7 @@ function registerBuild(context, binary, games) {
         output.clear()
         const result = await window.withProgress(
             {location: ProgressLocation.Notification, title: `WC3: testing the map of ${path.basename(root)}…`},
-            () => debug.prepare(binary, root, text => output.append(text)),
+            () => debug.prepare(binary, root, text => output.append(text), name),
         ).finally(() => { running = false })
         if (result.code === 0) await debug.startGame(result.launch, env)
         else {
@@ -4242,7 +4257,11 @@ function registerBuild(context, binary, games) {
     context.subscriptions.push(
         output,
         lenses,
-        commands.registerCommand('wc3.testMap', arg => test(arg).catch(e => {
+        // As `wc3.build`: a lens gives the test's name.
+        commands.registerCommand('wc3.testMap', (arg, name) => test(arg, typeof name === 'string' ? name : undefined).catch(e => {
+            window.showErrorMessage(`WC3: ${e.message}`)
+        })),
+        commands.registerCommand('wc3.testMapAs', arg => test(arg, null).catch(e => {
             window.showErrorMessage(`WC3: ${e.message}`)
         })),
 
@@ -4271,17 +4290,18 @@ function registerBuild(context, binary, games) {
         languages.registerCodeLensProvider({language: 'bni', pattern: SETTINGS_PATTERN}, {
             onDidChangeCodeLenses: lenses.event,
             provideCodeLenses(doc) {
-                return manifestBuilds(doc.getText()).map(b => new CodeLens(new Range(b.line, 0, b.line, 0), {
-                    title: b.name ? `$(play) Build ${b.name}` : '$(play) Build (default)',
-                    command: 'wc3.build',
+                const lens = (of, title, command) => manifestParts(doc.getText(), of).map(b => new CodeLens(new Range(b.line, 0, b.line, 0), {
+                    title: `$(play) ${title} ${b.name || '(default)'}`,
+                    command,
                     arguments: [doc.uri, b.name],
                 }))
+                return [...lens('build', 'Build', 'wc3.build'), ...lens('test', 'Test Map', 'wc3.testMap')]
             },
         }),
     )
     // Edit UI: Test Map with wc3-run's layers view and the tab of the
     // game's frames (ui-editor.js).
-    const uiEditor = require('./ui-editor').registerUiEditor(context, (manifest, env) => test(Uri.file(manifest), env), pickManifest)
+    const uiEditor = require('./ui-editor').registerUiEditor(context, (manifest, env) => test(Uri.file(manifest), undefined, env), pickManifest)
     return {settingsPages: pages.pages, uiEditor}
 }
 

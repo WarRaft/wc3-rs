@@ -755,11 +755,11 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
         let kept = crate::text_form::binary_of(&p.to_string_lossy()).is_some_and(|b| crate::text_form::kind_of(b).is_none());
         kept || p.extension().is_some_and(|e| !["ini", "txt", "bni", "fdf"].iter().any(|x| e.eq_ignore_ascii_case(x)))
     });
-    // A project's `wc3.bni` has a `[build]` per build (its own checks
-    // tell them apart by name).
+    // A project's `wc3.bni` has a `[build]` per build, a `[test]` per test
+    // (its own checks tell them apart by name).
     let manifest = doc.path.as_deref().is_some_and(project::is_manifest);
     lint.extend(bni_rs::lint(&parsed).into_iter().filter(|d| {
-        !(d.rule == parser_rs::rule::DUPLICATE_SECTION && (text_form || (manifest && d.message.starts_with("duplicate section [build]"))))
+        !(d.rule == parser_rs::rule::DUPLICATE_SECTION && (text_form || (manifest && ["[build]", "[test]"].iter().any(|s| d.message.starts_with(&format!("duplicate section {s}"))))))
     }));
     let lint = project::apply_lint(lint, project, &[]);
     diags.extend(lint.into_iter().map(|d| out.lint(d)));

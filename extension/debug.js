@@ -17,10 +17,11 @@ const {runWc3, saveFiles} = require('./project')
  * @param {string} binary `wc3`
  * @param {string} root the project's folder
  * @param {(text: string) => void} log
+ * @param {string} [name] the `[test]`; else the default one
  * @returns {Promise<{code: number, launch?: {done: string, program: string, args: string[], cwd: string}, err: string}>}
  */
-function prepare(binary, root, log) {
-    const args = ['test', '--project', root, '--no-start']
+function prepare(binary, root, log, name) {
+    const args = ['test', '--project', root, '--no-start', ...(name ? [name] : [])]
     log(`> wc3 ${args.join(' ')}\n`)
     return runWc3(binary, args, {cwd: root, err: log}).then(({code, out, err}) => {
         if (code !== 0) return {code, err}
@@ -235,7 +236,7 @@ class Adapter {
         this.disposables.push({dispose: () => server.close()})
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
         const port = /** @type {net.AddressInfo} */ (server.address()).port
-        const prepared = await prepare(this.binary, this.root, log)
+        const prepared = await prepare(this.binary, this.root, log, a.test)
         if (prepared.code !== 0) {
             const first = /^error: (.*)$/m.exec(prepared.err)?.[1] ?? prepared.err.trim()
             return this.respond(r, {}, `Test Map: ${first}`)

@@ -193,3 +193,13 @@ button.icon:hover {
         gap: 4px;
     }
 }
+
+/* Two numbers of one value (a size, a place). */
+.pair {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.pair input {
+    width: 90px;
+}

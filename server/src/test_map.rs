@@ -2,8 +2,9 @@
 //! game's folder as `Maps\Test\WorldEditTestMap.w3x` (where World Editor
 //! puts it), and the game run with it (`War3.exe -loadfile <map>`, the
 //! game's command line). The game's folder is `[test] game=`, else the last
-//! of `[project] game=` that has the game. `[test]` says which build,
-//! whether in a window, and, if the game is to be run some other way, the
+//! of `[project] game=` that has the game. A `[test]` (one of several, by
+//! its `name=`: [`Project::test_named`]) says which build,
+//! whether in a window, its size and place, and, if the game is to be run some other way, the
 //! command that does (`command=...`).
 //!
 //! The classic game: 1.26a by wc3-run (the original `Game.dll` in a native
@@ -141,7 +142,7 @@ fn ujapi_beside(program: &Path) -> Option<PathBuf> {
 /// a build of the project writes AngelScript, its module.
 fn ujapi_mods(project: &Project, ujapi: PathBuf) -> Result<Vec<PathBuf>, String> {
     let mut mods = vec![ujapi];
-    if project.builds.iter().any(|b| b.script == wc3_build::jass::Script::AngelScript) || own_angelscript(project).is_some() {
+    if project.build_named(project.test.build.as_deref()).is_some_and(|b| b.script == wc3_build::jass::Script::AngelScript) || own_angelscript(project).is_some() {
         let module = mods[0].with_file_name("Modules").join("AngelScript.dll");
         if !module.is_file() {
             return Err(format!("the map's script is AngelScript: no {}", module.display()));
@@ -265,6 +266,12 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         };
         argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
         argv.extend(ujapi.into_iter().flat_map(|f| ["-mod".into(), f.to_string_lossy().into_owned()]));
+        if let Some((w, h)) = project.test.window_size {
+            argv.extend(["-windowsize".into(), format!("{w},{h}")]);
+        }
+        if let Some((x, y)) = project.test.window_pos {
+            argv.extend(["-windowpos".into(), format!("{x},{y}")]);
+        }
         argv
     };
     if project.test.window.unwrap_or(!windows || wc3_run_knows(game)) {
@@ -274,12 +281,32 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
     Ok(Launch { program, args: argv, cwd: game.to_path_buf() })
 }
 
+/// What of the test's settings the game in `game` isn't given, said: the
+/// window's size and place, which only wc3-run takes.
+pub fn not_taken(project: &Project, game: &Path) -> Option<String> {
+    let t = &project.test;
+    let set: Vec<&str> = [("window_size", t.window_size.is_some()), ("window_pos", t.window_pos.is_some())].into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect();
+    (!set.is_empty() && !(t.command.is_empty() && wc3_run_knows(game))).then(|| format!("{} not used: only wc3-run (Warcraft III 1.26a, no command=) takes {}", set.join(", "), if set.len() == 1 { "it" } else { "them" }))
+}
+
 /// What Test Map would do for the project in `root` (its manifest's text
 /// `text`: the settings in force, [`crate::project::in_force`]), for the
-/// settings page: the game's folder and version, what runs it, or what's
+/// settings page: a list, one per `[test]` (one for none), the default
+/// first: its name, the game's folder and version, what runs it, or what's
 /// wrong.
 pub fn status(root: &Path, text: &str) -> serde_json::Value {
     let (project, _) = crate::project::load_with(root, text, "");
+    let default = project.test.clone();
+    let rest: Vec<_> = project.tests.iter().filter(|t| t.name != default.name).cloned().collect();
+    let of = |test| {
+        let mut p = project.clone();
+        p.test = test;
+        status_of(p)
+    };
+    std::iter::once(default).chain(rest).map(of).collect()
+}
+
+fn status_of(project: Project) -> serde_json::Value {
     let path = |p: Option<PathBuf>| p.map(|p| p.to_string_lossy().into_owned());
     let game = game_folder(&project);
     let version = game.as_deref().and_then(game_dll_version).map(|v| format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3]));
@@ -296,6 +323,8 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
         Err(_) => "",
     };
     serde_json::json!({
+        "name": project.test.name,
+        "note": game.as_deref().and_then(|g| not_taken(&project, g)),
         "platform": std::env::consts::OS,
         "game": path(game.clone()),
         "version": version,
@@ -308,11 +337,11 @@ pub fn status(root: &Path, text: &str) -> serde_json::Value {
     })
 }
 
-/// Test Map of the project at `path`: built (`name`, else `[test] build`,
-/// else the default), copied in as [`TEST_MAP`], the game started (not
+/// Test Map of the project at `path` by its `[test]` `name` (else the
+/// default): built (`build`, else the test's, else the default), copied in as [`TEST_MAP`], the game started (not
 /// waited for). What was done, or what's wrong.
-pub fn run(path: &Path, name: Option<&str>) -> Result<String, Vec<String>> {
-    let (done, launch) = prepare(path, name)?;
+pub fn run(path: &Path, name: Option<&str>, build: Option<&str>) -> Result<String, Vec<String>> {
+    let (done, launch) = prepare(path, name, build)?;
     let started = start(&launch, &std::env::temp_dir().join(LOG), std::time::Duration::from_secs(3))?;
     Ok(format!("{done}; {} {}; {started}", launch.program, launch.args.join(" ")))
 }
@@ -364,13 +393,17 @@ pub fn start(launch: &Launch, log: &Path, watch: std::time::Duration) -> Result<
 
 /// [`run`] but the game's start: what was done and what starts it (the
 /// editor runs it itself: its output in a terminal, a debugger with it).
-pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<String>> {
+pub fn prepare(path: &Path, name: Option<&str>, build: Option<&str>) -> Result<(String, Launch), Vec<String>> {
     let path = crate::project::normalize(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
     let probe = if path.is_dir() { path.join(crate::project::MANIFEST) } else { path.clone() };
     let manifest = crate::project::find_manifest(&probe).ok_or_else(|| vec![format!("{}: no {} here or above", path.display(), crate::project::MANIFEST)])?;
     let root = manifest.parent().unwrap_or(Path::new(".")).to_path_buf();
     let text = std::fs::read(&manifest).map(crate::document::decode).map_err(|e| vec![format!("{}: {e}", manifest.display())])?;
     let (project, _) = crate::project::load(&root, &text);
+    let mut project = project.with_test(name).map_err(|e| vec![format!("{}: {e}", manifest.display())])?;
+    if let Some(b) = build {
+        project.test.build = Some(b.into());
+    }
     let game = game_folder(&project).ok_or_else(|| match &project.test.game {
         Some(g) => vec![format!("{}: no Warcraft III ([test] game=)", g.display())],
         None => vec![format!("No game folder of {} has Warcraft III ([project] game=)", manifest.display())],
@@ -379,7 +412,7 @@ pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<
     let to = map_path(&game, &home(), cfg!(target_os = "macos"));
     let mut done = Vec::new();
     if project.test.map.is_none() {
-        let built = crate::build::build_at(&root, name.or(project.test.build.as_deref()))?;
+        let built = crate::build::build_at(&root, project.test.build.as_deref())?;
         if !built.errors.is_empty() {
             return Err(built.errors.iter().map(|e| format!("the script: {e}")).collect());
         }
@@ -405,6 +438,7 @@ pub fn prepare(path: &Path, name: Option<&str>) -> Result<(String, Launch), Vec<
         std::fs::write(&wgc, config(&project, &map).write()).map_err(|e| vec![format!("{}: {e}", wgc.display())])?;
         done.push(format!("{} ({map}, {} players)", wgc.display(), project.test.players.len().max(1)));
     }
+    done.extend(not_taken(&project, &game));
     Ok((done.join("; "), launch))
 }
 

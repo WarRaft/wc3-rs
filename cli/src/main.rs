@@ -7,9 +7,10 @@
 //! - `wc3 build [name] [--project <path>]`: builds the map of the project
 //!   of the current folder (or of `path`), its `[build]` `name` or its
 //!   first (`wc3_server::build`);
-//! - `wc3 test [name] [--project <path>]`: Test Map: builds the map,
-//!   copies it into the game's folder and runs the game with it
-//!   (`wc3_server::test_map`);
+//! - `wc3 test [name] [--build <name>] [--project <path>]`: Test Map by
+//!   the project's `[test]` `name` or its default one: builds the map
+//!   (the test's build, or `--build`), copies it into the game's folder
+//!   and runs the game with it (`wc3_server::test_map`);
 //! - `wc3 run <the game's folder, or its War3.exe> [arguments]`: the game
 //!   1.26a by wc3-run, in this process, with the player's settings the
 //!   launcher keeps (`wc3_run::user`); what Test Map starts;
@@ -359,16 +360,17 @@ fn editor(args: Vec<String>) {
     std::process::exit(wc3_editor::run(&project));
 }
 
-/// `wc3 test [name] [--project <path>] [--no-start]`: 1 when it can't;
+/// `wc3 test [name] [--build <name>] [--project <path>] [--no-start]`: 1 when it can't;
 /// `--no-start`: built and copied, what starts the game printed (JSON).
 fn test(args: Vec<String>) {
-    let mut name = None;
+    let (mut name, mut build) = (None, None);
     let mut project = std::path::PathBuf::from(".");
     let mut start = true;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--project" | "-p" => project = it.next().map(Into::into).unwrap_or(project),
+            "--build" => build = it.next(),
             // Built and copied, not started: what starts it, as JSON (the
             // editor starts it itself).
             "--no-start" => start = false,
@@ -377,9 +379,9 @@ fn test(args: Vec<String>) {
     }
     fetched(&project);
     let r = if start {
-        wc3_server::test_map::run(&project, name.as_deref())
+        wc3_server::test_map::run(&project, name.as_deref(), build.as_deref())
     } else {
-        wc3_server::test_map::prepare(&project, name.as_deref()).map(|(done, l)| serde_json::json!({"done": done, "program": l.program, "args": l.args, "cwd": l.cwd}).to_string())
+        wc3_server::test_map::prepare(&project, name.as_deref(), build.as_deref()).map(|(done, l)| serde_json::json!({"done": done, "program": l.program, "args": l.args, "cwd": l.cwd}).to_string())
     };
     match r {
         Ok(done) => println!("{done}"),
@@ -414,7 +416,7 @@ fn settings(args: Vec<String>) {
         let main = std::fs::read(root.join(wc3_server::project::MANIFEST)).map(wc3_server::document::decode).unwrap_or_default();
         wc3_server::project::in_force(&main, &wc3_server::project::local_text(&root))
     };
-    let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "test": wc3_server::test_map::status(&root, &text), "full": wc3_server::manifest_keys::full(&text).json()});
+    let out = serde_json::json!({"sections": wc3_server::manifest_keys::json(), "tests": wc3_server::test_map::status(&root, &text), "full": wc3_server::manifest_keys::full(&text).json()});
     println!("{out}");
 }
 

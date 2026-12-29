@@ -306,6 +306,11 @@
         "icon": "$(tools)"
       },
       {
+        "command": "wc3.testMapAs",
+        "title": "Test Map As…",
+        "category": "WC3"
+      },
+      {
         "command": "wc3.testMap",
         "title": "Test Map",
         "category": "WC3",
@@ -3158,6 +3163,10 @@
                 "type": "string",
                 "description": "The project's folder (its wc3.bni); else the active file's project.",
                 "default": "${workspaceFolder}"
+              },
+              "test": {
+                "type": "string",
+                "description": "The [test] of wc3.bni by its name; else the default one."
               }
             }
           }

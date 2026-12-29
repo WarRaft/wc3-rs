@@ -29,7 +29,7 @@ const {takeDrops} = require('./file-drop')
 
 /**
  * What `wc3 settings` says of the project in `root` whose settings in
- * force (`project.js` `settingsText`) are `text`: `{sections, test}`.
+ * force (`project.js` `settingsText`) are `text`: `{sections, tests}`.
  */
 async function settingsOf(binary, root, text) {
     const r = await runWc3(binary, ['settings', '--project', root, '-'], {cwd: root, input: text})
@@ -47,16 +47,19 @@ const documentOf = manifest => workspace.openTextDocument(Uri.file(manifest))
  * Test Map's game folder chosen (`game-folder.js`), taken when Test Map
  * runs the project with it (the status of the text with it), and written:
  * `[project] game=` when the project has none here (`projectGame`), else
- * `[test] game=`. Saved, as Test Map reads the disk. Whether one was
+ * the `[test]` `name`'s `game=`. Saved, as Test Map reads the disk. Whether one was
  * written.
  * @param {import('./game-folder').Games} games
+ * @param {string} [name] the `[test]`; else the default one
  */
-async function chooseGame(binary, manifest, games) {
+async function chooseGame(binary, manifest, games, name = '') {
     const root = path.dirname(manifest)
     const plan = game => {
-        if (!gamesOf(manifest).here.length && !edit.get(settingsText(manifest), 'test', 'game').length) return projectGame(manifest, game)
+        const tests = edit.parse(settingsText(manifest)).filter(s => s.name === 'test')
+        const index = Math.max(0, tests.findIndex(t => edit.unvalue(t.items.find(i => i.key === 'name')?.raw ?? '') === name))
+        if (!gamesOf(manifest).here.length && !edit.get(settingsText(manifest), 'test', 'game', index).length) return projectGame(manifest, game)
         const file = fileFor(manifest, 'test')
-        return {file, text: edit.set(textOf(file), 'test', 'game', [edit.value(relative(root, game))])}
+        return {file, text: edit.set(textOf(file), 'test', 'game', [edit.value(relative(root, game))], index)}
     }
     const withGame = game => {
         const {file, text} = plan(game)
@@ -65,7 +68,8 @@ async function chooseGame(binary, manifest, games) {
     const game = await games.pick({
         title: 'The game Test Map runs: Warcraft III 1.26a or Reforged',
         accept: async folder => {
-            const st = (await settingsOf(binary, root, withGame(folder))).test
+            const {tests} = await settingsOf(binary, root, withGame(folder))
+            const st = tests.find(t => t.name === name) ?? tests[0]
             return st.error || (st.game ? null : 'not a Warcraft III folder')
         },
     })
@@ -78,7 +82,8 @@ async function chooseGame(binary, manifest, games) {
 
 /**
  * The settings of the page: for each section of `sections` (the
- * schema), its places in `text` (several `[build]`s), each the values of
+ * schema), its places in `text` (several `[build]`s, `[test]`s: with no
+ * `[test]`, one of nothing but defaults), each the values of
  * its keys as read (`edit.unvalue`; a command, a player as written).
  */
 function valuesOf(sections, text) {
@@ -86,7 +91,7 @@ function valuesOf(sections, text) {
     const raw = new Set(['command', 'player'])
     return sections.map(s => {
         const places = parsed.filter(p => p.name === s.name)
-        const at = (places.length ? places : s.many ? [] : [null]).map(p => {
+        const at = (places.length ? places : s.name === 'build' ? [] : [null]).map(p => {
             const values = {}
             for (const k of s.keys) {
                 const items = p ? p.items.filter(i => k.kind === 'player' ? /^player\d+$/.test(i.key) : i.key === k.name) : []
@@ -100,7 +105,7 @@ function valuesOf(sections, text) {
 
 /** A value from the page as `wc3.bni` writes it. */
 function encode(kind, v) {
-    if (['flag', 'number', 'choice', 'command'].includes(kind)) return v.trim()
+    if (['flag', 'number', 'choice', 'command', 'pair'].includes(kind)) return v.trim()
     return edit.value(v)
 }
 
@@ -124,7 +129,7 @@ function registerProjectSettings(context, binary, games) {
             localResourceRoots: [Uri.joinPath(context.extensionUri, 'webview')],
         })
         panel.iconPath = Uri.joinPath(context.extensionUri, 'icons', 'bni.svg')
-        const me = {panel, manifest, root, schema: null, test: null, said: ''}
+        const me = {panel, manifest, root, schema: null, tests: null, said: ''}
         const at = (...p) => panel.webview.asWebviewUri(Uri.joinPath(context.extensionUri, 'webview', ...p))
         const nonce = nonceOf()
         panel.webview.html = `<!doctype html><html><head><meta charset="utf-8">
@@ -134,7 +139,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
 </head><body><main id="page"></main><script nonce="${nonce}" src="${at('settings.js')}"></script></body></html>`
 
         /** What the page shows: the settings as the text has them, Test Map's state. */
-        me.state = () => ({root, sections: me.schema ?? [], values: me.schema ? valuesOf(me.schema, settingsText(manifest)) : [], local: (me.schema ?? []).map(s => s.name).filter(n => fileFor(manifest, n) !== manifest), test: me.test, said: me.said})
+        me.state = () => ({root, sections: me.schema ?? [], values: me.schema ? valuesOf(me.schema, settingsText(manifest)) : [], local: (me.schema ?? []).map(s => s.name).filter(n => fileFor(manifest, n) !== manifest), written: Object.fromEntries(['build', 'test'].map(n => [n, edit.parse(settingsText(manifest)).filter(s => s.name === n).length])), tests: me.tests, said: me.said})
         const post = () => panel.webview.postMessage({type: 'state', ...me.state()})
         let asking = null
         /** The binary asked again (the text changed): the schema once, Test Map's state each time. */
@@ -146,7 +151,7 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
             if (r.error) me.said = r.error
             else {
                 me.schema = r.sections
-                me.test = r.test
+                me.tests = r.tests
             }
             post()
             return me.state()
@@ -190,18 +195,18 @@ ${kitHead(panel.webview, context.extensionUri, nonce)}
                 if (m.slot >= 0 && m.slot < next.length) next[m.slot] = relative(root, picked[0].fsPath)
                 else next.push(relative(root, picked[0].fsPath))
                 await write(m.section, text => edit.set(text, m.section, m.key, next.map(v => encode(k.kind, v)), m.index))
-            } else if (m.type === 'addBuild') {
-                const name = m.name ?? await window.showInputBox({title: 'A new build', prompt: 'Its name (debug, release ...)', validateInput: v => /^[\w-]+$/.test(v) ? null : 'Letters, digits, _ and -'})
+            } else if (m.type === 'addPart') {
+                const name = m.name ?? await window.showInputBox({title: `A new ${m.section}`, prompt: m.section === 'build' ? 'Its name (debug, release ...)' : 'Its name (window, fullscreen, melee ...)', validateInput: v => /^[\w-]+$/.test(v) ? null : 'Letters, digits, _ and -'})
                 if (!name) return
-                await write('build', text => edit.addSection(text, 'build', [['name', name]]))
-            } else if (m.type === 'removeBuild') {
-                await write('build', text => edit.removeSection(text, 'build', m.index))
+                await write(m.section, text => edit.addSection(text, m.section, [['name', name]]))
+            } else if (m.type === 'removePart') {
+                await write(m.section, text => edit.removeSection(text, m.section, m.index))
             } else if (m.type === 'chooseGame') {
-                await chooseGame(binary, manifest, games)
+                await chooseGame(binary, manifest, games, m.name)
             } else if (m.type === 'test') {
                 me.said = 'Test Map…'
                 post()
-                const r = await commands.executeCommand('wc3.testMap', Uri.file(manifest))
+                const r = await commands.executeCommand('wc3.testMap', Uri.file(manifest), m.name)
                 me.said = r?.code === 0 ? 'The game started with the map.' : r ? `Test Map: ${(r.output ?? '').trim().split('\n').pop()}` : ''
                 post()
             } else if (m.type === 'openText') {

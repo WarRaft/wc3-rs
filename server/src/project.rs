@@ -141,7 +141,11 @@ pub struct Project {
     /// it resolved against `root`; `"wine","tools/ObjectMerger.exe"` runs
     /// a Windows tool), in the order written.
     pub externals: Vec<(String, Vec<String>)>,
-    /// `[test]`: how Test Map runs the game with the map (`crate::test_map`).
+    /// `[test]`: the ways Test Map runs the game with the map
+    /// (`crate::test_map`), in order.
+    pub tests: Vec<Test>,
+    /// The one of them in force: the default ([`Project::test_named`]),
+    /// or the one Test Map was asked for.
     pub test: Test,
     /// `[icons]`: icons made from their sources (`crate::icons`).
     pub icons: Icons,
@@ -207,10 +211,13 @@ impl Default for Icons {
     }
 }
 
-/// `[test]`: Test Map's settings.
+/// A `[test]`: one way Test Map runs the game. Any number of them, each its
+/// own section; one without a name is the default (one at most).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Test {
-    /// `build=`: the build tested; the default when left out.
+    /// `name=`: unique in the project; empty for the default.
+    pub name: String,
+    /// `build=`: the build tested; the default when left out or `default`.
     pub build: Option<String>,
     /// `game=`: the game's folder the map is copied into and the game run
     /// in (a wrapper's: Porting Kit's `drive_c`), resolved against the
@@ -220,6 +227,13 @@ pub struct Test {
     /// `-windowmode windowed`); left out, a window for 1.26a (wc3-run) and on
     /// macOS and Linux, the whole screen for the others on Windows.
     pub window: Option<bool>,
+    /// `window_size=W,H`: the window's size, in points (wc3-run's); left
+    /// out, 4:3, three quarters of the screen's height.
+    pub window_size: Option<(u32, u32)>,
+    /// `window_pos=X,Y`: where the window's top left corner is, in points
+    /// from the main screen's (wc3-run's); left out, where the system
+    /// puts it.
+    pub window_pos: Option<(i32, i32)>,
     /// `ujapi=1|0`: the game with UjAPI (wc3-run's `-mod`; 0 when left out).
     pub ujapi: bool,
     /// `command="program","arg",...`: what runs the game, its `{game}`
@@ -249,6 +263,10 @@ impl Test {
         !self.players.is_empty() || self.speed.is_some() || self.fog.is_some() || self.victory.is_some()
     }
 }
+
+/// What the build, or the test, with no `name=` is called where one is named
+/// (`[test] build=default`).
+pub const DEFAULT: &str = "default";
 
 /// A `[build]`: a scenario of building the project's map. Any number of
 /// them, each its own section; one without a name is the default (one at
@@ -322,7 +340,7 @@ impl Project {
     /// Is the map UjAPI's too: played with it (`[test] ujapi=1`), or one of
     /// the game's folders is UjAPI's?
     pub fn has_ujapi(&self) -> bool {
-        self.test.ujapi || self.game.iter().any(|g| g.join(crate::game::UJAPI).is_file())
+        self.tests.iter().any(|t| t.ujapi) || self.game.iter().any(|g| g.join(crate::game::UJAPI).is_file())
     }
 
     /// The lint's options for JASS `source` of `project` (or none): its
@@ -359,12 +377,32 @@ impl Project {
 
     /// The build asked for by `name`: that one; without a name, the
     /// default (the `[build]` without one), else the first; without any
-    /// `[build]`, a default one.
+    /// `[build]`, a default one. `default` is the default too, unless a
+    /// build has that name.
     pub fn build_named(&self, name: Option<&str>) -> Option<Build> {
         match name.filter(|n| !n.is_empty()) {
-            Some(n) => self.builds.iter().find(|b| b.name == n).cloned(),
-            None => Some(self.builds.iter().find(|b| b.name.is_empty()).or(self.builds.first()).cloned().unwrap_or_default()),
+            Some(n) if n != DEFAULT || self.builds.iter().any(|b| b.name == n) => self.builds.iter().find(|b| b.name == n).cloned(),
+            _ => Some(self.builds.iter().find(|b| b.name.is_empty()).or(self.builds.first()).cloned().unwrap_or_default()),
         }
+    }
+
+    /// The test asked for by `name`, as [`Project::build_named`]: that
+    /// one; without a name, the default, else the first, else one of
+    /// nothing but defaults.
+    pub fn test_named(&self, name: Option<&str>) -> Option<Test> {
+        match name.filter(|n| !n.is_empty()) {
+            Some(n) if n != DEFAULT || self.tests.iter().any(|t| t.name == n) => self.tests.iter().find(|t| t.name == n).cloned(),
+            _ => Some(self.tests.iter().find(|t| t.name.is_empty()).or(self.tests.first()).cloned().unwrap_or_default()),
+        }
+    }
+
+    /// The project with the test `name` in force ([`Project::test_named`]).
+    pub fn with_test(mut self, name: Option<&str>) -> Result<Project, String> {
+        self.test = self.test_named(name).ok_or_else(|| {
+            let names: Vec<&str> = self.tests.iter().map(|t| if t.name.is_empty() { DEFAULT } else { t.name.as_str() }).collect();
+            format!("there's no [test] with name={}; it has {}", name.unwrap_or_default(), if names.is_empty() { "none".into() } else { names.join(", ") })
+        })?;
+        Ok(self)
     }
 
     /// Is `path` what a build of the project makes: its map (`build/map.w3x`,
@@ -606,6 +644,8 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
         .chain(local.sections.iter().map(|s| (true, s)))
         .collect();
     let mut build_places: Vec<(usize, usize, usize)> = Vec::new();
+    // The builds the tests name, where they do.
+    let mut test_builds: Vec<(String, Name, bool)> = Vec::new();
     let mut project = Project {
         root: root.to_path_buf(),
         icons: Icons::new(root),
@@ -756,63 +796,7 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
                     project.externals.push((tool.to_string(), argv));
                 }
             }
-            "test" => {
-                for item in items {
-                    let Some(name) = key_of(item, &mut issues) else { continue };
-                    let key = item.key.as_ref().expect("a key");
-                    let one = || match item.fields.as_slice() {
-                        [f] => Some(f.text().trim().to_string()),
-                        _ => None,
-                    };
-                    match name {
-                        "build" => project.test.build = one(),
-                        "game" => project.test.game = one().map(|g| root.join(g.trim_matches('"'))),
-                        "window" => match one().as_deref() {
-                            Some("1") => project.test.window = Some(true),
-                            Some("0") => project.test.window = Some(false),
-                            _ => issues.push(at_name(key, Level::Error, "'window' is 1 or 0".into())),
-                        },
-                        "ujapi" => match one().as_deref() {
-                            Some(v @ ("1" | "0")) => project.test.ujapi = v == "1",
-                            _ => issues.push(at_name(key, Level::Error, "'ujapi' is 1 or 0".into())),
-                        },
-                        "command" => {
-                            let argv: Vec<String> = item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect();
-                            if argv.first().is_none_or(|p| p.is_empty()) {
-                                issues.push(at_name(key, Level::Error, "'command' needs its program: command=\"program\",\"{exe}\",\"-loadfile\",\"{map}\"".into()));
-                            } else {
-                                project.test.command = argv;
-                            }
-                        }
-                        "map" => project.test.map = one().map(|m| m.trim_matches('"').to_string()).filter(|m| !m.is_empty()),
-                        "speed" => match one().and_then(|v| v.parse::<u32>().ok()) {
-                            Some(n) if n <= 64 => project.test.speed = Some(n),
-                            _ => issues.push(at_name(key, Level::Error, "'speed' is a number: 1 100%, 4 400% (0 paused)".into())),
-                        },
-                        flag @ ("fog" | "victory") => match one().as_deref() {
-                            Some(v @ ("1" | "0")) => {
-                                let on = Some(v == "1");
-                                if flag == "fog" { project.test.fog = on } else { project.test.victory = on }
-                            }
-                            _ => issues.push(at_name(key, Level::Error, format!("'{flag}' is 1 or 0"))),
-                        },
-                        other if other.starts_with("player") && other[6..].parse::<u32>().is_ok() => {
-                            let number: u32 = other[6..].parse().unwrap();
-                            let fields: Vec<String> = item.fields.iter().map(|f| f.text().trim().to_string()).collect();
-                            let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-                            match crate::wgc::parse_player(number, &fields) {
-                                Ok(p) if project.test.players.iter().any(|q| q.slot == p.slot) => issues.push(at_name(key, Level::Warning, format!("'{other}' is given already: the first is used"))),
-                                Ok(p) => {
-                                    project.test.players.push(p);
-                                    project.test.players.sort_by_key(|p| p.slot);
-                                }
-                                Err(e) => issues.push(at_name(key, Level::Error, format!("'{other}': {e}"))),
-                            }
-                        }
-                        _ => unknown_key(item, "test", &mut issues),
-                    }
-                }
-            }
+            "test" => test_builds.extend(read_test(section, &mut project, &mut issues).map(|(b, key)| (b, key, in_local))),
             "icons" => {
                 for item in items {
                     let Some(name) = key_of(item, &mut issues) else { continue };
@@ -885,15 +869,21 @@ pub fn load_with(root: &Path, src: &str, local: &str) -> (Project, Vec<Issue>) {
             issues.push(Issue { level: Level::Error, message, line: *line, col: *col, end_col: *end_col, local: local_builds });
         }
     }
+    for (build, key, in_local) in &test_builds {
+        if project.build_named(Some(build)).is_none() {
+            issues.push(Issue { local: *in_local, ..at_name(key, Level::Error, format!("there's no [build] with name={build}")) });
+        }
+    }
+    project.test = project.test_named(None).unwrap_or_default();
     // With UjAPI: its natives' common.j over the game's, unless the project
     // has an UjAPI of its own.
-    if project.test.ujapi
+    if project.tests.iter().any(|t| t.ujapi)
         && !project.game.iter().any(|g| g.join(crate::game::UJAPI).is_file())
     {
         if let Some(own) = crate::test_map::ujapi_folder() {
             project.game.push(own);
         } else if crate::test_map::is_program()
-            && let Some((local, item)) = sections.iter().rev().filter(|(_, s)| s.name.text == "test").find_map(|(l, s)| s.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text == "ujapi")).map(|i| (*l, i)))
+            && let Some((local, item)) = sections.iter().rev().filter(|(_, s)| s.name.text == "test").find_map(|(l, s)| s.items.iter().find(|i| i.key.as_ref().is_some_and(|k| k.text == "ujapi") && i.fields.first().is_some_and(|f| f.text().trim() == "1")).map(|i| (*l, i)))
             && let Some(key) = &item.key
         {
             issues.push(Issue { local, ..at_name(key, Level::Warning, "'ujapi=1', and this program has no UjAPI with it: its natives aren't known (each an unknown name) and Test Map can't run. `wc3 install` of the extension's binary puts UjAPI beside it; WC3_UJAPI names a folder with it; or its folder as another [project] game=".into()) });
@@ -928,7 +918,7 @@ fn unknown_key(item: &Item, section: &str, issues: &mut Vec<Issue>) {
         "code" => "sources' or 'exclude",
         "map" => "root",
         "build" => "name', 'out', 'script', 'vm', 'uglify', 'inline', 'dead_code', 'string_hash', 'array_size', 'press_key', 'keep' or 'compatible",
-        "test" => "build', 'game', 'window', 'ujapi', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
+        "test" => "name', 'build', 'game', 'window', 'window_size', 'window_pos', 'ujapi', 'command', 'map', 'speed', 'fog', 'victory' or 'player1' to 'player24",
         "icons" => "source', 'set' or 'quality",
         "publish" => "version' or 'post",
         _ => "?",
@@ -1332,6 +1322,105 @@ fn read_build(section: &bni_rs::ast::Section, project: &mut Project, issues: &mu
             places.push(place);
         }
     }
+}
+
+/// `[test]`: one way Test Map runs the game, named by `name=`, unique. The
+/// build it names, with the setting that does.
+fn read_test(section: &bni_rs::ast::Section, project: &mut Project, issues: &mut Vec<Issue>) -> Option<(String, Name)> {
+    let mut test = Test::default();
+    let mut name: Option<String> = None;
+    let mut build_key: Option<&Name> = None;
+    let two = |item: &Item| match item.fields.as_slice() {
+        [a, b] => a.text().trim().parse::<i32>().ok().zip(b.text().trim().parse::<i32>().ok()),
+        _ => None,
+    };
+    for item in &section.items {
+        let Some(setting) = key_of(item, issues) else { continue };
+        let key = item.key.as_ref().expect("a key");
+        let one = || match item.fields.as_slice() {
+            [f] => Some(f.text().trim().to_string()),
+            _ => None,
+        };
+        match setting {
+            "name" => match one().map(|n| n.trim_matches('"').to_string()).filter(|n| !n.is_empty()) {
+                Some(_) if name.is_some() => issues.push(at_name(key, Level::Error, "a test has one 'name'".into())),
+                Some(n) => {
+                    if project.tests.iter().any(|t| t.name == n) {
+                        issues.push(at_name(key, Level::Error, format!("there's already a test named '{n}'")));
+                    }
+                    name = Some(n);
+                }
+                None => issues.push(at_name(key, Level::Error, "'name' needs a single value".into())),
+            },
+            "build" => {
+                test.build = one().map(|b| b.trim_matches('"').to_string());
+                build_key = Some(key);
+            }
+            "window_size" => match two(item).filter(|s| (320..=16384).contains(&s.0) && (240..=16384).contains(&s.1)) {
+                Some((w, h)) => test.window_size = Some((w as u32, h as u32)),
+                None => issues.push(at_name(key, Level::Error, "'window_size' is the width and the height, from 320,240: window_size=800,600".into())),
+            },
+            "window_pos" => match two(item) {
+                Some(at) => test.window_pos = Some(at),
+                None => issues.push(at_name(key, Level::Error, "'window_pos' is the place of the window's top left corner: window_pos=10,20".into())),
+            },
+            "game" => test.game = one().map(|g| project.root.join(g.trim_matches('"'))),
+            "window" => match one().as_deref() {
+                Some("1") => test.window = Some(true),
+                Some("0") => test.window = Some(false),
+                _ => issues.push(at_name(key, Level::Error, "'window' is 1 or 0".into())),
+            },
+            "ujapi" => match one().as_deref() {
+                Some(v @ ("1" | "0")) => test.ujapi = v == "1",
+                _ => issues.push(at_name(key, Level::Error, "'ujapi' is 1 or 0".into())),
+            },
+            "command" => {
+                let argv: Vec<String> = item.fields.iter().map(|f| f.text().trim().trim_matches('"').to_string()).collect();
+                if argv.first().is_none_or(|p| p.is_empty()) {
+                    issues.push(at_name(key, Level::Error, "'command' needs its program: command=\"program\",\"{exe}\",\"-loadfile\",\"{map}\"".into()));
+                } else {
+                    test.command = argv;
+                }
+            }
+            "map" => test.map = one().map(|m| m.trim_matches('"').to_string()).filter(|m| !m.is_empty()),
+            "speed" => match one().and_then(|v| v.parse::<u32>().ok()) {
+                Some(n) if n <= 64 => test.speed = Some(n),
+                _ => issues.push(at_name(key, Level::Error, "'speed' is a number: 1 100%, 4 400% (0 paused)".into())),
+            },
+            flag @ ("fog" | "victory") => match one().as_deref() {
+                Some(v @ ("1" | "0")) => {
+                    let on = Some(v == "1");
+                    if flag == "fog" { test.fog = on } else { test.victory = on }
+                }
+                _ => issues.push(at_name(key, Level::Error, format!("'{flag}' is 1 or 0"))),
+            },
+            other if other.starts_with("player") && other[6..].parse::<u32>().is_ok() => {
+                let number: u32 = other[6..].parse().unwrap();
+                let fields: Vec<String> = item.fields.iter().map(|f| f.text().trim().to_string()).collect();
+                let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+                match crate::wgc::parse_player(number, &fields) {
+                    Ok(p) if test.players.iter().any(|q| q.slot == p.slot) => issues.push(at_name(key, Level::Warning, format!("'{other}' is given already: the first is used"))),
+                    Ok(p) => {
+                        test.players.push(p);
+                        test.players.sort_by_key(|p| p.slot);
+                    }
+                    Err(e) => issues.push(at_name(key, Level::Error, format!("'{other}': {e}"))),
+                }
+            }
+            _ => unknown_key(item, "test", issues),
+        }
+    }
+    test.name = name.unwrap_or_default();
+    // (A name taken is said at its key.)
+    if project.tests.iter().any(|t| t.name == test.name) {
+        if test.name.is_empty() {
+            issues.push(at_name(&section.name, Level::Error, "there's a default test already (a [test] without a 'name'): name this one".into()));
+        }
+        return None;
+    }
+    let build = test.build.clone().zip(build_key.cloned());
+    project.tests.push(test);
+    build
 }
 
 fn read_sources(root: &Path, item: &Item, project: &mut Project, issues: &mut Vec<Issue>) {
