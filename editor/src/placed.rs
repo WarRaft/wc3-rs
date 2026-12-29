@@ -82,6 +82,8 @@ pub struct Objects {
     helper_scale: f32,
     /// The model of things whose own isn't there: nothing.
     nothing: Option<usize>,
+    /// The longer side of a type's model, once asked ([`across`](Self::across)).
+    across: HashMap<Rawcode, f32>,
     /// How far each model's animation moves it, a model each.
     reach: Vec<Reach>,
     /// What's walked on (the destructables with `walkable`: bridges,
@@ -193,6 +195,13 @@ pub fn model_path(path: &str) -> String {
 /// first the layers have. Its path and bytes.
 pub fn read_model(game: &Game, path: &str) -> Option<(String, Vec<u8>)> {
     game.find_resource(path, wc3_build::resource::Kind::Model).map(|(n, b, _)| (n, b))
+}
+
+/// A model's own size across x and y, by the extent its file says
+/// (`MODL`); 0 for one that can't be read.
+pub fn model_size(bytes: &[u8]) -> [f32; 2] {
+    let model = mdx_rs::parse_file(bytes).ok();
+    model.as_ref().and_then(|m| m.info()).map_or([0.0; 2], |i| [0, 1].map(|k| (i.extent.max[k] - i.extent.min[k]).max(0.0)))
 }
 
 /// A type's model as the game finds it ([`model_of`]).
@@ -807,6 +816,17 @@ impl Objects {
         let code = PLACED_CODES.iter().position(|c| *c == k).unwrap_or(0) as f32;
         let s = scale.map(|v| v / 128.0);
         Some((model, [0.0, 0.0, 0.0, angle, s[0], s[1], s[2], tint[0], tint[1], tint[2], team[0], team[1], team[2], code, u32::MAX as f32, 1.0, 0.0, 0.0, 0.0, 0.0]))
+    }
+
+    /// The longer side of the model of doodad or destructable `id`, not
+    /// scaled ([`model_size`]); 0 without one.
+    pub fn across(&mut self, game: &Game, types: &Types, id: &str) -> f32 {
+        let Some(code) = Rawcode::parse(id) else { return 0.0 };
+        *self.across.entry(code).or_insert_with(|| {
+            let paths = model_of(types, code, 0, false).and_then(|m| m.paths).unwrap_or_default();
+            let read = paths.iter().find_map(|p| read_model(game, p));
+            read.map_or(0.0, |(_, b)| model_size(&b).into_iter().fold(0.0, f32::max))
+        })
     }
 
     /// The click helpers' model, read the first time (none: the game's

@@ -401,6 +401,12 @@ impl Footprint {
         self.texture.is_some()
     }
 
+    /// The longer side of its pathing texture, in the game's units; none
+    /// without one.
+    pub fn side(&self) -> Option<f32> {
+        self.texture.as_ref().map(|(w, h, _)| *w.max(h) as f32 * 32.0)
+    }
+
     /// The cells it covers at `(x, y)` as a picture: its left and bottom
     /// cell, width, height, 1 where it does; none covering nothing.
     pub fn picture(&self, t: &Terrain, x: f32, y: f32) -> Option<(u32, u32, u32, u32, Vec<u8>)> {

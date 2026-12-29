@@ -176,12 +176,12 @@ vec3 overlays(vec3 c, vec2 pos) {
         }
     }
     // While a thing with a footprint is placed: what the others cover,
-    // and what it would (green, red where it can't).
+    // and what it would (green, red where it can't, one of a brush's too).
     if (u_showFootprints) {
         ivec2 size = textureSize(u_destructables, 0);
         if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, size)) && (texelFetch(u_destructables, cell, 0).r & 48u) != 0u) c = mix(c, vec3(1.0, 0.6, 0.0), 0.4);
         ivec2 rel = cell - u_spotAt.xy;
-        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
+        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 && texelFetch(u_spot, rel, 0).r == 1u ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
     }
     if (u_showRegions) {
         ivec2 size = textureSize(u_regions, 0);
@@ -321,12 +321,12 @@ vec3 overlays(vec3 c, vec2 pos) {
         }
     }
     // While a thing with a footprint is placed: what the others cover,
-    // and what it would (green, red where it can't).
+    // and what it would (green, red where it can't, one of a brush's too).
     if (u_showFootprints) {
         ivec2 size = textureSize(u_destructables, 0);
         if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, size)) && (texelFetch(u_destructables, cell, 0).r & 48u) != 0u) c = mix(c, vec3(1.0, 0.6, 0.0), 0.4);
         ivec2 rel = cell - u_spotAt.xy;
-        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
+        if (all(greaterThanEqual(rel, ivec2(0))) && all(lessThan(rel, textureSize(u_spot, 0))) && texelFetch(u_spot, rel, 0).r != 0u) c = mix(c, u_spotAt.z != 0 && texelFetch(u_spot, rel, 0).r == 1u ? vec3(0.1, 1.0, 0.2) : vec3(1.0, 0.0, 0.0), 0.6);
     }
     if (u_showRegions) {
         ivec2 size = textureSize(u_regions, 0);

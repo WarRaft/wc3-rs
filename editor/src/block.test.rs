@@ -146,7 +146,7 @@ fn the_things_copied_with_it_stand_on_it_and_none_of_it_without_room() {
             t.point_mut(x, y).unwrap().height = 0x2200;
         }
     });
-    s.place_step(true, Meet::Ignored, 0, "LTrc", 0, Default::default(), [2.0, 2.0, 100.0], DOWN);
+    s.place_step(true, Meet::Ignored, 0, "LTrc", 0, Default::default(), Default::default(), [2.0, 2.0, 100.0], DOWN);
     s.stroke_end();
     let z = |s: &Session, i: usize| s.placed.doodads.as_ref().unwrap().doodads[i].placement.clone();
     assert_eq!((z(&s, 0).x, z(&s, 0).z), (-768.0, 128.0));
@@ -168,7 +168,7 @@ fn the_things_copied_with_it_stand_on_it_and_none_of_it_without_room() {
     // No room for the things: nothing of it, no change.
     save(&mut s);
     let ground = s.terrain.points.clone();
-    s.place_step(true, Meet::Ignored, 0, "LTlt", 0, Default::default(), [2.5, 2.5, 100.0], DOWN);
+    s.place_step(true, Meet::Ignored, 0, "LTlt", 0, Default::default(), Default::default(), [2.5, 2.5, 100.0], DOWN);
     s.stroke_end();
     s.copy(&[(0, 1)], Some(AREA));
     save(&mut s);
@@ -178,7 +178,7 @@ fn the_things_copied_with_it_stand_on_it_and_none_of_it_without_room() {
     assert!(s.terrain.points == ground && s.edits.depth() == depth && !s.edits.can_redo() && !s.state(String::new()).dirty);
     s.undo(false);
     // A start location of the area isn't copied, the rest is.
-    s.place_step(true, Meet::Ignored, 2, "sloc", 0, Default::default(), [3.0, 2.0, 100.0], DOWN);
+    s.place_step(true, Meet::Ignored, 2, "sloc", 0, Default::default(), Default::default(), [3.0, 2.0, 100.0], DOWN);
     assert!(said(&s.copy(&[(0, 0), (1, 0)], Some(AREA))).contains("without the start location"));
     let msgs = s.paste([9.5, 8.0, 100.0], DOWN, Meet::Ignored, 0.0);
     assert!(matches!(msgs.last(), Some(ServerMsg::Pasted(t)) if t.len() == 1));

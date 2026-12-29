@@ -10,6 +10,7 @@ use wc3_server::names::Names;
 use wc3_server::project::{self, Project};
 
 use crate::protocol::{CliffsMsg, ConstantMsg, GroundMsg, IconEntry, LightMsg, MapInfo, MapSettingsMsg, TileEntry, ObjectEntry, ObjectsMsg, PaletteEntry, PaletteMsg, PickedMsg, ServerMsg, StateMsg, ThingMsg, WaterMsg};
+use crate::spread::Spread;
 use crate::terrain::{self, Draw, Grounds};
 use crate::tileset::Tileset;
 
@@ -1034,17 +1035,18 @@ impl Session {
     /// What the Place tool's type looks like under the mouse: its model
     /// told the page (read now if need be) and an instance of it facing as
     /// one placed would (`Ghost`; model -1: none to draw).
-    pub fn ghost(&mut self, kind: u8, id: &str, player: u32) -> Vec<ServerMsg> {
+    pub fn ghost(&mut self, kind: u8, id: &str, player: u32, spread: Spread) -> Vec<ServerMsg> {
         let k = if kind == 1 { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
         self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let angle = if kind < 2 { self.facing_of(k, id).at(270f32.to_radians()) } else { 270f32.to_radians() };
+        let gap = if kind < 2 { self.spread_gap(k, id, spread) } else { 0.0 };
         let types = self.types.as_ref().expect("loaded");
         let objects = self.objects.get_or_insert_with(Default::default);
         let found = objects.ghost(&self.game, types, kind, id, player, angle);
         let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
         out.push(match found {
-            Some((model, floats)) => ServerMsg::Ghost { model: model as i32, floats: floats.to_vec() },
-            None => ServerMsg::Ghost { model: -1, floats: Vec::new() },
+            Some((model, floats)) => ServerMsg::Ghost { model: model as i32, floats: floats.to_vec(), spots: spread.spots(gap).into_iter().flat_map(|(x, y)| [x, y]).collect() },
+            None => ServerMsg::Ghost { model: -1, floats: Vec::new(), spots: Vec::new() },
         });
         out
     }
@@ -4213,9 +4215,11 @@ impl Session {
     /// (`Random`): facing anywhere, scaled by chance between its type's
     /// `minScale` and `maxScale` (where its `canPlaceRandScale` isn't 0;
     /// else, and without the buttons, 1); its `fixedRot` kept
-    /// all the same.
+    /// all the same. A brush (`spread`) of doodads or destructables tries
+    /// each of its spots, every one with its own chances; what has no room
+    /// is left out.
     #[allow(clippy::too_many_arguments)]
-    pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, spread: Spread, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         /// How far apart the spots tried on the way are.
         const STEP: f32 = 32.0;
         let done = |s: &mut Self, why: &str| vec![ServerMsg::State(s.state(why.into()))];
@@ -4239,17 +4243,25 @@ impl Session {
         let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&stroke.made) };
         let Some([x, y, z]) = self.place_point(on, origin, dir) else { return done(self, "") };
         let Some(code) = parser_rs::bin::Rawcode::parse(id) else { return done(self, &format!("{id} isn't a type id")) };
+        // The brush: how far apart its things are, where each is.
+        let gap = self.spread_gap(k, id, spread);
+        let of_brush = spread.spots(gap);
+        let many = of_brush.len() > 1;
+        let step = if many { STEP.max(gap / 2.0) } else { STEP };
         // Where to try: here, or all the way here.
-        let spots: Vec<(f32, f32, Option<f32>)> = match &going {
+        let ways: Vec<(f32, f32, Option<f32>)> = match &going {
             None => vec![(x, y, Some(z))],
             Some(s) => {
                 let (dx, dy) = (x - s.last.0, y - s.last.1);
-                let n = (dx.hypot(dy) / STEP).ceil().clamp(1.0, 1024.0) as u32;
+                let n = (dx.hypot(dy) / step).ceil().clamp(1.0, 1024.0) as u32;
                 (1..=n).map(|i| i as f32 / n as f32).map(|t| (s.last.0 + dx * t, s.last.1 + dy * t, None)).collect()
             }
         };
+        let spots: Vec<(f32, f32, Option<f32>)> =
+            ways.into_iter().flat_map(|(x, y, z)| of_brush.iter().map(move |&(dx, dy)| (x + dx, y + dy, z.filter(|_| (dx, dy) == (0.0, 0.0))))).collect();
         stroke.last = (x, y);
-        let apart = self.apart(k, id);
+        // (A brush's own neighbours stand, whatever rounding made of them.)
+        let apart = if many { gap * 0.99 } else { self.apart(k, id) };
         let mut prints: [Option<Option<crate::pathing::Footprint>>; 4] = Default::default();
         let ignored = meet == crate::pathing::Meet::Ignored;
         let mut room = None;
@@ -4283,6 +4295,10 @@ impl Session {
             } else if stroke.spots.iter().any(|s| (s.0 - x).hypot(s.1 - y) < apart) {
                 continue;
             }
+            // (The brush's edge past the map's.)
+            if many && self.ground_z(x, y).is_none() {
+                continue;
+            }
             let height = if file == 0 && !walked { self.surface_z(x, y, z, &stroke.made) } else { self.ground_z(x, y) };
             // (Without a footprint: where the ray met it.)
             let z = if taken.is_none() { z.or(height) } else { height.or(z) }.unwrap_or(0.0);
@@ -4297,7 +4313,7 @@ impl Session {
             (p.z, p.angle) = (z, angle);
             if file == 0 {
                 let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
-                p.variation = ((x.abs() as u32).wrapping_mul(31).wrapping_add(y.abs() as u32)) % variations;
+                p.variation = (chance() * variations as f32) as u32 % variations;
                 p.scale = scale;
             }
             made.push(p);
@@ -4420,10 +4436,28 @@ impl Session {
         }
     }
 
-    /// The cells a thing of type `id` placed where the ray meets the ground
-    /// would cover (facing as it's placed without chance), and why it can't
-    /// stand there; none for what has no footprint.
-    pub fn place_spot(&mut self, meet: crate::pathing::Meet, kind: u8, id: &str, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
+    /// How far apart a brush puts things of type `id`, as World Editor: its
+    /// pathing texture's longer side, else its model's (by the extent its
+    /// file says, not scaled); 0 (it's put alone) for a brush of one, what
+    /// isn't a doodad or a destructable, and a model without a size.
+    fn spread_gap(&mut self, k: w3abdhqtu_rs::Kind, id: &str, spread: Spread) -> f32 {
+        use w3abdhqtu_rs::Kind;
+        if spread.size <= 1 || !matches!(k, Kind::Doodad | Kind::Destructable) || self.is_special(id) {
+            return 0.0;
+        }
+        if let Some(side) = self.footprint(0, id, 0.0).and_then(|f| f.side()) {
+            return side;
+        }
+        let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
+        let objects = self.objects.get_or_insert_with(Default::default);
+        objects.across(&self.game, types, id)
+    }
+
+    /// The cells the things of type `id` placed where the ray meets the
+    /// ground would cover (facing as they're placed without chance; all of a
+    /// brush's), and why none can stand there; none for what has no
+    /// footprint.
+    pub fn place_spot(&mut self, meet: crate::pathing::Meet, kind: u8, id: &str, spread: Spread, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
         let file = if kind < 2 { 0 } else { 1 };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let mut out = crate::protocol::SpotMsg::default();
@@ -4435,15 +4469,47 @@ impl Session {
         let walked = self.types.as_ref().and_then(|t| t.number(k, id, "walkable")).is_some_and(|v| v != 0.0);
         let on = if file != 0 { On::Platform } else if walked { On::Ground } else { On::Surface(&[]) };
         let Some([x, y, _]) = self.place_point(on, origin, dir) else { return out };
-        let (x, y) = f.snap(&self.terrain, x, y);
-        let Some((left, bottom, width, height, cells)) = f.picture(&self.terrain, x, y) else { return out };
-        let room = match self.place_room.take() {
+        let gap = self.spread_gap(k, id, spread);
+        let spots = spread.spots(gap);
+        let kept = match self.place_room.take() {
             Some(room) => room,
             None => self.room(&[]),
         };
-        out.why = room.blocked(&self.terrain, &f, x, y, meet).unwrap_or_default().into();
-        self.place_room = Some(room);
-        (out.x, out.y, out.width, out.height, out.cells) = (left, bottom, width, height, cells);
+        // (A brush's take room from each other.)
+        let mut with = (spots.len() > 1).then(|| kept.clone());
+        let (mut pictures, mut stands) = (Vec::new(), false);
+        for (dx, dy) in spots {
+            let (x, y) = f.snap(&self.terrain, x + dx, y + dy);
+            let Some(picture) = f.picture(&self.terrain, x, y) else { continue };
+            let why = with.as_ref().unwrap_or(&kept).blocked(&self.terrain, &f, x, y, meet);
+            match why {
+                Some(why) if out.why.is_empty() => out.why = why.into(),
+                Some(_) => {}
+                None => {
+                    stands = true;
+                    if let Some(room) = &mut with {
+                        room.take(&self.terrain, &f, x, y);
+                    }
+                }
+            }
+            pictures.push((picture, why.is_some()));
+        }
+        self.place_room = Some(kept);
+        if stands {
+            out.why.clear();
+        }
+        let edge = |of: fn(&(u32, u32, u32, u32, Vec<u8>)) -> u32| pictures.iter().map(move |p| of(&p.0));
+        let (Some(left), Some(bottom), Some(right), Some(top)) = (edge(|p| p.0).min(), edge(|p| p.1).min(), edge(|p| p.0 + p.2).max(), edge(|p| p.1 + p.3).max()) else { return out };
+        (out.x, out.y, out.width, out.height) = (left, bottom, right - left, top - bottom);
+        out.cells = vec![0; (out.width * out.height) as usize];
+        // (Those that stand last: over what those without room share with them.)
+        pictures.sort_by_key(|p| !p.1);
+        for ((x, y, w, _, cells), refused) in pictures {
+            for (i, _) in cells.iter().enumerate().filter(|(_, c)| **c != 0) {
+                let i = i as u32;
+                out.cells[((y - bottom + i / w) * out.width + x - left + i % w) as usize] = if refused && stands { 2 } else { 1 };
+            }
+        }
         out
     }
 

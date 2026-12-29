@@ -15,7 +15,7 @@
 //! |----|--------|------|
 //! | `info` | | the map: its size, its bounds (the game's units), tileset, how many of each kind, groups, whether it's changed |
 //! | `things` | `x0 y0 x1 y1` (a box), `kind`, `id`, `group`, `limit` | what's placed: ref, kind, id, name, x, y, z, facing (degrees), scale, player |
-//! | `place` | `kind` (doodad, destructable, unit, item), `id`, `x`, `y`, `facing`, `scale`, `player`, `random_rotation`, `random_scale`, `meet` | one put where it's said, as Place does; its ref |
+//! | `place` | `kind` (doodad, destructable, unit, item), `id`, `x`, `y`, `facing`, `scale`, `player`, `random_rotation`, `random_scale`, `meet`, `size` (1 to 8) and `shape` (circle, square: the doodad palette's brush, of doodads and destructables) | one put where it's said, as Place does; its ref (a brush's: a list of them) |
 //! | `set` | `things`, `field`, `value` | a field of the selection's window (`x`, `y`, `z`, `facing`, `scale`, `scale_x` …, `player`, `life`, `hp` …) |
 //! | `move` | `things`, `dx`, `dy`, `dz`, `turn` (degrees), `scale`, `around` | moved, turned, scaled together (around their common centre, or each in place: `around` false) |
 //! | `delete` | `things` | taken away |
@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use crate::pathing::Meet;
 use crate::protocol::ServerMsg;
 use crate::session::Session;
+use crate::spread::Spread;
 
 /// Runs `commands` (one, or a list) on `s`: the answers (a list as long as
 /// the commands), and what the page is told of the changes.
@@ -200,6 +201,23 @@ fn down(s: &Session, x: f32, y: f32) -> ([f32; 3], [f32; 3]) {
     ([(x - o[0]) / 128.0, (y - o[1]) / 128.0, 1000.0], [0.0, 0.0, -1.0])
 }
 
+/// `place`'s brush: `size`, `shape`; units and items have none.
+fn spread(c: &Value, kind: u8) -> Result<Spread, String> {
+    let size = num(c, "size").unwrap_or(1.0);
+    if size.fract() != 0.0 || !(1.0..=crate::spread::MOST as f32).contains(&size) {
+        return Err(format!("no brush size {size}: 1 to {}", crate::spread::MOST));
+    }
+    if size > 1.0 && kind > 1 {
+        return Err("a brush (`size`) places doodads and destructables alone".into());
+    }
+    let square = match text(c, "shape").unwrap_or("circle") {
+        "circle" => false,
+        "square" => true,
+        other => return Err(format!("no shape {other} to place by: circle, square")),
+    };
+    Ok(Spread { size: size as u32, square })
+}
+
 fn meet(c: &Value) -> Result<Meet, String> {
     Ok(match text(c, "meet").unwrap_or("blocked") {
         "blocked" => Meet::Blocked,
@@ -290,11 +308,12 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                     _ => crate::session::Scale::Fixed,
                 },
             };
+            let spread = spread(c, k)?;
             let file = if k < 2 { 0 } else { 1 };
             let before = count(s, file);
             let (origin, dir) = down(s, x, y);
             if k == 0 && s.is_special(id) {
-                msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, origin, dir));
+                msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, spread, origin, dir));
                 msgs.extend(s.stroke_end());
                 let changed = s.placed.doodads.as_ref().and_then(|d| d.specials.last()).filter(|p| p.id.to_string() == id).map(|p| (p.x, p.y));
                 return match (refused(msgs), changed) {
@@ -303,7 +322,7 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                 };
             }
             let player = num(c, "player").unwrap_or(0.0) as u32;
-            msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, origin, dir));
+            msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, spread, origin, dir));
             msgs.extend(s.stroke_end());
             if count(s, file) == before {
                 return Err(match refused(msgs) {
@@ -311,11 +330,16 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                     None => format!("{id} not placed at ({x}, {y}): outside the map"),
                 });
             }
-            let thing = (file, before as u32);
+            // (One: its mirrors aren't said, nor set.)
+            let made = if spread.size > 1 { count(s, file) } else { before + 1 };
+            let all: Vec<(u8, u32)> = (before..made).map(|i| (file, i as u32)).collect();
             for (field, value) in [("facing", num(c, "facing")), ("scale", num(c, "scale"))] {
                 if let Some(v) = value {
-                    msgs.extend(s.thing_set(&[thing], field, v));
+                    msgs.extend(s.thing_set(&all, field, v));
                 }
+            }
+            if spread.size > 1 {
+                return Ok(json!((before..made).map(|i| ref_of(s, file, i)).collect::<Vec<_>>()));
             }
             Ok(json!(ref_of(s, file, before)))
         }

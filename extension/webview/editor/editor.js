@@ -356,6 +356,10 @@
     }
     /** One of the brush's sizes (World Editor's Ctrl+1 ...), or by `more` of it. */
     function sizeBrush(size, more = 0) {
+        if (placesByBrush()) {
+            setPlaceSize(more ? placing.size + Math.sign(more) : size)
+            return
+        }
         if (NO_BRUSH.includes(brush.tool)) return false
         if (isPathing(brush.tool)) brush.pathingSize = Math.max(1, Math.min(64, more ? brush.pathingSize + more : size))
         else brush.size = Math.max(1, Math.min(32, more ? brush.size + more : size))
@@ -663,8 +667,23 @@
     // palette's Random Rotation and Random Scale (symmetric, Z only, XY
     // only: one of them at most), as World Editor's. `hidden`: the types
     // World Editor's palette hides shown too; `custom`: only the map's own.
-    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, custom: false, ...(vscode.getState()?.placing ?? {})}
+    // `size` and `shape`: its brush of doodads and destructables, how many at once (the editor's `spread.rs`).
+    const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, custom: false, size: 1, shape: 'circle', ...(vscode.getState()?.placing ?? {})}
     const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
+    /** The Place tool on a kind it lays by a brush. */
+    const placesByBrush = () => brush.tool === 'place' && placing.kind < 2
+    /** The brush as `encode.place` takes it: one but for doodads and destructables. */
+    const spread = () => placing.kind < 2 ? [placing.size, placing.shape === 'square' ? 1 : 0] : [1, 0]
+    /** The placing brush's size, 1 to 8. */
+    function setPlaceSize(size) {
+        placing.size = Math.max(1, Math.min(8, size))
+        placeBrushChanged()
+    }
+    function placeBrushChanged() {
+        keepPlacing()
+        showTools()
+        askSpot({clientX: mouse.x, clientY: mouse.y, shiftKey: false})
+    }
     const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
     // The tools: a strip of their own under the bar, the cursor first,
     // then what draws (the terrain's, the pathing's), then placing (a
@@ -829,9 +848,12 @@
         showVariations()
         $('objects-palette').hidden = brush.tool !== 'place'
         $('pathing-flags').hidden = !pathing
-        $('brush-settings').hidden = NO_BRUSH.includes(brush.tool)
-        $('brush-none').hidden = !NO_BRUSH.includes(brush.tool)
-        for (const id of ['terrain-sizes', 'terrain-size-row']) $(id).hidden = pathing
+        const places = placesByBrush()
+        $('brush-settings').hidden = NO_BRUSH.includes(brush.tool) && !places
+        $('brush-none').hidden = !$('brush-settings').hidden
+        $('brush-none').textContent = brush.tool === 'place' ? 'Units and items are placed one at a time' : 'The tool picked lays no brush'
+        $('place-sizes').hidden = !places
+        for (const id of ['terrain-sizes', 'terrain-size-row']) $(id).hidden = pathing || places
         for (const id of ['pathing-sizes', 'pathing-size-row']) $(id).hidden = !pathing
         showBrushWindow()
         $('region-panel').hidden = brush.tool !== 'regions'
@@ -847,7 +869,11 @@
             showArea()
         }
         for (const b of $('terrain-sizes').children) b.classList.toggle('on', Number(b.dataset.size) === brush.size)
-        for (const b of $('brush-shapes').children) b.classList.toggle('on', b.dataset.shape === brush.shape)
+        for (const b of $('place-sizes').children) b.classList.toggle('on', Number(b.dataset.size) === placing.size)
+        for (const b of $('brush-shapes').children) {
+            b.hidden = places && !['circle', 'square'].includes(b.dataset.shape)
+            b.classList.toggle('on', b.dataset.shape === (places ? placing.shape : brush.shape))
+        }
         if (document.activeElement !== $('size-num')) $('size-num').value = String(brush.size)
         $('strength-label').hidden = NO_BRUSH.includes(brush.tool) || pathing || ['ramp', 'cliffUp', 'cliffDown', 'shallowWater', 'deepWater', 'blight', 'boundaryOn', 'boundaryOff'].includes(brush.tool)
         for (const b of $('pathing-flags').querySelectorAll('[data-flag]')) b.classList.toggle('on', (brush.flags & Number(b.dataset.flag)) !== 0)
@@ -883,7 +909,7 @@
         }
         // What's shown, for the tests: the windows, the variations' squares (with a picture).
         const squares = [...document.querySelectorAll('.variations:not([hidden]) .variation')]
-        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: brush.size, shape: brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden,
+        vscode.postMessage({type: 'tool', tool: brush.tool, kind: placing.kind, size: places ? placing.size : brush.size, shape: places ? placing.shape : brush.shape, palette: !tools.hidden, terrainWindow: !$('terrain-panel').hidden,
             brushWindow: !$('brush-window').hidden, beside: !$('brush-window').hidden && $('brush-window').getBoundingClientRect().right <= tools.getBoundingClientRect().left, variations: squares.length, pictures: squares.filter(b => b.querySelector('canvas')).length, variation: brush.variation, pull: brush.pull, brushRight: $('brush-window').getBoundingClientRect().right})
     }
     /** A tool picked (a place tool's `kind` with it): its panel shown, but Select's. */
@@ -961,9 +987,15 @@
         refreshBrushOverlay()
     }
     for (const b of $('terrain-sizes').children) b.onclick = () => setSize(Number(b.dataset.size))
+    for (const b of $('place-sizes').children) b.onclick = () => setPlaceSize(Number(b.dataset.size))
     $('size-num').oninput = () => setSize(Number($('size-num').value))
     for (const b of $('brush-shapes').children) {
         b.onclick = () => {
+            if (placesByBrush()) {
+                placing.shape = b.dataset.shape
+                placeBrushChanged()
+                return
+            }
             brush.shape = b.dataset.shape
             keep()
             showTools()
@@ -1077,7 +1109,7 @@
             if (!placing.id) return null
             const f = [['tool', 'place'], ['kind', PLACE_KINDS[placing.kind]], ['id', placing.id]]
             if (placing.kind === 2) f.push(['player', placing.player])
-            if (placing.kind < 2) f.push(['rotation', placing.rotation ? 1 : 0], ['scale', placing.scale])
+            if (placing.kind < 2) f.push(['rotation', placing.rotation ? 1 : 0], ['scale', placing.scale], ['size', placing.size], ['shape', placing.shape])
             return f
         }
         if (!TERRAIN_TOOLS.includes(t)) return null
@@ -1106,7 +1138,7 @@
         if (f.tool === 'place') {
             const kind = PLACE_KINDS.indexOf(f.kind)
             if (kind < 0) return
-            Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), filter: '', custom: false})
+            Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), size: Math.max(1, Math.min(8, n('size', 1))), shape: f.shape === 'square' ? 'square' : 'circle', filter: '', custom: false})
             $('object-search').value = ''
             $('object-player').value = String(placing.player)
             keepPlacing()
@@ -1824,7 +1856,7 @@
     let placeGhost = null
     let ghostAsked = ''
     function askGhost() {
-        const key = brush.tool === 'place' && placing.id ? `${placing.kind}:${placing.id}:${placing.player}` : ''
+        const key = brush.tool === 'place' && placing.id ? `${placing.kind}:${placing.id}:${placing.player}:${spread()}` : ''
         if (key === ghostAsked) return
         ghostAsked = key
         if (!key) {
@@ -1833,7 +1865,7 @@
             vscode.postMessage({type: 'ghost', ghost: null})
             return
         }
-        send(encode.ghostAsk(placing.kind, placing.id, placing.player))
+        send(encode.ghostAsk(placing.kind, placing.id, placing.player, spread()))
     }
     function showPlaceGhost() {
         if (!placeGhost || !objects || !terrain?.ready || brush.tool !== 'place') return
@@ -1843,10 +1875,14 @@
             objects.setGhosts(null)
             return
         }
-        const f = Float32Array.from(placeGhost.floats)
-        f[0] = p[0]
-        f[1] = p[1]
-        f[2] = terrain.heightAt(p[0], p[1])
+        // (One an instance, where the brush puts each.)
+        const {floats, spots} = placeGhost
+        const f = new Float32Array(floats.length * spots.length / 2)
+        for (let i = 0; i * 2 < spots.length; i++) {
+            const [x, y] = [p[0] + spots[i * 2] / 128, p[1] + spots[i * 2 + 1] / 128]
+            f.set(floats, i * floats.length)
+            f.set([x, y, terrain.heightAt(x, y)], i * floats.length)
+        }
         objects.setGhosts(new Map([[placeGhost.model, f]]))
     }
     canvas.addEventListener('mousedown', e => {
@@ -2230,7 +2266,7 @@
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         placeStroke.pending = true
         placeStroke.next = null
-        send(encode.place(placeStroke.first, meets(e.shiftKey), placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, origin, dir))
+        send(encode.place(placeStroke.first, meets(e.shiftKey), placing.kind, placing.id, placing.player, placing.kind < 2 ? randomByte() : 0, spread(), origin, dir))
         placeStroke.first = false
     }
     canvas.addEventListener('mousedown', e => {
@@ -2261,7 +2297,7 @@
         const {origin, dir} = rayAt(e.clientX, e.clientY)
         spot.pending = true
         spot.next = null
-        send(encode.placeSpot(meets(e.shiftKey), placing.kind, placing.id, origin, dir))
+        send(encode.placeSpot(meets(e.shiftKey), placing.kind, placing.id, spread(), origin, dir))
     }
     canvas.addEventListener('mousemove', askSpot)
     canvas.addEventListener('mouseleave', () => {
@@ -3984,9 +4020,9 @@
             showGroups()
             vscode.postMessage({type: 'groups', groups})
         } else if (msg.kind === 'ghost') {
-            placeGhost = msg.model >= 0 && ghostAsked ? {model: msg.model, floats: msg.floats} : null
+            placeGhost = msg.model >= 0 && ghostAsked ? {model: msg.model, floats: msg.floats, spots: msg.spots} : null
             if (placeGhost) showPlaceGhost()
-            vscode.postMessage({type: 'ghost', ghost: placeGhost && {model: placeGhost.model}})
+            vscode.postMessage({type: 'ghost', ghost: placeGhost && {model: placeGhost.model, count: placeGhost.spots.length / 2}})
         } else if (msg.kind === 'brushes') {
             savedBrushes = msg.brushes
             showBrushes()
@@ -4161,7 +4197,7 @@
             // A type placed at a point of the view: for the tests.
             const r = canvas.getBoundingClientRect()
             const {origin, dir} = camera.ray(msg.x, msg.y, r.width / r.height)
-            send(encode.place(true, meets(msg.close), msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, origin, dir))
+            send(encode.place(true, meets(msg.close), msg.kind, msg.id, msg.player ?? 0, msg.random ?? 0, [msg.size ?? 1, msg.square ? 1 : 0], origin, dir))
             send(encode.strokeEnd())
         } else if (msg.type === 'copy' && selected) {
             // The thing picked copied or cut (`cut`): for the tests.

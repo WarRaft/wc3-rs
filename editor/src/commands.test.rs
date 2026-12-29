@@ -202,3 +202,24 @@ fn a_stroke_led_through_its_points_a_refusal_with_its_reason_and_cliffs_in_the_p
     let bottom = p.height - 2;
     assert_eq!(dark, [(0, bottom), (1, bottom), (0, bottom + 1), (1, bottom + 1)]);
 }
+
+#[test]
+fn doodads_placed_by_a_brush_by_command() {
+    let (dir, mut s) = session("commands-spread");
+    dir.write("map/Units/DestructableData.slk", &testdir::slk(&[&["DestructableID", "file", "numVar", "pathTex"], &["LTlt", "Doodads\\Tree", "1", "One.tga"]]));
+    dir.write("map/One.tga", &testdir::tga(1, 1, |_, _| [255; 4]));
+    let brush = |more: Value| {
+        let mut c = json!({"do": "place", "kind": "destructable", "id": "LTlt", "x": 0, "y": 0, "meet": "ignored"});
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        c
+    };
+    let made = &ok(&mut s, brush(json!({"size": 2, "shape": "square", "facing": 90, "scale": 2})))[0];
+    let made = made.as_array().unwrap().len();
+    let d = &s.placed.doodads.as_ref().unwrap().doodads;
+    assert!(made > 1 && made == d.len(), "{made}");
+    assert!(d.iter().all(|x| x.placement.scale == [2.0; 3]));
+    let error = |s: &mut Session, c: Value| run(s, &c).0[0]["error"].as_str().unwrap().to_string();
+    assert!(error(&mut s, brush(json!({"size": 9}))).starts_with("no brush size 9"));
+    assert!(error(&mut s, brush(json!({"size": 2, "shape": "star"}))).starts_with("no shape star"));
+    assert!(error(&mut s, json!({"do": "place", "kind": "unit", "id": "hfoo", "x": 0, "y": 0, "size": 2})).contains("alone"));
+}

@@ -281,9 +281,9 @@ const EditorProtocol = (() => {
         reload: () => new Writer().frame(KIND.RELOAD),
         /**
          * A step of a stroke that places things (`start`: its first; `strokeEnd` ends it; `meet`: how it meets what's there, 0 as World Editor, 1 Shift held, 2 not asked): kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the doodad
-         * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), the ray.
+         * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), its brush (`size` 1 to 8, `shape` 0 circle, 1 square), the ray.
          */
-        place(start, meet, kind, id, player, random, origin, dir) {
+        place(start, meet, kind, id, player, random, [size, shape], origin, dir) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             w.u8(meet)
@@ -291,15 +291,19 @@ const EditorProtocol = (() => {
             w.string(id)
             w.u32(player)
             w.u8(random)
+            w.u8(size)
+            w.u8(shape)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE)
         },
         /** What a thing would cover where the mouse is, as `place` has it: answered by `spot`. */
-        placeSpot(meet, kind, id, origin, dir) {
+        placeSpot(meet, kind, id, [size, shape], origin, dir) {
             const w = new Writer()
             w.u8(meet)
             w.u8(kind)
             w.string(id)
+            w.u8(size)
+            w.u8(shape)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE_SPOT)
         },
@@ -503,11 +507,13 @@ const EditorProtocol = (() => {
             return w.frame(KIND.GROUP_EDIT)
         },
         /** The Place tool's type picked (`kind` 0 doodad, 1 destructable, 2 unit, 3 item): what it looks like asked. */
-        ghostAsk(kind, id, player) {
+        ghostAsk(kind, id, player, [size, shape]) {
             const w = new Writer()
             w.u8(kind)
             w.string(id)
             w.u32(player)
+            w.u8(size)
+            w.u8(shape)
             return w.frame(KIND.GHOST_ASK)
         },
         /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
@@ -798,7 +804,7 @@ const EditorProtocol = (() => {
                 return {kind: 'brushes', brushes: r.list(r => ({name: r.string(), fields: r.list(r => [r.string(), r.string()])}))}
             case KIND.GHOST: {
                 const model = r.u32()
-                return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s()}
+                return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s(), spots: r.f32s()}
             }
             case KIND.SYMMETRY:
                 return {

@@ -103,8 +103,8 @@ pub struct Models(HashMap<String, [f32; 2]>);
 impl Models {
     pub(crate) fn read(&mut self, game: &Game, file: &str) {
         self.0.entry(file.to_ascii_lowercase()).or_insert_with(|| {
-            let model = crate::placed::read_model(game, file).and_then(|(_, b)| mdx_rs::parse_file(&b).ok());
-            model.as_ref().and_then(|m| m.info()).map_or([0.0; 2], |i| [0, 1].map(|k| (i.extent.max[k] - i.extent.min[k]).max(0.0)))
+            let model = crate::placed::read_model(game, file);
+            model.map_or([0.0; 2], |(_, b)| crate::placed::model_size(&b))
         });
     }
 }

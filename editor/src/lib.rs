@@ -47,6 +47,7 @@ pub mod shades;
 pub mod shadows;
 pub mod sky;
 pub mod specials;
+pub mod spread;
 pub mod sprites;
 pub mod terrain;
 pub mod textures;
@@ -342,8 +343,8 @@ impl Editor {
                 let picked = session.as_ref().map(|s| s.pick(origin, dir, &pose, helpers, after, kinds)).unwrap_or_default();
                 write(output, &ServerMsg::Picked(picked))?;
             }
-            ClientMsg::PlaceSpot { meet, kind, id, origin, dir } => {
-                let spot = session.as_mut().map(|s| s.place_spot(meet, kind, &id, origin, dir)).unwrap_or_default();
+            ClientMsg::PlaceSpot { meet, kind, id, spread, origin, dir } => {
+                let spot = session.as_mut().map(|s| s.place_spot(meet, kind, &id, spread, origin, dir)).unwrap_or_default();
                 write(output, &ServerMsg::Spot(spot))?;
             }
             edit => {
@@ -362,7 +363,7 @@ impl Editor {
                     ClientMsg::StrokeEnd => s.stroke_end(),
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::HistoryGo { redo, steps } => s.history_go(redo, steps),
-                    ClientMsg::GhostAsk { kind, id, player } => s.ghost(kind, &id, player),
+                    ClientMsg::GhostAsk { kind, id, player, spread } => s.ghost(kind, &id, player, spread),
                     ClientMsg::BrushEdit { op, index, name, fields } => s.brush_edit(op, index, &name, fields),
                     ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => s.symmetry_edit(op, index, &name, kind, on, cells),
                     ClientMsg::Redo => s.undo(true),
@@ -370,7 +371,7 @@ impl Editor {
                     ClientMsg::SaveInto { root } => s.save_into(std::path::PathBuf::from(root)),
                     // Answered above.
                     ClientMsg::NewMap { .. } => Vec::new(),
-                    ClientMsg::Place { start, meet, kind, id, player, random, origin, dir } => s.place_step(start, meet, kind, &id, player, crate::session::Random::from_byte(random), origin, dir),
+                    ClientMsg::Place { start, meet, kind, id, player, random, spread, origin, dir } => s.place_step(start, meet, kind, &id, player, crate::session::Random::from_byte(random), spread, origin, dir),
                     ClientMsg::Move { start, file, index, origin, dir } => s.move_thing(file, index, origin, dir, start),
                     ClientMsg::Rotate { file, index, delta } => s.rotate(file, index, delta),
                     ClientMsg::Delete { file, index } => s.delete(file, index),

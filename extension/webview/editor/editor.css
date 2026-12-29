@@ -540,6 +540,10 @@ button:hover {
     gap: 2px;
 }
 
+.place-sizes {
+    grid-template-columns: repeat(8, 1fr);
+}
+
 .pathing-panel button, .terrain-panel button {
     background: transparent;
     color: var(--vscode-foreground);

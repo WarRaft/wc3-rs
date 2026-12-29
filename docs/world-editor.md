@@ -592,11 +592,18 @@ further than `REACH` shows in the test
   pathing texture isn't square or uniform, scale 1; Random Rotation / Random
   Scale (symmetric, Z only, XY only) between `minScale` and `maxScale` where
   `canPlaceRandScale`.
+- **By a brush** (`spread.rs`, as WE's doodad palette, 0x5218D0): doodads and
+  destructables, size n (1 to 8; WE's 1, 2, 3, 5, 8) is 2n - 1 rows of 2n - 1,
+  square, or a circle with every other row half a place aside. Apart: the
+  pathing texture's longer side, else the model's extent. Each its own chances
+  (variation, facing, scale), what has no room left out (its cells red), a ghost
+  each. Size and shape: the brush's window, its keys (-, =, Ctrl+1 …), kept with
+  a brush saved, `editor_do`'s `place`. Units, items and special doodads one.
 - **By a stroke** (`place_step`): the button down puts one, held it puts one at
   every free spot on the mouse's way (tried each 32), one undo; what has no
-  footprint a cell from the stroke's others, a unit the width of its
-  `collision`. While what's placed has a footprint, what the others cover shows
-  (orange) and what it would (green, red with no room: `PlaceSpot`, `Spot`).
+  footprint a cell from the stroke's others (a brush's as it lays them), a unit
+  the width of its `collision`. While what's placed has a footprint, what the
+  others cover shows (orange) and what it would (green, red with no room: `PlaceSpot`, `Spot`).
 - **Start locations** (`place_start`, `starts_follow`): first of the palette's
   units, put for the player picked there (1 to 12, 24 since 1.32): the one it
   has moves; a player the map hasn't is added to `war3map.w3i`, said, the same

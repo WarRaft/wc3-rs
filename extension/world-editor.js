@@ -198,6 +198,16 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
       <input id="pathing-size-num" type="number" min="1" max="64" step="1" aria-label="Pathing brush size">
       <input id="pathing-size" type="range" min="1" max="64" step="1" aria-label="Pathing brush size slider">
     </div>
+    <div id="place-sizes" class="pathing-sizes place-sizes" data-tip="How many" data-more="World Editor's 1, 2, 3, 5, 8 and those between: rows of the type picked, each its own size from the next">
+      <button type="button" data-size="1">1</button>
+      <button type="button" data-size="2">2</button>
+      <button type="button" data-size="3">3</button>
+      <button type="button" data-size="4">4</button>
+      <button type="button" data-size="5">5</button>
+      <button type="button" data-size="6">6</button>
+      <button type="button" data-size="7">7</button>
+      <button type="button" data-size="8">8</button>
+    </div>
     <div id="brush-shapes" class="pathing-shapes">
       <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
       <button type="button" data-shape="square" data-tip="Square"><span class="shape-glyph shape-square"></span></button>
