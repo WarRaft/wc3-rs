@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 const JVM_J: &str = include_str!("../../../wc3-run/jvm.j");
 
 /// The file's name in the project's `.wc3/`.
-pub const FILE: &str = "jvm.j";
+pub const FILE: &str = wc3_build::dead_code::JVM_J;
 
 /// Does `project` build for jvm (any of its builds)?
 pub fn wanted(project: &crate::project::Project) -> bool {

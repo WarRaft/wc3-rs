@@ -299,7 +299,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
             }
             let texts: Vec<(&str, Vec<u8>)> = [("common.j", "Scripts\\common.j"), ("Blizzard.j", "Scripts\\Blizzard.j")].iter().filter_map(|(n, path)| read(path).map(|b| (*n, b))).chain([("war3map.j", bytes.clone())]).collect();
             let texts: Vec<(&str, &[u8])> = texts.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-            let program = wc3_build::bytecode::strict(&texts).and_then(|p| wc3_build::bytecode::with_script(&p.write(), bytes)).map_err(|e| vec![format!("war3map.jvm: {e}")])?;
+            let program = wc3_build::bytecode::strict_sized(&texts, b.array_size.unwrap_or(wc3_build::jass::ARRAY_SIZE)).and_then(|p| wc3_build::bytecode::with_script(&p.write(), bytes)).map_err(|e| vec![format!("war3map.jvm: {e}")])?;
             kept.push((wc3_build::bytecode::FILE.into(), program));
         } else {
             kept.push((name.clone(), bytes.clone()));
