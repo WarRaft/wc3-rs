@@ -24,7 +24,7 @@ modules are in `server/src/`, the hints in `hints.rs`. Triggers:
 - **Colours** (`r,g,b,a`) get a swatch and the colour picker, written back
   as the same numbers.
 
-## Text forms on disk (object data and the small files; the others planned)
+## Text forms on disk (done but the terrain and `wpm`: planned)
 
 For version control a map's binary may be kept as its text: the file's name
 and `.bni` (`war3map.w3u.bni` is `war3map.w3u`; without `.bni`, the game's
@@ -44,16 +44,18 @@ file the build makes). The text is the one above, comments kept.
 - **The editors write the form that's there** (`text_form::updated`), in a
   text only the lines that change: comments and the author's order stay.
   Sections and keys that repeat (`[player]`, `file=`) are matched in order,
-  the same ones first; a section with a new name that says the same is
-  renamed. The result is read back; one that isn't the file is made anew,
+  the same ones first, a thing placed by its `number=`; a section with a
+  new name that says the same is renamed. The result is read back; one that isn't the file is made anew,
   a section at a time. The AI Editor's page writes so too (`updated_ai`).
+- **Open in VS Code beside the World Editor** the text gets each change once
+  the drag or stroke is done, not at its steps (`Session::sync_docs`).
 - **Comments after a value** are read in all but `.wai.bni`, whose values
   are expressions: there on lines of their own.
 - **A text that doesn't read** (a merge's marks): the build says its line,
   the World Editor keeps what it had, and nothing is written over it.
 - **`[project] game=` is needed** by the objects (its tables name the
   fields) and to put a `.wai` into text (its functions' parameters).
-- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai` (done), `doo`.
+- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai`, `doo` (done).
   `wtg` and `wct` are `.trg`; `wts` is text; `shd`, `mmp` and the minimap
   are made (`.generated`). `wpm`: only what the pathing brush painted (what
   differs from what's worked out), the build works out the rest.
@@ -89,7 +91,7 @@ codes the points were written with.
   points only.
 - **Reforged is checked by eye**: maps given to it, never reversed.
 
-Order: `doo`; the terrain; `wpm`.
+Order: the terrain; `wpm`.
 
 ## Object data
 

@@ -166,3 +166,52 @@ fn an_ai_written_whole_keeps_the_authors() {
     assert_eq!(updated_ai(&old, &new), old.replacen("race=2", "race=1", 1));
     assert_eq!(updated_ai(&old, made), old);
 }
+
+fn doodads(n: usize) -> String {
+    let mut out = "[doodads]\nversion=8\nsubversion=11\n".to_string();
+    for i in 0..n {
+        out += &format!("\n// tree {i}\n[doodad]\nid=LTlt\nx={}\ny=64 // row\nnumber={i}\n", i * 128);
+    }
+    out
+}
+
+/// Section `i` of [`doodads`], its comment with it.
+fn tree(text: &str, i: usize) -> &str {
+    let from = text.find(&format!("// tree {i}\n")).unwrap();
+    text[from..].find("\n\n").map_or(&text[from..], |n| &text[from..from + n + 2])
+}
+
+/// Things placed are told by their numbers, however many there are.
+#[test]
+fn placed_things_keep_their_comments() {
+    let old = doodads(6);
+    // One goes at the start, one changes, one comes at the end.
+    let new = old.replace(tree(&old, 1), "").replace("x=512", "x=500") + "\n[doodad]\nid=ATtr\nx=0\ny=0\nz=0\nnumber=9\n";
+    let text = small("war3map.doo.bni", &old, &new);
+    assert!(text.starts_with(&new[..new.find("\n[doodad]\nid=ATtr").unwrap()]), "{text}");
+    // A number changed alone.
+    let new = old.replace("number=3", "number=30");
+    assert_eq!(small("war3map.doo.bni", &old, &new), new);
+    // Many, with one number all (a protected map's).
+    let old: String = doodads(4000).lines().map(|l| if l.starts_with("number=") { "number=0\n".to_string() } else { format!("{l}\n") }).collect();
+    let new = old.replace(tree(&old, 10), "").replace(tree(&old, 3000), "").replace("x=192000\n", "x=1\n");
+    let start = std::time::Instant::now();
+    assert_eq!(small("war3map.doo.bni", &old, &new), new);
+    eprintln!("4000 of one number: {:?}", start.elapsed());
+}
+
+/// `war3mapUnits.doo`'s text is a list of units, by the binary's name.
+#[test]
+fn units_by_their_files_name() {
+    let old = "[units]\nversion=8\nsubversion=11\n\n// the hero\n[unit]\nid=Hpal\nx=1\ny=2\nplayer=1 // blue\nnumber=4\n";
+    let new = old.replace("x=1", "x=64");
+    assert_eq!(small("war3mapUnits.doo.bni", old, &new), new);
+    assert!(to_bytes("war3map.doo.bni", old.as_bytes(), &Game::default()).is_err());
+}
+
+#[test]
+fn the_same_ones_in_order_when_many() {
+    let a: Vec<usize> = (0..3000).collect();
+    let b: Vec<usize> = (0..3000).filter(|i| i % 700 != 5).collect();
+    assert_eq!(in_order(a.len(), b.len(), |i, j| a[i] == b[j]).len(), b.len());
+}

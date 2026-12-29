@@ -27,10 +27,11 @@ enum Form {
     Sounds,
     Imports,
     Ai,
+    Placed,
 }
 
 /// The kinds but the object data's ([`Kind::ALL`]), by extension.
-const OTHERS: [(&str, Form); 6] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai)];
+const OTHERS: [(&str, Form); 7] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai), ("doo", Form::Placed)];
 
 /// The extensions of the binaries that have a text form.
 fn extensions() -> impl Iterator<Item = &'static str> {
@@ -99,6 +100,13 @@ pub fn read(path: &Path, game: &Game) -> Option<Result<Vec<u8>, String>> {
     path.is_file().then(|| std::fs::read(path).map_err(|e| format!("{name}: {e}")))
 }
 
+/// The `war3map.w3i` that says the layout of the file `name`, for a form
+/// that has one: beside it, else the map's.
+pub fn info(name: &str, game: &Game) -> Option<Vec<u8>> {
+    let form = form(binary_of(name).unwrap_or(name))?;
+    matches!(form, Form::Cameras | Form::Placed).then(|| crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b)))?
+}
+
 /// `data` of the file `name` through its format's text form, `op` which
 /// way.
 fn through(op: u8, name: &str, data: &[u8], game: &Game) -> Result<Vec<u8>, String> {
@@ -112,10 +120,8 @@ fn through(op: u8, name: &str, data: &[u8], game: &Game) -> Result<Vec<u8>, Stri
         }
         Form::Info => crate::mapinfo::convert(op, name, data),
         Form::Regions => crate::regions::convert(op, name, data),
-        Form::Cameras => {
-            let beside = crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b));
-            crate::cameras::convert_as(op, name, data, beside.as_deref().and_then(w3c_rs::Layout::from_w3i).unwrap_or_default())
-        }
+        Form::Cameras => crate::cameras::convert_as(op, name, data, info(name, game).as_deref().and_then(w3c_rs::Layout::from_w3i).unwrap_or_default()),
+        Form::Placed => crate::placement::convert_as(op, name, data, info(name, game).as_deref().and_then(doo_rs::Layout::from_w3i)),
         Form::Sounds => crate::sounds::convert(op, name, data),
         Form::Imports => crate::imports::text_form(op, name, data),
         // (How many parameters a function takes: only to read the binary.)
@@ -134,16 +140,9 @@ pub fn to_bytes(name: &str, text: &[u8], game: &Game) -> Result<Vec<u8>, String>
     })
 }
 
-/// The binary `bytes` (of the file `name`) as its text form, one that
-/// gives the same back; else what differs.
-fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
-    let text = through(TO_TEXT, name, bytes, game)?;
-    let back = to_bytes(name, &text, game)?;
-    if back != bytes {
-        let at = back.iter().zip(bytes).position(|(a, b)| a != b).unwrap_or(back.len().min(bytes.len()));
-        return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", bytes.len(), back.len()));
-    }
-    let text = String::from_utf8(text).map_err(|_| format!("{name}: its text isn't UTF-8"))?;
+/// The binary `bytes` (of the file `name`) as its text form.
+fn made(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
+    let text = String::from_utf8(through(TO_TEXT, name, bytes, game)?).map_err(|_| format!("{name}: its text isn't UTF-8"))?;
     // The head says it's saved as a binary; this one is itself the file.
     Ok(match text.split_once('\n') {
         Some((head, rest)) if head.starts_with("//") => format!("{}\n{rest}", head.replace(" Saving writes the binary file back.", " Kept as text: the build makes the binary.")),
@@ -151,16 +150,35 @@ fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
     })
 }
 
+/// [`made`], one that gives the same back; else what differs.
+fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
+    let text = made(name, bytes, game)?;
+    let back = to_bytes(name, text.as_bytes(), game)?;
+    if back != bytes {
+        let at = back.iter().zip(bytes).position(|(a, b)| a != b).unwrap_or(back.len().min(bytes.len()));
+        return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", bytes.len(), back.len()));
+    }
+    Ok(text)
+}
+
 /// The text form `old` holding `bytes`: only the lines of what changed
 /// are other, comments and the author's order stay. `old` that doesn't
 /// read is an error: nothing of it is lost by a save.
 pub fn updated(name: &str, old: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
     let was = to_bytes(name, old.as_bytes(), game).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
+    updated_from(name, old, &was, bytes, game)
+}
+
+/// [`updated`] for `old` known to read as `was`.
+pub fn updated_from(name: &str, old: &str, was: &[u8], bytes: &[u8], game: &Game) -> Result<String, String> {
     if was == bytes {
         return Ok(old.to_string());
     }
-    let (from, to) = (to_text(name, &was, game)?, to_text(name, bytes, game)?);
-    Ok(closest(old, &from, &to, |t| to_bytes(name, t.as_bytes(), game).is_ok_and(|b| b == bytes)).unwrap_or(to))
+    let (from, to) = (made(name, was, game)?, made(name, bytes, game)?);
+    match closest(old, &from, &to, |t| to_bytes(name, t.as_bytes(), game).is_ok_and(|b| b == bytes)) {
+        Some(text) => Ok(text),
+        None => to_text(name, bytes, game),
+    }
 }
 
 /// [`updated`] for an AI file's text `new` written whole (the AI editor's
@@ -187,6 +205,9 @@ fn closest(old: &str, from: &str, to: &str, reads: impl Fn(&str) -> bool) -> Opt
 struct Block<'a> {
     above: Vec<&'a str>,
     header: &'a str,
+    /// What it's told by among the others: its header, and a placed
+    /// thing's number.
+    name: String,
     lines: Vec<&'a str>,
 }
 
@@ -196,9 +217,20 @@ impl Block<'_> {
         self.lines.iter().skip(1).copied().filter(|l| key(l).is_some())
     }
 
+    /// What it says but what it's told by.
+    fn content(&self) -> Vec<&str> {
+        self.says().filter(|l| !is_number(self.header, l)).collect()
+    }
+
     fn same(&self, other: &Block) -> bool {
         self.says().eq(other.says())
     }
+}
+
+/// World Editor's number of a thing placed (`war3map.doo`,
+/// `war3mapUnits.doo`), each its own.
+fn is_number(header: &str, line: &str) -> bool {
+    matches!(header, "[doodad]" | "[unit]") && key(line) == Some("number")
 }
 
 fn is_header(line: &str) -> bool {
@@ -232,12 +264,60 @@ fn blocks(text: &str) -> (Vec<&str>, Vec<Block<'_>>) {
             // The comments with no line between them and the header are its.
             let n = lines.iter().rev().take_while(|l| is_comment(l)).count();
             let above = lines.split_off(lines.len() - n);
-            out.push(Block { above, header: header(line), lines: vec![line] });
+            out.push(Block { above, header: header(line), name: String::new(), lines: vec![line] });
         } else {
             out.last_mut().map_or(&mut top, |b| &mut b.lines).push(line);
         }
     }
+    for b in &mut out {
+        let number = b.says().find(|l| is_number(b.header, l)).map_or("", |l| &l[value_at(l)]);
+        b.name = format!("{}{number}", b.header);
+    }
     (top, out)
+}
+
+/// The most pairs compared one with each other ([`in_order`]).
+const COMPARED: usize = 4_000_000;
+
+/// How far ahead the same one is looked for, past [`COMPARED`].
+const AHEAD: usize = 200;
+
+/// The same ones (`same`) of `n` and `m` things, in the order of both: the
+/// most there can be, or, of too many to compare, those not far apart.
+fn in_order(n: usize, m: usize, same: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    if n * m > COMPARED {
+        while i < n && j < m {
+            // The nearest pair: `d` skipped of both together.
+            let near = (0..AHEAD).find_map(|d| (0..=d).map(|x| (i + x, j + d - x)).find(|(x, y)| *x < n && *y < m && same(*x, *y)));
+            (i, j) = match near {
+                Some((x, y)) => {
+                    out.push((x, y));
+                    (x + 1, y + 1)
+                }
+                None => (i + 1, j + 1),
+            };
+        }
+        return out;
+    }
+    let mut long = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            long[i][j] = if same(i, j) { long[i + 1][j + 1] + 1 } else { long[i + 1][j].max(long[i][j + 1]) };
+        }
+    }
+    while i < n && j < m {
+        if same(i, j) {
+            out.push((i, j));
+            (i, j) = (i + 1, j + 1);
+        } else if long[i + 1][j] >= long[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
 }
 
 /// Which of `b` each of `a` is, among those with its key: the same ones
@@ -268,42 +348,17 @@ fn paired<T>(a: &[T], b: &[T], key: impl Fn(&T) -> &str, same: impl Fn(&T, &T) -
             tail.push((*i, *j));
             (f, t) = (&f[..f.len() - 1], &t[..t.len() - 1]);
         }
-        // The longest run of the same ones, of the middle that's left (too
-        // much of it to compare: one after another).
-        if f.len() * t.len() > 4_000_000 {
-            for (i, j) in f.iter().zip(t).chain(tail.iter().map(|(i, j)| (i, j))) {
-                out[*i] = Some(*j);
-            }
-            continue;
-        }
-        let mut long = vec![vec![0u32; t.len() + 1]; f.len() + 1];
-        for i in (0..f.len()).rev() {
-            for j in (0..t.len()).rev() {
-                long[i][j] = if same(&a[f[i]], &b[t[j]]) { long[i + 1][j + 1] + 1 } else { long[i + 1][j].max(long[i][j + 1]) };
-            }
-        }
+        // The same ones of the middle that's left, in order; those between
+        // them one after another.
         let (mut i, mut j) = (0, 0);
-        let (mut gone, mut new) = (Vec::new(), Vec::new());
-        loop {
-            let (more_f, more_t) = (i < f.len(), j < t.len());
-            let meet = more_f && more_t && same(&a[f[i]], &b[t[j]]);
-            if meet || !(more_f || more_t) {
-                for (x, y) in gone.drain(..).zip(new.drain(..)) {
-                    out[x] = Some(y);
-                }
-                new.clear();
-                if !meet {
-                    break;
-                }
-                out[f[i]] = Some(t[j]);
-                (i, j) = (i + 1, j + 1);
-            } else if more_f && (!more_t || long[i + 1][j] >= long[i][j + 1]) {
-                gone.push(f[i]);
-                i += 1;
-            } else {
-                new.push(t[j]);
-                j += 1;
+        for (x, y) in in_order(f.len(), t.len(), |i, j| same(&a[f[i]], &b[t[j]])).into_iter().chain([(f.len(), t.len())]) {
+            for (x, y) in f[i..x].iter().zip(&t[j..y]) {
+                out[*x] = Some(*y);
             }
+            if x < f.len() {
+                out[f[x]] = Some(t[y]);
+            }
+            (i, j) = (x + 1, y + 1);
         }
         for (x, y) in tail {
             out[x] = Some(y);
@@ -320,25 +375,29 @@ fn merge(old: &str, from: &str, to: &str, order: bool, lines: bool) -> String {
     let (from, to) = (blocks(from).1, blocks(to).1);
     // Which of `from` each of the author's is: by its name, and one
     // written another way (`[0x68303030]`) in its turn.
-    let mut made = paired(&was, &from, |b| b.header, |_, _| true);
-    let left: Vec<usize> = (0..from.len()).filter(|j| !made.contains(&Some(*j))).collect();
-    let mut left = left.into_iter();
+    let mut made = paired(&was, &from, |b| &b.name, |_, _| true);
+    let mut free = vec![true; from.len()];
+    for j in made.iter().flatten() {
+        free[*j] = false;
+    }
+    let mut left = (0..from.len()).filter(|j| free[*j]);
     for m in made.iter_mut().filter(|m| m.is_none()) {
         *m = left.next();
     }
     // Which of `to` each of `from` is: one with another name that says the
     // same is renamed.
-    let mut now = paired(&from, &to, |b| b.header, Block::same);
+    let mut now = paired(&from, &to, |b| &b.name, Block::same);
     let mut taken = vec![false; to.len()];
     for j in now.iter().flatten() {
         taken[*j] = true;
     }
+    let mut left: HashMap<Vec<&str>, std::collections::VecDeque<usize>> = HashMap::new();
+    for j in (0..to.len()).filter(|j| !taken[*j]) {
+        left.entry(to[j].content()).or_default().push_back(j);
+    }
     for i in 0..from.len() {
-        if now[i].is_none()
-            && let Some(j) = (0..to.len()).find(|j| !taken[*j] && from[i].says().next().is_some() && from[i].same(&to[*j]))
-        {
-            now[i] = Some(j);
-            taken[j] = true;
+        if now[i].is_none() && from[i].says().next().is_some() {
+            now[i] = left.get_mut(&from[i].content()).and_then(|l| l.pop_front());
         }
     }
     let kept: Vec<Option<(usize, usize)>> = made.iter().map(|m| m.and_then(|f| now[f].map(|t| (f, t)))).collect();
@@ -371,13 +430,17 @@ fn merge(old: &str, from: &str, to: &str, order: bool, lines: bool) -> String {
         }
     };
     let mut out: Vec<String> = top.iter().map(|l| l.to_string()).collect();
-    let is_new = |t: usize| !kept.iter().flatten().any(|(_, k)| *k == t);
+    // Which of the author's each of `to` is, none a new one.
+    let mut theirs: Vec<Option<(usize, usize)>> = vec![None; to.len()];
+    for (w, (f, t)) in kept.iter().enumerate().filter_map(|(w, k)| k.map(|k| (w, k))) {
+        theirs[t] = Some((w, f));
+    }
     if order {
         // The new sections, each after the one it follows.
         let mut after: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
         let mut last = None;
         for t in 0..to.len() {
-            if is_new(t) { after.entry(last).or_default().push(t) } else { last = Some(t) }
+            if theirs[t].is_none() { after.entry(last).or_default().push(t) } else { last = Some(t) }
         }
         let follow = |out: &mut Vec<String>, t: Option<usize>| after.get(&t).into_iter().flatten().for_each(|t| new(out, *t));
         follow(&mut out, None);
@@ -393,7 +456,7 @@ fn merge(old: &str, from: &str, to: &str, order: bool, lines: bool) -> String {
         }
     } else {
         for t in 0..to.len() {
-            match kept.iter().enumerate().find_map(|(w, k)| k.filter(|(_, k)| *k == t).map(|(f, _)| (w, f))) {
+            match theirs[t] {
                 Some((w, f)) => {
                     gap(&mut out);
                     block(&mut out, w, f, t);

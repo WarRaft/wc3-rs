@@ -2654,3 +2654,40 @@ fn info_and_regions_kept_as_their_text() {
     assert!(matches!(&msgs[..], [ServerMsg::State(m)] if m.message.contains("war3map.w3r.bni:")), "{msgs:?}");
     assert_eq!(s.placed.regions.as_ref().unwrap().regions[0].left, -256.0);
 }
+
+/// What's placed kept on disk as its text: a drag's steps don't write it,
+/// its end does, only the lines that change.
+#[test]
+fn doodads_kept_as_their_text() {
+    let dir = TestDir::new("session-doo-text");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    dir.write("map/Doodads/Doodads.slk", &testdir::slk(&[&["doodID", "file", "numVar"], &["LTrc", "Doodads\\Rock", "1"]]));
+    let text = "[doodads]\nversion=8\nsubversion=11\n\n// a rock\n[doodad]\nid=LTrc\nx=0 // west\ny=0\nnumber=7\n\n// another\n[doodad]\nid=LTrc\nx=-64\ny=0\nnumber=8\n";
+    dir.write("map/war3map.doo.bni", text.as_bytes());
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let file = dir.path().join("map/war3map.doo.bni");
+    let path = s.follow().into_iter().find(|(n, _)| n == "war3map.doo").unwrap().1;
+    s.text_changed(&path, text);
+    assert!(s.sync_docs().is_empty());
+    let down = [0.0, 0.0, -1.0];
+    s.move_thing(0, 0, [1.5, 0.5, 10.0], down, true);
+    assert!(s.sync_docs().is_empty(), "in a drag");
+    s.move_thing(0, 0, [2.0, 0.5, 10.0], down, false);
+    s.stroke_end();
+    let out = s.sync_docs();
+    let [ServerMsg::TextOut { text: moved, .. }] = &out[..] else { panic!("{out:?}") };
+    assert!(moved.contains("// a rock\n[doodad]\nid=LTrc\nx=128 // west\ny=0\n") && moved.ends_with(&text[text.find("\n// another").unwrap()..]), "{moved}");
+    assert!(s.sync_docs().is_empty() && !s.edits.dirty.doodads);
+    // One that doesn't read is left alone, the editor's own not lost.
+    s.text_changed(&path, "<<<<<<<");
+    s.delete(0, 0);
+    assert!(s.sync_docs().is_empty() && s.edits.dirty.doodads);
+    // Closed, with nothing kept: written into the file on disk.
+    s.text_closed(&path);
+    save(&mut s);
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert!(!now.contains("a rock") && now.ends_with(&text[text.find("\n// another").unwrap()..]), "{now}");
+    assert!(!dir.path().join("map/war3map.doo").exists());
+}

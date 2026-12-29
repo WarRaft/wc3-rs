@@ -14,9 +14,10 @@ use doo_rs::Layout;
 
 use crate::objects::{TO_BYTES, TO_TEXT};
 
-/// Is `path` a placement file (`.doo`), by its extension?
+/// Is `path` a placement file (`.doo`), by its extension (its text
+/// form on disk too)?
 pub fn is_placement_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("doo"))
+    crate::text_form::extension(path) == "doo"
 }
 
 /// The layout the map's `war3map.w3i` beside `path` says (on disk, or in
@@ -35,11 +36,18 @@ fn text_layout(text: &str) -> Layout {
 /// (`TO_TEXT`), or a text form to its bytes (`TO_BYTES`). The error is a
 /// message to show.
 pub fn convert(op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
-    let path = Path::new(name);
-    let file = path.file_name().map_or(name.into(), |n| n.to_string_lossy());
+    convert_as(op, name, data, layout(Path::new(name)))
+}
+
+/// [`convert`] in `layout`; without one, the one the file reads in or the
+/// text's `skin=` lines say.
+pub fn convert_as(op: u8, name: &str, data: &[u8], layout: Option<Layout>) -> Result<Vec<u8>, String> {
+    let file = Path::new(name).file_name().map_or(name.into(), |n| n.to_string_lossy());
+    // (Doodads or units, by the binary's name.)
+    let name = crate::text_form::binary_of(name).unwrap_or(name);
     match op {
         TO_TEXT => {
-            let layout = match layout(path) {
+            let layout = match layout {
                 Some(l) => l,
                 None => match doo_rs::FileKind::of(name) {
                     doo_rs::FileKind::Doodads => doo_rs::parse_doodads_any(data).map(|f| f.layout).unwrap_or_default(),
@@ -52,7 +60,7 @@ pub fn convert(op: u8, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         }
         TO_BYTES => {
             let text = std::str::from_utf8(data).map_err(|_| "the text isn't UTF-8".to_string())?;
-            let layout = layout(path).unwrap_or_else(|| text_layout(text));
+            let layout = layout.unwrap_or_else(|| text_layout(text));
             doo_rs::text::from_text(name, text, layout).map_err(|errors| {
                 let e = &errors[0];
                 format!("Can't save {file}: line {}: {}", e.line, e.message)
@@ -71,7 +79,8 @@ pub fn diagnostics(path: Option<&Path>, doc: &bni_rs::Document, text: &str) -> V
     }
     let layout = layout(path).unwrap_or_else(|| text_layout(text));
     let bni = &doc.errors;
-    doo_rs::text::errors(&path.to_string_lossy(), text, layout).into_iter().filter(|e| !bni.contains(e)).collect()
+    let name = path.to_string_lossy();
+    doo_rs::text::errors(crate::text_form::binary_of(&name).unwrap_or(&name), text, layout).into_iter().filter(|e| !bni.contains(e)).collect()
 }
 
 #[cfg(test)]

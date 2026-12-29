@@ -426,12 +426,16 @@ pub struct Game {
     forms: std::sync::Mutex<Forms>,
 }
 
+/// What a text form is made of: its text, and the `war3map.w3i` when that
+/// says its layout.
+type FormKey = (Vec<u8>, Option<Vec<u8>>);
+
 /// The metadata read, by kind; a text form as the game's file, by its
 /// path and text.
 #[derive(Default)]
 struct Forms {
     meta: std::collections::HashMap<w3abdhqtu_rs::Kind, std::sync::Arc<w3abdhqtu_rs::Metadata>>,
-    made: std::collections::HashMap<PathBuf, (Vec<u8>, Result<Vec<u8>, String>)>,
+    made: std::collections::HashMap<PathBuf, (FormKey, Result<Vec<u8>, String>)>,
 }
 
 impl std::fmt::Debug for Forms {
@@ -562,14 +566,15 @@ impl Game {
     fn read_form(&self, name: &str) -> Option<Result<(Vec<u8>, Source), String>> {
         let (text, path) = self.form(name)?;
         let source = Source::File(path.clone());
-        // (Objects' take their time, kept; the others are read anew.)
-        let keep = crate::text_form::kind_of(name).is_some();
-        if keep && let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(t, _)| *t == text).map(|(_, m)| m.clone())) {
+        // (Kept: a big one takes its time. By the `war3map.w3i` too, for one
+        // whose layout that says.)
+        let key = (text, crate::text_form::info(&path.to_string_lossy(), self));
+        if let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(k, _)| *k == key).map(|(_, m)| m.clone())) {
             return Some(made.map(|b| (b, source)));
         }
-        let made = crate::text_form::to_bytes(&path.to_string_lossy(), &text, self);
-        if keep && let Ok(mut f) = self.forms.lock() {
-            f.made.insert(path, (text, made.clone()));
+        let made = crate::text_form::to_bytes(&path.to_string_lossy(), &key.0, self);
+        if let Ok(mut f) = self.forms.lock() {
+            f.made.insert(path, (key, made.clone()));
         }
         Some(made.map(|b| (b, source)))
     }

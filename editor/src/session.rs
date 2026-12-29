@@ -99,6 +99,9 @@ pub struct Session {
     /// the text last taken from it or given to it (what comes back the
     /// same is an echo).
     docs: std::collections::HashMap<&'static str, (String, String)>,
+    /// Of `docs` those kept on disk as their text: the file each one's text
+    /// reads as (none: it doesn't read), worked out once.
+    doc_bytes: std::collections::HashMap<&'static str, Option<Vec<u8>>>,
     /// Each piece's bytes as the editor last read or wrote them, hashed:
     /// a change on disk is one that isn't the editor's.
     disk: std::collections::HashMap<&'static str, Option<u64>>,
@@ -358,6 +361,7 @@ impl Session {
             shown: None,
             disk,
             docs: Default::default(),
+            doc_bytes: Default::default(),
             shadows,
             baked: None,
             notes,
@@ -2217,8 +2221,7 @@ impl Session {
         let bytes = self.piece_bytes(name)?;
         if wc3_server::text_form::binary_of(path).is_some() {
             // Kept as its text: the author's, with what's changed.
-            let open = self.docs.get(name).filter(|(p, _)| p.eq_ignore_ascii_case(path)).map(|(_, t)| t.clone());
-            let old = open.or_else(|| std::fs::read(path).ok().map(wc3_server::document::decode))?;
+            let old = std::fs::read(path).ok().map(wc3_server::document::decode)?;
             return wc3_server::text_form::updated(path, &old, &bytes, &self.game).ok();
         }
         let text = if name == "war3map.wts" {
@@ -2254,7 +2257,16 @@ impl Session {
         let name: &'static str = Self::PIECES.iter().find(|p| **p == name).copied().unwrap();
         let echo = self.docs.get(name).is_some_and(|(_, last)| last == text);
         self.docs.insert(name, (path.to_string(), text.to_string()));
-        if echo || self.piece_text(name, path).as_deref() == Some(text) {
+        if !echo {
+            self.doc_bytes.remove(name);
+        }
+        // (Kept as its text: the same when it reads as the same file.)
+        let same = if wc3_server::text_form::binary_of(path).is_some() {
+            !echo && self.doc_reads(name).is_some_and(|t| self.piece_bytes(name).is_some_and(|b| t == b))
+        } else {
+            !echo && self.piece_text(name, path).as_deref() == Some(text)
+        };
+        if echo || same {
             return Vec::new();
         }
         if name == "war3map.w3e" {
@@ -2383,6 +2395,27 @@ impl Session {
     /// A piece's text form closed: the editor's own again.
     pub fn text_closed(&mut self, path: &str) {
         self.docs.retain(|_, (p, _)| !p.eq_ignore_ascii_case(path));
+        self.doc_bytes.retain(|n, _| self.docs.contains_key(n));
+    }
+
+    /// The file the open text of `name`, kept on disk as its text, reads as.
+    fn doc_reads(&mut self, name: &'static str) -> Option<Vec<u8>> {
+        if !self.doc_bytes.contains_key(name) {
+            let (path, text) = self.docs.get(name)?;
+            let bytes = wc3_server::text_form::to_bytes(path, text.as_bytes(), &self.game).ok();
+            self.doc_bytes.insert(name, bytes);
+        }
+        self.doc_bytes[name].clone()
+    }
+
+    /// The text of `name` ([`doc_reads`](Self::doc_reads)) with what the
+    /// editor changed; none when it doesn't read (kept as it is).
+    fn doc_text(&mut self, name: &'static str) -> Option<String> {
+        let (was, now) = (self.doc_reads(name)?, self.piece_bytes(name)?);
+        let (path, old) = &self.docs[name];
+        let text = wc3_server::text_form::updated_from(path, old, &was, &now, &self.game).ok()?;
+        self.doc_bytes.insert(name, Some(now));
+        Some(text)
     }
 
     /// What the editor changed of the pieces with a text form open, given
@@ -2393,7 +2426,16 @@ impl Session {
         let names: Vec<&'static str> = self.docs.keys().copied().collect();
         for name in names {
             let path = self.docs[name].0.clone();
-            let Some(text) = self.piece_text(name, &path) else { continue };
+            let text = if wc3_server::text_form::binary_of(&path).is_some() {
+                // (A big one takes its time: when the drag is done.)
+                if self.busy() {
+                    continue;
+                }
+                self.doc_text(name)
+            } else {
+                self.piece_text(name, &path)
+            };
+            let Some(text) = text else { continue };
             if self.docs[name].1 != text {
                 self.docs.insert(name, (path.clone(), text.clone()));
                 out.push(ServerMsg::TextOut { path, text });
@@ -2550,12 +2592,16 @@ impl Session {
         crate::overlays::Grid { width: now.width, height: now.height, data: now.cells }
     }
 
+    /// Is the mouse still at a stroke or a drag of things?
+    fn busy(&self) -> bool {
+        self.terrain_stroke || self.place_stroke.is_some() || self.group_drag.is_some() || self.group_shifted.is_some() || self.thing_drag.is_some()
+    }
+
     /// What's placed having changed: the pathing with it, what the things
     /// cover; none while the mouse is still at it (a terrain brush's stroke
     /// too: its end tells them), or when nothing did.
     pub fn footprints_msg(&mut self) -> Option<ServerMsg> {
-        let busy = self.terrain_stroke || self.place_stroke.is_some() || self.group_drag.is_some() || self.group_shifted.is_some() || self.thing_drag.is_some();
-        if busy || self.drawn.is_none() || !std::mem::take(&mut self.footprints_stale) {
+        if self.busy() || self.drawn.is_none() || !std::mem::take(&mut self.footprints_stale) {
             return None;
         }
         Some(ServerMsg::Footprints { pathing: self.pathing_now(), destructables: self.destructables_pathing() })

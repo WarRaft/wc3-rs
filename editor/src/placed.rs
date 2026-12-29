@@ -335,7 +335,7 @@ impl Files {
     /// The files through `game`, and what couldn't be read.
     pub fn read(game: &Game) -> (Files, Vec<String>) {
         // One kept as its text that doesn't read (the objects' said below).
-        let mut notes: Vec<String> = ["war3map.w3i", "war3map.w3r", "war3map.w3c", "war3map.w3s"].iter().filter_map(|n| game.form_error(n)).collect();
+        let mut notes: Vec<String> = ["war3map.w3i", "war3map.doo", "war3mapUnits.doo", "war3map.w3r", "war3map.w3c", "war3map.w3s"].iter().filter_map(|n| game.form_error(n)).collect();
         let layout = game.read("war3map.w3i").and_then(|(b, _)| doo_rs::Layout::from_w3i(&b));
         let doodads = game.read("war3map.doo").and_then(|(bytes, _)| {
             match layout.map_or_else(|| doo_rs::parse_doodads_any(&bytes), |l| doo_rs::parse_doodads(&bytes, l)) {
