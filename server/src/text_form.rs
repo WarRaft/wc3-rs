@@ -12,6 +12,10 @@
 //! `w3e_rs::points`). Their texture lists are compared by codes whenever
 //! they're read; one saved in VS Code has its points written so
 //! ([`settle`]).
+//!
+//! The pathing's (`war3map.wpm.bni`) is what's painted alone
+//! (`wpm_rs::text`): the rest World Editor makes of the terrain and what
+//! stands on it, and so is it made here ([`PATHING`]), whenever it's read.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,10 +39,11 @@ enum Form {
     Ai,
     Placed,
     Terrain,
+    Pathing,
 }
 
 /// The kinds but the object data's ([`Kind::ALL`]), by extension.
-const OTHERS: [(&str, Form); 8] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai), ("doo", Form::Placed), ("w3e", Form::Terrain)];
+const OTHERS: [(&str, Form); 9] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai), ("doo", Form::Placed), ("w3e", Form::Terrain), ("wpm", Form::Pathing)];
 
 /// The extensions of the binaries that have a text form.
 fn extensions() -> impl Iterator<Item = &'static str> {
@@ -127,12 +132,31 @@ pub fn beside(path: &Path, name: &str) -> Option<Vec<u8>> {
     read(&file, &Default::default()).and_then(Result::ok).or_else(|| crate::map::bytes(&file))
 }
 
+/// The pathing World Editor makes of the map's files as `game` has them,
+/// with the special doodads' laid or not: its code
+/// (`wc3_editor::pathing::of_game`), which the one binary puts here.
+pub type MakePathing = fn(&Game, bool) -> Result<wpm_rs::Pathing, String>;
+pub static PATHING: std::sync::OnceLock<MakePathing> = std::sync::OnceLock::new();
+
+fn pathing(name: &str, specials: bool, game: &Game) -> Result<wpm_rs::Pathing, String> {
+    let make = PATHING.get().ok_or_else(|| format!("{name}: the pathing is made by the World Editor's code, which this program is without"))?;
+    make(game, specials).map_err(|e| format!("{name}: its pathing can't be made: {e}"))
+}
+
 /// The other file the text form `name` is read with: the `war3map.w3i`
-/// that says its layout (beside it, else the map's); a terrain's points.
+/// that says its layout (beside it, else the map's); a terrain's points;
+/// of all a pathing is made of, a mark that changes with them.
 pub fn other(name: &str, game: &Game) -> Option<Vec<u8>> {
     match form(binary_of(name).unwrap_or(name))? {
         Form::Cameras | Form::Placed => crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b)),
         Form::Terrain => std::fs::read(points_of(name)?).ok(),
+        Form::Pathing => {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            ["war3map.w3e", "war3map.doo", "war3map.w3d", "war3map.w3b", crate::tile_pathing::TABLE].map(|n| game.read(n).map(|(b, _)| b)).hash(&mut h);
+            game.tile_rules().hash(&mut h);
+            Some(h.finish().to_le_bytes().to_vec())
+        }
         _ => None,
     }
 }
@@ -156,6 +180,29 @@ fn through(op: u8, name: &str, data: &[u8], game: &Game) -> Result<Vec<u8>, Stri
         Form::Terrain => {
             let points = other(name, game).ok_or_else(|| format!("{name}: its points aren't beside it ({})", points_of(name).unwrap_or_default()))?;
             crate::terrain::join(name, data, &points)
+        }
+        Form::Pathing if op == TO_TEXT => {
+            let map = wpm_rs::parse(data).map_err(|e| format!("{name}: {e}"))?;
+            // World Editor's files are of both kinds: the nearer one.
+            let mut near: Option<wpm_rs::text::Paint> = None;
+            for specials in [false, true] {
+                let made = pathing(name, specials, game)?;
+                if (made.width, made.height) != (map.width, map.height) {
+                    return Err(format!("{name}: it's {} by {} cells, and the terrain's pathing {} by {}: only what's painted over that is text", map.width, map.height, made.width, made.height));
+                }
+                let paint = wpm_rs::text::Paint { width: map.width, height: map.height, specials, manual: wpm_rs::text::Manual::of(&made, &map) };
+                if near.as_ref().is_none_or(|n| paint.manual.cells() < n.manual.cells()) {
+                    near = Some(paint);
+                }
+            }
+            Ok(wpm_rs::text::to_text(&near.expect("made")).into_bytes())
+        }
+        Form::Pathing => {
+            let paint = crate::pathing::read(name, &String::from_utf8_lossy(data))?;
+            let mut made = pathing(name, paint.specials, game)?;
+            crate::pathing::fits(&paint, &made).map_err(|e| format!("{name}: {e}"))?;
+            paint.manual.apply(&mut made);
+            made.to_bytes().map_err(|e| format!("{name}: {e}"))
         }
         Form::Sounds => crate::sounds::convert(op, name, data),
         Form::Imports => crate::imports::text_form(op, name, data),
@@ -209,8 +256,41 @@ pub fn updated(name: &str, old: &str, bytes: &[u8], game: &Game) -> Result<Strin
     if points_of(name).is_some() {
         return updated_header(name, old, bytes);
     }
-    let was = to_bytes(name, old.as_bytes(), game).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
+    if form(binary_of(name).unwrap_or(name)) == Some(Form::Pathing) {
+        let was = crate::pathing::read(name, old).map_err(kept_so)?;
+        let made = pathing(name, was.specials, game)?;
+        crate::pathing::fits(&was, &made).map_err(|e| kept_so(format!("{name}: {e}")))?;
+        let now = wpm_rs::parse(bytes).map_err(|e| format!("{name}: {e}"))?;
+        if (now.width, now.height) != (made.width, made.height) {
+            return Err(format!("{name}: {} by {} cells aren't the terrain's: {} by {}", now.width, now.height, made.width, made.height));
+        }
+        return updated_paint(name, old, &wpm_rs::text::Paint { manual: was.manual.over(&made, &now), ..was });
+    }
+    let was = to_bytes(name, old.as_bytes(), game).map_err(kept_so)?;
     updated_from(name, old, &was, bytes, game)
+}
+
+fn kept_so(e: String) -> String {
+    format!("{e} (the text is kept as it is: mend it first)")
+}
+
+/// [`updated`] for a pathing's: `old` with what's painted now `paint`.
+pub fn updated_paint(name: &str, old: &str, paint: &wpm_rs::text::Paint) -> Result<String, String> {
+    let was = crate::pathing::read(name, old).map_err(kept_so)?;
+    if was == *paint {
+        return Ok(old.to_string());
+    }
+    let (from, to) = (wpm_rs::text::to_text(&was), wpm_rs::text::to_text(paint));
+    Ok(closest(old, &from, &to, |t| wpm_rs::text::from_text(t).paint.as_ref() == Some(paint)).unwrap_or(to))
+}
+
+/// What's painted, `paint`, written into the pathing's text form `text` on
+/// disk: only the lines that change.
+pub fn save_paint(text: &Path, paint: &wpm_rs::text::Paint) -> Result<(), String> {
+    let name = text.to_string_lossy();
+    let old = std::fs::read(text).map(crate::document::decode).map_err(|e| format!("{name}: {e}"))?;
+    let now = updated_paint(&name, &old, paint)?;
+    if now != old { write_whole(text, now.as_bytes()) } else { Ok(()) }
 }
 
 /// [`updated`] for `old` known to read as `was`.
@@ -236,7 +316,7 @@ fn updated_header(name: &str, old: &str, bytes: &[u8]) -> Result<String, String>
         let parsed = w3e_rs::text::from_text(text);
         parsed.header.map(|h| h.over(&to)).ok_or_else(|| format!("{name}:{}: {}", parsed.errors[0].line, parsed.errors[0].message))
     };
-    let from = header(old).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
+    let from = header(old).map_err(kept_so)?;
     if from == to {
         return Ok(old.to_string());
     }

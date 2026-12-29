@@ -34,11 +34,13 @@
 //! blue building: 255 forbids), after the edge and the water.
 //!
 //! What a pathing brush changed is kept over it: [`Manual`], the cells'
-//! flags set and cleared against what the map's files make.
+//! flags set and cleared over what the map's files make; a map kept as text
+//! has only that on disk (`war3map.wpm.bni`, `wpm_rs::text`).
 
 use w3e_rs::Terrain;
 use w3e_rs::ramps::Ramps;
 use wc3_server::game::Game;
+pub use wpm_rs::text::Manual;
 use wpm_rs::{BLIGHT, NO_BUILD, NO_FLY, NO_WALK, NO_WATER, Pathing};
 
 use crate::placed::Files;
@@ -175,6 +177,31 @@ pub fn compute(game: &Game, t: &Terrain, tileset: &Tileset, types: &Types, files
         *c = if a & NO_TERRAIN != 0 { a & !NO_TERRAIN } else { *c | a };
     }
     Pathing { version: wpm_rs::VERSION, width: pw as u32, height: ph as u32, cells }
+}
+
+/// [`compute`] of the map as `game` has it, on disk: what
+/// `war3map.wpm.bni` is read with (`wc3_server::text_form::PATHING`).
+pub fn of_game(game: &Game, specials: bool) -> Result<Pathing, String> {
+    let read = |name: &str| match game.form_error(name) {
+        Some(e) => Err(e),
+        None => Ok(game.read(name).map(|(b, _)| b)),
+    };
+    if game.find(wc3_server::tile_pathing::TABLE).is_none() {
+        return Err("the game's tables (TerrainArt\\Terrain.slk) say what the ground allows, and there are none: the project has no [project] game=".into());
+    }
+    let t = read("war3map.w3e")?.ok_or("there's no war3map.w3e")?;
+    let t = w3e_rs::parse(&t).map_err(|e| format!("war3map.w3e: {e}"))?;
+    // (Their types' pathing textures.)
+    read("war3map.w3d")?;
+    read("war3map.w3b")?;
+    read("war3map.doo")?;
+    let mut notes = Vec::new();
+    let doodads = crate::placed::doodads(game, &mut notes);
+    if let Some(e) = notes.pop() {
+        return Err(e);
+    }
+    let files = Files { doodads, specials_laid: specials, tile_pathing: game.tile_rules(), ..Default::default() };
+    Ok(compute(game, &t, &Tileset::load(game, t.tileset as char), &Types::load(game), &files))
 }
 
 /// 0x80: where nothing walks on land.
@@ -574,37 +601,6 @@ pub fn destructables(game: &Game, t: &Terrain, types: &Types, files: &Files) -> 
         }
     }
     cells
-}
-
-/// What a pathing brush changed, against what the files make: the flags
-/// set and cleared on each cell.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Manual {
-    pub set: Vec<u8>,
-    pub clear: Vec<u8>,
-}
-
-impl Manual {
-    /// The difference of `painted` (the pathing as it is) from `made`
-    /// (what the files make); none when their sizes differ.
-    pub fn of(made: &Pathing, painted: &Pathing) -> Manual {
-        if made.cells.len() != painted.cells.len() {
-            return Manual::default();
-        }
-        let set = made.cells.iter().zip(&painted.cells).map(|(m, p)| p & !m).collect();
-        let clear = made.cells.iter().zip(&painted.cells).map(|(m, p)| m & !p).collect();
-        Manual { set, clear }
-    }
-
-    /// `made` with these changes over it.
-    pub fn apply(&self, made: &mut Pathing) {
-        if self.set.len() != made.cells.len() {
-            return;
-        }
-        for ((c, s), k) in made.cells.iter_mut().zip(&self.set).zip(&self.clear) {
-            *c = (*c | s) & !k;
-        }
-    }
 }
 
 #[cfg(test)]

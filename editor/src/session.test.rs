@@ -2745,3 +2745,74 @@ fn a_terrain_kept_as_its_text() {
     s.disk_changed(&[half]);
     assert_eq!(s.terrain, other);
 }
+
+/// The pathing kept as its text: what's painted alone, which stays its own
+/// whatever stands there, and made with the rest when it's read.
+#[test]
+fn a_pathing_kept_as_its_text() {
+    let dir = TestDir::new("session-wpm-text");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    // (The tables: Ldrt the terrain's ground, free.)
+    dir.write("map/TerrainArt/Terrain.slk", b"ID;PWXL;N;E\nB;X4;Y2;D0\nC;X1;Y1;K\"tileID\"\nC;X2;K\"walkable\"\nC;X3;K\"flyable\"\nC;X4;K\"buildable\"\nC;X1;Y2;K\"Ldrt\"\nC;X2;K1\nC;X3;K1\nC;X4;K1\nE\n");
+    let text = "// a wall\n[wpm]\nwidth=8\nheight=4\n\n[set no walking] // here\n1-2=3 // two cells\n";
+    dir.write("map/war3map.wpm.bni", text.as_bytes());
+    let (file, binary) = (dir.path().join("map/war3map.wpm.bni"), dir.path().join("map/war3map.wpm"));
+    let on_disk = || std::fs::read_to_string(&file).unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let cell = |s: &Session, x, y| s.placed.pathing.as_ref().unwrap().cell(x, y).unwrap();
+    assert_eq!((cell(&s, 3, 1), cell(&s, 3, 0)), (wpm_rs::NO_WATER | wpm_rs::NO_WALK, wpm_rs::NO_WATER));
+    // The file's the build's: the same made of the text.
+    let read = |s: &Session| wpm_rs::parse(&s.game.read("war3map.wpm").unwrap().0).unwrap();
+    assert_eq!(&read(&s), s.placed.pathing.as_ref().unwrap());
+    // The terrain changed and saved: the text is as it was.
+    let down = [0.0, 0.0, -1.0];
+    let brush = |tool, flags, size| crate::edit::Brush { tool, size, strength: 0.1, texture: None, cliff: -1, flags, variation: -1, pull: true, again: false, shape: crate::edit::Shape::Square, mask: Vec::new() };
+    s.brush([1.0, 0.5, 9.0], down, &brush(crate::edit::Tool::Raise, 0, 2.0), true);
+    s.stroke_end();
+    save(&mut s);
+    assert!(on_disk() == text && !binary.exists());
+    // A tile that forbids walking laid everywhere, and taken off: the wall
+    // is still there.
+    for forbids in [wpm_rs::NO_WALK, 0] {
+        std::fs::write(dir.path().join("tiles.bni"), format!("[forbids]\nLdrt={},0,0\n", (forbids != 0) as u8)).unwrap();
+        s.disk_changed(&[dir.path().join("tiles.bni")]);
+        s.edits.dirty.pathing = true;
+        save(&mut s);
+        assert_eq!(on_disk(), text, "{forbids}");
+    }
+    assert_eq!((cell(&s, 3, 1) & wpm_rs::NO_WALK, cell(&s, 3, 0) & wpm_rs::NO_WALK), (wpm_rs::NO_WALK, 0));
+    // A stroke: its cells' lines alone.
+    s.brush([1.6, 0.1, 9.0], down, &brush(crate::edit::Tool::PathingOn, wpm_rs::NO_BUILD, 0.25), true);
+    s.stroke_end();
+    save(&mut s);
+    assert!(on_disk().starts_with(text.trim_end()) && on_disk().contains("[set no building]\n0=6\n"), "{}", on_disk());
+    assert_eq!(&read(&s), s.placed.pathing.as_ref().unwrap());
+    // Its text open in VS Code: taken in, an undo; a stroke goes to it.
+    let path = s.follow().into_iter().find(|(n, _)| n == "war3map.wpm").unwrap().1;
+    let now = on_disk();
+    assert!(s.text_changed(&path, &now).is_empty() && s.sync_docs().is_empty());
+    s.text_changed(&path, &now.replace("1-2=3", "1-2=3,5"));
+    assert_eq!(cell(&s, 5, 2), wpm_rs::NO_WATER | wpm_rs::NO_WALK);
+    s.undo(false);
+    assert_eq!(cell(&s, 5, 2), wpm_rs::NO_WATER);
+    assert!(matches!(&s.sync_docs()[..], [ServerMsg::TextOut { text, .. }] if *text == now));
+    assert!(!s.text_changed(&path, &now.replace("height=4", "height=8")).is_empty() && cell(&s, 3, 1) & wpm_rs::NO_WALK != 0);
+    s.text_changed(&path, &now);
+    s.text_closed(&path);
+    // Changed on disk; then one that isn't this terrain's: said, and never
+    // written over.
+    std::fs::write(&file, now.replace("1-2=3", "1-2=4")).unwrap();
+    s.edits.dirty = Default::default();
+    s.disk_changed(&[file.clone()]);
+    assert_eq!((cell(&s, 4, 1) & wpm_rs::NO_WALK, cell(&s, 3, 1) & wpm_rs::NO_WALK), (wpm_rs::NO_WALK, 0));
+    let other = now.replace("width=8", "width=12");
+    std::fs::write(&file, &other).unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    assert!(s.notes.iter().any(|n| n.contains("painted on 12 by 4")), "{:?}", s.notes);
+    s.edits.dirty.pathing = true;
+    let said = format!("{:?}", s.save());
+    assert!(said.contains("mend it first") && on_disk() == other, "{said}");
+}

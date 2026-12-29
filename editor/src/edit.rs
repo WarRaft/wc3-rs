@@ -243,12 +243,14 @@ pub enum Snapshot {
 pub struct Laid {
     pathing: Option<wpm_rs::Pathing>,
     made: Option<wpm_rs::Pathing>,
+    paint: crate::pathing::Manual,
+    specials: bool,
     tiles: wc3_server::tile_pathing::Rules,
 }
 
 impl Laid {
     pub fn of(files: &crate::placed::Files) -> Snapshot {
-        Snapshot::Laid(Box::new(Laid { pathing: files.pathing.clone(), made: files.pathing_made.clone(), tiles: files.tile_pathing.clone() }))
+        Snapshot::Laid(Box::new(Laid { pathing: files.pathing.clone(), made: files.pathing_made.clone(), paint: files.paint.clone(), specials: files.specials_laid, tiles: files.tile_pathing.clone() }))
     }
 }
 
@@ -864,6 +866,7 @@ impl Edits {
                 self.dirty.pathing = true;
                 let now = Laid::of(t.files);
                 (t.files.pathing, t.files.pathing_made, t.files.tile_pathing) = (l.pathing, l.made, l.tiles);
+                (t.files.paint, t.files.specials_laid) = (l.paint, l.specials);
                 now
             }
         }

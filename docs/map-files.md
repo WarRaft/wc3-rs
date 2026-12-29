@@ -24,7 +24,7 @@ modules are in `server/src/`, the hints in `hints.rs`. Triggers:
 - **Colours** (`r,g,b,a`) get a swatch and the colour picker, written back
   as the same numbers.
 
-## Text forms on disk (done but `wpm`: planned)
+## Text forms on disk
 
 For version control a map's binary may be kept as its text: the file's name
 and `.bni` (`war3map.w3u.bni` is `war3map.w3u`; without `.bni`, the game's
@@ -54,11 +54,10 @@ file the build makes). The text is the one above, comments kept.
 - **A text that doesn't read** (a merge's marks): the build says its line,
   the World Editor keeps what it had, and nothing is written over it.
 - **`[project] game=` is needed** by the objects (its tables name the
-  fields) and to put a `.wai` into text (its functions' parameters).
-- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai`, `doo`, `w3e` (done).
+  fields), by the pathing and to put a `.wai` into text (its functions' parameters).
+- **Which:** objects, `w3i`, `w3r`, `w3c`, `w3s`, `imp`, `wai`, `doo`, `w3e`, `wpm`.
   `wtg` and `wct` are `.trg`; `wts` is text; `shd`, `mmp` and the minimap
-  are made (`.generated`). `wpm`: only what the pathing brush painted (what
-  differs from what's worked out), the build works out the rest.
+  are made (`.generated`).
 
 **The terrain is two files:** `war3map.w3e.bni`, the header (as "Terrain"
 above, textures by their codes), and `war3map.w3e.bin`, the points, so one is
@@ -98,7 +97,38 @@ codes the points were written with. Code: `w3e-rs`'s `points.rs`
   or the points (`Game` doesn't show them as a map's file).
 - **Reforged is checked by eye**: maps given to it, never reversed.
 
-Next: `wpm`.
+**The pathing is what's painted alone** (`war3map.wpm.bni`, `wpm-rs`'s
+`text.rs`): World Editor makes the file of the terrain and what stands on it
+([world-editor.md](world-editor.md#pathing)), so that is made whenever it's
+read, and the text says what a brush laid over it:
+
+```ini
+[wpm]
+width=256
+height=256
+
+[set no walking,no building]
+40-47=12-19,30
+
+[clear no flying]
+10=0-3
+```
+
+- **A section** is the flags set and cleared (`[set ... clear ...]`, the names
+  MCP's `wpm_set` takes); **a line** rows=columns from the bottom left, 32
+  units a cell. Overlapping sections add up; one cell both set and cleared is
+  an error.
+- **`specials=1`**: the special doodads' pathing is in what's made (World
+  Editor has it only while the map they were put on stays open; its files are
+  of both kinds). Converting takes the one nearer to the file.
+- **What's painted stays its own**: a tree put on painted cells and taken off
+  leaves them painted, in the text and in the World Editor
+  (`wpm_rs::text::Manual::over`). MCP's `map_derive` keeps it too.
+- **Made by the editor's code** (`wc3_editor::pathing::of_game`), given to the
+  server as `text_form::PATHING`; from the terrain, the doodads, their types'
+  pathing textures, the tables and `tiles.bni`. So `[project] game=` is needed.
+- **Another size than the terrain's** is an error: the World Editor resizes
+  both. It never writes over such a text.
 
 ## Object data
 

@@ -56,6 +56,7 @@ pub mod declarations;
 pub mod jvm;
 pub mod imports;
 pub mod minimap;
+pub mod pathing;
 pub mod placement;
 pub mod triggers;
 pub mod customtext;

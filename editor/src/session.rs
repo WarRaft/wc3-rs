@@ -332,6 +332,8 @@ impl Session {
             }
             None => None,
         };
+        // What the pathing kept as its text is read with.
+        let _ = wc3_server::text_form::PATHING.set(crate::pathing::of_game);
         let mut session = Session {
             assets: wc3_server::assets::read(&project).map(|r| r.0).unwrap_or_default(),
             look_sent: ([255; 4], ' ', None),
@@ -633,7 +635,7 @@ impl Session {
         terrain.insert(1, ServerMsg::Water(water));
         let draw = self.drawn.clone().expect("drawn just now");
         if self.placed.pathing_made.is_none() {
-            self.placed.pathing_made = Some(self.made_pathing());
+            self.lay_pathing();
         }
         // All of it again: the page (re)loaded.
         self.enums_sent = false;
@@ -749,6 +751,9 @@ impl Session {
         }
         let resized = sides != crate::resize::Sides::default();
         let removed = crate::resize::placed(&mut self.placed, &terrain, sides);
+        if let Some((w, h)) = self.placed.pathing.as_ref().map(|p| (p.width, p.height)) {
+            crate::resize::paint(&mut self.placed.paint, w, h, sides);
+        }
         for p in [self.placed.pathing.as_mut(), self.placed.pathing_made.as_mut()].into_iter().flatten() {
             crate::resize::pathing(p, sides);
         }
@@ -824,11 +829,66 @@ impl Session {
     fn pathing_in_step(&mut self) {
         let made = self.made_pathing();
         let mut now = made.clone();
-        if let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) {
-            crate::pathing::Manual::of(before, painted).apply(&mut now);
-        }
+        self.placed.paint = self.painted();
+        self.placed.paint.apply(&mut now);
         self.placed.pathing = Some(now);
         self.placed.pathing_made = Some(made);
+    }
+
+    /// What's painted of the pathing as it is now, over what the files made
+    /// when it was last in step with them.
+    fn painted(&self) -> crate::pathing::Manual {
+        match (&self.placed.pathing_made, &self.placed.pathing) {
+            (Some(made), Some(now)) => self.placed.paint.over(made, now),
+            _ => self.placed.paint.clone(),
+        }
+    }
+
+    /// What the files make of the pathing worked out, once they're read;
+    /// where it's kept as its text, the pathing made so too, with what the
+    /// text says is painted.
+    fn lay_pathing(&mut self) {
+        let said = match &self.placed.painted {
+            Some(Ok(paint)) => {
+                self.placed.specials_laid = paint.specials;
+                Some(paint.clone())
+            }
+            _ => None,
+        };
+        let mut made = self.made_pathing();
+        if let Some(paint) = said {
+            match wc3_server::pathing::fits(&paint, &made) {
+                Ok(()) => self.placed.paint = paint.manual,
+                Err(e) => self.placed.painted = Some(Err(format!("war3map.wpm.bni: {e}"))),
+            }
+        }
+        if let Some(Err(e)) = &self.placed.painted {
+            self.notes.push(e.clone());
+        }
+        self.placed.pathing_made = Some(made.clone());
+        if self.placed.painted.is_some() {
+            self.placed.paint.apply(&mut made);
+            self.placed.pathing = Some(made);
+        }
+    }
+
+    /// What `war3map.wpm.bni` has: what's painted, once in step.
+    fn paint_file(&self) -> Option<wpm_rs::text::Paint> {
+        let p = self.placed.pathing.as_ref().filter(|_| !matches!(self.placed.painted, Some(Err(_))))?;
+        let mut manual = self.painted();
+        if manual.set.is_empty() {
+            manual = crate::pathing::Manual { set: vec![0; p.cells.len()], clear: vec![0; p.cells.len()] };
+        }
+        Some(wpm_rs::text::Paint { width: p.width, height: p.height, specials: self.placed.specials_laid, manual })
+    }
+
+    /// What's painted taken off `cells`: what's there now is what's made,
+    /// or a stroke's over it.
+    fn unpaint(&mut self, cells: impl Iterator<Item = usize>) {
+        let m = &mut self.placed.paint;
+        for i in cells.filter(|i| *i < m.set.len()).collect::<Vec<_>>() {
+            (m.set[i], m.clear[i]) = (0, 0);
+        }
     }
 
     /// The tile pather's: ground tile `index` of the terrain's list
@@ -852,6 +912,7 @@ impl Session {
         let p = self.placed.pathing.as_mut().expect("in step");
         crate::tiles::repath(p, &made, &cells);
         self.placed.pathing_made = Some(made);
+        self.unpaint(cells.iter().copied());
         vec![
             ServerMsg::Overlays(self.overlays()),
             ServerMsg::MapSettings(self.map_settings()),
@@ -919,6 +980,7 @@ impl Session {
         let p = self.placed.pathing.as_mut().expect("checked");
         let all: Vec<usize> = (0..p.cells.len()).collect();
         crate::tiles::repath(p, &imported, &all);
+        self.unpaint(all.into_iter());
         vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(format!("Imported {pw} by {ph} pathing cells from {path}.")))]
     }
 
@@ -1604,22 +1666,33 @@ impl Session {
 
     /// What World Editor makes again on save, made from the map's files
     /// as they are now and written where they came from (as `save`
-    /// writes): the pathing (`war3map.wpm`, all of it made anew: what a
+    /// writes): the pathing (`war3map.wpm`, made anew: what a
     /// brush painted is lost, the files having changed outside the editor
-    /// leaving nothing to tell it by), the minimap's picture
+    /// leaving nothing to tell it by, but where it's kept as its text,
+    /// which says it), the minimap's picture
     /// (`war3mapMap.blp`), its icons (`war3map.mmp`) and the shadows
     /// (`war3map.shd`; asked for, whatever the builds have). Each written
     /// file, or why the first that wasn't.
     pub fn derive(&mut self, pathing: bool, minimap: bool, icons: bool, shadows: bool) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         if pathing {
+            // (Kept as its text, it says what's painted: that stays.)
+            let mut paint = crate::pathing::Manual::default();
+            if self.placed.painted.is_some() {
+                self.pathing_in_step();
+                paint = self.placed.paint.clone();
+            }
             let made = self.made_pathing();
-            let bytes = made.to_bytes().map_err(|e| format!("war3map.wpm: {e}"))?;
-            let h = hash(&bytes);
-            out.push(self.write_file("war3map.wpm", bytes)?.display().to_string());
-            self.disk.insert("war3map.wpm", Some(h));
-            self.placed.pathing = Some(made.clone());
+            self.placed.paint = paint;
+            let mut now = made.clone();
+            self.placed.paint.apply(&mut now);
+            self.placed.pathing = Some(now.clone());
             self.placed.pathing_made = Some(made);
+            let bytes = now.to_bytes().map_err(|e| format!("war3map.wpm: {e}"))?;
+            let h = hash(&bytes);
+            let to = self.write_file("war3map.wpm", bytes)?;
+            self.disk.insert("war3map.wpm", Some(on_disk(&to, h)));
+            out.push(to.display().to_string());
             self.edits.dirty.pathing = false;
         }
         if minimap {
@@ -1663,7 +1736,8 @@ impl Session {
             let before = self.placed.pathing.clone();
             self.pathing_in_step();
             pathing_redone = self.placed.pathing != before;
-            self.edits.dirty.pathing = true;
+            // (Its text open in VS Code: the document saves it.)
+            self.edits.dirty.pathing = !self.docs.contains_key("war3map.wpm");
         }
         if d.terrain || d.doodads || d.units || d.info {
             self.edits.dirty.minimap = true;
@@ -1697,7 +1771,7 @@ impl Session {
                 let to = self.write_file(name, b)?;
                 // Our own: not a change on disk.
                 if let Some(piece) = Self::PIECES.iter().find(|p| **p == name) {
-                    self.disk.insert(piece, Some(h));
+                    self.disk.insert(piece, Some(on_disk(&to, h)));
                 }
                 Ok(to)
             }) {
@@ -1903,7 +1977,15 @@ impl Session {
                     // (The terrain's text open in VS Code: its document
                     // saves it, the points are the editor's.)
                     let open = self.docs.get(name).is_some_and(|(p, _)| p.eq_ignore_ascii_case(&file.to_string_lossy()));
-                    if open && name == "war3map.w3e" {
+                    if name == "war3map.wpm" {
+                        // (By what's painted: what it's made of may not be
+                        // on disk yet.)
+                        if let Some(Err(e)) = &self.placed.painted {
+                            return Err(format!("{e} (it's kept as it is: mend it first)"));
+                        }
+                        let paint = self.paint_file().ok_or("no pathing")?;
+                        wc3_server::text_form::save_paint(&file, &paint)?;
+                    } else if open && name == "war3map.w3e" {
                         wc3_server::text_form::save_points(&file, &bytes)?;
                     } else {
                         wc3_server::text_form::save(&file, &bytes, &self.game)?;
@@ -2010,7 +2092,10 @@ impl Session {
     /// Each piece's bytes as the layers have it now, hashed (`None`: no
     /// layer has it).
     fn disk_hashes(game: &Game) -> std::collections::HashMap<&'static str, Option<u64>> {
-        Self::PIECES.iter().map(|n| (*n, game.read(n).map(|(b, _)| hash(&b)))).collect()
+        // (The pathing's text by itself: what's made with it changes with
+        // the terrain.)
+        let read = |n: &str| game.form(n).filter(|_| n == "war3map.wpm").map(|(t, _)| t).or_else(|| game.read(n).map(|(b, _)| b));
+        Self::PIECES.iter().map(|n| (*n, read(n).map(|b| hash(&b)))).collect()
     }
 
     /// Files changed on disk (`paths`): the map's pieces, `tiles.bni`.
@@ -2139,6 +2224,8 @@ impl Session {
                 _ => {
                     self.placed.pathing = files.pathing.clone();
                     self.placed.pathing_made = None;
+                    self.placed.painted = files.painted.clone();
+                    self.placed.paint = Default::default();
                 }
             }
         }
@@ -2149,7 +2236,7 @@ impl Session {
         if !taken.is_empty() {
             out.extend(self.place_objects());
             if self.placed.pathing_made.is_none() {
-                self.placed.pathing_made = Some(self.made_pathing());
+                self.lay_pathing();
             }
             out.push(ServerMsg::Overlays(self.overlays()));
             out.push(self.sounds_msg());
@@ -2187,7 +2274,9 @@ impl Session {
     /// is at (or would be written to): what the page's text forms are
     /// matched by.
     pub fn follow(&self) -> Vec<(String, String)> {
-        Self::PIECES.iter().filter(|n| **n != "war3map.wpm").filter_map(|n| Some((n.to_string(), self.path_of(n)?.display().to_string()))).collect()
+        // (The pathing has a text only where it's kept so.)
+        let has = |n: &str, p: &str| n != "war3map.wpm" || wc3_server::text_form::binary_of(p).is_some();
+        Self::PIECES.iter().filter_map(|n| Some((n.to_string(), self.path_of(n)?.display().to_string()))).filter(|(n, p)| has(n, p)).collect()
     }
 
     /// Where the map's file `name` is (on disk, or inside a root map), or
@@ -2262,6 +2351,9 @@ impl Session {
         self.docs.insert(name, (path.to_string(), text.to_string()));
         if !echo {
             self.doc_bytes.remove(name);
+        }
+        if name == "war3map.wpm" {
+            return if echo { Vec::new() } else { self.paint_text_changed(text) };
         }
         // (Kept as its text: the same when it reads as the same file.
         // The terrain's is its header, told when it's put on.)
@@ -2401,6 +2493,28 @@ impl Session {
         self.redraw(changed, String::new())
     }
 
+    /// The pathing's text (what's painted) changed: laid over what's made
+    /// as the editor has it, undone as one; refused, said, when it has an
+    /// error or is of another size.
+    fn paint_text_changed(&mut self, text: &str) -> Vec<ServerMsg> {
+        let paint = match wc3_server::pathing::read("war3map.wpm.bni", text) {
+            Ok(p) => p,
+            Err(e) => return vec![ServerMsg::State(self.state(e))],
+        };
+        if self.paint_file().as_ref() == Some(&paint) {
+            return Vec::new();
+        }
+        if let Some(made) = &self.placed.pathing_made
+            && let Err(e) = wc3_server::pathing::fits(&paint, made)
+        {
+            return vec![ServerMsg::State(self.state(format!("war3map.wpm.bni: {e}")))];
+        }
+        self.edits.record(crate::edit::Laid::of(&self.placed));
+        self.placed.painted = Some(Ok(paint));
+        self.lay_pathing();
+        vec![ServerMsg::Overlays(self.overlays()), ServerMsg::State(self.state(String::new()))]
+    }
+
     /// A piece's text form closed: the editor's own again.
     pub fn text_closed(&mut self, path: &str) {
         self.docs.retain(|_, (p, _)| !p.eq_ignore_ascii_case(path));
@@ -2420,6 +2534,11 @@ impl Session {
     /// The text of `name` ([`doc_reads`](Self::doc_reads)) with what the
     /// editor changed; none when it doesn't read (kept as it is).
     fn doc_text(&mut self, name: &'static str) -> Option<String> {
+        if name == "war3map.wpm" {
+            let paint = self.paint_file()?;
+            let (path, old) = &self.docs[name];
+            return wc3_server::text_form::updated_paint(path, old, &paint).ok();
+        }
         // (The terrain's header needs no points to be read with.)
         let header = name == "war3map.w3e";
         let (was, now) = (if header { Vec::new() } else { self.doc_reads(name)? }, self.piece_bytes(name)?);
@@ -2460,6 +2579,7 @@ impl Session {
                 "war3map.doo" => d.doodads = false,
                 "war3mapUnits.doo" => d.units = false,
                 "war3map.w3r" => d.regions = false,
+                "war3map.wpm" => d.pathing = false,
                 "war3map.w3c" => d.cameras = false,
                 "war3map.w3s" => d.sounds = false,
                 "war3map.wts" => d.strings = false,
@@ -2596,10 +2716,10 @@ impl Session {
     /// The pathing as a save writes it: made of what's placed now, what a
     /// brush painted over it.
     fn pathing_now(&mut self) -> crate::overlays::Grid {
-        let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) else {
+        if self.placed.pathing_made.is_none() || self.placed.pathing.is_none() {
             return self.placed.pathing.as_ref().map(|p| crate::overlays::Grid { width: p.width, height: p.height, data: p.cells.clone() }).unwrap_or_default();
-        };
-        let manual = crate::pathing::Manual::of(before, painted);
+        }
+        let manual = self.painted();
         let mut now = self.made_pathing();
         manual.apply(&mut now);
         crate::overlays::Grid { width: now.width, height: now.height, data: now.cells }
@@ -4449,7 +4569,7 @@ impl Session {
 
     /// `area`'s ground as it is, with what was painted of its pathing.
     fn copied_ground(&self, area: crate::block::Area) -> Result<crate::block::Block, String> {
-        let painted = self.placed.pathing_made.as_ref().zip(self.placed.pathing.as_ref()).map(|(made, now)| crate::pathing::Manual::of(made, now));
+        let painted = self.placed.pathing_made.is_some().then(|| self.painted()).filter(|_| self.placed.pathing.is_some());
         crate::block::Block::of(&self.terrain, painted.as_ref(), area)
     }
 
@@ -4522,9 +4642,9 @@ impl Session {
     /// The pathing painted on the blocks put (each at its corner) in place of
     /// what was painted there; nothing was on either: nothing.
     fn paint_ground(&mut self, laid: &[(crate::block::Block, (i32, i32))]) -> Vec<ServerMsg> {
-        let Some((made, now)) = self.placed.pathing_made.as_ref().zip(self.placed.pathing.as_ref()) else { return Vec::new() };
+        let Some((_, now)) = self.placed.pathing_made.as_ref().zip(self.placed.pathing.as_ref()) else { return Vec::new() };
         let cells: Vec<(usize, u8, u8)> = laid.iter().rev().flat_map(|(b, at)| b.painted(*at, now.width as usize, now.height as usize)).collect();
-        let was = crate::pathing::Manual::of(made, now);
+        let was = self.painted();
         if was.set.is_empty() || cells.iter().all(|&(i, set, clear)| (set, clear) == (was.set[i], was.clear[i])) {
             return Vec::new();
         }
@@ -4533,6 +4653,9 @@ impl Session {
         if let (Some(made), Some(now)) = (self.placed.pathing_made.as_ref(), self.placed.pathing.as_mut()) {
             for (i, set, clear) in cells {
                 now.cells[i] = (made.cells[i] | set) & !clear;
+                if let Some((s, c)) = self.placed.paint.set.get_mut(i).zip(self.placed.paint.clear.get_mut(i)) {
+                    (*s, *c) = (set, clear);
+                }
             }
         }
         vec![ServerMsg::Overlays(self.overlays())]
@@ -4791,6 +4914,7 @@ impl Session {
     /// Where buildings can stand, but for the things `without` (moved): the
     /// terrain as it is now with what a brush painted, and what stands on it.
     fn room(&mut self, without: &[(u8, u32)]) -> crate::pathing::Room {
+        let painted = self.painted();
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         // (The special doodads are of the terrain.)
         let specials = crate::placed::Files {
@@ -4800,9 +4924,7 @@ impl Session {
             ..Default::default()
         };
         let mut ground = crate::pathing::compute(&self.game, &self.terrain, &self.tileset, types, &specials);
-        if let (Some(before), Some(painted)) = (&self.placed.pathing_made, &self.placed.pathing) {
-            crate::pathing::Manual::of(before, painted).apply(&mut ground);
-        }
+        painted.apply(&mut ground);
         crate::pathing::Room::new(&self.game, &self.terrain, types, &self.placed, ground.cells, without)
     }
 
@@ -5892,6 +6014,13 @@ impl Session {
 
 /// One of the editor's own files beside `wc3.bni` (`groups.bni` ...)
 /// written, taken away with the last of what it keeps.
+/// The hash of what's at `to`, just written: of `bytes`, `h`, or of the
+/// pathing's text (`Session::disk_hashes`).
+fn on_disk(to: &Path, h: u64) -> u64 {
+    let paint = wc3_server::text_form::extension(to) == "wpm" && wc3_server::text_form::binary_of(&to.to_string_lossy()).is_some();
+    std::fs::read(to).ok().filter(|_| paint).map_or(h, |b| hash(&b))
+}
+
 fn write_kept(path: &Path, empty: bool, text: String) -> std::io::Result<()> {
     match empty {
         true if path.exists() => std::fs::remove_file(path),

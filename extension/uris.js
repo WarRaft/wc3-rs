@@ -87,7 +87,7 @@ function textUri(file) {
 }
 
 /** A binary kept on disk as its text (`war3map.w3u.bni`; the server's `text_form.rs`). */
-const TEXT_FORM = /\.(w3[abcdehiqrstu]|imp|wai|doo)\.bni$/i
+const TEXT_FORM = /\.(w3[abcdehiqrstu]|imp|wai|doo|wpm)\.bni$/i
 
 /** What the model viewer opens of a model's file: a `.mdx`'s text (the file itself is binary), a `.mdl` as it is. @param {string} file */
 function modelUri(file) {

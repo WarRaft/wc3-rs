@@ -959,12 +959,12 @@
         },
         {
           "command": "wc3.map.toText",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3[abcdehiqrstu]|imp|wai|doo)$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3[abcdehiqrstu]|imp|wai|doo|wpm)$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
           "command": "wc3.map.toBinary",
-          "when": "resourceScheme == file && resourceFilename =~ /\\.(w3[abcdehiqrstu]|imp|wai|doo)\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceFilename =~ /\\.(w3[abcdehiqrstu]|imp|wai|doo|wpm)\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
@@ -1838,12 +1838,14 @@
           "Pathing Map"
         ],
         "extensions": [
-          ".wpm"
+          ".wpm",
+          ".wpm.bni"
         ],
         "icon": {
           "light": "./icons/wpm.svg",
           "dark": "./icons/wpm.svg"
-        }
+        },
+        "configuration": "./syntaxes/bni.language-configuration.json"
       },
       {
         "id": "txt2",
@@ -2428,6 +2430,38 @@
       },
       {
         "language": "w3s",
+        "scopes": {
+          "comment": [
+            "comment"
+          ],
+          "string": [
+            "string"
+          ],
+          "keyword": [
+            "keyword.control"
+          ],
+          "number": [
+            "constant.numeric"
+          ],
+          "regexp": [
+            "string.regexp"
+          ],
+          "operator": [
+            "keyword.operator"
+          ],
+          "decorator": [
+            "entity.name.decorator"
+          ],
+          "label": [
+            "entity.name.label"
+          ],
+          "typeParameter": [
+            "entity.name.type.parameter"
+          ]
+        }
+      },
+      {
+        "language": "wpm",
         "scopes": {
           "comment": [
             "comment"

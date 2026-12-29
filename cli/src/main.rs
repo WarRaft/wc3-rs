@@ -70,6 +70,7 @@ fn main() {
     }
     // What a build makes that World Editor makes on save: the editor's.
     let _ = wc3_server::build::DERIVED.set(wc3_editor::derived);
+    let _ = wc3_server::text_form::PATHING.set(wc3_editor::pathing::of_game);
     let mode = std::env::args().nth(1).unwrap_or_default();
     // `wc3 <mode> --help`: the mode's lines of the usage (the game's
     // arguments are its own).

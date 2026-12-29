@@ -103,6 +103,15 @@ pub fn pathing(p: &mut wpm_rs::Pathing, s: Sides) {
     (p.cells, p.width, p.height) = (cells, w as u32, h as u32);
 }
 
+/// What's painted of a pathing `w` cells wide, as [`pathing`].
+pub fn paint(m: &mut crate::pathing::Manual, w: u32, h: u32, s: Sides) {
+    for cells in [&mut m.set, &mut m.clear] {
+        if cells.len() == w as usize * h as usize && !cells.is_empty() {
+            *cells = grid(cells, w as usize, h as usize, s, 4).0;
+        }
+    }
+}
+
 /// The shadows grown or cut by `s` (four cells a terrain cell; new ones
 /// none).
 pub fn shadows(sh: &mut shd_rs::Shadows, s: Sides) {

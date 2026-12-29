@@ -868,6 +868,8 @@ Blizzard's maps and the projects'.
   stand), but a walkable one (a bridge) takes the terrain's flags from under it.
 - Special doodads are left out, as a map opened and saved loses theirs, till one
   is put or goes (`specials_laid`).
+- Kept as its text (`war3map.wpm.bni`, [map-files.md](map-files.md#text-forms-on-disk)),
+  only what's painted is on disk, and followed when open in VS Code.
 - What a brush painted is kept over it (`pathing::Manual`, against what the files
   made when in step): World Editor loses it. A stroke, an import, a tile's
   pathing and a save first put the two in step (`pathing_in_step`), so a cell is

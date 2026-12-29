@@ -718,6 +718,9 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // The terrain's header (`.w3e`): what it can't save.
     let terrain = crate::terrain::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(terrain.iter().map(|e| out.error(e)));
+    // What's painted of the pathing (`.wpm.bni`).
+    let painted = crate::pathing::diagnostics(doc.path.as_deref(), parsed);
+    diags.extend(painted.iter().map(|e| out.error(e)));
     // Map info (`.w3i`): what it can't save.
     let info = crate::mapinfo::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(info.iter().map(|e| out.error(e)));

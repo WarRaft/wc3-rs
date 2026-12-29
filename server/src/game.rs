@@ -294,6 +294,8 @@ impl Lookup {
         let tileset = self.map().read("war3map.w3e").filter(|(b, _)| b.get(..4) == Some(b"W3E!")).and_then(|(b, _)| b.get(8).map(|b| *b as char)).filter(char::is_ascii_alphabetic);
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
         let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref(), set);
+        // (`.generated` is the project's own, whatever the roots are.)
+        game.project = self.generated.as_ref().and_then(|g| g.parent()).map(Path::to_path_buf);
         if let Some((root, icons)) = &self.icons {
             let catalog = crate::icons::Catalog::new(root, icons);
             if !catalog.is_empty() {
@@ -424,6 +426,9 @@ pub struct Game {
     /// What the text forms on disk were read with and into
     /// (`crate::text_form`), once each.
     forms: std::sync::Mutex<Forms>,
+    /// The project's folder, whose `tiles.bni` says what its tiles forbid
+    /// ([`tile_rules`](Self::tile_rules)).
+    project: Option<PathBuf>,
 }
 
 /// What a text form is made of: its text, and the other file it's read
@@ -515,7 +520,7 @@ impl Game {
             tops.push(layers.len() - folder.is_dir() as usize);
         }
         tops.push(layers.len());
-        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }), forms: Default::default() }, errors)
+        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }), forms: Default::default(), project: None }, errors)
     }
 
     /// The map or archive at `path` written over: read as it is now.
@@ -534,11 +539,17 @@ impl Game {
         self.set.as_ref().map(|s| s.folder)
     }
 
+    /// What the project says its ground tiles forbid (`tiles.bni`), over
+    /// the tables.
+    pub fn tile_rules(&self) -> crate::tile_pathing::Rules {
+        self.project.as_deref().map(crate::tile_pathing::of).unwrap_or_default()
+    }
+
     /// The text form of `name` (`war3map.w3u.bni`) and its path, when
     /// that's what the layers have of it: in the topmost that has either
     /// (both in one is an error the build says; the text is read). On
     /// disk alone: an archive holds the game's files.
-    fn form(&self, name: &str) -> Option<(Vec<u8>, PathBuf)> {
+    pub fn form(&self, name: &str) -> Option<(Vec<u8>, PathBuf)> {
         if !crate::text_form::has_form(name) {
             return None;
         }

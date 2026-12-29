@@ -326,9 +326,29 @@ pub struct Files {
     /// with them: what a brush painted is `pathing`'s difference from it
     /// (`pathing::Manual`).
     pub pathing_made: Option<wpm_rs::Pathing>,
+    /// What's painted, as last in step: with what a painted cell has
+    /// under a tree that says the same (`Manual::over`).
+    pub paint: crate::pathing::Manual,
+    /// The pathing kept on disk as its text: what it says is painted, for
+    /// the session to lay over what it makes; or why that can't be (it's
+    /// not written then).
+    pub painted: Option<Result<wpm_rs::text::Paint, String>>,
     /// The ground tiles' pathing the project changes, by the tile's id:
     /// what it forbids (`wc3_server::tile_pathing`), in place of the table's.
     pub tile_pathing: wc3_server::tile_pathing::Rules,
+}
+
+/// `war3map.doo` through `game`; what couldn't be read into `notes`.
+pub fn doodads(game: &Game, notes: &mut Vec<String>) -> Option<doo_rs::Doodads> {
+    let layout = game.read("war3map.w3i").and_then(|(b, _)| doo_rs::Layout::from_w3i(&b));
+    let (bytes, _) = game.read("war3map.doo")?;
+    match layout.map_or_else(|| doo_rs::parse_doodads_any(&bytes), |l| doo_rs::parse_doodads(&bytes, l)) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            notes.push(format!("Can't read war3map.doo: {e}"));
+            None
+        }
+    }
 }
 
 impl Files {
@@ -337,15 +357,7 @@ impl Files {
         // One kept as its text that doesn't read (the objects' said below).
         let mut notes: Vec<String> = ["war3map.w3i", "war3map.doo", "war3mapUnits.doo", "war3map.w3r", "war3map.w3c", "war3map.w3s"].iter().filter_map(|n| game.form_error(n)).collect();
         let layout = game.read("war3map.w3i").and_then(|(b, _)| doo_rs::Layout::from_w3i(&b));
-        let doodads = game.read("war3map.doo").and_then(|(bytes, _)| {
-            match layout.map_or_else(|| doo_rs::parse_doodads_any(&bytes), |l| doo_rs::parse_doodads(&bytes, l)) {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    notes.push(format!("Can't read war3map.doo: {e}"));
-                    None
-                }
-            }
-        });
+        let doodads = doodads(game, &mut notes);
         let units = game.read("war3mapUnits.doo").and_then(|(bytes, _)| {
             match layout.map_or_else(|| doo_rs::parse_units_any(&bytes), |l| doo_rs::parse_units(&bytes, l)) {
                 Ok(u) => Some(u),
@@ -362,7 +374,13 @@ impl Files {
                 None
             }
         });
-        let pathing = game.read("war3map.wpm").and_then(|(b, _)| match wpm_rs::parse(&b) {
+        // (Its text form is what's painted alone: the session makes the rest.)
+        let mut painted = None;
+        let form = game.form("war3map.wpm");
+        if let Some((text, path)) = &form {
+            painted = Some(wc3_server::pathing::read(&path.to_string_lossy(), &wc3_server::document::decode(text.clone())));
+        }
+        let pathing = form.is_none().then(|| game.read("war3map.wpm")).flatten().and_then(|(b, _)| match wpm_rs::parse(&b) {
             Ok(p) => Some(p),
             Err(e) => {
                 notes.push(format!("Can't read war3map.wpm: {e}"));
@@ -407,7 +425,7 @@ impl Files {
             (src.to_string(), bom)
         });
         let books = crate::constants::BOOKS.map(|b| game.read(b.file()).map(|(b, _)| String::from_utf8_lossy(&b).into_owned()));
-        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default(), specials_laid: false, pathing_made: None, tile_pathing: Default::default() };
+        let files = Files { doodads, units, regions, pathing, cameras, sounds, objects, strings, books, layout: layout.unwrap_or_default(), specials_laid: false, pathing_made: None, painted, paint: Default::default(), tile_pathing: Default::default() };
         (files, notes)
     }
 }
