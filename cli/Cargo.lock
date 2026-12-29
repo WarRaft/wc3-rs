@@ -5277,6 +5277,7 @@ dependencies = [
 name = "wpm-rs"
 version = "0.1.0"
 dependencies = [
+ "bni-rs",
  "parser-rs",
 ]
 
