@@ -278,22 +278,23 @@ impl Lookup {
     /// Opens every layer. Never fails: a game archive or a root that can't
     /// be opened is left out and reported (`path: error`), and the rest
     /// still apply; a game folder or root that doesn't exist adds nothing.
-    /// The map's tileset (its `war3map.w3e`'s, of the roots) picks a
-    /// Reforged folder's tileset mod, and a 1.26 folder's tileset archive
-    /// (War3x.mpq's `C.mpq`: [`Game::open_with`]).
-    /// The map's game data set ([`data_set`], its `war3map.w3i`'s) picks
-    /// the tables, as a running game has them.
+    /// What the map says picks some of them ([`ByMap`]), as in a running
+    /// game.
     pub fn open(&self) -> (Game, Vec<String>) {
-        self.open_in(self.map().read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok()).and_then(|i| data_set(&i)))
+        let map = self.map();
+        let info = map.read("war3map.w3i").and_then(|(b, _)| w3i_rs::parse(&b).ok());
+        let terrain = || map.read("war3map.w3e").filter(|(b, _)| b.get(..4) == Some(b"W3E!")).and_then(|(b, _)| b.get(8).copied());
+        self.open_as(match &info {
+            Some(i) => ByMap::of(i),
+            None => ByMap { set: None, tileset: terrain().and_then(letter) },
+        })
     }
 
-    /// [`open`](Self::open) in data set `set`, whatever the map's
-    /// `war3map.w3i` on disk says (one changed and not saved).
-    pub fn open_in(&self, set: Option<&'static str>) -> (Game, Vec<String>) {
-        // The map's tileset letter, its `war3map.w3e`'s.
-        let tileset = self.map().read("war3map.w3e").filter(|(b, _)| b.get(..4) == Some(b"W3E!")).and_then(|(b, _)| b.get(8).map(|b| *b as char)).filter(char::is_ascii_alphabetic);
+    /// [`open`](Self::open) by `by`, whatever the map's `war3map.w3i` on
+    /// disk says (one changed and not saved).
+    pub fn open_as(&self, by: ByMap) -> (Game, Vec<String>) {
         let graphics = crate::casc::Graphics::of(self.hd, self.de);
-        let (mut game, mut errors) = Game::open_with(&self.game, graphics, tileset, self.locale.as_deref(), set);
+        let (mut game, mut errors) = Game::open_with(&self.game, graphics, self.locale.as_deref(), by);
         // (`.generated` is the project's own, whatever the roots are.)
         game.project = self.generated.as_ref().and_then(|g| g.parent()).map(Path::to_path_buf);
         if let Some((root, icons)) = &self.icons {
@@ -422,6 +423,8 @@ pub struct Game {
     layers: storm_rs::archive::Layers,
     /// With a Reforged folder's HD files.
     hd: bool,
+    /// The tileset whose archive is among them.
+    tileset: Option<char>,
     set: Option<DataSet>,
     /// What the text forms on disk were read with and into
     /// (`crate::text_form`), once each.
@@ -481,18 +484,41 @@ pub fn data_set(info: &w3i_rs::Info) -> Option<&'static str> {
     }
 }
 
+/// What of a map picks the game's files it's read with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ByMap {
+    /// The tables' data set ([`data_set`]).
+    pub set: Option<&'static str>,
+    /// The tileset whose archive (`C.mpq`; a Reforged install's mod) is
+    /// over the game's: `war3map.w3i`'s, as Game.dll opens it (0x6f01ddd0,
+    /// before it reads the terrain); `war3map.w3e`'s of a map without one.
+    pub tileset: Option<char>,
+}
+
+impl ByMap {
+    pub fn of(info: &w3i_rs::Info) -> ByMap {
+        ByMap { set: data_set(info), tileset: letter(info.tileset) }
+    }
+}
+
+/// A tileset's letter, when `b` is one.
+pub fn letter(b: u8) -> Option<char> {
+    b.is_ascii_alphabetic().then_some(b as char)
+}
+
 impl Game {
     /// Opens the game folders, lowest first. Never fails: an archive that
     /// can't be opened is left out and reported (`path: error`), and the
     /// rest still apply. A folder that doesn't exist adds nothing.
     pub fn open(folders: &[PathBuf]) -> (Game, Vec<String>) {
-        Game::open_with(folders, crate::casc::Graphics::Sd, None, None, None)
+        Game::open_with(folders, crate::casc::Graphics::Sd, None, ByMap::default())
     }
 
     /// [`open`](Self::open), a Reforged folder (`crate::casc`) its
-    /// storage's mods for `graphics`, the map's `tileset` and `locale`,
-    /// the tables of data set `set` ([`data_set`]) over the game's.
-    pub fn open_with(folders: &[PathBuf], graphics: crate::casc::Graphics, tileset: Option<char>, locale: Option<&str>, set: Option<&'static str>) -> (Game, Vec<String>) {
+    /// storage's mods for `graphics` and `locale`, the tileset's archive
+    /// and the data set's tables the map picks (`by`) over the game's.
+    pub fn open_with(folders: &[PathBuf], graphics: crate::casc::Graphics, locale: Option<&str>, by: ByMap) -> (Game, Vec<String>) {
+        let ByMap { set, tileset } = by;
         let mut layers = storm_rs::archive::Layers::default();
         let mut errors = Vec::new();
         let mut tops = Vec::new();
@@ -520,7 +546,7 @@ impl Game {
             tops.push(layers.len() - folder.is_dir() as usize);
         }
         tops.push(layers.len());
-        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }), forms: Default::default(), project: None }, errors)
+        (Game { layers, hd: graphics != crate::casc::Graphics::Sd, set: set.map(|folder| DataSet { folder, tops }), tileset, forms: Default::default(), project: None }, errors)
     }
 
     /// The map or archive at `path` written over: read as it is now.
@@ -532,6 +558,11 @@ impl Game {
     /// (`[reforged] hd=1`, or `de=1`): what a type's `file:hd` is read for.
     pub fn hd(&self) -> bool {
         self.hd
+    }
+
+    /// What it was opened by.
+    pub fn by_map(&self) -> ByMap {
+        ByMap { set: self.set(), tileset: self.tileset }
     }
 
     /// The data set its tables are of ([`data_set`]).

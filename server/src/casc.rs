@@ -14,8 +14,8 @@
 //! 6. `War3.w3mod:_Deprecated.w3mod:`, files the game keeps for old maps.
 //!
 //! The order HiveWE reads them in (the data set's place ours: its files
-//! are in no mod but the game's own). The tileset: the map's (`war3map.w3e`
-//! of the roots, `game::Lookup::open`), none without one.
+//! are in no mod but the game's own). The tileset: the map's
+//! (`game::ByMap`), none without one.
 //!
 //! A picture (`.blp`, an HD model's `.tif` ...) the storage hasn't is
 //! read as its `.dds` (Reforged's

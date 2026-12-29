@@ -512,7 +512,7 @@ fn add_objects(names: &mut Names, lookup: &Lookup, game: &Game) {
         let of = (lookup.game.clone(), game.set());
         let cached = GAME_OBJECTS.lock().ok().and_then(|c| c.get(&of).cloned());
         cached.unwrap_or_else(|| {
-            let read = Arc::new(read_game_objects(&Lookup { game: lookup.game.clone(), ..Default::default() }.open_in(of.1).0, names));
+            let read = Arc::new(read_game_objects(&Lookup { game: lookup.game.clone(), ..Default::default() }.open_as(crate::game::ByMap { set: of.1, tileset: None }).0, names));
             if let Ok(mut c) = GAME_OBJECTS.lock() {
                 c.insert(of, read.clone());
             }

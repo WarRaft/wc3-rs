@@ -709,6 +709,15 @@ impl Session {
         out
     }
 
+    /// The ground, the cliffs, the water and the palette, of another
+    /// tileset's art ([`art_follows`](Self::art_follows)).
+    fn art_msgs(&mut self) -> Vec<ServerMsg> {
+        let mut out = self.terrain_msgs(true);
+        out.push(ServerMsg::Water(self.water()));
+        out.push(ServerMsg::Palette(self.palette()));
+        out
+    }
+
     /// What the map's settings show: its size and playable area, its
     /// tiles, the game's tilesets and tiles.
     pub fn map_settings(&self) -> MapSettingsMsg {
@@ -809,14 +818,38 @@ impl Session {
             return;
         }
         let letter = self.terrain.tileset;
-        self.tileset = Tileset::load(&self.game, letter as char);
-        self.ground_cache = None;
         if let Some(i) = self.info.as_mut()
             && i.tileset != letter
         {
             i.tileset = letter;
             self.edits.dirty.info = true;
         }
+        self.art_follows();
+    }
+
+    /// The tileset's archive (its cliffs, water, splats, creeps' skins) and
+    /// tables as the map has its tileset now: other than they were, all
+    /// that's read of the game's art read anew, and true: it's to be shown
+    /// again.
+    fn art_follows(&mut self) -> bool {
+        let now = self.game.by_map();
+        let tileset = wc3_server::game::letter(self.info.as_ref().map_or(self.terrain.tileset, |i| i.tileset));
+        let archive = now.tileset != tileset;
+        if !archive && self.tileset.letter == self.terrain.tileset {
+            return false;
+        }
+        if archive {
+            self.game = Lookup::of(&self.project).open_as(wc3_server::game::ByMap { tileset, ..now }).0;
+            self.files.clear();
+            self.icon_cache.clear();
+            self.shades = Default::default();
+            self.objects = None;
+            // (The page's all taken away with the first.)
+            self.sent = self.sent.map(|_| (0, 0));
+        }
+        self.tileset = Tileset::load(&self.game, self.terrain.tileset as char);
+        self.ground_cache = None;
+        true
     }
 
     /// Where the tiles' own pathing is kept: beside `wc3.bni`.
@@ -2154,7 +2187,7 @@ impl Session {
         }
         // (In the data set the map's info has here; a changed one's after
         // it's taken in.)
-        let (game, _) = Lookup::of(&self.project).open_in(self.game.set());
+        let (game, _) = Lookup::of(&self.project).open_as(self.game.by_map());
         let now = Self::disk_hashes(&game);
         let changed: Vec<&str> = Self::PIECES.iter().copied().filter(|n| now.get(n) != self.disk.get(n)).collect();
         // A text that doesn't read (being written, a merge's marks): what
@@ -2232,7 +2265,9 @@ impl Session {
             }
         }
         let mut out = Vec::new();
-        if terrain {
+        if self.art_follows() {
+            out.extend(self.art_msgs());
+        } else if terrain {
             out.extend(self.terrain_msgs(false));
         }
         if !taken.is_empty() {
@@ -3127,7 +3162,7 @@ impl Session {
     fn assets(&mut self) -> Vec<wc3_build::assets::Asset> {
         let list = wc3_server::assets::read(&self.project).map(|r| r.0).unwrap_or_default();
         if list != self.assets {
-            self.game = Lookup::of(&self.project).open_in(self.game.set()).0;
+            self.game = Lookup::of(&self.project).open_as(self.game.by_map()).0;
             self.icon_cache.retain(|_, icon| icon.is_some());
             self.assets = list.clone();
         }
@@ -3925,7 +3960,12 @@ impl Session {
     /// file): the game data set, then the light and the fog, the water's
     /// colour, each told when it's another than `look_sent`.
     fn info_changed(&mut self) -> Vec<ServerMsg> {
-        let mut out = self.data_set_changed();
+        let mut out = Vec::new();
+        if self.art_follows() && self.drawn.is_some() {
+            out.extend(self.art_msgs());
+            out.extend(self.place_objects());
+        }
+        out.extend(self.data_set_changed());
         let look = self.look();
         if look != self.look_sent {
             if look.0 != self.look_sent.0 {
@@ -3955,7 +3995,7 @@ impl Session {
             return Vec::new();
         }
         let lookup = Lookup::of(&self.project);
-        self.game = lookup.open_in(set).0;
+        self.game = lookup.open_as(wc3_server::game::ByMap { set, ..self.game.by_map() }).0;
         self.names = wc3_server::names::with_objects_in(&lookup, &self.game);
         self.object_tables = Default::default();
         self.constants = [None, None];

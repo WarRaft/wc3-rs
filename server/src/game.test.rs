@@ -224,6 +224,12 @@ fn the_maps_tileset_archive_lies_under_war3patch() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("felwood"));
     assert_eq!(text(&game, "patched.txt").as_deref(), Some("patch"));
+    let from = game.find("ReplaceableTextures\\Cliff\\Cliff0.blp");
+    assert_eq!(from, Some(Source::Archive(wc3.join("War3x.mpq").join("C.mpq"))));
+    // The map's info has the say, as in the game.
+    let info = w3i_rs::Info { version: 25, tileset: b'L', ..Default::default() };
+    std::fs::write(lookup.roots[0].join("war3map.w3i"), info.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&lookup.open().0, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("base"));
     // No map: no tileset's archive.
     let (game, _) = Game::open(std::slice::from_ref(&wc3));
     assert_eq!(text(&game, "ReplaceableTextures\\Cliff\\Cliff0.blp").as_deref(), Some("base"));
@@ -285,7 +291,7 @@ fn a_maps_data_set_is_read_as_the_game_does() {
     let game = lookup.open().0;
     assert_eq!((game.set(), game.name_of("Units\\A.txt").as_str()), (Some("Custom_V1"), "Custom_V1\\Units\\A.txt"));
     assert_eq!(game.name_of("Units\\B.txt"), "Units\\B.txt");
-    assert_eq!(text(&lookup.open_in(None).0, "Units\\A.txt").as_deref(), Some("latest"));
+    assert_eq!(text(&lookup.open_as(ByMap::default()).0, "Units\\A.txt").as_deref(), Some("latest"));
 }
 
 #[test]

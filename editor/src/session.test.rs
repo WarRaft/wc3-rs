@@ -1953,6 +1953,47 @@ fn the_games_tables_are_the_maps_data_sets() {
     assert_eq!(shown(&mut s), all("420", "Latest"));
 }
 
+/// The tileset's archive (`N.mpq` in War3x.mpq: its cliffs, water, splats)
+/// follows the map's tileset as it's changed, undone, changed on disk.
+#[test]
+fn the_tilesets_archive_is_the_maps_tilesets() {
+    use storm_rs::archive::MpqArchiveBuilder;
+    let dir = TestDir::new("session-tileset-archive");
+    dir.write("wc3.bni", b"[project]\ngame=wc3\n\n[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let mut info = w3i_rs::Info { version: 25, tileset: b'L', ..Default::default() };
+    dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
+    dir.write("wc3/TerrainArt/CliffTypes.slk", &testdir::slk(&[&["cliffID", "groundTile"], &["CLdi", "Ldrt"], &["CNdi", "Ndrt"]]));
+    dir.write("wc3/TerrainArt/Terrain.slk", &testdir::slk(&[&["tileID", "dir", "file"], &["Ldrt", "TerrainArt", "Dirt"], &["Ndrt", "TerrainArt", "Dirt"]]));
+    let cliff = "ReplaceableTextures\\Cliff\\Cliff0.blp";
+    let mut outer = MpqArchiveBuilder::new(dir.path().join("wc3/War3x.mpq")).add_file(cliff, b"base".to_vec());
+    for (name, art) in [("L.mpq", "summer"), ("N.mpq", "northrend")] {
+        let at = dir.path().join(name);
+        MpqArchiveBuilder::new(&at).add_file(cliff, art.as_bytes().to_vec()).build().unwrap();
+        outer = outer.add_file_with_flags(name, std::fs::read(&at).unwrap(), storm_rs::MPQ_FILE_EXISTS);
+    }
+    outer.build().unwrap();
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    let art = |s: &Session| String::from_utf8(s.game.read(cliff).unwrap().0).unwrap();
+    assert_eq!(art(&s), "summer");
+    let msgs = s.set_tiles(&["Ndrt".to_string()], &[0], b'N');
+    assert_eq!((art(&s).as_str(), s.tileset.letter, s.info.as_ref().unwrap().tileset), ("northrend", b'N', b'N'), "{:?}", msgs.last());
+    assert!(msgs.iter().any(|m| matches!(m, ServerMsg::Water(_))));
+    s.undo(false);
+    assert_eq!((art(&s).as_str(), s.tileset.letter), ("summer", b'L'));
+    s.undo(true);
+    assert_eq!(art(&s), "northrend");
+    s.undo(false);
+    // Saved by another program: the info alone says it, as in the game.
+    s.edits.dirty = Default::default();
+    info.tileset = b'N';
+    dir.write("map/war3map.w3i", &info.to_bytes().unwrap());
+    let msgs = s.disk_changed(&[dir.path().join("map/war3map.w3i")]);
+    assert_eq!(art(&s), "northrend");
+    assert!(msgs.iter().any(|m| matches!(m, ServerMsg::Cliffs(_))));
+}
+
 #[test]
 fn buildings_on_the_grid_and_not_on_each_other() {
     let dir = TestDir::new("session-grid");

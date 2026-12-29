@@ -27,7 +27,7 @@ fn a_reforged_folder_as_the_game() {
     assert!(errors.is_empty(), "{errors:?}");
     assert!(game.read("Units\\UnitData.slk").unwrap().0.starts_with(b"ID;"));
     // A custom map's tables: the data set's mod's.
-    let custom = lookup.open_in(Some("Custom_V1")).0;
+    let custom = lookup.open_as(crate::game::ByMap { set: Some("Custom_V1"), ..Default::default() }).0;
     let table = "Units\\UnitBalance.slk";
     assert!(matches!(custom.find(table), Some(Source::Storage(_, n)) if n.contains("_Balance/Custom_V1.w3mod:")), "{:?}", custom.find(table));
     assert_ne!(custom.read(table).unwrap().0, game.read(table).unwrap().0);

@@ -1097,11 +1097,7 @@ fn map_files(project: &Project, build: &crate::project::Build, game: &Game, out:
     // Every name the roots know, as their layers merge them (a map's own
     // listfile, and every `(listfile)` root's): a map's files its own
     // listfile lacks are found by them.
-    let mut layers = storm_rs::archive::Layers::default();
-    for root in project.roots.iter().filter(|r| r.exists()) {
-        let _ = layers.push(root);
-    }
-    let known = layers.names();
+    let known = Lookup::of(project).map().names();
     // What's made of the project's files (`.generated`): its one place
     // (the roots' copies of `GENERATED_NAMES` are skipped below).
     let generated = project.root.join(crate::project::GENERATED);

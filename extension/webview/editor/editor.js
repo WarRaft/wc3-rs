@@ -3773,6 +3773,11 @@
             setLamps()
             showNotes()
         } else if (msg.kind === 'objects' && objects) {
+            // (All of them anew: the ghost's model isn't where it was.)
+            if (msg.firstModel === 0) {
+                placeGhost = null
+                ghostAsked = ''
+            }
             objects.set(msg)
             showNotes()
         } else if (msg.kind === 'instances' && objects) {
