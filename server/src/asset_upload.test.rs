@@ -58,6 +58,12 @@ fn a_folder_and_portraits() {
     all.sort();
     assert_eq!(all, ["A.mdl", "B.mdl", "BTNA.blp", "a_Portrait.mdl", "skin.blp"]);
     assert_eq!((names(&p, false).len(), &p["missing"]), (5, &json!(["gone.blp"])));
+    // What file names don't say: apart from the assets; one at most.
+    std::fs::write(dir.join("pack/icons/Settings.bni"), "[A]\nmodel=A.mdl\n").unwrap();
+    let p = plan(&[dir.join("pack")], &out, None).unwrap();
+    assert_eq!((names(&p, false).len(), &p["settings"]), (5, &json!(dir.join("pack/icons/Settings.bni"))));
+    std::fs::write(dir.join("pack/settings.bni"), "").unwrap();
+    assert!(plan(&[dir.join("pack")], &out, None).unwrap_err().contains("one settings.bni"));
     assert!(plan(&[dir.join("pack/readme.txt")], &out, None).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

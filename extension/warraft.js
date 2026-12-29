@@ -47,11 +47,11 @@
 //      text: none needed;
 //   4. shown and asked; then each uploaded as an asset (`X-As: asset`, a
 //      model with `X-Asset-Files`: its paths to what the site gave);
-//   5. the models taken apart by the site (`POST /api/bundles/pack`: the
+//   5. the models taken apart by the site (`POST /api/elements`: the
 //      one place for it), a texture that's missing picked from those
 //      uploaded before or left so, an icon's model picked when its name
-//      doesn't say; the post made: the title, the files,
-//      a `<bundle>` a model, the game's path, the text.
+//      doesn't say (then a `settings.bni` says it); the post made: the
+//      title, the files, the game's path, the text.
 
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range, StatusBarAlignment} = require('vscode')
 const crypto = require('crypto')
@@ -743,7 +743,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         return {made: st.made, failed: st.failed, n: st.n, rate: st.rate}
     }
 
-    /** The most files a post lists (files.rs `for_post`); a model's others are known by its bundle. */
+    /** The most files a post lists (files.rs `for_post`); a model's others are known by what it wears. */
     const POST_FILES = 300
 
     /** The file a command is about: given (the explorer's), else the active one's. */
@@ -764,7 +764,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const isModel = name => /\.(mdx|mdl)$/i.test(name)
         const stem = name => path.basename(name).replace(/\.[^.]+$/, '')
         const files = uris.filter(u => u?.scheme === 'file').map(pathOf)
-        if (!files.length || !given && !files.every(f => /\.(mdx|mdl|blp|tga|dds)$/i.test(f))) throw new Stop('models (.mdx .mdl) and textures (.blp .tga .dds) on disk')
+        if (!files.length || !given && !files.every(f => /\.(mdx|mdl|blp|tga|dds)$|[\\/]settings\.bni$/i.test(f))) throw new Stop('models (.mdx .mdl) and textures (.blp .tga .dds) on disk')
         out.show(true)
         log(`Publishing ${files.join(', ')}`)
         log('1. Signed in')
@@ -777,14 +777,15 @@ function registerWarRaft(context, pickManifest, binary, games) {
             log('2. What they need')
             // A model in no project: the game its textures are looked up in.
             let game = null
-            if (files.some(f => !/\.(blp|tga|dds)$/i.test(f) && !manifestOf(f))) {
+            if (files.some(f => !/\.(blp|tga|dds|bni)$/i.test(f) && !manifestOf(f))) {
                 game = (await games.known())[0] ?? (given ? null : await games.pick({title: 'The game whose files the models name', later: true}))
                 if (game === undefined) throw new Stop('cancelled')
                 log(`   the game: ${game ?? 'not chosen'}`)
             }
-            /** @type {{items: {file: string, name: string, named: Record<string, number>, asked: boolean}[], left: string[], missing: string[]}} */
+            /** @type {{items: {file: string, name: string, named: Record<string, number>, asked: boolean}[], left: string[], missing: string[], settings: string | null}} */
             const plan = JSON.parse(await run(exe, ['asset-plan', folder, ...(game ? ['--game', game] : []), ...files]))
             for (const i of plan.items) log(`   ${i.name}: ${i.file}`)
+            if (plan.settings) log(`   settings.bni: ${plan.settings}`)
             if (plan.left.length) log(`   Reforged's, left as written: ${plan.left.join(', ')}`)
             if (plan.missing.length) log(`   found nowhere: ${plan.missing.join(', ')}`)
 
@@ -847,7 +848,8 @@ function registerWarRaft(context, pickManifest, binary, games) {
                 if (models.length) {
                     p.report({message: 'taking apart'})
                     const [fill, icons] = [{}, {}]
-                    const apart = () => request('POST', 'bundles/pack', {token: t, json: {files: [...new Set(sent.map(f => f.id))], fill, icons}})
+                    const settings = plan.settings ? fs.readFileSync(plan.settings, 'utf8') : ''
+                    const apart = () => request('POST', 'elements', {token: t, json: {files: [...new Set(sent.map(f => f.id))], fill, icons, settings}})
                     pack = await apart()
                     for (const m of given ? [] : pack.missing.filter(m => m.maybe.length)) {
                         const picked = await window.showQuickPick([
@@ -868,10 +870,17 @@ function registerWarRaft(context, pickManifest, binary, games) {
                     if (Object.keys({...fill, ...icons}).length) pack = await apart()
                     for (const m of pack.missing) log(`   missing: ${m.name} (${m.elements.map(n => pack.elements[n].name).join(', ')})`)
                 }
-                const post = async (title, files, bundles) => {
+                const post = async (title, files, settings) => {
+                    // What names don't say: a file of the post.
+                    if (settings) {
+                        const file = path.join(folder, 'settings.bni')
+                        fs.writeFileSync(file, settings)
+                        files = [await request('POST', 'files', {token: t, file, headers: {'X-Name': 'settings.bni'}}), ...files]
+                        log(`   settings.bni: ${files[0].id}`)
+                    }
                     // Its kind: the site's Models, Textures.
                     const kind = models.length ? 'model' : 'texture'
-                    const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${files.slice(0, POST_FILES).map(f => f.id).join(' ')}</files>`, ...bundles, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
+                    const head = [`<title>${title.trim()}</title>`, `<${kind}></${kind}>`, `<files>${files.slice(0, POST_FILES).map(f => f.id).join(' ')}</files>`, gamepath.trim() && `<gamepath>${gamepath.trim()}</gamepath>`].filter(Boolean).join('\n')
                     const {id} = await request('POST', 'posts', {token: t, json: {text: text.trim() ? `${head}\n\n${text.trim()}` : head}})
                     log(`   the post ${site()}/post/${id}`)
                     return id
@@ -882,11 +891,11 @@ function registerWarRaft(context, pickManifest, binary, games) {
                         p.report({message: `post ${n + 1}/${pack.elements.length} ${e.name}`})
                         const keys = new Set([e.model, e.portrait, e.icon, ...e.textures.map(x => x.key)])
                         // Alone in its post: the title is its name.
-                        posts.push(await post(e.name, mine.filter(f => keys.has(f.asset)), [e.text.replace(/^name = .*\n/m, '')]))
+                        posts.push(await post(e.name, mine.filter(f => keys.has(f.asset)), e.settings))
                     }
                     if (pack.unused.length) log(`   in no post (no model uses them): ${pack.unused.map(x => x.name).join(', ')}`)
                 } else {
-                    posts.push(await post(title, mine, pack?.elements.map(e => e.text) ?? []))
+                    posts.push(await post(title, mine, pack?.settings))
                 }
                 const open = each ? `${site()}/files` : `${site()}/post/${posts[0]}`
                 window.showInformationMessage(`WC3: ${what} published on WarRaft.`, 'Open').then(o => {

@@ -14,8 +14,9 @@ the models and textures picked: a model's portrait beside it and every file
 they name, the game's too, found through the project's layers (in no project
 the game known), else beside it, uploaded first (`asset_upload.rs`). Which
 the site has and which are the game's it says itself, by their pixels. The
-site takes the models apart into `<bundle>`s (`bundles/pack`); several
-models: a post each, or one.
+site takes the models apart (`POST /api/elements`); what names don't tell
+(a picked icon) goes in the post's `settings.bni` (one among the files is
+taken: website-rs README "Elements"); several models: a post each, or one.
 
 ## Assets in a map
 

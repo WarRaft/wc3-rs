@@ -7,7 +7,8 @@
 //! site has already, the site says by what's in them (its hashes, made
 //! there; nothing of that is worked out here). Each is uploaded before
 //! what names it, and the model names them by what the site gives back
-//! (`X-Asset-Files`).
+//! (`X-Asset-Files`). A `settings.bni` among them says what file names
+//! don't (website-rs README "Elements"): the post's own file, no asset.
 //!
 //! Left as written: what a Reforged install's storage gives (DDS: a
 //! classic model can't name one, and its path is 1.26a's too).
@@ -129,7 +130,7 @@ fn under(folder: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for p in here {
         if p.is_dir() {
             under(&p, out)?;
-        } else if is_asset(&p) {
+        } else if is_asset(&p) || is_settings(&p) {
             out.push(p);
         }
     }
@@ -144,6 +145,10 @@ fn is_model(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mdx", "mdl"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+fn is_settings(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("settings.bni"))
+}
+
 /// The portrait beside a model (`X_Portrait.mdx` of `X.mdx`), as the game finds it.
 fn portrait(model: &Path) -> Option<PathBuf> {
     let want = format!("{}_portrait", model.file_stem()?.to_str()?.to_lowercase());
@@ -156,7 +161,7 @@ fn portrait(model: &Path) -> Option<PathBuf> {
 /// model's portrait beside it with it, in the order to upload them
 /// (what's named before what names it): `{items: [{file, name, named:
 /// {path: index}, asked}], left: [paths left as written], missing:
-/// [paths found nowhere]}`; files out of an archive written to `out`.
+/// [paths found nowhere], settings: the settings.bni of them or null}`; files out of an archive written to `out`.
 /// `asked`: of `files` (or such a portrait), not only named by one.
 /// `game`: the game's folder for a file in no project.
 pub fn plan(files: &[PathBuf], out: &Path, game: Option<&Path>) -> Result<Value, String> {
@@ -166,11 +171,15 @@ pub fn plan(files: &[PathBuf], out: &Path, game: Option<&Path>) -> Result<Value,
             under(f, &mut asked)?;
         } else if !f.is_file() {
             return Err(format!("{}: no such file", f.display()));
-        } else if !is_asset(f) {
-            return Err(format!("{}: not a model (.mdx .mdl) or a texture (.blp .tga .dds)", f.display()));
+        } else if !is_asset(f) && !is_settings(f) {
+            return Err(format!("{}: not a model (.mdx .mdl), a texture (.blp .tga .dds) or their settings.bni", f.display()));
         } else {
             asked.push(f.clone());
         }
+    }
+    let (settings, mut asked): (Vec<PathBuf>, Vec<PathBuf>) = asked.into_iter().partition(|f| is_settings(f));
+    if let [a, b, ..] = &settings[..] {
+        return Err(format!("{} and {}: one settings.bni", a.display(), b.display()));
     }
     let portraits: Vec<PathBuf> = asked.iter().filter(|f| is_model(f)).filter_map(|f| portrait(f)).collect();
     asked.extend(portraits);
@@ -197,6 +206,7 @@ pub fn plan(files: &[PathBuf], out: &Path, game: Option<&Path>) -> Result<Value,
         "items": g.items.iter().enumerate().map(|(n, i)| json!({"file": i.file, "name": i.name, "asked": given.contains(&n), "named": i.named.iter().map(|(p, n)| (p.clone(), json!(n))).collect::<serde_json::Map<_, _>>()})).collect::<Vec<_>>(),
         "left": g.left,
         "missing": g.missing,
+        "settings": settings.first(),
     }))
 }
 
