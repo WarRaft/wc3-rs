@@ -528,6 +528,9 @@ fn jass_vm_builds_the_program_for_wc3_runs_vm() {
     let common = b"type agent extends handle
 type trigger extends agent
 type event extends agent
+type unit extends agent
+type group extends agent
+type itemtype extends handle
 type mapcontrol extends handle
 type placement extends handle
 type camerafield extends handle
@@ -541,6 +544,7 @@ globals
     constant integer CAMERA_MARGIN_BOTTOM = 3
 endglobals
 native ConvertPlacement takes integer i returns placement
+native ConvertItemType takes integer i returns itemtype
 native I2S takes integer i returns string
 native SetMapName takes string name returns nothing
 native SetMapDescription takes string description returns nothing
