@@ -2228,7 +2228,8 @@ impl Workspace {
             return names;
         }
         let stamp = (stamp, types.cloned());
-        let read = |n: &str| if folder { std::fs::read(dir.join(n)).ok() } else { crate::map::bytes(&dir.join(n)) };
+        // (These need nothing of the game's to read a text form.)
+        let read = |n: &str| if folder { crate::text_form::read(&dir.join(n), &Default::default())?.ok() } else { crate::map::bytes(&dir.join(n)) };
         let info = read("war3map.w3i").and_then(|b| w3i_rs::parse(&b).ok());
         let regions = read("war3map.w3r").and_then(|b| w3r_rs::parse(&b).ok());
         let layout = w3c_rs::Layout::from_w3i_version(info.as_ref().map_or(25, |i| i.version));

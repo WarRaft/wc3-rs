@@ -1409,9 +1409,8 @@ fn write(project: &Project, files: &Files, base: Option<&Path>, made: &[(String,
             From::Disk(p) => std::fs::read(p).map_err(|e| format!("{}: {e}", p.display())),
             From::Text(p) => {
                 let name = p.to_string_lossy();
-                let kind = crate::text_form::kind_of(&name).ok_or_else(|| format!("{name}: has no text form"))?;
                 let text = std::fs::read(p).map_err(|e| format!("{name}: {e}"))?;
-                crate::text_form::to_bytes(&name, &text, &game.object_metadata(kind))
+                crate::text_form::to_bytes(&name, &text, game)
             }
             From::Archive(i, name) => archives[i].read_file(name).map_err(|e| format!("{}\\{name}: {e}", project.roots[*i].display())),
         }

@@ -1,24 +1,55 @@
 //! A map's binary kept on disk as its text, for version control (docs/
 //! map-files.md, "Text forms on disk"): `war3map.w3u.bni` is
-//! `war3map.w3u`. The one home of it: the name, the text read as the
-//! game's file ([`crate::game::Game`]'s layers, so the build, the editor
-//! and the checks have it by the binary's name), written with only the
-//! lines that change ([`updated`]), converted ([`convert`], a file or a
-//! folder, by the person's command alone). Object data so far. What a
+//! `war3map.w3u`. The one home of it: which files have one ([`Form`]), the
+//! name, the text read as the game's file ([`crate::game::Game`]'s layers,
+//! so the build, the editor and the checks have it by the binary's name),
+//! written with only the lines that change ([`updated`]), converted
+//! ([`convert`], a file or a folder, by the person's command alone). What a
 //! text gives back is the same file, byte for byte.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use w3abdhqtu_rs::{Kind, Metadata};
+use w3abdhqtu_rs::Kind;
 
+use crate::game::Game;
 use crate::objects::{TO_BYTES, TO_TEXT};
 
 const SUFFIX: &str = ".bni";
 
+/// A kind of file with a text form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Objects(Kind),
+    Info,
+    Regions,
+    Cameras,
+    Sounds,
+    Imports,
+    Ai,
+}
+
+/// The kinds but the object data's ([`Kind::ALL`]), by extension.
+const OTHERS: [(&str, Form); 6] = [("w3i", Form::Info), ("w3r", Form::Regions), ("w3c", Form::Cameras), ("w3s", Form::Sounds), ("imp", Form::Imports), ("wai", Form::Ai)];
+
+/// The extensions of the binaries that have a text form.
+fn extensions() -> impl Iterator<Item = &'static str> {
+    Kind::ALL.iter().map(|k| k.extension()).chain(OTHERS.iter().map(|(e, _)| *e))
+}
+
+/// The form of the binary `name`.
+fn form(name: &str) -> Option<Form> {
+    if let Some(kind) = Kind::from_path(name) {
+        return Some(Form::Objects(kind));
+    }
+    let ext = name.rsplit(['.', '/', '\\']).next()?;
+    name.len().checked_sub(ext.len() + 1).filter(|i| name.as_bytes()[*i] == b'.')?;
+    OTHERS.iter().find(|(e, _)| ext.eq_ignore_ascii_case(e)).map(|(_, f)| *f)
+}
+
 /// Has the binary `name` (a file's name or path) a text form on disk?
 pub fn has_form(name: &str) -> bool {
-    Kind::from_path(name).is_some()
+    form(name).is_some()
 }
 
 /// The binary the text form `name` is of (`war3map.w3u.bni`:
@@ -27,6 +58,13 @@ pub fn binary_of(name: &str) -> Option<&str> {
     let at = name.len().checked_sub(SUFFIX.len())?;
     let (binary, end) = (name.get(..at)?, name.get(at..)?);
     (end.eq_ignore_ascii_case(SUFFIX) && has_form(binary)).then_some(binary)
+}
+
+/// The extension of the file `path` is, or is the text form of, in
+/// lowercase.
+pub fn extension(path: &Path) -> String {
+    let name = path.to_string_lossy();
+    Path::new(binary_of(&name).unwrap_or(&name)).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase()
 }
 
 /// The text form on disk to read and write for `path`: itself, or the
@@ -49,27 +87,58 @@ pub fn kind_of(path: &str) -> Option<Kind> {
     Kind::from_path(binary_of(path).unwrap_or(path))
 }
 
-/// The text form `text` (of the file `name`) as the game's file.
-pub fn to_bytes(name: &str, text: &[u8], meta: &Metadata) -> Result<Vec<u8>, String> {
-    if meta.is_empty() {
-        return Err(format!("{name}: its fields are named by the game's tables, and there are none: the project has no [project] game="));
+/// The file `path` on disk as the game's: read, or made of its text form
+/// ([`at`]) by what `game` says (the fields' names, the layout). `None`:
+/// neither is there.
+pub fn read(path: &Path, game: &Game) -> Option<Result<Vec<u8>, String>> {
+    let name = path.to_string_lossy();
+    if let Some(text) = at(&name) {
+        let bytes = std::fs::read(&text).map_err(|e| format!("{}: {e}", text.display()));
+        return Some(bytes.and_then(|b| to_bytes(&text.to_string_lossy(), &b, game)));
     }
+    path.is_file().then(|| std::fs::read(path).map_err(|e| format!("{name}: {e}")))
+}
+
+/// `data` of the file `name` through its format's text form, `op` which
+/// way.
+fn through(op: u8, name: &str, data: &[u8], game: &Game) -> Result<Vec<u8>, String> {
+    match form(binary_of(name).unwrap_or(name)).ok_or_else(|| format!("{name}: has no text form"))? {
+        Form::Objects(kind) => {
+            let meta = game.object_metadata(kind);
+            if meta.is_empty() {
+                return Err(format!("{name}: its fields are named by the game's tables, and there are none: the project has no [project] game="));
+            }
+            crate::objects::convert(op, name, data, &meta)
+        }
+        Form::Info => crate::mapinfo::convert(op, name, data),
+        Form::Regions => crate::regions::convert(op, name, data),
+        Form::Cameras => {
+            let beside = crate::mapinfo::beside(Path::new(name)).or_else(|| game.read("war3map.w3i").map(|(b, _)| b));
+            crate::cameras::convert_as(op, name, data, beside.as_deref().and_then(w3c_rs::Layout::from_w3i).unwrap_or_default())
+        }
+        Form::Sounds => crate::sounds::convert(op, name, data),
+        Form::Imports => crate::imports::text_form(op, name, data),
+        // (How many parameters a function takes: only to read the binary.)
+        Form::Ai if op == TO_TEXT => crate::ai::convert(op, name, data, &crate::names::ai_functions(game)),
+        Form::Ai => crate::ai::convert(op, name, data, &Default::default()),
+    }
+}
+
+/// The text form `text` (of the file `name`) as the game's file.
+pub fn to_bytes(name: &str, text: &[u8], game: &Game) -> Result<Vec<u8>, String> {
     let text = crate::document::decode(text.to_vec());
-    crate::objects::convert(TO_BYTES, name, text.as_bytes(), meta).map_err(|e| {
+    through(TO_BYTES, name, text.as_bytes(), game).map_err(|e| {
         // `Can't save war3map.w3u.bni: line 40: why`: the place as a build says it.
         let at = e.split_once(": line ").and_then(|(_, r)| r.split_once(": ")).filter(|(n, _)| n.parse::<u32>().is_ok());
-        at.map_or(format!("{name}: {e}"), |(line, why)| format!("{name}:{line}: {why}"))
+        at.map_or(if e.starts_with(name) { e.clone() } else { format!("{name}: {e}") }, |(line, why)| format!("{name}:{line}: {why}"))
     })
 }
 
 /// The binary `bytes` (of the file `name`) as its text form, one that
 /// gives the same back; else what differs.
-fn to_text(name: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> {
-    if meta.is_empty() {
-        return Err(format!("{name}: its fields are named by the game's tables, and there are none: the project has no [project] game="));
-    }
-    let text = crate::objects::convert(TO_TEXT, name, bytes, meta)?;
-    let back = to_bytes(name, &text, meta)?;
+fn to_text(name: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
+    let text = through(TO_TEXT, name, bytes, game)?;
+    let back = to_bytes(name, &text, game)?;
     if back != bytes {
         let at = back.iter().zip(bytes).position(|(a, b)| a != b).unwrap_or(back.len().min(bytes.len()));
         return Err(format!("{name}: its text doesn't give the same file back (byte {at}; {} bytes, {} from the text)", bytes.len(), back.len()));
@@ -85,18 +154,32 @@ fn to_text(name: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> 
 /// The text form `old` holding `bytes`: only the lines of what changed
 /// are other, comments and the author's order stay. `old` that doesn't
 /// read is an error: nothing of it is lost by a save.
-pub fn updated(name: &str, old: &str, bytes: &[u8], meta: &Metadata) -> Result<String, String> {
-    let was = to_bytes(name, old.as_bytes(), meta).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
+pub fn updated(name: &str, old: &str, bytes: &[u8], game: &Game) -> Result<String, String> {
+    let was = to_bytes(name, old.as_bytes(), game).map_err(|e| format!("{e} (the text is kept as it is: mend it first)"))?;
     if was == bytes {
         return Ok(old.to_string());
     }
-    let (from, to) = (to_text(name, &was, meta)?, to_text(name, bytes, meta)?);
-    let merged = merge(old, &from, &to);
-    // An order of the objects the lines alone can't tell: as it's made.
-    match to_bytes(name, merged.as_bytes(), meta) {
-        Ok(b) if b == bytes => Ok(merged),
-        _ => Ok(to),
+    let (from, to) = (to_text(name, &was, game)?, to_text(name, bytes, game)?);
+    Ok(closest(old, &from, &to, |t| to_bytes(name, t.as_bytes(), game).is_ok_and(|b| b == bytes)).unwrap_or(to))
+}
+
+/// [`updated`] for an AI file's text `new` written whole (the AI editor's
+/// page): what it changes in `old`; `new` when `old` doesn't read.
+pub fn updated_ai(old: &str, new: &str) -> String {
+    let read = |t: &str| wai_rs::text::from_text(t).ai;
+    let made = |t: &str| wai_rs::text::to_text(&read(t)?).ok();
+    let (Some(from), Some(to)) = (made(old), made(new)) else { return new.to_string() };
+    if from == to {
+        return old.to_string();
     }
+    closest(old, &from, &to, |t| made(t).as_ref() == Some(&to)).unwrap_or_else(|| new.to_string())
+}
+
+/// The closest to the author's `old` that `reads` as `to`: their order of
+/// the sections, else the file's; a changed section's lines one by one,
+/// else its comments and then the lines as they're made.
+fn closest(old: &str, from: &str, to: &str, reads: impl Fn(&str) -> bool) -> Option<String> {
+    [(true, true), (true, false), (false, true), (false, false)].into_iter().map(|(order, lines)| merge(old, from, to, order, lines)).find(|t| reads(t))
 }
 
 /// A section: what's right above its header (comments), the header, its
@@ -105,6 +188,17 @@ struct Block<'a> {
     above: Vec<&'a str>,
     header: &'a str,
     lines: Vec<&'a str>,
+}
+
+impl Block<'_> {
+    /// What it says but its name: its lines with a key.
+    fn says(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().skip(1).copied().filter(|l| key(l).is_some())
+    }
+
+    fn same(&self, other: &Block) -> bool {
+        self.says().eq(other.says())
+    }
 }
 
 fn is_header(line: &str) -> bool {
@@ -126,13 +220,17 @@ fn key(line: &str) -> Option<&str> {
     l.split_once('=').map(|(k, _)| k.trim())
 }
 
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with("//")
+}
+
 fn blocks(text: &str) -> (Vec<&str>, Vec<Block<'_>>) {
     let (mut top, mut out): (Vec<&str>, Vec<Block>) = (Vec::new(), Vec::new());
     for line in text.lines() {
         if is_header(line) {
             let lines = out.last_mut().map_or(&mut top, |b| &mut b.lines);
             // The comments with no line between them and the header are its.
-            let n = lines.iter().rev().take_while(|l| l.trim_start().starts_with("//")).count();
+            let n = lines.iter().rev().take_while(|l| is_comment(l)).count();
             let above = lines.split_off(lines.len() - n);
             out.push(Block { above, header: header(line), lines: vec![line] });
         } else {
@@ -142,90 +240,241 @@ fn blocks(text: &str) -> (Vec<&str>, Vec<Block<'_>>) {
     (top, out)
 }
 
-/// `old` with what's other in `to` than in `from` (both as they're made,
-/// `from` what `old` says).
-fn merge(old: &str, from: &str, to: &str) -> String {
-    let (top, was) = blocks(old);
-    let (from, to) = (blocks(from).1, blocks(to).1);
-    let find = |l: &[Block], h: &str| l.iter().position(|b| b.header == h);
-    let mut out: Vec<String> = top.iter().map(|l| l.to_string()).collect();
-    // The new sections, each after the one it follows.
-    let mut after: HashMap<Option<&str>, Vec<&Block>> = HashMap::new();
-    let mut last = None;
-    for b in &to {
-        match find(&was, b.header) {
-            Some(_) => last = Some(b.header),
-            None => after.entry(last).or_default().push(b),
+/// Which of `b` each of `a` is, among those with its key: the same ones
+/// (`same`) in order, and between them one after another (a changed one).
+fn paired<T>(a: &[T], b: &[T], key: impl Fn(&T) -> &str, same: impl Fn(&T, &T) -> bool) -> Vec<Option<usize>> {
+    let mut out = vec![None; a.len()];
+    let mut theirs: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (j, x) in b.iter().enumerate() {
+        theirs.entry(key(x)).or_default().push(j);
+    }
+    let mut ours: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, x) in a.iter().enumerate() {
+        ours.entry(key(x)).or_default().push(i);
+    }
+    for (k, ours) in ours {
+        let Some(theirs) = theirs.get(k) else { continue };
+        let (mut f, mut t) = (&ours[..], &theirs[..]);
+        let mut tail = Vec::new();
+        while let (Some(i), Some(j)) = (f.first(), t.first())
+            && same(&a[*i], &b[*j])
+        {
+            out[*i] = Some(*j);
+            (f, t) = (&f[1..], &t[1..]);
+        }
+        while let (Some(i), Some(j)) = (f.last(), t.last())
+            && same(&a[*i], &b[*j])
+        {
+            tail.push((*i, *j));
+            (f, t) = (&f[..f.len() - 1], &t[..t.len() - 1]);
+        }
+        // The longest run of the same ones, of the middle that's left (too
+        // much of it to compare: one after another).
+        if f.len() * t.len() > 4_000_000 {
+            for (i, j) in f.iter().zip(t).chain(tail.iter().map(|(i, j)| (i, j))) {
+                out[*i] = Some(*j);
+            }
+            continue;
+        }
+        let mut long = vec![vec![0u32; t.len() + 1]; f.len() + 1];
+        for i in (0..f.len()).rev() {
+            for j in (0..t.len()).rev() {
+                long[i][j] = if same(&a[f[i]], &b[t[j]]) { long[i + 1][j + 1] + 1 } else { long[i + 1][j].max(long[i][j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        let (mut gone, mut new) = (Vec::new(), Vec::new());
+        loop {
+            let (more_f, more_t) = (i < f.len(), j < t.len());
+            let meet = more_f && more_t && same(&a[f[i]], &b[t[j]]);
+            if meet || !(more_f || more_t) {
+                for (x, y) in gone.drain(..).zip(new.drain(..)) {
+                    out[x] = Some(y);
+                }
+                new.clear();
+                if !meet {
+                    break;
+                }
+                out[f[i]] = Some(t[j]);
+                (i, j) = (i + 1, j + 1);
+            } else if more_f && (!more_t || long[i + 1][j] >= long[i][j + 1]) {
+                gone.push(f[i]);
+                i += 1;
+            } else {
+                new.push(t[j]);
+                j += 1;
+            }
+        }
+        for (x, y) in tail {
+            out[x] = Some(y);
         }
     }
-    let new = |out: &mut Vec<String>, h: Option<&str>| {
-        for b in after.get(&h).into_iter().flatten() {
-            if out.last().is_some_and(|l| !l.trim().is_empty()) {
-                out.push(String::new());
-            }
-            out.extend(b.lines.iter().map(|l| l.to_string()));
+    out
+}
+
+/// `old` with what's other in `to` than in `from` (both as they're made,
+/// `from` what `old` says): the sections in `old`'s order (`order`), else
+/// in `to`'s; a changed one's `lines` one by one, else as they're made.
+fn merge(old: &str, from: &str, to: &str, order: bool, lines: bool) -> String {
+    let (top, was) = blocks(old);
+    let (from, to) = (blocks(from).1, blocks(to).1);
+    // Which of `from` each of the author's is: by its name, and one
+    // written another way (`[0x68303030]`) in its turn.
+    let mut made = paired(&was, &from, |b| b.header, |_, _| true);
+    let left: Vec<usize> = (0..from.len()).filter(|j| !made.contains(&Some(*j))).collect();
+    let mut left = left.into_iter();
+    for m in made.iter_mut().filter(|m| m.is_none()) {
+        *m = left.next();
+    }
+    // Which of `to` each of `from` is: one with another name that says the
+    // same is renamed.
+    let mut now = paired(&from, &to, |b| b.header, Block::same);
+    let mut taken = vec![false; to.len()];
+    for j in now.iter().flatten() {
+        taken[*j] = true;
+    }
+    for i in 0..from.len() {
+        if now[i].is_none()
+            && let Some(j) = (0..to.len()).find(|j| !taken[*j] && from[i].says().next().is_some() && from[i].same(&to[*j]))
+        {
+            now[i] = Some(j);
+            taken[j] = true;
+        }
+    }
+    let kept: Vec<Option<(usize, usize)>> = made.iter().map(|m| m.and_then(|f| now[f].map(|t| (f, t)))).collect();
+    let block = |out: &mut Vec<String>, w: usize, f: usize, t: usize| {
+        let (w, f, t) = (&was[w], &from[f], &to[t]);
+        out.extend(w.above.iter().map(|l| l.to_string()));
+        let at = out.len();
+        if f.same(t) {
+            out.extend(w.lines.iter().map(|l| l.to_string()));
+        } else {
+            out.extend(lines.then(|| section(&w.lines, f, t)).flatten().unwrap_or_else(|| {
+                let comments = w.lines.iter().skip(1).filter(|l| is_comment(l));
+                let blank = w.lines.iter().rev().take_while(|l| l.trim().is_empty());
+                [w.lines[0]].iter().chain(comments).map(|l| l.to_string()).chain(t.says().map(String::from)).chain(blank.map(|l| l.to_string())).collect()
+            }));
+        }
+        if f.header != t.header {
+            out[at] = out[at].replacen(w.header, t.header, 1);
         }
     };
-    new(&mut out, None);
-    for b in &was {
-        let Some(t) = find(&to, b.header) else { continue };
-        out.extend(b.above.iter().map(|l| l.to_string()));
-        match find(&from, b.header).map(|f| &from[f]) {
-            Some(f) if f.lines == to[t].lines => out.extend(b.lines.iter().map(|l| l.to_string())),
-            f => out.extend(section(&b.lines, f.map_or(&[], |f| &f.lines), &to[t].lines)),
+    let new = |out: &mut Vec<String>, t: usize| {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
         }
-        new(&mut out, Some(b.header));
+        out.extend(to[t].lines.iter().map(|l| l.to_string()));
+    };
+    let gap = |out: &mut Vec<String>| {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+    };
+    let mut out: Vec<String> = top.iter().map(|l| l.to_string()).collect();
+    let is_new = |t: usize| !kept.iter().flatten().any(|(_, k)| *k == t);
+    if order {
+        // The new sections, each after the one it follows.
+        let mut after: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+        let mut last = None;
+        for t in 0..to.len() {
+            if is_new(t) { after.entry(last).or_default().push(t) } else { last = Some(t) }
+        }
+        let follow = |out: &mut Vec<String>, t: Option<usize>| after.get(&t).into_iter().flatten().for_each(|t| new(out, *t));
+        follow(&mut out, None);
+        let mut added = false;
+        for (w, k) in kept.iter().enumerate() {
+            let Some((f, t)) = *k else { continue };
+            if added {
+                gap(&mut out);
+            }
+            block(&mut out, w, f, t);
+            follow(&mut out, Some(t));
+            added = after.contains_key(&Some(t));
+        }
+    } else {
+        for t in 0..to.len() {
+            match kept.iter().enumerate().find_map(|(w, k)| k.filter(|(_, k)| *k == t).map(|(f, _)| (w, f))) {
+                Some((w, f)) => {
+                    gap(&mut out);
+                    block(&mut out, w, f, t);
+                }
+                None => new(&mut out, t),
+            }
+        }
     }
     let end = if old.contains("\r\n") { "\r\n" } else { "\n" };
     out.join(end) + end
 }
 
-/// A section's lines `old` with what's other in `to` than in `from`.
-fn section(old: &[&str], from: &[&str], to: &[&str]) -> Vec<String> {
-    let value = |lines: &[&str], k: &str| lines.iter().find(|l| key(l) == Some(k)).and_then(|l| l.split_once('=')).map(|(_, v)| v.trim().to_string());
-    // A key written another way (its id for its name) isn't told apart:
-    // the fields as they're made, under the section's comments.
-    let known = old.iter().skip(1).filter_map(|l| key(l)).all(|k| value(from, k).is_some());
-    let comment = |l: &&&str| l.trim_start().starts_with("//");
-    if !known {
-        let mut out = vec![old[0].to_string()];
-        out.extend(old.iter().skip(1).filter(comment).map(|l| l.to_string()));
-        out.extend(to.iter().skip(1).map(|l| l.to_string()));
-        return out;
+/// A line `key=value` as it's made.
+fn field(line: &str) -> (&str, &str) {
+    line.split_once('=').map_or((line.trim(), ""), |(k, v)| (k.trim(), v.trim()))
+}
+
+/// Where the value is in an author's line `key = value // why`.
+fn value_at(line: &str) -> std::ops::Range<usize> {
+    let from = line.find('=').map_or(line.len(), |i| i + 1);
+    let (mut quoted, mut end) = (false, line.len());
+    for (i, c) in line[from..].char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '/' if !quoted && line[from + i..].starts_with("//") => {
+                end = from + i;
+                break;
+            }
+            _ => {}
+        }
     }
-    let mut out: Vec<(Option<&str>, String)> = Vec::new();
+    let text = &line[from..end];
+    let start = from + text.len() - text.trim_start().len();
+    start..start.max(from + text.trim_end().len())
+}
+
+/// A section's lines `old` with what's other in `to` than in `from`.
+/// `None`: a key is written another way than it's made (its id for its
+/// name), so the lines can't be told apart.
+fn section(old: &[&str], from: &Block, to: &Block) -> Option<Vec<String>> {
+    let (from, to): (Vec<&str>, Vec<&str>) = (from.says().collect(), to.says().collect());
+    let now = paired(&from, &to, |l| field(l).0, |a, b| field(a) == field(b));
+    let mine: Vec<&str> = old.iter().skip(1).copied().filter(|l| key(l).is_some()).collect();
+    let made = paired(&mine, &from, |l| key(l).unwrap_or(""), |_, _| true);
+    if made.contains(&None) {
+        return None;
+    }
+    // Each line, and which of `to` it is.
+    let mut out: Vec<(Option<usize>, String)> = Vec::new();
+    let mut made = made.into_iter().flatten();
+    let mut written = vec![false; from.len()];
     for (i, line) in old.iter().enumerate() {
-        let k = if i == 0 { None } else { key(line) };
-        let Some(k) = k else {
+        if i == 0 || key(line).is_none() {
             out.push((None, line.to_string()));
             continue;
-        };
-        let (Some(was), Some(now)) = (value(from, k), value(to, k)) else { continue };
-        if was == now {
-            out.push((Some(k), line.to_string()));
-            continue;
         }
-        // The value alone, with the spaces and the comment about it.
-        let eq = line.find('=').unwrap_or(0) + 1;
-        let text = match line[eq..].find(&was) {
-            Some(at) if !was.is_empty() => format!("{}{now}{}", &line[..eq + at], &line[eq + at + was.len()..]),
-            _ => format!("{}{now}", &line[..eq]),
-        };
-        out.push((Some(k), text));
+        let f = made.next()?;
+        written[f] = true;
+        let Some(t) = now[f] else { continue };
+        let (was, now) = (field(from[f]).1, field(to[t]).1);
+        let mut line = line.to_string();
+        if was != now {
+            line.replace_range(value_at(&line), now);
+        }
+        out.push((Some(t), line));
     }
-    // The new fields, each after the one it follows.
+    // The new fields, each after the one it follows. One the author left
+    // out (its default) stays so while it's that.
+    let default = |t: usize| now.iter().position(|n| *n == Some(t)).is_some_and(|f| !written[f] && field(from[f]).1 == field(to[t]).1);
     let mut at = 0;
-    for line in to.iter().skip(1) {
-        let Some(k) = key(line) else { continue };
-        match out.iter().position(|(o, _)| *o == Some(k)) {
+    for (t, line) in to.iter().enumerate() {
+        match out.iter().position(|(o, _)| *o == Some(t)) {
             Some(i) => at = i,
+            None if default(t) => {}
             None => {
                 at += 1;
-                out.insert(at, (Some(k), line.to_string()));
+                out.insert(at, (Some(t), line.to_string()));
             }
         }
     }
-    out.into_iter().map(|(_, l)| l).collect()
+    Some(out.into_iter().map(|(_, l)| l).collect())
 }
 
 /// What [`convert`] did with a file, or why not.
@@ -241,7 +490,7 @@ pub struct Converted {
 /// (`text`) or back into the game's file, the other form gone once this
 /// one is written and read back. Both there already: an error, unless
 /// `replace` says this one is made of the other over the one there is.
-pub fn convert(path: &Path, text: bool, replace: bool, meta: &mut dyn FnMut(&Path, Kind) -> std::sync::Arc<Metadata>) -> Result<Vec<Converted>, String> {
+pub fn convert(path: &Path, text: bool, replace: bool, game: &Game) -> Result<Vec<Converted>, String> {
     if crate::map::is_map(path) || crate::map::split(path).is_some() {
         return Err(format!("{}: a map's archive holds the game's files alone: make a folder of it first (Convert Map to Folder)", path.display()));
     }
@@ -259,7 +508,7 @@ pub fn convert(path: &Path, text: bool, replace: bool, meta: &mut dyn FnMut(&Pat
     } else {
         let name = path.to_string_lossy();
         if !(if text { has_form(&name) } else { binary_of(&name).is_some() }) {
-            return Err(format!("{}: {}", path.display(), if text { "has no text form (object data has: .w3u .w3t .w3b .w3d .w3a .w3h .w3q)" } else { "isn't a text form (war3map.w3u.bni ...)" }));
+            return Err(format!("{}: {}", path.display(), if text { format!("has no text form (these have: .{})", extensions().collect::<Vec<_>>().join(" .")) } else { "isn't a text form (war3map.w3u.bni ...)".into() }));
         }
         files.push(path.to_path_buf());
     }
@@ -269,22 +518,20 @@ pub fn convert(path: &Path, text: bool, replace: bool, meta: &mut dyn FnMut(&Pat
             let name = from.to_string_lossy().into_owned();
             let to = PathBuf::from(if text { text_of(&name) } else { binary_of(&name).unwrap_or(&name).to_string() });
             let both = to.exists() && !replace;
-            let error = one(&from, &to, text, replace, meta).err();
+            let error = one(&from, &to, text, replace, game).err();
             Converted { from, to, error, both }
         })
         .collect())
 }
 
-fn one(from: &Path, to: &Path, text: bool, replace: bool, meta: &mut dyn FnMut(&Path, Kind) -> std::sync::Arc<Metadata>) -> Result<(), String> {
+fn one(from: &Path, to: &Path, text: bool, replace: bool, game: &Game) -> Result<(), String> {
     if to.exists() && !replace {
         return Err(both(from, to));
     }
-    let kind = kind_of(&from.to_string_lossy()).ok_or("has no text form")?;
-    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = |p: &Path| p.to_string_lossy().into_owned();
     let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let bytes = std::fs::read(from).map_err(|e| said(from, e))?;
-    let meta = meta(from, kind);
-    let made = if text { to_text(&name(from), &bytes, &meta)?.into_bytes() } else { to_bytes(&name(from), &bytes, &meta)? };
+    let made = if text { to_text(&name(from), &bytes, game)?.into_bytes() } else { to_bytes(&name(from), &bytes, game)? };
     write_whole(to, &made)?;
     if std::fs::read(to).map_err(|e| said(to, e))? != made {
         return Err(format!("{}: isn't on disk as it was written; {} stays", to.display(), name(from)));
@@ -330,7 +577,7 @@ pub fn attributes(folder: &Path) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
-    let wanted = std::iter::once(("*.bni".to_string(), "text")).chain(Kind::ALL.iter().map(|k| (format!("*.{}", k.extension()), "binary")));
+    let wanted = std::iter::once(("*.bni".to_string(), "text")).chain(extensions().map(|e| (format!("*.{e}"), "binary")));
     let has = |mask: &str| was.lines().any(|l| l.split_whitespace().next() == Some(mask));
     let lacks: String = wanted.filter(|(m, _)| !has(m)).map(|(m, a)| format!("{m} {a}\n")).collect();
     if lacks.is_empty() {

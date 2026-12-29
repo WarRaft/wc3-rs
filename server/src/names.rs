@@ -544,6 +544,12 @@ pub struct Cache {
     read: HashMap<Lookup, Arc<Names>>,
 }
 
+/// [`Names::ai_functions`] alone, of the files `game` has.
+pub fn ai_functions(game: &crate::game::Game) -> wtg_rs::TriggerData {
+    let read = |n: &str| game.read(n).map(|(b, _)| crate::document::decode(b)).unwrap_or_default();
+    wai_rs::functions(&read("UI\\TriggerData.txt"), &read("UI\\AIEditorData.txt"))
+}
+
 impl Cache {
     /// The names read already of `lookup`'s layers.
     pub fn peek(&self, lookup: &Lookup) -> Option<Arc<Names>> {

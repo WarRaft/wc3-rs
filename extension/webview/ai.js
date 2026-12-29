@@ -46,7 +46,7 @@
         let section = null
         let item = null
         for (const line of text.split(/\r\n|\r|\n/)) {
-            const head = /^\[([^\]]*)\]\s*$/.exec(line.trim())
+            const head = /^\[([^\]]*)\]\s*(?:\/\/.*)?$/.exec(line.trim())
             if (head) {
                 section = head[1]
                 item = {}

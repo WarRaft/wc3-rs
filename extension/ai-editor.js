@@ -13,7 +13,7 @@ const path = require('path')
 const {window, workspace, commands, Uri, Range, WorkspaceEdit} = require('vscode')
 const {kitHead, nonceOf} = require('./webview-kit')
 const {takeDrops} = require('./file-drop')
-const {idOf, textUri, pathOf} = require('./uris')
+const {TEXT_FORM, idOf, fileUri, textUri, pathOf} = require('./uris')
 
 /**
  * @param {import('vscode').ExtensionContext} context
@@ -47,7 +47,7 @@ function registerAiEditor(context, query, QUERY) {
         }
         const file = pathOf(document.uri)
         const target = to ? Uri.file(to) : await window.showSaveDialog({
-            defaultUri: Uri.file(path.join(path.dirname(file), path.basename(file).replace(/\.wai$/i, '') + '.ai')),
+            defaultUri: Uri.file(path.join(path.dirname(file), path.basename(file).replace(/\.wai(\.bni)?$/i, '') + '.ai')),
             filters: {'AI script': ['ai']},
             title: 'Export AI Script',
         })
@@ -75,6 +75,19 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 state.shown = document.getText()
                 webview.postMessage({type: 'text', text: state.shown, file: path.basename(pathOf(document.uri))})
             }
+            const write = async text => {
+                // Kept on disk as its text: what the author has there stays
+                // but for what changed (`text_form::updated_ai`).
+                if (TEXT_FORM.test(document.uri.path)) {
+                    const answer = await query(QUERY.AI_CONDITION, idOf(document), {line: 0, character: 5}, `${document.getText()}\0${text}`)
+                    text = JSON.parse(answer?.text || '{}').text ?? text
+                }
+                state.shown = text
+                if (text === document.getText()) return
+                const edit = new WorkspaceEdit()
+                edit.replace(document.uri, new Range(0, 0, document.lineCount, 0), text)
+                await workspace.applyEdit(edit)
+            }
             const changed = workspace.onDidChangeTextDocument(e => {
                 if (e.document === document && document.getText() !== state.shown) send()
             })
@@ -83,10 +96,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
                 if (msg.type === 'ready') send()
                 else if (msg.type === 'edit' && msg.text !== document.getText()) {
                     // The whole text again: the page writes it as wai-rs does.
-                    state.shown = msg.text
-                    const edit = new WorkspaceEdit()
-                    edit.replace(document.uri, new Range(0, 0, document.lineCount, 0), msg.text)
-                    await workspace.applyEdit(edit)
+                    state.writing = (state.writing ?? Promise.resolve()).then(() => write(msg.text)).catch(e => console.error(e))
                 } else if (msg.type === 'names') {
                     const answer = await query(QUERY.OBJECT_NAMES, idOf(document), {line: 0, character: 0}, msg.ids.join(','))
                     let names = {}
@@ -129,7 +139,7 @@ ${kitHead(webview, context.extensionUri, nonce)}
         }),
         commands.registerCommand('wc3.ai.open', uri => {
             const file = uri instanceof Uri ? uri : window.activeTextEditor?.document.uri
-            if (file) commands.executeCommand('vscode.openWith', textUri(pathOf(file)), 'wc3.ai')
+            if (file) commands.executeCommand('vscode.openWith', TEXT_FORM.test(file.path) ? fileUri(pathOf(file)) : textUri(pathOf(file)), 'wc3.ai')
         }),
     )
     return editors

@@ -55,10 +55,13 @@ const made = file => begun.delete(key(file))
  */
 async function texts(wtg) {
     const info = await workspace.fs.readFile(sibling(fileUri(wtg), 'war3map.w3i')).then(b => Buffer.from(b), () => null)
-    const roc = !!info && info.length >= 4 && info.readUInt32LE(0) < 25
-    const [version, game] = roc ? [4, 1] : [7, 2]
+    // (Or kept as its text.)
+    const kept = info ? null : await workspace.fs.readFile(sibling(fileUri(wtg), 'war3map.w3i.bni')).then(b => Buffer.from(b).toString('utf8'), () => null)
+    const version = info && info.length >= 4 ? info.readUInt32LE(0) : Number(/^\s*version\s*=\s*(\d+)/m.exec(kept ?? '')?.[1] ?? 25)
+    const roc = version < 25
+    const [wtgVersion, game] = roc ? [4, 1] : [7, 2]
     return {
-        [WTG]: `[wtg]\nversion=${version}\ngame=${game}\n\n[category]\nindex=0\nname="Initialization"\n`,
+        [WTG]: `[wtg]\nversion=${wtgVersion}\ngame=${game}\n\n[category]\nindex=0\nname="Initialization"\n`,
         [WCT]: roc ? '// @wct version=0\n' : '// @wct version=1\n// @wct comment ""\n// @wct header\n',
     }
 }

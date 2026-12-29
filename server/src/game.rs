@@ -562,15 +562,23 @@ impl Game {
     fn read_form(&self, name: &str) -> Option<Result<(Vec<u8>, Source), String>> {
         let (text, path) = self.form(name)?;
         let source = Source::File(path.clone());
-        if let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(t, _)| *t == text).map(|(_, m)| m.clone())) {
+        // (Objects' take their time, kept; the others are read anew.)
+        let keep = crate::text_form::kind_of(name).is_some();
+        if keep && let Some(made) = self.forms.lock().ok().and_then(|f| f.made.get(&path).filter(|(t, _)| *t == text).map(|(_, m)| m.clone())) {
             return Some(made.map(|b| (b, source)));
         }
-        let kind = crate::text_form::kind_of(name)?;
-        let made = crate::text_form::to_bytes(&path.to_string_lossy(), &text, &self.object_metadata(kind));
-        if let Ok(mut f) = self.forms.lock() {
+        let made = crate::text_form::to_bytes(&path.to_string_lossy(), &text, self);
+        if keep && let Ok(mut f) = self.forms.lock() {
             f.made.insert(path, (text, made.clone()));
         }
         Some(made.map(|b| (b, source)))
+    }
+
+    /// With `meta` as the metadata of `kind`.
+    #[cfg(test)]
+    pub(crate) fn with_metadata(self, kind: w3abdhqtu_rs::Kind, meta: w3abdhqtu_rs::Metadata) -> Game {
+        self.forms.lock().unwrap().meta.insert(kind, std::sync::Arc::new(meta));
+        self
     }
 
     /// Why `name` can't be read though it's there: its text form's error.

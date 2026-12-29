@@ -664,6 +664,9 @@
         "selector": [
           {
             "filenamePattern": "*.{wai,WAI}"
+          },
+          {
+            "filenamePattern": "*.wai.bni"
           }
         ],
         "priority": "option"
@@ -956,12 +959,12 @@
         },
         {
           "command": "wc3.map.toText",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.w3[abdhqtu]$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(w3[abcdhiqrstu]|imp|wai)$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
           "command": "wc3.map.toBinary",
-          "when": "resourceScheme == file && resourceFilename =~ /\\.w3[abdhqtu]\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
+          "when": "resourceScheme == file && resourceFilename =~ /\\.(w3[abcdhiqrstu]|imp|wai)\\.bni$/i || resourceScheme == file && explorerResourceIsFolder || resourceFilename == wc3.bni",
           "group": "7_modification"
         },
         {
@@ -1465,7 +1468,8 @@
           "Map Info"
         ],
         "extensions": [
-          ".w3i"
+          ".w3i",
+          ".w3i.bni"
         ],
         "icon": {
           "light": "./icons/w3i.svg",
@@ -1507,7 +1511,8 @@
           "Regions"
         ],
         "extensions": [
-          ".w3r"
+          ".w3r",
+          ".w3r.bni"
         ],
         "icon": {
           "light": "./icons/w3r.svg",
@@ -1521,7 +1526,8 @@
           "Sounds"
         ],
         "extensions": [
-          ".w3s"
+          ".w3s",
+          ".w3s.bni"
         ],
         "icon": {
           "light": "./icons/w3s.svg",
@@ -1579,7 +1585,8 @@
           "Cameras"
         ],
         "extensions": [
-          ".w3c"
+          ".w3c",
+          ".w3c.bni"
         ],
         "icon": {
           "light": "./icons/w3c.svg",
@@ -1731,7 +1738,8 @@
           "AI Editor Data"
         ],
         "extensions": [
-          ".wai"
+          ".wai",
+          ".wai.bni"
         ],
         "icon": {
           "light": "./icons/wai.svg",

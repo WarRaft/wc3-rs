@@ -28,11 +28,7 @@ pub fn is_custom_text_file(path: &Path) -> bool {
 /// Lua when the map's `war3map.w3i` next to it (on disk or in the same
 /// map) says so (`script=1`, since 1.31), JASS otherwise.
 pub fn script(path: &Path) -> Script {
-    let Some(w3i) = path.parent().map(|p| p.join("war3map.w3i")) else {
-        return Script::Jass;
-    };
-    let bytes = if w3i.is_file() { std::fs::read(&w3i).ok() } else { crate::map::bytes(&w3i) };
-    match bytes.and_then(|b| w3i_rs::parse(&b).ok()) {
+    match crate::mapinfo::beside(path).and_then(|b| w3i_rs::parse(&b).ok()) {
         Some(info) if info.script == 1 => Script::Lua,
         _ => Script::Jass,
     }

@@ -22,9 +22,7 @@ pub fn is_placement_file(path: &Path) -> bool {
 /// The layout the map's `war3map.w3i` beside `path` says (on disk, or in
 /// the same map); `None` without one.
 pub fn layout(path: &Path) -> Option<Layout> {
-    let w3i = path.parent()?.join("war3map.w3i");
-    let bytes = if w3i.is_file() { std::fs::read(&w3i).ok() } else { crate::map::bytes(&w3i) };
-    bytes.as_deref().and_then(Layout::from_w3i)
+    crate::mapinfo::beside(path).as_deref().and_then(Layout::from_w3i)
 }
 
 /// The layout for text without a `war3map.w3i`: the one its `skin=`

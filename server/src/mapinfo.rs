@@ -9,9 +9,18 @@ use std::path::Path;
 
 use crate::objects::{TO_BYTES, TO_TEXT};
 
-/// Is `path` a map info file, by its extension?
+/// Is `path` a map info file, by its extension (its text
+/// form on disk too)?
 pub fn is_info_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("w3i"))
+    crate::text_form::extension(path) == "w3i"
+}
+
+/// The map's `war3map.w3i` beside `path`, on disk (or its text form) or in
+/// the same map.
+pub fn beside(path: &Path) -> Option<Vec<u8>> {
+    let w3i = path.parent()?.join("war3map.w3i");
+    // (Its text needs nothing of the game's.)
+    crate::text_form::read(&w3i, &Default::default()).and_then(Result::ok).or_else(|| crate::map::bytes(&w3i))
 }
 
 /// Converts for the editor: the bytes of the map info file `name` to its

@@ -10,9 +10,10 @@ use std::path::Path;
 
 use crate::objects::{TO_BYTES, TO_TEXT};
 
-/// Is `path` an AI editor's file, by its extension?
+/// Is `path` an AI editor's file, by its extension (its text
+/// form on disk too)?
 pub fn is_ai_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wai"))
+    crate::text_form::extension(path) == "wai"
 }
 
 /// Converts for the editor: the bytes of `name` to its text form
@@ -63,6 +64,9 @@ pub mod op {
     /// after the first, which is the date World Editor writes in it):
     /// `{"script": "..."}` or `{"error": "..."}`.
     pub const SCRIPT: u32 = 4;
+    /// The whole text written anew, with what the old one had of its
+    /// author's (comments, order) kept.
+    pub const KEEP: u32 = 5;
 }
 
 /// A test as a trigger of one condition, for the trigger editor's
@@ -78,9 +82,15 @@ fn as_trigger(test: &str) -> (String, usize) {
 /// line its path; `triggers::choices`); `op::EDIT` an edit (the second line
 /// the trigger editor's op, the rest its argument: `triggers::edit`),
 /// answered `{"test": "..."}` the test it makes, or `{"error": "..."}`;
-/// `op::CATALOG` the condition functions (`triggers::catalog`).
+/// `op::CATALOG` the condition functions (`triggers::catalog`); `op::KEEP`
+/// the text before the `\0` with what the one after it changes
+/// (`{"text": "..."}`; `text_form::updated_ai`).
 pub fn condition(op: u32, query: &str, names: &crate::names::Names) -> String {
     let js = crate::objects::json_string;
+    if op == op::KEEP {
+        let (old, new) = query.split_once('\0').unwrap_or(("", query));
+        return format!("{{\"text\":{}}}", js(&crate::text_form::updated_ai(old, new)));
+    }
     if op == op::SCRIPT {
         let (date, text) = query.split_once('\n').unwrap_or(("", query));
         let parsed = wai_rs::text::from_text(text);
@@ -160,4 +170,4 @@ fn json_string_at(s: &str) -> Option<String> {
 
 #[cfg(test)]
 #[path = "ai.test.rs"]
-mod tests;
+pub(crate) mod tests;

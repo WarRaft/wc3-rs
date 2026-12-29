@@ -8,9 +8,10 @@ use std::path::Path;
 
 use crate::objects::{TO_BYTES, TO_TEXT};
 
-/// Is `path` a region file, by its extension?
+/// Is `path` a region file, by its extension (its text
+/// form on disk too)?
 pub fn is_region_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("w3r"))
+    crate::text_form::extension(path) == "w3r"
 }
 
 /// Converts for the editor: the bytes of the region file `name` to its

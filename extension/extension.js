@@ -2610,7 +2610,7 @@ function registerObjects(context) {
         languages.registerInlayHintsProvider(selector, hints),
         // Code: a setting below a file's header sets nothing, and says so.
         languages.registerInlayHintsProvider(['jass', 'zinc', 'lua', 'angelscript'].map(language => ({language})), hints),
-        languages.registerColorProvider(['w3r', 'mmp'].map(language => ({language, scheme: OBJECTS_SCHEME})), colors),
+        languages.registerColorProvider(selector.filter(s => ['w3r', 'mmp'].includes(s.language)), colors),
         // Code: a call's arguments its declaration says make a color
         // (`@color red green blue alpha`), written back as many as they were.
         languages.registerColorProvider(['jass', 'wct', 'bni'].map(language => ({language})), {

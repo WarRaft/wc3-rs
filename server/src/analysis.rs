@@ -730,6 +730,9 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // AI files (`.wai`): what they can't save.
     let ai = crate::ai::diagnostics(doc.path.as_deref(), parsed, out.text);
     diags.extend(ai.iter().map(|e| out.error(e)));
+    // The import list kept as its text (`.imp.bni`).
+    let imports = crate::imports::diagnostics(doc.path.as_deref(), parsed);
+    diags.extend(imports.iter().map(|e| out.error(e)));
     // Minimap icons (`.mmp`): what they can't save.
     let icons = crate::minimap::diagnostics(doc.path.as_deref(), parsed);
     diags.extend(icons.iter().map(|e| out.error(e)));
@@ -745,7 +748,9 @@ fn bni(doc: &Document, project: Option<&Project>, objects: Option<&Metadata>, ou
     // `[unit]` per unit, a `[trigger]` per trigger): only a file of the
     // game's own is told about a repeated one.
     let text_form = doc.path.as_deref().is_some_and(|p| {
-        p.extension().is_some_and(|e| !["ini", "txt", "bni", "fdf"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        // (Kept on disk so, `war3map.w3i.bni`; objects' are each once.)
+        let kept = crate::text_form::binary_of(&p.to_string_lossy()).is_some_and(|b| crate::text_form::kind_of(b).is_none());
+        kept || p.extension().is_some_and(|e| !["ini", "txt", "bni", "fdf"].iter().any(|x| e.eq_ignore_ascii_case(x)))
     });
     // A project's `wc3.bni` has a `[build]` per build (its own checks
     // tell them apart by name).

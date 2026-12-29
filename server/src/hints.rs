@@ -40,9 +40,7 @@ const COLORED: [&str; 2] = ["w3r", "mmp"];
 
 /// Does the text form of the file at `path` have colors to pick?
 pub fn has_colors(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| COLORED.iter().any(|t| e.eq_ignore_ascii_case(t)))
+    COLORED.contains(&crate::text_form::extension(path).as_str())
 }
 
 /// The colors of the text form `text` of the file at `path`, for the
@@ -55,7 +53,7 @@ pub fn colors(text: &str, path: &Path) -> String {
 
 /// [`colors`] of a text already read: its lines, its BNI.
 pub fn colors_of(text: &str, lines: &LineIndex, doc: &bni_rs::Document, path: &Path) -> String {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = crate::text_form::extension(path);
     let found = match ext.as_str() {
         "w3r" => w3r_rs::text::colors(&doc),
         "mmp" => mmp_rs::text::colors(&doc),
@@ -73,12 +71,7 @@ pub fn colors_of(text: &str, lines: &LineIndex, doc: &bni_rs::Document, path: &P
 
 /// Does the text form of the file at `path` have hints?
 pub fn has_names(path: &Path) -> bool {
-    let name = path.to_string_lossy();
-    // (Kept on disk as its text: `war3map.w3u.bni`.)
-    Path::new(crate::text_form::binary_of(&name).unwrap_or(&name))
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| TYPES.iter().any(|t| e.eq_ignore_ascii_case(t)))
+    TYPES.contains(&crate::text_form::extension(path).as_str())
 }
 
 /// The value of an item: its one field's text, trimmed.
@@ -232,7 +225,7 @@ pub fn hints(
     first: u32,
     last: u32,
 ) -> String {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = crate::text_form::extension(path);
     // The document's lines and reading, once a version.
     let (text, lines, doc) = (file.text.as_str(), file.lines(), file.bni());
     let range = first as usize + 1..=last as usize + 1;

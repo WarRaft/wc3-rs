@@ -2614,3 +2614,43 @@ fn objects_kept_as_their_text() {
     s.disk_changed(&[file]);
     assert_eq!(hp(&s), Value::Int(900));
 }
+
+/// The map's info and regions kept on disk as their text: edited, saved,
+/// typed in VS Code and broken, as object data's is.
+#[test]
+fn info_and_regions_kept_as_their_text() {
+    let dir = TestDir::new("session-small-forms");
+    dir.write("wc3.bni", b"[map]\nroot=map\n");
+    dir.write("map/war3map.w3e", &testdir::terrain());
+    let info = w3i_rs::text::to_text(&w3i_rs::parse(&testdir::info()).unwrap());
+    let info = info.replacen("[w3i]\n", "// my map\n[w3i]\n", 1);
+    dir.write("map/war3map.w3i.bni", info.as_bytes());
+    let text = "[w3r]\nversion=5\n\n// the gate\n[Gate]\nindex=0\nleft=-64 // west\nright=64\ntop=64\n";
+    dir.write("map/war3map.w3r.bni", text.as_bytes());
+    let (kept, file) = (dir.path().join("map/war3map.w3i.bni"), dir.path().join("map/war3map.w3r.bni"));
+    let mut s = Session::open(dir.path()).unwrap();
+    s.draw();
+    assert_eq!(s.placed.regions.as_ref().unwrap().regions[0].left, -64.0);
+    s.placed.regions.as_mut().unwrap().regions[0].left = -128.0;
+    s.edits.dirty.regions = true;
+    s.info.as_mut().unwrap().author = "Me".into();
+    s.edits.dirty.info = true;
+    save(&mut s);
+    let saved = text.replace("-64", "-128");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    let now = std::fs::read_to_string(&kept).unwrap();
+    assert!(now.starts_with("// my map\n[w3i]\n") && now.contains("author=\"Me\""), "{now}");
+    let changed = now.lines().zip(info.lines()).filter(|(a, b)| a != b).count();
+    assert!(changed <= 1 && now.lines().count() == info.lines().count(), "{now}");
+    assert!(!dir.path().join("map/war3map.w3r").exists() && !dir.path().join("map/war3map.w3i").exists());
+    assert!(s.disk_changed(&[file.clone(), kept]).is_empty());
+    let path = s.follow().into_iter().find(|(n, _)| n == "war3map.w3r").unwrap().1;
+    s.text_changed(&path, &saved.replace("-128", "-256"));
+    assert_eq!(s.placed.regions.as_ref().unwrap().regions[0].left, -256.0);
+    s.text_closed(&path);
+    s.edits.dirty = Default::default();
+    std::fs::write(&file, saved.replace("left=", "<<<<<<< HEAD\nleft=")).unwrap();
+    let msgs = s.disk_changed(&[file]);
+    assert!(matches!(&msgs[..], [ServerMsg::State(m)] if m.message.contains("war3map.w3r.bni:")), "{msgs:?}");
+    assert_eq!(s.placed.regions.as_ref().unwrap().regions[0].left, -256.0);
+}

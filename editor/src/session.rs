@@ -1801,9 +1801,6 @@ impl Session {
             let h = hash(&bytes);
             match self.write_file(&name, bytes) {
                 Ok(to) => {
-                    // (Kept as its text: as that reads back.)
-                    let text = wc3_server::text_form::binary_of(&to.to_string_lossy()).is_some();
-                    let h = if text { self.game.read(&name).map_or(h, |(b, _)| hash(&b)) } else { h };
                     if let Some(piece) = Self::PIECES.iter().find(|p| **p == name) {
                         self.disk.insert(piece, Some(h));
                     }
@@ -1898,9 +1895,9 @@ impl Session {
         match source {
             Some(wc3_server::game::Source::File(file)) if roots.iter().any(|r| project::normalize(&file).starts_with(r)) => {
                 // Kept as its text: that written, only its lines that change.
-                if let (Some(_), Some(kind)) = (wc3_server::text_form::binary_of(&file.to_string_lossy()), crate::objdata::kind_of(name)) {
+                if wc3_server::text_form::binary_of(&file.to_string_lossy()).is_some() {
                     let old = std::fs::read(&file).map(wc3_server::document::decode).map_err(|e| format!("{}: {e}", file.display()))?;
-                    let text = wc3_server::text_form::updated(&file.to_string_lossy(), &old, &bytes, &self.game.object_metadata(kind))?;
+                    let text = wc3_server::text_form::updated(&file.to_string_lossy(), &old, &bytes, &self.game)?;
                     if text != old {
                         wc3_server::text_form::write_whole(&file, text.as_bytes())?;
                     }
@@ -2218,6 +2215,12 @@ impl Session {
     /// the layout `war3map.w3i` beside it says).
     fn piece_text(&mut self, name: &'static str, path: &str) -> Option<String> {
         let bytes = self.piece_bytes(name)?;
+        if wc3_server::text_form::binary_of(path).is_some() {
+            // Kept as its text: the author's, with what's changed.
+            let open = self.docs.get(name).filter(|(p, _)| p.eq_ignore_ascii_case(path)).map(|(_, t)| t.clone());
+            let old = open.or_else(|| std::fs::read(path).ok().map(wc3_server::document::decode))?;
+            return wc3_server::text_form::updated(path, &old, &bytes, &self.game).ok();
+        }
         let text = if name == "war3map.wts" {
             // The file is its own text form (without its byte order mark).
             return self.placed.strings.as_ref().map(|(t, _)| t.clone());
@@ -2226,12 +2229,6 @@ impl Session {
             return self.placed.books[book.index()].clone();
         } else if let Some(kind) = crate::objdata::kind_of(name) {
             self.object_tables.load(&self.game, kind);
-            if wc3_server::text_form::binary_of(path).is_some() {
-                // Kept as its text: the author's, with what's changed.
-                let open = self.docs.get(name).filter(|(p, _)| p.eq_ignore_ascii_case(path)).map(|(_, t)| t.clone());
-                let old = open.or_else(|| std::fs::read(path).ok().map(wc3_server::document::decode))?;
-                return wc3_server::text_form::updated(path, &old, &bytes, &self.object_tables.meta[&kind]).ok();
-            }
             wc3_server::objects::convert(wc3_server::objects::TO_TEXT, path, &bytes, &self.object_tables.meta[&kind])
         } else if name == "war3map.w3r" {
             wc3_server::regions::convert(wc3_server::objects::TO_TEXT, path, &bytes)
