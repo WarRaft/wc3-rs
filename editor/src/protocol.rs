@@ -29,7 +29,7 @@
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
 //! | 7 | `Save` | the files changed written where they came from; answered by `State` (where, or why not) |
-//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` how it meets what's there (`pathing::Meet`: 0 as World Editor, 1 Shift held, 2 not asked), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), its brush (`spread::Spread`: `u8` size, `u8` 0 circle, 1 square; doodads' and destructables'), the ray; answered by `Objects` (new models), `Instances`, `State` |
+//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` how it meets what's there (`pathing::Meet`: 0 as World Editor, 1 Shift held, 2 not asked), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), its brush (`spread::Spread`: `u8` size, its shape as `Brush`'s; doodads' and destructables'), the ray; answered by `Objects` (new models), `Instances`, `State` |
 //! | 9 | `Move` | a thing moved where a ray meets the ground: `u8` a drag's first, `u8` file (0 `war3map.doo`, 1 `war3mapUnits.doo`), `u32` index, the ray; answered the same |
 //! | 10 | `Rotate` | `u8` file, `u32` index, `f32` radians; answered the same |
 //! | 11 | `Delete` | `u8` file, `u32` index; answered the same |
@@ -865,6 +865,28 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
 }
 
 /// A [`Pose`](crate::placed::Pose) read and written, as `Pick` has it.
+/// A brush's shape: `u8` which, a drawn one's cells: `u8` n, n × n bytes
+/// (rows from the south; n 0: none).
+fn shape(r: &mut Reader) -> Result<(crate::edit::Shape, Vec<u8>), DecodeError> {
+    let shape = crate::edit::Shape::from_byte(r.u8()?);
+    let n = (r.u8()? as usize).min(crate::edit::MASK_MAX);
+    Ok((shape, (0..n * n).map(|_| r.u8()).collect::<Result<_, _>>()?))
+}
+
+fn shape_out(w: &mut Writer, shape: crate::edit::Shape, mask: &[u8]) {
+    w.u8(shape as u8);
+    let n = (mask.len() as f64).sqrt() as usize;
+    w.u8(n as u8);
+    mask.iter().take(n * n).for_each(|b| w.u8(*b));
+}
+
+/// The placing brush: `u8` size, its shape.
+fn spread(r: &mut Reader) -> Result<crate::spread::Spread, DecodeError> {
+    let size = (r.u8()? as u32).clamp(1, crate::spread::MOST);
+    let (shape, mask) = shape(r)?;
+    Ok(crate::spread::Spread { size, shape, mask })
+}
+
 fn pose(r: &mut Reader) -> Result<crate::placed::Pose, DecodeError> {
     let (time, still) = (r.f32()?, r.u8()? != 0);
     let mut v = || Ok::<_, DecodeError>([r.f32()?, r.f32()?, r.f32()?]);
@@ -928,10 +950,7 @@ impl ClientMsg {
                 let variation = r.u32()? as i32;
                 let pull = r.u8()? != 0;
                 let again = r.u8()? != 0;
-                let shape = crate::edit::Shape::from_byte(r.u8()?);
-                // A drawn shape's cells: `u8` n, n × n bytes (rows from the south).
-                let n = (r.u8()? as usize).min(crate::edit::MASK_MAX);
-                let mask = (0..n * n).map(|_| r.u8()).collect::<Result<Vec<_>, _>>()?;
+                let (shape, mask) = shape(&mut r)?;
                 let texture = parser_rs::bin::Rawcode::parse(&texture);
                 Some(ClientMsg::Brush { start, origin, dir, brush: crate::edit::Brush { tool, size, strength, texture, cliff, flags, variation, pull, again, shape, mask } })
             }
@@ -946,7 +965,7 @@ impl ClientMsg {
                 id: r.string()?,
                 player: r.u32()?,
                 random: r.u8()?,
-                spread: crate::spread::Spread::from_bytes(r.u8()?, r.u8()?),
+                spread: spread(&mut r)?,
                 origin: [r.f32()?, r.f32()?, r.f32()?],
                 dir: [r.f32()?, r.f32()?, r.f32()?],
             }),
@@ -1016,12 +1035,12 @@ impl ClientMsg {
             kind::CONSTANT_SET => Some(ClientMsg::ConstantSet { book: r.u8()?, id: r.string()?, value: r.string()? }),
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?), turn: r.f32()? }),
             kind::COMMAND => Some(ClientMsg::Command { id: r.u32()?, json: r.string()? }),
-            kind::GHOST_ASK => Some(ClientMsg::GhostAsk { kind: r.u8()?, id: r.string()?, player: r.u32()?, spread: crate::spread::Spread::from_bytes(r.u8()?, r.u8()?) }),
+            kind::GHOST_ASK => Some(ClientMsg::GhostAsk { kind: r.u8()?, id: r.string()?, player: r.u32()?, spread: spread(&mut r)? }),
             kind::BRUSH_EDIT => Some(ClientMsg::BrushEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, fields: r.list(|r| Ok((r.string()?, r.string()?)))? }),
             kind::SYMMETRY_EDIT => Some(ClientMsg::SymmetryEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }),
             kind::HISTORY_GO => Some(ClientMsg::HistoryGo { redo: r.u8()? != 0, steps: r.u32()? }),
             kind::GROUP_EDIT => Some(ClientMsg::GroupEdit { op: r.u8()?, group: r.u32()?, name: r.string()?, things: r.things()? }),
-            kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { meet: crate::pathing::Meet::from_byte(r.u8()?), kind: r.u8()?, id: r.string()?, spread: crate::spread::Spread::from_bytes(r.u8()?, r.u8()?), origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
+            kind::PLACE_SPOT => Some(ClientMsg::PlaceSpot { meet: crate::pathing::Meet::from_byte(r.u8()?), kind: r.u8()?, id: r.string()?, spread: spread(&mut r)?, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?] }),
             kind::MAP_NAME_ASK => Some(ClientMsg::MapName { kind: r.string()?, index: r.u32()? as i32, origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], pose: pose(&mut r)? }),
             kind::INFO_ASK => Some(ClientMsg::InfoAsk),
             kind::INFO_SET => Some(ClientMsg::InfoSet { field: r.string()?, value: r.string()? }),
@@ -1072,10 +1091,7 @@ impl ClientMsg {
                 w.u32(brush.variation as u32);
                 w.u8(brush.pull as u8);
                 w.u8(brush.again as u8);
-                w.u8(brush.shape as u8);
-                let n = (brush.mask.len() as f64).sqrt() as usize;
-                w.u8(n as u8);
-                brush.mask.iter().take(n * n).for_each(|b| w.u8(*b));
+                shape_out(&mut w, brush.shape, &brush.mask);
                 kind::BRUSH
             }
             ClientMsg::StrokeEnd => kind::STROKE_END,
@@ -1089,7 +1105,8 @@ impl ClientMsg {
                 w.string(id);
                 w.u32(*player);
                 w.u8(*random);
-                spread.to_bytes().iter().for_each(|b| w.u8(*b));
+                w.u8(spread.size as u8);
+                shape_out(&mut w, spread.shape, &spread.mask);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::PLACE
             }
@@ -1214,7 +1231,8 @@ impl ClientMsg {
                 w.u8(*kind);
                 w.string(id);
                 w.u32(*player);
-                spread.to_bytes().iter().for_each(|b| w.u8(*b));
+                w.u8(spread.size as u8);
+                shape_out(&mut w, spread.shape, &spread.mask);
                 kind::GHOST_ASK
             }
             ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => {
@@ -1242,7 +1260,8 @@ impl ClientMsg {
                 w.u8(*meet as u8);
                 w.u8(*kind);
                 w.string(id);
-                spread.to_bytes().iter().for_each(|b| w.u8(*b));
+                w.u8(spread.size as u8);
+                shape_out(&mut w, spread.shape, &spread.mask);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::PLACE_SPOT
             }

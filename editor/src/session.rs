@@ -1035,7 +1035,7 @@ impl Session {
     /// What the Place tool's type looks like under the mouse: its model
     /// told the page (read now if need be) and an instance of it facing as
     /// one placed would (`Ghost`; model -1: none to draw).
-    pub fn ghost(&mut self, kind: u8, id: &str, player: u32, spread: Spread) -> Vec<ServerMsg> {
+    pub fn ghost(&mut self, kind: u8, id: &str, player: u32, spread: &Spread) -> Vec<ServerMsg> {
         let k = if kind == 1 { w3abdhqtu_rs::Kind::Destructable } else { w3abdhqtu_rs::Kind::Doodad };
         self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let angle = if kind < 2 { self.facing_of(k, id).at(270f32.to_radians()) } else { 270f32.to_radians() };
@@ -4219,7 +4219,7 @@ impl Session {
     /// each of its spots, every one with its own chances; what has no room
     /// is left out.
     #[allow(clippy::too_many_arguments)]
-    pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, spread: Spread, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
+    pub fn place_step(&mut self, start: bool, meet: crate::pathing::Meet, kind: u8, id: &str, player: u32, random: Random, spread: &Spread, origin: [f32; 3], dir: [f32; 3]) -> Vec<ServerMsg> {
         /// How far apart the spots tried on the way are.
         const STEP: f32 = 32.0;
         let done = |s: &mut Self, why: &str| vec![ServerMsg::State(s.state(why.into()))];
@@ -4246,7 +4246,7 @@ impl Session {
         // The brush: how far apart its things are, where each is.
         let gap = self.spread_gap(k, id, spread);
         let of_brush = spread.spots(gap);
-        let many = of_brush.len() > 1;
+        let many = spread.size > 1 && gap > 0.0;
         let step = if many { STEP.max(gap / 2.0) } else { STEP };
         // Where to try: here, or all the way here.
         let ways: Vec<(f32, f32, Option<f32>)> = match &going {
@@ -4440,7 +4440,7 @@ impl Session {
     /// pathing texture's longer side, else its model's (by the extent its
     /// file says, not scaled); 0 (it's put alone) for a brush of one, what
     /// isn't a doodad or a destructable, and a model without a size.
-    fn spread_gap(&mut self, k: w3abdhqtu_rs::Kind, id: &str, spread: Spread) -> f32 {
+    fn spread_gap(&mut self, k: w3abdhqtu_rs::Kind, id: &str, spread: &Spread) -> f32 {
         use w3abdhqtu_rs::Kind;
         if spread.size <= 1 || !matches!(k, Kind::Doodad | Kind::Destructable) || self.is_special(id) {
             return 0.0;
@@ -4457,7 +4457,7 @@ impl Session {
     /// ground would cover (facing as they're placed without chance; all of a
     /// brush's), and why none can stand there; none for what has no
     /// footprint.
-    pub fn place_spot(&mut self, meet: crate::pathing::Meet, kind: u8, id: &str, spread: Spread, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
+    pub fn place_spot(&mut self, meet: crate::pathing::Meet, kind: u8, id: &str, spread: &Spread, origin: [f32; 3], dir: [f32; 3]) -> crate::protocol::SpotMsg {
         let file = if kind < 2 { 0 } else { 1 };
         let k = crate::placed::PLACED_CODES.get(kind as usize).copied().unwrap_or(w3abdhqtu_rs::Kind::Doodad);
         let mut out = crate::protocol::SpotMsg::default();

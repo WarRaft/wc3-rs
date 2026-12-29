@@ -174,39 +174,10 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
 <div id="brush-window" class="tools brush-window" hidden>
   <div class="tools-head"><b>Brush</b><button type="button" id="brush-save" data-tip="Save brush" data-more="The tool and its settings kept under a name: a button on the strip, its number key"><i class="fa-solid fa-floppy-disk"></i> Save brush</button><button type="button" id="brush-close" class="window-close" data-tip="Close"><i class="fa-solid fa-xmark"></i></button></div>
   <div id="brush-settings" class="terrain-panel">
-    <div id="terrain-sizes" class="pathing-sizes">
-      <button type="button" data-size="1">1</button>
-      <button type="button" data-size="2">2</button>
-      <button type="button" data-size="3">3</button>
-      <button type="button" data-size="5">5</button>
-      <button type="button" data-size="8">8</button>
-      <button type="button" data-size="12">12</button>
-    </div>
-    <div id="terrain-size-row" class="pathing-size-row">
-      <input id="size-num" type="number" min="1" max="32" step="1" aria-label="Brush size">
-      <input id="size" type="range" min="1" max="32" step="1" aria-label="Brush size slider">
-    </div>
-    <div id="pathing-sizes" class="pathing-sizes">
-      <button type="button" data-size="1">1</button>
-      <button type="button" data-size="3">3</button>
-      <button type="button" data-size="5">5</button>
-      <button type="button" data-size="7">7</button>
-      <button type="button" data-size="9">9</button>
-      <button type="button" data-size="11">11</button>
-    </div>
-    <div id="pathing-size-row" class="pathing-size-row">
-      <input id="pathing-size-num" type="number" min="1" max="64" step="1" aria-label="Pathing brush size">
-      <input id="pathing-size" type="range" min="1" max="64" step="1" aria-label="Pathing brush size slider">
-    </div>
-    <div id="place-sizes" class="pathing-sizes place-sizes" data-tip="How many" data-more="World Editor's 1, 2, 3, 5, 8 and those between: rows of the type picked, each its own size from the next">
-      <button type="button" data-size="1">1</button>
-      <button type="button" data-size="2">2</button>
-      <button type="button" data-size="3">3</button>
-      <button type="button" data-size="4">4</button>
-      <button type="button" data-size="5">5</button>
-      <button type="button" data-size="6">6</button>
-      <button type="button" data-size="7">7</button>
-      <button type="button" data-size="8">8</button>
+    <div id="brush-sizes" class="brush-sizes"></div>
+    <div class="brush-size-row">
+      <input id="size-num" type="number" min="1" step="1" aria-label="Brush size">
+      <input id="size" type="range" min="1" step="1" aria-label="Brush size slider">
     </div>
     <div id="brush-shapes" class="pathing-shapes">
       <button type="button" data-shape="circle" data-tip="Circle"><span class="shape-glyph shape-circle"></span></button>
@@ -414,7 +385,7 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <dt>Save brush</dt><dd>The tool and its settings kept under a name (a texture and its size, a cliff type, the pathing's types, a type to place and its player …): a button on the strip</dd>
     <dt><span data-keys="brush.saved1"></span> … <span data-keys="brush.saved9"></span></dt><dd>The brushes saved, in the list's order (↑ ↓ change it)</dd>
     <dt>Kept</dt><dd>In brushes.bni beside wc3.bni (not in the map), at once, no Save; double click a name: rename; the disk: set to what's picked now; bin twice: delete</dd>
-    <dt>The drawn shape (the grid button)</dt><dd>A brush of your own cells: paint them on the grid below (a click or drag; on a painted cell it clears), 1 to 16 across, stretched over the brush's size, every cell laid alike; terrain and pathing both; kept with a brush saved</dd>
+    <dt>The drawn shape (the grid button)</dt><dd>A brush of your own cells: paint them on the grid below (a click or drag; on a painted cell it clears), 1 to 16 across, stretched over the brush's size, every cell laid alike; for the terrain, the pathing, doodads and destructables; kept with a brush saved</dd>
     <dt>A stroke</dt><dd>One undo, however long; laid all along the way the mouse went, however quick; held still, laid again and again (the ground goes on rising, as World Editor's)</dd>
     <dt class="help-part">The view</dt><dd class="help-part"></dd>
     <dt>Right drag</dt><dd>Move the view</dd>

@@ -241,6 +241,17 @@ const EditorProtocol = (() => {
         for (const v of [...pose.right, ...pose.up, ...pose.forward]) w.f32(v)
     }
 
+    /** The shapes a brush has, by their bytes (`edit::Shape`). */
+    const SHAPES = ['circle', 'square', 'diamond', 'mask']
+    /** A brush's shape: which, a drawn one's cells: n, n × n bytes, rows from the south. */
+    function shapeOut(w, {shape, mask}) {
+        const code = Math.max(0, SHAPES.indexOf(shape))
+        w.u8(code)
+        const n = SHAPES[code] === 'mask' ? mask?.n ?? 0 : 0
+        w.u8(n)
+        for (let i = 0; i < n * n; i++) w.u8(mask.cells[i] ? 1 : 0)
+    }
+
     const encode = {
         hello: () => new Writer().frame(KIND.HELLO),
         /** A ray from the camera: origin and direction (cells, layers); `pose`: how things are drawn (`writePose`); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first; `kinds`: the kinds it picks (bits: 1 doodads, 2 destructables, 4 units, 8 items). */
@@ -254,7 +265,7 @@ const EditorProtocol = (() => {
             w.u8(kinds)
             return w.frame(KIND.PICK)
         },
-        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), pull (a cliff's corners around to within two layers), again (a texture at random: where it is already too), shape ('circle' | 'square' | 'diamond')}. */
+        /** A step of a stroke: `brush` {tool, size, strength, texture, cliff, flags, variation (-1 at random), pull (a cliff's corners around to within two layers), again (a texture at random: where it is already too), shape (`SHAPES`), mask}. */
         brush(start, origin, dir, brush) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
@@ -266,12 +277,7 @@ const EditorProtocol = (() => {
             w.u32(brush.variation ?? -1)
             w.u8(brush.pull === false ? 0 : 1)
             w.u8(brush.again ? 1 : 0)
-            const shape = brush.shape === 'mask' ? 3 : brush.shape === 'diamond' ? 2 : brush.shape === 'square' ? 1 : 0
-            w.u8(shape)
-            // A drawn shape's cells: n, n × n bytes, rows from the south.
-            const n = shape === 3 ? brush.mask?.n ?? 0 : 0
-            w.u8(n)
-            for (let i = 0; i < n * n; i++) w.u8(brush.mask.cells[i] ? 1 : 0)
+            shapeOut(w, brush)
             return w.frame(KIND.BRUSH)
         },
         strokeEnd: () => new Writer().frame(KIND.STROKE_END),
@@ -281,9 +287,9 @@ const EditorProtocol = (() => {
         reload: () => new Writer().frame(KIND.RELOAD),
         /**
          * A step of a stroke that places things (`start`: its first; `strokeEnd` ends it; `meet`: how it meets what's there, 0 as World Editor, 1 Shift held, 2 not asked): kind (0 doodad, 1 destructable, 2 unit, 3 item), type id, player, the doodad
-         * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), its brush (`size` 1 to 8, `shape` 0 circle, 1 square), the ray.
+         * palette's random buttons (bit 0 rotation, bits 1-2 the scale: 1 symmetric, 2 Z, 3 XY), its brush {size (1 to 8), shape, mask}, the ray.
          */
-        place(start, meet, kind, id, player, random, [size, shape], origin, dir) {
+        place(start, meet, kind, id, player, random, spread, origin, dir) {
             const w = new Writer()
             w.u8(start ? 1 : 0)
             w.u8(meet)
@@ -291,19 +297,19 @@ const EditorProtocol = (() => {
             w.string(id)
             w.u32(player)
             w.u8(random)
-            w.u8(size)
-            w.u8(shape)
+            w.u8(spread.size)
+            shapeOut(w, spread)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE)
         },
         /** What a thing would cover where the mouse is, as `place` has it: answered by `spot`. */
-        placeSpot(meet, kind, id, [size, shape], origin, dir) {
+        placeSpot(meet, kind, id, spread, origin, dir) {
             const w = new Writer()
             w.u8(meet)
             w.u8(kind)
             w.string(id)
-            w.u8(size)
-            w.u8(shape)
+            w.u8(spread.size)
+            shapeOut(w, spread)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE_SPOT)
         },
@@ -507,13 +513,13 @@ const EditorProtocol = (() => {
             return w.frame(KIND.GROUP_EDIT)
         },
         /** The Place tool's type picked (`kind` 0 doodad, 1 destructable, 2 unit, 3 item): what it looks like asked. */
-        ghostAsk(kind, id, player, [size, shape]) {
+        ghostAsk(kind, id, player, spread) {
             const w = new Writer()
             w.u8(kind)
             w.string(id)
             w.u32(player)
-            w.u8(size)
-            w.u8(shape)
+            w.u8(spread.size)
+            shapeOut(w, spread)
             return w.frame(KIND.GHOST_ASK)
         },
         /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
@@ -898,5 +904,5 @@ const EditorProtocol = (() => {
         }
     }
 
-    return {KIND, TOOLS, encode, decode}
+    return {KIND, TOOLS, SHAPES, encode, decode}
 })()

@@ -534,14 +534,11 @@ button:hover {
     margin-top: 2px;
 }
 
-.pathing-sizes {
+.brush-sizes {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     gap: 2px;
-}
-
-.place-sizes {
-    grid-template-columns: repeat(8, 1fr);
 }
 
 .pathing-panel button, .terrain-panel button {
@@ -660,13 +657,13 @@ button:hover {
     color: var(--vscode-foreground) !important;
 }
 
-.pathing-size-row {
+.brush-size-row {
     display: flex;
     align-items: center;
     gap: 6px;
 }
 
-.pathing-size-row input[type="number"] {
+.brush-size-row input[type="number"] {
     width: 3.4em;
     background: var(--vscode-input-background);
     color: var(--vscode-input-foreground);
@@ -675,7 +672,7 @@ button:hover {
     font: inherit;
 }
 
-.pathing-size-row input[type="range"] {
+.brush-size-row input[type="range"] {
     flex: 1;
     min-width: 0;
     margin: 0;

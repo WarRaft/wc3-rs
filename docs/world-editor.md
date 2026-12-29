@@ -517,12 +517,14 @@ blight, boundary, the pathing; a stroke one undo.
   where it has none, `cliffs::pictures`).
 - **The brush's window** (the button after Select's; `show.brushWindow`; at the
   right, or left of the tools', the map's or the history's while one's open,
-  `showBrushWindow`): size (buttons 1 2 3 5 8 12, a number, a slider; the
-  pathing's own; `−` / `=` too), shape (circle, square, diamond, drawn),
-  strength, Save brush and the brushes saved.
+  `showBrushWindow`): one for the terrain, the pathing and what's
+  placed (`BRUSHES` in `editor.js`: each its own size, buttons, most and step; a
+  new thing laid by a brush is a line there): size (buttons, a number, a slider,
+  `−` / `=`), one shape for all (`edit::Shape`: circle, square, diamond, drawn;
+  commands and tools read it by `Shape::read`), the terrain's strength, Save brush and the brushes saved.
 - **A shape drawn by cells** (`Shape::Mask`, `Brush::mask`): a
   grid of 1 to 16 cells across painted in the brush's window, stretched over the
-  brush's size (the pathing's too); rows from the south, on the wire `u8` n and
+  brush's size (the pathing's, the placing one's too); rows from the south, on the wire `u8` n and
   n × n bytes; its cells laid alike, no falloff (`Brush::reach`); shown on the
   ground by the shader (`u_mask`, a row a `uint`); in `brushes.bni` `mask=` rows,
   the north first, `#` on, `/` between (the `brush` command and `w3e_brush` take
@@ -594,7 +596,8 @@ further than `REACH` shows in the test
   `canPlaceRandScale`.
 - **By a brush** (`spread.rs`, as WE's doodad palette, 0x5218D0): doodads and
   destructables, size n (1 to 8; WE's 1, 2, 3, 5, 8) is 2n - 1 rows of 2n - 1,
-  square, or a circle with every other row half a place aside. Apart: the
+  square, or a circle with every other row half a place aside; a diamond and a
+  drawn shape (ours) the rows' places they reach. Apart: the
   pathing texture's longer side, else the model's extent. Each its own chances
   (variation, facing, scale), what has no room left out (its cells red), a ghost
   each. Size and shape: the brush's window, its keys (-, =, Ctrl+1 …), kept with

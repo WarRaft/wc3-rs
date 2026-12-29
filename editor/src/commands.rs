@@ -201,7 +201,7 @@ fn down(s: &Session, x: f32, y: f32) -> ([f32; 3], [f32; 3]) {
     ([(x - o[0]) / 128.0, (y - o[1]) / 128.0, 1000.0], [0.0, 0.0, -1.0])
 }
 
-/// `place`'s brush: `size`, `shape`; units and items have none.
+/// `place`'s brush: `size`, `shape`, `mask`; units and items have none.
 fn spread(c: &Value, kind: u8) -> Result<Spread, String> {
     let size = num(c, "size").unwrap_or(1.0);
     if size.fract() != 0.0 || !(1.0..=crate::spread::MOST as f32).contains(&size) {
@@ -210,12 +210,8 @@ fn spread(c: &Value, kind: u8) -> Result<Spread, String> {
     if size > 1.0 && kind > 1 {
         return Err("a brush (`size`) places doodads and destructables alone".into());
     }
-    let square = match text(c, "shape").unwrap_or("circle") {
-        "circle" => false,
-        "square" => true,
-        other => return Err(format!("no shape {other} to place by: circle, square")),
-    };
-    Ok(Spread { size: size as u32, square })
+    let (shape, mask) = crate::edit::Shape::read(c)?;
+    Ok(Spread { size: size as u32, shape, mask })
 }
 
 fn meet(c: &Value) -> Result<Meet, String> {
@@ -313,7 +309,7 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
             let before = count(s, file);
             let (origin, dir) = down(s, x, y);
             if k == 0 && s.is_special(id) {
-                msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, spread, origin, dir));
+                msgs.extend(s.place_step(true, meet(c)?, k, id, 0, random, &spread, origin, dir));
                 msgs.extend(s.stroke_end());
                 let changed = s.placed.doodads.as_ref().and_then(|d| d.specials.last()).filter(|p| p.id.to_string() == id).map(|p| (p.x, p.y));
                 return match (refused(msgs), changed) {
@@ -322,12 +318,12 @@ fn one(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value, S
                 };
             }
             let player = num(c, "player").unwrap_or(0.0) as u32;
-            msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, spread, origin, dir));
+            msgs.extend(s.place_step(true, meet(c)?, k, id, player, random, &spread, origin, dir));
             msgs.extend(s.stroke_end());
             if count(s, file) == before {
                 return Err(match refused(msgs) {
                     Some(why) => format!("{id} not placed at ({x}, {y}): {why} (Here: `meet` \"close\" is Shift, \"ignored\" Collisions off.)"),
-                    None => format!("{id} not placed at ({x}, {y}): outside the map"),
+                    None => format!("{id} not placed at ({x}, {y}): outside the map{}", if spread.mask.is_empty() { "" } else { ", or the drawn shape has no cell on at this size" }),
                 });
             }
             // (One: its mirrors aren't said, nor set.)
@@ -560,30 +556,6 @@ fn brushes(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Valu
     Ok(brushes_list(s))
 }
 
-/// A drawn shape (`shape` mask): `mask`'s rows, the north first, `#`
-/// (or `x`, `1`) a cell on; its cells as the editor has them (rows from
-/// the south, square, 16 across at most). A string of rows: split by `/`.
-fn mask_of(c: &Value) -> Result<Vec<u8>, String> {
-    let rows: Vec<String> = match c.get("mask") {
-        None => return Ok(Vec::new()),
-        Some(Value::String(t)) => t.split('/').map(str::to_string).collect(),
-        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string).ok_or("`mask`: rows of text")).collect::<Result<_, _>>()?,
-        Some(_) => return Err("`mask`: rows of text, # a cell on".into()),
-    };
-    let n = rows.len().max(rows.iter().map(|r| r.chars().count()).max().unwrap_or(0));
-    if n == 0 || n > crate::edit::MASK_MAX {
-        return Err(format!("`mask`: 1 to {} cells across, not {n}", crate::edit::MASK_MAX));
-    }
-    let mut cells = vec![0u8; n * n];
-    for (k, row) in rows.iter().enumerate() {
-        let y = n - 1 - k;
-        for (x, ch) in row.chars().enumerate() {
-            cells[y * n + x] = u8::from(matches!(ch, '#' | 'x' | 'X' | '1'));
-        }
-    }
-    Ok(cells)
-}
-
 /// The steps of a stroke led through `points` (the game's units) by a
 /// brush `size` cells across: as the mouse's (`editor.js`, `lead`), one
 /// each quarter of the brush along the way, and one at each point.
@@ -628,6 +600,7 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
         None if tool == Tool::Texture => return Err("`texture` (a tile id of the map's tileset: info's, or the Texture tool's) is missing".into()),
         None => None,
     };
+    let (shape, mask) = Shape::read(c)?;
     let b = Brush {
         tool,
         size: num(c, "size").unwrap_or(4.0),
@@ -639,13 +612,8 @@ fn brush(s: &mut Session, c: &Value, msgs: &mut Vec<ServerMsg>) -> Result<Value,
         // (1 or 0 in brushes.bni.)
         pull: c.get("pull").is_none_or(|v| v.as_bool().unwrap_or(v.as_f64() != Some(0.0))),
         again: c.get("again").is_some_and(|v| v.as_bool().unwrap_or(v.as_f64() == Some(1.0))),
-        shape: match text(c, "shape") {
-            Some("square") => Shape::Square,
-            Some("diamond") => Shape::Diamond,
-            Some("mask") => Shape::Mask,
-            _ => Shape::Circle,
-        },
-        mask: mask_of(c)?,
+        shape,
+        mask,
     };
     let points: Vec<(f32, f32)> = match c.get("points").and_then(Value::as_array) {
         Some(list) => list

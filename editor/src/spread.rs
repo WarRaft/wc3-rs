@@ -4,39 +4,38 @@
 //! of 2n - 1; how far apart is its type's own size: its pathing texture's
 //! longer side, else its model's (`Session::spread_gap`). The circle's every
 //! other row is half a place aside, as bricks are, and only what's within
-//! an ellipse a little over the brush stays. Units, items and special
+//! an ellipse a little over the brush stays; the other shapes take the rows'
+//! places they reach (`edit::Shape::reach`). Units, items and special
 //! doodads are always one.
+
+use crate::edit::Shape;
 
 /// The palette's sizes in World Editor (its table at 0x7EC7E0); any of 1 to
 /// [`MOST`] works.
 pub const MOST: u32 = 8;
 
-/// The palette's `BrushSizes` and `BrushShapes`: 1 (either shape) is one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The palette's `BrushSizes` and `BrushShapes`: 1 (of any shape) is one.
+/// The shapes are every brush's (`edit::Shape`): World Editor's palette has
+/// the circle and the square.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Spread {
+    /// 1 to [`MOST`].
     pub size: u32,
-    pub square: bool,
+    pub shape: Shape,
+    /// A drawn shape's cells, as `edit::Brush::mask`.
+    pub mask: Vec<u8>,
 }
 
 impl Default for Spread {
     fn default() -> Spread {
-        Spread { size: 1, square: false }
+        Spread { size: 1, shape: Shape::Circle, mask: Vec::new() }
     }
 }
 
 impl Spread {
-    /// From its bytes: the size, the shape (0 circle, 1 square).
-    pub fn from_bytes(size: u8, shape: u8) -> Spread {
-        Spread { size: (size as u32).clamp(1, MOST), square: shape == 1 }
-    }
-
-    pub fn to_bytes(self) -> [u8; 2] {
-        [self.size as u8, self.square as u8]
-    }
-
     /// Where each stands, from the mouse, `gap` apart; the one under the
     /// mouse first (what the rest has to make room for).
-    pub fn spots(self, gap: f32) -> Vec<(f32, f32)> {
+    pub fn spots(&self, gap: f32) -> Vec<(f32, f32)> {
         if self.size <= 1 || gap <= 0.0 {
             return vec![(0.0, 0.0)];
         }
@@ -48,13 +47,18 @@ impl Spread {
         for column in 0..2 * n - 1 {
             for row in 0..2 * n - 1 {
                 let (mut x, y) = (column as f32 - reach, row as f32 - reach);
-                if !self.square {
+                let within = if self.shape == Shape::Circle {
                     if (row + n) % 2 == 0 {
                         x -= 0.5;
                     }
-                    if (x * x + y * y) / (reach * reach) > most {
-                        continue;
-                    }
+                    (x * x + y * y) / (reach * reach) <= most
+                } else {
+                    // (To the middle of its last row; a drawn one's cells over the whole rows.)
+                    let edge = if self.shape == Shape::Mask { reach + 0.5 } else { reach };
+                    self.shape.reach(&self.mask, x, y, edge).is_some()
+                };
+                if !within {
+                    continue;
                 }
                 out.push((x * gap, y * gap));
             }

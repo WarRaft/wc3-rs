@@ -109,9 +109,12 @@ pub enum Shape {
     Circle = 0,
     Square = 1,
     Diamond = 2,
-    /// Drawn by cells (`Brush::mask`), stretched over its size.
+    /// Drawn by cells (its `mask`), stretched over its size.
     Mask = 3,
 }
+
+/// The shapes' names in commands, tools and `brushes.bni`, by their bytes.
+pub const SHAPES: [&str; 4] = ["circle", "square", "diamond", "mask"];
 
 impl Shape {
     pub fn from_byte(b: u8) -> Shape {
@@ -129,9 +132,58 @@ impl Shape {
             Shape::Circle => (dx * dx + dy * dy).sqrt(),
             Shape::Square => dx.abs().max(dy.abs()),
             Shape::Diamond => dx.abs() + dy.abs(),
-            // (A drawn one's reach is `Brush::reach`'s; as wide as a square.)
+            // (A drawn one's reach is `Shape::reach`'s; as wide as a square.)
             Shape::Mask => dx.abs().max(dy.abs()),
         }
+    }
+
+    /// How far `(dx, dy)` is from the middle if a brush of this shape (`r`
+    /// from its middle to its edge; `mask` its cells, if it's drawn) reaches
+    /// it: a drawn one's cells all as the middle (laid alike), the rest by
+    /// their shape.
+    pub fn reach(self, mask: &[u8], dx: f32, dy: f32, r: f32) -> Option<f32> {
+        if self != Shape::Mask {
+            let d = self.distance(dx, dy);
+            return (d <= r).then_some(d);
+        }
+        let n = (mask.len() as f64).sqrt() as usize;
+        if n == 0 || n * n != mask.len() || dx.abs() > r || dy.abs() > r {
+            return None;
+        }
+        let cell = |v: f32| (((v + r) / (2.0 * r).max(1e-6) * n as f32).floor() as usize).min(n - 1);
+        (mask[cell(dy) * n + cell(dx)] != 0).then_some(0.0)
+    }
+
+    /// A brush's shape as commands and tools give it: `shape` (a circle
+    /// without it), a drawn one's cells from `mask`: its rows, the north
+    /// first, `#` (or `x`, `1`) a cell on, a list or a string split by `/`;
+    /// kept as a brush has them (rows from the south, square, [`MASK_MAX`]
+    /// across at most).
+    pub fn read(c: &serde_json::Value) -> Result<(Shape, Vec<u8>), String> {
+        use serde_json::Value;
+        let name = c.get("shape").and_then(Value::as_str).unwrap_or(SHAPES[0]);
+        let at = SHAPES.iter().position(|s| *s == name).ok_or_else(|| format!("no shape {name}: {}", SHAPES.join(", ")))?;
+        let shape = Shape::from_byte(at as u8);
+        if shape != Shape::Mask {
+            return Ok((shape, Vec::new()));
+        }
+        let rows: Vec<String> = match c.get("mask") {
+            None => return Err("`mask` (the drawn shape's rows) is missing".into()),
+            Some(Value::String(t)) => t.split('/').map(str::to_string).collect(),
+            Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string).ok_or("`mask`: rows of text")).collect::<Result<_, _>>()?,
+            Some(_) => return Err("`mask`: rows of text, # a cell on".into()),
+        };
+        let n = rows.len().max(rows.iter().map(|r| r.chars().count()).max().unwrap_or(0));
+        if n == 0 || n > MASK_MAX {
+            return Err(format!("`mask`: 1 to {MASK_MAX} cells across, not {n}"));
+        }
+        let mut cells = vec![0u8; n * n];
+        for (k, row) in rows.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate() {
+                cells[(n - 1 - k) * n + x] = u8::from(matches!(ch, '#' | 'x' | 'X' | '1'));
+            }
+        }
+        Ok((shape, cells))
     }
 }
 
@@ -177,20 +229,9 @@ impl Brush {
         self.shape.distance(dx, dy)
     }
 
-    /// How far `(dx, dy)` is from the middle if the brush (`r` from its
-    /// middle to its edge) reaches it: a drawn one's cells all as the
-    /// middle (laid alike), the rest by their shape.
+    /// Whether the brush reaches `(dx, dy)`, and how far that is ([`Shape::reach`]).
     pub fn reach(&self, dx: f32, dy: f32, r: f32) -> Option<f32> {
-        if self.shape != Shape::Mask {
-            let d = self.distance(dx, dy);
-            return (d <= r).then_some(d);
-        }
-        let n = (self.mask.len() as f64).sqrt() as usize;
-        if n == 0 || n * n != self.mask.len() || dx.abs() > r || dy.abs() > r {
-            return None;
-        }
-        let cell = |v: f32| (((v + r) / (2.0 * r).max(1e-6) * n as f32).floor() as usize).min(n - 1);
-        (self.mask[cell(dy) * n + cell(dx)] != 0).then_some(0.0)
+        self.shape.reach(&self.mask, dx, dy, r)
     }
 }
 

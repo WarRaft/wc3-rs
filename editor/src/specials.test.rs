@@ -27,7 +27,7 @@ fn session(name: &str) -> (TestDir, Session) {
 const DOWN: [f32; 3] = [0.0, 0.0, -1.0];
 
 fn put(s: &mut Session, x: f32, y: f32) -> String {
-    let msgs = s.place_step(true, Meet::Blocked, 0, "LCc0", 0, Random::default(), Default::default(), [x, y, 10.0], DOWN);
+    let msgs = s.place_step(true, Meet::Blocked, 0, "LCc0", 0, Random::default(), &Default::default(), [x, y, 10.0], DOWN);
     s.stroke_end();
     msgs.iter().rev().find_map(|m| if let ServerMsg::State(st) = m { Some(st.message.clone()) } else { None }).unwrap()
 }

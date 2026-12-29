@@ -221,5 +221,9 @@ fn doodads_placed_by_a_brush_by_command() {
     let error = |s: &mut Session, c: Value| run(s, &c).0[0]["error"].as_str().unwrap().to_string();
     assert!(error(&mut s, brush(json!({"size": 9}))).starts_with("no brush size 9"));
     assert!(error(&mut s, brush(json!({"size": 2, "shape": "star"}))).starts_with("no shape star"));
+    assert!(error(&mut s, brush(json!({"size": 2, "shape": "mask"}))).contains("missing"));
+    assert!(error(&mut s, brush(json!({"size": 2, "shape": "mask", "mask": "..."}))).contains("no cell on"));
+    let drawn = ok(&mut s, brush(json!({"size": 2, "shape": "mask", "mask": "#../.#./..."})))[0].as_array().unwrap().len();
+    assert_eq!(drawn, 2);
     assert!(error(&mut s, json!({"do": "place", "kind": "unit", "id": "hfoo", "x": 0, "y": 0, "size": 2})).contains("alone"));
 }
