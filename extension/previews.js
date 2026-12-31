@@ -50,18 +50,21 @@ async function fetchModel(site, m, dir) {
 
 /**
  * The model drawn in `host`: `{root, gamepath}` the game's of the project
- * at `root`, `{file}` one on disk. Its frames in `to`, named `name`:
+ * at `root`, `{file}` one on disk (`called`: its name, when the file's
+ * isn't it). A portrait (`X_Portrait`, or one of portraits' animations
+ * only) is seen through its own camera. Its frames in `to`, named `name`:
  * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
  * false, error}`).
  */
 async function drawPreview(host, model, {to, name}) {
+    const portrait = /_portrait(\.\w+)?$/i.test(model.gamepath ?? model.called ?? path.basename(model.file))
     const view = model.gamepath ? await host.open(model.root, model.gamepath) : await host.openFile(model.file)
     try {
         // Drawn once its model came (a few tries while it loads).
         for (let i = 0; i < 40; i++) {
             await new Promise(r => setTimeout(r, i ? 500 : 800))
             const r = await commands.executeCommand('wc3.model.frames', {
-                uri: view.document.uri.toString(), square: SIZE, still: true, to, name,
+                uri: view.document.uri.toString(), square: SIZE, portrait, still: true, to, name,
                 // Farther than the fit: the square found in the view (all of it in it).
                 camera: {zoom: 0.8},
                 show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},

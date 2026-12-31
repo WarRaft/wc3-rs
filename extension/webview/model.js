@@ -382,7 +382,12 @@
         const cam = state.info?.cameras?.[show.camera]
         if (cam) {
             const aspect = state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1)
-            const projection = mat4.perspective(cam.fov / Math.hypot(1, aspect), aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
+            // Its angle is the diagonal's, shared out as an angle. A portrait's
+            // square (`square` below): the angle of the square in the view's
+            // middle, however wide the view.
+            const square = cam.fov / Math.SQRT2
+            const high = !state.portrait ? cam.fov / Math.hypot(1, aspect) : aspect >= 1 ? square : 2 * Math.atan(Math.tan(square / 2) / aspect)
+            const projection = mat4.perspective(high, aspect, Math.max(cam.near, 0.1), Math.max(cam.far, cam.near + 1))
             return mat4.multiply(projection, mat4.lookAt(cam.position, cam.target, [0, 0, 1]))
         }
         const {eye: e} = basis()
@@ -2021,7 +2026,13 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             // A square frame of `square` pixels, in the middle (a script's:
             // a preview): the box, and the scale making it so many.
             if (data.square) {
-                // A square of `square` px round what the model draws over
+                // A portrait is seen through its own camera, as the game
+                // shows it: its backdrop is far wider than what's in it.
+                const cams = state.info?.cameras ?? []
+                const names = (state.info?.sequences ?? []).map(q => q.name)
+                state.portrait = cams.length > 0 && (!!data.portrait || (names.length > 0 && names.every(n => /^portrait/i.test(n))))
+                show.camera = state.portrait ? Math.max(0, cams.findIndex(c => /portrait/i.test(c.name))) : -1
+                // Else a square of `square` px round what the model draws over
                 // its animation (a probe of the whole view, small, first),
                 // a little room about it; nothing found: the view's middle.
                 setFraming(true)
@@ -2029,9 +2040,9 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 const dpr = window.devicePixelRatio || 1
                 Object.assign(frameBox, {x: 0, y: 0, w: 1, h: 1})
                 placeBox()
-                const probe = await captureFrames({fps: 6, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
+                const probe = state.portrait ? {error: 'its camera\'s'} : await captureFrames({fps: 6, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
                 const d = probe.error ? null : drawnBox(probe)
-                let side = Math.min(r.width, r.height) * 0.94
+                let side = Math.min(r.width, r.height) * (state.portrait ? 1 : 0.94)
                 let cx = r.width / 2, cy = r.height / 2
                 if (d) {
                     side = Math.min(Math.max(d.w * r.width, d.h * r.height) * 1.08, Math.min(r.width, r.height))
@@ -2064,7 +2075,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 $('sequences').hidden = !data.sequences
                 sequencesPanel()
             }
-            if (data.camera !== undefined) {
+            if (typeof data.camera === 'number') {
                 show.camera = data.camera
                 $('camera').value = String(show.camera)
                 say()

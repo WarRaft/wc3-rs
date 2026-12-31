@@ -735,7 +735,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const draw = async m => {
             if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath}, {to: dir, name: m.key})
             try {
-                return await drawPreview(host, {file: await fetchModel(site(), m, dir)}, {to: dir, name: m.key})
+                return await drawPreview(host, {file: await fetchModel(site(), m, dir), called: m.name}, {to: dir, name: m.key})
             } finally {
                 fs.rmSync(path.join(dir, m.key), {recursive: true, force: true})
             }
