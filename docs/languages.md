@@ -121,7 +121,7 @@ keys like any other.
 ## AngelScript's checks
 
 `war3map.as` (else `Scripts\war3map.as`; one script run, the order wc3-run
-gives UjAPI's AngelScript.dll) is built by AngelScript's own compiler
+takes, and UjAPI's AngelScript.dll) is built by AngelScript's own compiler
 ([as-cpp](../../as-cpp), 2.40, the same on every system) as its files are edited,
 unsaved text too: problems in each file (rule `as-compiler`). Code:
 `server/src/angelscript.rs`, `as_worker.rs`.

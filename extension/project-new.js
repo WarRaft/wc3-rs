@@ -69,7 +69,7 @@ function manifest(o) {
         .replace('{code}', o.code ? `sources=${edit.value(o.code)}` : '// sources=src')
         .replace('{out}', edit.value(`build/${o.out ?? 'map.w3x'}`))
         .replace('{script}', o.angelscript ? "// AngelScript: a war3map.as in a root is kept as it is; one in [code]\n// sources= is one script with what the build makes (gg_unit_ ... seen in it).\nscript=as\n" : '')
-        .replace('{test}', o.angelscript ? "// The map's script is AngelScript, which only UjAPI runs.\n[test]\nujapi=1" : '// [test]')
+        .replace('{test}', o.angelscript ? "// The map's script is AngelScript, made for UjAPI: run with it (ujapi=0: by\n// wc3-run itself, with its natives in place of UjAPI's).\n[test]\nujapi=1" : '// [test]')
         .replace('{icons}', o.icons ? 'source=icons' : '// source=icons')
 }
 

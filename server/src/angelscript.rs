@@ -23,7 +23,7 @@ pub const RULE: &str = "as-compiler";
 pub const SCRIPTS: [&str; 2] = ["war3map.as", "Scripts\\war3map.as"];
 
 /// The natives' JASS files when `[as] natives=` names none: the game's
-/// (UjAPI has both in `Jass::`).
+/// (and wc3-run's own when it runs the script: `crate::jvm::beside`).
 pub const NATIVES: [&str; 2] = ["Scripts\\common.j", "Scripts\\common.ai"];
 
 /// `#include "AS\\x.as"`'s name in the map (`AS\x.as`).

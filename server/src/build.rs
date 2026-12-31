@@ -222,7 +222,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     // Its author's AngelScript (World Editor makes none), with what it
     // includes. `script=as`: one script with what's made (`joined`), so
     // each sees the other's names; `j`: put in beside war3map.j, and the
-    // game (UjAPI's) runs both. The made `config` and `main` first, then
+    // game (ours, UjAPI's) runs both. The made `config` and `main` first, then
     // the author's.
     let mut own_as: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some((name, bytes)) = own_angelscript(&read) {
@@ -246,10 +246,13 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
         let nothing = (triggers == "none" || (triggers == "war3map.wtg" && trigger_count(&game, &names) == 0)) && code.iter().all(|c| c.name.starts_with("war3map.wtg: "));
         if b.script == Script::AngelScript && nothing && crate::angelscript::Sources::of(project).path(&name).is_none() {
             notes.push(format!("the map's own script ({name}) is kept as it is, with the {} files it includes: a root has it, and the project no triggers nor code ([code] sources= makes it the project's, one with what a build makes)", own_as.len() - 1));
+            // (UjAPI's to run: checked by its natives as it's edited.)
+            let wrong = if project.has_ujapi() { Vec::new() } else { compile_angelscript(project, &own_as, &read) };
             if let Some(text) = project.run_file(&b) {
                 own_as.push(("war3map.bni".into(), text.into_bytes()));
             }
-            let mut errors = derived(project, &b, &files, &mut own_as, &mut notes);
+            let mut errors = wrong;
+            errors.extend(derived(project, &b, &files, &mut own_as, &mut notes));
             errors.extend(assets(&b, &files, &mut own_as, &game, &mut notes)?);
             let written = write(project, &files, base.as_deref(), &own_as, &game, &out, &mut notes).map_err(|e| vec![e])?;
             let lines = parser_rs::lines::lines(&String::from_utf8_lossy(&bytes)).count();
@@ -342,12 +345,18 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
             vec![(wc3_build::bytecode::FILE.into(), p)]
         }
         (None, wc3_build::jass::Script::Jvm) => return Err(if errors.is_empty() { vec!["war3map.jvm isn't made".into()] } else { errors }),
-        _ if own_joined => join_angelscript(&script.text, own_as),
-        _ => vec![(format!("war3map.{}", b.script.extension()), script.text.clone().into_bytes())].into_iter().chain(own_as).collect(),
+        _ if own_joined => {
+            let files = join_angelscript(&script.text, own_as);
+            errors.extend(compile_angelscript(project, &files, &read));
+            files
+        }
+        _ => {
+            if !own_as.is_empty() {
+                errors.extend(compile_angelscript(project, &own_as, &read));
+            }
+            vec![(format!("war3map.{}", b.script.extension()), script.text.clone().into_bytes())].into_iter().chain(own_as).collect()
+        }
     };
-    if own_joined {
-        errors.extend(compile_angelscript(project, &made, &read));
-    }
     // Triggers of `.trg` files: World Editor's files of them too, so the
     // map opens with the triggers it runs.
     made.extend(triggers_back(project, &game, &names, &mut notes));
@@ -436,10 +445,11 @@ fn join_angelscript(text: &str, own: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec
 /// without the natives' files.
 fn compile_angelscript(project: &Project, files: &[(String, Vec<u8>)], read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
     let names: Vec<String> = if project.as_natives.is_empty() { crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect() } else { project.as_natives.clone() };
-    let natives: Vec<(String, String)> = names.iter().filter_map(|n| Some((n.clone(), crate::document::decode(read(n)?)))).collect();
+    let mut natives: Vec<(String, String)> = names.iter().filter_map(|n| Some((n.clone(), crate::document::decode(read(n)?)))).collect();
     if natives.is_empty() {
         return Vec::new();
     }
+    crate::jvm::beside(&mut natives, Some(project));
     let texts: HashMap<String, (String, String)> = files.iter().map(|(n, b)| (n.to_ascii_lowercase(), (n.clone(), crate::document::decode(b.clone())))).collect();
     let Some(script) = texts.get(&files[0].0.to_ascii_lowercase()).cloned() else { return Vec::new() };
     let script_name = script.0.clone();

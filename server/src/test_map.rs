@@ -259,10 +259,8 @@ pub fn launch_with(project: &Project, game: &Path, windows: bool, macos: bool, h
         let mut argv = run.ok_or("no wc3-run in this program (`wc3`, the VS Code extension's, has it): give its path in WC3_RUN")?;
         let ujapi = match project.test.ujapi {
             true => ujapi_mods(project, ujapi_beside(Path::new(&argv[0])).ok_or("[test] ujapi=1: this program has no UjAPI with it (WC3_UJAPI: its folder)")?)?,
-            false => match own_angelscript(project) {
-                Some(name) => return Err(format!("the map's script is AngelScript ({name}), which the game runs only with UjAPI: [test] ujapi=1")),
-                None => Vec::new(),
-            },
+            // (A script of AngelScript is wc3-run's own to run.)
+            false => Vec::new(),
         };
         argv.extend([exe.to_string_lossy().into_owned(), "-loadfile".into(), loaded.clone()]);
         argv.extend(ujapi.into_iter().flat_map(|f| ["-mod".into(), f.to_string_lossy().into_owned()]));

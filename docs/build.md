@@ -66,7 +66,9 @@ only; `vm=0` with it is an error. More in [Our VM](our-vm.md).
 
 ### AngelScript (`as`)
 
-For UjAPI (decided with UjAPI's author, 2026-11-24):
+Run by wc3-run itself, or by UjAPI (`[test] ujapi=1`); the form is UjAPI's
+(decided with its author, 2026-11-24). `Jass::` has wc3-run's own natives
+(Reforged's among them) when UjAPI isn't the project's (`jvm::beside`):
 
 - Natives in `Jass::` (`Jass::CreateUnit`); each `handle` type a global
   type, a `uint`, empty `nil`; `'hfoo'` as in JASS; `integer`, `real`,
@@ -147,7 +149,7 @@ code's.
   Then built by AngelScript's compiler (`compile_angelscript`): a name
   declared by both is the build's error, not a map that says nothing.
 - **`script=j`: two scripts,** `war3map.j` as of any map and the author's
-  `war3map.as`; UjAPI's game runs both `config`s and both `main`s, the
+  `war3map.as`; the game (ours, UjAPI's) runs both `config`s and both `main`s, the
   JASS's first (seen in 1.26a by wc3-run, 2026-12-25). They share the game,
   not their names.
 - **`lua`, `jvm`:** an error.

@@ -200,6 +200,7 @@ name = "as-cpp"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "libm",
 ]
 
 [[package]]
@@ -4546,6 +4547,7 @@ name = "wc3-run"
 version = "0.0.0"
 dependencies = [
  "arboard",
+ "as-cpp",
  "blp",
  "bni-rs",
  "cc",

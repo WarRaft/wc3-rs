@@ -113,8 +113,10 @@ written in `docs/`.
    ([its README](../wc3-run/README.md#plan)), as is the speed of its scripts;
    the language of our own comes after ([our-vm](docs/our-vm.md)).
 
-**Low priority:** AngelScript beyond what its testers need (our VM and host bot
-give what UjAPI gives, inside a sandbox; the user, 2026-12-02); the campaign
+**AngelScript** runs in wc3-run (2026-12-31); next, if wanted, UjAPI's own
+natives by its names.
+
+**Low priority:** the campaign
 editor (the work aims at multiplayer); the minimap picture's and icons' last
 pixels ([world-editor](docs/world-editor.md#left)).
 ## Test data

@@ -1197,7 +1197,9 @@ impl Workspace {
     fn as_natives(&mut self, path: &Path, read: &dyn Fn(&str) -> Option<(String, String)>) -> Vec<(String, String)> {
         let names = self.settings_for(path).map(|p| p.as_natives.clone()).unwrap_or_default();
         let names: Vec<String> = if names.is_empty() { crate::angelscript::NATIVES.iter().map(|n| n.to_string()).collect() } else { names };
-        names.iter().filter_map(|n| read(n)).collect()
+        let mut natives = names.iter().filter_map(|n| read(n)).collect();
+        crate::jvm::beside(&mut natives, self.settings_for(path).as_deref());
+        natives
     }
 
     /// Of the files `ids`, the AngelScript ones whose declared types

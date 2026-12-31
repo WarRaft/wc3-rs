@@ -142,7 +142,7 @@ pub const SECTIONS: &[Section] = &[
         keys: &[
             key("name", Kind::Text, "the default build", "The build's name, unique in the project. Left out: the default build (one at most)."),
             key("out", Kind::File, "build/<name>.w3x", "Where the map is written."),
-            choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (UjAPI's as), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only). Your own `war3map.as` (in the sources or a root) goes in with what it includes: `as` makes one script of it and what's made of the map's files, triggers and JASS (`gg_unit_` seen in it); `j` puts it beside war3map.j (UjAPI runs both). Its config and main run after the made ones."),
+            choice("script", &["j", "lua", "as", "jvm"], "j", "What's in the map's root, war3map.<it>: the game's JASS (j), Lua, AngelScript (as: run by wc3-run, its own natives too, or by UjAPI with `[test] ujapi=1`), or wc3-run's VM's program alone (jvm: no war3map.j; runs on wc3-run only). Your own `war3map.as` (in the sources or a root) goes in with what it includes: `as` makes one script of it and what's made of the map's files, triggers and JASS (`gg_unit_` seen in it); `j` puts it beside war3map.j (both are run). Its config and main run after the made ones."),
             key("keep", Kind::Text, "", "Of what the build makes itself, the roots' own put in the map instead: `war3mapMap.blp` (a minimap drawn by hand), `war3map.mmp`, `war3map.shd` (its shadows); several with commas."),
             key("vm", Kind::Flag, "1", "How wc3-run runs the map's JASS: by its own VM (jass-vm; `war3map.j` compiled as it loads, or `script=jvm`'s program), or `0` by the game's. Built into the map's `war3map.bni`; the original game always runs its own."),
             key("press_key", Kind::Flag, "1", "After loading, the game waits for a key or a click (single player); `0`: wc3-run starts it at once. Built into the map's `war3map.bni`; the original game always waits."),
@@ -261,10 +261,10 @@ pub const LANGUAGES: &[Section] = &[
         name: "as",
         many: false,
         title: "AngelScript",
-        help: "AngelScript (UjAPI's): `.as` files; the map's script (`war3map.as`) checked by AngelScript's own compiler (as-cpp), JASS's natives in `namespace Jass`.",
+        help: "AngelScript: `.as` files; the map's script (`war3map.as`) checked by AngelScript's own compiler (as-cpp), JASS's natives in `namespace Jass`; run by wc3-run, or by UjAPI (`[test] ujapi=1`).",
         keys: &[
             enable("1", "AngelScript read."),
-            many("natives", Kind::Text, "JASS files whose natives and globals are AngelScript's `Jass::` (UjAPI's way), as the map's files (its roots, then the game): `Scripts\\common.j` and `Scripts\\common.ai` left out; UjAPI's natives too: `natives=AS\\Native\\common.j`, `natives=AS\\Native\\UjAPI.j`."),
+            many("natives", Kind::Text, "JASS files whose natives and globals are AngelScript's `Jass::` (UjAPI's way), as the map's files (its roots, then the game): left out: `Scripts\\common.j` and `Scripts\\common.ai`, and wc3-run's own natives when it runs the script (no UjAPI); UjAPI's natives too: `natives=AS\\Native\\common.j`, `natives=AS\\Native\\UjAPI.j`."),
         ],
     },
 ];

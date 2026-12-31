@@ -1,5 +1,5 @@
 //! jvm's declarations for a project that builds for it (`[build]
-//! script=jvm`): what wc3-run gives a map besides the game's `common.j`,
+//! script=jvm`, or `as` when wc3-run's AngelScript runs it, not UjAPI's): what wc3-run gives a map besides the game's `common.j`,
 //! said in wc3-run's `jvm.j` (the one list of it: wc3-run's test holds its
 //! natives to it), so a map's code uses them declaring none. A build puts
 //! them first among its code; the editor reads them as one of the game's
@@ -14,9 +14,21 @@ const JVM_J: &str = include_str!("../../../wc3-run/jvm.j");
 /// The file's name in the project's `.wc3/`.
 pub const FILE: &str = wc3_build::dead_code::JVM_J;
 
-/// Does `project` build for jvm (any of its builds)?
+/// Does `project` build for wc3-run alone (any of its builds)?
 pub fn wanted(project: &crate::project::Project) -> bool {
-    project.builds.iter().any(|b| b.script == wc3_build::jass::Script::Jvm)
+    use wc3_build::jass::Script;
+    project.builds.iter().any(|b| b.script == Script::Jvm || b.script == Script::AngelScript && !project.has_ujapi())
+}
+
+/// AngelScript's natives' files (`natives`: names, texts) with jvm's, when
+/// wc3-run runs `project`'s, not UjAPI (one that names its own, `[as]
+/// natives=`, has those).
+pub fn beside(natives: &mut Vec<(String, String)>, project: Option<&crate::project::Project>) {
+    if project.is_some_and(|p| p.as_natives.is_empty() && !p.has_ujapi()) && !natives.is_empty() {
+        let common = natives.iter().find(|(n, _)| n.to_ascii_lowercase().ends_with("common.j")).map(|(_, t)| t.as_str());
+        let text = script(common);
+        natives.push((FILE.into(), text));
+    }
 }
 
 /// The name a line of `jvm.j` declares, if it declares one.
@@ -54,4 +66,25 @@ pub fn write(root: &Path, text: &str) -> Option<PathBuf> {
         std::fs::write(&p, text).ok()?;
     }
     Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AngelScript has wc3-run's natives, unless UjAPI runs it or the project
+    /// names its own.
+    #[test]
+    fn angelscripts_natives() {
+        let has = |bni: &str| {
+            let project = crate::project::load(Path::new("/p"), bni).0;
+            let mut natives = vec![("Scripts\\common.j".to_string(), "type agent extends handle\n".to_string())];
+            beside(&mut natives, Some(&project));
+            natives.iter().any(|(n, t)| n == FILE && t.contains("native BlzGetUnitArmor "))
+        };
+        assert!(has("[build]\nscript=as\n"));
+        assert!(has("[build]\nscript=j\n"));
+        assert!(!has("[build]\nscript=as\n[test]\nujapi=1\n"));
+        assert!(!has("[build]\nscript=as\n[as]\nnatives=common.j\n"));
+    }
 }

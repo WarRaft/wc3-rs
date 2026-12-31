@@ -178,7 +178,7 @@ uglify=1
 | `[build]` | `press_key` | `1`/`0` (1 by default) | after loading, the game waits for a key or a click (single player); `0`: wc3-run starts it at once; into `war3map.bni`. The original game always waits |
 | `[jass]` `[vjass]` `[zinc]` `[cjass]` `[lua]` `[as]` | `enable`, `strict`, `file`, cJass's features | [Languages](languages.md) | a file's header sets the same keys |
 | `[jass]` | `string_limit`, `concat_limit` | bytes, 0 none | `long-string`: 1023 a literal, 4092 a concatenation (vanilla; UjAPI and Reforged keep more) |
-| `[as]` | `natives` | JASS files | what AngelScript's `Jass::` registers (default `Scripts\common.j`, `common.ai`) |
+| `[as]` | `natives` | JASS files | what AngelScript's `Jass::` registers (default `Scripts\common.j`, `common.ai`, and wc3-run's own natives without UjAPI) |
 | `[lint]` | a rule or group id | `off`, `info`, `warning`, `error` | [Lint](lint.md); set twice: the last |
 | `[fix]` | a fix's name | `1`, `0` (all `1` by default) | [Fixes](lint.md#fixes): what the Fix button makes |
 | `[external]` | a tool's name | program and first arguments, BNI strings (`"wine","tools/ObjectMerger.exe"`; with a `/`: project-relative) | what `//! external NAME` runs ([External tools](#external-tools)) |
@@ -388,8 +388,8 @@ for who plays with no VS Code.
 README: "A mod's DLLs"): its natives (its `common.j` over the game's, in
 the editor too), the game's own VM; with a build of `script=as` or a
 `war3map.as` of the project's its AngelScript module too, which runs the
-map's `war3map.as`. A map whose script is AngelScript needs it: Test Map
-says so.
+map's `war3map.as`. A map whose script is AngelScript runs without it too,
+by wc3-run (its natives in place of UjAPI's).
 
 The files are `extension/ujapi/` (`UjAPI.dll`, `UjAPI.mpq`,
 `Modules/AngelScript.dll`), put in the package by `publish.sh` from
