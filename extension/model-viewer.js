@@ -415,7 +415,7 @@ function registerModelViewer(context, binary, games) {
      * (`views`' by its URI: `wc3.model.frames` draws it); `openFile(file)`:
      * a model on disk so (its textures beside it, the game's from the
      * Game line's); `close(view)`.
-     * `ask({text, detail, button?})`: that shown in place of the progress.
+     * `ask({text, detail, button?, log?})`: that shown in place of the progress.
      * `onUi(f)`: the panel's buttons (`pause`, `stop`, `ask`'s: `ask`);
      * `onClose(f)`.
      */
@@ -497,7 +497,7 @@ button { margin-right: 6px; }
         } else if (d.type === 'to') frames.get(d.id)?.contentWindow?.postMessage(d.msg, '*')
         else if (d.type === 'progress') draw(d)
         else if (d.type === 'ask') {
-            ui.innerHTML = '<h2>' + esc(d.text) + '</h2><p class="dim">' + esc(d.detail) + '</p>' + (d.button ? '<button id="ask">' + esc(d.button) + '</button>' : '')
+            ui.innerHTML = '<h2>' + esc(d.text) + '</h2><p class="dim">' + esc(d.detail) + '</p>' + (d.button ? '<button id="ask">' + esc(d.button) + '</button>' : '') + '<div class="log">' + (d.log ?? []).map(esc).join('\\n') + '</div>'
             const b = document.getElementById('ask')
             if (b) b.onclick = () => vscode.postMessage({type: 'ui', action: 'ask'})
         }

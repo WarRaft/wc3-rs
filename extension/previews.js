@@ -18,19 +18,21 @@
 const fs = require('fs')
 const path = require('path')
 const {commands} = require('vscode')
+const {send} = require('./site-request')
 
 /** A preview's side, px. */
 const SIZE = 256
 
 /**
  * The model `m` (the site's claim: `{key, model, textures: [{path, key,
- * game}]}`) of the site `site` in `dir/<key>/`: its file.
+ * game}]}`) of the site `site` in `dir/<key>/`: its file. `said`: told how
+ * the requests go (site-request.js).
  */
-async function fetchModel(site, m, dir) {
+async function fetchModel(site, m, dir, said) {
     const bytes = async url => {
-        const r = await fetch(new URL(url, site))
-        if (!r.ok) throw new Error(`${url}: ${r.status}`)
-        return Buffer.from(await r.arrayBuffer())
+        const r = await send({method: 'GET', url: String(new URL(url, site)), headers: {'Accept-Encoding': 'identity'}, said})
+        if (r.status !== 200) throw new Error(`${url}: ${r.status}`)
+        return r.body
     }
     const at = path.join(dir, m.key)
     fs.mkdirSync(at, {recursive: true})

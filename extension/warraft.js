@@ -56,13 +56,12 @@
 const {commands, window, workspace, env, Uri, ProgressLocation, WorkspaceEdit, Range, StatusBarAlignment} = require('vscode')
 const crypto = require('crypto')
 const fs = require('fs')
-const http = require('http')
-const https = require('https')
 const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
 const {fetchModel, drawPreview, filesOf} = require('./previews')
+const {send} = require('./site-request')
 const {manifestOf, settingsText, fileFor, textOf, writeSettings, runWc3} = require('./project')
 const {modelUri, pathOf} = require('./uris')
 
@@ -85,8 +84,7 @@ const secretKey = () => `warraft.token:${site()}`
  * @param {{token?: string, json?: unknown, file?: string, headers?: Record<string, string>, progress?: (sent: number, total: number) => void}} [o]
  * @returns {Promise<any>}
  */
-function request(method, route, o = {}) {
-    const url = new URL(`${site()}/api/${route}`)
+async function request(method, route, o = {}) {
     const headers = {'Accept-Encoding': 'identity', Accept: 'application/json', ...o.headers}
     if (o.token) headers.Authorization = `Bearer ${o.token}`
     let body = null
@@ -101,45 +99,28 @@ function request(method, route, o = {}) {
         headers['Content-Type'] = 'application/octet-stream'
         headers['Content-Length'] = String(size)
     }
-    return new Promise((resolve, reject) => {
-        const req = (url.protocol === 'https:' ? https : http).request(url, {method, headers}, res => {
-            const chunks = []
-            res.on('data', d => chunks.push(d))
-            res.on('end', () => {
-                let text
-                try {
-                    const raw = Buffer.concat(chunks)
-                    const enc = (res.headers['content-encoding'] ?? '').toLowerCase()
-                    text = (enc === 'gzip' ? zlib.gunzipSync(raw) : enc === 'br' ? zlib.brotliDecompressSync(raw) : enc === 'deflate' ? zlib.inflateSync(raw) : raw).toString('utf8')
-                } catch (e) {
-                    return reject(new Error(`${method} /api/${route}: ${res.statusCode}, a body not read (${e.message})`))
-                }
-                let v
-                try {
-                    v = JSON.parse(text)
-                } catch (_) {
-                    const start = text.replace(/\s+/g, ' ').trim().slice(0, 120)
-                    return reject(new Error(`${method} /api/${route}: ${res.statusCode} ${res.statusMessage ?? ''}, not JSON${start ? `: "${start}"` : ' (empty)'}`))
-                }
-                if (res.statusCode >= 200 && res.statusCode < 300) resolve(v)
-                else reject(new Error(v?.error ?? `${res.statusCode} ${res.statusMessage}`))
-            })
-        })
-        req.on('error', reject)
-        if (o.file) {
-            let sent = 0
-            const stream = fs.createReadStream(o.file)
-            stream.on('data', d => {
-                sent += d.length
-                o.progress?.(sent, size)
-            })
-            stream.on('error', e => req.destroy(e))
-            stream.pipe(req)
-        } else {
-            req.end(body ?? undefined)
-        }
-    })
+    const res = await send({method, url: `${site()}/api/${route}`, headers, body, file: o.file, progress: sent => o.progress?.(sent, size), said: s => said(s)})
+    let text
+    try {
+        const raw = res.body
+        const enc = (res.headers['content-encoding'] ?? '').toLowerCase()
+        text = (enc === 'gzip' ? zlib.gunzipSync(raw) : enc === 'br' ? zlib.brotliDecompressSync(raw) : enc === 'deflate' ? zlib.inflateSync(raw) : raw).toString('utf8')
+    } catch (e) {
+        throw new Error(`${method} /api/${route}: ${res.status}, a body not read (${e.message})`)
+    }
+    let v
+    try {
+        v = JSON.parse(text)
+    } catch (_) {
+        const start = text.replace(/\s+/g, ' ').trim().slice(0, 120)
+        throw new Error(`${method} /api/${route}: ${res.status} ${res.message}, not JSON${start ? `: "${start}"` : ' (empty)'}`)
+    }
+    if (res.status >= 200 && res.status < 300) return v
+    throw new Error(v?.error ?? `${res.status} ${res.message}`)
 }
+
+/** What `request` says of its way there: the log's (`registerWarRaft`). */
+let said = _ => {}
 
 // Semantic versions (semver.org): MAJOR.MINOR.PATCH, a pre-release
 // (-beta.1), build metadata (+…, not compared).
@@ -231,7 +212,14 @@ function registerWarRaft(context, pickManifest, binary, games) {
     /** The sign-ins asked for, by their state (the answer's must match). */
     const pending = new Map()
     const out = window.createOutputChannel('WC3 Publish')
-    const log = s => out.appendLine(`[${new Date().toLocaleTimeString()}] ${s}`)
+    /** The log's lines shown elsewhere too, while asked for (the previews' panel). */
+    let heard = null
+    const log = s => {
+        const line = `[${new Date().toLocaleTimeString()}] ${s}`
+        out.appendLine(line)
+        heard?.(line)
+    }
+    said = log
 
     // Who's signed in: in the status bar.
     const bar = window.createStatusBarItem(StatusBarAlignment.Left, 0)
@@ -294,10 +282,13 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * the token kept.
      */
     const current = async () => {
+        log('Reading the sign-in kept by VS Code')
         const t = await token()
+        log(t ? `There is one: asking ${site()} whose it is` : 'There is none')
         const me = t ? await request('GET', 'me', {token: t}).catch(e => {
             throw new Stop(`${site()} didn't answer (${e.message}): try again`)
         }) : null
+        if (t) log(me ? `Signed in as ${me.name}` : 'Revoked on the site: forgotten')
         if (t && !me) await forget()
         showAccount(me)
         return me ? {t, me} : null
@@ -530,9 +521,9 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const dir = path.join(os.tmpdir(), 'wc3-warraft', post)
         fs.mkdirSync(dir, {recursive: true})
         const bytes = async url => {
-            const r = await fetch(new URL(url, site()))
-            if (!r.ok) throw new Error(`${url}: ${r.status}`)
-            return Buffer.from(await r.arrayBuffer())
+            const r = await send({method: 'GET', url: String(new URL(url, site())), headers: {'Accept-Encoding': 'identity'}, said: log})
+            if (r.status !== 200) throw new Error(`${url}: ${r.status}`)
+            return r.body
         }
         // A name is the site's word: never a path out of the folder.
         const place = f => path.join(dir, path.win32.basename(f.name))
@@ -608,50 +599,79 @@ function registerWarRaft(context, pickManifest, binary, games) {
             closed = true
             act('closed')
         })
-        /** `text` with a button, till it's pressed (or the panel closed). */
-        const ask = (text, detail, button) => {
-            if (scripted) throw new Stop(`${text}: ${detail}`)
-            log(`   ${text}: ${detail}`)
-            return new Promise(resolve => {
-                act = resolve
-                host.ask({text, detail, button})
+        // What's done, step by step, under what's shown.
+        const steps = []
+        let shown = {}
+        const say = what => {
+            shown = what
+            host.ask({...shown, log: steps})
+        }
+        heard = line => {
+            steps.push(line)
+            host.ask({...shown, log: steps})
+        }
+        try {
+            return await previewsAsked()
+        } finally {
+            heard = null
+        }
+        async function previewsAsked() {
+            /** `text` with a button, till it's pressed (or the panel closed). */
+            const ask = (text, detail, button) => {
+                if (scripted) throw new Stop(`${text}: ${detail}`)
+                log(`   ${text}: ${detail}`)
+                return new Promise(resolve => {
+                    act = resolve
+                    say({text, detail, button})
+                })
+            }
+            /** Signing in by the browser; its button opens it again (it may have been closed). */
+            const signInHere = () => new Promise(resolve => {
+                const open = () => {
+                    log('Opening the browser to sign in')
+                    say({text: 'Signing in…', detail: 'Allow it in the browser: this goes on by itself.', button: 'Open the Browser Again'})
+                    signIn().then(t => t && resolve(null), e => resolve(e))
+                }
+                act = why => (why === 'closed' ? resolve(null) : open())
+                open()
             })
+            while (!closed) {
+                say({text: 'Checking the sign-in…', detail: site()})
+                let now
+                try {
+                    now = await current()
+                } catch (e) {
+                    await ask('The site isn\'t reached', e.message, 'Try Again')
+                    continue
+                }
+                if (closed) break
+                if (!now) {
+                    if (await ask('Sign in to WarRaft', 'Making model previews needs it: once, by Discord, in the browser.', 'Sign In') === 'closed') break
+                    const e = await signInHere()
+                    if (e && !closed) await ask('Not signed in', e.message, 'Try Again')
+                    continue
+                }
+                if (!now.me.rights?.includes('previews')) {
+                    await ask('No right "previews"', `${now.me.name} on ${site()}: it's given on your page there.`, 'Check Again')
+                    continue
+                }
+                log('The right "previews" is there; looking for a project')
+                const manifest = given.manifest ?? await pickManifest(arg, 'Draw the models with the game of which project?')
+                if (closed) break
+                if (manifest) {
+                    log(`The project: ${manifest}`)
+                    if (given.portraits) {
+                        log('Asking the site for the portraits to be made again')
+                        const {marked} = await request('POST', `previews/redo?portraits=1&before=${PORTRAITS_SINCE}`, {token: now.t})
+                        log(`Portraits to be made again: ${marked}`)
+                    }
+                    log('Asking the site for the first models')
+                    return {...now, manifest, steps}
+                }
+                await ask('No project', 'A wc3.bni in the workspace: the game\'s models are drawn by its game.', 'Pick Again')
+            }
+            return null
         }
-        /** Signing in by the browser; its button opens it again (it may have been closed). */
-        const signInHere = () => new Promise(resolve => {
-            const open = () => {
-                host.ask({text: 'Signing in…', detail: 'Allow it in the browser: this goes on by itself.', button: 'Open the Browser Again'})
-                signIn().then(t => t && resolve(null), e => resolve(e))
-            }
-            act = why => (why === 'closed' ? resolve(null) : open())
-            open()
-        })
-        while (!closed) {
-            host.ask({text: 'Checking the sign-in…', detail: site()})
-            let now
-            try {
-                now = await current()
-            } catch (e) {
-                await ask('The site isn\'t reached', e.message, 'Try Again')
-                continue
-            }
-            if (closed) break
-            if (!now) {
-                if (await ask('Sign in to WarRaft', 'Making model previews needs it: once, by Discord, in the browser.', 'Sign In') === 'closed') break
-                const e = await signInHere()
-                if (e && !closed) await ask('Not signed in', e.message, 'Try Again')
-                continue
-            }
-            if (!now.me.rights?.includes('previews')) {
-                await ask('No right "previews"', `${now.me.name} on ${site()}: it's given on your page there.`, 'Check Again')
-                continue
-            }
-            const manifest = given.manifest ?? await pickManifest(arg, 'Draw the models with the game of which project?')
-            if (closed) break
-            if (manifest) return {...now, manifest}
-            await ask('No project', 'A wc3.bni in the workspace: the game\'s models are drawn by its game.', 'Pick Again')
-        }
-        return null
     }
 
     /**
@@ -682,20 +702,13 @@ function registerWarRaft(context, pickManifest, binary, games) {
             throw e
         })
         if (!ready) return null
-        const {t, me, manifest} = ready
-        if (given.portraits) {
-            const {marked} = await request('POST', `previews/redo?portraits=1&before=${PORTRAITS_SINCE}`, {token: t}).catch(e => {
-                host.dispose()
-                throw e
-            })
-            log(`Portraits to be made again: ${marked}`)
-        }
+        const {t, me, manifest, steps} = ready
         const root = path.dirname(manifest)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-previews-'))
         log(`Model previews for ${site()}, as ${me.name}; the game of ${manifest}`)
         const limit = given.limit ?? Infinity
         const max = Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)))
-        const st = {made: 0, failed: 0, n: Math.min(2, max), max, rate: 0, left: null, paused: false, stopped: false, done: false, state: '', now: new Map(), log: []}
+        const st = {made: 0, failed: 0, n: Math.min(2, max), max, rate: 0, left: null, paused: false, stopped: false, done: false, state: '', now: new Map(), log: [...steps].reverse()}
         const say = s => {
             log(`   ${s}`)
             st.log.unshift(s)
@@ -745,7 +758,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const draw = async m => {
             if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath}, {to: dir, name: m.key})
             try {
-                return await drawPreview(host, {file: await fetchModel(site(), m, dir), called: m.name}, {to: dir, name: m.key})
+                return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name}, {to: dir, name: m.key})
             } finally {
                 fs.rmSync(path.join(dir, m.key), {recursive: true, force: true})
             }
