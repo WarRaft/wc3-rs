@@ -30,9 +30,11 @@ const SIZE = 256
  * of all other models: every one of those on the site is then redrawn.
  * Portraits: 2, each through its own camera (2026-12-31). Models: 2, a
  * spell's effect stilled where most of it is seen and all of it in the
- * square (2026-12-31).
+ * square (2026-12-31). `blank`: one more when only what came out empty is
+ * found: those alone are redrawn. 2: another animation when `Stand` has
+ * nothing in it, a tiny model from near (2027-01-01).
  */
-const DRAWER = {model: 2, portrait: 2}
+const DRAWER = {model: 2, portrait: 2, blank: 2}
 /** The longest a model is waited for. */
 const READ_MAX = 60000
 

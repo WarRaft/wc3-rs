@@ -51,7 +51,8 @@ it goes (`makePreviews` in `warraft.js`).
   itself), this command only goes through its queue. It begins by saying the
   versions it draws by (`DRAWER` in `previews.js`, one for portraits, one for
   the rest): what lower ones made is marked. Previews come out better:
-  raise that number, nothing else.
+  raise that number, nothing else. Only the empty ones do: `blank`, and the
+  site marks those alone.
 
 - **Drawn** in viewers out of sight in frames of one panel
   (`wc3.model.previewHost`), each the editor's page with its scripts inlined:
@@ -69,7 +70,8 @@ it goes (`makePreviews` in `warraft.js`).
   frame only what changed), none for a model that doesn't move. The
   still is its first frame, but a spell's effect is empty there (its particles
   aren't out yet): when less than half of the most is drawn, the frame with
-  the most (`stillAt` in `model.js`).
+  the most (`stillAt` in `model.js`). Nothing in `Stand` at all: the
+  animation with the most.
 - **Tests:** e2e `user-previews` (the MCP server's, a local site's post),
   `preview-glow` (what shows through), `preview-effect` (a spell's still, an
   animation of a moment).

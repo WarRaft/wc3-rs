@@ -355,7 +355,8 @@
     function frame() {
         const {min, max} = state.info ?? {min: [-50, -50, -50], max: [50, 50, 50]}
         state.target = min.map((v, k) => (v + max[k]) / 2)
-        const radius = Math.max(Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2, 1)
+        const size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2
+        const radius = size > 0.001 ? size : 1
         state.distance = radius / Math.sin(30 * Math.PI / 180) * 1.1
     }
 
@@ -392,8 +393,9 @@
             return mat4.multiply(projection, mat4.lookAt(cam.position, cam.target, [0, 0, 1]))
         }
         const {eye: e} = basis()
-        const near = Math.max(state.distance / 1000, 0.1)
-        const projection = mat4.perspective(60 * Math.PI / 180, state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1), near, state.distance * 20 + 1000)
+        // (A tiny model's, some hundredths across: nearer than a tenth.)
+        const near = Math.max(state.distance / 1000, Math.min(0.1, state.distance / 20))
+        const projection = mat4.perspective(60 * Math.PI / 180, state.aspect ?? canvas.clientWidth / Math.max(canvas.clientHeight, 1), near, state.distance * 20 + Math.min(1000, state.distance * 1000))
         return mat4.multiply(projection, mat4.lookAt(e, state.target, [0, 0, 1]))
     }
 
@@ -675,7 +677,7 @@
         state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch + dy * 0.01))
     }
     Gestures.listen(canvas, {
-        zoom: k => { state.distance = Math.max(1, state.distance * Math.exp(k)) },
+        zoom: k => { state.distance = Math.max(0.01, state.distance * Math.exp(k)) },
         scroll: (dx, dy, e) => e.shiftKey ? pan(dx, dy) : turn(dx * 0.5, dy * 0.5),
     })
     canvas.addEventListener('dblclick', frame)
@@ -1275,6 +1277,14 @@ void main() { color = v_color; }`
             state.frameMax = undefined
         }
         return o.probe ? {cols, rows, lit, width: w, height: h} : {frames: sent, width: w, height: h}
+    }
+
+    /** The animation `index` shown and played, once it's here. */
+    async function showSequence(index) {
+        vscode.postMessage({type: 'sequence', index})
+        state.playing = true
+        do await new Promise(resolve => (state.whenPlayed = resolve))
+        while (state.info.sequence !== index)
     }
 
     /**
@@ -2069,21 +2079,41 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 Object.assign(frameBox, {x: 0, y: 0, w: 1, h: 1})
                 placeBox()
                 const look = () => captureFrames({fps: 15, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
-                let probe = state.portrait ? {error: 'its camera\'s'} : await look()
-                let d = probe.error ? null : drawnBox(probe)
                 // Out of the view (what it says of its size is less than what
                 // it draws: a spell's wave): from farther, till it's all in.
                 const cut = b => b.x < 0.01 || b.y < 0.01 || b.x + b.w > 0.99 || b.y + b.h > 0.99
-                for (let i = 0; i < 4 && d && cut(d); i++) {
-                    state.distance *= 1.6
-                    probe = await look()
-                    d = probe.error ? null : drawnBox(probe)
+                const whole = async probe => {
+                    let d = probe.error ? null : drawnBox(probe)
+                    for (let i = 0; i < 4 && d && cut(d); i++) {
+                        state.distance *= 1.6
+                        probe = await look()
+                        d = probe.error ? null : drawnBox(probe)
+                    }
+                    return [probe, d]
+                }
+                let [probe, d] = await whole(state.portrait ? {error: 'its camera\'s'} : await look())
+                // Nothing in it (a missile's `Stand` of a moment, a beam's
+                // all in its `Birth`): the animation with the most.
+                if (!d && !probe.error) {
+                    const own = state.info.sequence
+                    let best = null
+                    for (let i = 0; i < state.info.sequences.length; i++) {
+                        if (i === own) continue
+                        await showSequence(i)
+                        const p = await look()
+                        const all = p.error ? 0 : Math.max(...p.lit.map(l => l.all))
+                        if (all > (best?.all ?? 0)) best = {i, all}
+                    }
+                    if (state.info.sequence !== (best?.i ?? own)) await showSequence(best?.i ?? own)
+                    if (best) [probe, d] = await whole(await look())
                 }
                 state.stillAt = d ? stillAt(probe) : 0
                 let side = Math.min(r.width, r.height) * (state.portrait ? 1 : 0.94)
                 let cx = r.width / 2, cy = r.height / 2
                 if (d) {
                     side = Math.min(Math.max(d.w * r.width, d.h * r.height) * 1.08, Math.min(r.width, r.height))
+                    // (Not so small a part of the view that all of it is past what's drawn at once.)
+                    side = Math.max(side, Math.max(r.width, r.height) * data.square / 8192)
                     cx = Math.min(Math.max((d.x + d.w / 2) * r.width, side / 2), r.width - side / 2)
                     cy = Math.min(Math.max((d.y + d.h / 2) * r.height, side / 2), r.height - side / 2)
                 }
