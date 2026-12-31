@@ -196,8 +196,8 @@ async function run(binary, args) {
 
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
-/** Since when portraits' previews are drawn through their own camera (2026-12-31). */
-const PORTRAITS_SINCE = Date.UTC(2026, 11, 31, 13, 15)
+/** Since when portraits' previews are drawn through their own camera, every one (2026-12-31: before, a model late to its page wasn't). */
+const PORTRAITS_SINCE = Date.UTC(2026, 11, 31, 14, 45)
 
 /** A step that stops publishing: its message shown (not waited on). */
 class Stop extends Error {}

@@ -1983,6 +1983,12 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             return
         }
         if (data.type === 'test') {
+            // (A script's frames of a model not here yet: framed by nothing,
+            // it would come before they're taken and be seen so.)
+            if (data.frames && data.square && !objects?.models.length) {
+                vscode.postMessage({type: 'framesEnd', error: 'nothing drawn'})
+                return
+            }
             if (data.click) $(data.click).click()
             if (data.choose) {
                 $(data.choose).value = data.value
