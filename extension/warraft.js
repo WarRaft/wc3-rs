@@ -262,17 +262,29 @@ function registerWarRaft(context, pickManifest, binary, games) {
         return got
     }
 
-    /** The token, signing in first if there's none (or it was revoked). */
-    const signedIn = async () => {
-        let t = await token()
-        const me = t && await request('GET', 'me', {token: t}).catch(() => null)
-        if (me) {
-            showAccount(me)
-            return t
+    /**
+     * The token, signing in first if there's none (or it was revoked: the
+     * site answers `null`; the site not reached is an error, the token
+     * kept). Asked in a dialog, not a notification: that one goes under
+     * the bell by itself, and the command seems to do nothing.
+     *
+     * @param {string} what what needs it ("Making model previews")
+     */
+    const signedIn = async what => {
+        const t = await token()
+        if (t) {
+            const me = await request('GET', 'me', {token: t}).catch(e => {
+                throw new Stop(`${site()} didn't answer (${e.message}): try again`)
+            })
+            if (me) {
+                showAccount(me)
+                return t
+            }
+            await context.secrets.delete(secretKey())
         }
-        if (t) await context.secrets.delete(secretKey())
         showAccount(null)
-        const go = await window.showInformationMessage('WC3: publishing needs signing in to WarRaft, once (by Discord, in the browser).', 'Sign In')
+        log(`${what}: not signed in to ${site()}, asked to`)
+        const go = await window.showInformationMessage(`${what} needs signing in to WarRaft`, {modal: true, detail: 'Once, by Discord, in the browser.'}, 'Sign In')
         if (go !== 'Sign In') return null
         return signIn()
     }
@@ -334,7 +346,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         log(`Publishing ${manifest} to ${site()}`)
 
         log('1. Signing in')
-        const t = await signedIn()
+        const t = await signedIn('Publishing')
         if (!t) return null
         log(`   as ${account?.name}`)
 
@@ -570,12 +582,12 @@ function registerWarRaft(context, pickManifest, binary, games) {
     async function makePreviews(arg) {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
         const WINDOW = 10
-        const t = await signedIn()
+        const t = await signedIn('Making model previews')
         if (!t) return null
         const me = await request('GET', 'me', {token: t})
         if (!me?.rights?.includes('previews')) throw new Stop(`${me?.name ?? 'you'}: no right "previews" on ${site()} (it's given on your page there)`)
         const manifest = given.manifest ?? await pickManifest(arg, 'Draw the models with the game of which project?')
-        if (!manifest) return null
+        if (!manifest) throw new Stop('no project found or picked (a wc3.bni in the workspace: the game\'s models are drawn by its game)')
         const root = path.dirname(manifest)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-previews-'))
         log(`Model previews for ${site()}, as ${me.name}; the game of ${manifest}`)
@@ -768,7 +780,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         out.show(true)
         log(`Publishing ${files.join(', ')}`)
         log('1. Signed in')
-        const t = await signedIn()
+        const t = await signedIn('Publishing')
         if (!t) throw new Stop('not signed in')
         const exe = binary()
         if (!exe) throw new Stop('no wc3 binary')
