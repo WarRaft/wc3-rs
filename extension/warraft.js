@@ -241,7 +241,29 @@ function registerWarRaft(context, pickManifest, binary, games) {
         bar.show()
     }
 
-    const token = () => context.secrets.get(secretKey())
+    // The token of this window's sign-in, by its key: what VS Code's
+    // storage is slow or unable to keep is known till the window closes.
+    /** @type {{key: string, token: string} | null} */
+    let kept = null
+    /** `p`, or an error: VS Code's storage of secrets may never answer. */
+    const soon = p => {
+        let timer
+        return Promise.race([p, new Promise((_, no) => (timer = setTimeout(() => no(new Error("no answer in 4 s")), 4000)))]).finally(() => clearTimeout(timer))
+    }
+    /** The token kept, or none (one that can't be read is none: said in the log). */
+    const token = async () => {
+        if (kept?.key === secretKey()) return kept.token
+        try {
+            return await soon(context.secrets.get(secretKey()))
+        } catch (e) {
+            log(`The sign-in kept by VS Code not read: ${e.message}`)
+            return undefined
+        }
+    }
+    const forget = () => {
+        kept = null
+        return soon(context.secrets.delete(secretKey())).catch(e => log(`The sign-in not deleted from VS Code's storage: ${e.message}`))
+    }
 
     const signIn = async () => {
         const state = crypto.randomBytes(24).toString('hex')
@@ -255,7 +277,8 @@ function registerWarRaft(context, pickManifest, binary, games) {
         )
         pending.delete(state)
         if (!got) return null
-        await context.secrets.store(secretKey(), got)
+        kept = {key: secretKey(), token: got}
+        await soon(context.secrets.store(secretKey(), got)).catch(e => log(`The sign-in not kept by VS Code (till this window closes only): ${e.message}`))
         const me = await request('GET', 'me', {token: got}).catch(() => null)
         showAccount(me)
         window.showInformationMessage(`WC3: signed in to WarRaft${me ? ` as ${me.name}` : ''} (till you sign out or revoke it on the site).`)
@@ -263,26 +286,30 @@ function registerWarRaft(context, pickManifest, binary, games) {
     }
 
     /**
-     * The token, signing in first if there's none (or it was revoked: the
-     * site answers `null`; the site not reached is an error, the token
-     * kept). Asked in a dialog, not a notification: that one goes under
-     * the bell by itself, and the command seems to do nothing.
+     * The token in force and whose it is, or null: none, or revoked (the
+     * site answers `null`: forgotten). The site not reached is an error,
+     * the token kept.
+     */
+    const current = async () => {
+        const t = await token()
+        const me = t ? await request('GET', 'me', {token: t}).catch(e => {
+            throw new Stop(`${site()} didn't answer (${e.message}): try again`)
+        }) : null
+        if (t && !me) await forget()
+        showAccount(me)
+        return me ? {t, me} : null
+    }
+
+    /**
+     * The token, signing in first if there's none. Asked in a dialog, not
+     * a notification: that one goes under the bell by itself, and the
+     * command seems to do nothing.
      *
      * @param {string} what what needs it ("Making model previews")
      */
     const signedIn = async what => {
-        const t = await token()
-        if (t) {
-            const me = await request('GET', 'me', {token: t}).catch(e => {
-                throw new Stop(`${site()} didn't answer (${e.message}): try again`)
-            })
-            if (me) {
-                showAccount(me)
-                return t
-            }
-            await context.secrets.delete(secretKey())
-        }
-        showAccount(null)
+        const now = await current()
+        if (now) return now.t
         log(`${what}: not signed in to ${site()}, asked to`)
         const go = await window.showInformationMessage(`${what} needs signing in to WarRaft`, {modal: true, detail: 'Once, by Discord, in the browser.'}, 'Sign In')
         if (go !== 'Sign In') return null
@@ -564,6 +591,67 @@ function registerWarRaft(context, pickManifest, binary, games) {
     }
 
     /**
+     * What making previews needs, asked for in their panel `host`: signed
+     * in, with the right, a project (its game draws the game's models);
+     * null when the panel is closed. A script's (`given` a manifest or a
+     * limit): nothing asked, an error.
+     */
+    async function previewsReady(host, arg, given) {
+        const scripted = given.manifest !== undefined || given.limit !== undefined
+        let act = () => {}
+        let closed = false
+        host.onUi(() => act('button'))
+        host.onClose(() => {
+            closed = true
+            act('closed')
+        })
+        /** `text` with a button, till it's pressed (or the panel closed). */
+        const ask = (text, detail, button) => {
+            if (scripted) throw new Stop(`${text}: ${detail}`)
+            log(`   ${text}: ${detail}`)
+            return new Promise(resolve => {
+                act = resolve
+                host.ask({text, detail, button})
+            })
+        }
+        /** Signing in by the browser; its button opens it again (it may have been closed). */
+        const signInHere = () => new Promise(resolve => {
+            const open = () => {
+                host.ask({text: 'Signing in…', detail: 'Allow it in the browser: this goes on by itself.', button: 'Open the Browser Again'})
+                signIn().then(t => t && resolve(null), e => resolve(e))
+            }
+            act = why => (why === 'closed' ? resolve(null) : open())
+            open()
+        })
+        while (!closed) {
+            host.ask({text: 'Checking the sign-in…', detail: site()})
+            let now
+            try {
+                now = await current()
+            } catch (e) {
+                await ask('The site isn\'t reached', e.message, 'Try Again')
+                continue
+            }
+            if (closed) break
+            if (!now) {
+                if (await ask('Sign in to WarRaft', 'Making model previews needs it: once, by Discord, in the browser.', 'Sign In') === 'closed') break
+                const e = await signInHere()
+                if (e && !closed) await ask('Not signed in', e.message, 'Try Again')
+                continue
+            }
+            if (!now.me.rights?.includes('previews')) {
+                await ask('No right "previews"', `${now.me.name} on ${site()}: it's given on your page there.`, 'Check Again')
+                continue
+            }
+            const manifest = given.manifest ?? await pickManifest(arg, 'Draw the models with the game of which project?')
+            if (closed) break
+            if (manifest) return {...now, manifest}
+            await ask('No project', 'A wc3.bni in the workspace: the game\'s models are drawn by its game.', 'Pick Again')
+        }
+        return null
+    }
+
+    /**
      * Models' previews made here for the site (its right `previews`,
      * website-rs previews.rs): the site hands out a few models without one
      * at a time, each marked taken (others' makers skip it a while); each
@@ -578,20 +666,23 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * if that went faster than before, else back the other way (1 to half
      * the cores, 6 at most). Paused or stopped from the panel (or closed),
      * or after `{limit}` (a script's).
+     *
+     * The panel opens first, at once: what's needed before drawing (the
+     * sign-in, the right, a project) is said and asked for in it.
      */
     async function makePreviews(arg) {
         const given = arg && typeof arg === 'object' && !(arg instanceof Uri) ? arg : {}
         const WINDOW = 10
-        const t = await signedIn('Making model previews')
-        if (!t) return null
-        const me = await request('GET', 'me', {token: t})
-        if (!me?.rights?.includes('previews')) throw new Stop(`${me?.name ?? 'you'}: no right "previews" on ${site()} (it's given on your page there)`)
-        const manifest = given.manifest ?? await pickManifest(arg, 'Draw the models with the game of which project?')
-        if (!manifest) throw new Stop('no project found or picked (a wc3.bni in the workspace: the game\'s models are drawn by its game)')
+        const host = await commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+        const ready = await previewsReady(host, arg, given).catch(e => {
+            host.dispose()
+            throw e
+        })
+        if (!ready) return null
+        const {t, me, manifest} = ready
         const root = path.dirname(manifest)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-previews-'))
         log(`Model previews for ${site()}, as ${me.name}; the game of ${manifest}`)
-        const host = await commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
         const limit = given.limit ?? Infinity
         const max = Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)))
         const st = {made: 0, failed: 0, n: Math.min(2, max), max, rate: 0, left: null, paused: false, stopped: false, done: false, state: '', now: new Map(), log: []}
@@ -963,7 +1054,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         }),
         commands.registerCommand('wc3.warraft.signIn', () => signIn().catch(e => window.showErrorMessage(`WC3: ${e.message}`))),
         commands.registerCommand('wc3.warraft.signOut', async () => {
-            await context.secrets.delete(secretKey())
+            await forget()
             showAccount(null)
             window.showInformationMessage('WC3: signed out of WarRaft (the token stays on the site till revoked there: "Мои файлы").')
         }),
@@ -996,7 +1087,10 @@ function registerWarRaft(context, pickManifest, binary, games) {
     // Who's signed in, shown from the start (the token kept).
     token().then(t => (t ? request('GET', 'me', {token: t}).catch(() => null) : null)).then(showAccount)
     // For the tests: a token as if signed in (the browser's part skipped).
-    return {setToken: t => context.secrets.store(secretKey(), t)}
+    return {setToken: t => {
+        kept = null
+        return context.secrets.store(secretKey(), t)
+    }}
 }
 
 module.exports = {registerWarRaft, semver, compareVersions, nextVersions, versionProblem}
