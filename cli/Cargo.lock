@@ -4564,6 +4564,7 @@ dependencies = [
  "jass-state",
  "jass-vm",
  "libc",
+ "libm",
  "log",
  "md-5 0.11.0",
  "memmap2",
