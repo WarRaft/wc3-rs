@@ -65,8 +65,9 @@ function registerModelViewer(context, binary, games) {
     const exports = new Map()
     /** The sounds asked, by id. */
     const sounds = new Map()
-    /** The frames written, by id. */
-    const packs = new Map()
+    /** The processes frames are packed in, those free now ([`pack`]). @type {import('child_process').ChildProcess[]} */
+    const packers = []
+    const packing = new Set()
     /** The storage explorer's requests, by id: each its answer's parts. */
     const requests = new Map()
     /** A request of `kind` with `parts` (its id first): its answer's parts but the id. */
@@ -141,6 +142,56 @@ function registerModelViewer(context, binary, games) {
         return {ok: true, said: answer.said}
     }
 
+    /**
+     * The frames `parts` packed (`viewer::PACK`'s, its id first) in a
+     * process of its own: seconds of work each, and the one that reads the
+     * models does one thing at a time (a preview's model waited behind
+     * others' frames till it was given up). As many processes as are packed
+     * at once; one free is taken again, or gone in half a minute.
+     */
+    function pack(...parts) {
+        return new Promise(resolve => {
+            const packer = packers.pop() ?? spawn(binary, ['model'], {stdio: ['pipe', 'pipe', 'ignore']})
+            packing.add(packer)
+            clearTimeout(packer.idle)
+            const frames = new FrameReader()
+            const done = r => {
+                packer.removeAllListeners()
+                packer.stdout.removeAllListeners('data')
+                resolve(r)
+            }
+            const gone = why => {
+                packing.delete(packer)
+                done({ok: false, error: `the frames not packed: ${why}`})
+            }
+            packer.once('error', e => gone(e.message))
+            packer.once('exit', code => gone(`its process ended (${code})`))
+            // (Written to one that's gone: said by its exit.)
+            if (!packer.stdin.listenerCount('error')) packer.stdin.on('error', () => {})
+            packer.stdout.on('data', chunk => {
+                for (const {kind, body} of frames.push(chunk)) {
+                    if (kind !== PACKED) continue
+                    const [, ok, said, ...rest] = partsOf(body)
+                    const files = []
+                    for (let i = 0; i + 1 < rest.length; i += 2) files.push({name: rest[i].toString('utf8'), data: Buffer.from(rest[i + 1])})
+                    done(ok.toString('utf8') === '1' ? {ok: true, notes: JSON.parse(said.toString('utf8')), files} : {ok: false, error: said.toString('utf8')})
+                    const leave = () => {
+                        const i = packers.indexOf(packer)
+                        if (i >= 0) packers.splice(i, 1)
+                        packing.delete(packer)
+                        packer.kill()
+                    }
+                    packer.once('exit', leave)
+                    packer.once('error', leave)
+                    packer.idle = setTimeout(leave, 30000)
+                    packers.push(packer)
+                    return
+                }
+            })
+            packer.stdin.write(frame(PACK, ...parts))
+        })
+    }
+
     function process() {
         if (child) return child
         child = spawn(binary, ['model'], {stdio: ['pipe', 'pipe', 'pipe']})
@@ -153,21 +204,6 @@ function registerModelViewer(context, binary, games) {
                     const id = out.shift().toString('utf8')
                     requests.get(id)?.(out)
                     requests.delete(id)
-                } else if (kind === PACKED) {
-                    const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
-                    const [id, a] = read(0)
-                    const [ok, b] = read(a)
-                    const [said, c] = read(b)
-                    const files = []
-                    for (let at = c; at < body.length;) {
-                        const [n, e] = read(at)
-                        const [d, g] = read(e)
-                        files.push({name: n.toString('utf8'), data: Buffer.from(d)})
-                        at = g
-                    }
-                    const isOk = ok.toString('utf8') === '1'
-                    packs.get(id.toString('utf8'))?.(isOk ? {ok: true, notes: JSON.parse(said.toString('utf8')), files} : {ok: false, error: said.toString('utf8')})
-                    packs.delete(id.toString('utf8'))
                 } else if (kind === SOUNDED) {
                     const read = at => [body.subarray(at + 4, at + 4 + body.readUInt32LE(at)), at + 4 + body.readUInt32LE(at)]
                     const [id, a] = read(0)
@@ -335,10 +371,7 @@ function registerModelViewer(context, binary, games) {
                 head.writeUInt32LE(x.height, 4)
                 return Buffer.concat([head, Buffer.from(x.rgba.buffer ?? x.rgba, x.rgba.byteOffset ?? 0, x.rgba.byteLength ?? x.rgba.length)])
             })
-            const r = await new Promise(resolve => {
-                packs.set(id, resolve)
-                process().stdin.write(frame(PACK, id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), String(o.quality ?? 1), ...frames))
-            })
+            const r = await pack(id, f.name, o.format, String(o.fps), o.crop ? '1' : '0', String(o.angles), String(o.quality ?? 1), ...frames)
             if (!r.ok) {
                 panel.webview.postMessage({type: 'framesDone', ok: false, error: r.error})
                 view.framesResolve?.({ok: false, error: r.error})
@@ -713,7 +746,7 @@ ${viewerBody(asset, nonce)}</body></html>`
                 // Not drawn in 2 minutes: given up (a page that never answers).
                 const late = setTimeout(() => {
                     view.framesResolve = null
-                    resolve({ok: false, error: 'no frames in 2 minutes'})
+                    resolve({ok: false, late: true, error: 'no frames in 2 minutes'})
                 }, 120000)
                 view.framesResolve = r => {
                     clearTimeout(late)
@@ -732,7 +765,7 @@ ${viewerBody(asset, nonce)}</body></html>`
             ask(view)
             return true
         }),
-        {dispose: () => child?.kill()},
+        {dispose: () => [child, ...packing].forEach(p => p?.kill())},
     )
     views.storage = {request, viewModel, LIST, READ, THUMB}
     return views

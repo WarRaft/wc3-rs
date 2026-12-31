@@ -664,6 +664,10 @@ function registerWarRaft(context, pickManifest, binary, games) {
                         log('Asking the site for the portraits to be made again')
                         const {marked} = await request('POST', `previews/redo?portraits=1&before=${PORTRAITS_SINCE}`, {token: now.t})
                         log(`Portraits to be made again: ${marked}`)
+                    } else {
+                        // (An older site has no such request: gone on without.)
+                        const r = await request('POST', 'previews/again', {token: now.t}).catch(e => (log(`Those not made before aren't tried again: ${e.message}`), null))
+                        if (r) log(`Not made before, tried once more: ${r.again}`)
                     }
                     log('Asking the site for the first models')
                     return {...now, manifest, steps}
@@ -808,6 +812,8 @@ function registerWarRaft(context, pickManifest, binary, games) {
             wake()
         }
 
+        /** Those not read in time once. */
+        const late = new Set()
         let running = 0
         const worker = async () => {
             running++
@@ -828,7 +834,10 @@ function registerWarRaft(context, pickManifest, binary, games) {
                             st.failed++
                             if (st.left) st.left--
                             say(`${label(m)}: ${r?.error ?? 'not drawn'}`)
-                            await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
+                            // (Late: the site gives it out again a few minutes after. Twice late: failed.)
+                            const again = r?.late && !late.has(m.key)
+                            late.add(m.key)
+                            if (!again) await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
                         } else {
                             still = await send(m, r)
                             st.made++

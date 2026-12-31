@@ -22,6 +22,8 @@ const {send} = require('./site-request')
 
 /** A preview's side, px. */
 const SIZE = 256
+/** The longest a model is waited for. */
+const READ_MAX = 60000
 
 /**
  * The model `m` (the site's claim: `{key, model, textures: [{path, key,
@@ -56,15 +58,20 @@ async function fetchModel(site, m, dir, said) {
  * isn't it). A portrait (`X_Portrait`, or one of portraits' animations
  * only) is seen through its own camera. Its frames in `to`, named `name`:
  * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
- * false, error}`).
+ * false, error}`; `late`: not in time, nothing said of the model).
  */
 async function drawPreview(host, model, {to, name}) {
     const portrait = /_portrait(\.\w+)?$/i.test(model.gamepath ?? model.called ?? path.basename(model.file))
     const view = model.gamepath ? await host.open(model.root, model.gamepath) : await host.openFile(model.file)
     try {
-        // Drawn once its model came (a few tries while it loads).
-        for (let i = 0; i < 40; i++) {
-            await new Promise(r => setTimeout(r, i ? 500 : 800))
+        // Drawn once its model is read (a busy machine: not at once).
+        const till = Date.now() + READ_MAX
+        while (!view.info && Date.now() < till) await new Promise(r => setTimeout(r, 100))
+        if (!view.info) return {ok: false, late: true, error: `not read in ${READ_MAX / 1000} s`}
+        if (view.info.error) return {ok: false, error: view.info.error}
+        // (Its page draws it a moment after.)
+        for (let i = 0; i < 20; i++) {
+            await new Promise(r => setTimeout(r, 500))
             const r = await commands.executeCommand('wc3.model.frames', {
                 uri: view.document.uri.toString(), square: SIZE, portrait, still: true, to, name,
                 // Farther than the fit: the square found in the view (all of it in it).
@@ -76,7 +83,7 @@ async function drawPreview(host, model, {to, name}) {
             if (r?.ok) return r
             if (r && r.error !== 'nothing drawn') return r
         }
-        return {ok: false, error: 'not drawn (the model or its textures not read)'}
+        return {ok: false, error: 'read, but nothing in it to draw'}
     } finally {
         host.close(view)
     }
