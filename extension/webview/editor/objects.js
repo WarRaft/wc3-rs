@@ -192,6 +192,8 @@ uniform int u_filter;
 uniform bool u_unshaded;
 uniform bool u_helper;
 uniform vec3 u_light;
+// The light goes with the camera (see headlight).
+uniform bool u_headlight;
 // Reforged's HD layer: its normal map (x, y), ORM (occlusion, roughness,
 // metalness; its alpha where team colour goes), emissive, reflections
 // (units 2, 3, 4, 5).
@@ -254,6 +256,8 @@ void main() {
         }
         glow = texture(u_emissive, v_uv).rgb;
     }
+    // A two sided face seen from behind: lit as its front by the camera's light.
+    if (u_headlight && !gl_FrontFacing) n = -n;
     if (!u_unshaded) {
         vec3 base = color.rgb;
         color.rgb = lit(color.rgb, n, clamp((dot(-u_light, normalize(n)) + 1.0) * 0.5, 0.0, 1.0) * 1.2, v_at, v_home);
@@ -277,7 +281,18 @@ void main() {
     if (u_helper && v_selected > 0.5) color.a = 0.8;
 }`
 
+    /** Where the view's own light goes (no day and night model): it stands with the world. */
     const LIGHT = [-0.3, -0.3, -0.25].map(v => v / Math.hypot(0.3, 0.3, 0.25))
+    /**
+     * A light going with the camera, for a model looked at from all round
+     * (`draw`'s `camera.light`): from over the viewer's left shoulder, so
+     * the side seen is always lit, its forms still shaded.
+     */
+    function headlight({forward, right, up}) {
+        const v = forward.map((f, i) => f + right[i] * 0.35 - up[i] * 0.45)
+        const l = Math.hypot(...v)
+        return v.map(x => x / l)
+    }
     /** `placed::texture`. */
     const TEAM_COLOR = -1
     /** Floats per instance (`placed::INSTANCE`). */
@@ -298,7 +313,7 @@ void main() {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
         const u = name => gl.getUniformLocation(p, name)
         const light = Object.fromEntries([...EditorLight.UNIFORMS, 'u_eye'].map(n => [n, u(n)]))
-        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_filter: u('u_filter'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
+        return {...light, program: p, u_animated: u('u_animated'), u_skinned: u('u_skinned'), u_geoset: u('u_geoset'), u_texanim: u('u_texanim'), u_still: u('u_still'), u_once: u('u_once'), u_camRight: u('u_camRight'), u_camUp: u('u_camUp'), u_camForward: u('u_camForward'), u_matrices: u('u_matrices'), u_time: u('u_time'), u_fps: u('u_fps'), u_frames: u('u_frames'), u_mvp: u('u_mvp'), u_selected: u('u_selected'), u_texture: u('u_texture'), u_source: u('u_source'), u_alpha: u('u_alpha'), u_colour: u('u_colour'), u_cutout: u('u_cutout'), u_filter: u('u_filter'), u_unshaded: u('u_unshaded'), u_helper: u('u_helper'), u_light: u('u_light'), u_headlight: u('u_headlight'), u_hd: u('u_hd'), u_normalMap: u('u_normalMap'), u_orm: u('u_orm'), u_emissive: u('u_emissive'), u_reflections: u('u_reflections'), u_viewport: u('u_viewport')}
     }
 
     /** Is the instance at `at` a click helper (`placed::HELPER_KIND`), not a thing itself? */
@@ -642,7 +657,8 @@ void main() {
             const p = this.program
             gl.useProgram(p.program)
             gl.uniformMatrix4fv(p.u_mvp, false, mvp)
-            gl.uniform3fv(p.u_light, LIGHT)
+            gl.uniform3fv(p.u_light, camera?.light ?? LIGHT)
+            gl.uniform1i(p.u_headlight, camera?.light ? 1 : 0)
             gl.uniform1i(p.u_texture, 0)
             gl.uniform1i(p.u_matrices, 1)
             gl.uniform1f(p.u_time, time)
@@ -771,5 +787,5 @@ void main() {
         }
     }
 
-    return {Objects, INSTANCE}
+    return {Objects, INSTANCE, headlight}
 })()
