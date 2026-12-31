@@ -96,6 +96,10 @@ const args = [
     `--extensions-dir=${path.join(profile, 'x')}`,
     '--disable-extensions',
     '--disable-workspace-trust',
+    // (Drawn under other windows too: several runs at once.)
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
     '--skip-welcome',
     '--skip-release-notes',
     '--new-window',

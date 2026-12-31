@@ -62,11 +62,17 @@ it goes (`makePreviews` in `warraft.js`).
   after it's published).
 - **The picture** (`wc3.model.frames`): a 256 px square round what the model
   draws over its animation: a small probe of the whole view first, 0.5% of
-  the drawn trimmed at each side, a little room. `Stand` round as an animated
+  the drawn trimmed at each side, a little room; what goes past the view (a
+  spell's wave: the model says less of its size than it draws) seen from
+  farther, till it's all in. `Stand` round as an animated
   WebP of 45 frames at most (libwebp's encoder in `wc3 model`, `capture.rs`: a
-  frame only what changed), none for a model that doesn't move; its first
-  frame a still.
-- **Test:** e2e `user-previews` (the MCP server's, a local site's post).
+  frame only what changed), none for a model that doesn't move. The
+  still is its first frame, but a spell's effect is empty there (its particles
+  aren't out yet): when less than half of the most is drawn, the frame with
+  the most (`stillAt` in `model.js`).
+- **Tests:** e2e `user-previews` (the MCP server's, a local site's post),
+  `preview-glow` (what shows through), `preview-effect` (a spell's still, an
+  animation of a moment).
 
 ## The game's declarations
 

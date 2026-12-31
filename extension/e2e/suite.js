@@ -489,8 +489,10 @@ async function steps(only) {
             fs.mkdirSync(dir, {recursive: true})
             let r
             try {
+                // (Asked before its page is there, it's never answered.)
+                await until(() => view.info, 'the model read', 60000)
                 for (let i = 0; i < 40; i++) {
-                    await sleep(i ? 500 : 800)
+                    await sleep(500)
                     r = await vscode.commands.executeCommand('wc3.model.frames', {
                         uri: view.document.uri.toString(), square: 256, still: true, to: dir, name: 'crystal',
                         camera: {zoom: 0.8},
@@ -504,6 +506,24 @@ async function steps(only) {
             }
             log(`  ${JSON.stringify(r)}`)
             check(!!r?.ok && r.files.some(f => f.endsWith('_still.webp')), 'the still written')
+        }},
+        {name: 'preview-effect', run: async () => {
+            log('Previews of what\'s hard to still: a spell\'s effect, nothing in its first frame yet (WarStompCaster: its still where most of it is seen); an animation over before it\'s asked for (LOSBlocker, 66 ms: drawn, not waited for for ever)')
+            const {drawPreview, filesOf} = require('../previews')
+            const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+            const dir = path.join(out, 'preview')
+            fs.mkdirSync(dir, {recursive: true})
+            const size = {}
+            for (const gamepath of ['Abilities\\Spells\\Orc\\WarStomp\\WarStompCaster.mdx', 'Doodads\\Terrain\\LOSBlocker\\LOSBlocker.mdx']) {
+                const name = path.win32.basename(gamepath, '.mdx')
+                const from = Date.now()
+                const r = await drawPreview(host, {root, gamepath}, {to: dir, name})
+                check(r.ok, `${name}: ${JSON.stringify(r)}`)
+                size[name] = fs.statSync(filesOf(r).still).size
+                log(`  ${name}: ${r.frames} frames in ${Date.now() - from} ms, its still ${size[name]} bytes`)
+            }
+            // (An empty one is some 500 bytes.)
+            check(size.WarStompCaster > 2000, 'the effect is seen in its still')
         }},
         {name: 'code-panel', run: async () => {
             log('Console: units as the code changes them (wc3-run\'s code-panel), dialogs\' windows (code-dialog)')

@@ -315,7 +315,8 @@
         clearTimeout(atTimer)
         atTimer = setTimeout(() => {
             const b = bounds()
-            vscode.postMessage({type: 'at', frame: state.playing || !b || state.mode === 'edit' ? null : Math.round(b.start + state.paused)})
+            // (Waited for: answered though it's how it is already.)
+            vscode.postMessage({type: 'at', frame: state.playing || !b || state.mode === 'edit' ? null : Math.round(b.start + state.paused), again: !!state.whenPlayed})
         }, 60)
     }
 
@@ -1146,7 +1147,9 @@ void main() { color = v_color; }`
      * of a second on from its start, round the model at `angles` angles;
      * each sent to the extension: a WebP still (`webp`), or its pixels.
      * `probe`: the whole view instead, nothing sent: how much is drawn
-     * in each column and row of it, all frames together (`{cols, rows}`).
+     * in each column and row of it, all frames together (`{cols, rows}`),
+     * and in each frame (`lit`). `stillAt`: the second whose frame is the
+     * still (none: the first).
      */
     async function captureFrames(o) {
         const q = state.info?.sequences?.[state.info.sequence]
@@ -1154,6 +1157,7 @@ void main() { color = v_color; }`
         // Played (not a frame still): the animation baked through.
         if (!state.playing || (state.info.at !== null && state.info.at !== undefined)) {
             setPlaying(true)
+            askAt()
             await new Promise(resolve => (state.whenPlayed = resolve))
         }
         const length = q ? Math.max(0, q.end - q.start) : 0
@@ -1172,6 +1176,8 @@ void main() { color = v_color; }`
         const h = o.probe ? H : Math.max(1, Math.min(H - by, Math.round(b.h * dpr * scale)))
         const cols = new Float64Array(w)
         const rows = new Float64Array(h)
+        const lit = []
+        const stillK = Math.min(per - 1, Math.round((o.stillAt ?? 0) * o.fps))
         const max = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)
         if (W > max || H > max) return {error: `${W}×${H} is past what this GPU draws (${max}): a smaller scale`}
         const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1)
@@ -1228,19 +1234,22 @@ void main() { color = v_color; }`
                     }
                     const rgba = o.transparent ? unblend(shot([0, 0, 0]), shot([1, 1, 1])) : shot([bg[0] ?? 0.1, bg[1] ?? 0.1, bg[2] ?? 0.1])
                     if (o.probe) {
+                        let all = 0
                         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
                             const a = rgba[(y * w + x) * 4 + 3]
                             if (a > 8) {
                                 cols[x] += a
                                 rows[y] += a
+                                all += a
                             }
                         }
+                        lit.push({at: seconds, all})
                         sent++
                         continue
                     }
-                    // (A WebP's: its first frame a WebP still too, the page's.)
+                    // (A WebP's: one of its frames a WebP still too, the page's.)
                     let webp
-                    if (o.format === 'webp' && sent === 0) {
+                    if (o.format === 'webp' && sent === stillK) {
                         sc.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), w, h), 0, 0)
                         const blob = await new Promise(r => still.toBlob(r, 'image/webp', o.quality ?? 1))
                         if (!blob) throw new Error('this page writes no WebP')
@@ -1265,7 +1274,7 @@ void main() { color = v_color; }`
             state.frameScale = undefined
             state.frameMax = undefined
         }
-        return o.probe ? {cols, rows, width: w, height: h} : {frames: sent, width: w, height: h}
+        return o.probe ? {cols, rows, lit, width: w, height: h} : {frames: sent, width: w, height: h}
     }
 
     /**
@@ -1287,6 +1296,17 @@ void main() { color = v_color; }`
         const x = span(cols, width), y = span(rows, height)
         return x && y ? {x: x[0], y: y[0], w: x[1] - x[0], h: y[1] - y[0]} : null
     }
+
+    /**
+     * The second of the animation a probe says is the one to show it by: its
+     * start, unless little is there yet (a spell's effect: its particles
+     * aren't out); then where the most is drawn.
+     */
+    function stillAt({lit}) {
+        const most = lit.reduce((a, b) => (b.all > a.all ? b : a), lit[0])
+        return lit[0].all >= most.all / 2 ? 0 : most.at
+    }
+
     /** The frames' file name: the model's and the animation's. */
     const framesName = () => `${state.info?.name || 'model'}_${state.info?.sequences?.[state.info.sequence]?.name ?? ''}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/_+$/, '')
     $('frames-go').addEventListener('click', () => vscode.postMessage({type: 'framesStart', options: framesOptions(), name: framesName()}))
@@ -1295,7 +1315,7 @@ void main() { color = v_color; }`
         const seconds = q ? Math.max(0, q.end - q.start) / 1000 : 0
         let fps = Math.max(1, Math.min(60, Number($('frames-fps').value) || 15))
         if (state.frameMax && seconds * fps > state.frameMax) fps = state.frameMax / seconds
-        return {format: $('frames-format').value, fps, scale: state.frameScale ?? (Number($('frames-scale').value) || 1), quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false}
+        return {format: $('frames-format').value, fps, scale: state.frameScale ?? (Number($('frames-scale').value) || 1), quality: Number($('frames-quality').value) || 1, angles: Number($('frames-angles').value), transparent: $('frames-transparent').checked, crop: false, stillAt: state.stillAt}
     }
 
     function draw(time) {
@@ -1320,7 +1340,9 @@ void main() { color = v_color; }`
         // One played once stops at its end: Play shown, its last frame
         // held (asked for exactly), Play playing it again.
         const ended = bounds()
-        if (state.playing && once() && ended && (performance.now() - state.start) * show.speed >= ended.end - ended.start) setPlaying(false)
+        // (Not while it's waited for to be drawn: a short one would be over,
+        // and asked for still, before it came.)
+        if (state.playing && !state.whenPlayed && once() && ended && (performance.now() - state.start) * show.speed >= ended.end - ended.start) setPlaying(false)
         const exact = !state.playing && state.info?.at !== null && state.info?.at !== undefined
         const seconds = exact ? 0 : elapsed() / 1000
         objects.animate = true
@@ -2046,8 +2068,18 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
                 const dpr = window.devicePixelRatio || 1
                 Object.assign(frameBox, {x: 0, y: 0, w: 1, h: 1})
                 placeBox()
-                const probe = state.portrait ? {error: 'its camera\'s'} : await captureFrames({fps: 6, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
-                const d = probe.error ? null : drawnBox(probe)
+                const look = () => captureFrames({fps: 15, angles: 1, transparent: true, probe: true, scale: 192 / (Math.max(r.width, r.height) * dpr)})
+                let probe = state.portrait ? {error: 'its camera\'s'} : await look()
+                let d = probe.error ? null : drawnBox(probe)
+                // Out of the view (what it says of its size is less than what
+                // it draws: a spell's wave): from farther, till it's all in.
+                const cut = b => b.x < 0.01 || b.y < 0.01 || b.x + b.w > 0.99 || b.y + b.h > 0.99
+                for (let i = 0; i < 4 && d && cut(d); i++) {
+                    state.distance *= 1.6
+                    probe = await look()
+                    d = probe.error ? null : drawnBox(probe)
+                }
+                state.stillAt = d ? stillAt(probe) : 0
                 let side = Math.min(r.width, r.height) * (state.portrait ? 1 : 0.94)
                 let cx = r.width / 2, cy = r.height / 2
                 if (d) {

@@ -10,7 +10,8 @@
  *   game's) into a folder of its own;
  * - `drawPreview`: one drawn in a viewer of the previews' host (model-
  *   viewer.js `previewHost`: out of sight), its `Stand` round as an
- *   animated WebP of `SIZE` px square and its first frame as a still;
+ *   animated WebP of `SIZE` px square and one of its frames as a still
+ *   (the first; a spell's effect, with little in it yet: its fullest);
  * - `filesOf`: of what was drawn, the still and the animation (none for
  *   a model that doesn't move).
  */
@@ -27,9 +28,11 @@ const SIZE = 256
  * by a lower number is made again by itself (website-rs previews.rs
  * `start`). One more when previews come out better for it, of portraits or
  * of all other models: every one of those on the site is then redrawn.
- * Portraits: 2, each through its own camera (2026-12-31).
+ * Portraits: 2, each through its own camera (2026-12-31). Models: 2, a
+ * spell's effect stilled where most of it is seen and all of it in the
+ * square (2026-12-31).
  */
-const DRAWER = {model: 1, portrait: 2}
+const DRAWER = {model: 2, portrait: 2}
 /** The longest a model is waited for. */
 const READ_MAX = 60000
 

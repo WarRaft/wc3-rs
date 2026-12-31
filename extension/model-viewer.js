@@ -384,11 +384,11 @@ function registerModelViewer(context, binary, games) {
                 await workspace.fs.writeFile(Uri.file(at), file.data)
                 written.push(at)
             }
-            // A WebP's first frame alone too (a preview's still), when asked.
-            if (f.still && f.list[0]?.webp) {
+            // One of a WebP's frames alone too (a preview's still), when asked.
+            const one = f.still && f.list.find(x => x.webp)?.webp
+            if (one) {
                 const at = path.join(f.dir, `${f.name}_still.webp`)
-                const x = f.list[0].webp
-                fs.writeFileSync(at, Buffer.from(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength ?? x.length))
+                fs.writeFileSync(at, Buffer.from(one.buffer ?? one, one.byteOffset ?? 0, one.byteLength ?? one.length))
                 written.push(at)
             }
             // Whether anything moves (every frame the first's: a still).
@@ -411,7 +411,7 @@ function registerModelViewer(context, binary, games) {
             ask(view)
         } else if (msg.type === 'at') {
             // Still: the frame exactly; playing: the animation.
-            if (view.at !== msg.frame) {
+            if (view.at !== msg.frame || msg.again) {
                 view.at = msg.frame
                 ask(view)
             }

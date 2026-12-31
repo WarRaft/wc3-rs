@@ -679,7 +679,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * game's from the game of the project picked (a `wc3game:` file: its
      * textures the game's, as the game finds them), a user's downloaded
      * with its textures; its `Stand` round as an animated WebP and its
-     * first frame as a still; both sent, the still as
+     * one of its frames as a still; both sent, the still as
      * pixels; one that can't be drawn said so to the site (not handed out
      * again). `n` at once, found as it goes: every `WINDOW` made, one more
      * if that went faster than before, else back the other way (1 to half
