@@ -215,6 +215,9 @@ async function run(binary, args) {
 
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
+/** Since when portraits' previews are drawn through their own camera (2026-12-31). */
+const PORTRAITS_SINCE = Date.UTC(2026, 11, 31, 13, 15)
+
 /** A step that stops publishing: its message shown (not waited on). */
 class Stop extends Error {}
 
@@ -680,6 +683,13 @@ function registerWarRaft(context, pickManifest, binary, games) {
         })
         if (!ready) return null
         const {t, me, manifest} = ready
+        if (given.portraits) {
+            const {marked} = await request('POST', `previews/redo?portraits=1&before=${PORTRAITS_SINCE}`, {token: t}).catch(e => {
+                host.dispose()
+                throw e
+            })
+            log(`Portraits to be made again: ${marked}`)
+        }
         const root = path.dirname(manifest)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc3-previews-'))
         log(`Model previews for ${site()}, as ${me.name}; the game of ${manifest}`)
@@ -1068,6 +1078,13 @@ function registerWarRaft(context, pickManifest, binary, games) {
         // No button: the command palette's (those with the site's right
         // `previews`).
         commands.registerCommand('wc3.makePreviews', arg => makePreviews(arg).catch(e => {
+            log(`   stopped: ${e.message}`)
+            window.showErrorMessage(`WC3: previews stopped: ${e.message}`)
+            return {error: e.message}
+        })),
+        // Those made before portraits were seen through their camera (then
+        // the rest of the queue): asked again, those made since stay.
+        commands.registerCommand('wc3.remakePortraits', () => makePreviews({portraits: true}).catch(e => {
             log(`   stopped: ${e.message}`)
             window.showErrorMessage(`WC3: previews stopped: ${e.message}`)
             return {error: e.message}
