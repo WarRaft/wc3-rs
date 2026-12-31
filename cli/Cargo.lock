@@ -4578,6 +4578,7 @@ dependencies = [
  "swash",
  "symphonia",
  "toml",
+ "w3abdhqtu-rs",
  "w3g-rs",
  "wayland-backend",
  "wayland-client",
