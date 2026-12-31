@@ -42,12 +42,34 @@ fn declared(line: &str) -> Option<&str> {
     }
 }
 
+fn d_has(has: &Option<jass_rs::names::Declarations>, name: &str) -> bool {
+    has.as_ref().is_some_and(|d| d.types.contains_key(name))
+}
+
 /// jvm's declarations, those `common_j` (the game's, when read) declares
-/// left out: a Reforged or UjAPI game's has some of them.
+/// left out: a Reforged or UjAPI game's has some of them. What checks code
+/// (the editor, AngelScript's compiler) is told of a type put between two of
+/// the game's too (`type widget extends war3image`: a widget goes where a
+/// `war3image` is wanted).
 pub fn script(common_j: Option<&str>) -> String {
+    said(common_j, true)
+}
+
+/// [`script`] for a build's code: what goes in the map, whose types the
+/// game's compiler takes once.
+pub fn code(common_j: Option<&str>) -> String {
+    said(common_j, false)
+}
+
+fn said(common_j: Option<&str>, all: bool) -> String {
     let has = common_j.and_then(|t| jass_rs::parse(t).ok()).map(|p| jass_rs::names::Declarations::of(&p));
     let had = |name: &str| has.as_ref().is_some_and(|d| d.functions.contains_key(name) || d.globals.contains_key(name) || d.types.contains_key(name));
-    JVM_J.lines().filter(|l| declared(l.trim()).is_none_or(|n| !had(n))).map(|l| format!("{l}\n")).collect()
+    // (A type the game has, another's child here, `widget` a `war3image`: said.)
+    let between = |l: &str| match l.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["type", name, "extends", up, ..] => has.as_ref().and_then(|d| d.types.get(*name)).is_some_and(|p| p != up && !d_has(&has, up)),
+        _ => false,
+    };
+    JVM_J.lines().filter(|l| declared(l.trim()).is_none_or(|n| !had(n)) || all && between(l)).map(|l| format!("{l}\n")).collect()
 }
 /// Where the editor's copy of them is for `project`'s folder.
 pub fn path(root: &Path) -> PathBuf {

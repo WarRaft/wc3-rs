@@ -159,7 +159,7 @@ pub fn build(project: &Project, name: Option<&str>) -> Result<Built, Vec<String>
     // a map's own script kept as it is (no code) declares its own.
     if b.script == wc3_build::jass::Script::Jvm && !code.is_empty() {
         let common_j = game.read("Scripts\\common.j").map(|(b, _)| crate::document::decode(b));
-        let text = crate::jvm::script(common_j.as_deref());
+        let text = crate::jvm::code(common_j.as_deref());
         if !text.is_empty() {
             code.insert(0, Code { name: crate::jvm::FILE.into(), text, dialect: Dialect::JassVm });
         }
