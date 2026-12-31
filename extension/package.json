@@ -470,11 +470,6 @@
         "command": "wc3.makePreviews",
         "title": "Make model previews",
         "category": "WarRaft"
-      },
-      {
-        "command": "wc3.remakePortraits",
-        "title": "Remake portrait previews",
-        "category": "WarRaft"
       }
     ],
     "customEditors": [

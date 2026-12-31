@@ -22,6 +22,14 @@ const {send} = require('./site-request')
 
 /** A preview's side, px. */
 const SIZE = 256
+/**
+ * How well they're drawn: the site keeps a preview's with it, and one made
+ * by a lower number is made again by itself (website-rs previews.rs
+ * `start`). One more when previews come out better for it, of portraits or
+ * of all other models: every one of those on the site is then redrawn.
+ * Portraits: 2, each through its own camera (2026-12-31).
+ */
+const DRAWER = {model: 1, portrait: 2}
 /** The longest a model is waited for. */
 const READ_MAX = 60000
 
@@ -95,4 +103,4 @@ function filesOf(r) {
     return {still, animation: r.moving ? r.files.find(f => !f.endsWith('_still.webp')) ?? null : null}
 }
 
-module.exports = {SIZE, fetchModel, drawPreview, filesOf}
+module.exports = {SIZE, DRAWER, fetchModel, drawPreview, filesOf}

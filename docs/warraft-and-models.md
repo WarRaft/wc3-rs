@@ -47,6 +47,12 @@ preview, each marked taken, and they're drawn in the background, the panel
 showing only the progress, with pause and stop. How many at once is found as
 it goes (`makePreviews` in `warraft.js`).
 
+- **What's made again** the site marks (its `/previews`: by hand, or by
+  itself), this command only goes through its queue. It begins by saying the
+  versions it draws by (`DRAWER` in `previews.js`, one for portraits, one for
+  the rest): what lower ones made is marked. Previews come out better:
+  raise that number, nothing else.
+
 - **Drawn** in viewers out of sight in frames of one panel
   (`wc3.model.previewHost`), each the editor's page with its scripts inlined:
   the game's as a `wc3game:` file of the project picked (its game's textures),

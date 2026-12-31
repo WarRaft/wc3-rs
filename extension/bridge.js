@@ -214,7 +214,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
     /** `preview` (see the header): the previews' host kept while it's open. */
     let host = null
     const preview = async req => {
-        const {drawPreview, filesOf} = require('./previews')
+        const {DRAWER, drawPreview, filesOf} = require('./previews')
         const out = path.resolve(req.out ?? os.tmpdir())
         fs.mkdirSync(out, {recursive: true})
         let model
@@ -225,7 +225,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         } else {
             const file = path.resolve(req.path ?? '')
             if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
-            model = {file}
+            model = {file, called: req.called && String(req.called)}
         }
         if (!host) {
             host = await commands.executeCommand('wc3.model.previewHost', 'WC3: previews')
@@ -235,7 +235,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         const r = await drawPreview(host, model, {to: out, name})
         if (!r?.ok) throw new Error(r?.error ?? 'not drawn')
         host.progress({made: 0, failed: 0, n: 1, max: 1, rate: 0, left: null, paused: false, done: true, state: `last: ${name}`, now: [], log: [], still: null})
-        return {...filesOf(r), frames: r.frames}
+        return {...filesOf(r), frames: r.frames, drawer: DRAWER}
     }
     // The World Editor's commands (see the header).
     const editorDo = async req => {

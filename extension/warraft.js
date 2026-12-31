@@ -60,7 +60,7 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
-const {fetchModel, drawPreview, filesOf} = require('./previews')
+const {DRAWER, fetchModel, drawPreview, filesOf} = require('./previews')
 const {send} = require('./site-request')
 const {manifestOf, settingsText, fileFor, textOf, writeSettings, runWc3} = require('./project')
 const {modelUri, pathOf} = require('./uris')
@@ -195,9 +195,6 @@ async function run(binary, args) {
 }
 
 const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
-
-/** Since when portraits' previews are drawn through their own camera, every one (2026-12-31: before, a model late to its page wasn't). */
-const PORTRAITS_SINCE = Date.UTC(2026, 11, 31, 14, 45)
 
 /** A step that stops publishing: its message shown (not waited on). */
 class Stop extends Error {}
@@ -660,15 +657,10 @@ function registerWarRaft(context, pickManifest, binary, games) {
                 if (closed) break
                 if (manifest) {
                     log(`The project: ${manifest}`)
-                    if (given.portraits) {
-                        log('Asking the site for the portraits to be made again')
-                        const {marked} = await request('POST', `previews/redo?portraits=1&before=${PORTRAITS_SINCE}`, {token: now.t})
-                        log(`Portraits to be made again: ${marked}`)
-                    } else {
-                        // (An older site has no such request: gone on without.)
-                        const r = await request('POST', 'previews/again', {token: now.t}).catch(e => (log(`Those not made before aren't tried again: ${e.message}`), null))
-                        if (r) log(`Not made before, tried once more: ${r.again}`)
-                    }
+                    // What an older version of this drew is marked by the
+                    // site. (An older site has no such request: without.)
+                    const r = await request('POST', 'previews/start', {token: now.t, json: DRAWER}).catch(e => (log(`Those of an older version aren't made again: ${e.message}`), null))
+                    if (r) log(`Of an older version, made again: ${r.outdated}; not made then, tried once more: ${r.again}`)
                     log('Asking the site for the first models')
                     return {...now, manifest, steps}
                 }
@@ -786,7 +778,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
             try {
                 const s = await again(() => request('POST', 'files', {token: t, file: still, headers: {'X-Name': encodeURIComponent(`${base} preview.webp`), 'X-As': 'pixels'}}))
                 const a = anim ? await again(() => request('POST', 'files', {token: t, file: anim, headers: {'X-Name': encodeURIComponent(`${base}.webp`)}})) : null
-                await again(() => request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null}}))
+                await again(() => request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null, drawer: DRAWER}}))
                 return `data:image/webp;base64,${fs.readFileSync(still).toString('base64')}`
             } finally {
                 for (const f of r.files) fs.rmSync(f, {force: true})
@@ -837,7 +829,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
                             // (Late: the site gives it out again a few minutes after. Twice late: failed.)
                             const again = r?.late && !late.has(m.key)
                             late.add(m.key)
-                            if (!again) await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn'}}).catch(() => {})
+                            if (!again) await request('PUT', `previews/${m.key}`, {token: t, json: {failed: r?.error ?? 'not drawn', late: !!r?.late, drawer: DRAWER}}).catch(() => {})
                         } else {
                             still = await send(m, r)
                             st.made++
@@ -1100,13 +1092,6 @@ function registerWarRaft(context, pickManifest, binary, games) {
         // No button: the command palette's (those with the site's right
         // `previews`).
         commands.registerCommand('wc3.makePreviews', arg => makePreviews(arg).catch(e => {
-            log(`   stopped: ${e.message}`)
-            window.showErrorMessage(`WC3: previews stopped: ${e.message}`)
-            return {error: e.message}
-        })),
-        // Those made before portraits were seen through their camera (then
-        // the rest of the queue): asked again, those made since stay.
-        commands.registerCommand('wc3.remakePortraits', () => makePreviews({portraits: true}).catch(e => {
             log(`   stopped: ${e.message}`)
             window.showErrorMessage(`WC3: previews stopped: ${e.message}`)
             return {error: e.message}
