@@ -47,6 +47,8 @@ preview, each marked taken, and they're drawn in the background, the panel
 showing only the progress, with pause and stop. How many at once is found as
 it goes (`makePreviews` in `warraft.js`).
 
+- **A post's recolours** of a model (the site's looks) are handed out as
+  models are, each by a key of its own, `look` what it's called.
 - **What's made again** the site marks (its `/previews`: by hand, or by
   itself), this command only goes through its queue. It begins by saying the
   versions it draws by (`DRAWER` in `previews.js`, one for portraits, one for

@@ -40,8 +40,9 @@ const READ_MAX = 60000
 
 /**
  * The model `m` (the site's claim: `{key, model, textures: [{path, key,
- * game}]}`) of the site `site` in `dir/<key>/`: its file. `said`: told how
- * the requests go (site-request.js).
+ * game}]}`; a recolour of a model the same, by a key of its own) of the
+ * site `site` in `dir/<key>/`: its file. `said`: told how the requests go
+ * (site-request.js).
  */
 async function fetchModel(site, m, dir, said) {
     const bytes = async url => {

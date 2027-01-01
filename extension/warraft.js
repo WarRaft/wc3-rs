@@ -748,8 +748,8 @@ function registerWarRaft(context, pickManifest, binary, games) {
             return queue.shift() ?? null
         }
 
-        /** What a model is called here: the game's path, else its file's name. */
-        const label = m => m.gamepath ?? m.name ?? m.key
+        /** What a model is called here: the game's path, else its file's name; a recolour of it, by which. */
+        const label = m => m.gamepath ?? (m.look ? `${m.name} (${m.look})` : m.name) ?? m.key
         /** One drawn in a viewer of the panel (previews.js): what was written, or why not. */
         const draw = async m => {
             if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath}, {to: dir, name: m.key})
@@ -761,7 +761,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         }
         /** One drawn: its files sent, the model's preview kept (or why not). */
         const send = async (m, r) => {
-            const base = label(m).split('\\').pop().replace(/\.[^.]+$/, '')
+            const base = (m.gamepath ?? m.name ?? m.key).split('\\').pop().replace(/\.[^.]+$/, '')
             // (Nothing moving: the still alone.)
             const {still, animation: anim} = filesOf(r)
             // A connection dropped tried again (twice, a few seconds after).
