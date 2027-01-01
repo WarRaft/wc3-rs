@@ -200,6 +200,15 @@ const mb = n => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).to
 class Stop extends Error {}
 
 /**
+ * What a map's script says of an asset put in it: its reference; of an
+ * attachment (`at`: the point its post says) the line that puts it on a unit
+ * (the point as the game's own data has it: `hand,left`).
+ */
+function forCode(reference, at) {
+    return at ? `call AddSpecialEffectTarget("${reference}", u, "${at.trim().split(/[\s,]+/).join(',')}")` : reference
+}
+
+/**
  * @param {import('vscode').ExtensionContext} context
  * @param {(arg: unknown, title: string) => Promise<string | null>} pickManifest
  * @param {() => string | null} binary the `wc3` binary
@@ -628,8 +637,9 @@ function registerWarRaft(context, pickManifest, binary, games) {
             JSON.parse(await run(binary(), ['asset-add', `${site()}/post/${post}${q ? `?${q}` : ''}`, '--project', manifest])))
         for (const a of got.assets) log(`${a.kind} ${a.name}: ${a.reference}`)
         log(`in ${got.written} (${got.downloaded} files downloaded)`)
+        got.code = forCode(got.assets[0].reference, said.at)
         window.showInformationMessage(`WC3: in the map: ${got.assets.map(a => a.name).join(', ')}. The object editor's model and icon fields have it in their lists.`, 'Open assets.bni', 'Copy for Code').then(o => {
-            if (o === 'Copy for Code') env.clipboard.writeText(got.assets[0].reference)
+            if (o === 'Copy for Code') env.clipboard.writeText(got.code)
             else if (o) commands.executeCommand('vscode.open', Uri.file(got.written))
         })
         return got
@@ -1171,4 +1181,4 @@ function registerWarRaft(context, pickManifest, binary, games) {
     }}
 }
 
-module.exports = {registerWarRaft, semver, compareVersions, nextVersions, versionProblem}
+module.exports = {registerWarRaft, forCode, semver, compareVersions, nextVersions, versionProblem}
