@@ -481,6 +481,21 @@ async function steps(only) {
             }
             await vscode.commands.executeCommand('workbench.action.closeAllEditors')
         }},
+        {name: 'model-bones', run: async () => {
+            log('The bones over a model go with its animation; what hangs on nothing seen isn\'t drawn (the game\'s villager: a second figure by it, seen in Stand Flesh First alone; the pictures)')
+            await vscode.commands.executeCommand('wc3.storage.openFile', {root, name: 'Units\\Critters\\VillagerMan\\VillagerMan.mdx'})
+            const doc = await until(() => vscode.workspace.textDocuments.find(d => /villagerman\.mdx$/i.test(d.uri.path)), 'the model opened')
+            const uri = doc.uri.toString()
+            await sleep(3000)
+            const names = ['stand', 'work', 'flesh']
+            for (const [i, sequence] of [0, 5, 11].entries()) {
+                await vscode.commands.executeCommand('wc3.model.test', {uri, show: {bones: true}, choose: 'sequence', value: String(sequence)})
+                await sleep(1500)
+                await shot(`model-bones-${names[i]}`)
+            }
+            await vscode.commands.executeCommand('wc3.model.test', {uri, show: {bones: false}})
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+        }},
         {name: 'preview-glow', run: async () => {
             log('A preview with a transparent background (as made for the site): additive light (a glow, particles\' quads) its brightness of opacity, no black boxes. Power Generator (CrystalShield): drawn over black and over white, its still written')
             const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')

@@ -411,15 +411,20 @@
     /** Are bones what's picked now (rather than vertices)? */
     const pickingBones = () => state.mode === 'animate' || (state.mode === 'edit' && state.bones)
 
-    /** Each bone and helper with where it is now: its pivot (editing), or the frame's place (animating). */
+    /**
+     * Each bone and helper with where it is now: its pivot (editing), or
+     * the frame's place (played, animated); `hidden`: all that hangs on it
+     * isn't seen then.
+     */
     function bonePoints() {
         const bones = state.info?.bones ?? []
         const tl = timeline()
-        if (state.mode !== 'animate' || !tl) return bones.map(b => ({b, p: b.pivot}))
+        if (state.mode === 'edit' || !tl) return bones.map(b => ({b, p: b.pivot}))
         const {index} = now()
+        const hidden = new Set(tl.hidden?.[index])
         return bones.map((b, i) => {
             const at = (index * bones.length + i) * 3
-            return {b, p: tl.points.slice(at, at + 3)}
+            return {b, p: tl.points.slice(at, at + 3), hidden: hidden.has(i)}
         })
     }
 
@@ -440,8 +445,8 @@
         }
         if (pickingBones()) {
             if (how === 'set') state.pickedBones.clear()
-            for (const {b, p} of bonePoints()) {
-                if (consider(project(mvp, ...p), {name: b.name})) markBone(b.name, how)
+            for (const {b, p, hidden} of bonePoints()) {
+                if (!hidden && consider(project(mvp, ...p), {name: b.name})) markBone(b.name, how)
             }
             if (nearest) markBone(nearest.name, how)
         } else {
@@ -874,7 +879,8 @@ void main() { color = v_color; }`
             }
             // Bones: where they are; the picked ones lighter (and where the drag puts them).
             if (changing() || show.bones) {
-                const list = bonePoints()
+                // (Nothing seen on it: not drawn, unless it's picked.)
+                const list = bonePoints().filter(({b, hidden}) => !hidden || (changing() && state.pickedBones.has(b.name)))
                 const at = new Map()
                 for (const {b, p: q0} of list) {
                     const on = state.pickedBones.has(b.name)

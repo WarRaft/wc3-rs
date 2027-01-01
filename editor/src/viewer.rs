@@ -907,8 +907,13 @@ impl Viewer {
                 let order: Vec<&mdx_rs::Node> = m.bones().iter().map(|b| &b.node).chain(m.helpers()).collect();
                 let mut points = Vec::with_capacity(tl.frames * order.len() * 3);
                 let mut mats = Vec::new();
+                let under = worn(geosets, &order, m.version());
+                let mut hidden = Vec::with_capacity(tl.frames);
                 for f in 0..tl.frames {
                     let world = sk.world_with(&shown, &tl, f, &layers);
+                    let colors = crate::anim::geoset_colors(&shown, &tl, f);
+                    let seen: Vec<bool> = (0..geosets.len()).map(|g| colors.get(g * 4 + 3).is_none_or(|a| *a > 0.001)).collect();
+                    hidden.push(format!("[{}]", unseen(&order, &under, &seen).iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
                     // The extras' parents' matrices (rows of four).
                     for e in &extras {
                         let w = (e.node.parent_id != u32::MAX).then(|| world.get(&e.node.parent_id).copied()).flatten().unwrap_or_else(crate::anim::identity);
@@ -926,7 +931,7 @@ impl Viewer {
                         }
                     }
                 }
-                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"offset\":{},\"points\":[{}],\"extras\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, tl.offset, points.join(","), mats.join(","))
+                format!("{{\"frames\":{},\"start\":{},\"end\":{},\"step\":{},\"offset\":{},\"points\":[{}],\"extras\":[{}],\"hidden\":[{}]}}", tl.frames, tl.start, tl.end, tl.step, tl.offset, points.join(","), mats.join(","), hidden.join(","))
             }
             _ => "null".to_string(),
         };
@@ -1313,7 +1318,53 @@ fn variations(game: &Game, path: &str) -> Vec<String> {
     (0..).map_while(|n| game.find_resource(&format!("{}{n}.mdx", stem(path)), Kind::Model).map(|(name, ..)| name)).collect()
 }
 
+
+/// The geosets that hang on each of `nodes` or on what's under it, by
+/// their places in the lists.
+fn worn(geosets: &[mdx_rs::Geoset], nodes: &[&mdx_rs::Node], version: u32) -> Vec<Vec<usize>> {
+    let at: std::collections::HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.object_id, i)).collect();
+    let mut out = vec![Vec::new(); nodes.len()];
+    for (g, geoset) in geosets.iter().enumerate() {
+        // Every node's id as its slot: the skin's own are then ids.
+        let mut on: std::collections::BTreeSet<u32> = geoset.matrix_indices.iter().copied().collect();
+        if version > 800
+            && let Some(skin) = &geoset.skin
+        {
+            on.extend(skin.chunks_exact(8).flat_map(|e| (0..4).filter(|k| e[4 + k] > 0).map(|k| e[k] as u32)));
+        }
+        for id in on {
+            let mut next = at.get(&id).copied();
+            // (Once a geoset's up a chain, the rest of it has it: a loop ends too.)
+            while let Some(i) = next.filter(|i| out[*i].last() != Some(&g)) {
+                out[i].push(g);
+                next = at.get(&nodes[i].parent_id).copied();
+            }
+        }
+    }
+    out
+}
+
+/// The `nodes` nothing seen hangs on, by their places: every geoset on one
+/// or under it (`under`, [`worn`]) hidden now (`seen`); one with none goes
+/// with its parent.
+fn unseen(nodes: &[&mdx_rs::Node], under: &[Vec<usize>], seen: &[bool]) -> Vec<usize> {
+    let at: std::collections::HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.object_id, i)).collect();
+    let hidden = |i: usize| {
+        let (mut i, mut steps) = (i, 0);
+        loop {
+            if !under[i].is_empty() {
+                return !under[i].iter().any(|g| seen[*g]);
+            }
+            steps += 1;
+            match at.get(&nodes[i].parent_id) {
+                Some(p) if steps <= nodes.len() => i = *p,
+                _ => return false,
+            }
+        }
+    };
+    (0..nodes.len()).filter(|i| hidden(*i)).collect()
+}
+
 #[cfg(test)]
 #[path = "viewer.test.rs"]
 mod tests;
-

@@ -308,3 +308,16 @@ fn the_games_files_listed_read_and_shown_small() {
     assert_eq!((k, &p[2][16..24]), (THUMBED, &[0, 0, 0, 50, 0, 0, 0, 25][..]));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn bones_nothing_seen_hangs_on() {
+    let node = |id: u32, parent: u32| mdx_rs::Node { name: mdx_rs::Fixed::new("", 80), object_id: id, parent_id: parent, flags: 0, tracks: Vec::new() };
+    // 0 > 1 (the body's), 0 > 2 (a helper on it, of nothing); 5 > 6 (the other's), 5 > 7 (a helper there); 9 alone.
+    let all = [node(0, u32::MAX), node(1, 0), node(2, 0), node(5, u32::MAX), node(6, 5), node(7, 5), node(9, u32::MAX)];
+    let nodes: Vec<&mdx_rs::Node> = all.iter().collect();
+    let on = |ids: &[u32]| mdx_rs::Geoset { matrix_indices: ids.to_vec(), ..Default::default() };
+    let under = super::worn(&[on(&[1]), on(&[6])], &nodes, 800);
+    assert_eq!(under, [vec![0], vec![0], vec![], vec![1], vec![1], vec![], vec![]]);
+    assert_eq!(super::unseen(&nodes, &under, &[true, false]), [3, 4, 5]);
+    assert!(super::unseen(&nodes, &under, &[true, true]).is_empty());
+}
