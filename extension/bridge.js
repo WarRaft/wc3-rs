@@ -19,6 +19,8 @@
  *   project (in the textures `dress`, previews.js `dressed`);
  *   drawn out of sight (a panel "WC3: previews" beside, kept for the
  *   next), `{still, animation}` written in `out` (named `name`).
+ * - `preview.drawer`: the versions it draws previews by (previews.js
+ *   `DRAWER`), said to the site before its queue is drawn.
  * - `editor.do`: `{project, commands}` the World Editor's commands (MCP
  *   `editor_do`, the editor's `commands.rs`) run in the editor open on the
  *   project, the page showing what they change: `{answers}` (JSON text);
@@ -244,7 +246,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         const answers = await worldEditors.command(root, req.commands)
         return answers === null ? {open: false} : {open: true, answers}
     }
-    const ops = {frames, preview, 'editor.do': editorDo, ...ui}
+    const ops = {frames, preview, 'preview.drawer': async () => require('./previews').DRAWER, 'editor.do': editorDo, ...ui}
     const server = net.createServer(socket => {
         let buffer = ''
         socket.setEncoding('utf8')
