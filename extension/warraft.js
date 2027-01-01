@@ -737,7 +737,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         let empty = false
         const take = async () => {
             while (!queue.length && !empty && asked < limit) {
-                claiming ??= request('GET', `previews/claim?n=${Math.min(Math.max(4, st.n * 2), 8, limit - asked)}`, {token: t}).then(({models, left}) => {
+                claiming ??= request('GET', `previews/claim?dress=1&n=${Math.min(Math.max(4, st.n * 2), 8, limit - asked)}`, {token: t}).then(({models, left}) => {
                     asked += models.length
                     queue.push(...models)
                     st.left = left
@@ -749,10 +749,10 @@ function registerWarRaft(context, pickManifest, binary, games) {
         }
 
         /** What a model is called here: the game's path, else its file's name; a recolour of it, by which. */
-        const label = m => m.gamepath ?? (m.look ? `${m.name} (${m.look})` : m.name) ?? m.key
+        const label = m => (m.look ? `${m.gamepath ?? m.name} (${m.look})` : m.gamepath ?? m.name) ?? m.key
         /** One drawn in a viewer of the panel (previews.js): what was written, or why not. */
         const draw = async m => {
-            if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath}, {to: dir, name: m.key})
+            if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath, dress: m.dress}, {to: dir, name: m.key})
             try {
                 return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name}, {to: dir, name: m.key})
             } finally {

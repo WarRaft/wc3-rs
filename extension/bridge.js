@@ -15,7 +15,8 @@
  *   above it, the frame over the view, then closed again.
  * - `preview`: a model's preview for WarRaft (previews.js, as the command
  *   "Make model previews" draws it): `{path}` a model on disk (its
- *   textures beside it), `{project, gamepath}` the game's of a project;
+ *   textures beside it), `{project, gamepath, dress?}` the game's of a
+ *   project (in the textures `dress`, previews.js `dressed`);
  *   drawn out of sight (a panel "WC3: previews" beside, kept for the
  *   next), `{still, animation}` written in `out` (named `name`).
  * - `editor.do`: `{project, commands}` the World Editor's commands (MCP
@@ -221,7 +222,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         if (req.gamepath) {
             const root = path.resolve(req.project ?? '')
             if (!fs.existsSync(path.join(root, 'wc3.bni'))) throw new Error(`${req.project}: no wc3.bni there (the game's models are read through a project's game)`)
-            model = {root, gamepath: String(req.gamepath)}
+            model = {root, gamepath: String(req.gamepath), dress: Array.isArray(req.dress) ? req.dress : undefined}
         } else {
             const file = path.resolve(req.path ?? '')
             if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)

@@ -540,6 +540,22 @@ async function steps(only) {
             // (An empty one is some 500 bytes.)
             check(size.WarStompCaster > 2000, 'the effect is seen in its still')
         }},
+        {name: 'preview-dress', run: async () => {
+            log('The game\'s models in the textures the site says (previews.js dressed): one tree in two of its tilesets\' at once, a murloc recoloured; each picture another than undressed')
+            const {drawPreview, filesOf} = require('../previews')
+            const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+            const dir = path.join(out, 'preview')
+            fs.mkdirSync(dir, {recursive: true})
+            const tree = 'Doodads\\Terrain\\LordaeronTree\\LordaeronTree0.mdx'
+            const murloc = 'Units\\Creeps\\Murloc\\Murloc.mdx'
+            const r31 = name => [{slot: 'r31', path: `ReplaceableTextures\\LordaeronTree\\Lordaeron${name}Tree.blp`}]
+            const [fall, snow, plain, red] = await Promise.all([[tree, r31('Fall'), 'tree-fall'], [tree, r31('Snow'), 'tree-snow'], [murloc, undefined, 'murloc'], [murloc, [{slot: '0', path: 'Units\\Creeps\\MurlocWarrior\\MurlocWarrior.blp'}], 'murloc-other']].map(async ([gamepath, dress, name]) => {
+                const r = await drawPreview(host, {root, gamepath, dress}, {to: dir, name})
+                check(r.ok, `${name}: ${JSON.stringify(r)}`)
+                return fs.readFileSync(filesOf(r).still)
+            }))
+            check(!fall.equals(snow) && !plain.equals(red), 'each in its own texture')
+        }},
         {name: 'code-panel', run: async () => {
             log('Console: units as the code changes them (wc3-run\'s code-panel), dialogs\' windows (code-dialog)')
             const open = async (name, start) => {

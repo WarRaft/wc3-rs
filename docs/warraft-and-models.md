@@ -49,12 +49,15 @@ it goes (`makePreviews` in `warraft.js`).
 
 - **A post's recolours** of a model (the site's looks) are handed out as
   models are, each by a key of its own, `look` what it's called.
+- **The game's models in other textures of the game** (a tree in its tileset's,
+  a recoloured murloc) come with `dress` (`[{slot, path}]`): put in the model's
+  text before it's drawn (`dressed` in `previews.js`), the file itself undressed.
 - **What's made again** the site marks (its `/previews`: by hand, or by
   itself), this command only goes through its queue. It begins by saying the
   versions it draws by (`DRAWER` in `previews.js`, one for portraits, one for
   the rest): what lower ones made is marked. Previews come out better:
-  raise that number, nothing else. Only the empty ones do: `blank`, and the
-  site marks those alone.
+  raise that number, nothing else. Only the empty ones do: `blank`, only the
+  dressed ones: `dress`, and the site marks those alone.
 
 - **Drawn** in viewers out of sight in frames of one panel
   (`wc3.model.previewHost`), each the editor's page with its scripts inlined:
@@ -75,7 +78,7 @@ it goes (`makePreviews` in `warraft.js`).
   the most (`stillAt` in `model.js`). Nothing in `Stand` at all: the
   animation with the most.
 - **Tests:** e2e `user-previews` (the MCP server's, a local site's post),
-  `preview-glow` (what shows through), `preview-effect` (a spell's still, an
+  `preview-dress` (the game's in other textures), `preview-glow` (what shows through), `preview-effect` (a spell's still, an
   animation of a moment).
 
 ## The game's declarations

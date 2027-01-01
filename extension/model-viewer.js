@@ -21,6 +21,7 @@ const {applyText, manifestOf} = require('./project')
 const {versionOf} = require('./game-folder')
 const {kitHead, nonceOf} = require('./webview-kit')
 const {takeDrops} = require('./file-drop')
+const {dressed} = require('./previews')
 const {GAME_SCHEME, fileUri, gameUri, gameFileOf, modelUri, pathOf} = require('./uris')
 
 /** `viewer::VIEW`, `viewer::INFO`, `viewer::EDIT`, `viewer::EDITED`, the editor's `OBJECTS`. */
@@ -443,7 +444,8 @@ function registerModelViewer(context, binary, games) {
      * sends: `progress(state)`), the viewers drawing out of sight under
      * it, each `model.js` in a frame of its own as an editor's page (its
      * messages through the panel, `handle`d as an editor's). `open(root,
-     * name)`: the game's model `name` of the project at `root` (a
+     * name, dress)`: the game's model `name` of the project at `root` (in
+     * the textures `dress`, previews.js `dressed`; a
      * `wc3game:` file, its textures the game's) in a new viewer, its view
      * (`views`' by its URI: `wc3.model.frames` draws it); `openFile(file)`:
      * a model on disk so (its textures beside it, the game's from the
@@ -572,10 +574,12 @@ button { margin-right: 6px; }
                 return view
         }
         return {
-            async open(root, name) {
+            async open(root, name, dress) {
                 const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
                 if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
-                return viewOf(gameUri(root, '', name), data.toString('utf8'))
+                const [uri, text] = [gameUri(root, '', name), data.toString('utf8')]
+                // (Of an address of its own: one model in two dresses may be drawn at once.)
+                return dress?.length ? viewOf(uri.with({fragment: `dress-${next}`}), dressed(text, dress)) : viewOf(uri, text)
             },
             async openFile(file) {
                 const uri = modelUri(file)

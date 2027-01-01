@@ -32,9 +32,11 @@ const SIZE = 256
  * spell's effect stilled where most of it is seen and all of it in the
  * square (2026-12-31). `blank`: one more when only what came out empty is
  * found: those alone are redrawn. 2: another animation when `Stand` has
- * nothing in it, a tiny model from near (2027-01-01).
+ * nothing in it, a tiny model from near (2027-01-01). `dress`: 2, the
+ * game's models in the textures the site says (`dressed`): those usually
+ * worn otherwise than their files say are redrawn (2027-01-01).
  */
-const DRAWER = {model: 2, portrait: 2, blank: 2}
+const DRAWER = {model: 2, portrait: 2, blank: 2, dress: 2}
 /** The longest a model is waited for. */
 const READ_MAX = 60000
 
@@ -67,8 +69,27 @@ async function fetchModel(site, m, dir, said) {
 }
 
 /**
+ * A model's text (MDL) with the textures of `dress` (the site's: `[{slot,
+ * path}]`) in it: `3` its fourth texture's, `r31` in place of its
+ * replaceable one 31.
+ */
+function dressed(text, dress) {
+    const to = new Map(dress.map(d => [String(d.slot), String(d.path).replace(/["\r\n]/g, '')]))
+    return text.replace(/^Textures \d+ \{[^]*?^\}/m, all => {
+        let i = -1
+        return all.replace(/^\tBitmap \{[^]*?^\t\}/gm, one => {
+            i++
+            const id = /^\s*ReplaceableId (\d+),/m.exec(one)?.[1]
+            const path = id ? to.get(`r${id}`) : to.get(String(i))
+            if (path === undefined) return one
+            return one.replace(/^(\s*Image )"[^"]*"/m, (_, at) => `${at}"${path}"`).replace(/^\s*ReplaceableId \d+,\r?\n/m, '')
+        })
+    })
+}
+
+/**
  * The model drawn in `host`: `{root, gamepath}` the game's of the project
- * at `root`, `{file}` one on disk (`called`: its name, when the file's
+ * at `root` (`dress`: in these textures of the game's, `dressed`), `{file}` one on disk (`called`: its name, when the file's
  * isn't it). A portrait (`X_Portrait`, or one of portraits' animations
  * only) is seen through its own camera. Its frames in `to`, named `name`:
  * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
@@ -76,7 +97,7 @@ async function fetchModel(site, m, dir, said) {
  */
 async function drawPreview(host, model, {to, name}) {
     const portrait = /_portrait(\.\w+)?$/i.test(model.gamepath ?? model.called ?? path.basename(model.file))
-    const view = model.gamepath ? await host.open(model.root, model.gamepath) : await host.openFile(model.file)
+    const view = model.gamepath ? await host.open(model.root, model.gamepath, model.dress) : await host.openFile(model.file)
     try {
         // Drawn once its model is read (a busy machine: not at once).
         const till = Date.now() + READ_MAX
@@ -109,4 +130,4 @@ function filesOf(r) {
     return {still, animation: r.moving ? r.files.find(f => !f.endsWith('_still.webp')) ?? null : null}
 }
 
-module.exports = {SIZE, DRAWER, fetchModel, drawPreview, filesOf}
+module.exports = {SIZE, DRAWER, dressed, fetchModel, drawPreview, filesOf}
