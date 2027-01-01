@@ -447,9 +447,11 @@ function registerModelViewer(context, binary, games) {
      * name, dress)`: the game's model `name` of the project at `root` (in
      * the textures `dress`, previews.js `dressed`; a
      * `wc3game:` file, its textures the game's) in a new viewer, its view
-     * (`views`' by its URI: `wc3.model.frames` draws it); `openFile(file)`:
-     * a model on disk so (its textures beside it, the game's from the
-     * Game line's); `close(view)`.
+     * (`views`' by its URI: `wc3.model.frames` draws it); `openFile(file,
+     * root)`: a model on disk so (its textures beside it, the game's that
+     * project's; no `root`: the Game line's); `close(view)`. Read with the
+     * project's game alone (`viewer::drawn_with`): its map's files aren't
+     * the game's.
      * `ask({text, detail, button?, log?})`: that shown in place of the progress.
      * `onUi(f)`: the panel's buttons (`pause`, `stop`, `ask`'s: `ask`);
      * `onClose(f)`.
@@ -560,13 +562,14 @@ button { margin-right: 6px; }
             webview.postMessage({type: 'close', id: view.hostId}).then(undefined, () => {})
         }
         /** A viewer of the model `uri` (its text `text`) opened under the panel. */
-        async function viewOf(uri, text) {
+        async function viewOf(uri, text, root) {
                 const id = ++next
                 const view = {
                     hostId: id,
                     document: {uri, getText: () => text},
                     panel: {webview: {postMessage: msg => webview.postMessage({type: 'to', id, msg})}, viewColumn: undefined},
                     sequence: -1, info: null, rendered: null, disposed: false,
+                    graphics: root && `game:${root}`,
                 }
                 mine.set(id, view)
                 views.set(uri.toString(), view)
@@ -575,15 +578,15 @@ button { margin-right: 6px; }
         }
         return {
             async open(root, name, dress) {
-                const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), '', name, 'mdl')
+                const [ok, data] = await request(READ, path.join(root, 'wc3.bni'), `game:${root}`, name, 'mdl')
                 if (ok?.toString() !== '1') throw new Error(data?.toString() || `${name}: not read`)
                 const [uri, text] = [gameUri(root, '', name), data.toString('utf8')]
                 // (Of an address of its own: one model in two dresses may be drawn at once.)
-                return dress?.length ? viewOf(uri.with({fragment: `dress-${next}`}), dressed(text, dress)) : viewOf(uri, text)
+                return dress?.length ? viewOf(uri.with({fragment: `dress-${next}`}), dressed(text, dress), root) : viewOf(uri, text, root)
             },
-            async openFile(file) {
+            async openFile(file, root) {
                 const uri = modelUri(file)
-                return viewOf(uri, Buffer.from(await workspace.fs.readFile(uri)).toString('utf8'))
+                return viewOf(uri, Buffer.from(await workspace.fs.readFile(uri)).toString('utf8'), root)
             },
             close,
             progress: state => webview.postMessage({type: 'progress', ...state}),

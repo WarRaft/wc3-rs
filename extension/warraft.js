@@ -60,10 +60,10 @@ const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
 const edit = require('./manifest-edit')
-const {DRAWER, fetchModel, drawPreview, filesOf} = require('./previews')
+const {DRAWER, dressed, fetchModel, drawPreview, filesOf} = require('./previews')
 const {send} = require('./site-request')
 const {manifestOf, settingsText, fileFor, textOf, writeSettings, runWc3} = require('./project')
-const {modelUri, pathOf} = require('./uris')
+const {gameUri, modelUri, pathOf} = require('./uris')
 
 
 /** The site: `wc3.warraft.url` (another for trying it locally). */
@@ -492,15 +492,20 @@ function registerWarRaft(context, pickManifest, binary, games) {
      * and textures (files attached, not assets: by their names), and
      * opened. The game's textures a model names: the viewer's Game line. Only the site
      * set (`wc3.warraft.url`): a link to another isn't followed.
-     * `{post, manifest}`: a script's (its project).
+     * `look`, `skin` (the post's address has them): as it's shown there,
+     * `openWorn`. `{post, manifest}`: a script's (its project).
      */
-    async function openFromSite({site: from, post, manifest} = {}) {
+    async function openFromSite({site: from, post, look, skin, manifest} = {}) {
         if (from && new URL(from).origin !== new URL(site()).origin) throw new Stop(`a link of ${from}, not of the site set (${site()}: the setting wc3.warraft.url)`)
         if (!/^[0-9a-f]{24}$/.test(post ?? '')) throw new Stop('no post')
         const got = await request('GET', `posts/${post}`, {})
         const p = got.post ?? got
         const kind = p.tags?.some(t => t.id === 'model') ? 'model' : p.tags?.some(t => t.id === 'texture') ? 'texture' : null
         if (!kind) throw new Stop(`${p.title ?? post}: not a model's or a texture's post`)
+        if (kind === 'model' && (look || skin)) {
+            const at = await openWorn(p, post, {look, skin, manifest})
+            if (at !== undefined) return at
+        }
         const files = (p.files ?? []).filter(f => !f.gone && !f.replaced_by)
         const ofKind = files.filter(f => (kind === 'model' ? /\.(mdx|mdl)$/i : /\.(blp|tga|dds)$/i).test(f.name))
         // The model itself before its portrait.
@@ -542,6 +547,55 @@ function registerWarRaft(context, pickManifest, binary, games) {
         if (kind === 'model') await commands.executeCommand('vscode.openWith', modelUri(at), 'wc3.model', {preview: false})
         else await commands.executeCommand('vscode.open', Uri.file(at), {preview: false})
         return {opened: at, from: 'site'}
+    }
+
+    /**
+     * The post `p`'s model in the look and the textures picked on its
+     * page, written in the model itself: one of the site's under a name
+     * no file of the game has (the game's own of its name would be read
+     * in its place), one of the game's by its path. The game's model: a
+     * copy of it, from the user's own game. Undefined: the site doesn't
+     * say (an older one, a post of no model): opened as it is.
+     */
+    async function openWorn(p, post, {look, skin, manifest}) {
+        const q = new URLSearchParams(Object.entries({look, skin}).filter(([, v]) => v))
+        const {model: m} = await request('GET', `posts/${post}/assets?${q}`, {})
+        if (!m) return undefined
+        const bytes = async url => {
+            const r = await send({method: 'GET', url: String(new URL(url, site())), headers: {'Accept-Encoding': 'identity'}, said: log})
+            if (r.status !== 200) throw new Error(`${url}: ${r.status}`)
+            return r.body
+        }
+        // (Each look a folder of its own: several may be open.)
+        const dir = path.join(os.tmpdir(), 'wc3-warraft', post, require('crypto').createHash('sha1').update(String(q)).digest('hex').slice(0, 10))
+        fs.mkdirSync(dir, {recursive: true})
+        let at, text
+        if (m.gamepath) {
+            const of = manifest ?? await pickManifest(undefined, `Open ${p.title ?? m.gamepath} from the game of which project?`)
+            if (!of) return null
+            at = path.join(dir, path.win32.basename(m.gamepath))
+            text = Buffer.from(await workspace.fs.readFile(gameUri(path.dirname(of), '', m.gamepath))).toString('utf8')
+        } else {
+            const f = (p.files ?? []).find(f => f.asset === m.key)
+            at = path.join(dir, path.win32.basename(f?.name ?? `${m.key}.mdx`))
+            fs.writeFileSync(at, await bytes(`/api/assets/${m.key}/given`))
+            text = Buffer.from(await workspace.fs.readFile(modelUri(at))).toString('utf8')
+        }
+        const picked = new Set((skin ?? '').split(',').map(s => s.split('~')[1]))
+        const dress = []
+        for (const t of m.worn) {
+            // (A replaceable one stays so, its tileset's, unless it's said.)
+            if (!/^r?\d+$/.test(t.slot) || (t.slot[0] === 'r' && !look && !picked.has(t.key))) continue
+            if (!t.gamepath) {
+                const b = await bytes(`/api/assets/${t.key}`)
+                const name = `${t.key}.${b.subarray(0, 3).toString('latin1') === 'BLP' ? 'blp' : b.subarray(0, 4).toString('latin1') === 'DDS ' ? 'dds' : 'tga'}`
+                fs.writeFileSync(path.join(dir, name), b)
+                dress.push({slot: t.slot, path: name})
+            } else dress.push({slot: t.slot, path: t.gamepath})
+        }
+        await workspace.fs.writeFile(modelUri(at), Buffer.from(dressed(text, dress), 'utf8'))
+        await commands.executeCommand('vscode.openWith', modelUri(at), 'wc3.model', {preview: false})
+        return {opened: at, from: m.gamepath ? 'game' : 'site', dress}
     }
 
     /**
@@ -754,7 +808,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const draw = async m => {
             if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath, dress: m.dress}, {to: dir, name: m.key})
             try {
-                return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name}, {to: dir, name: m.key})
+                return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name, root}, {to: dir, name: m.key})
             } finally {
                 fs.rmSync(path.join(dir, m.key), {recursive: true, force: true})
             }
@@ -1043,7 +1097,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
                 // A post's "Open in VS Code" (a model's or a texture's).
                 if (uri.path === '/open') {
                     const q = new URLSearchParams(uri.query)
-                    commands.executeCommand('wc3.warraft.open', {site: q.get('site'), post: q.get('post')})
+                    commands.executeCommand('wc3.warraft.open', Object.fromEntries(q))
                     return
                 }
                 // "To my map": the look picked there.

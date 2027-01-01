@@ -66,6 +66,11 @@ it goes (`makePreviews` in `warraft.js`).
   paths written in). `previews.js` (`fetchModel`, `drawPreview`, `filesOf`)
   is the bridge's `preview` too (MCP `warraft_previews`: a post's models right
   after it's published).
+- **With the game alone** of the project picked (`game:<its folder>` among the
+  viewer's graphics, `drawn_with` in `viewer.rs`): the first game folder it
+  names, without its map, the map's tileset and data, the folders put over the
+  game. A map's own `Cliff0.blp` or villager would otherwise be drawn as the
+  game's on the site. A user's model names the game's textures of it too.
 - **The picture** (`wc3.model.frames`): a 256 px square round what the model
   draws over its animation: a small probe of the whole view first, 0.5% of
   the drawn trimmed at each side, a little room; what goes past the view (a
@@ -78,8 +83,9 @@ it goes (`makePreviews` in `warraft.js`).
   the most (`stillAt` in `model.js`). Nothing in `Stand` at all: the
   animation with the most.
 - **Tests:** e2e `user-previews` (the MCP server's, a local site's post),
-  `preview-dress` (the game's in other textures), `preview-glow` (what shows through), `preview-effect` (a spell's still, an
-  animation of a moment).
+  `preview-dress` (the game's in other textures), `preview-game` (nothing of the
+  project's map in them), `preview-glow` (what shows through),
+  `preview-effect` (a spell's still, an animation of a moment).
 
 ## The game's declarations
 

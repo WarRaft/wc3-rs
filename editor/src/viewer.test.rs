@@ -285,6 +285,22 @@ fn the_games_files_listed_read_and_shown_small() {
     let q: Vec<Vec<u8>> = parts(&f[5..]).into_iter().map(|p| p.to_vec()).collect();
     assert_eq!((q[1].as_slice(), q[2].as_slice()), (&b"1"[..], &b"[y]"[..]));
     assert!(Path::new(&String::from_utf8_lossy(&q[3]).into_owned()).ends_with("root/Models/Own.txt"));
+    // The project's game alone (a preview's): nothing of its map's, nor of
+    // a folder put over the game; the next question as ever.
+    std::fs::write(game.join("War3.mpq"), b"").unwrap();
+    std::fs::create_dir_all(inside.join("over")).unwrap();
+    for at in ["root", "over"] {
+        std::fs::write(inside.join(at).join("Units.txt"), at).unwrap();
+    }
+    std::fs::write(inside.join("wc3.bni"), format!("[project]\ngame=\"{}\"\ngame=over\n\n[map]\nroot=root\n", game.display())).unwrap();
+    let mut units = |graphics: &str, by: &str| {
+        let body: Vec<u8> = [&b"1"[..], by.as_bytes(), graphics.as_bytes(), b"Units.txt"].iter().flat_map(|p| [&(p.len() as u32).to_le_bytes()[..], p].concat()).collect();
+        String::from_utf8_lossy(parts(&v.storage_answer(READ, &body)[5..])[2]).into_owned()
+    };
+    let (alone, own) = (format!("game:{}", inside.display()), inside.join("wc3.bni").display().to_string());
+    assert_eq!([units("", &own), units(&alone, &own), units("", &own)], ["root", "[x]", "root"]);
+    // A model anywhere else, with that game's files.
+    assert_eq!(units(&alone, "/nowhere/Own.mdx"), "[x]");
     // Asked by a model: a texture beside it by its name, when no layer has it.
     std::fs::write(inside.join("root/Models/Skin.BLP"), b"s").unwrap();
     let mut read = |by: &str| {

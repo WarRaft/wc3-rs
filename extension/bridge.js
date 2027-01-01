@@ -15,8 +15,9 @@
  *   above it, the frame over the view, then closed again.
  * - `preview`: a model's preview for WarRaft (previews.js, as the command
  *   "Make model previews" draws it): `{path}` a model on disk (its
- *   textures beside it), `{project, gamepath, dress?}` the game's of a
- *   project (in the textures `dress`, previews.js `dressed`);
+ *   textures beside it; `project?`: the game's are its), `{project,
+ *   gamepath, dress?}` the game's of a project (in the textures `dress`,
+ *   previews.js `dressed`), of its game alone, nothing of its map's;
  *   drawn out of sight (a panel "WC3: previews" beside, kept for the
  *   next), `{still, animation}` written in `out` (named `name`).
  * - `preview.drawer`: the versions it draws previews by (previews.js
@@ -228,7 +229,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         } else {
             const file = path.resolve(req.path ?? '')
             if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
-            model = {file, called: req.called && String(req.called)}
+            model = {file, called: req.called && String(req.called), root: req.project && path.resolve(String(req.project))}
         }
         if (!host) {
             host = await commands.executeCommand('wc3.model.previewHost', 'WC3: previews')

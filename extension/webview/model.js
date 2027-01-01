@@ -50,7 +50,7 @@
     /** `viewer::BIND_POSE`: the model as its file has it. */
     const BIND_POSE = -2
     const state = {
-        info: null, playing: true, team: 0, yaw: 0.5, pitch: 0.3, distance: 300, target: [0, 0, 0], start: performance.now(), paused: 0, framed: false, drawn: 0,
+        info: null, playing: true, team: 0, yaw: 0.5, pitch: 0.3, distance: 300, about: [0, 0, 0], pan: [0, 0], get target() { return EditorObjects.aim(this) }, start: performance.now(), paused: 0, framed: false, drawn: 0,
         // 'view', 'edit' or 'animate'; the tool; what's picked: vertices
         // (geoset index → set of vertex indices) or bones (names); each
         // geoset's vertices (index → positions); the animation shown
@@ -351,10 +351,15 @@
         objects.setInstances([one])
     }
 
-    /** All of it in view. */
-    function frame() {
-        const {min, max} = state.info ?? {min: [-50, -50, -50], max: [50, 50, 50]}
-        state.target = min.map((v, k) => (v + max[k]) / 2)
+    /**
+     * All of it in view, turned about its own axis; `still` (a preview's
+     * square, never turned): in the middle of the view.
+     */
+    function frame(still = false) {
+        const info = state.info ?? {min: [-50, -50, -50], max: [50, 50, 50]}
+        const {target, min, max} = still ? {...info, target: info.min.map((v, k) => (v + info.max[k]) / 2)} : EditorObjects.about(state.box ?? [info.min, info.max])
+        state.about = target
+        state.pan = [0, 0]
         const size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2
         const radius = size > 0.001 ? size : 1
         state.distance = radius / Math.sin(30 * Math.PI / 180) * 1.1
@@ -668,9 +673,8 @@
         } else turn(dx, dy)
     })
     function pan(dx, dy) {
-        const {right, up} = basis()
         const k = state.distance / canvas.clientHeight
-        state.target = state.target.map((v, i) => v - right[i] * dx * k + up[i] * dy * k)
+        state.pan = [state.pan[0] - dx * k, state.pan[1] + dy * k]
     }
     function turn(dx, dy) {
         // Turning: the view's own camera again.
@@ -685,7 +689,7 @@
         zoom: k => { state.distance = Math.max(0.01, state.distance * Math.exp(k)) },
         scroll: (dx, dy, e) => e.shiftKey ? pan(dx, dy) : turn(dx * 0.5, dy * 0.5),
     })
-    canvas.addEventListener('dblclick', frame)
+    canvas.addEventListener('dblclick', () => frame())
     window.addEventListener('keydown', e => {
         if (!changing() || e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return
         const key = e.key.toLowerCase()
@@ -2055,7 +2059,7 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
             }
             if (data.tileset) vscode.postMessage({type: 'tileset', letter: data.tileset})
             if (data.graphics !== undefined) setGraphics(data.graphics)
-            if (data.fit) frame()
+            if (data.fit) frame(!!data.square)
             if (data.camera) {
                 // Degrees: round the model, above it; the distance times the fit's.
                 if (typeof data.camera.yaw === 'number') state.yaw = data.camera.yaw * Math.PI / 180
@@ -2291,6 +2295,8 @@ ${info.version >= 1600 ? `<div class="row">falloff ${l.falloff.map((v, i) => `<i
         if (objects) {
             const msg = EditorProtocol.decode(EditorProtocol.KIND.OBJECTS, data.body)
             objects.set(msg)
+            // What's seen of it at its animation's start: what's framed.
+            state.box = msg.models[0]?.geosets.length ? EditorObjects.standing(msg.models[0]) : null
             // Their pictures, for the panels.
             if (msg.firstTexture === 0) pictures.clear()
             for (const t of msg.textures) if (t.width && !t.error && t.rgba?.length >= t.width * t.height * 4) pictures.set(pictureKey(t.path), t)

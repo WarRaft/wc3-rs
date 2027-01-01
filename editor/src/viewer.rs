@@ -26,7 +26,8 @@ use crate::protocol::{ObjectsMsg, ServerMsg};
 /// "root": "Bone_Chest", "looping": true}]`, `anim::Layer`; none empty),
 /// then the graphics: empty the file as it is, `sd` or `hd` the game's
 /// model of its name (`Units\\Human\\Footman\\Footman.mdx`) of Reforged's
-/// SD or HD files, its textures too.
+/// SD or HD files, its textures too; `game:` and a project's folder that
+/// project's game alone ([`Viewer::drawn_with`]).
 pub const VIEW: u8 = 1;
 /// The answer's first frame: strings `id` and the model's JSON; an
 /// `OBJECTS` frame follows.
@@ -281,6 +282,9 @@ pub struct Viewer {
     /// While a view is made: the game's SD (`false`) or HD files (`true`)
     /// over the project's `hd=` (View's Graphics).
     hd: Option<bool>,
+    /// While a view is made: read with this project's game alone (`game:`,
+    /// a preview's for the site: the map's own files would be in it).
+    alone: Option<PathBuf>,
     /// The game whose files those in no project are read with ([`OUTSIDE`]).
     outside: Option<PathBuf>,
     /// Each file's model in the game's files (its name there), once found.
@@ -291,6 +295,20 @@ impl Viewer {
     /// An [`OUTSIDE`] body.
     pub fn outside(&mut self, body: &[u8]) {
         self.outside = parts(body).first().filter(|f| !f.is_empty()).map(|f| PathBuf::from(String::from_utf8_lossy(f).into_owned()));
+    }
+
+    /// The graphics a question says ([`VIEW`], [`LIST`]), till it's
+    /// answered (then empty): `sd`, `hd`, or `game:` and the folder of a
+    /// project: the files of the game it names (the first that is one)
+    /// and nothing over them: no map (nor its tileset's archive, nor its
+    /// data's), no folder put over the game, no icons made.
+    fn drawn_with(&mut self, graphics: &str) {
+        self.hd = match graphics {
+            "sd" => Some(false),
+            "hd" => Some(true),
+            _ => None,
+        };
+        self.alone = graphics.strip_prefix("game:").map(PathBuf::from);
     }
 
     /// The answer to a [`VIEW`] body: its two frames.
@@ -304,13 +322,9 @@ impl Viewer {
         let at = text(5).parse::<u32>().ok();
         let tileset = text(6).chars().next().unwrap_or('L');
         let layers = text(7);
-        self.hd = match text(8).as_str() {
-            "sd" => Some(false),
-            "hd" => Some(true),
-            _ => None,
-        };
+        self.drawn_with(&text(8));
         let (info, objects) = self.view_layered(Path::new(&file), bytes, sequence, cap, at, tileset, &layers);
-        self.hd = None;
+        self.drawn_with("");
         vec![frame(INFO, &[id.as_bytes(), info.as_bytes()]), ServerMsg::Objects(objects).encode()]
     }
 
@@ -331,11 +345,7 @@ impl Viewer {
         let p = parts(body);
         let text = |i: usize| p.get(i).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
         let (id, file) = (text(0), text(1));
-        self.hd = match text(2).as_str() {
-            "sd" => Some(false),
-            "hd" => Some(true),
-            _ => None,
-        };
+        self.drawn_with(&text(2));
         let mut own = self.lookup_of(Path::new(&file)).roots;
         // Asked by a model rather than the project: its folder too.
         let beside = Path::new(&file).parent().filter(|_| wc3_build::resource::Kind::of(&file).is_some());
@@ -377,7 +387,7 @@ impl Viewer {
                 }
             }
         };
-        self.hd = None;
+        self.drawn_with("");
         out
     }
 
@@ -732,6 +742,11 @@ impl Viewer {
     /// Where `file`'s files are looked up (the game's SD or HD files when
     /// a view says), and its project's folder.
     fn lookup_and_project(&self, file: &Path) -> (Lookup, String) {
+        if let Some(root) = &self.alone {
+            let games = std::fs::read_to_string(root.join("wc3.bni")).map(|src| wc3_server::project::load(root, &src).0.game).unwrap_or_default();
+            let game = games.iter().find(|g| wc3_server::game_folder::is_game(g)).or(games.first());
+            return (Lookup { game: game.cloned().into_iter().collect(), ..Default::default() }, root.display().to_string());
+        }
         let (mut lookup, project) = wc3_server::project::find_manifest(file)
             .and_then(|m| {
                 let src = std::fs::read_to_string(&m).ok()?;

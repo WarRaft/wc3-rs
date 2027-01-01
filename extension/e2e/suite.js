@@ -556,6 +556,41 @@ async function steps(only) {
             }))
             check(!fall.equals(snow) && !plain.equals(red), 'each in its own texture')
         }},
+        {name: 'open-worn', run: async () => {
+            log('A post\'s model opened from its page in the textures picked there (`vscode://…/open?skin=`): each under a name of its own in the model, read beside it, not the game\'s of its name; turned about its own axis. Needs a WarRaft site (E2E_SITE) and a post\'s address there with a `skin` (E2E_WORN)')
+            const u = new URL(process.env.E2E_WORN)
+            await vscode.workspace.getConfiguration('wc3').update('warraft.url', u.origin, true)
+            const q = Object.fromEntries(u.searchParams)
+            const r = await vscode.commands.executeCommand('wc3.warraft.open', {site: u.origin, post: u.pathname.split('/').pop(), ...q, manifest: manifest.fsPath})
+            check(r?.opened && !r.error, JSON.stringify(r))
+            const key = [...api.modelViews.keys()].find(k => k.includes(path.basename(r.opened)))
+            const view = api.modelViews.get(key)
+            await until(() => view?.info, 'the model read', 60000)
+            const own = r.dress.filter(d => !d.path.includes('\\'))
+            const of = view.info.textures.filter(t => own.some(d => d.path === t.path))
+            check(own.length && of.length === own.length && of.every(t => !t.error), `its textures: ${JSON.stringify(view.info.textures.map(t => [t.path, t.error]))}`)
+            for (const yaw of [0, Math.PI / 2, Math.PI]) {
+                await vscode.commands.executeCommand('wc3.model.test', {uri: key, fit: true})
+                view.panel.webview.postMessage({type: 'turn', yaw, pitch: 0.2})
+                await sleep(1500)
+                await shot(`open-worn-${Math.round(yaw * 180 / Math.PI)}`)
+            }
+        }},
+        {name: 'preview-game', run: async () => {
+            log('The game\'s models as the game has them, whatever the project\'s map puts in their textures\' place (Diablo III beta: the villager\'s): the same picture, to the byte, as of a project of the game alone')
+            const {drawPreview, filesOf} = require('../previews')
+            const host = await vscode.commands.executeCommand('wc3.model.previewHost', 'WC3: Model previews')
+            const dir = path.join(out, 'preview')
+            const alone = path.join(out, 'alone')
+            for (const d of [dir, alone]) fs.mkdirSync(d, {recursive: true})
+            fs.writeFileSync(path.join(alone, 'wc3.bni'), fs.readFileSync(path.join(root, 'wc3.bni'), 'utf8').replace(/\n\[map\][^]*/, '\n'))
+            const [ours, games] = await Promise.all([[root, 'villager'], [alone, 'villager-alone']].map(async ([root, name]) => {
+                const r = await drawPreview(host, {root, gamepath: 'Units\\Critters\\VillagerMan\\VillagerMan.mdx'}, {to: dir, name})
+                check(r.ok, `${name}: ${JSON.stringify(r)}`)
+                return fs.readFileSync(filesOf(r).still)
+            }))
+            check(ours.equals(games), 'nothing of the map\'s in it')
+        }},
         {name: 'code-panel', run: async () => {
             log('Console: units as the code changes them (wc3-run\'s code-panel), dialogs\' windows (code-dialog)')
             const open = async (name, start) => {

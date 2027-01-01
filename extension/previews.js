@@ -89,15 +89,18 @@ function dressed(text, dress) {
 
 /**
  * The model drawn in `host`: `{root, gamepath}` the game's of the project
- * at `root` (`dress`: in these textures of the game's, `dressed`), `{file}` one on disk (`called`: its name, when the file's
- * isn't it). A portrait (`X_Portrait`, or one of portraits' animations
- * only) is seen through its own camera. Its frames in `to`, named `name`:
+ * at `root` (`dress`: in these textures of the game's, `dressed`), `{file}`
+ * one on disk (`called`: its name, when the file's isn't it; `root`: the
+ * game's textures it names are that project's). Of the project its game
+ * alone: nothing of its map's, whatever it puts in place of the game's.
+ * A portrait (`X_Portrait`, or one of portraits' animations only) is seen
+ * through its own camera. Its frames in `to`, named `name`:
  * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
  * false, error}`; `late`: not in time, nothing said of the model).
  */
 async function drawPreview(host, model, {to, name}) {
     const portrait = /_portrait(\.\w+)?$/i.test(model.gamepath ?? model.called ?? path.basename(model.file))
-    const view = model.gamepath ? await host.open(model.root, model.gamepath, model.dress) : await host.openFile(model.file)
+    const view = model.gamepath ? await host.open(model.root, model.gamepath, model.dress) : await host.openFile(model.file, model.root)
     try {
         // Drawn once its model is read (a busy machine: not at once).
         const till = Date.now() + READ_MAX
