@@ -3,6 +3,7 @@ node_modules/
 /server/target/
 /cli/target/
 /editor/target/
+Cargo.lock
 /extension/bin/
 /extension/ujapi
 /extension/.idea/

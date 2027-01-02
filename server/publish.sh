@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # A release, all of it from this Mac: the version in extension/package.json
-# a patch up, committed (with cli/Cargo.lock, what it's built from) and
+# a patch up, committed and
 # tagged v<version>; every system's binary built (build.sh), the extension
 # packed for each with its own alone and published to the VS Code
 # Marketplace; then the commit and the tag pushed, and a GitHub release with
@@ -39,7 +39,7 @@ TAG="v$VERSION"
 ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "$TAG exists"
 NEW="$(jq --arg v "$VERSION" '.version = $v' extension/package.json)"
 echo "$NEW" > extension/package.json
-git commit --quiet -m "$TAG" -- extension/package.json cli/Cargo.lock
+git commit --quiet -m "$TAG" -- extension/package.json
 git tag "$TAG"
 
 WORK="$(mktemp -d)"
