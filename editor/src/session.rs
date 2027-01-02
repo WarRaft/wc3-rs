@@ -167,6 +167,8 @@ pub struct Session {
     thing_drag: Option<(u32, f32)>,
     /// The game's tables the object editor reads, once asked.
     object_tables: crate::objdata::Tables,
+    /// What the models of the game's list stand with (`gallery`).
+    gallery_stands: crate::gallery::Stands,
 }
 
 /// How far into what it lies on a doodad can be sunk and still be on it, the
@@ -281,6 +283,18 @@ pub const NO_TERRAIN: &str = "The map has no terrain: no war3map.w3e in its root
 /// root to put it in.
 const NOT_IN_ROOTS: &str = "in none of the map's roots: say where to create it";
 
+/// What a doodad's or destructable's scale by chance is between, its
+/// `minScale` and `maxScale`; none where its `canPlaceRandScale` is 0.
+fn random_scale(types: &crate::types::Types, k: w3abdhqtu_rs::Kind, id: &str) -> Option<(f32, f32)> {
+    let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
+    (types.number(k, id, "canPlaceRandScale") != Some(0.0)).then_some((low.min(high), low.max(high)))
+}
+
+/// A doodad's or destructable's category's key in the names of values.
+fn category_key(kind: w3abdhqtu_rs::Kind, v: &str) -> String {
+    format!("{}:{}", if kind == w3abdhqtu_rs::Kind::Doodad { "doodadCategory" } else { "destructableCategory" }, v.to_ascii_lowercase())
+}
+
 impl Session {
     /// Opens the map of the project at `root`. The error says why it
     /// can't be: no `wc3.bni`, no `[map] root=`, no terrain.
@@ -369,6 +383,7 @@ impl Session {
             baked: None,
             notes,
             object_tables: Default::default(),
+            gallery_stands: Default::default(),
             enums_sent: false,
             clipboard: Vec::new(),
             block: None,
@@ -488,7 +503,7 @@ impl Session {
 
     /// Special doodad `id` put with its middle at `(x, y)` (the game's
     /// units): the ground shaped to it, those it covers gone, one undo.
-    fn place_special(&mut self, id: &str, x: f32, y: f32) -> Vec<ServerMsg> {
+    fn place_special(&mut self, id: &str, x: f32, y: f32, variation: Option<u8>) -> Vec<ServerMsg> {
         let types = self.types.get_or_insert_with(|| crate::types::Types::load(&self.game));
         let variations = types.number(w3abdhqtu_rs::Kind::Doodad, id, "numVar").unwrap_or(1.0).max(1.0) as u32;
         let Some((shape, code)) = self.special_shapes.of(&self.game, types, id).zip(parser_rs::bin::Rawcode::parse(id)) else {
@@ -523,7 +538,8 @@ impl Session {
             i += 1;
             kept
         });
-        list.push(doo_rs::Special { id: code, variation: (x as u32).wrapping_mul(31).wrapping_add(y as u32) % variations, x: x as u32, y: y as u32 });
+        let variation = variation.map_or((x as u32).wrapping_mul(31).wrapping_add(y as u32) % variations, |v| (v as u32).min(variations - 1));
+        list.push(doo_rs::Special { id: code, variation, x: x as u32, y: y as u32 });
         self.placed.specials_laid = true;
         self.terrain_stroke = true;
         let mut out = self.terrain_msgs(false);
@@ -1074,12 +1090,14 @@ impl Session {
         let angle = if kind < 2 { self.facing_of(k, id).at(270f32.to_radians()) } else { 270f32.to_radians() };
         let gap = if kind < 2 { self.spread_gap(k, id, spread) } else { 0.0 };
         let types = self.types.as_ref().expect("loaded");
+        let variations = if kind < 2 { types.number(k, id, "numVar").unwrap_or(1.0).max(1.0) as u32 } else { 1 };
+        let scale = if kind < 2 && !crate::specials::is(types, id) { random_scale(types, k, id).map_or([1.0; 2], |(low, high)| [low, high]) } else { [1.0; 2] };
         let objects = self.objects.get_or_insert_with(Default::default);
-        let found = objects.ghost(&self.game, types, kind, id, player, angle);
+        let found = objects.ghost(&self.game, types, kind, id, spread.variation(variations, || 0.0), player, angle);
         let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
         out.push(match found {
-            Some((model, floats)) => ServerMsg::Ghost { model: model as i32, floats: floats.to_vec(), spots: spread.spots(gap).into_iter().flat_map(|(x, y)| [x, y]).collect() },
-            None => ServerMsg::Ghost { model: -1, floats: Vec::new(), spots: Vec::new() },
+            Some((model, floats)) => ServerMsg::Ghost { model: model as i32, floats: floats.to_vec(), spots: spread.spots(gap).into_iter().flat_map(|(x, y)| [x, y]).collect(), variations, scale },
+            None => ServerMsg::Ghost { model: -1, floats: Vec::new(), spots: Vec::new(), variations, scale },
         });
         out
     }
@@ -2047,7 +2065,8 @@ impl Session {
     /// category, an item's class); those World Editor hides (`Placeable
     /// In Editor` off: dummies, the game's own) marked `hidden`, the
     /// palette's to show when asked: the game places them all the same.
-    pub fn object_palette(&self) -> Vec<ObjectEntry> {
+    pub fn object_palette(&mut self) -> Vec<ObjectEntry> {
+        self.name_enums();
         let types = self.types.as_ref();
         // No type of the tables': a player's, first of the units.
         let mut out = vec![ObjectEntry { kind: 2, id: crate::placed::START_LOCATION.into(), name: self.start_location(), group: "player".into(), custom: false, hidden: false }];
@@ -2057,9 +2076,9 @@ impl Session {
                 let get = |k: &str| types.and_then(|t| t.get(*kind, id, k)).unwrap_or_default().to_string();
                 let hidden = get("hiddenInEditor") == "1" || get("inEditor") == "0";
                 let group = match kind {
-                    w3abdhqtu_rs::Kind::Unit => get("race"),
-                    w3abdhqtu_rs::Kind::Item => get("class"),
-                    _ => get("category"),
+                    w3abdhqtu_rs::Kind::Unit => self.enum_name(&format!("unitRace:{}", get("race").to_ascii_lowercase()), &get("race")),
+                    w3abdhqtu_rs::Kind::Item => self.enum_name(&format!("itemClass:{}", get("class").to_ascii_lowercase()), &get("class")),
+                    _ => self.enum_name(&category_key(*kind, &get("category")), &get("category")),
                 };
                 // Shown as text: the game's colours left out.
                 let name = wc3_server::names::plain(&named.shown());
@@ -3152,7 +3171,7 @@ impl Session {
                 format!("{what} · {}", race())
             }
             Kind::Buff | Kind::Upgrade => race(),
-            _ => g("category"),
+            _ => self.enum_name(&category_key(kind, &g("category")), &g("category")),
         }
     }
 
@@ -3169,6 +3188,63 @@ impl Session {
         list
     }
 
+    /// The field types' values' names and the doodads' and destructables'
+    /// categories' (`doodadCategory:s` Structures), once.
+    fn name_enums(&mut self) {
+        if !self.object_tables.enum_names.is_empty() {
+            return;
+        }
+        let mut named = Vec::new();
+        for e in crate::objdata::enums(&self.game) {
+            named.extend(e.values.into_iter().map(|(v, key)| (format!("{}:{}", e.ty, v.to_ascii_lowercase()), key)));
+        }
+        named.extend(crate::gallery::categories(&self.game).into_iter().map(|(kind, v, key)| (category_key(kind, &v), key)));
+        for (k, key) in named {
+            let name = wc3_server::names::plain(&self.names.resolve(&key));
+            self.object_tables.enum_names.insert(k, name);
+        }
+    }
+
+    /// The name of value `v` (`key` its [`Tables::enum_names`](crate::objdata::Tables)),
+    /// or itself.
+    fn enum_name(&self, key: &str, v: &str) -> String {
+        self.object_tables.enum_names.get(key).cloned().unwrap_or_else(|| v.to_string())
+    }
+
+    /// The game's own models or icons to choose from ([`gallery`](crate::gallery)).
+    fn gallery(&mut self, models: bool) -> Vec<crate::gallery::Row> {
+        use w3abdhqtu_rs::Kind;
+        for kind in crate::gallery::KINDS {
+            self.object_tables.load(&self.game, kind);
+        }
+        self.name_enums();
+        let place = |kind: Kind, id: &str| {
+            let v = |key: &str| self.object_tables.standard[&kind].get(id, key).unwrap_or("").trim().to_string();
+            match kind {
+                Kind::Item => self.enum_name(&format!("itemClass:{}", v("class").to_ascii_lowercase()), &v("class")),
+                Kind::Doodad | Kind::Destructable => self.enum_name(&category_key(kind, &v("category")), &v("category")),
+                _ => self.enum_name(&format!("unitRace:{}", v("race").to_ascii_lowercase()), &v("race")),
+            }
+        };
+        let text = |t: &str| wc3_server::names::plain(&self.names.resolve(t));
+        let (rows, stands) = crate::gallery::list(&self.game, &self.object_tables, models, |k, id| self.object_name(k, None, id), place, text);
+        if models {
+            self.gallery_stands = stands;
+        }
+        rows
+    }
+
+    /// Model `path` (as a field names it) told the page, to be looked at
+    /// (`ModelShown`; model -1: it can't be read).
+    pub fn model_shown(&mut self, path: &str) -> Vec<ServerMsg> {
+        let file = crate::placed::model_path(path.split(',').next().unwrap_or(path).trim());
+        let stand = self.gallery_stands.get(&file.to_ascii_lowercase()).cloned();
+        let model = self.objects.get_or_insert_with(Default::default).model_at(&self.game, vec![file], stand, Vec::new());
+        let mut out: Vec<ServerMsg> = self.new_models().into_iter().collect();
+        out.push(ServerMsg::ModelShown { path: path.to_string(), model: model.map_or(-1, |m| m as i32) });
+        out
+    }
+
     /// Kind `k`'s objects: the game's (changed by the map or not), then
     /// the map's own.
     pub fn object_list(&mut self, k: u8) -> ServerMsg {
@@ -3177,15 +3253,13 @@ impl Session {
             let row = |a: wc3_build::assets::Asset| (a.path(), wc3_build::assets::label(&a), a.ingame.clone().unwrap_or_default(), 2, if a.model { String::new() } else { a.reference() }, String::new());
             return ServerMsg::ObjectList(crate::protocol::ObjectListMsg { kind: k, objects: objects.map(row).collect() });
         }
-        let Some(kind) = self.object_kind(k) else { return ServerMsg::ObjectList(Default::default()) };
-        if self.object_tables.enum_names.is_empty() {
-            for e in crate::objdata::enums(&self.game) {
-                for (v, key) in e.values {
-                    let name = wc3_server::names::plain(&self.names.resolve(&key));
-                    self.object_tables.enum_names.insert(format!("{}:{}", e.ty, v.to_ascii_lowercase()), name);
-                }
-            }
+        if k == crate::protocol::GAME_MODELS || k == crate::protocol::GAME_ICONS {
+            let models = k == crate::protocol::GAME_MODELS;
+            let row = |r: crate::gallery::Row| (r.path.clone(), r.name, r.group, 0, if models { String::new() } else { r.path }, String::new());
+            return ServerMsg::ObjectList(crate::protocol::ObjectListMsg { kind: k, objects: self.gallery(models).into_iter().map(row).collect() });
         }
+        let Some(kind) = self.object_kind(k) else { return ServerMsg::ObjectList(Default::default()) };
+        self.name_enums();
         let data = self.placed.objects.get(&kind);
         let mut objects = Vec::new();
         for id in &self.object_tables.standard[&kind].ids {
@@ -4248,7 +4322,7 @@ impl Session {
     /// `On`), the mouse moved with it held one at every free spot on the way
     /// since the last step, all of it one undo. Facing 270° as World
     /// Editor places them; a unit owned by `player`; a doodad a variation
-    /// of its type's, by chance. What has a footprint goes on the grid, and
+    /// of its type's, the brush's or by chance. What has a footprint goes on the grid, and
     /// only where there's room ([`room`](Self::room); `meet`: how
     /// it's asked); what has none [`apart`](Self::apart) from the stroke's others. A
     /// doodad or destructable as the doodad palette's `random` buttons say
@@ -4267,7 +4341,7 @@ impl Session {
         if kind == 0 && self.is_special(id) {
             // One a click: a piece of the terrain.
             return match self.place_point(On::Ground, origin, dir) {
-                Some([x, y, _]) if start => self.place_special(id, x, y),
+                Some([x, y, _]) if start => self.place_special(id, x, y, spread.variation),
                 _ => done(self, ""),
             };
         }
@@ -4353,7 +4427,7 @@ impl Session {
             (p.z, p.angle) = (z, angle);
             if file == 0 {
                 let variations = self.types.as_ref().and_then(|t| t.number(k, id, "numVar")).unwrap_or(1.0).max(1.0) as u32;
-                p.variation = (chance() * variations as f32) as u32 % variations;
+                p.variation = spread.variation(variations, chance);
                 p.scale = scale;
             }
             made.push(p);
@@ -4445,19 +4519,19 @@ impl Session {
         let types = self.types.as_ref().expect("loaded");
         let (low, high) = (types.number(k, id, "minScale").unwrap_or(1.0), types.number(k, id, "maxScale").unwrap_or(1.0));
         let (low, high) = (low.min(high), low.max(high));
-        let by_chance = low + (high - low) * chance();
+        let allowed = random_scale(types, k, id);
+        let by_chance = allowed.map_or(1.0, |(low, high)| low + (high - low) * chance());
         // Its own size: 1, as World Editor's (the game times it a doodad's
         // `defScale`: not written, it would be twice), within its type's;
         // by chance only where its type allows it.
         let own = if k == w3abdhqtu_rs::Kind::Doodad { 1f32.max(low).min(high) } else { 1.0 };
-        let allowed = types.number(k, id, "canPlaceRandScale") != Some(0.0);
         // A destructable's one scale is its x.
         let by = match random.scale {
             Scale::Xy if k == w3abdhqtu_rs::Kind::Destructable => Scale::Symmetric,
             Scale::Z if k == w3abdhqtu_rs::Kind::Destructable => Scale::Fixed,
             by => by,
         };
-        let scale = match if allowed { by } else { Scale::Fixed } {
+        let scale = match if allowed.is_some() { by } else { Scale::Fixed } {
             Scale::Fixed => [own; 3],
             Scale::Symmetric => [by_chance; 3],
             Scale::Z => [1.0, 1.0, by_chance],

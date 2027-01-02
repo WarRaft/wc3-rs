@@ -24,7 +24,7 @@ worldedit.exe and Game.dll 1.26a, by address where they were read.
 | Over the map | `overlays.rs`, `picture.rs`, `light.rs` |
 | Made on a save | `pathing.rs`, `minimap.rs`, `shadows.rs` |
 | The map itself | `resize.rs`, `tiles.rs`, `newmap.rs` |
-| Data | `objdata.rs`, `constants.rs` |
+| Data | `objdata.rs`, `constants.rs`; the game's models and icons to choose from `gallery.rs` |
 
 Models are `../mdx-rs`'s (`mdx_rs::view`: `view.anim.rs`, `view.particles.rs`,
 `view.lights.rs`), CASC `../casc-rs`'s.
@@ -584,12 +584,20 @@ further than `REACH` shows in the test
 
 ### Placing
 
-- **The palette:** every type, the game's and the map's, WE's names and groups,
-  hidden ones left out; icons lazily (64 a request, ≤ 32 px), `names::plain`
-  without colours. The object editor's right click gives the Place tool its
+- **The palette:** every type, the game's and the map's, WE's names, hidden ones
+  left out; all of the list, its rows made as it's scrolled (`kit.js`
+  `rowsByScroll`, 300 at a time); icons lazily (64 a request, ≤ 32 px),
+  `names::plain` without colours. Its groups to choose from (`groupChoice`, each
+  kind's choice kept): a unit's race, an item's class, a doodad's or
+  destructable's category (`[DoodadCategories]`, `[DestructibleCategories]`), in
+  the game's words. The object editor's right click gives the Place tool its
   type. What's to be placed is drawn under the mouse (`GhostAsk` / `Ghost`:
-  `Objects::ghost`).
-- **What's put:** facing 270°, a random doodad variation, a free number; a
+  `Objects::ghost`) and, turning, in a window under the brush's
+  (`Objects.portrait`: drawn in the view's own canvas before the view, copied
+  from it; turned, moved and brought nearer as the model viewer's: `turnable`).
+- **What's put:** facing 270°, a variation by chance or the one chosen under the
+  preview (`Spread::variation`, kept by type; pointed at, it's shown; `Ghost` says
+  how many the type has and its scales), a free number; a
   doodad as WE's palette: its `fixedRot` when ≥ 0, quarter turns when its
   pathing texture isn't square or uniform, scale 1; Random Rotation / Random
   Scale (symmetric, Z only, XY only) between `minScale` and `maxScale` where
@@ -762,6 +770,15 @@ click).
 ### Object editor
 
 `objdata.rs`, `objecteditor.js`; the seven kinds.
+
+- **A model or an icon picked** (the field's …; `gallery.rs`, `openFiles`): the
+  map's assets, then the game's, by World Editor's groups: what units, items,
+  abilities, buffs, missiles, doodads (each variation), destructables and upgrades
+  are drawn with, and `[ExtraModels]`, `[ExtraIcons]` of `UI\WorldEditData.txt`;
+  each file once, by the first object that has it, only those there are. Searched
+  by name and path. A click takes an icon; a model clicked (or gone to by the
+  arrows) turns beside the list (`ModelAsk` / `ModelShown`), a double click, Enter
+  or Use takes it.
 
 - **Values:** standard ones from tables and profiles kept apart (a `Profile`
   field from the profile first: `UnitUI.slk`'s `name` is `footman`); a field by

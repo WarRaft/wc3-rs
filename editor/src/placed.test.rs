@@ -430,7 +430,7 @@ fn a_unit_stands_by_its_required_animations() {
     let (game, _) = Game::open(&[dir.path().to_path_buf()]);
     let types = Types::load(&game);
     let mut o = Objects::default();
-    let at = |o: &mut Objects, id: &str| o.ghost(&game, &types, 2, id, 0, 0.0).unwrap().0;
+    let at = |o: &mut Objects, id: &str| o.ghost(&game, &types, 2, id, 0, 0, 0.0).unwrap().0;
     let (watch, cannon, guard) = (at(&mut o, "hwtw"), at(&mut o, "hctw"), at(&mut o, "hgtw"));
     assert!(watch != cannon && cannon != guard && watch != guard);
     assert_eq!(at(&mut o, "hctw"), cannon);

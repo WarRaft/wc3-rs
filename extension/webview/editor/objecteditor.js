@@ -13,6 +13,12 @@ const EditorObjectEditor = (() => {
     const KINDS = ['Units', 'Items', 'Destructables', 'Doodads', 'Abilities', 'Buffs', 'Upgrades']
     /** The map's `assets.bni` as kinds: its models, its textures (the editor's `ASSET_MODELS`, `ASSET_TEXTURES`). */
     const ASSET_MODELS = 100, ASSET_TEXTURES = 101
+    /** The game's own models and icons to choose from (`GAME_MODELS`, `GAME_ICONS`), groups and all. */
+    const GAME_MODELS = 102, GAME_ICONS = 103
+    /** The group of the map's own files among them. */
+    const MAPS = 'This map'
+    /** A file as it's compared: a model's `.mdl` and `.mdx` are one. */
+    const sameFile = p => p.trim().replace(/\//g, '\\').toLowerCase().replace(/\.md[lx]$/, '')
     /**
      * The fields that are angles: the unit the game takes, what the dial
      * gives. A doodad's and a destructable's lean is in radians, whatever
@@ -90,7 +96,7 @@ const EditorObjectEditor = (() => {
     /** The lists a field of type `ty` is picked from (none: typed). */
     /** The file a field of type `ty` names, as `data-drop` says it. */
     const dropOf = ty => /^model/i.test(ty) ? 'model' : ['icon', 'texture', 'pathingTexture'].includes(ty) ? 'texture' : ''
-    const pickKinds = ty => /^model/i.test(ty) ? [ASSET_MODELS] : ty === 'icon' ? [ASSET_TEXTURES] : ID_KINDS[ty]
+    const pickKinds = ty => /^model/i.test(ty) ? [ASSET_MODELS, GAME_MODELS] : ty === 'icon' ? [ASSET_TEXTURES, GAME_ICONS] : ID_KINDS[ty]
 
     /** An icon (`ImageData`) drawn on a canvas, its size. */
     const paint = (canvas, image) => {
@@ -135,6 +141,10 @@ const EditorObjectEditor = (() => {
             this.pickCustom = false
             /** The id picker open: {kinds, update}. */
             this.picker = null
+            /** The model shown in the window of files: {canvas, path, model (-1: not here), floats}. */
+            this.looked = null
+            /** That window's group, models' and icons'. */
+            this.fileGroups = {}
             /** Icons by path (`null`: none), and the canvases waiting for them. */
             this.icons = new Map()
             /** World Editor's View > Display Values as Raw Data (Ctrl+D): ids, not names; every value as it's stored. */
@@ -543,7 +553,7 @@ const EditorObjectEditor = (() => {
             const box = el('div', {className: 'obj-value-box'}, input)
             if (kinds) {
                 // The objects to pick from, by name.
-                const pick = el('button', {className: 'obj-pick', textContent: '…', title: kinds[0] >= ASSET_MODELS ? "Pick from the map's assets" : 'Pick from the list'})
+                const pick = el('button', {className: 'obj-pick', textContent: '…', title: kinds[0] >= ASSET_MODELS ? `Pick from the game's ${model ? 'models' : 'icons'} and the map's own` : 'Pick from the list'})
                 pick.onclick = () => this.openPicker(r, kinds, send)
                 box.classList.add('with-pick')
                 box.prepend(el('div', {className: 'obj-pick-row'}, input, pick))
@@ -588,6 +598,7 @@ const EditorObjectEditor = (() => {
          */
         openPicker(r, kinds, send) {
             this.closePicker()
+            if (kinds[0] >= ASSET_MODELS) return this.openFiles(r, kinds, send)
             const multi = /List$/.test(r.ty)
             let now = r.value.split(',').map(v => v.trim()).filter(Boolean)
             const search = el('input', {type: 'search', placeholder: 'Search', className: 'obj-search'})
@@ -597,9 +608,9 @@ const EditorObjectEditor = (() => {
                 update()
             })
             const done = el('button', {textContent: 'Done', onclick: () => this.closePicker()})
-            const box = el('div', {className: 'obj-picker'}, el('div', {className: 'obj-title', textContent: r.name}), search, ...(kinds[0] >= ASSET_MODELS ? [] : [only]), list, done)
-            const asset = kinds[0] >= ASSET_MODELS
-            const update = () => {
+            const box = el('div', {className: 'obj-picker'}, el('div', {className: 'obj-title', textContent: r.name}), search, only, list, done)
+            let filled = {made: 0}
+            const update = same => {
                 const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
                 const rows = []
                 let custom = 0
@@ -609,32 +620,29 @@ const EditorObjectEditor = (() => {
                     for (const o of objects) {
                         if (!words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w))) continue
                         if (o.state === 2) custom++
-                        else if (this.pickCustom && !asset) continue
-                        if (rows.length >= 400) continue
+                        else if (this.pickCustom) continue
+                        rows.push(o)
+                    }
+                }
+                only.show(!!this.pickCustom, custom)
+                filled = rowsByScroll(list, rows, o => {
                         const on = now.includes(o.id)
-                        const row = el('div', {className: `obj-row ${STATES[o.state]}${on ? ' on' : ''}`, textContent: asset ? o.name : `${o.name} (${o.id})`, title: asset ? `${o.id}\n${o.group}` : o.group})
-                        if (asset && o.icon) row.prepend(this.iconCanvas(o.icon, 'obj-icon'))
+                        const row = el('div', {className: `obj-row ${STATES[o.state]}${on ? ' on' : ''}`, textContent: `${o.name} (${o.id})`, title: o.group})
                         row.dataset.id = o.id
                         row.onclick = () => {
                             now = multi ? (on ? now.filter(x => x !== o.id) : [...now, o.id]) : [o.id]
                             send(now.join(','))
-                            update()
+                            update(true)
                             if (!multi) this.closePicker()
                         }
-                        rows.push(row)
-                    }
-                }
-                only.show(!!this.pickCustom, custom)
-                if (!asset && !rows.length) rows.push(el('div', {className: 'obj-hint', textContent: 'None'}))
-                // None yet: how one comes to be here.
-                if (asset && !rows.length && !words.length) rows.push(el('div', {className: 'obj-hint', textContent: "The map's assets.bni has none: WC3: Add Asset from WarRaft puts one there"}))
-                list.replaceChildren(...rows)
+                        return row
+                }, same ? filled.made : 0)
+                if (!rows.length) list.append(el('div', {className: 'obj-hint', textContent: 'None'}))
             }
-            search.oninput = update
+            search.oninput = () => update()
             this.picker = {box, update, field: r.field}
             this.root.append(box)
-            // (The assets every time: their file may have changed.)
-            for (const k of kinds) if (asset || !this.lists.has(k)) this.send(this.encode.objectList(k))
+            for (const k of kinds) if (!this.lists.has(k)) this.send(this.encode.objectList(k))
             update()
             search.focus()
         }
@@ -642,6 +650,156 @@ const EditorObjectEditor = (() => {
         closePicker() {
             this.picker?.box.remove()
             this.picker = null
+            this.looked = null
+        }
+
+        /**
+         * The window of files a field `r` (a model, an icon) is picked from:
+         * the map's own and the game's, in World Editor's groups, searched by
+         * name and path. Icons as a grid, a click takes one; a model clicked
+         * is shown turning beside the list (arrows go through them), a double
+         * click, Enter or Use takes it.
+         */
+        openFiles(r, kinds, send) {
+            const models = kinds[0] === ASSET_MODELS
+            const multi = /List$/.test(r.ty)
+            let now = r.value.split(',').map(v => v.trim()).filter(Boolean)
+            const search = el('input', {type: 'search', placeholder: 'Search by name or path', className: 'obj-search'})
+            const list = el('div', {className: `obj-list${models ? '' : ' icons'}`, tabIndex: 0})
+            const key = models ? 'models' : 'icons'
+            const groups = groupChoice(g => {
+                this.fileGroups[key] = g
+                update()
+            })
+            let shown = null
+            let filled = {made: 0}
+            let items = []
+            const use = o => {
+                const on = now.some(v => sameFile(v) === sameFile(o.id))
+                now = multi ? (on ? now.filter(v => sameFile(v) !== sameFile(o.id)) : [...now, o.id]) : [o.id]
+                send(now.join(','))
+                if (multi) update(true)
+                else this.closePicker()
+            }
+            const canvas = el('canvas', {className: 'preview'})
+            const named = el('div', {className: 'obj-title'})
+            const path = el('div', {className: 'obj-hint'})
+            const useButton = el('button', {textContent: 'Use', disabled: true, onclick: () => shown && use(shown)})
+            const look = o => {
+                shown = o
+                named.textContent = o.name
+                path.textContent = o.id
+                useButton.disabled = false
+                if (models) {
+                    this.looked = {canvas, path: o.id, model: -1, floats: null}
+                    canvas.width = canvas.width
+                    this.send(this.encode.modelAsk(o.id))
+                }
+                for (const c of list.querySelectorAll('.looked')) c.classList.remove('looked')
+                list.querySelector(`[data-id="${CSS.escape(o.id)}"]`)?.classList.add('looked')
+            }
+            const done = el('button', {textContent: 'Close', onclick: () => this.closePicker()})
+            const box = el('div', {className: `obj-picker files${models ? ' models' : ''}`},
+                el('div', {className: 'obj-title', textContent: r.name}), el('div', {className: 'obj-files-head'}, search, groups),
+                el('div', {className: 'obj-files'}, list, ...(models ? [el('div', {className: 'obj-look'}, canvas, named, path)] : [])),
+                ...(models ? [] : [el('div', {className: 'obj-said'}, named, path)]),
+                el('div', {className: 'obj-files-foot'}, ...(models ? [useButton] : []), done))
+            if (models) this.onPreview?.(canvas)
+            const cell = o => {
+                const on = now.some(v => sameFile(v) === sameFile(o.id)) ? ' on' : ''
+                const mark = shown?.id === o.id ? ' looked' : ''
+                const title = `${o.name}\n${o.id}${o.group ? `\n${o.group}` : ''}`
+                let row
+                if (models) {
+                    const file = sameFile(o.id).split('\\').pop()
+                    row = el('div', {className: `obj-row ${STATES[o.state]}${on}${mark}`, title}, o.name, ...(o.state === 2 ? [] : [el('span', {className: 'obj-file', textContent: file})]))
+                    row.onclick = () => look(o)
+                    row.ondblclick = () => use(o)
+                } else {
+                    row = el('div', {className: `obj-cell ${STATES[o.state]}${on}${mark}`, title})
+                    row.dataset.icon = o.icon
+                    seen.observe(row)
+                    row.onclick = () => use(o)
+                    row.onmouseenter = () => look(o)
+                }
+                row.dataset.id = o.id
+                return row
+            }
+            // (An icon asked for when its cell comes into view.)
+            const seen = new IntersectionObserver(met => {
+                for (const m of met) if (m.isIntersecting && !m.target.firstChild) m.target.append(this.iconCanvas(m.target.dataset.icon, ''))
+            }, {root: list, rootMargin: '100px'})
+            const update = same => {
+                const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
+                const counts = new Map([[MAPS, 0]])
+                const found = []
+                for (const k of kinds) {
+                    for (const o of this.lists.get(k) ?? []) {
+                        if (!words.every(w => `${o.name} ${o.id} ${o.group}`.toLowerCase().includes(w))) continue
+                        const group = k >= GAME_MODELS ? o.group : MAPS
+                        counts.set(group, (counts.get(group) ?? 0) + 1)
+                        found.push({o, group})
+                    }
+                }
+                const group = this.fileGroups[key] ?? ''
+                groups.show(counts, group)
+                items = found.filter(f => !group || f.group === group)
+                seen.disconnect()
+                // The one the field has, in view at first.
+                const at = same ? -1 : items.findIndex(f => now.some(v => sameFile(v) === sameFile(f.o.id)))
+                if (!same) list.scrollTop = 0
+                let head = ''
+                filled = rowsByScroll(list, items, f => {
+                    if (f.group === head) return cell(f.o)
+                    head = f.group
+                    const both = document.createDocumentFragment()
+                    both.append(el('div', {className: 'obj-group', textContent: head}), cell(f.o))
+                    return both
+                }, same ? filled.made : at + 50)
+                if (!items.length) {
+                    const none = !kinds.every(k => this.lists.has(k)) ? 'Reading the game\'s files …'
+                        : group === MAPS && !words.length ? "The map's assets.bni has none: WC3: Add Asset from WarRaft puts one there" : 'None'
+                    list.append(el('div', {className: 'obj-hint', textContent: none}))
+                }
+                if (at >= 0 && !shown && !words.length) {
+                    look(items[at].o)
+                    list.querySelector('.looked')?.scrollIntoView({block: 'center'})
+                }
+            }
+            search.oninput = () => update()
+            if (models) box.onkeydown = e => {
+                const step = {ArrowDown: 1, ArrowUp: -1}[e.key]
+                if (e.target === groups) return
+                if (step && items.length) {
+                    e.preventDefault()
+                    const i = items.findIndex(f => f.o.id === shown?.id)
+                    const to = Math.max(0, Math.min(items.length - 1, i + step))
+                    look(items[to].o)
+                    const row = list.querySelector('.looked')
+                    row?.scrollIntoView({block: 'nearest'})
+                } else if (e.key === 'Enter' && shown && e.target !== done && e.target !== useButton) {
+                    e.preventDefault()
+                    use(shown)
+                }
+            }
+            this.picker = {box, update: () => update(!!items.length), field: r.field}
+            this.root.append(box)
+            // (The map's every time: their file may have changed.)
+            for (const k of kinds) if (k < GAME_MODELS || !this.lists.has(k)) this.send(this.encode.objectList(k))
+            update()
+            search.focus()
+        }
+
+        /** The model asked for (`modelAsk`) is here: shown, if it's still the one. */
+        modelShown({path, model}) {
+            if (this.looked?.path === path) this.looked.model = model
+        }
+
+        /** The page's models all anew: the one looked at asked for again. */
+        lookAgain() {
+            if (!this.looked) return
+            this.looked.model = -1
+            this.send(this.encode.modelAsk(this.looked.path))
         }
 
         /** An id picked in field `field`'s picker (for the tests): as a click would, once listed. */
@@ -654,7 +812,7 @@ const EditorObjectEditor = (() => {
             const end = Date.now() + 10000
             const click = () => {
                 const row = this.picker?.box.querySelector(`[data-id="${CSS.escape(id)}"]`)
-                if (row) row.onclick()
+                if (row) (row.ondblclick ?? row.onclick)()
                 else if (Date.now() < end) setTimeout(click, 100)
             }
             click()

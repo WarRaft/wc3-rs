@@ -2,7 +2,7 @@ use super::Spread;
 use crate::edit::Shape;
 
 fn of(size: u32, shape: Shape) -> Spread {
-    Spread { size, shape, mask: Vec::new() }
+    Spread { size, shape, mask: Vec::new(), variation: None }
 }
 
 fn many(size: u32, shape: Shape) -> usize {
@@ -39,11 +39,19 @@ fn none_nearer_than_its_gap() {
 fn the_other_shapes_take_the_rows_places_they_reach() {
     assert_eq!([1, 2, 3].map(|n| many(n, Shape::Diamond)), [1, 5, 13]);
     // An L, north up, over 3 by 3: the south's row and the west's column.
-    let l = Spread { size: 2, shape: Shape::Mask, mask: vec![1, 1, 1, 1, 0, 0, 1, 0, 0] };
+    let l = Spread { size: 2, shape: Shape::Mask, mask: vec![1, 1, 1, 1, 0, 0, 1, 0, 0], variation: None };
     let mut spots = l.spots(10.0);
     spots.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(spots, [(-10.0, -10.0), (-10.0, 0.0), (-10.0, 10.0), (0.0, -10.0), (10.0, -10.0)]);
     // One is one, whatever is drawn; nothing drawn, nothing.
     assert_eq!(Spread { size: 1, ..l.clone() }.spots(10.0), [(0.0, 0.0)]);
     assert!(Spread { mask: vec![0; 9], ..l }.spots(10.0).is_empty());
+}
+
+#[test]
+fn a_variation_asked_for_or_by_chance() {
+    let any = Spread::default();
+    assert_eq!([0.0, 0.5, 0.99, 1.0].map(|c| any.variation(5, || c)), [0, 2, 4, 0]);
+    let third = Spread { variation: Some(3), ..any };
+    assert_eq!([5, 2, 1].map(|n| third.variation(n, || 0.0)), [3, 1, 0], "its last, if it hasn't so many");
 }

@@ -199,6 +199,11 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
     <span id="brush-hint" class="region-bounds"></span>
   </div>
 </div>
+<div id="preview-window" class="tools preview-window" hidden>
+  <div class="tools-head"><b id="preview-name"></b></div>
+  <canvas id="preview" class="preview"></canvas>
+  <div id="place-variations" class="place-variations" hidden></div>
+</div>
 <div id="tools" class="tools" hidden>
   <div class="tools-head"><b id="tools-head"></b></div>
   <div id="terrain-panel" class="terrain-panel" hidden>
@@ -285,13 +290,17 @@ ${triggerHead(name => String(webview.asWebviewUri(Uri.joinPath(context.extension
   </div>
   <div id="objects-palette" class="objects-palette" hidden>
     <input id="object-search" type="search" placeholder="Search">
+    <div id="object-group"></div>
     <div id="object-only"></div>
     <select id="object-player"></select>
-    <div id="object-random" class="object-random">
-      <button data-random="rotation" data-tip="Random Rotation"><i class="fa-solid fa-rotate"></i></button>
-      <button data-random="1" data-tip="Random Scale - Symmetric"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
-      <button data-random="2" data-tip="Random Scale - Z only"><i class="fa-solid fa-arrows-up-down"></i></button>
-      <button data-random="3" data-tip="Random Scale - XY only"><i class="fa-solid fa-arrows-left-right"></i></button>
+    <div id="object-random" class="place-random">
+      <label class="kit-only" data-tip="Random Rotation" data-more="Each put facing anywhere, by chance. Off: as its type faces"><input type="checkbox" id="random-rotation"><span>Random rotation</span></label>
+      <label class="kit-only" id="random-scale-row" data-tip="Random Scale" data-more="Each put of a size by chance, between its type's least and most scale. Off: its own size"><input type="checkbox" id="random-scale"><span>Random scale</span><span id="random-scale-range" class="region-bounds"></span></label>
+      <div id="random-scale-by" class="random-scale-by">
+        <button type="button" data-random="1" data-tip="Random Scale - Symmetric" data-more="Alike every way">Symmetric</button>
+        <button type="button" data-random="2" data-tip="Random Scale - Z only" data-more="Its height alone">Z only</button>
+        <button type="button" data-random="3" data-tip="Random Scale - XY only" data-more="Its width alone, its height as it is">XY only</button>
+      </div>
     </div>
     <div id="object-list" class="object-list"></div>
     <button id="object-hidden" class="object-hidden" hidden></button>

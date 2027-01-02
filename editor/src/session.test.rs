@@ -2885,7 +2885,7 @@ fn doodads_placed_by_the_palettes_brush() {
     let down = [0.0, 0.0, -1.0];
     let ray = |x: f32, y: f32| [(x + 1024.0) / 128.0, (y + 1024.0) / 128.0, 10.0];
     let at = |s: &Session| s.placed.doodads.as_ref().map_or(Vec::new(), |d| d.doodads.iter().map(|d| (d.placement.x, d.placement.y)).collect::<Vec<_>>());
-    let of = |size, shape| Spread { size, shape, mask: Vec::new() };
+    let of = |size, shape| Spread { size, shape, mask: Vec::new(), variation: None };
     let (three, circle) = (&of(2, Shape::Square), &of(2, Shape::Circle));
     // Trees by the square of 3 by 3, their textures' side apart, one undo.
     s.place_step(true, Meet::Blocked, 1, "LTlt", 0, Random::default(), three, ray(0.0, 0.0), down);
@@ -2941,4 +2941,12 @@ fn doodads_placed_by_the_palettes_brush() {
     let spots = |m: Vec<ServerMsg>| m.into_iter().find_map(|m| if let ServerMsg::Ghost { spots, .. } = m { Some(spots) } else { None }).unwrap();
     assert_eq!(spots(s.ghost(0, "LTfl", 0, circle)).len(), 7 * 2);
     assert_eq!(spots(s.ghost(0, "LTfl", 0, &Spread::default())), [0.0, 0.0]);
+    assert!(s.ghost(0, "LTfl", 0, circle).iter().any(|m| matches!(m, ServerMsg::Ghost { variations: 5, .. })));
+    // All of the variation asked for.
+    s.undo(false);
+    s.undo(false);
+    s.place_step(true, Meet::Blocked, 0, "LTfl", 0, Random::default(), &Spread { variation: Some(3), ..circle.clone() }, ray(0.0, 0.0), down);
+    s.stroke_end();
+    let d = &s.placed.doodads.as_ref().unwrap().doodads;
+    assert!(d.len() == 7 && d.iter().all(|x| x.placement.variation == 3));
 }

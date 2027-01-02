@@ -24,15 +24,26 @@ pub struct Spread {
     pub shape: Shape,
     /// A drawn shape's cells, as `edit::Brush::mask`.
     pub mask: Vec<u8>,
+    /// The type's variation every one is (its last, if it hasn't so many);
+    /// none: each by chance.
+    pub variation: Option<u8>,
 }
 
 impl Default for Spread {
     fn default() -> Spread {
-        Spread { size: 1, shape: Shape::Circle, mask: Vec::new() }
+        Spread { size: 1, shape: Shape::Circle, mask: Vec::new(), variation: None }
     }
 }
 
 impl Spread {
+    /// The variation of one of a type that has `variations` (at least 1).
+    pub fn variation(&self, variations: u32, chance: impl FnOnce() -> f32) -> u32 {
+        match self.variation {
+            Some(v) => (v as u32).min(variations - 1),
+            None => (chance() * variations as f32) as u32 % variations,
+        }
+    }
+
     /// Where each stands, from the mouse, `gap` apart; the one under the
     /// mouse first (what the rest has to make room for).
     pub fn spots(&self, gap: f32) -> Vec<(f32, f32)> {

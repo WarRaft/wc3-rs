@@ -83,6 +83,8 @@ const EditorProtocol = (() => {
         SYMMETRY: 167,
         GHOST_ASK: 69,
         GHOST: 168,
+        MODEL_ASK: 71,
+        MODEL_SHOWN: 175,
         BRUSH_EDIT: 70,
         BRUSHES: 169,
         FOOTPRINTS: 162,
@@ -252,6 +254,13 @@ const EditorProtocol = (() => {
         for (let i = 0; i < n * n; i++) w.u8(mask.cells[i] ? 1 : 0)
     }
 
+    /** The placing brush: its size, its shape, the variation (-1: by chance). */
+    function spreadOut(w, spread) {
+        w.u8(spread.size)
+        shapeOut(w, spread)
+        w.u8(spread.variation >= 0 ? spread.variation : 255)
+    }
+
     const encode = {
         hello: () => new Writer().frame(KIND.HELLO),
         /** A ray from the camera: origin and direction (cells, layers); `pose`: how things are drawn (`writePose`); `helpers`: the click helpers shown; the one under `after` ({file, index}), else the first; `kinds`: the kinds it picks (bits: 1 doodads, 2 destructables, 4 units, 8 items). */
@@ -297,8 +306,7 @@ const EditorProtocol = (() => {
             w.string(id)
             w.u32(player)
             w.u8(random)
-            w.u8(spread.size)
-            shapeOut(w, spread)
+            spreadOut(w, spread)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE)
         },
@@ -308,8 +316,7 @@ const EditorProtocol = (() => {
             w.u8(meet)
             w.u8(kind)
             w.string(id)
-            w.u8(spread.size)
-            shapeOut(w, spread)
+            spreadOut(w, spread)
             for (const v of [...origin, ...dir]) w.f32(v)
             return w.frame(KIND.PLACE_SPOT)
         },
@@ -512,14 +519,19 @@ const EditorProtocol = (() => {
             writeThings(w, things)
             return w.frame(KIND.GROUP_EDIT)
         },
+        /** A model's file to be looked at, its path as a field names it. */
+        modelAsk(path) {
+            const w = new Writer()
+            w.string(path)
+            return w.frame(KIND.MODEL_ASK)
+        },
         /** The Place tool's type picked (`kind` 0 doodad, 1 destructable, 2 unit, 3 item): what it looks like asked. */
         ghostAsk(kind, id, player, spread) {
             const w = new Writer()
             w.u8(kind)
             w.string(id)
             w.u32(player)
-            w.u8(spread.size)
-            shapeOut(w, spread)
+            spreadOut(w, spread)
             return w.frame(KIND.GHOST_ASK)
         },
         /** A symmetry area changed (`op`: 0 new, 1 set, 2 deleted, 3 up, 4 down; `kind` 0 left and right, 1 top and bottom, 2 the four quarters; `cells` the grid's corners left, bottom, right, top). */
@@ -808,9 +820,13 @@ const EditorProtocol = (() => {
                 return {kind: 'groups', groups: r.list(r => ({name: r.string(), things: r.list(r => ({file: r.u8(), index: r.u32()})), missing: r.u32()}))}
             case KIND.BRUSHES:
                 return {kind: 'brushes', brushes: r.list(r => ({name: r.string(), fields: r.list(r => [r.string(), r.string()])}))}
+            case KIND.MODEL_SHOWN: {
+                const path = r.string(), model = r.u32()
+                return {kind: 'modelShown', path, model: model === 0xFFFFFFFF ? -1 : model}
+            }
             case KIND.GHOST: {
                 const model = r.u32()
-                return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s(), spots: r.f32s()}
+                return {kind: 'ghost', model: model === 0xFFFFFFFF ? -1 : model, floats: r.f32s(), spots: r.f32s(), variations: r.u32(), scale: [r.f32(), r.f32()]}
             }
             case KIND.SYMMETRY:
                 return {

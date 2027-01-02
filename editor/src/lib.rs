@@ -20,6 +20,7 @@ pub mod edit;
 pub mod extents;
 pub mod console;
 pub mod frames;
+pub mod gallery;
 pub mod groups;
 pub mod block;
 pub mod brushes;
@@ -364,6 +365,7 @@ impl Editor {
                     ClientMsg::Undo => s.undo(false),
                     ClientMsg::HistoryGo { redo, steps } => s.history_go(redo, steps),
                     ClientMsg::GhostAsk { kind, id, player, spread } => s.ghost(kind, &id, player, &spread),
+                    ClientMsg::ModelAsk { path } => s.model_shown(&path),
                     ClientMsg::BrushEdit { op, index, name, fields } => s.brush_edit(op, index, &name, fields),
                     ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => s.symmetry_edit(op, index, &name, kind, on, cells),
                     ClientMsg::Redo => s.undo(true),

@@ -67,6 +67,7 @@
             canvas.height = h
         }
         if (!gl) return
+        if (terrain?.ready) drawPreview(now)
         gl.viewport(0, 0, w, h)
         // (The game's own is black.)
         if (show.gameView) gl.clearColor(0, 0, 0, 1)
@@ -95,6 +96,79 @@
             terrain.drawMarks(mvp)
             if (!show.gameView) lines?.draw(mvp, {...show, cameraPicked: show.cameras, symmetry: true, symmetryDraft: true, area: true, block: true})
         }
+    }
+
+    /**
+     * The model looked at (`looked`) in its own little picture: drawn in this
+     * canvas' corner before the view is, copied from there (its models are
+     * this one's). About 30 times a second.
+     */
+    function drawPreview(now) {
+        const p = looked()
+        if (!p || !objects || now - previewAt < 30) return
+        const to = p.canvas
+        if (!to.clientWidth || !to.clientHeight) return
+        previewAt = now
+        const dpr = window.devicePixelRatio || 1
+        const [w, h] = [Math.min(canvas.width, Math.round(to.clientWidth * dpr)), Math.min(canvas.height, Math.round(to.clientHeight * dpr))]
+        if (to.width !== w || to.height !== h) Object.assign(to, {width: w, height: h})
+        gl.viewport(0, 0, w, h)
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(0, 0, w, h)
+        gl.clearColor(0.13, 0.14, 0.16, 1)
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        // Another model: all of it, from the side the last was seen from.
+        if (previewOf !== p.model) Object.assign(previewView, {zoom: 1, pan: [0, 0]})
+        previewOf = p.model
+        // Turning by itself till it's taken hold of.
+        if (previewView.turning) previewView.yaw += Math.min(100, now - previewLast) * 0.0006
+        previewLast = now
+        objects.portrait(p.model, p.floats, w / h, previewView, now / 1000)
+        gl.disable(gl.SCISSOR_TEST)
+        to.getContext('2d').drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
+    }
+    var previewAt = 0, previewLast = 0, previewOf = -1
+    /** How a preview's seen at first: from the front, a little aside and above. */
+    const previewStart = () => ({yaw: 0.5 - Math.PI / 2, pitch: 0.3, zoom: 1, pan: [0, 0], turning: true})
+    var previewView = previewStart()
+    /**
+     * A preview's canvas moved by the mouse and the trackpad as the model
+     * viewer's: a drag turns it, a right (middle, Shift) one moves it, the
+     * wheel or a pinch brings it nearer, a double click: as it was at first.
+     */
+    function turnable(c) {
+        c.dataset.tip = 'Preview'
+        c.dataset.more = 'Drag: turn. Wheel: nearer, farther. Right drag (or Shift): move. Double click: as it was'
+        let drag = null
+        const turn = (dx, dy) => {
+            previewView.turning = false
+            previewView.yaw -= dx * 0.01
+            previewView.pitch = Math.max(-1.5, Math.min(1.5, previewView.pitch + dy * 0.01))
+        }
+        const pan = (dx, dy) => {
+            previewView.turning = false
+            const k = 2 * Math.tan(EditorObjects.PORTRAIT / 2) * previewView.zoom / c.clientHeight
+            previewView.pan = [previewView.pan[0] - dx * k, previewView.pan[1] + dy * k]
+        }
+        c.addEventListener('contextmenu', e => e.preventDefault())
+        c.addEventListener('pointerdown', e => {
+            drag = {x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey}
+            // (A test's pointer isn't one to hold.)
+            if (e.isTrusted) c.setPointerCapture(e.pointerId)
+        })
+        c.addEventListener('pointermove', e => {
+            if (!drag) return
+            const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y]
+            Object.assign(drag, {x: e.clientX, y: e.clientY})
+            if (drag.pan) pan(dx, dy)
+            else turn(dx, dy)
+        })
+        for (const end of ['pointerup', 'pointercancel']) c.addEventListener(end, () => { drag = null })
+        c.addEventListener('dblclick', () => { previewView = previewStart() })
+        Gestures.listen(c, {
+            zoom: k => { previewView.zoom = Math.max(0.05, Math.min(20, previewView.zoom * Math.exp(k))) },
+            scroll: (dx, dy, e) => e.shiftKey ? pan(dx, dy) : turn(dx * 0.5, dy * 0.5),
+        })
     }
 
     // For the tests: the picture's blocks over a run of frames, and
@@ -663,7 +737,11 @@
     const placing = {kind: 2, id: '', player: 0, filter: '', rotation: false, scale: 0, hidden: false, custom: false, ...(vscode.getState()?.placing ?? {})}
     const randomByte = () => (placing.rotation ? 1 : 0) | (placing.scale << 1)
     /** The brush things are placed by, as `encode.place` takes it (the editor's `spread.rs`): one but for doodads and destructables. */
-    const spread = () => ({...brush, size: brushKind() ? brush.placeSize : 1})
+    const spread = () => ({...brush, size: brushKind() ? brush.placeSize : 1, variation: placing.kind < 2 ? placeVariation() : -1})
+    /** The variation the type picked is put in, kept by type (-1: each by chance). */
+    const placeVariation = () => placing.variations?.[`${placing.kind}:${placing.id}`] ?? -1
+    /** The variation pointed at in the preview's row: shown, not taken. */
+    var variationSeen = -1
     const keepPlacing = () => vscode.setState({...(vscode.getState() ?? {}), placing})
     // The tools: a strip of their own under the bar, the cursor first,
     // then what draws (the terrain's, the pathing's), then placing (a
@@ -815,6 +893,30 @@
             box.style.right = `${Math.max(0, Math.min(right, stage.width - box.offsetWidth))}px`
         }
         $('brush-open')?.classList.toggle('on', on)
+        showPreviewWindow()
+    }
+    // What's to be placed, turning: under the brush's window, or beside it
+    // when there's no room.
+    function showPreviewWindow() {
+        // (Not before the page's state is all declared.)
+        if (!usedByReady) return
+        const box = $('preview-window')
+        box.hidden = !(placeGhost && brush.tool === 'place' && !tools.hidden)
+        if (box.hidden) return
+        $('preview-name').textContent = objectEntries.find(e => e.kind === placing.kind && e.id === placing.id)?.name ?? placing.id
+        const stage = box.parentElement.getBoundingClientRect()
+        const b = $('brush-window')
+        const over = b.hidden ? null : b.getBoundingClientRect()
+        const under = over && over.bottom + 8 + box.offsetHeight <= stage.bottom
+        const right = stage.right - (over ? under ? over.right : over.left - 8 : tools.getBoundingClientRect().left - 8)
+        box.style.top = `${under ? over.bottom - stage.top + 8 : 12}px`
+        box.style.right = `${Math.max(0, Math.min(right, stage.width - box.offsetWidth))}px`
+    }
+    /** The model looked at now: the object editor's window of them, else what's to be placed ({canvas, model, floats}). */
+    function looked() {
+        const file = objectsPanel.isOpen ? objectsPanel.looked : null
+        if (file) return file.model >= 0 ? file : null
+        return placeGhost && !$('preview-window').hidden ? {canvas: $('preview'), model: placeGhost.model, floats: placeGhost.floats} : null
     }
     const keep = () => vscode.setState({...(vscode.getState() ?? {}), brush})
     const tools = $('tools')
@@ -1101,7 +1203,7 @@
             if (!placing.id) return null
             const f = [['tool', 'place'], ['kind', PLACE_KINDS[placing.kind]], ['id', placing.id]]
             if (placing.kind === 2) f.push(['player', placing.player])
-            if (placing.kind < 2) f.push(['rotation', placing.rotation ? 1 : 0], ['scale', placing.scale], ['size', brush.placeSize], ['shape', brush.shape], ...drawn)
+            if (placing.kind < 2) f.push(['rotation', placing.rotation ? 1 : 0], ['scale', placing.scale], ['size', brush.placeSize], ['shape', brush.shape], ...drawn, ...(placeVariation() >= 0 ? [['variation', placeVariation()]] : []))
             return f
         }
         if (!TERRAIN_TOOLS.includes(t)) return null
@@ -1131,6 +1233,7 @@
             const kind = PLACE_KINDS.indexOf(f.kind)
             if (kind < 0) return
             Object.assign(placing, {kind, id: f.id ?? '', player: n('player', placing.player), rotation: n('rotation', 0) === 1, scale: n('scale', 0), filter: '', custom: false})
+            if (kind < 2) placing.variations = {...placing.variations, [`${kind}:${placing.id}`]: n('variation', -1)}
             $('object-search').value = ''
             $('object-player').value = String(placing.player)
             keepPlacing()
@@ -1468,6 +1571,7 @@
     const objectsPanel = new EditorObjectEditor.Panel($('objects-panel'), send, encode, objects =>
         vscode.postMessage(objects.dialog ? {type: 'objectFile', action: objects.dialog, kind: objects.kind} : objects.openModel ? {type: 'openModel', name: objects.openModel} : {type: 'objects', objects}))
     objectsPanel.closed = new Set(objectsClosed)
+    objectsPanel.onPreview = turnable
     objectsPanel.onFold = closed => {
         objectsClosed = closed
         keepView()
@@ -1523,7 +1627,8 @@
     showWindows()
     // Any of them opened, closed or of another width: the brush's moved with it.
     const watchSizes = new ResizeObserver(() => showBrushWindow())
-    for (const w of [$('brush-window').parentElement, ...BESIDE.map($)]) watchSizes.observe(w)
+    for (const w of [$('brush-window').parentElement, $('brush-window'), ...BESIDE.map($)]) watchSizes.observe(w)
+    turnable($('preview'))
     $('reload').onclick = () => send(encode.reload())
     // The object editor's right click: the type to the Place tool, its
     // palette shown, the cursor placing it.
@@ -1532,6 +1637,7 @@
         placing.id = id
         placing.filter = ''
         placing.custom = false
+        placing.groups = {}
         $('object-search').value = ''
         keepPlacing()
         brush.tool = 'place'
@@ -1829,18 +1935,59 @@
     // The Place tool's type under the mouse: its model (the editor's
     // process reads it, `Ghost`) drawn lit where it would go.
     let placeGhost = null
+    let placeType = null
     let ghostAsked = ''
     function askGhost() {
-        const key = brush.tool === 'place' && placing.id ? `${placing.kind}:${placing.id}:${placing.player}:${placing.kind < 2 ? JSON.stringify([brush.placeSize, brush.shape, brush.shape === 'mask' && brush.mask]) : ''}` : ''
+        const key = brush.tool === 'place' && placing.id ? `${placing.kind}:${placing.id}:${placing.player}:${placing.kind < 2 ? JSON.stringify([brush.placeSize, brush.shape, brush.shape === 'mask' && brush.mask, variationSeen >= 0 ? variationSeen : placeVariation()]) : ''}` : ''
         if (key === ghostAsked) return
         ghostAsked = key
         if (!key) {
             placeGhost = null
             objects?.setGhosts(null)
+            showPreviewWindow()
             vscode.postMessage({type: 'ghost', ghost: null})
             return
         }
-        send(encode.ghostAsk(placing.kind, placing.id, placing.player, spread()))
+        send(encode.ghostAsk(placing.kind, placing.id, placing.player, variationSeen >= 0 ? {...spread(), variation: variationSeen} : spread()))
+    }
+    /**
+     * The type's variations, under its preview: Random first, then each by its
+     * number (the one in its model's name, in a thing's settings): pointed at,
+     * it's shown; clicked, all that's put is that one.
+     */
+    function showPlaceVariations() {
+        const box = $('place-variations')
+        const n = placeType && placing.kind < 2 ? placeType.variations : 1
+        box.hidden = n < 2
+        const key = `${placing.kind}:${placing.id}:${n}`
+        if (box.dataset.key !== key) {
+            box.dataset.key = key
+            variationSeen = -1
+            box.replaceChildren(...[-1, ...Array.from({length: n}, (_, i) => i)].map(v => {
+                const b = document.createElement('button')
+                b.type = 'button'
+                b.dataset.variation = v
+                b.dataset.tip = v < 0 ? 'Random Variation' : `Variation ${v}`
+                b.dataset.more = v < 0 ? 'Each put a variation by chance' : 'All put this one'
+                if (v < 0) b.innerHTML = '<i class="fa-solid fa-shuffle"></i>'
+                else b.textContent = String(v)
+                const see = to => {
+                    variationSeen = to
+                    askGhost()
+                }
+                b.onmouseenter = () => see(v)
+                b.onmouseleave = () => see(-1)
+                b.onclick = () => {
+                    placing.variations = {...placing.variations, [`${placing.kind}:${placing.id}`]: v}
+                    keepPlacing()
+                    showPlaceVariations()
+                    showBrushes()
+                    askGhost()
+                }
+                return b
+            }))
+        }
+        for (const b of box.children) b.classList.toggle('on', Number(b.dataset.variation) === Math.min(placeVariation(), n - 1))
     }
     function showPlaceGhost() {
         if (!placeGhost || !objects || !terrain?.ready || brush.tool !== 'place') return
@@ -2109,8 +2256,9 @@
     $('group-new').onclick = () => groupNew()
     showGroups()
     let objectEntries = []
-    /** The rows of a long list shown: the rest by a search. */
-    const SHOWN = 300
+    /** The palette's rows as last made, and of what (its kind, its filters): the same again keeps them, and the place it's scrolled to. */
+    let objectRows = {made: 0}
+    let objectRowsOf = ''
     $('object-search').value = placing.filter
     $('object-search').oninput = () => {
         placing.filter = $('object-search').value
@@ -2128,14 +2276,39 @@
         keepPlacing()
         askGhost()
     }
-    for (const b of $('object-random').children) {
+    // World Editor's Random Rotation and Random Scale: switches; a scale's
+    // way (Symmetric, Z only, XY only) as it was last.
+    const chanceChanged = () => {
+        keepPlacing()
+        showRandom()
+        showBrushes()
+    }
+    $('random-rotation').onchange = () => {
+        placing.rotation = $('random-rotation').checked
+        chanceChanged()
+    }
+    $('random-scale').onchange = () => {
+        placing.scale = $('random-scale').checked ? (placing.kind === 1 ? 1 : placing.scaleBy ?? 1) : 0
+        chanceChanged()
+    }
+    for (const b of $('random-scale-by').children) {
         b.onclick = () => {
-            const r = b.dataset.random
-            if (r === 'rotation') placing.rotation = !placing.rotation
-            else placing.scale = placing.scale === Number(r) ? 0 : Number(r)
-            keepPlacing()
-            showObjectList()
+            placing.scale = placing.scaleBy = Number(b.dataset.random)
+            chanceChanged()
         }
+    }
+    function showRandom() {
+        $('object-random').hidden = placing.kind > 1
+        // A type that's of one size alone: said, the switch kept for the next.
+        const [low, high] = placeType?.scale ?? [0, 0]
+        const one = !!placeType && placing.id && low === high
+        $('random-rotation').checked = placing.rotation
+        $('random-scale').checked = placing.scale > 0
+        $('random-scale-row').classList.toggle('none', one)
+        $('random-scale-range').textContent = !placeType || !placing.id ? '' : one ? 'not this type' : `${Number(low.toFixed(2))} to ${Number(high.toFixed(2))}`
+        // (A destructable scales all ways alike.)
+        $('random-scale-by').hidden = placing.kind === 1 || !placing.scale
+        for (const b of $('random-scale-by').children) b.classList.toggle('on', placing.scale === Number(b.dataset.random))
     }
     const paletteOnly = onlySwitch('Custom only', "The map's own types, not the game's", on => {
         placing.custom = on
@@ -2143,6 +2316,14 @@
         showObjectList()
     })
     $('object-only').append(paletteOnly)
+    // World Editor's own parts of it: a unit's race, an item's class, a
+    // doodad's or destructable's category; each kind's own kept.
+    const paletteGroup = groupChoice(group => {
+        placing.groups = {...placing.groups, [placing.kind]: group}
+        keepPlacing()
+        showObjectList()
+    })
+    $('object-group').append(paletteGroup)
     /** A line in a list instead of what it hasn't. */
     const listNote = text => Object.assign(document.createElement('div'), {className: 'thing-sub', textContent: text})
     function showObjectPalette(entries) {
@@ -2151,24 +2332,23 @@
     }
     function showObjectList() {
         $('object-player').hidden = placing.kind !== 2
-        $('object-random').hidden = placing.kind > 1
-        for (const b of $('object-random').children) {
-            const r = b.dataset.random
-            // (A destructable scales all ways alike.)
-            b.hidden = placing.kind === 1 && (r === '2' || r === '3')
-            b.classList.toggle('on', r === 'rotation' ? placing.rotation : placing.scale === Number(r))
-        }
+        showRandom()
         const words = placing.filter.toLowerCase().split(/\s+/).filter(Boolean)
         const matching = objectEntries
             .filter(e => e.kind === placing.kind)
             .filter(e => words.every(w => `${e.name} ${e.id} ${e.group}`.toLowerCase().includes(w)))
         paletteOnly.show(placing.custom, matching.filter(e => e.custom).length)
-        const found = matching.filter(e => e.custom || !placing.custom)
+        const some = matching.filter(e => e.custom || !placing.custom)
+        // (A start location is no race's: with every one.)
+        const counts = new Map()
+        for (const e of some) if (e.id !== 'sloc' && (placing.hidden || !e.hidden)) counts.set(e.group || 'Other', (counts.get(e.group || 'Other') ?? 0) + 1)
+        const group = placing.groups?.[placing.kind] ?? ''
+        paletteGroup.show(new Map([...counts].sort((a, b) => a[0].localeCompare(b[0]))), group)
+        const found = group ? some.filter(e => e.id === 'sloc' || (e.group || 'Other') === group) : some
         // Those World Editor hides (Placeable In Editor off): counted, and
         // shown when asked.
         const hidden = found.filter(e => e.hidden).length
         const all = found.filter(e => placing.hidden || !e.hidden)
-        const shown = all.slice(0, SHOWN)
         const more = $('object-hidden')
         more.hidden = hidden === 0
         more.textContent = placing.hidden ? `Hide ${hidden} not placeable in World Editor` : `Show ${hidden} not placeable in World Editor`
@@ -2179,7 +2359,15 @@
             showObjectList()
         }
         icons.observer?.disconnect()
-        $('object-list').replaceChildren(...shown.map(e => {
+        // The icons of the rows shown, asked for as they come into view.
+        icons.observer = new IntersectionObserver(seen => {
+            for (const s of seen) if (s.isIntersecting) wantIcon(s.target.dataset.key)
+        }, {root: $('object-list')})
+        const of = JSON.stringify([placing.kind, words, placing.custom, placing.hidden, group])
+        if (of !== objectRowsOf) $('object-list').scrollTop = 0
+        const least = Math.max(of === objectRowsOf ? objectRows.made : 0, all.findIndex(e => e.id === placing.id) + 20)
+        objectRowsOf = of
+        objectRows = rowsByScroll($('object-list'), all, e => {
             const row = document.createElement('div')
             row.className = 'object' + (e.id === placing.id ? ' on' : '') + (e.custom ? ' custom' : '') + (e.hidden ? ' hidden' : '')
             row.dataset.key = `${e.kind}:${e.id}`
@@ -2195,14 +2383,9 @@
                 showObjectList()
                 askGhost()
             }
+            icons.observer.observe(row)
             return row
-        }))
-        // The icons of the rows shown, asked for as they come into view.
-        icons.observer = new IntersectionObserver(seen => {
-            for (const s of seen) if (s.isIntersecting) wantIcon(s.target.dataset.key)
-        }, {root: $('object-list')})
-        for (const row of $('object-list').children) icons.observer.observe(row)
-        if (all.length > SHOWN) $('object-list').append(listNote(`… ${all.length - SHOWN} more: search`))
+        }, least)
         if (!all.length) $('object-list').append(listNote(placing.custom && !matching.some(e => e.custom) ? "None of the map's own" : 'None'))
     }
 
@@ -3269,21 +3452,21 @@
         const matching = (soundFiles ?? []).filter(f => words.every(w => f.name.toLowerCase().includes(w)))
         soundOnly.show(soundsCustom, matching.filter(f => f.custom).length)
         const found = matching.filter(f => f.custom || !soundsCustom).map(f => f.name)
-        const rows = found.slice(0, SHOWN).map(f => {
+        const list = $('sound-browse-list')
+        list.scrollTop = 0
+        rowsByScroll(list, found, f => {
             const row = Object.assign(document.createElement('div'), {className: 'obj-row', textContent: f, title: f})
             row.dataset.file = f
             row.onclick = () => {
                 $('sound-new-file').value = f
-                for (const r of $('sound-browse-list').children) r.classList.toggle('on', r === row)
+                for (const r of list.children) r.classList.toggle('on', r === row)
                 send(encode.soundPlay(f))
             }
             return row
         })
-        if (found.length > SHOWN) rows.push(listNote(`… ${found.length - SHOWN} more: search`))
-        if (soundFiles === null) rows.push(listNote('Reading the files…'))
-        else if (!found.length) rows.push(listNote('None'))
-        $('sound-browse-list').replaceChildren(...rows)
-        vscode.postMessage({type: 'soundFiles', soundFiles: {count: soundFiles?.length ?? -1, shown: Math.min(found.length, SHOWN), first: found[0] ?? ''}})
+        if (soundFiles === null) list.append(listNote('Reading the files…'))
+        else if (!found.length) list.append(listNote('None'))
+        vscode.postMessage({type: 'soundFiles', soundFiles: {count: soundFiles?.length ?? -1, shown: list.querySelectorAll('.obj-row').length, first: found[0] ?? ''}})
     }
     $('sound-browse').onclick = () => {
         $('sound-browser').hidden = !$('sound-browser').hidden
@@ -3779,6 +3962,7 @@
                 ghostAsked = ''
             }
             objects.set(msg)
+            if (msg.firstModel === 0) objectsPanel.lookAgain()
             showNotes()
         } else if (msg.kind === 'instances' && objects) {
             askGhost()
@@ -3999,9 +4183,16 @@
             if (groupDeleting !== null && groupDeleting >= groups.length) groupDeleting = null
             showGroups()
             vscode.postMessage({type: 'groups', groups})
+        } else if (msg.kind === 'modelShown') {
+            objectsPanel.modelShown(msg)
         } else if (msg.kind === 'ghost') {
             placeGhost = msg.model >= 0 && ghostAsked ? {model: msg.model, floats: msg.floats, spots: msg.spots} : null
+            // What its type may be: its variations, its scales.
+            placeType = ghostAsked ? {variations: msg.variations, scale: msg.scale} : null
+            showPlaceVariations()
+            showRandom()
             if (placeGhost) showPlaceGhost()
+            showPreviewWindow()
             vscode.postMessage({type: 'ghost', ghost: placeGhost && {model: placeGhost.model, count: placeGhost.spots.length / 2}})
         } else if (msg.kind === 'brushes') {
             savedBrushes = msg.brushes
@@ -4339,13 +4530,29 @@
             openTrigger(msg.nth)
         } else if (msg.type === 'palette') {
             // The object palette searched (`search`), and what it shows
-            // told back: for the tests.
-            $('object-search').value = msg.search
+            // told back: for the tests. `kind` and `group` shown, `id`
+            // picked, `end`: scrolled to its end.
+            if (msg.kind !== undefined) pickTool('place', msg.kind)
+            if (msg.group !== undefined) {
+                paletteGroup.value = msg.group
+                paletteGroup.onchange()
+            }
+            $('object-search').value = msg.search ?? ''
             $('object-search').oninput()
+            if (msg.id) $('object-list').querySelector(`[data-key="${placing.kind}:${msg.id}"]`)?.click()
+            if (msg.end) $('object-list').scrollTop = 1e9
+            // What's clicked in it, by its selector; `over`: pointed at.
+            for (const q of msg.click ?? []) document.querySelector(q)?.click()
+            if (msg.over) document.querySelector(msg.over)?.onmouseenter()
+            // The preview's mouse: each [event, its fields].
+            for (const [name, init] of msg.preview ?? []) $('preview').dispatchEvent(new (name === 'wheel' ? WheelEvent : PointerEvent)(name, {bubbles: true, cancelable: true, ...init}))
             vscode.postMessage({
                 type: 'palette',
                 rows: [...$('object-list').querySelectorAll('.object')].map(r => ({key: r.dataset.key, hidden: r.classList.contains('hidden')})),
                 more: $('object-hidden').hidden ? '' : $('object-hidden').textContent,
+                groups: [...paletteGroup.options].map(o => o.textContent),
+                preview: previewView,
+                placing: {...placing, type: placeType, model: placeGhost?.model},
             })
         } else if (msg.type === 'object') {
             // The object editor's, for the tests: `open`, `kind` (`k`),
@@ -4360,6 +4567,24 @@
             else if (msg.action === 'copy') objectsPanel.copyButton.onclick()
             else if (msg.action === 'paste') objectsPanel.pasteButton.onclick()
             else if (msg.action === 'pickId') objectsPanel.pickId(msg.field, msg.level, msg.id)
+            // The window of files of `field`: a `group`, a `search`, a file looked at (`look`).
+            else if (msg.action === 'files') {
+                objectsPanel.table.querySelector(`[data-key^="${msg.field}:"]`)?.closest('.obj-value-box, .obj-field')?.querySelector('.obj-pick')?.click()
+                const box = objectsPanel.picker?.box
+                setTimeout(() => {
+                    const groups = box?.querySelector('select')
+                    if (groups && msg.group) {
+                        groups.value = msg.group
+                        groups.onchange()
+                    }
+                    if (box && msg.search) {
+                        box.querySelector('input').value = msg.search
+                        box.querySelector('input').oninput()
+                    }
+                    if (msg.look) box?.querySelector(`[data-id="${CSS.escape(msg.look)}"]`)?.click()
+                    vscode.postMessage({type: 'palette', rows: [...box?.querySelectorAll('[data-id]') ?? []].map(r => r.dataset.id), groups: [...groups?.options ?? []].map(o => o.textContent)})
+                }, 6000)
+            }
             else if (msg.action === 'delete') objectsPanel.deleteButton.onclick()
             else if (msg.action === 'close') objectsPanel.close()
             // A right click on an object of the list (`id`).

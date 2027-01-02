@@ -29,7 +29,7 @@
 //! | 5 | `Undo` | answered by what changed and `State` |
 //! | 6 | `Redo` | the same |
 //! | 7 | `Save` | the files changed written where they came from; answered by `State` (where, or why not) |
-//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` how it meets what's there (`pathing::Meet`: 0 as World Editor, 1 Shift held, 2 not asked), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), its brush (`spread::Spread`: `u8` size, its shape as `Brush`'s; doodads' and destructables'), the ray; answered by `Objects` (new models), `Instances`, `State` |
+//! | 8 | `Place` | a step of a stroke that places things (`StrokeEnd` ends it): `u8` its first, `u8` how it meets what's there (`pathing::Meet`: 0 as World Editor, 1 Shift held, 2 not asked), `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its type id, `u32` player, `u8` the doodad palette's random buttons (`session::Random`: bit 0 rotation, bits 1-2 scale), its brush (`spread::Spread`: `u8` size, its shape as `Brush`'s, `u8` the variation, 255 by chance; doodads' and destructables'), the ray; answered by `Objects` (new models), `Instances`, `State` |
 //! | 9 | `Move` | a thing moved where a ray meets the ground: `u8` a drag's first, `u8` file (0 `war3map.doo`, 1 `war3mapUnits.doo`), `u32` index, the ray; answered the same |
 //! | 10 | `Rotate` | `u8` file, `u32` index, `f32` radians; answered the same |
 //! | 11 | `Delete` | `u8` file, `u32` index; answered the same |
@@ -53,7 +53,7 @@
 //! | 31 | `SoundSet` | a sound's field set: `u32` index, the field's name (`name`, `file`, `eax`, `flags`, or one of `w3s_rs::Sound::numbers`), its value as text (empty: "use default"); answered the same |
 //! | 32 | `SoundDelete` | `u32` index; answered the same |
 //! | 33 | `SoundPlay` | a sound file's bytes asked for: its path; answered by `SoundData` |
-//! | 34 | `ObjectList` | `u8` kind (`objdata::KINDS`: units, items, destructables, doodads, abilities, buffs, upgrades; 100, 101: the models, the textures of the map's `assets.bni`, each by the path a field names it by); answered by `ObjectList` |
+//! | 34 | `ObjectList` | `u8` kind (`objdata::KINDS`: units, items, destructables, doodads, abilities, buffs, upgrades; 100, 101: the models, the textures of the map's `assets.bni`, each by the path a field names it by; 102, 103: the game's own models, icons (`gallery`)); answered by `ObjectList` |
 //! | 35 | `ObjectAsk` | `u8` kind, an object's id; answered by `ObjectFields` |
 //! | 36 | `ObjectSet` | an object's field set: `u8` kind, its id, the field's id, `u32` level, `u32` data column, the value as text (empty: the game's again); answered by `ObjectList`, `State` |
 //! | 37 | `ObjectNew` | a custom object: `u8` kind, the id of the one it's based on; answered the same, `ObjectFields` of it |
@@ -69,6 +69,7 @@
 //! | 52 | `GroupMove` | things moved together by a drag: `u8` its first, the things (as `Copy`'s), the ray, `u8` how they meet what's there (`Place`'s), `u8` by the grid (what has no footprint: steps of 64); answered as `Place` is |
 //! | 64 | `PlaceSpot` | what a thing would cover where the mouse is: `u8` how it meets what's there, `u8` kind, its type id, its brush, the ray (as `Place`'s); answered by `Spot` |
 //! | 70 | `BrushEdit` | a brush saved changed (`brushes.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the brush, a name, `u32` count of its settings (each a key, a value); answered by `Brushes` and `State` |
+//! | 71 | `ModelAsk` | a model's file to be looked at (the object editor's window of the game's models): its path as a field names it; answered by `ModelShown` |
 //! | 69 | `GhostAsk` | the Place tool's type picked: `u8` kind (0 doodad, 1 destructable, 2 unit, 3 item), its id, `u32` player, its brush (as `Place`'s); answered by `Ghost` |
 //! | 68 | `SymmetryEdit` | a symmetry area changed (`symmetry.bni`): `u8` op (0 new, 1 set, 2 deleted, 3 up, 4 down), `u32` the area, a name, `u8` kind, `u8` on, `u32` ×4 its box; answered by `Symmetry` and `State` |
 //! | 67 | `HistoryGo` | the history window's click: `u8` 1 redo (0 undo), `u32` steps; answered as undo is, each step |
@@ -129,7 +130,8 @@
 //! | 170 | `TerrainPart` | a brush's: corner `u32` x, y, then `Terrain`'s form for the part from there on (its tiles those all in it); the rest as it was |
 //! | 171 | `CliffsPart` | a brush's: `Cliffs`' form without textures, only the models placed otherwise than before; one told already by its path and places alone |
 //! | 172 | `InstancesPart` | a brush's: `u32` count of the things raised or lowered with the ground; each `u32` model, instance, `f32` height, lean about y, about x |
-//! | 168 | `Ghost` | the Place tool's type under the mouse: `u32` its model (`u32::MAX`: none; its model told before by `Objects`), its instance at (0, 0, 0) (`u32` bytes, `f32`s), where the brush puts each from the mouse (`u32` bytes, `f32` x, y in the game's units) |
+//! | 168 | `Ghost` | the Place tool's type under the mouse: `u32` its model (`u32::MAX`: none; its model told before by `Objects`), its instance at (0, 0, 0) (`u32` bytes, `f32`s), where the brush puts each from the mouse (`u32` bytes, `f32` x, y in the game's units), `u32` the type's variations, `f32` ×2 what a random scale is between (both 1: it isn't scaled so) |
+//! | 175 | `ModelShown` | the path `ModelAsk` named, `u32` its model (`u32::MAX`: it can't be read; told before by `Objects`) |
 //! | 167 | `Symmetry` | the symmetry's areas (`u32` count; each a name, `u8` kind 0 left and right, 1 top and bottom, 2 the four quarters, `u8` on, `u32` ×4 its box: the grid's corners left, bottom, right, top), their lines (`u32` bytes, `f32`s, `overlays::POINT` a point), the pairs that overlap (`u32` count, `u32` pairs): on opening and after each change |
 //! | 166 | `History` | the steps undo goes back through, then redo's, the next of each first (`u32` count, names): after every change of them |
 //! | 165 | `Answer` | a `Command`'s answers: `u32` its id, JSON text (a list, a `{ok}` or `{error}` a command); the extension gives it to who asked, not to the page |
@@ -229,6 +231,8 @@ pub(crate) mod kind {
     pub const SYMMETRY: u8 = 167;
     pub const GHOST_ASK: u8 = 69;
     pub const GHOST: u8 = 168;
+    pub const MODEL_ASK: u8 = 71;
+    pub const MODEL_SHOWN: u8 = 175;
     pub const BRUSH_EDIT: u8 = 70;
     pub const BRUSHES: u8 = 169;
     pub const TERRAIN_PART: u8 = 170;
@@ -356,6 +360,7 @@ pub enum ClientMsg {
     /// Kind 69.
     GhostAsk { kind: u8, id: String, player: u32, spread: crate::spread::Spread },
     BrushEdit { op: u8, index: u32, name: String, fields: Vec<(String, String)> },
+    ModelAsk { path: String },
     /// Kind 68.
     SymmetryEdit { op: u8, index: u32, name: String, kind: u8, on: bool, cells: [i32; 4] },
     /// Kind 57.
@@ -563,6 +568,9 @@ pub struct ObjectListMsg {
 /// of the map's `assets.bni`.
 pub const ASSET_MODELS: u8 = 100;
 pub const ASSET_TEXTURES: u8 = 101;
+/// And the game's own models and icons ([`gallery`](crate::gallery)).
+pub const GAME_MODELS: u8 = 102;
+pub const GAME_ICONS: u8 = 103;
 
 /// Kind 151's body: `u8` the kind, the object's id, the id of the one
 /// it's based on (its own for the game's), its name, `u32` its levels,
@@ -781,7 +789,8 @@ pub enum ServerMsg {
     History { undo: Vec<String>, redo: Vec<String> },
     /// Kind 168: the Place tool's type under the mouse: its model (-1:
     /// none) and an instance of it at (0, 0, 0).
-    Ghost { model: i32, floats: Vec<f32>, spots: Vec<f32> },
+    Ghost { model: i32, floats: Vec<f32>, spots: Vec<f32>, variations: u32, scale: [f32; 2] },
+    ModelShown { path: String, model: i32 },
     Brushes(Vec<BrushMsg>),
     /// Kind 167: the symmetry's areas, their lines on the ground
     /// (`overlays::POINT` floats a point), the pairs that overlap.
@@ -880,11 +889,19 @@ fn shape_out(w: &mut Writer, shape: crate::edit::Shape, mask: &[u8]) {
     mask.iter().take(n * n).for_each(|b| w.u8(*b));
 }
 
-/// The placing brush: `u8` size, its shape.
+/// The placing brush written ([`spread`] reads it).
+fn spread_out(w: &mut Writer, s: &crate::spread::Spread) {
+    w.u8(s.size as u8);
+    shape_out(w, s.shape, &s.mask);
+    w.u8(s.variation.unwrap_or(u8::MAX));
+}
+
+/// The placing brush: `u8` size, its shape, `u8` the variation (255: by chance).
 fn spread(r: &mut Reader) -> Result<crate::spread::Spread, DecodeError> {
     let size = (r.u8()? as u32).clamp(1, crate::spread::MOST);
     let (shape, mask) = shape(r)?;
-    Ok(crate::spread::Spread { size, shape, mask })
+    let variation = Some(r.u8()?).filter(|v| *v != u8::MAX);
+    Ok(crate::spread::Spread { size, shape, mask, variation })
 }
 
 fn pose(r: &mut Reader) -> Result<crate::placed::Pose, DecodeError> {
@@ -1036,6 +1053,7 @@ impl ClientMsg {
             kind::PASTE => Some(ClientMsg::Paste { origin: [r.f32()?, r.f32()?, r.f32()?], dir: [r.f32()?, r.f32()?, r.f32()?], meet: crate::pathing::Meet::from_byte(r.u8()?), turn: r.f32()? }),
             kind::COMMAND => Some(ClientMsg::Command { id: r.u32()?, json: r.string()? }),
             kind::GHOST_ASK => Some(ClientMsg::GhostAsk { kind: r.u8()?, id: r.string()?, player: r.u32()?, spread: spread(&mut r)? }),
+            kind::MODEL_ASK => Some(ClientMsg::ModelAsk { path: r.string()? }),
             kind::BRUSH_EDIT => Some(ClientMsg::BrushEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, fields: r.list(|r| Ok((r.string()?, r.string()?)))? }),
             kind::SYMMETRY_EDIT => Some(ClientMsg::SymmetryEdit { op: r.u8()?, index: r.u32()?, name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }),
             kind::HISTORY_GO => Some(ClientMsg::HistoryGo { redo: r.u8()? != 0, steps: r.u32()? }),
@@ -1105,8 +1123,7 @@ impl ClientMsg {
                 w.string(id);
                 w.u32(*player);
                 w.u8(*random);
-                w.u8(spread.size as u8);
-                shape_out(&mut w, spread.shape, &spread.mask);
+                spread_out(&mut w, spread);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::PLACE
             }
@@ -1216,6 +1233,10 @@ impl ClientMsg {
                 w.string(json);
                 kind::COMMAND
             }
+            ClientMsg::ModelAsk { path } => {
+                w.string(path);
+                kind::MODEL_ASK
+            }
             ClientMsg::BrushEdit { op, index, name, fields } => {
                 w.u8(*op);
                 w.u32(*index);
@@ -1231,8 +1252,7 @@ impl ClientMsg {
                 w.u8(*kind);
                 w.string(id);
                 w.u32(*player);
-                w.u8(spread.size as u8);
-                shape_out(&mut w, spread.shape, &spread.mask);
+                spread_out(&mut w, spread);
                 kind::GHOST_ASK
             }
             ClientMsg::SymmetryEdit { op, index, name, kind, on, cells } => {
@@ -1260,8 +1280,7 @@ impl ClientMsg {
                 w.u8(*meet as u8);
                 w.u8(*kind);
                 w.string(id);
-                w.u8(spread.size as u8);
-                shape_out(&mut w, spread.shape, &spread.mask);
+                spread_out(&mut w, spread);
                 origin.iter().chain(dir).for_each(|v| w.f32(*v));
                 kind::PLACE_SPOT
             }
@@ -1635,10 +1654,17 @@ impl ServerMsg {
                 }
                 kind::BRUSHES
             }
-            ServerMsg::Ghost { model, floats, spots } => {
+            ServerMsg::ModelShown { path, model } => {
+                w.string(path);
+                w.u32(*model as u32);
+                kind::MODEL_SHOWN
+            }
+            ServerMsg::Ghost { model, floats, spots, variations, scale } => {
                 w.u32(*model as u32);
                 w.f32s(floats);
                 w.f32s(spots);
+                w.u32(*variations);
+                scale.iter().for_each(|v| w.f32(*v));
                 kind::GHOST
             }
             ServerMsg::Symmetry { areas, lines, overlaps } => {
@@ -2061,7 +2087,8 @@ impl ServerMsg {
             kind::PASTED => ServerMsg::Pasted(r.things()?),
             kind::ANSWER => ServerMsg::Answer { id: r.u32()?, json: r.string()? },
             kind::BRUSHES => ServerMsg::Brushes(r.list(|r| Ok(BrushMsg { name: r.string()?, fields: r.list(|r| Ok((r.string()?, r.string()?)))? }))?),
-            kind::GHOST => ServerMsg::Ghost { model: r.u32()? as i32, floats: r.f32s()?, spots: r.f32s()? },
+            kind::MODEL_SHOWN => ServerMsg::ModelShown { path: r.string()?, model: r.u32()? as i32 },
+            kind::GHOST => ServerMsg::Ghost { model: r.u32()? as i32, floats: r.f32s()?, spots: r.f32s()?, variations: r.u32()?, scale: [r.f32()?, r.f32()?] },
             kind::SYMMETRY => ServerMsg::Symmetry {
                 areas: r.list(|r| Ok(AreaMsg { name: r.string()?, kind: r.u8()?, on: r.u8()? != 0, cells: [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32] }))?,
                 lines: r.f32s()?,

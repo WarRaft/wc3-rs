@@ -13,6 +13,8 @@
  *   its tooltip; not while typing in a field.
  * - **`onlySwitch`**: a list's filter to what's the map's own (or changed),
  *   the same wherever a list mixes it with the game's.
+ * - **`groupChoice`**, **`rowsByScroll`**: a long list's groups to choose
+ *   from, its rows made as it's scrolled to them.
  * - **Angles.** `angleInput(input, unit, kind)`, or `data-angle="deg turn"`
  *   on an input: the same angle under it in the other unit, and a dial to
  *   set it by the mouse; each follows the others, however one is changed.
@@ -123,7 +125,87 @@
             },
         })
     }
-    Object.assign(window, {onlySwitch})
+    /**
+     * A `select` of a list's groups, one's rows alone shown: `show(groups,
+     * picked)`, `groups` each one's count by its name (`Units · Human`: under
+     * a heading `Units`). Empty: all of them. One picked that's not among
+     * them stays, with 0.
+     * @param {(group: string) => void} onchange
+     */
+    const groupChoice = onchange => {
+        const select = document.createElement('select')
+        select.className = 'kit-groups'
+        select.onchange = () => onchange(select.value)
+        return Object.assign(select, {
+            show(/** @type {Map<string, number>} */ groups, /** @type {string} */ picked) {
+                const all = picked && !groups.has(picked) ? new Map([...groups, [picked, 0]]) : groups
+                const option = (/** @type {string} */ value, /** @type {string} */ text, /** @type {number} */ n) => Object.assign(document.createElement('option'), {value, textContent: `${text} (${n})`})
+                const rows = [option('', 'All', [...groups.values()].reduce((a, b) => a + b, 0))]
+                /** @type {Map<string, HTMLOptGroupElement>} */
+                const heads = new Map()
+                for (const [name, n] of all) {
+                    const at = name.indexOf(' · ')
+                    if (at < 0) {
+                        rows.push(option(name, name, n))
+                        continue
+                    }
+                    const head = name.slice(0, at)
+                    let box = heads.get(head)
+                    if (!box) {
+                        box = Object.assign(document.createElement('optgroup'), {label: head})
+                        heads.set(head, box)
+                        rows.push(/** @type {any} */ (box))
+                    }
+                    box.append(option(name, name.slice(at + 3), n))
+                }
+                select.replaceChildren(...rows)
+                select.value = picked
+            },
+        })
+    }
+
+    /**
+     * `list` filled with `items`' rows (`row` makes one), all of them: the
+     * first `CHUNK` now (`least` of them at least), the rest as it's scrolled
+     * to its end. Filled again: the last filling's way ends. `made` of what it
+     * returns: how many rows there are so far (`least` next time, for the
+     * list to stay where it's scrolled).
+     * @template T
+     * @param {HTMLElement} list @param {T[]} items @param {(item: T) => Node} row
+     */
+    const CHUNK = 300
+    /** @type {WeakMap<HTMLElement, IntersectionObserver>} */
+    const filling = new WeakMap()
+    const rowsByScroll = (/** @type {HTMLElement} */ list, /** @type {any[]} */ items, /** @type {(item: any) => Node} */ row, least = 0) => {
+        filling.get(list)?.disconnect()
+        const state = {made: 0}
+        const end = document.createElement('div')
+        end.className = 'kit-more'
+        const more = (/** @type {number} */ to) => {
+            const rows = items.slice(state.made, to).map(row)
+            state.made += rows.length
+            end.before(...rows)
+            if (state.made >= items.length) {
+                seen.disconnect()
+                end.remove()
+            }
+        }
+        const seen = new IntersectionObserver(met => {
+            if (!met.some(m => m.isIntersecting)) return
+            more(state.made + CHUNK)
+            // (Still in view: said again only when it's watched anew.)
+            seen.unobserve(end)
+            if (end.isConnected) seen.observe(end)
+        }, {root: list, rootMargin: '400px'})
+        filling.set(list, seen)
+        const at = list.scrollTop
+        list.replaceChildren(end)
+        seen.observe(end)
+        more(Math.max(CHUNK, least))
+        list.scrollTop = at
+        return state
+    }
+    Object.assign(window, {onlySwitch, groupChoice, rowsByScroll})
 
     const el = (/** @type {string} */ tag, /** @type {string} */ className, /** @type {Node[]} */ ...inside) => {
         const e = document.createElement(tag)

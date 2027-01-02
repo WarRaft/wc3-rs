@@ -211,7 +211,7 @@ fn spread(c: &Value, kind: u8) -> Result<Spread, String> {
         return Err("a brush (`size`) places doodads and destructables alone".into());
     }
     let (shape, mask) = crate::edit::Shape::read(c)?;
-    Ok(Spread { size: size as u32, shape, mask })
+    Ok(Spread { size: size as u32, shape, mask, variation: None })
 }
 
 fn meet(c: &Value) -> Result<Meet, String> {

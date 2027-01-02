@@ -766,32 +766,36 @@ impl Objects {
         out
     }
 
+    /// The model of the first of `paths` there is, read now if it wasn't
+    /// (`replaceable`, `props`: as [`ModelOf`]'s).
+    pub fn model_at(&mut self, game: &Game, paths: Vec<String>, replaceable: Option<(u32, String)>, props: Vec<String>) -> Option<usize> {
+        let key = (paths[0].to_ascii_lowercase(), replaceable, props);
+        if let Some(m) = self.model_of.get(&key) {
+            return *m;
+        }
+        let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
+            let m = load_model(&path, &bytes, key.1.as_ref(), &key.2, game, &mut self.textures, &mut self.texture_of);
+            self.models.push(m);
+            self.models.len() - 1
+        });
+        self.model_of.insert(key, m);
+        self.reaches();
+        m
+    }
+
     /// What the Place tool's type `id` (of `kind`: doodad, destructable,
     /// unit, item) looks like under the mouse: its model (read now if it
     /// isn't yet) and an instance of it at (0, 0, 0) facing `angle`, as big
     /// and tinted as one placed, in `player`'s colour, picked (drawn
     /// lit); `None` when the game's files haven't its model.
-    pub fn ghost(&mut self, game: &Game, types: &Types, kind: u8, id: &str, player: u32, angle: f32) -> Option<(usize, [f32; INSTANCE])> {
+    pub fn ghost(&mut self, game: &Game, types: &Types, kind: u8, id: &str, variation: u32, player: u32, angle: f32) -> Option<(usize, [f32; INSTANCE])> {
         let code = Rawcode::parse(id)?;
-        let mut found = model_of(types, code, 0, kind >= 2)?;
+        let mut found = model_of(types, code, variation, kind >= 2)?;
         if kind < 2 && crate::specials::is(types, id) {
             found.replaceable = self.cliff_texture.clone().map(|t| (CLIFF_TEXTURE, t));
         }
         let paths = found.paths?;
-        let key = (paths[0].to_ascii_lowercase(), found.replaceable.clone(), found.props.clone());
-        let model = match self.model_of.get(&key) {
-            Some(m) => (*m)?,
-            None => {
-                let m = paths.iter().find_map(|p| read_model(game, p)).map(|(path, bytes)| {
-                    let m = load_model(&path, &bytes, found.replaceable.as_ref(), &found.props, game, &mut self.textures, &mut self.texture_of);
-                    self.models.push(m);
-                    self.models.len() - 1
-                });
-                self.model_of.insert(key, m);
-                self.reaches();
-                m?
-            }
-        };
+        let model = self.model_at(game, paths, found.replaceable, found.props)?;
         let k = found.kind;
         let scale = match k {
             Kind::Doodad => doodad_scale(types, id, [1.0; 3]),

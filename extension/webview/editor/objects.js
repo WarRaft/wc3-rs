@@ -297,6 +297,8 @@ void main() {
     const TEAM_COLOR = -1
     /** The frame `x` of `n`, round and round (the shader's `loopFrame`). */
     const flip = (n, x) => ((Math.floor(x) % n) + n) % n
+    /** A portrait's angle of view, top to bottom. */
+    const PORTRAIT = Math.PI / 6
     /** Floats per instance (`placed::INSTANCE`). */
     const INSTANCE = 20
 
@@ -388,7 +390,7 @@ void main() {
             this.models.length = msg.firstModel
             this.notes = msg.notes
             for (const m of msg.models) {
-                const model = {path: m.path, start: /(^|\\)StartLocation\.md[lx]$/i.test(m.path), min: m.min, max: m.max, positions: m.geosets.filter(g => g.indices.length).map(g => g.positions), geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
+                const model = {path: m.path, start: /(^|\\)StartLocation\.md[lx]$/i.test(m.path), min: m.min, max: m.max, positions: m.geosets.filter(g => g.indices.length).map(g => g.positions), box: m.error ? null : standing(m), geosets: [], lights: m.lights, instances: 0, instanceBuffer: null}
                 this.models.push(model)
                 if (m.error) {
                     this.notes.push(m.error)
@@ -686,8 +688,8 @@ void main() {
             gl.depthFunc(gl.LEQUAL)
             for (const pass of [0, 1]) {
                 this.models.forEach((m, mi) => {
-                    if (!m.instances || (m.helper && !this.helpers) || (this.plain && m.start)) return
-                    gl.uniform1i(p.u_selected, this.selected.model === mi && !this.plain ? this.selected.instance : -1)
+                    if (this.alone !== undefined ? mi !== this.alone : !m.instances || (m.helper && !this.helpers) || (this.plain && m.start)) return
+                    gl.uniform1i(p.u_selected, this.alone === undefined && this.selected.model === mi && !this.plain ? this.selected.instance : -1)
                     gl.uniform1i(p.u_helper, m.helper ? 1 : 0)
                     gl.uniform1i(p.u_animated, m.anim ? 1 : 0)
                     gl.uniform1i(p.u_skinned, m.anim?.bones ? 1 : 0)
@@ -744,8 +746,48 @@ void main() {
             gl.depthMask(true)
             gl.depthFunc(gl.LESS)
             if (camera && this.animate && this.showParticles !== false) {
-                this.particles.draw(mvp, time, camera, i => this.models[i]?.instances ?? 0, i => (i >= 0 ? this.textures[i] : null) ?? this.white)
+                this.particles.draw(mvp, time, camera, i => this.alone === undefined || i === this.alone ? this.models[i]?.instances ?? 0 : 0, i => (i >= 0 ? this.textures[i] : null) ?? this.white)
             }
+        }
+
+        /**
+         * Model `i` alone, whole in the viewport there is (`aspect` wide),
+         * lit from the viewer: a type's or a file's picture. `seen` from where:
+         * `yaw`, `pitch`, `zoom` (1: all of it, more: farther) and `pan`
+         * (right and up, of the distance it's all seen from). `floats` an instance of it (a type's scale,
+         * tint, team colour); none: as its file has it. Whether it's drawn.
+         */
+        portrait(i, floats, aspect, {yaw, pitch, zoom, pan}, time) {
+            const gl = this.gl
+            const m = this.models[i]
+            if (!m?.instanceBuffer || !m.geosets.length || !m.box) return false
+            const f = new Float32Array(INSTANCE)
+            f.set(floats ?? [0, 0, 0, -Math.PI / 2, 1 / 128, 1 / 128, 1 / 128, 1, 1, 1, 1, 0, 0])
+            f.fill(0, 0, 3)
+            f.fill(0, 14)
+            const {target, max, min} = about(m.box)
+            const centre = target.map((v, k) => v * f[4 + k])
+            const r = Math.max(0.05, Math.hypot(Math.hypot(max[0], max[1]) * Math.max(Math.abs(f[4]), Math.abs(f[5])), (max[2] - min[2]) / 2 * f[6]))
+            const half = PORTRAIT / 2
+            const whole = r / Math.sin(half) / Math.min(1, aspect)
+            const far = whole * zoom
+            const view = [-Math.cos(pitch) * Math.cos(yaw), -Math.cos(pitch) * Math.sin(yaw), -Math.sin(pitch)]
+            const right = [-Math.sin(yaw), Math.cos(yaw), 0]
+            const up = [view[2] * right[1] * -1, view[2] * right[0], view[0] * right[1] - view[1] * right[0]].map(v => -v)
+            for (let k = 0; k < 3; k++) centre[k] += (right[k] * pan[0] + up[k] * pan[1]) * whole
+            const eye = centre.map((v, k) => v - view[k] * far)
+            const {mat4} = EditorCamera
+            const mvp = mat4.multiply(mat4.perspective(half * 2, aspect, Math.max(far - r * 4, far / 50), far + r * 10), mat4.lookAt(eye, centre, up))
+            gl.bindBuffer(gl.ARRAY_BUFFER, m.instanceBuffer)
+            gl.bufferData(gl.ARRAY_BUFFER, f, gl.DYNAMIC_DRAW)
+            const count = m.instances
+            m.instances = 1
+            this.alone = i
+            this.draw(mvp, time, {eye, right, up, forward: view, view, light: headlight({forward: view, right, up})})
+            this.alone = undefined
+            m.instances = count
+            this.upload(i)
+            return true
         }
 
         /**
@@ -858,5 +900,5 @@ void main() {
         return [about[0] - s * x - c * q * y, about[1] + c * x - s * q * y, about[2] + Math.cos(pitch) * y]
     }
 
-    return {Objects, INSTANCE, headlight, standing, about, aim}
+    return {Objects, INSTANCE, PORTRAIT, headlight, standing, about, aim}
 })()
