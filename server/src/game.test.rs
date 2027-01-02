@@ -320,3 +320,21 @@ fn a_files_path_for_a_field() {
     assert!(path(src.join("Units/C.tga"), Some(Kind::Texture)).unwrap_err().contains("over"));
     assert!(path(over.join("Units/C.tga"), Some(Kind::Texture)).is_ok());
 }
+
+#[test]
+fn a_models_own_texture_in_place_of_the_games() {
+    let tmp = TempDir::new("game-beside");
+    let (wc3, kept) = (tmp.0.join("wc3"), tmp.0.join("kept"));
+    std::fs::create_dir_all(wc3.join("Textures")).unwrap();
+    std::fs::create_dir_all(kept.join("replaceabletextures/Tree")).unwrap();
+    mpq(&wc3.join("war3.mpq"), &[("ReplaceableTextures\\Tree\\Ash.blp", "game"), ("Textures\\Fire.blp", "game")]);
+    std::fs::write(kept.join("replaceabletextures/Tree/Ash.blp"), "own").unwrap();
+    // By its name alone: not in place of the game's, only for one found nowhere.
+    std::fs::write(kept.join("Fire.blp"), "own").unwrap();
+    let (game, _) = Game::open(std::slice::from_ref(&wc3));
+    let of = |path: &str, dir: Option<&Path>| game.find_beside(path, wc3_build::resource::Kind::Texture, dir).map(|f| String::from_utf8(f.1).unwrap());
+    assert_eq!(of("ReplaceableTextures\\Tree\\Ash.blp", Some(&kept)).as_deref(), Some("own"));
+    assert_eq!(of("ReplaceableTextures\\Tree\\Ash.blp", None).as_deref(), Some("game"));
+    assert_eq!(of("Textures\\Fire.blp", Some(&kept)).as_deref(), Some("game"));
+    assert_eq!(of("Gone\\Fire.blp", Some(&kept)).as_deref(), Some("own"));
+}

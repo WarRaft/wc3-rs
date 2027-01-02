@@ -1302,10 +1302,12 @@ fn json(s: &str) -> String {
     out
 }
 
-/// The file `name` as [`Game::read_resource`] has it, else beside a model
-/// ([`Game::find_beside`]).
+/// The file `name` as [`Game::read_resource`] has it, or of those kept with
+/// a model ([`Game::find_beside`]).
 fn read_beside(game: &Game, name: &str, beside: Option<&Path>) -> Option<(String, Vec<u8>, wc3_server::game::Source)> {
-    game.read_resource(name).or_else(|| game.find_beside(name, wc3_build::resource::Kind::of(name)?, beside))
+    beside
+        .and_then(|dir| game.find_beside(name, wc3_build::resource::Kind::of(name)?, Some(dir)))
+        .or_else(|| game.read_resource(name))
 }
 
 /// The file on disk, or inside a map, that `name`, found at `source`, is

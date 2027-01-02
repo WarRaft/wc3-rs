@@ -715,11 +715,27 @@ impl Game {
     /// ([`find_resource`](Self::find_resource)), else in `dir` itself, at
     /// that path or by its name alone, with the same extensions. The
     /// second is only for a model kept with its files (a download, one
-    /// not in the map yet): the game never looks beside a model.
+    /// not in the map yet): the game never looks beside a model. One of
+    /// the game's own it's kept with another of, at its very path
+    /// (`ReplaceableTextures\\AshenvaleTree\\AshenTree.blp` in `dir`), is
+    /// that other: imported, it replaces the game's.
     pub fn find_beside(&self, path: &str, kind: wc3_build::resource::Kind, dir: Option<&Path>) -> Option<(String, Vec<u8>, Source)> {
-        self.find_resource(path, kind).or_else(|| {
+        let near = || {
             let mut near = Game::default();
             near.layers.push(dir.filter(|d| d.is_dir())?).ok()?;
+            Some(near)
+        };
+        let found = self.find_resource(path, kind);
+        // (A file on disk is the project's own: as the map has it.)
+        if found.as_ref().is_some_and(|f| !matches!(f.2, Source::File(_)))
+            && let Some((folder, _)) = path.split_once(['\\', '/'])
+            && dir.is_some_and(|d| has_folder(d, folder))
+            && let Some(own) = near().and_then(|n| n.find_resource(path, kind))
+        {
+            return Some(own);
+        }
+        found.or_else(|| {
+            let near = near()?;
             let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
             near.find_resource(path, kind).or_else(|| near.find_resource(name, kind))
         })
@@ -751,6 +767,11 @@ impl Game {
         }
         Some(text)
     }
+}
+
+/// Whether the folder `dir` has a folder `name`, its letters' case aside.
+fn has_folder(dir: &Path, name: &str) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|all| all.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name) && e.path().is_dir()))
 }
 
 /// The name of the patch to `name`: `.patch` before its extension
