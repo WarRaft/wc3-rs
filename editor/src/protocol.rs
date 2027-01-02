@@ -1976,6 +1976,7 @@ impl ServerMsg {
                                     team: r.u32()? as i32,
                                     reflections: r.u32()? as i32,
                                     texture_animation: r.u32()? as i32,
+                                    flipbook: r.list(|r| Ok(r.u32()? as i32))?,
                                 })
                             })?,
                             skin: r.bytes()?,

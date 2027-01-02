@@ -336,7 +336,7 @@ fn only_the_sides_drawn_are_picked() {
     let picked = |shading: u32, mirrored: bool, from: f32| {
         let mut instances = vec![0.0; INSTANCE];
         instances[4..7].copy_from_slice(&[if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0]);
-        let layers = vec![Layer { texture: -1, filter_mode: 0, shading, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false }];
+        let layers = vec![Layer { texture: -1, filter_mode: 0, shading, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false, flipbook: Vec::new() }];
         // Counter-clockwise from above.
         let g = Geoset { positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0], indices: vec![0, 1, 2], layers, ..Default::default() };
         let m = Model { geosets: vec![g], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances, ..Default::default() };
@@ -358,7 +358,7 @@ fn what_a_texture_doesnt_show_isnt_picked() {
     let model = |filter_mode: u32, texture_animation: i32, anim| {
         let mut instances = vec![0.0; INSTANCE];
         instances[4..7].copy_from_slice(&[1.0; 3]);
-        let layers = vec![Layer { texture: 0, filter_mode, shading: 0, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation, glow: false }];
+        let layers = vec![Layer { texture: 0, filter_mode, shading: 0, alpha: 1.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation, glow: false, flipbook: Vec::new() }];
         let g = Geoset { positions: vec![-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0], uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], indices: vec![0, 1, 2, 0, 2, 3], layers, ..Default::default() };
         Model { geosets: vec![g], min: [-1.0, -1.0, 0.0], max: [1.0, 1.0, 0.0], instances, anim, ..Default::default() }
     };
@@ -387,7 +387,7 @@ fn a_unit_stands_on_a_platform() {
         // Its front below.
         indices: vec![0, 2, 1, 0, 3, 2],
         unselectable,
-        layers: vec![Layer { texture: texture::NONE, filter_mode: 2, shading: 0, alpha: 0.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false }],
+        layers: vec![Layer { texture: texture::NONE, filter_mode: 2, shading: 0, alpha: 0.0, hd: false, normal: -1, orm: -1, emissive: -1, team: -1, reflections: -1, texture_animation: -1, glow: false, flipbook: Vec::new() }],
         ..Default::default()
     };
     let mut instances = vec![0.0; INSTANCE];
