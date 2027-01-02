@@ -21,6 +21,8 @@ const path = require('path')
 const {commands} = require('vscode')
 const {send} = require('./site-request')
 
+/** From where a model is seen, degrees round it from its front (the viewer's own). */
+const YAW = 0.5 * 180 / Math.PI
 /** A preview's side, px. */
 const SIZE = 256
 /**
@@ -95,6 +97,8 @@ function dressed(text, dress) {
  * alone: nothing of its map's, whatever it puts in place of the game's.
  * A portrait (`X_Portrait`, or one of portraits' animations only) is seen
  * through its own camera. Its frames in `to`, named `name`:
+ * `turn` (the site's): from where it's seen, degrees round it from its
+ * front (none: a little to its left of it).
  * `wc3.model.frames`' answer (`{ok, files, moving, frames}` or `{ok:
  * false, error}`; `late`: not in time, nothing said of the model).
  */
@@ -113,7 +117,7 @@ async function drawPreview(host, model, {to, name}) {
             const r = await commands.executeCommand('wc3.model.frames', {
                 uri: view.document.uri.toString(), square: SIZE, portrait, still: true, to, name,
                 // Farther than the fit: the square found in the view (all of it in it).
-                camera: {zoom: 0.8},
+                camera: {zoom: 0.8, ...!portrait && model.turn ? {yaw: YAW + model.turn} : {}},
                 show: {grid: false, bones: false, attachments: false, collisions: false, events: false, sounds: false},
                 // (Its whole round in 45 frames at most: a long one fewer a second.)
                 frames: {format: 'webp', fps: 15, max: 45, quality: 0.8, angles: 1, transparent: true},

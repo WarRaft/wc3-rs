@@ -18,6 +18,7 @@
  *   textures beside it; `project?`: the game's are its), `{project,
  *   gamepath, dress?}` the game's of a project (in the textures `dress`,
  *   previews.js `dressed`), of its game alone, nothing of its map's;
+ *   `turn?` degrees round it from its front (said back in the answer);
  *   drawn out of sight (a panel "WC3: previews" beside, kept for the
  *   next), `{still, animation}` written in `out` (named `name`).
  * - `preview.drawer`: the versions it draws previews by (previews.js
@@ -231,6 +232,8 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
             if (!/\.(mdx|mdl)$/i.test(file) || !fs.existsSync(file)) throw new Error(`${req.path}: no model (.mdx, .mdl) there`)
             model = {file, called: req.called && String(req.called), root: req.project && path.resolve(String(req.project))}
         }
+        // (Said back: an older extension knows nothing of it.)
+        const turn = model.turn = Number(req.turn) || 0
         if (!host) {
             host = await commands.executeCommand('wc3.model.previewHost', 'WC3: previews')
             host.onClose(() => (host = null))
@@ -239,7 +242,7 @@ function registerBridge(context, {modelViews, uiEditor, worldEditors}) {
         const r = await drawPreview(host, model, {to: out, name})
         if (!r?.ok) throw new Error(r?.error ?? 'not drawn')
         host.progress({made: 0, failed: 0, n: 1, max: 1, rate: 0, left: null, paused: false, done: true, state: `last: ${name}`, now: [], log: [], still: null})
-        return {...filesOf(r), frames: r.frames, drawer: DRAWER}
+        return {...filesOf(r), frames: r.frames, turn, drawer: DRAWER}
     }
     // The World Editor's commands (see the header).
     const editorDo = async req => {

@@ -816,9 +816,9 @@ function registerWarRaft(context, pickManifest, binary, games) {
         const label = m => (m.look ? `${m.gamepath ?? m.name} (${m.look})` : m.gamepath ?? m.name) ?? m.key
         /** One drawn in a viewer of the panel (previews.js): what was written, or why not. */
         const draw = async m => {
-            if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath, dress: m.dress}, {to: dir, name: m.key})
+            if (m.gamepath) return drawPreview(host, {root, gamepath: m.gamepath, dress: m.dress, turn: m.turn}, {to: dir, name: m.key})
             try {
-                return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name, root}, {to: dir, name: m.key})
+                return await drawPreview(host, {file: await fetchModel(site(), m, dir, log), called: m.name, root, turn: m.turn}, {to: dir, name: m.key})
             } finally {
                 fs.rmSync(path.join(dir, m.key), {recursive: true, force: true})
             }
@@ -842,7 +842,7 @@ function registerWarRaft(context, pickManifest, binary, games) {
             try {
                 const s = await again(() => request('POST', 'files', {token: t, file: still, headers: {'X-Name': encodeURIComponent(`${base} preview.webp`), 'X-As': 'pixels'}}))
                 const a = anim ? await again(() => request('POST', 'files', {token: t, file: anim, headers: {'X-Name': encodeURIComponent(`${base}.webp`)}})) : null
-                await again(() => request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null, drawer: DRAWER}}))
+                await again(() => request('PUT', `previews/${m.key}`, {token: t, json: {still: s.id, animation: a?.id ?? null, turn: m.turn, drawer: DRAWER}}))
                 return `data:image/webp;base64,${fs.readFileSync(still).toString('base64')}`
             } finally {
                 for (const f of r.files) fs.rmSync(f, {force: true})
